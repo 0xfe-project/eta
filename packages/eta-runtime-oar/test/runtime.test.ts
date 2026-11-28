@@ -69,6 +69,8 @@ function setup(
   options: Partial<SessionManagerOptions> & {
     runtimeId?: RuntimeId;
     refuses?: boolean;
+    /** A runtime that owns its own command line, and takes no arguments to it. */
+    refusesLaunchArgs?: boolean;
     /** Replaces members of every session the runtime opens. */
     patch?: (session: Session) => Partial<Session>;
     manualCompaction?: ManualCompaction;
@@ -78,6 +80,7 @@ function setup(
   const {
     runtimeId = "claude",
     refuses = false,
+    refusesLaunchArgs = false,
     patch,
     manualCompaction,
     listModels,
@@ -95,6 +98,12 @@ function setup(
       await turn(scriptedTurn);
     },
   });
+  const refusedSessionOptions = {
+    ...(refuses ? { appendSystemPrompt: "not on this one" } : {}),
+    ...(refusesLaunchArgs
+      ? { launchArgs: "this runtime owns its own command line" }
+      : {}),
+  };
   const runtime: Runtime = {
     ...scripted,
     session: async (installation, sessionOptions, context) => {
@@ -111,9 +120,9 @@ function setup(
       opened.push({ options: sessionOptions, session: seen });
       return seen;
     },
-    ...(refuses
-      ? { refusedSessionOptions: { appendSystemPrompt: "not on this one" } }
-      : {}),
+    ...(Object.keys(refusedSessionOptions).length === 0
+      ? {}
+      : { refusedSessionOptions }),
     ...(manualCompaction === undefined ? {} : { manualCompaction }),
     ...(listModels === undefined ? {} : { listModels }),
   };
@@ -1432,6 +1441,30 @@ describe("a session on an external runtime", () => {
     await expect(
       manager.create({ cwd: "/work", runtime: "claude" }),
     ).rejects.toThrow(/runtime_unavailable/);
+  });
+});
+
+describe("the arguments a runtime's process is started with", () => {
+  it("are given to a runtime that takes them", async () => {
+    const { manager, opened } = setup((turn) => turn.say("ok"), {
+      runtimeExtrasFor: async () => ({ launchArgs: ["--skill", "notes"] }),
+    });
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(managed, "read the notes");
+    expect(opened[0]!.options.launchArgs).toEqual(["--skill", "notes"]);
+    await manager.closeAll();
+  });
+
+  it("are left out of a runtime that owns its own command line", async () => {
+    const { manager, opened, warnings } = setup((turn) => turn.say("ok"), {
+      refusesLaunchArgs: true,
+      runtimeExtrasFor: async () => ({ launchArgs: ["--skill", "notes"] }),
+    });
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(managed, "read the notes");
+    expect(opened[0]!.options.launchArgs).toBeUndefined();
+    expect(warnings.join("\n")).toContain("owns its own command line");
+    await manager.closeAll();
   });
 });
 

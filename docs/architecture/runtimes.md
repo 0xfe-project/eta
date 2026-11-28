@@ -101,3 +101,27 @@ where the session is, and so does its configuration. An id the session's machine
 fails the run with `the ACP agent <id> is not configured on this machine`.
 
 Not there yet: `/compact` (the protocol has no client-side compaction), agent modes, permission rules, and killing a whole process tree on Windows.
+
+## Pi RPC mode
+
+Pi runs through oar, in this process by default: oar embeds Pi's SDK, and the agent's own
+extensions, skills and commands are the ones the SDK loads. A host that ships Pi as its own CLI
+may have its agents run in that CLI instead, as one native Pi RPC process per session: oar's
+`execution: "subprocess"`.
+
+eta asks for that from the environment of the machine that runs the session:
+
+| Environment                    | Meaning                                                                                                                                                                                                       |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ETA_PI_RPC=1`                 | Pi runs as a native RPC process, with oar's bundled entry. That entry starts with the host's own executable, so it needs a Node host: eta runs on Bun, where it does not start, and Pi stays in this process. |
+| `ETA_PI_RPC_COMMAND=<command>` | The same, with that Pi CLI: a path or a PATH name. It must support `--version` and `--mode rpc`, and be Pi 1.4.0 or newer. This is how Pi runs as an RPC process on eta.                                      |
+| `ETA_PI_RPC_ARGS=<args>`       | Prefix arguments for that CLI (whitespace separated), for a host binary's own `pi` subcommand. They need a command: oar's bundled entry takes none.                                                           |
+
+A command says so by itself: naming the Pi CLI to run is asking for its RPC process. The
+environment is read where the runtimes are made, on the primary and on every daemon, so the mode
+is the machine's own. A registry that has no Pi of its own is left alone.
+
+Two things change with the mode. Pi owns its own command line in either form, so the arguments a
+session is launched with (`launchArgs`) are left out of it rather than refused at the open — a
+runtime that refuses them says so once. And the tools inventory is not there: Pi RPC has no
+`get_tools`, so what a session can call is what the runtime itself has.

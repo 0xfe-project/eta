@@ -742,7 +742,11 @@ export class OarDelegate implements RunDelegate {
         : { appendSystemPrompt: systemPrompt }),
       ...(mcpServers.length === 0 ? {} : { mcpServers }),
       ...(env === undefined || Object.keys(env).length === 0 ? {} : { env }),
-      ...(launchArgs === undefined || launchArgs.length === 0
+      // A runtime that owns its own command line takes no arguments to it (Pi, in either of its
+      // forms): they are left out rather than refused at the open.
+      ...(launchArgs === undefined ||
+      launchArgs.length === 0 ||
+      refused.launchArgs !== undefined
         ? {}
         : { launchArgs }),
     };
@@ -756,6 +760,15 @@ export class OarDelegate implements RunDelegate {
     const runtime = catalog.runtime(id);
     const installation = await catalog.installation(id);
     const refusals = this.#refused(installation);
+    // A runtime that owns its own command line takes no arguments to it: they are left out, and
+    // said once, so the skills a session was launched with are not silently gone.
+    if (
+      refusals.launchArgs !== undefined &&
+      (this.#options.launchArgs?.length ?? 0) > 0
+    )
+      this.#options.warn(
+        `[eta-runtime-oar] ${id} owns its own command line; its launch arguments are left out`,
+      );
     // A runtime that refuses credentials on `mcpServers` (Antigravity keeps an entry's env and
     // headers in plain text in its conversation database) gets credential-free stdio MCP bridge
     // entries for host tools and credentialed plugins, passing URLs/headers/env via
