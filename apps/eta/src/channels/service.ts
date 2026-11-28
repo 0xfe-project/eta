@@ -622,6 +622,9 @@ function scrub(text: string, token: string | undefined): string {
     : text.replaceAll(token, "***");
 }
 
+/** Fixed words at the end of the host's line: the sender cannot change or drop them. */
+const EXTERNAL_NOTE = "external, not typed by the eta user";
+
 /** A name as one short line with nothing in it that reads as markup or a break. */
 function nameOf(raw: string, max = MAX_SENDER_NAME): string {
   const name = raw
@@ -635,7 +638,7 @@ function nameOf(raw: string, max = MAX_SENDER_NAME): string {
 /**
  * What the agent reads. The first line is the host's: the platform, the channel (the account's name
  * as the user gave it), and who sent it, by the name they chose (quoted, it is theirs to make up)
- * and the platform's id. Everything the sender wrote is quoted under it, line by line, so a line
+ * and the platform's id, then a fixed note that it is not the user. Everything the sender wrote is quoted under it, line by line, so a line
  * made to look like another speaker, or like this one, is plainly inside the quote.
  */
 function externalText(
@@ -650,7 +653,7 @@ function externalText(
     .map((line) => `> ${line.replaceAll(/\p{Cc}/gu, " ")}`)
     .join("\n");
   return [
-    `[${platform} · account ${nameOf(channelName, MAX_NAME)} · from ${JSON.stringify(nameOf(senderName))} (id ${senderId})]`,
+    `[${platform} · account ${nameOf(channelName, MAX_NAME)} · from ${JSON.stringify(nameOf(senderName))} (id ${senderId}) · ${EXTERNAL_NOTE}]`,
     quoted,
   ].join("\n");
 }
