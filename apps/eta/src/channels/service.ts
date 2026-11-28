@@ -84,7 +84,7 @@ const USER_AGENT = "eta (+https://github.com/0xfe-project/eta)";
 const MAX_TOAST = 200;
 
 /** The bot's command menu. `/start`, which a platform sends when a person first opens the bot, answers like `/help`. */
-export const CHANNEL_COMMANDS: readonly ChannelCommand[] = [
+const CHANNEL_COMMANDS: readonly ChannelCommand[] = [
   { name: "help", description: "List what this bot can do" },
   {
     name: "pending",
