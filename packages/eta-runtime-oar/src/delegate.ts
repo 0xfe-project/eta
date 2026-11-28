@@ -661,13 +661,19 @@ export class OarDelegate implements RunDelegate {
     }
     // A process being let go still holds the conversation: the next one waits for it to be gone.
     await this.#releasing;
+    if (this.#disposed) throw new Error("the session is closed");
     if (this.#opened !== undefined)
       return await this.#ensure(context, settings);
     this.#opening = this.#open(context, settings);
     try {
-      this.#opened = await this.#opening;
-      this.#watch(this.#opened.session, context.emit);
-      return this.#opened;
+      const opened = await this.#opening;
+      if (this.#disposed) {
+        await opened.session.dispose().catch(() => undefined);
+        throw new Error("the session is closed");
+      }
+      this.#opened = opened;
+      this.#watch(opened.session, context.emit);
+      return opened;
     } finally {
       this.#opening = undefined;
     }

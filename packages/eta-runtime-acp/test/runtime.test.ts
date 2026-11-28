@@ -420,6 +420,49 @@ describe("the host's tools", () => {
     ).toEqual(["session/new"]);
     stream.close();
   });
+
+  it("serves host tools from a fresh endpoint when an ACP session resumes after close", async () => {
+    const { manager, agent } = setup({}, { sessionTools: () => [note] });
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+    expect((await run(managed, "put it on the board")).status).toBe(
+      "completed",
+    );
+    const firstOpen = agent
+      .log()
+      .find((entry) => entry.method === "session/new") as unknown as {
+      mcpServers: { name: string; url: string }[];
+    };
+    const oldUrl = firstOpen.mcpServers.find(
+      (server) => server.name === "eta",
+    )!.url;
+
+    // Closing the session stops the agent and closes the old delegate's host MCP listener.
+    await manager.close(managed.meta.id);
+    await expect(fetch(oldUrl)).rejects.toThrow();
+
+    // Reopening resumes the ACP session with a fresh live host endpoint.
+    const reopened = (await manager.session(managed.meta.id))!;
+    expect((await run(reopened, "put it on the board")).status).toBe(
+      "completed",
+    );
+    const resumedOpen = agent
+      .log()
+      .find((entry) => entry.method === "session/resume") as unknown as {
+      mcpServers: { name: string; url: string }[];
+    };
+    const newUrl = resumedOpen.mcpServers.find(
+      (server) => server.name === "eta",
+    )!.url;
+    expect(newUrl).not.toBe(oldUrl);
+    const results = reopened.session.journaling
+      .transcript()
+      .filter((message) => message.role === "toolResult");
+    expect(results).toHaveLength(2);
+    expect(results[1]).toMatchObject({
+      isError: false,
+      content: [{ type: "text", text: "noted: from the agent" }],
+    });
+  });
 });
 
 describe("a permission request", () => {

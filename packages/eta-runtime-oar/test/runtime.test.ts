@@ -1539,6 +1539,79 @@ describe("the host's tools, served to the runtime", () => {
     stream.close();
     await manager.closeAll();
   });
+
+  it("serves host tools from a fresh delegate when a runtime session resumes", async () => {
+    const answers: string[] = [];
+    const { manager, turns, opened } = setup(
+      async (turn) => {
+        const server = turn.options.mcpServers?.[0];
+        if (server === undefined || !("url" in server))
+          throw new Error("no host tools served");
+        answers.push((await callServed(server, "list_tasks")).text);
+        turn.say("ok");
+      },
+      { sessionTools: () => [hostTool("list_tasks")] },
+    );
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(managed, "before close");
+    const native = managed.meta.runtimeSession;
+    const oldServer = turns[0]!.options.mcpServers![0] as Served;
+
+    // Closing the eta session closes its host endpoint with the old delegate.
+    await manager.close(managed.meta.id);
+    await expect(fetch(oldServer.url)).rejects.toThrow();
+
+    // Reopening resumes the runtime conversation and gives it the new delegate's endpoint.
+    const reopened = (await manager.session(managed.meta.id))!;
+    await run(reopened, "after close");
+    expect(opened).toHaveLength(2);
+    expect(turns[1]!.options.resume).toBe(native);
+    expect(turns[1]!.options.mcpServers).toHaveLength(1);
+    expect(answers).toEqual(["done", "done"]);
+    await manager.closeAll();
+  });
+
+  it("does not open a leaked runtime or host endpoint if the session closes during release", async () => {
+    let finishDispose: (() => void) | undefined;
+    const disposing = new Promise<void>((resolve) => {
+      finishDispose = resolve;
+    });
+    let disposeEntered: (() => void) | undefined;
+    const inDispose = new Promise<void>((resolve) => {
+      disposeEntered = resolve;
+    });
+    const { manager, opened } = setup((turn) => turn.say("ok"), {
+      runtimeIdle: { idleMs: 60_000, maxResident: 0, everyMs: 3_600_000 },
+      sessionTools: () => [hostTool("list_tasks")],
+      patch: (session) => ({
+        dispose: async () => {
+          disposeEntered?.();
+          await disposing;
+          await session.dispose();
+        },
+      }),
+    });
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(managed, "first");
+    expect(opened).toHaveLength(1);
+
+    // Start releasing the idle runtime process, pausing while session.dispose() is in flight.
+    const sweeping = manager.sweepRuntimes(Date.now() + 120_000);
+    await inDispose;
+
+    // A second run arrives and waits on #releasing; meanwhile the session itself is closed.
+    const pendingRun = run(managed, "second");
+    await tick();
+    const closing = manager.close(managed.meta.id);
+    await tick();
+
+    finishDispose?.();
+    await Promise.all([sweeping, pendingRun, closing]);
+
+    // Neither a second runtime session nor a second host endpoint was opened after close.
+    expect(opened).toHaveLength(1);
+    await manager.closeAll();
+  });
 });
 
 describe("a turn the runtime opens itself", () => {

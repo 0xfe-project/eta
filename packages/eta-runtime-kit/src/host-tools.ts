@@ -110,6 +110,8 @@ export interface HostToolsOptions {
 export class HostTools {
   readonly #options: HostToolsOptions;
   #served: ServedMcpTools | undefined;
+  #serving: Promise<ServedMcpTools> | undefined;
+  #closed = false;
   /** What `#served` lists, to tell a changed tool set from the same one. */
   #signature: string | undefined;
   #names: ReadonlySet<string> = new Set();
@@ -126,11 +128,12 @@ export class HostTools {
   /**
    * The server, with the tools as they are now: started on the first call that has any to
    * serve, and given the new list (with `list_changed`) whenever it differs. `undefined` while
-   * there is nothing to serve and no server yet.
+   * there is nothing to serve and no server yet, or once closed.
    */
   async serve(
     context: RunDelegateContext,
   ): Promise<HostToolServer | undefined> {
+    if (this.#closed) return undefined;
     const tools = this.#listed(context);
     const signature = signatureOf(tools);
     if (this.#served !== undefined) {
@@ -142,10 +145,21 @@ export class HostTools {
       return this.#served.server;
     }
     if (tools.length === 0) return undefined;
-    this.#served = await serveMcpTools({ name: HOST_SERVER, tools });
-    this.#signature = signature;
-    this.#names = new Set(tools.map((tool) => tool.name));
-    return this.#served.server;
+    const starting = serveMcpTools({ name: HOST_SERVER, tools });
+    this.#serving = starting;
+    try {
+      const served = await starting;
+      if (this.#closed) {
+        await served.close().catch(() => undefined);
+        return undefined;
+      }
+      this.#served = served;
+      this.#signature = signature;
+      this.#names = new Set(tools.map((tool) => tool.name));
+      return served.server;
+    } finally {
+      if (this.#serving === starting) this.#serving = undefined;
+    }
   }
 
   /**
@@ -158,7 +172,9 @@ export class HostTools {
 
   /** Stop serving; calls still running are aborted. */
   async close(): Promise<void> {
-    const served = this.#served;
+    this.#closed = true;
+    const pending = this.#serving;
+    const served = this.#served ?? (await pending?.catch(() => undefined));
     this.#served = undefined;
     this.#signature = undefined;
     this.#names = new Set();

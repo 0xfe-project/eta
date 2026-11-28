@@ -138,14 +138,38 @@ const app = acp
   })
   .onRequest(methods.agent.session.resume, ({ params }) => {
     const stored = load(params.sessionId);
-    save(params.sessionId, { ...stored, openedBy: "resume" });
-    log({ method: "session/resume", sessionId: params.sessionId });
-    return { configOptions: configOptions(stored) };
+    const eta = params.mcpServers?.find((server) => server.name === "eta");
+    const next: Stored = {
+      ...stored,
+      openedBy: "resume",
+      ...(eta !== undefined && "url" in eta
+        ? { eta: { url: eta.url, headers: eta.headers } }
+        : {}),
+    };
+    save(params.sessionId, next);
+    log({
+      method: "session/resume",
+      sessionId: params.sessionId,
+      mcpServers: params.mcpServers,
+    });
+    return { configOptions: configOptions(next) };
   })
   .onRequest(methods.agent.session.load, async ({ params, client }) => {
     const stored = load(params.sessionId);
-    save(params.sessionId, { ...stored, openedBy: "load" });
-    log({ method: "session/load", sessionId: params.sessionId });
+    const eta = params.mcpServers.find((server) => server.name === "eta");
+    const next: Stored = {
+      ...stored,
+      openedBy: "load",
+      ...(eta !== undefined && "url" in eta
+        ? { eta: { url: eta.url, headers: eta.headers } }
+        : {}),
+    };
+    save(params.sessionId, next);
+    log({
+      method: "session/load",
+      sessionId: params.sessionId,
+      mcpServers: params.mcpServers,
+    });
     // The replay a client that keeps its own transcript has to drop.
     for (const text of stored.prompts) {
       await client.notify(methods.client.session.update, {

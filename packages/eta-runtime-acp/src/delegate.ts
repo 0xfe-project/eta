@@ -322,22 +322,26 @@ export class AcpDelegate implements RunDelegate {
     await this.#releasing;
     const opened = this.#opened;
     this.#opened = undefined;
-    await this.#host.close();
-    if (opened === undefined) return;
-    const native = this.#native;
-    if (
-      !opened.process.lost &&
-      native !== undefined &&
-      opened.capabilities.sessionCapabilities?.close != null
-    ) {
-      await Promise.race([
-        opened.process.agent
-          .request(methods.agent.session.close, { sessionId: native })
-          .catch(() => undefined),
-        new Promise((resolve) => setTimeout(resolve, 2_000)),
-      ]);
+    try {
+      if (opened === undefined) return;
+      const native = this.#native;
+      if (
+        !opened.process.lost &&
+        native !== undefined &&
+        opened.capabilities.sessionCapabilities?.close != null
+      ) {
+        await Promise.race([
+          opened.process.agent
+            .request(methods.agent.session.close, { sessionId: native })
+            .catch(() => undefined),
+          new Promise((resolve) => setTimeout(resolve, 2_000)),
+        ]);
+      }
+      await opened.process.stop();
+    } finally {
+      // Stop the agent before closing the host MCP listener so the process never sees a dead port during teardown.
+      await this.#host.close();
     }
-    await opened.process.stop();
   }
 
   /** The agent's words go with the first prompt an agent that took no system prompt hears. */
@@ -384,6 +388,7 @@ export class AcpDelegate implements RunDelegate {
   async #open(context: RunDelegateContext): Promise<Opened> {
     // A process being let go still holds the agent's session: the next one waits for it to be gone.
     await this.#releasing;
+    if (this.#disposed) throw new Error("the session is closed");
     const known = this.#opened;
     if (known !== undefined) {
       if (!known.process.lost) return known;
