@@ -886,11 +886,17 @@ export class ChannelService {
    * `target`. Plain text, in as many messages as the platform's limit needs. Never throws: a send
    * the platform refuses is kept as the channel's `lastError` and is not tried again, and the
    * reader goes on reading.
+   *
+   * `speaker` is the name the agent has now. In a group of two or more agents (counted as the reply
+   * goes out) each message starts with a line `<speaker>：`, so a reader can tell the agents apart;
+   * the line counts in the platform's limit. With no `speaker`, or in Captain's conversation or a
+   * group of one agent, the words go as they are.
    */
   reply(
     target: StoredTarget,
     to: { channelId: string; senderId: string },
     text: string,
+    speaker?: string,
   ): Promise<void> {
     const reader = this.#readers.get(to.channelId);
     const record = this.#store.get(to.channelId);
@@ -905,7 +911,13 @@ export class ChannelService {
       !record.allowedSenders.includes(to.senderId)
     )
       return Promise.resolve();
-    const parts = splitText(text, this.#adapter(record.platform).maxText);
+    const max = this.#adapter(record.platform).maxText;
+    const named =
+      speaker !== undefined &&
+      target.kind === "group" &&
+      this.#options.members(target.id).length >= 2;
+    const lead = named ? `${nameOf(speaker)}：\n` : "";
+    const parts = splitText(text, max - lead.length).map((part) => lead + part);
     if (parts.length === 0) return Promise.resolve();
     reader.outbox = reader.outbox.then(() =>
       this.#sendParts(reader, session, to.senderId, parts),

@@ -933,7 +933,17 @@ export function createProduct(options: {
       senderId?: unknown;
     };
     if (typeof channelId !== "string" || typeof senderId !== "string") return;
-    void made.channels?.reply(target, { channelId, senderId }, run.said);
+    // The name is the agent's now, read as the reply goes out; with none, the words go unnamed.
+    const speaker =
+      reply?.agentId == null
+        ? undefined
+        : agents.get(reply.agentId)?.name.trim();
+    void made.channels?.reply(
+      target,
+      { channelId, senderId },
+      run.said,
+      speaker || undefined,
+    );
   };
   const runHooks = combineRunHooks([
     {

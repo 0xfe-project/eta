@@ -1946,7 +1946,9 @@ describe("naming a member", () => {
     expect(row!.data.channel).toMatchObject({ senderId: "42" });
     // Forge, who is not the steward, answers, and the answer goes to the sender's chat.
     await until(() => t.bot.sent().length === 1);
-    expect(t.bot.sent()).toEqual([{ chat_id: 42, text: "Forge here" }]);
+    expect(t.bot.sent()).toEqual([
+      { chat_id: 42, text: "Forge：\nForge here" },
+    ]);
     await pause();
     expect(new Set(requests.map((request) => request.agent))).toEqual(
       new Set(["Forge"]),
@@ -1955,7 +1957,82 @@ describe("naming a member", () => {
     t.bot.updates.push(dm(2, 42, "anyone?"));
     await t.channels.tick();
     await until(() => t.bot.sent().length === 2);
-    expect(t.bot.sent()[1]).toEqual({ chat_id: 42, text: "Ada here" });
+    expect(t.bot.sent()[1]).toEqual({ chat_id: 42, text: "Ada：\nAda here" });
+  });
+
+  it("puts the speaker's name before each reply in a group of two agents, and not in a group of one or in Captain's conversation", async () => {
+    const { models } = scriptedModels(() => say("on it"));
+    const t = await setup(telegram(), {}, { models });
+    const { group } = await withMembers(t, ["Ada", "Forge"]);
+    t.bot.updates.push(dm(1, 42, "anyone?"), dm(2, 42, "/to_forge you then"));
+    await t.channels.tick();
+    await until(() => t.bot.sent().length === 2);
+    expect(
+      t.bot
+        .sent()
+        .map((sent) => sent.text)
+        .sort(),
+    ).toEqual(["Ada：\non it", "Forge：\non it"]);
+    // What the conversation keeps is what the agent said, with no name added.
+    const kept = t.w
+      .rows(group.id)
+      .filter((row) => row.author === "agent")
+      .map((row) => row.text);
+    expect(kept).toHaveLength(2);
+    expect(kept.every((text) => text === "on it")).toBe(true);
+
+    // One agent in a group: no name.
+    const alone = await setup(telegram(), {}, { models });
+    await withMembers(alone, ["Ada"]);
+    alone.bot.updates.push(dm(1, 42, "hello"));
+    await alone.channels.tick();
+    await until(() => alone.bot.sent().length === 1);
+    expect(alone.bot.sent()).toEqual([{ chat_id: 42, text: "on it" }]);
+
+    // Captain's conversation: no name.
+    const captain = await setup(telegram(), {}, { models });
+    await captain.add();
+    await captain.channels.tick();
+    captain.bot.updates.push(dm(1, 42, "hello"));
+    await captain.channels.tick();
+    await until(() => captain.bot.sent().length === 1);
+    expect(captain.bot.sent()).toEqual([{ chat_id: 42, text: "on it" }]);
+  });
+
+  it("uses the name an agent has when it speaks: a renamed agent is called by its new name", async () => {
+    const { models } = scriptedModels(() => say("here"));
+    const t = await setup(telegram(), {}, { models });
+    const { agents } = await withMembers(t, ["Ada", "Forge"]);
+    t.bot.updates.push(dm(1, 42, "first"));
+    await t.channels.tick();
+    await until(() => t.bot.sent().length === 1);
+    expect(t.bot.sent()[0]).toEqual({ chat_id: 42, text: "Ada：\nhere" });
+    await t.w.client.call("agents", "update", {
+      agentId: agents[0]!.id,
+      name: "Grace",
+    });
+    t.bot.updates.push(dm(2, 42, "second"));
+    await t.channels.tick();
+    await until(() => t.bot.sent().length === 2);
+    expect(t.bot.sent()[1]).toEqual({ chat_id: 42, text: "Grace：\nhere" });
+  });
+
+  it("names each piece of a long reply, and keeps each within the limit with its name", async () => {
+    const flat = "a".repeat(5000);
+    const { models } = scriptedModels(() => say(flat));
+    const t = await setup(telegram(), {}, { models });
+    await withMembers(t, ["Ada", "Forge"]);
+    t.bot.updates.push(dm(1, 42, "write it all"));
+    await t.channels.tick();
+    await until(() => t.bot.sent().length === 2);
+    await pause();
+    const texts = t.bot.sent().map((sent) => String(sent.text));
+    expect(texts).toHaveLength(2);
+    expect(texts.every((text) => text.startsWith("Ada：\n"))).toBe(true);
+    expect(texts.every((text) => text.length <= 4096)).toBe(true);
+    expect(texts.map((text) => text.slice("Ada：\n".length)).join("")).toBe(
+      flat,
+    );
   });
 
   it("answers a command with no words with the usage, and writes nothing", async () => {
