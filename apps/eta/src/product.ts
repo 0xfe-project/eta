@@ -1056,6 +1056,16 @@ export function createProduct(options: {
       return group.id;
     },
     deliver: async (input) => {
+      const files: string[] = [];
+      for (const image of input.images)
+        files.push(
+          (
+            await attachments.save(
+              { conversationId: input.conversationId },
+              image,
+            )
+          ).id,
+        );
       await engine.send({
         conversationId: input.conversationId,
         text: input.text,
@@ -1064,6 +1074,7 @@ export function createProduct(options: {
         mentions: [],
         mode: "queue",
         clientId: input.clientId,
+        attachments: files,
       });
     },
     changed: () => wire?.pushNow("channels"),

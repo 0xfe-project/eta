@@ -14,6 +14,12 @@
  *   the host writes (platform, channel name, the sender's name and id), and every line of the
  *   sender's words is quoted under it, so words made to look like that line, or like another
  *   speaker, stay inside the quote.
+ * - **Pictures.** A message with pictures is downloaded only after its sender is let in (a dropped
+ *   sender's file is never fetched), and the files are written with the message as attachments
+ *   (`deliver`'s `images`). The text after the header is the caption. A picture over
+ *   `MAX_IMAGE_BYTES`, or one the platform will not give, is left out and the text says so
+ *   (`ChannelFileUnavailableError`); a network failure is retried like any other. The download URL
+ *   holds the token like every platform URL: no error or log line made here repeats it.
  * - **Reading.** One reader per enabled channel, started by `start()`. Enabling drops what waited on
  *   the platform; the read position is saved after each message, and the message's id is the
  *   same after a restart, so one is never written twice. A token the platform refuses stops the
@@ -33,21 +39,26 @@ import type {
 import type { PrivateNetworkAccess } from "@searxng-js/sex-egress";
 import type {
   ChannelAdapter,
+  ChannelFile,
   ChannelHttp,
+  ChannelMessage,
   ChannelPoll,
   ChannelSession,
 } from "./adapter";
 import type { ChannelRecord, ChannelStore, StoredTarget } from "./store";
-import { safeFetch } from "@searxng-js/sex-egress";
+import { AppError, safeFetch } from "@searxng-js/sex-egress";
 import { blockedHere, privateNetworkAccessOf, proxyFor } from "../web/service";
 import {
   ChannelAuthError,
   ChannelConflictError,
+  ChannelFileUnavailableError,
   ChannelRateLimitedError,
 } from "./adapter";
 
 const DEFAULT_TIMEOUT_MS = 45_000;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
+/** The largest picture kept: the most the transcript will show of one (Telegram itself gives up to 20 MB). */
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 /** The least a reader waits between two polls, so an answer that comes at once is not asked for again at once. */
 const POLL_GAP_MS = 500;
 const DEFAULT_BACKOFF_BASE_MS = 2_000;
@@ -77,11 +88,12 @@ export interface ChannelServiceOptions {
   captain: () => Promise<string | undefined>;
   /** Make a group with Captain as its only member, and return its id. Throws when it cannot (Captain is off, the name is taken). */
   makeGroup: (input: { name: string; goal: string }) => Promise<string>;
-  /** Write one message into a conversation. The same `clientId` is the same message. */
+  /** Write one message into a conversation, with its pictures as attachments. The same `clientId` is the same message. */
   deliver: (input: {
     conversationId: string;
     clientId: string;
     text: string;
+    images: ChannelFile[];
     data: { channel: ChannelMessageMark };
   }) => Promise<void>;
   /** Say that the channel list moved. */
@@ -382,7 +394,10 @@ export class ChannelService {
             body: init.body,
             signal,
           });
-          return { status: response.status, text: await response.text() };
+          return httpResponse(
+            response.status,
+            new Uint8Array(await response.arrayBuffer()),
+          );
         }
         const response = await safeFetch(url, {
           method,
@@ -395,15 +410,21 @@ export class ChannelService {
               : this.#privateNetwork,
           proxy: proxyFor(url),
           userAgent: USER_AGENT,
-          maxBodyBytes: MAX_BODY_BYTES,
+          maxBodyBytes: init.maxBytes ?? MAX_BODY_BYTES,
         });
-        return {
-          status: response.status,
-          text: new TextDecoder().decode(response.body),
-        };
+        return httpResponse(response.status, response.body);
       } catch (error) {
         if (timeout.aborted && !reader.abort.signal.aborted)
           throw new Error(`Request timed out after ${timeoutMs} ms`);
+        // A file past the size the caller asked for: a fixed message, as the library's holds no URL either.
+        if (
+          init.maxBytes !== undefined &&
+          AppError.isInstance(error) &&
+          error.code === "RESPONSE_TOO_LARGE"
+        )
+          throw new ChannelFileUnavailableError(
+            `image not saved: over the ${MAX_IMAGE_BYTES / (1024 * 1024)} MB the host keeps`,
+          );
         throw blockedHere(error);
       }
     };
@@ -551,15 +572,19 @@ export class ChannelService {
         continue;
       }
       const conversationId = await this.#conversationOf(record.target);
+      // Only now, with the sender let in and the target open, is anything downloaded.
+      const { images, notes } = await fetchImages(message);
+      if (reader.abort.signal.aborted) return;
       await this.#options.deliver({
         conversationId,
         clientId: `channel-${reader.id}-${message.id}`,
+        images,
         text: externalText(
           platform,
           record.name,
           message.senderId,
           message.senderName,
-          message.text,
+          [...notes, message.text].filter((line) => line !== "").join("\n"),
         ),
         data: {
           channel: {
@@ -613,6 +638,34 @@ export class ChannelService {
     const max = this.#options.backoffMaxMs ?? DEFAULT_BACKOFF_MAX_MS;
     return Math.min(base * 2 ** (failures - 1), max);
   }
+}
+
+function httpResponse(status: number, bytes: Uint8Array) {
+  return { status, bytes, text: new TextDecoder().decode(bytes) };
+}
+
+/**
+ * The pictures of a message, fetched. One the platform will not give (or that is too large) is
+ * left out and said so in `notes`, in the fixed words the adapter chose; any other failure throws.
+ */
+async function fetchImages(
+  message: ChannelMessage,
+): Promise<{ images: ChannelFile[]; notes: string[] }> {
+  const images: ChannelFile[] = [];
+  const notes: string[] = [];
+  for (const image of message.images ?? []) {
+    try {
+      images.push({
+        name: image.name,
+        contentType: image.contentType,
+        bytes: await image.download(MAX_IMAGE_BYTES),
+      });
+    } catch (error) {
+      if (!(error instanceof ChannelFileUnavailableError)) throw error;
+      notes.push(`[${error.message}]`);
+    }
+  }
+  return { images, notes };
 }
 
 /** The token cut out of a text that may repeat it (an error made from a URL, say). */

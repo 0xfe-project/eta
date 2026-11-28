@@ -1,21 +1,29 @@
 /**
- * Telegram adapter: reads a bot's direct text messages with the Bot API's `getUpdates` long poll,
- * so no public address is needed.
+ * Telegram adapter: reads a bot's direct messages (text, photos, images sent as files) with the
+ * Bot API's `getUpdates` long poll, so no public address is needed.
  *
- * - Only `message` updates are read (`allowed_updates`). Group and channel messages, edits, media,
- *   and messages from bots (this one included) are left out here, so the service never sees them.
+ * - Only `message` updates are read (`allowed_updates`). Group and channel messages, edits, other
+ *   media, and messages from bots (this one included) are left out here, so the service never
+ *   sees them.
+ * - A picture is not downloaded here: the message carries `download`, which the service calls once
+ *   the sender is let in. `getFile` gives a path, and the file is read from
+ *   `/file/bot<token>/<path>` (the token is in that URL like in every Bot API URL). Telegram hands
+ *   over files up to 20 MB only.
  * - One bot token has one `getUpdates` reader; a second one gets 409.
- * - Errors never carry the request URL, which holds the token.
+ * - Errors this file makes never carry the request URL, which holds the token (the service also
+ *   cuts the token out of any error that does).
  */
 import type {
   ChannelAdapter,
   ChannelHttp,
+  ChannelImage,
   ChannelMessage,
   ChannelPoll,
 } from "./adapter";
 import {
   ChannelAuthError,
   ChannelConflictError,
+  ChannelFileUnavailableError,
   ChannelRateLimitedError,
 } from "./adapter";
 
@@ -25,6 +33,8 @@ const DEFAULT_LONG_POLL_SECONDS = 30;
 const REQUEST_SLACK_MS = 15_000;
 const TOKEN_FORMAT = /^\d+:[\w-]+$/;
 const SENDER_FORMAT = /^\d+$/;
+/** A `file_path` Telegram returns: folders and a name, nothing that climbs out of `/file/bot<token>/`. */
+const FILE_PATH_FORMAT = /^[\w-]+(?:\/[\w.-]+)*$/;
 
 export interface TelegramOptions {
   /** Seconds Telegram holds an empty `getUpdates` open; 0 answers at once. */
@@ -47,7 +57,38 @@ interface TelegramUpdate {
     from?: TelegramUser;
     chat: { type: string };
     text?: string;
+    caption?: string;
+    /** The same picture in several sizes. */
+    photo?: {
+      file_id: string;
+      file_size?: number;
+      width: number;
+      height: number;
+    }[];
+    /** A file sent as a file: a picture when its `mime_type` says so. */
+    document?: {
+      file_id: string;
+      file_name?: string;
+      mime_type?: string;
+      file_size?: number;
+    };
   };
+}
+
+/** A Bot API answer that says no (the part of `call` that is not auth, conflict or rate limit). */
+class TelegramApiError extends Error {
+  readonly code: number;
+
+  constructor(message: string, code: number) {
+    super(message);
+    this.name = "TelegramApiError";
+    this.code = code;
+  }
+}
+
+interface TelegramFile {
+  file_path?: string;
+  file_size?: number;
 }
 
 interface TelegramReply {
@@ -117,7 +158,9 @@ export function createTelegramAdapter(
           let next = cursor;
           for (const update of updates) {
             next = String(update.update_id + 1);
-            const message = messageOf(update, me.id);
+            const message = messageOf(update, me.id, (image) =>
+              download(http, api, token, image),
+            );
             if (message !== undefined) messages.push(message);
           }
           return { messages, cursor: next };
@@ -127,23 +170,127 @@ export function createTelegramAdapter(
   };
 }
 
-/** The message of an update, or undefined when it is not a direct text message a person sent. */
+/** What `download` needs to fetch one picture. */
+interface TelegramImage {
+  fileId: string;
+  size: number | undefined;
+}
+
+/** The message of an update, or undefined when it is not a direct text or picture message a person sent. */
 function messageOf(
   update: TelegramUpdate,
   botId: number,
+  fetchImage: (
+    image: TelegramImage,
+  ) => (maxBytes: number) => Promise<Uint8Array>,
 ): ChannelMessage | undefined {
   const message = update.message;
-  if (message?.text === undefined || message.from === undefined)
-    return undefined;
+  if (message?.from === undefined) return undefined;
   if (message.chat.type !== "private") return undefined;
   if (message.from.is_bot === true || message.from.id === botId)
     return undefined;
+  const images = imagesOf(message, fetchImage);
+  // A caption is the picture's text; on anything else (a video's, say) it is not read.
+  if (message.text === undefined && images.length === 0) return undefined;
   return {
     id: String(update.update_id),
     cursor: String(update.update_id + 1),
     senderId: String(message.from.id),
     senderName: nameOf(message.from),
-    text: message.text,
+    text: message.text ?? message.caption ?? "",
+    ...(images.length === 0 ? {} : { images }),
+  };
+}
+
+/** The picture a message holds: a photo (its largest size), or a file whose type is an image. */
+function imagesOf(
+  message: NonNullable<TelegramUpdate["message"]>,
+  fetchImage: (
+    image: TelegramImage,
+  ) => (maxBytes: number) => Promise<Uint8Array>,
+): ChannelImage[] {
+  const { photo, document } = message;
+  if (photo !== undefined && photo.length > 0) {
+    const largest = photo.reduce((best, size) =>
+      size.width * size.height > best.width * best.height ? size : best,
+    );
+    // Telegram turns every photo it is sent into a JPEG.
+    return [
+      {
+        name: "photo.jpg",
+        contentType: "image/jpeg",
+        download: fetchImage({
+          fileId: largest.file_id,
+          size: largest.file_size,
+        }),
+      },
+    ];
+  }
+  if (document?.mime_type?.startsWith("image/") === true)
+    return [
+      {
+        name: document.file_name ?? "image",
+        contentType: document.mime_type,
+        download: fetchImage({
+          fileId: document.file_id,
+          size: document.file_size,
+        }),
+      },
+    ];
+  return [];
+}
+
+/** `download` of one picture: `getFile`, then the bytes. The messages it throws hold no URL. */
+function download(
+  http: ChannelHttp,
+  api: string,
+  token: string,
+  image: TelegramImage,
+): (maxBytes: number) => Promise<Uint8Array> {
+  return async (maxBytes) => {
+    const tooLarge = new ChannelFileUnavailableError(
+      `image not saved: over the ${Math.floor(maxBytes / (1024 * 1024))} MB the host keeps`,
+    );
+    if (image.size !== undefined && image.size > maxBytes) throw tooLarge;
+    let file: TelegramFile;
+    try {
+      file = await call<TelegramFile>(http, api, token, "getFile", {
+        file_id: image.fileId,
+      });
+    } catch (error) {
+      // A 400 is Telegram refusing this file for good (over 20 MB: "file is too big"): no retry helps.
+      if (error instanceof TelegramApiError && error.code === 400)
+        throw new ChannelFileUnavailableError(
+          /file is too big/i.test(error.message)
+            ? "image not saved: Telegram does not hand over files over 20 MB"
+            : "image not saved: Telegram would not give the file",
+        );
+      throw error;
+    }
+    if (file.file_size !== undefined && file.file_size > maxBytes)
+      throw tooLarge;
+    if (file.file_path === undefined || !FILE_PATH_FORMAT.test(file.file_path))
+      throw new ChannelFileUnavailableError(
+        "image not saved: Telegram gave no usable path for the file",
+      );
+    const response = await http(`${api}/file/bot${token}/${file.file_path}`, {
+      method: "GET",
+      maxBytes,
+    });
+    if (response.status >= 400 && response.status < 500)
+      throw new ChannelFileUnavailableError(
+        "image not saved: Telegram would not give the file",
+      );
+    if (response.status !== 200)
+      throw new Error(
+        `Telegram file download failed (HTTP ${response.status})`,
+      );
+    if (response.bytes.byteLength > maxBytes) throw tooLarge;
+    if (response.bytes.byteLength === 0)
+      throw new ChannelFileUnavailableError(
+        "image not saved: Telegram sent an empty file",
+      );
+    return response.bytes;
   };
 }
 
@@ -191,7 +338,8 @@ async function call<T>(
     throw new ChannelRateLimitedError(
       (reply.parameters?.retry_after ?? 1) * 1000,
     );
-  throw new Error(
+  throw new TelegramApiError(
     `Telegram ${method} failed (${code}): ${reply.description ?? "no description"}`,
+    code,
   );
 }

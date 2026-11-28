@@ -4,7 +4,10 @@
  * so no real bot token has been used.
  *
  * - Who is heard: the list must be non-empty to enable; others are dropped and counted; groups,
- *   bots and non-text messages are ignored.
+ *   bots and what is neither text nor a picture are ignored.
+ * - Pictures: a photo (or an image sent as a file) from a listed sender is downloaded and written
+ *   with the message as an attachment; a dropped sender's file is never fetched; one that is too
+ *   large, or that Telegram will not give, is left out and the text says so.
  * - Where it goes: a group, or Captain's conversation; a channel added with no target gets a group
  *   of its own with Captain in it; refused additions leave no group behind; removing a channel
  *   leaves the group and Captain's conversation alone; a group that is archived stops the channel.
@@ -39,7 +42,28 @@ interface Update {
     from?: { id: number; is_bot?: boolean; first_name?: string };
     chat: { type: string };
     text?: string;
+    caption?: string;
+    photo?: {
+      file_id: string;
+      file_size?: number;
+      width: number;
+      height: number;
+    }[];
+    document?: {
+      file_id: string;
+      file_name?: string;
+      mime_type?: string;
+      file_size?: number;
+    };
   };
+}
+
+/** A file Telegram holds: what `getFile` answers and what the file URL serves. */
+interface HeldFile {
+  path: string;
+  bytes: Uint8Array;
+  /** `getFile` answers 400 "file is too big", as Telegram does over 20 MB. */
+  tooBig?: boolean;
 }
 
 const json = (body: unknown, status = 200): Response =>
@@ -58,6 +82,7 @@ const dm = (id: number, from: number, text: string, name = "Ann"): Update => ({
 /** The Bot API, the part channels use: `getMe`, and `getUpdates` with its offset semantics. */
 function telegram(token = TOKEN) {
   const updates: Update[] = [];
+  const files = new Map<string, HeldFile>();
   const calls: {
     method: string;
     token: string;
@@ -67,9 +92,28 @@ function telegram(token = TOKEN) {
   const fail = new Map<string, () => Response | Error>();
   const bot = {
     updates,
+    files,
     calls,
     fail,
     fetch: (async (url, init) => {
+      // The file URL: `/file/bot<token>/<file_path>`, a GET with the bytes as the body.
+      const served = /\/file\/bot([^/]+)\/(.+)$/.exec(url);
+      if (served !== null) {
+        calls.push({
+          method: "file",
+          token: served[1]!,
+          params: { path: served[2] },
+        });
+        const failure = fail.get("file")?.();
+        if (failure instanceof Error) throw failure;
+        if (failure !== undefined) return failure;
+        const held = [...files.values()].find(
+          (file) => file.path === served[2],
+        );
+        return served[1] !== token || held === undefined
+          ? new Response("not found", { status: 404 })
+          : new Response(held.bytes, { status: 200 });
+      }
       const match = /\/bot([^/]+)\/(\w+)$/.exec(url)!;
       const method = match[2]!;
       const params = JSON.parse(init.body ?? "{}") as Record<string, unknown>;
@@ -84,6 +128,25 @@ function telegram(token = TOKEN) {
         );
       if (method === "getMe")
         return json({ ok: true, result: { id: BOT_ID, is_bot: true } });
+      if (method === "getFile") {
+        const held = files.get(String(params.file_id));
+        if (held === undefined || held.tooBig === true)
+          return json(
+            {
+              ok: false,
+              error_code: 400,
+              description:
+                held === undefined
+                  ? "Bad Request: wrong file_id"
+                  : "Bad Request: file is too big",
+            },
+            400,
+          );
+        return json({
+          ok: true,
+          result: { file_path: held.path, file_size: held.bytes.length },
+        });
+      }
       const offset = Number(params.offset ?? 0);
       if (offset === -1) {
         const last = updates.at(-1);
@@ -104,6 +167,42 @@ function telegram(token = TOKEN) {
 }
 
 type Bot = ReturnType<typeof telegram>;
+
+/** A photo in a private chat: the small size first, as Telegram lists them, then the large one. */
+const photo = (
+  id: number,
+  from: number,
+  fileId: string,
+  caption?: string,
+  size?: number,
+): Update => ({
+  update_id: id,
+  message: {
+    from: { id: from, is_bot: false, first_name: "Ann" },
+    chat: { type: "private" },
+    photo: [
+      { file_id: `${fileId}-small`, width: 90, height: 60 },
+      { file_id: fileId, width: 1280, height: 720, file_size: size },
+    ],
+    ...(caption === undefined ? {} : { caption }),
+  },
+});
+
+/** A PNG sent as a file: no photo, a document whose type says it is an image. */
+const pictureFile = (id: number, from: number, fileId: string): Update => ({
+  update_id: id,
+  message: {
+    from: { id: from, is_bot: false, first_name: "Ann" },
+    chat: { type: "private" },
+    document: {
+      file_id: fileId,
+      file_name: "scan.png",
+      mime_type: "image/png",
+    },
+  },
+});
+
+const bytesOf = (...values: number[]): Uint8Array => new Uint8Array(values);
 
 async function setup(
   bot: Bot = telegram(),
@@ -861,6 +960,334 @@ describe("reading", () => {
       status: "connected",
       retryAt: null,
     });
+  });
+});
+
+describe("pictures", () => {
+  const JPEG = bytesOf(0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9);
+  const PNG = bytesOf(0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3);
+  const MB = 1024 * 1024;
+
+  /** The bytes the conversation serves for an attachment of a row. */
+  const stored = async (
+    t: Awaited<ReturnType<typeof setup>>,
+    row: MessageView,
+    conversationId = t.conversationId,
+  ) => {
+    const [attachment] = row.data.attachments as { id: string }[];
+    const picture = (await t.w.client.call("conversations", "attachment", {
+      conversationId,
+      attachmentId: attachment!.id,
+    })) as { contentType: string; data: string };
+    return {
+      contentType: picture.contentType,
+      bytes: new Uint8Array(Buffer.from(picture.data, "base64")),
+    };
+  };
+
+  it("writes a photo from a listed sender with the header, the caption, an attachment and data.channel", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    t.bot.files.set("p1", { path: "photos/file_1.jpg", bytes: JPEG });
+    t.bot.updates.push(photo(1, 42, "p1", "the whiteboard"));
+    await t.channels.tick();
+    await until(() => t.external().length === 1);
+    const [row] = t.external();
+    expect(row!.author).toBe("system");
+    expect(row!.text).toBe(
+      [
+        '> telegram · account My bot · from "Ann" (id 42) · external, not typed by the eta user',
+        "",
+        "the whiteboard",
+      ].join("\n"),
+    );
+    expect(row!.data.channel).toEqual({
+      channelId: channel.id,
+      platform: "telegram",
+      senderId: "42",
+      senderName: "Ann",
+    });
+    expect(row!.data.attachments).toEqual([
+      {
+        id: expect.any(String),
+        name: "photo.jpg",
+        contentType: "image/jpeg",
+        size: JPEG.length,
+      },
+    ]);
+    expect(await stored(t, row!)).toEqual({
+      contentType: "image/jpeg",
+      bytes: JPEG,
+    });
+    // The largest size was fetched, with the file URL after `getFile`.
+    expect(
+      t.bot.calls
+        .filter((sent) => sent.method === "getFile" || sent.method === "file")
+        .map((sent) => [sent.method, sent.params]),
+    ).toEqual([
+      ["getFile", { file_id: "p1" }],
+      ["file", { path: "photos/file_1.jpg" }],
+    ]);
+    expect(t.view(channel.id).lastMessageAt).toBe(t.clock.now);
+  });
+
+  it("writes a photo with no caption as the header alone, into a group when that is the target", async () => {
+    const t = await setup();
+    const project = await t.w.project();
+    const ada = await t.w.agent("Ada");
+    const group = await t.w.group(project.id, [ada.id], "Ops");
+    await t.w.watch(group.id);
+    await t.add({ target: { kind: "group", id: group.id } });
+    await t.channels.tick();
+    t.bot.files.set("p1", { path: "photos/file_1.jpg", bytes: JPEG });
+    t.bot.updates.push(photo(1, 42, "p1"));
+    await t.channels.tick();
+    await until(() => t.external(group.id).length === 1);
+    const [row] = t.external(group.id);
+    expect(row!.text).toBe(
+      '> telegram · account My bot · from "Ann" (id 42) · external, not typed by the eta user',
+    );
+    expect((await stored(t, row!, group.id)).bytes).toEqual(JPEG);
+    expect(t.external()).toEqual([]);
+  });
+
+  it("writes an image sent as a file, under the name and type it came with", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    t.bot.files.set("d1", { path: "documents/file_2.png", bytes: PNG });
+    t.bot.updates.push(pictureFile(1, 42, "d1"));
+    await t.channels.tick();
+    await until(() => t.external().length === 1);
+    const [row] = t.external();
+    expect(row!.data.attachments).toEqual([
+      {
+        id: expect.any(String),
+        name: "scan.png",
+        contentType: "image/png",
+        size: PNG.length,
+      },
+    ]);
+    expect((await stored(t, row!)).bytes).toEqual(PNG);
+  });
+
+  it("ignores a file that is not an image, and a caption on it", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    t.bot.updates.push({
+      update_id: 1,
+      message: {
+        from: { id: 42, is_bot: false, first_name: "Ann" },
+        chat: { type: "private" },
+        caption: "the contract",
+        document: {
+          file_id: "x",
+          file_name: "contract.pdf",
+          mime_type: "application/pdf",
+        },
+      },
+    });
+    await t.channels.tick();
+    expect(t.external()).toEqual([]);
+    expect(t.view(channel.id).droppedCount).toBe(0);
+    expect(t.bot.calls.map((sent) => sent.method)).not.toContain("getFile");
+  });
+
+  it("drops a photo from a sender who is not on the list, counts it, and never fetches the file", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    t.bot.files.set("p1", { path: "photos/file_1.jpg", bytes: JPEG });
+    t.bot.updates.push(photo(1, 7, "p1", "let me in"));
+    await t.channels.tick();
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      droppedCount: 1,
+      lastMessageAt: null,
+    });
+    expect(t.w.rows(t.conversationId)).toEqual([]);
+    expect(
+      t.bot.calls.filter(
+        (sent) => sent.method === "getFile" || sent.method === "file",
+      ),
+    ).toEqual([]);
+  });
+
+  it("does not fetch a file while the target is unavailable, and writes it once it is back", async () => {
+    const t = await setup();
+    const project = await t.w.project();
+    const ada = await t.w.agent("Ada");
+    const group = await t.w.group(project.id, [ada.id], "Ops");
+    await t.w.watch(group.id);
+    const channel = await t.add({ target: { kind: "group", id: group.id } });
+    await t.channels.tick();
+    t.archive(group.id, true);
+    t.bot.files.set("p1", { path: "photos/file_1.jpg", bytes: JPEG });
+    t.bot.updates.push(photo(1, 42, "p1"));
+    await t.channels.tick();
+    expect(t.view(channel.id).status).toBe("target_unavailable");
+    expect(t.bot.calls.map((sent) => sent.method)).not.toContain("file");
+    t.archive(group.id, false);
+    t.clock.now += 1_000;
+    await t.channels.tick();
+    await until(() => t.external(group.id).length === 1);
+    expect(t.external(group.id)[0]!.data.attachments).toHaveLength(1);
+  });
+
+  it("writes a photo that is over the limit without it, says so, and does not throw", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    // The size the update declares is over the limit: nothing is asked of Telegram.
+    t.bot.files.set("big", {
+      path: "photos/big.jpg",
+      bytes: new Uint8Array(9 * MB),
+    });
+    t.bot.updates.push(photo(1, 42, "big", "the whole roll", 9 * MB));
+    await t.channels.tick();
+    await until(() => t.external().length === 1);
+    expect(t.external()[0]!.text).toBe(
+      [
+        '> telegram · account My bot · from "Ann" (id 42) · external, not typed by the eta user',
+        "",
+        "[image not saved: over the 8 MB the host keeps]",
+        "the whole roll",
+      ].join("\n"),
+    );
+    expect(t.external()[0]!.data.attachments).toBeUndefined();
+    expect(t.bot.calls.map((sent) => sent.method)).not.toContain("getFile");
+
+    // No size declared: the file is read, found too large, and left out the same way.
+    t.bot.files.set("big2", {
+      path: "photos/big2.jpg",
+      bytes: new Uint8Array(9 * MB),
+    });
+    t.bot.updates.push(photo(2, 42, "big2"));
+    await t.channels.tick();
+    await until(() => t.external().length === 2);
+    expect(t.external()[1]!.text.split("\n").slice(2)).toEqual([
+      "[image not saved: over the 8 MB the host keeps]",
+    ]);
+    expect(t.external()[1]!.data.attachments).toBeUndefined();
+
+    // A file Telegram itself refuses (over 20 MB).
+    t.bot.files.set("huge", {
+      path: "photos/huge.jpg",
+      bytes: JPEG,
+      tooBig: true,
+    });
+    t.bot.updates.push(photo(3, 42, "huge"));
+    await t.channels.tick();
+    await until(() => t.external().length === 3);
+    expect(t.external()[2]!.text.split("\n").slice(2)).toEqual([
+      "[image not saved: Telegram does not hand over files over 20 MB]",
+    ]);
+
+    // None of it stopped the reader, and the next message is read.
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      lastError: null,
+    });
+    t.bot.updates.push(dm(4, 42, "did you get them?"));
+    await t.channels.tick();
+    await until(() => t.external().length === 4);
+  });
+
+  it("writes the message without the picture when Telegram says it is not there", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    // `getFile` answers 400 (wrong file_id), and a file URL that 404s.
+    t.bot.updates.push(photo(1, 42, "nowhere"));
+    t.bot.files.set("gone", { path: "photos/gone.jpg", bytes: JPEG });
+    t.bot.updates.push(photo(2, 42, "gone"));
+    t.bot.files.get("gone")!.path = "photos/gone.jpg";
+    t.bot.fail.set("file", () => new Response("nope", { status: 404 }));
+    await t.channels.tick();
+    await until(() => t.external().length === 2);
+    expect(t.external().map((row) => row.text.split("\n").at(-1))).toEqual([
+      "[image not saved: Telegram would not give the file]",
+      "[image not saved: Telegram would not give the file]",
+    ]);
+    expect(t.view(channel.id).status).toBe("connected");
+  });
+
+  it("retries a message whose download failed on the network, and writes it once, with no token in what is shown", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    t.bot.files.set("p1", { path: "photos/file_1.jpg", bytes: JPEG });
+    t.bot.updates.push(photo(1, 42, "p1", "again"));
+    t.bot.fail.set(
+      "file",
+      () =>
+        new Error(
+          `fetch failed: https://api.telegram.org/file/bot${TOKEN}/photos/file_1.jpg`,
+        ),
+    );
+    await t.channels.tick();
+    expect(t.view(channel.id)).toMatchObject({
+      status: "error",
+      lastError:
+        "fetch failed: https://api.telegram.org/file/bot***/photos/file_1.jpg",
+    });
+    expect(t.external()).toEqual([]);
+    t.bot.fail.clear();
+    t.clock.now += 1_000;
+    await t.channels.tick();
+    await until(() => t.external().length === 1);
+    expect(t.external()).toHaveLength(1);
+    expect(t.view(channel.id).status).toBe("connected");
+    expect(
+      JSON.stringify([t.channels.list(), t.warnings, t.external()]),
+    ).not.toContain("GOOD-token_abc");
+  });
+
+  it("carries the bytes of a picture over the real wire, and stops one that is too large there", async () => {
+    const bot = telegram();
+    bot.files.set("p1", { path: "photos/file_1.jpg", bytes: JPEG });
+    // Declares nothing about its size: the host's own limit on the body is what stops it.
+    bot.files.set("big", {
+      path: "photos/big.jpg",
+      bytes: new Uint8Array(9 * MB),
+    });
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (request) =>
+        bot.fetch(request.url, {
+          method: request.method as "GET" | "POST",
+          headers: {},
+          body: await request.text(),
+          signal: request.signal,
+        }),
+    });
+    try {
+      const t = await setup(bot, {
+        fetch: undefined,
+        apiBase: `http://127.0.0.1:${server.port}`,
+      });
+      t.w.host.product.setPrivateNetwork({
+        allow: [],
+        loopback: true,
+        invalid: [],
+      });
+      const channel = await t.add();
+      await t.channels.tick();
+      expect(t.view(channel.id).status).toBe("connected");
+      bot.updates.push(photo(1, 42, "p1"), photo(2, 42, "big"));
+      await t.channels.tick();
+      await until(() => t.external().length === 2);
+      expect((await stored(t, t.external()[0]!)).bytes).toEqual(JPEG);
+      expect(t.external()[1]!.text.split("\n").at(-1)).toBe(
+        "[image not saved: over the 8 MB the host keeps]",
+      );
+      expect(t.external()[1]!.data.attachments).toBeUndefined();
+    } finally {
+      await server.stop(true);
+    }
   });
 });
 

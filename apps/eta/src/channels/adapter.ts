@@ -17,11 +17,30 @@ export interface ChannelMessage {
   senderId: string;
   /** What the sender calls themselves. The sender chooses it, so it proves nothing. */
   senderName: string;
+  /** What the sender wrote: the text, or the caption of a picture (empty when there is none). */
   text: string;
+  /** Pictures the sender sent. Not downloaded yet: the service fetches them once the sender is let in. */
+  images?: ChannelImage[] | undefined;
+}
+
+/** A picture's bytes, as the service hands them to the conversation. */
+export interface ChannelFile {
+  name: string;
+  contentType: string;
+  bytes: Uint8Array;
+}
+
+/** A picture on the platform, fetched by `download` and only then. */
+export interface ChannelImage {
+  /** A file name for the picture; the sender chooses it, and the store cleans it. */
+  name: string;
+  contentType: string;
+  /** Throws `ChannelFileUnavailableError` when the platform will not hand the file over, or it is over `maxBytes`. */
+  download: (maxBytes: number) => Promise<Uint8Array>;
 }
 
 export interface ChannelPoll {
-  /** Direct text messages from people; everything else the platform sent is already left out. */
+  /** Direct messages from people (text, or pictures with a caption); everything else the platform sent is already left out. */
   messages: ChannelMessage[];
   /** The read position after everything the call returned, messages left out included. */
   cursor: string;
@@ -40,7 +59,10 @@ export type ChannelSession = ChannelPollSession;
 
 interface ChannelHttpResponse {
   status: number;
+  /** The body as text. */
   text: string;
+  /** The body as it came. */
+  bytes: Uint8Array;
 }
 
 /** The request function an adapter gets: the user's proxy and private-network setting, a deadline, and stop. */
@@ -52,6 +74,8 @@ export type ChannelHttp = (
     body?: string;
     /** Deadline of this request; the service's default when absent. */
     timeoutMs?: number;
+    /** The most body bytes read; a few MB when absent. A larger body throws. */
+    maxBytes?: number;
   },
 ) => Promise<ChannelHttpResponse>;
 
@@ -76,6 +100,18 @@ export class ChannelAuthError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ChannelAuthError";
+  }
+}
+
+/**
+ * A picture the platform will not give, or that is over the size the host keeps. Retrying cannot
+ * help, so the message is written without the picture and says why. The text is fixed words: it
+ * is written into the conversation, so it never holds a URL or a token.
+ */
+export class ChannelFileUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ChannelFileUnavailableError";
   }
 }
 
