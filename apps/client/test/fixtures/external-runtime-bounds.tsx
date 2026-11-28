@@ -5,6 +5,7 @@ import type {
   CaptainOperationView,
   ConversationSummary,
   MachineView,
+  PlaceCapabilities,
   ProjectView,
   ProvidersView,
   TaskRunView,
@@ -375,6 +376,7 @@ function Fixture() {
               display: "/work/studio-app",
               name: "Studio App",
               projectId: "p-primary",
+              parent: { path: "/work", display: "/work" },
             },
             {
               machineId: "m-daemon",
@@ -382,6 +384,7 @@ function Fixture() {
               display: "/work/gpu-job",
               name: "GPU Job",
               projectId: "p-daemon",
+              parent: { path: "/work", display: "/work" },
             },
           ],
         },
@@ -414,7 +417,14 @@ function Fixture() {
   host.call = async <T,>(target: string, action: string, args?: unknown) => {
     if (target === "agents" && action === "runtimes") return { runtimes } as T;
     if (target === "places" && action === "capabilities")
-      return { git: true, gh: "missing", mkdir: true } as T;
+      return {
+        flavor: "posix",
+        home: "/home/developer",
+        git: true,
+        gh: "missing",
+        mkdir: true,
+        cloneParent: { path: "/work", display: "/work" },
+      } satisfies PlaceCapabilities as T;
     if (target === "places" && action === "resolve") {
       const raw = (args as { raw?: string } | undefined)?.raw ?? "";
       return { path: raw, display: raw, exists: true, directory: true } as T;
