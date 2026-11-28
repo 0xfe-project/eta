@@ -440,6 +440,16 @@ describe("external runtime rule 2: single-machine only, no cross-machine use", (
       agentId: primaryClaude.id,
     });
 
+    // Another agent's home workspace takes no external agent, on its machine or off it.
+    const adaHome = await r.group(ada.homeProjectId, [ada.id]);
+    for (const agent of [primaryClaude, laptopAcp])
+      await expect(
+        r.client.call("conversations", "invite", {
+          conversationId: adaHome.id,
+          agentId: agent.id,
+        }),
+      ).rejects.toThrow(/another agent's home workspace/);
+
     // Captain propose_group refuses cross-machine external agents on existing and new directories.
     const { conversationId: captain } = await r.host.product.captain.direct();
     await expect(

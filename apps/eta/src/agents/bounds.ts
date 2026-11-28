@@ -3,7 +3,10 @@ import type { ConversationStore } from "../conversations/store";
 import type { MachineStore } from "../machines/store";
 import type { ProjectRecord, ProjectStore } from "../projects/store";
 import type { AgentRecord } from "./store";
-import { isExternalRuntime } from "@eta/client-contracts";
+import {
+  externalAgentProjectBlock,
+  isExternalRuntime,
+} from "@eta/client-contracts";
 
 /** Readable label for a machine id, falling back to the raw id when its row is gone. */
 function machineLabel(machines: MachineStore, machineId: string): string {
@@ -49,15 +52,13 @@ export function externalAgentProjectError(
   project: Pick<ProjectRecord, "kind" | "ownerAgentId" | "machineId">,
   machines: MachineStore,
 ): string | undefined {
-  if (!isExternalRuntime(agent.runtime)) return undefined;
-  if (agent.machineId === null)
+  const block = externalAgentProjectBlock(agent, project);
+  if (block === "unpinned")
     return `${agent.name} runs on ${agent.runtime} and must be pinned to a machine`;
-  if (project.kind === "agent_home") {
-    if (project.ownerAgentId === agent.id) return undefined;
+  if (block === "foreign_home")
     return `${agent.name} runs on ${agent.runtime} and cannot be used in another agent's home workspace`;
-  }
-  if (agent.machineId !== project.machineId)
-    return `${agent.name} runs on ${agent.runtime} (${machineLabel(machines, agent.machineId)}), so it cannot be used in a project on ${machineLabel(machines, project.machineId)}`;
+  if (block === "other_machine")
+    return `${agent.name} runs on ${agent.runtime} (${machineLabel(machines, agent.machineId!)}), so it cannot be used in a project on ${machineLabel(machines, project.machineId)}`;
   return undefined;
 }
 

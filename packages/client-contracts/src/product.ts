@@ -387,6 +387,31 @@ export function isExternalRuntime(runtime: AgentRuntime): boolean {
   return runtime !== "eta";
 }
 
+/** Why an external agent cannot be in a project: the host and the clients read it the same way. */
+export type ExternalAgentProjectBlock =
+  | "unpinned"
+  | "foreign_home"
+  | "other_machine";
+
+/**
+ * Whether an agent is forbidden from a project under the single-machine bounds of external
+ * runtimes, or undefined when it may be there. Built-in `"eta"` agents are never blocked.
+ *
+ * - An external agent not pinned to a machine is blocked everywhere.
+ * - On an `agent_home` project only its owner may be present.
+ * - On any other project it must be pinned to the project's own machine.
+ */
+export function externalAgentProjectBlock(
+  agent: Pick<AgentView, "id" | "runtime" | "machineId">,
+  project: Pick<ProjectView, "kind" | "ownerAgentId" | "machineId">,
+): ExternalAgentProjectBlock | undefined {
+  if (!isExternalRuntime(agent.runtime)) return undefined;
+  if (agent.machineId === null) return "unpinned";
+  if (project.kind === "agent_home")
+    return project.ownerAgentId === agent.id ? undefined : "foreign_home";
+  return agent.machineId === project.machineId ? undefined : "other_machine";
+}
+
 /** A model an external runtime can run, in its own names. */
 export interface AgentRuntimeModel {
   /** What its `--model` takes; an agent stores it as `runtime:id`. */

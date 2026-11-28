@@ -17,7 +17,7 @@ import {
 import { sendShortcut } from "../../components/eta-editor";
 import { control, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
-import { agentAllowedOnMachine } from "../../services/agent-machine";
+import { agentAllowedInProject } from "../../services/agent-machine";
 import { useHost } from "../../services/host";
 import { createDescription, DescriptionBox } from "./description-box";
 import { Segmented } from "./segmented";
@@ -54,20 +54,18 @@ export function NewTask(props: {
       ? groups().find((entry) => entry.id === chosenId)
       : undefined;
   };
-  const projectMachineId = () => {
+  const project = () => {
     const projectId = effectiveGroup()?.projectId;
-    if (!projectId) return undefined;
-    const project = host.projects().find((entry) => entry.id === projectId);
-    return project && project.kind !== "agent_home"
-      ? project.machineId
+    return projectId
+      ? host.projects().find((entry) => entry.id === projectId)
       : undefined;
   };
   const eligiblePeople = () => {
     const group = effectiveGroup();
-    const machineId = projectMachineId();
+    const target = project();
     const allowed = host
       .people()
-      .filter((entry) => agentAllowedOnMachine(entry, machineId));
+      .filter((entry) => agentAllowedInProject(entry, target));
     if (group === undefined) return allowed;
     const members = new Set(group.participants.map((member) => member.agentId));
     return allowed.filter((entry) => members.has(entry.id));

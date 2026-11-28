@@ -234,6 +234,18 @@ const projects: ProjectView[] = [
     createdAt: now,
     updatedAt: now,
   },
+  {
+    id: "p-home-eta",
+    machineId: "m-primary",
+    path: "/agents/ada",
+    display: "/agents/ada",
+    name: "Ada",
+    kind: "agent_home",
+    ownerAgentId: "a-eta",
+    archived: false,
+    createdAt: now,
+    updatedAt: now,
+  },
 ];
 
 const primaryGroup: ConversationSummary = {
@@ -255,6 +267,16 @@ const primaryGroup: ConversationSummary = {
   ],
   createdAt: now,
   updatedAt: now,
+};
+
+const homeChat: ConversationSummary = {
+  ...primaryGroup,
+  id: "c-home",
+  projectId: "p-home-eta",
+  name: "Ada",
+  participants: [
+    { agentId: "a-eta", sessionId: null, lastSeq: 0, status: "idle" },
+  ],
 };
 
 const run: TaskRunView = {
@@ -388,7 +410,7 @@ function Fixture() {
       conversations: {
         version: 1,
         revisions: {},
-        sections: { list: [primaryGroup] },
+        sections: { list: [primaryGroup, homeChat] },
       },
       tasks: {
         version: 1,
@@ -559,6 +581,20 @@ function Page(props: {
       ) : props.page === "invite" ? (
         <InviteAgents
           conversationId="c-primary"
+          members={[
+            {
+              agentId: "a-eta",
+              sessionId: null,
+              lastSeq: 0,
+              status: "idle",
+            },
+          ]}
+          layout="desktop"
+          onClose={noop}
+        />
+      ) : props.page === "invite-home" ? (
+        <InviteAgents
+          conversationId="c-home"
           members={[
             {
               agentId: "a-eta",

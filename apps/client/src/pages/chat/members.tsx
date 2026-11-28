@@ -40,8 +40,8 @@ import {
 } from "../../components/tokens";
 import { formatLocale, uiText } from "../../i18n";
 import {
-  agentAllowedOnMachine,
-  onlyOnMachineNote,
+  agentAllowedInProject,
+  projectBlockNote,
 } from "../../services/agent-machine";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
@@ -201,15 +201,12 @@ export function InviteAgents(props: {
   const selected = signal<string[]>([]);
   const saving = signal(false);
   const agentsLoad = useLoadState({ targets: () => ["agents"] });
-  const projectMachineId = () => {
+  const project = () => {
     const conversation = host
       .conversations()
       .find((entry) => entry.id === props.conversationId);
-    const project = conversation
+    return conversation
       ? host.projects().find((entry) => entry.id === conversation.projectId)
-      : undefined;
-    return project && project.kind !== "agent_home"
-      ? project.machineId
       : undefined;
   };
   const machines = () => host.list<MachineView>("machines");
@@ -220,10 +217,10 @@ export function InviteAgents(props: {
         (agent) => !props.members.some((member) => member.agentId === agent.id),
       );
   const inviteIds = () => {
-    const machineId = projectMachineId();
+    const target = project();
     return selected().filter((id) => {
       const found = candidates().find((agent) => agent.id === id);
-      return found !== undefined && agentAllowedOnMachine(found, machineId);
+      return found !== undefined && agentAllowedInProject(found, target);
     });
   };
   async function invite() {
@@ -297,7 +294,7 @@ export function InviteAgents(props: {
           <Each of={candidates()} key={(agent) => agent.id}>
             {(agent, index) => {
               const note = () =>
-                onlyOnMachineNote(agent(), projectMachineId(), machines());
+                projectBlockNote(agent(), project(), machines());
               const disabled = () => note() !== undefined;
               return (
                 <CheckControl

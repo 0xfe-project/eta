@@ -218,3 +218,19 @@ test("modelWarning shows See it in Runtimes instead of Go to model services for 
   await eta.waitFor("text:open modelServices");
   expect(eta.texts()).not.toContain("open Runtimes");
 });
+
+test("InviteAgents disables external agents in another agent's home workspace", async () => {
+  const app = await openPage("invite-home");
+  await app.waitFor("label:PrimaryClaude");
+  expect(app.enabled("label:PrimaryClaude")).toBe(false);
+  expect(app.enabled("label:DaemonAcp")).toBe(false);
+  expect(app.enabled("label:EtaMissingModel")).toBe(true);
+  expect(app.texts()).toContain("Only in its own workspace");
+});
+
+test("InviteAgents says an agent without a machine is not pinned", async () => {
+  const app = await openPage("invite");
+  await app.waitFor("label:BrokenNullClaude");
+  expect(app.enabled("label:BrokenNullClaude")).toBe(false);
+  expect(app.texts()).toContain("Not pinned to a machine");
+});
