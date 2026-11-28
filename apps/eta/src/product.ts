@@ -26,6 +26,7 @@ import type {
 } from "@eta/server";
 import type { Database } from "bun:sqlite";
 import type { SiteLimits } from "./artifacts/files";
+import type { Prompt } from "./channels/decisions";
 import type { ChannelFetch } from "./channels/service";
 import type { DaemonBuilds } from "./machines/builds";
 import type { SshRunner } from "./machines/install";
@@ -67,6 +68,7 @@ import { CaptainService } from "./captain/service";
 import { CaptainStore } from "./captain/store";
 import { CaptainSupervisor } from "./captain/supervisor";
 import { captainSessionTools } from "./captain/tools";
+import { createDecisions } from "./channels/decisions";
 import { channelsPlugin } from "./channels/plugin";
 import { ChannelService } from "./channels/service";
 import { ChannelStore } from "./channels/store";
@@ -1018,6 +1020,34 @@ export function createProduct(options: {
   later.captainSupervisor = captainSupervisor;
   // Chat channels: direct messages from people on a channel's list, written into a conversation
   // as rows of the system (never of the user) that say where they came from.
+  const answerCaptainInbox: Parameters<
+    typeof captainSessionTools
+  >[0]["answerInbox"] = async (interactionId, response) =>
+    await inbox.answerWith(
+      interactionId,
+      response,
+      async (sessionId, questionId, value) => {
+        const machine = router.machineOf(sessionId);
+        if (machine !== undefined) {
+          const result = (await router.forward("answer", {
+            session: sessionId,
+            questionId,
+            response: value,
+          })) as { answered?: unknown } | undefined;
+          return result?.answered === true;
+        }
+        const managed = await running?.sessions.session(sessionId);
+        return managed?.session.ask?.answer(questionId, value) === true;
+      },
+    );
+
+  const channelDecisions = createDecisions({
+    board,
+    timeline,
+    inbox,
+    answer: async (interactionId, response) =>
+      await answerCaptainInbox(interactionId, response),
+  });
   const channels = new ChannelService({
     store: new ChannelStore(db, secretKey, options.channels?.now ?? now),
     adapters: [
@@ -1077,6 +1107,7 @@ export function createProduct(options: {
         attachments: files,
       });
     },
+    decisions: channelDecisions,
     changed: () => wire?.pushNow("channels"),
     warn,
     now: options.channels?.now ?? now,
@@ -1213,27 +1244,6 @@ export function createProduct(options: {
   const artifactRoutes = createArtifactRoutes(artifacts);
   const attachmentRoutes = createAttachmentRoutes(attachments);
 
-  const answerCaptainInbox: Parameters<
-    typeof captainSessionTools
-  >[0]["answerInbox"] = async (interactionId, response) =>
-    await inbox.answerWith(
-      interactionId,
-      response,
-      async (sessionId, questionId, value) => {
-        const machine = router.machineOf(sessionId);
-        if (machine !== undefined) {
-          const result = (await router.forward("answer", {
-            session: sessionId,
-            questionId,
-            response: value,
-          })) as { answered?: unknown } | undefined;
-          return result?.answered === true;
-        }
-        const managed = await running?.sessions.session(sessionId);
-        return managed?.session.ask?.answer(questionId, value) === true;
-      },
-    );
-
   const taskAsks = new TaskAsks({
     tasks: taskRows,
     runs: runRows,
@@ -1252,6 +1262,33 @@ export function createProduct(options: {
     timeoutMs: options.tasks?.askTimeoutMs,
   });
   inbox.onOpened((interaction) => taskAsks.opened(interaction));
+  // What waits on a person is offered, with buttons, to the channels that write into its conversation.
+  const announceToChannels = (
+    conversationId: string | null,
+    prompt: Prompt,
+  ) => {
+    const conversation =
+      conversationId === null ? undefined : conversations.get(conversationId);
+    if (conversation === undefined) return;
+    void channels.announce(
+      conversation.kind === "captain"
+        ? { kind: "captain" }
+        : { kind: "group", id: conversation.id },
+      prompt,
+    );
+  };
+  board.onDrafted((draft) =>
+    announceToChannels(
+      draft.conversationId,
+      channelDecisions.draftPrompt(draft),
+    ),
+  );
+  inbox.onOpened((interaction) =>
+    announceToChannels(
+      interaction.conversationId,
+      channelDecisions.questionPrompt(interaction),
+    ),
+  );
 
   // Each feature that adds tools, tool middleware or a question observer to sessions is one entry
   // here; the order is the order its tools and middleware are installed in.

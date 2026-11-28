@@ -17,6 +17,11 @@
  * - Reading: first enable drops the backlog; the offset survives a restart and a crash between
  *   writing and saving it does not write the message twice; 401, 409, 429, a network error and a
  *   missing target each show as their own status.
+ * - Talking back: the bot's command menu is set when a reader connects; `/help` and `/pending`
+ *   from a listed sender are answered and written nowhere; a task draft or an agent's question is
+ *   offered with buttons; a press from a listed sender is acknowledged and does what the app's own
+ *   confirm / discard / answer does; none of it is read twice after a restart, and a sender who is
+ *   not listed gets nothing and changes nothing.
  * - The token is in no view, no log line, no error and not in the clear in the database.
  * - `web.privateNetwork`: refused by default, let through when the list opens it.
  */
@@ -31,6 +36,7 @@ import type { ChannelsTuning } from "../src/product";
 import { Buffer } from "node:buffer";
 import { describe, expect, it } from "vitest";
 import { until } from "./support/client";
+import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
 const TOKEN = "123456:GOOD-token_abc";
@@ -56,6 +62,12 @@ interface Update {
       file_size?: number;
     };
   };
+  callback_query?: {
+    id: string;
+    from: { id: number; is_bot?: boolean };
+    data?: string;
+    message?: { message_id: number; chat: { type: string } };
+  };
 }
 
 /** A file Telegram holds: what `getFile` answers and what the file URL serves. */
@@ -78,6 +90,33 @@ const dm = (id: number, from: number, text: string, name = "Ann"): Update => ({
     text,
   },
 });
+
+/** A press of a button under a message the bot sent, in a private chat. */
+const press = (
+  id: number,
+  from: number,
+  data: string,
+  messageId = 100,
+  callbackId = `cb-${id}`,
+): Update => ({
+  update_id: id,
+  callback_query: {
+    id: callbackId,
+    from: { id: from, is_bot: false },
+    data,
+    message: { message_id: messageId, chat: { type: "private" } },
+  },
+});
+
+/** The buttons under a message the bot sent. */
+const buttonsOf = (params: Record<string, unknown>) =>
+  (
+    (
+      params.reply_markup as
+        | { inline_keyboard: { text: string; callback_data: string }[][] }
+        | undefined
+    )?.inline_keyboard ?? []
+  ).flat();
 
 /** The Bot API, the part channels use: `getMe`, and `getUpdates` with its offset semantics. */
 function telegram(token = TOKEN) {
@@ -147,6 +186,8 @@ function telegram(token = TOKEN) {
           result: { file_path: held.path, file_size: held.bytes.length },
         });
       }
+      // Everything else a bot does (menu, messages, acknowledging a press) is accepted.
+      if (method !== "getUpdates") return json({ ok: true, result: true });
       const offset = Number(params.offset ?? 0);
       if (offset === -1) {
         const last = updates.at(-1);
@@ -162,6 +203,14 @@ function telegram(token = TOKEN) {
     }) as ChannelFetch,
     pollCalls: (): number =>
       calls.filter((sent) => sent.method === "getUpdates").length,
+    /** The parameters of every call of this method, in order. */
+    of: (method: string): Record<string, unknown>[] =>
+      calls.filter((sent) => sent.method === method).map((sent) => sent.params),
+    /** The messages the bot sent. */
+    sent: (): Record<string, unknown>[] =>
+      calls
+        .filter((sent) => sent.method === "sendMessage")
+        .map((sent) => sent.params),
   };
   return bot;
 }
@@ -207,10 +256,12 @@ const bytesOf = (...values: number[]): Uint8Array => new Uint8Array(values);
 async function setup(
   bot: Bot = telegram(),
   tuning: Partial<ChannelsTuning> = {},
+  extra: NonNullable<Parameters<typeof world>[0]> = {},
 ) {
   const clock = { now: 1_000_000 };
   const warnings: string[] = [];
   const w = await world({
+    ...extra,
     captain: true,
     tasks: { runs: false },
     warn: (message) => warnings.push(message),
@@ -793,6 +844,7 @@ describe("reading", () => {
       t.bot.calls.map((sent) => [sent.method, sent.params.offset]),
     ).toEqual([
       ["getMe", undefined],
+      ["setMyCommands", undefined],
       ["getUpdates", -1],
       ["getUpdates", 3],
     ]);
@@ -837,6 +889,7 @@ describe("reading", () => {
     const after = t.bot.calls.slice(before);
     expect(after.map((sent) => [sent.method, sent.params.offset])).toEqual([
       ["getMe", undefined],
+      ["setMyCommands", undefined],
       ["getUpdates", 3],
     ]);
 
@@ -1288,6 +1341,306 @@ describe("pictures", () => {
     } finally {
       await server.stop(true);
     }
+  });
+});
+
+describe("talking back", () => {
+  /** A group with Ada in it, and a channel that writes there, connected. */
+  async function inGroup(t: Awaited<ReturnType<typeof setup>>) {
+    const ada = await t.w.agent("Ada");
+    const project = await t.w.project();
+    const group = await t.w.group(project.id, [ada.id], "login");
+    await t.w.watch(group.id);
+    const channel = await t.add({ target: { kind: "group", id: group.id } });
+    await t.channels.tick();
+    const draft = (conversationId = group.id) =>
+      t.w.host.product.board.draft({
+        conversationId,
+        agentId: ada.id,
+        draft: {
+          title: "Fix login",
+          goal: "Users can sign in again",
+          acceptance: "The sign-in test passes",
+          workspace: "local",
+        },
+      });
+    return { ada, project, group, channel, draft };
+  }
+
+  const tasks = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.w.host.db.query("SELECT COUNT(*) AS n FROM task").get();
+  /** Read from the database: the rows a client holds arrive a moment after the write. */
+  const rowOf = (t: Awaited<ReturnType<typeof setup>>, id: string) =>
+    t.w.host.db
+      .query<{ kind: string; data: string; conversation_id: string }, [string]>(
+        "SELECT kind, data, conversation_id FROM message WHERE id = ?",
+      )
+      .get(id)!;
+  const kindOf = (
+    t: Awaited<ReturnType<typeof setup>>,
+    conversationId: string,
+    id: string,
+  ) => {
+    const row = rowOf(t, id);
+    return row.conversation_id === conversationId ? row.kind : undefined;
+  };
+  const cursorOf = (t: Awaited<ReturnType<typeof setup>>, id: string) =>
+    t.w.host.db
+      .query<{ cursor: string }, [string]>(
+        "SELECT cursor FROM channel WHERE id = ?",
+      )
+      .get(id)!.cursor;
+
+  it("sets the command menu when a reader connects, and again after a restart", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    expect(
+      t.bot
+        .of("setMyCommands")
+        .map((sent) =>
+          (sent.commands as { command: string }[]).map((c) => c.command),
+        ),
+    ).toEqual([["help", "pending"]]);
+    expect(t.bot.of("setMyCommands")[0]!.commands).toEqual([
+      { command: "help", description: "List what this bot can do" },
+      {
+        command: "pending",
+        description: "Show what is waiting for your decision in eta",
+      },
+    ]);
+    await t.channels.stop();
+    t.channels.start();
+    await t.channels.tick();
+    expect(t.bot.of("setMyCommands")).toHaveLength(2);
+  });
+
+  it("answers /help from a listed sender with the commands, and writes nothing", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    t.bot.updates.push(
+      dm(1, 42, "/help"),
+      dm(2, 42, "/help@my_bot"),
+      dm(3, 42, "/start"),
+      dm(4, 42, "/nope now"),
+    );
+    await t.channels.tick();
+    const sent = t.bot.sent();
+    expect(sent).toHaveLength(4);
+    for (const message of sent) expect(message.chat_id).toBe(42);
+    for (const message of sent.slice(0, 3)) {
+      expect(String(message.text)).toContain("/help - ");
+      expect(String(message.text)).toContain("/pending - ");
+      expect(String(message.text)).not.toContain("There is no command");
+    }
+    expect(String(sent[3]!.text)).toContain("There is no command /nope.");
+    expect(t.w.rows(t.conversationId)).toEqual([]);
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      droppedCount: 0,
+      lastMessageAt: null,
+    });
+    expect(cursorOf(t, channel.id)).toBe("5");
+  });
+
+  it("drops /help from a sender who is not listed: no reply, counted", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    t.bot.updates.push(dm(1, 7, "/help", "Mallory"), dm(2, 7, "/pending"));
+    await t.channels.tick();
+    expect(t.bot.sent()).toEqual([]);
+    expect(t.view(channel.id).droppedCount).toBe(2);
+    expect(t.w.rows(t.conversationId)).toEqual([]);
+  });
+
+  it("offers a task draft with buttons, and /pending offers what still waits", async () => {
+    const t = await setup();
+    const { draft } = await inGroup(t);
+    t.bot.updates.push(dm(1, 42, "/pending"));
+    await t.channels.tick();
+    expect(t.bot.sent().map((message) => message.text)).toEqual([
+      "Nothing is waiting for you.",
+    ]);
+
+    const row = draft();
+    await until(() => t.bot.sent().length === 2);
+    const offered = t.bot.sent()[1]!;
+    expect(offered.chat_id).toBe(42);
+    expect(String(offered.text)).toContain("Fix login");
+    expect(buttonsOf(offered)).toEqual([
+      { text: "Accept", callback_data: `d:${row.id}:y` },
+      { text: "Discard", callback_data: `d:${row.id}:n` },
+    ]);
+    for (const button of buttonsOf(offered))
+      expect(Buffer.byteLength(button.callback_data)).toBeLessThanOrEqual(64);
+
+    t.bot.updates.push(dm(2, 42, "/pending"));
+    await t.channels.tick();
+    expect(t.bot.sent()[2]).toEqual(offered);
+  });
+
+  it("makes the task when a listed sender presses Accept, acknowledges it, and does not answer again after a restart", async () => {
+    const t = await setup();
+    const { group, channel, draft } = await inGroup(t);
+    const row = draft();
+    await until(() => t.bot.sent().length === 1);
+
+    t.bot.updates.push(press(1, 42, `d:${row.id}:y`, 55, "cb-accept"));
+    await t.channels.tick();
+    expect(t.bot.of("answerCallbackQuery")).toEqual([
+      {
+        callback_query_id: "cb-accept",
+        text: expect.stringContaining("Accepted: #1 Fix login"),
+      },
+    ]);
+    expect(t.bot.of("editMessageReplyMarkup")).toEqual([
+      { chat_id: 42, message_id: 55, reply_markup: { inline_keyboard: [] } },
+    ]);
+    expect(tasks(t)).toEqual({ n: 1 });
+    expect(kindOf(t, group.id, row.id)).toBe("task_card");
+    // The press moved the read position like a message does.
+    expect(cursorOf(t, channel.id)).toBe("2");
+
+    // Restart: the same update is offered again by Telegram's side, and the offset passes it.
+    await t.channels.stop();
+    t.channels.start();
+    t.bot.updates.push(press(1, 42, `d:${row.id}:y`, 55, "cb-accept"));
+    await t.channels.tick();
+    expect(t.bot.of("answerCallbackQuery")).toHaveLength(1);
+    expect(tasks(t)).toEqual({ n: 1 });
+
+    // A crash before the offset was saved: the press is read again, the task is still one.
+    t.w.host.db
+      .query("UPDATE channel SET cursor = '1' WHERE id = ?")
+      .run(channel.id);
+    t.bot.updates.push(press(1, 42, `d:${row.id}:y`, 55, "cb-accept"));
+    await t.channels.stop();
+    t.channels.start();
+    await t.channels.tick();
+    expect(t.bot.of("answerCallbackQuery")).toHaveLength(2);
+    expect(tasks(t)).toEqual({ n: 1 });
+  });
+
+  it("discards the draft when a listed sender presses Discard", async () => {
+    const t = await setup();
+    const { group, draft } = await inGroup(t);
+    const row = draft();
+    await until(() => t.bot.sent().length === 1);
+    t.bot.updates.push(press(1, 42, `d:${row.id}:n`));
+    await t.channels.tick();
+    expect(t.bot.of("answerCallbackQuery")).toEqual([
+      {
+        callback_query_id: "cb-1",
+        text: expect.stringContaining("Discarded"),
+      },
+    ]);
+    expect(tasks(t)).toEqual({ n: 0 });
+    expect(JSON.parse(rowOf(t, row.id).data).discarded).toBe(true);
+    expect(kindOf(t, group.id, row.id)).toBe("task_draft");
+  });
+
+  it("drops a press from a sender who is not listed: not acknowledged, nothing decided", async () => {
+    const t = await setup();
+    const { group, channel, draft } = await inGroup(t);
+    const row = draft();
+    await until(() => t.bot.sent().length === 1);
+    t.bot.updates.push(press(1, 7, `d:${row.id}:y`));
+    await t.channels.tick();
+    expect(t.bot.of("answerCallbackQuery")).toEqual([]);
+    expect(t.bot.of("editMessageReplyMarkup")).toEqual([]);
+    expect(tasks(t)).toEqual({ n: 0 });
+    expect(kindOf(t, group.id, row.id)).toBe("task_draft");
+    expect(t.view(channel.id).droppedCount).toBe(1);
+  });
+
+  it("refuses a press for a draft of another conversation, and says so", async () => {
+    const t = await setup();
+    const { ada, project, draft } = await inGroup(t);
+    const other = await t.w.group(project.id, [ada.id], "elsewhere");
+    const row = draft(other.id);
+    t.bot.updates.push(press(1, 42, `d:${row.id}:y`));
+    await t.channels.tick();
+    expect(t.bot.of("answerCallbackQuery")).toEqual([
+      {
+        callback_query_id: "cb-1",
+        text: expect.stringContaining("not here any more"),
+      },
+    ]);
+    expect(tasks(t)).toEqual({ n: 0 });
+    expect(kindOf(t, other.id, row.id)).toBe("task_draft");
+    // A button this bot never made.
+    t.bot.updates.push(press(2, 42, "z:whatever"));
+    await t.channels.tick();
+    expect(t.bot.of("answerCallbackQuery")[1]!.text).toContain(
+      "not one this bot",
+    );
+  });
+
+  it("offers an agent's question with its options, and a press answers it for the run that waits", async () => {
+    const { models } = scriptedModels((request) =>
+      request.lastRole === "toolResult"
+        ? say(`Chose: ${request.last}`)
+        : call(
+            "ask_user",
+            {
+              question: "Which colour?",
+              options: [{ title: "red" }, { title: "blue" }],
+            },
+            "q-1",
+          ),
+    );
+    const t = await setup(telegram(), {}, { models });
+    const { group } = await inGroup(t);
+    const sent = await t.w.send(group.id, "paint it");
+    await until(() => t.bot.sent().length === 1);
+    const offered = t.bot.sent()[0]!;
+    expect(offered.chat_id).toBe(42);
+    expect(String(offered.text)).toContain("Which colour?");
+    expect(buttonsOf(offered).map((button) => button.text)).toEqual([
+      "red",
+      "blue",
+      "No answer",
+    ]);
+
+    t.bot.updates.push(
+      press(1, 42, buttonsOf(offered)[0]!.callback_data, 7, "cb-q"),
+    );
+    await t.channels.tick();
+    expect(t.bot.of("answerCallbackQuery")).toEqual([
+      { callback_query_id: "cb-q", text: "Answered: red" },
+    ]);
+    const done = await t.w.settled(group.id, sent.replies[0]!.id);
+    expect(done.text).toContain("red");
+  });
+
+  it("warns, without the token, when Telegram refuses an acknowledgement, and still moves on", async () => {
+    const t = await setup();
+    const { channel, draft } = await inGroup(t);
+    const row = draft();
+    await until(() => t.bot.sent().length === 1);
+    t.bot.fail.set("answerCallbackQuery", () =>
+      json(
+        {
+          ok: false,
+          error_code: 400,
+          description: "Bad Request: query is too old",
+        },
+        400,
+      ),
+    );
+    t.bot.updates.push(press(1, 42, `d:${row.id}:y`));
+    await t.channels.tick();
+    expect(t.view(channel.id).status).toBe("connected");
+    expect(
+      t.warnings.some((warning) => warning.includes("acknowledging a button")),
+    ).toBe(true);
+    expect(t.warnings.join("\n")).not.toContain(TOKEN);
+    expect(cursorOf(t, channel.id)).toBe("2");
+    // The press is not read again.
+    await t.channels.tick();
+    expect(t.bot.of("answerCallbackQuery")).toHaveLength(1);
   });
 });
 

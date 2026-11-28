@@ -1,10 +1,11 @@
 /**
- * Telegram adapter: reads a bot's direct messages (text, photos, images sent as files) with the
- * Bot API's `getUpdates` long poll, so no public address is needed.
+ * Telegram adapter: reads a bot's direct messages (text, photos, images sent as files) and button
+ * presses with the Bot API's `getUpdates` long poll, so no public address is needed.
  *
- * - Only `message` updates are read (`allowed_updates`). Group and channel messages, edits, other
- *   media, and messages from bots (this one included) are left out here, so the service never
- *   sees them.
+ * - Only `message` and `callback_query` updates are read (`allowed_updates`). Group and channel
+ *   messages, edits, other media, and anything from bots (this one included) are left out here, so
+ *   the service never sees them. A text that starts with `/` carries its command.
+ * - A direct chat's id is its user's id, so the sender id is also where a reply goes.
  * - A picture is not downloaded here: the message carries `download`, which the service calls once
  *   the sender is let in. `getFile` gives a path, and the file is read from
  *   `/file/bot<token>/<path>` (the token is in that URL like in every Bot API URL). Telegram hands
@@ -15,6 +16,10 @@
  */
 import type {
   ChannelAdapter,
+  ChannelButton,
+  ChannelCallback,
+  ChannelCommand,
+  ChannelEvent,
   ChannelHttp,
   ChannelImage,
   ChannelMessage,
@@ -35,6 +40,9 @@ const TOKEN_FORMAT = /^\d+:[\w-]+$/;
 const SENDER_FORMAT = /^\d+$/;
 /** A `file_path` Telegram returns: folders and a name, nothing that climbs out of `/file/bot<token>/`. */
 const FILE_PATH_FORMAT = /^[\w-]+(?:\/[\w.-]+)*$/;
+const UPDATES = ["message", "callback_query"];
+/** `/name`, `/name@bot`, `/name args`: what a command in a direct chat looks like. */
+const COMMAND_FORMAT = /^\/(\w{1,32})(?:@\w+)?(?:\s([\s\S]*))?$/;
 
 export interface TelegramOptions {
   /** Seconds Telegram holds an empty `getUpdates` open; 0 answers at once. */
@@ -72,6 +80,12 @@ interface TelegramUpdate {
       mime_type?: string;
       file_size?: number;
     };
+  };
+  callback_query?: {
+    id: string;
+    from: TelegramUser;
+    data?: string;
+    message?: { message_id: number; chat: { type: string } };
   };
 }
 
@@ -135,7 +149,7 @@ export function createTelegramAdapter(
             api,
             token,
             "getUpdates",
-            { offset: -1, timeout: 0, allowed_updates: ["message"] },
+            { offset: -1, timeout: 0, allowed_updates: UPDATES },
           );
           const last = updates.at(-1);
           // Offset 0 reads whatever waits, so "0" is a position too: nothing was waiting.
@@ -150,20 +164,50 @@ export function createTelegramAdapter(
             {
               offset: Number(cursor),
               timeout: longPollSeconds,
-              allowed_updates: ["message"],
+              allowed_updates: UPDATES,
             },
             longPollSeconds * 1000 + REQUEST_SLACK_MS,
           );
-          const messages: ChannelMessage[] = [];
+          const events: ChannelEvent[] = [];
           let next = cursor;
           for (const update of updates) {
             next = String(update.update_id + 1);
-            const message = messageOf(update, me.id, (image) =>
+            const event = eventOf(update, me.id, (image) =>
               download(http, api, token, image),
             );
-            if (message !== undefined) messages.push(message);
+            if (event !== undefined) events.push(event);
           }
-          return { messages, cursor: next };
+          return { events, cursor: next };
+        },
+        setCommands: async (commands: readonly ChannelCommand[]) => {
+          await call<boolean>(http, api, token, "setMyCommands", {
+            commands: commands.map(({ name, description }) => ({
+              command: name,
+              description,
+            })),
+          });
+        },
+        send: async (to, text, buttons) => {
+          await call<unknown>(http, api, token, "sendMessage", {
+            chat_id: Number(to),
+            text,
+            ...(buttons === undefined || buttons.length === 0
+              ? {}
+              : { reply_markup: { inline_keyboard: keyboardOf(buttons) } }),
+          });
+        },
+        answer: async (callbackId, text) => {
+          await call<boolean>(http, api, token, "answerCallbackQuery", {
+            callback_query_id: callbackId,
+            ...(text === undefined ? {} : { text }),
+          });
+        },
+        clearButtons: async (to, messageRef) => {
+          await call<unknown>(http, api, token, "editMessageReplyMarkup", {
+            chat_id: Number(to),
+            message_id: Number(messageRef),
+            reply_markup: { inline_keyboard: [] },
+          });
         },
       };
     },
@@ -174,6 +218,47 @@ export function createTelegramAdapter(
 interface TelegramImage {
   fileId: string;
   size: number | undefined;
+}
+
+function keyboardOf(
+  buttons: readonly (readonly ChannelButton[])[],
+): { text: string; callback_data: string }[][] {
+  return buttons.map((row) =>
+    row.map((button) => ({ text: button.label, callback_data: button.data })),
+  );
+}
+
+/** What an update is to a channel, or undefined when it is not from a person in a direct chat. */
+function eventOf(
+  update: TelegramUpdate,
+  botId: number,
+  fetchImage: (
+    image: TelegramImage,
+  ) => (maxBytes: number) => Promise<Uint8Array>,
+): ChannelEvent | undefined {
+  return update.callback_query === undefined
+    ? messageOf(update, botId, fetchImage)
+    : callbackOf(update, botId);
+}
+
+function callbackOf(
+  update: TelegramUpdate,
+  botId: number,
+): ChannelCallback | undefined {
+  const query = update.callback_query;
+  if (query?.data === undefined || query.message === undefined)
+    return undefined;
+  if (query.message.chat.type !== "private") return undefined;
+  if (query.from.is_bot === true || query.from.id === botId) return undefined;
+  return {
+    kind: "callback",
+    id: String(update.update_id),
+    cursor: String(update.update_id + 1),
+    senderId: String(query.from.id),
+    callbackId: query.id,
+    data: query.data,
+    messageRef: String(query.message.message_id),
+  };
 }
 
 /** The message of an update, or undefined when it is not a direct text or picture message a person sent. */
@@ -192,13 +277,24 @@ function messageOf(
   const images = imagesOf(message, fetchImage);
   // A caption is the picture's text; on anything else (a video's, say) it is not read.
   if (message.text === undefined && images.length === 0) return undefined;
+  const command =
+    message.text === undefined ? null : COMMAND_FORMAT.exec(message.text);
   return {
+    kind: "message",
     id: String(update.update_id),
     cursor: String(update.update_id + 1),
     senderId: String(message.from.id),
     senderName: nameOf(message.from),
     text: message.text ?? message.caption ?? "",
     ...(images.length === 0 ? {} : { images }),
+    ...(command === null
+      ? {}
+      : {
+          command: {
+            name: command[1]!.toLowerCase(),
+            args: (command[2] ?? "").trim(),
+          },
+        }),
   };
 }
 

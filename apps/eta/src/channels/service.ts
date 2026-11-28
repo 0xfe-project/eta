@@ -25,6 +25,15 @@
  *   same after a restart, so one is never written twice. A token the platform refuses stops the
  *   reader (`needs_reauth`); a 409, a 429, the target being gone, and any other failure are
  *   retried with backoff.
+ * - **Talking back.** A reader that is connected has its bot's command menu set (`/help`,
+ *   `/pending`) every time it connects. A `/command` from a listed sender is answered here and
+ *   never written to a conversation. Prompts for what waits on a person (`announce`: a task draft,
+ *   an agent's question) go, with buttons, to the listed senders of the channels that write into
+ *   the conversation they belong to; a press is acknowledged, taken only from a listed sender and
+ *   only for that conversation (`decisions.ts` says what a press does), and its buttons come off.
+ *   A press moves the read position the way a message does, so a restart does not read it again.
+ *   A reply, acknowledgement or prompt the platform refuses is warned about and does not stop the
+ *   reader: a press too old to acknowledge would otherwise be read again forever.
  * - **Network.** Requests go through `safeFetch` with the user's proxy and the config's
  *   `web.privateNetwork` (`setPrivateNetwork`): closed until the user opens it in Settings › Network.
  *   Nothing the service stores, logs or returns holds the token.
@@ -39,12 +48,15 @@ import type {
 import type { PrivateNetworkAccess } from "@searxng-js/sex-egress";
 import type {
   ChannelAdapter,
+  ChannelCallback,
+  ChannelCommand,
   ChannelFile,
   ChannelHttp,
   ChannelMessage,
   ChannelPoll,
   ChannelSession,
 } from "./adapter";
+import type { ChannelDecisions, Prompt } from "./decisions";
 import type { ChannelRecord, ChannelStore, StoredTarget } from "./store";
 import { AppError, safeFetch } from "@searxng-js/sex-egress";
 import { blockedHere, privateNetworkAccessOf, proxyFor } from "../web/service";
@@ -68,6 +80,17 @@ const MAX_SENDERS = 50;
 const MAX_ERROR = 500;
 const MAX_SENDER_NAME = 40;
 const USER_AGENT = "eta (+https://github.com/0xfe-project/eta)";
+/** What a platform shows a toast with: the shortest limit among them (Telegram: 200). */
+const MAX_TOAST = 200;
+
+/** The bot's command menu. `/start`, which a platform sends when a person first opens the bot, answers like `/help`. */
+export const CHANNEL_COMMANDS: readonly ChannelCommand[] = [
+  { name: "help", description: "List what this bot can do" },
+  {
+    name: "pending",
+    description: "Show what is waiting for your decision in eta",
+  },
+];
 
 export type ChannelFetch = (
   url: string,
@@ -96,6 +119,8 @@ export interface ChannelServiceOptions {
     images: ChannelFile[];
     data: { channel: ChannelMessageMark };
   }) => Promise<void>;
+  /** What a person can decide from a chat: the prompts, and what a button press does. */
+  decisions: ChannelDecisions;
   /** Say that the channel list moved. */
   changed: () => void;
   warn: (message: string) => void;
@@ -518,10 +543,14 @@ export class ChannelService {
         throw new ChannelAuthError(
           "The saved token cannot be read on this host; enter it again",
         );
-      reader.session ??= await this.#adapter(record.platform).open({
-        token,
-        http: this.#httpFor(reader),
-      });
+      if (reader.session === undefined) {
+        const session = await this.#adapter(record.platform).open({
+          token,
+          http: this.#httpFor(reader),
+        });
+        await session.setCommands(CHANNEL_COMMANDS);
+        reader.session = session;
+      }
       let cursor = record.cursor;
       if (cursor === null) {
         cursor = await reader.session.baseline();
@@ -530,7 +559,13 @@ export class ChannelService {
       }
       const poll = await reader.session.poll(cursor);
       if (reader.abort.signal.aborted) return;
-      await this.#receive(reader, record.platform, poll, outcome);
+      await this.#receive(
+        reader,
+        reader.session,
+        record.platform,
+        poll,
+        outcome,
+      );
       this.#settle(reader, "connected", null);
     } catch (error) {
       if (reader.abort.signal.aborted) return;
@@ -557,11 +592,12 @@ export class ChannelService {
   /** Writes what a poll returned; `outcome.touched` says a message was written or dropped. */
   async #receive(
     reader: Reader,
+    session: ChannelSession,
     platform: ChannelPlatform,
     poll: ChannelPoll,
     outcome: { touched: boolean },
   ): Promise<void> {
-    for (const message of poll.messages) {
+    for (const message of poll.events) {
       if (reader.abort.signal.aborted) return;
       // The list is read for each message: an edit applies to the next one.
       const record = this.#store.get(reader.id);
@@ -569,6 +605,16 @@ export class ChannelService {
       outcome.touched = true;
       if (!record.allowedSenders.includes(message.senderId)) {
         this.#store.recordDropped(reader.id, message.cursor);
+        continue;
+      }
+      if (message.kind === "callback") {
+        await this.#pressed(reader, session, record, message);
+        this.#store.setCursor(reader.id, message.cursor);
+        continue;
+      }
+      if (message.command !== undefined) {
+        await this.#command(reader, session, record, message);
+        this.#store.setCursor(reader.id, message.cursor);
         continue;
       }
       const conversationId = await this.#conversationOf(record.target);
@@ -599,6 +645,127 @@ export class ChannelService {
     }
     if (!reader.abort.signal.aborted)
       this.#store.setCursor(reader.id, poll.cursor);
+  }
+
+  /** A command from a listed sender: answered here, written nowhere. */
+  async #command(
+    reader: Reader,
+    session: ChannelSession,
+    record: ChannelRecord,
+    message: ChannelMessage,
+  ): Promise<void> {
+    const name = message.command?.name;
+    if (name === "pending") {
+      const prompts = this.#options.decisions.pending(
+        await this.#conversationOf(record.target),
+      );
+      if (prompts.length === 0)
+        await this.#say(
+          reader,
+          session,
+          message.senderId,
+          "Nothing is waiting for you.",
+        );
+      for (const prompt of prompts)
+        await this.#say(
+          reader,
+          session,
+          message.senderId,
+          prompt.text,
+          prompt.buttons,
+        );
+      return;
+    }
+    const known = name === "help" || name === "start";
+    await this.#say(
+      reader,
+      session,
+      message.senderId,
+      [
+        ...(known ? [] : [`There is no command /${name}.`, ""]),
+        "Commands:",
+        ...CHANNEL_COMMANDS.map(
+          (command) => `/${command.name} - ${command.description}`,
+        ),
+        "",
+        `Anything else you write here goes to ${record.name} in eta, for its agent to read.`,
+      ].join("\n"),
+    );
+  }
+
+  /** A button press from a listed sender, for the conversation the channel writes into. */
+  async #pressed(
+    reader: Reader,
+    session: ChannelSession,
+    record: ChannelRecord,
+    press: ChannelCallback,
+  ): Promise<void> {
+    const conversationId = await this.#conversationOf(record.target);
+    let told: string;
+    try {
+      told = await this.#options.decisions.decide(press.data, conversationId);
+    } catch (error) {
+      told = error instanceof Error ? error.message : String(error);
+    }
+    await this.#safely(reader, "acknowledging a button", () =>
+      session.answer(press.callbackId, told.slice(0, MAX_TOAST)),
+    );
+    await this.#safely(reader, "taking buttons off a message", () =>
+      session.clearButtons(press.senderId, press.messageRef),
+    );
+  }
+
+  async #say(
+    reader: Reader,
+    session: ChannelSession,
+    to: string,
+    text: string,
+    buttons?: Prompt["buttons"],
+  ): Promise<void> {
+    await this.#safely(reader, "sending a message", () =>
+      session.send(to, text, buttons),
+    );
+  }
+
+  /**
+   * Offer a prompt to the listed senders of every channel that writes into `target` and is
+   * connected. Never throws: a sender the platform refuses is warned about.
+   */
+  async announce(target: StoredTarget, prompt: Prompt): Promise<void> {
+    for (const reader of [...this.#readers.values()]) {
+      const record = this.#store.get(reader.id);
+      const session = reader.session;
+      if (record === undefined || !record.enabled || session === undefined)
+        continue;
+      if (
+        record.target.kind !== target.kind ||
+        (record.target.kind === "group" &&
+          target.kind === "group" &&
+          record.target.id !== target.id)
+      )
+        continue;
+      for (const sender of record.allowedSenders)
+        await this.#say(reader, session, sender, prompt.text, prompt.buttons);
+    }
+  }
+
+  /** A reply the platform refuses is warned about (the token cut out) and does not stop the reader. */
+  async #safely(
+    reader: Reader,
+    what: string,
+    work: () => Promise<unknown>,
+  ): Promise<void> {
+    try {
+      await work();
+    } catch (error) {
+      if (reader.abort.signal.aborted) return;
+      this.#options.warn(
+        `[eta] channel ${reader.id}: ${what} failed: ${scrub(
+          error instanceof Error ? error.message : String(error),
+          this.#store.token(reader.id),
+        ).slice(0, MAX_ERROR)}`,
+      );
+    }
   }
 
   #fail(reader: Reader, error: unknown, token: string | undefined): void {

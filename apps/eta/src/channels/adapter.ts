@@ -2,14 +2,17 @@
  * What a chat platform is to a channel: it checks what the user typed, connects, and turns the
  * platform's messages into `ChannelMessage`s. Nothing else in `channels/` knows Telegram.
  *
- * A session today reads by polling (the service asks for the messages after a cursor). A platform
- * that pushes adds another `kind` to `ChannelSession`, and replying adds a method to the session;
- * neither is here until a platform needs it.
+ * A session today reads by polling (the service asks for the events after a cursor). A platform
+ * that pushes adds another `kind` to `ChannelSession`. A new thing a person can send (an image,
+ * say) is one more member of `ChannelEvent`, with the same `id`, `cursor` and `senderId`, so the
+ * service's rules about who is heard and where the read position moves apply to it unchanged.
+ * Talking back is on the session: commands, text with buttons, answering a button press.
  */
 
 /** A direct message a person sent, as every platform reports it. */
 export interface ChannelMessage {
-  /** Unique among this account's messages (Telegram's update id). */
+  kind: "message";
+  /** Unique among this account's events (Telegram's update id). */
   id: string;
   /** The read position after this message. */
   cursor: string;
@@ -21,6 +24,8 @@ export interface ChannelMessage {
   text: string;
   /** Pictures the sender sent. Not downloaded yet: the service fetches them once the sender is let in. */
   images?: ChannelImage[] | undefined;
+  /** Set when the text is a `/command`: its name (no slash, no bot suffix) and what follows it. */
+  command?: { name: string; args: string } | undefined;
 }
 
 /** A picture's bytes, as the service hands them to the conversation. */
@@ -39,11 +44,40 @@ export interface ChannelImage {
   download: (maxBytes: number) => Promise<Uint8Array>;
 }
 
-export interface ChannelPoll {
-  /** Direct messages from people (text, or pictures with a caption); everything else the platform sent is already left out. */
-  messages: ChannelMessage[];
-  /** The read position after everything the call returned, messages left out included. */
+/** A person pressed a button the bot offered. */
+export interface ChannelCallback {
+  kind: "callback";
+  id: string;
   cursor: string;
+  senderId: string;
+  /** What `answer` takes, so the platform stops showing the press as pending. */
+  callbackId: string;
+  /** What the button carried, as `send` put it there. */
+  data: string;
+  /** The message that held the button, for `clearButtons`. */
+  messageRef: string;
+}
+
+export type ChannelEvent = ChannelMessage | ChannelCallback;
+
+export interface ChannelPoll {
+  /** What people sent; everything else the platform reported is already left out. */
+  events: ChannelEvent[];
+  /** The read position after everything the call returned, events left out included. */
+  cursor: string;
+}
+
+/** An entry of the bot's command menu. */
+export interface ChannelCommand {
+  /** Lowercase letters, digits and underscores, no slash. */
+  name: string;
+  description: string;
+}
+
+/** A button under a message. `data` comes back in a `ChannelCallback`; the platform limits its size (Telegram: 64 bytes). */
+export interface ChannelButton {
+  label: string;
+  data: string;
 }
 
 /** A session the service polls, again and again. */
@@ -51,8 +85,20 @@ interface ChannelPollSession {
   kind: "poll";
   /** The read position after everything already waiting: the backlog is dropped. */
   baseline: () => Promise<string>;
-  /** The messages after `cursor` (waits for some when there are none, if the platform can). */
+  /** The events after `cursor` (waits for some when there are none, if the platform can). */
   poll: (cursor: string) => Promise<ChannelPoll>;
+  /** Replace the bot's command menu. */
+  setCommands: (commands: readonly ChannelCommand[]) => Promise<void>;
+  /** Text to a sender's direct chat, with rows of buttons under it. */
+  send: (
+    to: string,
+    text: string,
+    buttons?: readonly (readonly ChannelButton[])[],
+  ) => Promise<void>;
+  /** Acknowledge a button press; `text` is shown to the person who pressed it. */
+  answer: (callbackId: string, text?: string) => Promise<void>;
+  /** Take the buttons off a message the bot sent to `to`. */
+  clearButtons: (to: string, messageRef: string) => Promise<void>;
 }
 
 export type ChannelSession = ChannelPollSession;
