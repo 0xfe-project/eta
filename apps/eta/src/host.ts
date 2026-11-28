@@ -19,6 +19,7 @@ import type { SiteLimits } from "./artifacts/files";
 import type { LlmOptions, LlmRuntime } from "./llm/runtime";
 import type { SshRunner } from "./machines/install";
 import type {
+  ChannelsTuning,
   ComposioTuning,
   FileWatchTuning,
   McpTuning,
@@ -93,6 +94,8 @@ export interface HostOptions {
   composio?: ComposioTuning;
   /** Test tuning for built-in RSS / Atom / JSON Feed polling triggers. */
   rss?: RssTuning;
+  /** Test tuning for the chat channels. */
+  channels?: ChannelsTuning;
   /** Test tuning for built-in inbound webhook triggers. */
   webhook?: WebhookTuning;
   /** Test tuning for built-in webpage / JSON API change-monitoring triggers. */
@@ -275,6 +278,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
       ...(options.mcp === undefined ? {} : { mcp: options.mcp }),
       ...(options.composio === undefined ? {} : { composio: options.composio }),
       ...(options.rss === undefined ? {} : { rss: options.rss }),
+      ...(options.channels === undefined ? {} : { channels: options.channels }),
       ...(options.webhook === undefined ? {} : { webhook: options.webhook }),
       ...(options.webMonitor === undefined
         ? {}

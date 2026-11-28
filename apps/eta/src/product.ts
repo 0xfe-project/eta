@@ -26,6 +26,7 @@ import type {
 } from "@eta/server";
 import type { Database } from "bun:sqlite";
 import type { SiteLimits } from "./artifacts/files";
+import type { ChannelFetch } from "./channels/service";
 import type { DaemonBuilds } from "./machines/builds";
 import type { SshRunner } from "./machines/install";
 import type { MachineRecord } from "./machines/store";
@@ -65,6 +66,10 @@ import { CaptainService } from "./captain/service";
 import { CaptainStore } from "./captain/store";
 import { CaptainSupervisor } from "./captain/supervisor";
 import { captainSessionTools } from "./captain/tools";
+import { channelsPlugin } from "./channels/plugin";
+import { ChannelService } from "./channels/service";
+import { ChannelStore } from "./channels/store";
+import { createTelegramAdapter } from "./channels/telegram";
 import {
   AttachmentStore,
   createAttachmentRoutes,
@@ -202,6 +207,20 @@ export interface RssTuning {
   backoffMaxMs?: number | undefined;
 }
 
+/** Test-only overrides for the chat channels' HTTP transport and readers. */
+export interface ChannelsTuning {
+  fetch?: ChannelFetch | undefined;
+  /** Another server in place of Telegram's. */
+  apiBase?: string | undefined;
+  allowPrivateNetwork?: boolean | undefined;
+  timeoutMs?: number | undefined;
+  now?: (() => number) | undefined;
+  timer?: boolean | undefined;
+  backoffBaseMs?: number | undefined;
+  backoffMaxMs?: number | undefined;
+  longPollSeconds?: number | undefined;
+}
+
 /** Test-only overrides for `WebhookTriggerProvider` inbound limits and clock. */
 export interface WebhookTuning {
   now?: (() => number) | undefined;
@@ -261,6 +280,8 @@ export interface Product {
   /** El Capitan's product service and its supervisor. */
   readonly captain: CaptainService;
   readonly captainSupervisor: CaptainSupervisor;
+  /** The chat channels; `tick()` runs one round of their readers. */
+  readonly channels: ChannelService;
   /** The routines' clock; `tick()` makes it look. */
   readonly scheduler: Scheduler;
   /** The routines: their rows and rules (`service.store`), trigger hub, and the runs Captain does. */
@@ -364,6 +385,8 @@ export function createProduct(options: {
   composio?: ComposioTuning | undefined;
   /** Test tuning for built-in RSS / Atom / JSON Feed polling triggers. */
   rss?: RssTuning | undefined;
+  /** Test tuning for the chat channels. */
+  channels?: ChannelsTuning | undefined;
   /** Test tuning for built-in inbound webhook triggers. */
   webhook?: WebhookTuning | undefined;
   /** Test tuning for built-in webpage / JSON API change-monitoring triggers. */
@@ -991,6 +1014,47 @@ export function createProduct(options: {
     changed: () => wire?.pushNow("captain"),
   });
   later.captainSupervisor = captainSupervisor;
+  // Chat channels: direct messages from people on a channel's list, written into a conversation
+  // as rows of the system (never of the user) that say where they came from.
+  const channels = new ChannelService({
+    store: new ChannelStore(db, secretKey, options.channels?.now ?? now),
+    adapters: [
+      createTelegramAdapter({
+        longPollSeconds: options.channels?.longPollSeconds,
+        apiBase: options.channels?.apiBase,
+      }),
+    ],
+    target: async (conversationId) => {
+      if (conversationId === null)
+        return captainOn
+          ? (await captain.conversation()).conversationId
+          : undefined;
+      const conversation = conversations.get(conversationId);
+      return conversation === undefined || conversation.archived
+        ? undefined
+        : conversation.id;
+    },
+    deliver: async (input) => {
+      await engine.send({
+        conversationId: input.conversationId,
+        text: input.text,
+        author: "system",
+        data: input.data,
+        mentions: [],
+        mode: "queue",
+        clientId: input.clientId,
+      });
+    },
+    changed: () => wire?.pushNow("channels"),
+    warn,
+    now: options.channels?.now ?? now,
+    timer: options.channels?.timer ?? options.routines?.timer ?? true,
+    fetch: options.channels?.fetch,
+    allowPrivateNetwork: options.channels?.allowPrivateNetwork,
+    timeoutMs: options.channels?.timeoutMs,
+    backoffBaseMs: options.channels?.backoffBaseMs,
+    backoffMaxMs: options.channels?.backoffMaxMs,
+  });
   captainChangeObserver = () => {
     captainSupervisor.requestTick();
     triggerHub.captainChanged();
@@ -1285,6 +1349,7 @@ export function createProduct(options: {
     hub,
     captain,
     captainSupervisor,
+    channels,
     scheduler,
     routines: {
       store: routines,
@@ -1312,12 +1377,14 @@ export function createProduct(options: {
       web?.setPrivateNetwork(privateNetwork);
       rssTriggers.setPrivateNetwork(privateNetwork);
       webMonitorTriggers.setPrivateNetwork(privateNetwork);
+      channels.setPrivateNetwork(privateNetwork);
     },
     close: async () => {
       // The runs stop first: they work through the links and the session host.
       archiver.stop();
       draftExpirer.stop();
       captainSupervisor.stop();
+      await channels.stop();
       await triggerHub.stop();
       taskSteps.stop();
       await taskRunner.detach();
@@ -1353,6 +1420,7 @@ export function createProduct(options: {
         "conversations",
         ...(captainOn ? ["captain"] : []),
         "routines",
+        "channels",
         "tasks",
         "artifacts",
         "inbox",
@@ -1682,6 +1750,10 @@ export function createProduct(options: {
           },
           applied("routines"),
         ),
+      );
+      server.mount(
+        "channels",
+        channelsPlugin({ service: channels }, applied("channels")),
       );
       server.mount(
         "tasks",
