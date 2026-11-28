@@ -105,8 +105,8 @@ export const channelsMessages = {
     "外部消息会出现在你和 Captain 的主对话里",
   ],
   channelCaptainWarning: [
-    "They carry the mark “external, not typed by the eta user”. Add only your own account to the allow list.",
-    "它们带「external, not typed by the eta user」标记。请只把自己的账号加进白名单。",
+    "Each one starts with a line naming the channel and the sender. Add only your own account to the allow list.",
+    "每条消息的第一行会标明渠道和发送者。请只把自己的账号加进白名单。",
   ],
   channelEnableNow: ["Enable now", "立即启用"],
   channelEnableNeedsSenders: [

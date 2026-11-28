@@ -41,6 +41,8 @@ const SENDER_FORMAT = /^\d+$/;
 /** A `file_path` Telegram returns: folders and a name, nothing that climbs out of `/file/bot<token>/`. */
 const FILE_PATH_FORMAT = /^[\w-]+(?:\/[\w.-]+)*$/;
 const UPDATES = ["message", "callback_query"];
+/** The most characters `sendMessage` takes in one text. */
+const MAX_TEXT = 4096;
 /** `/name`, `/name@bot`, `/name args`: what a command in a direct chat looks like. */
 const COMMAND_FORMAT = /^\/(\w{1,32})(?:@\w+)?(?:\s([\s\S]*))?$/;
 
@@ -121,6 +123,7 @@ export function createTelegramAdapter(
   return {
     platform: "telegram",
     name: "Telegram",
+    maxText: MAX_TEXT,
     parseToken: (raw) => {
       const token = raw.trim();
       // The message never repeats the token.

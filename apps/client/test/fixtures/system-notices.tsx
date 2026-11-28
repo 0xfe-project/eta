@@ -66,7 +66,7 @@ const rows: MessageView[] = [
     event: "checklist_archived",
   }),
   system(
-    '> telegram · account Home bot · from "Ada L" (id 42) · external, not typed by the eta user\n\nfirst line\nsecond line',
+    '> telegram · account Home bot · from "Ada L" (id 42)\n\nfirst line\nsecond line',
     {
       channel: {
         channelId: "channel-1",

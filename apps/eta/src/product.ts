@@ -28,6 +28,7 @@ import type { Database } from "bun:sqlite";
 import type { SiteLimits } from "./artifacts/files";
 import type { Prompt } from "./channels/decisions";
 import type { ChannelFetch } from "./channels/service";
+import type { StoredTarget } from "./channels/store";
 import type { DaemonBuilds } from "./machines/builds";
 import type { SshRunner } from "./machines/install";
 import type { MachineRecord } from "./machines/store";
@@ -469,7 +470,11 @@ export function createProduct(options: {
   };
   // Routines are Captain's: a run is a new Captain session, and with Captain off nothing runs.
   // Captain and the engine are made further down; they are read from here when a run needs them.
-  const made: { captain?: CaptainService; engine?: Engine } = {};
+  const made: {
+    captain?: CaptainService;
+    engine?: Engine;
+    channels?: ChannelService;
+  } = {};
   const routineStatus = (): RoutinesStatus => {
     const identity = captainOn ? made.captain?.identity() : undefined;
     if (identity === undefined)
@@ -896,10 +901,46 @@ export function createProduct(options: {
   // Reading the web: pages and searches, for every session that has the tools.
   const web =
     options.web === undefined ? undefined : new Web({ ...options.web, warn });
+  // Where a channel that writes into this conversation is bound: Captain's own, or the group.
+  const channelTargetOf = (
+    conversationId: string | null,
+  ): StoredTarget | undefined => {
+    const conversation =
+      conversationId === null ? undefined : conversations.get(conversationId);
+    if (conversation === undefined) return undefined;
+    return conversation.kind === "captain"
+      ? { kind: "captain" }
+      : { kind: "group", id: conversation.id };
+  };
+  // A reply that answers a message a channel wrote (its thread's root carries `data.channel`, which
+  // only the host writes) goes back to that message's sender. Anything else goes nowhere.
+  const replyToChannel = (run: {
+    replyId: string;
+    conversationId: string;
+    said: string;
+  }): void => {
+    const reply = timeline.get(run.replyId);
+    const root =
+      reply?.rootMessageId == null
+        ? undefined
+        : timeline.get(reply.rootMessageId);
+    const mark = root?.author === "system" ? root.data.channel : undefined;
+    const target = channelTargetOf(run.conversationId);
+    if (typeof mark !== "object" || mark === null || target === undefined)
+      return;
+    const { channelId, senderId } = mark as {
+      channelId?: unknown;
+      senderId?: unknown;
+    };
+    if (typeof channelId !== "string" || typeof senderId !== "string") return;
+    void made.channels?.reply(target, { channelId, senderId }, run.said);
+  };
   const runHooks = combineRunHooks([
     {
       afterRun: (run) => {
-        if (run.status === "done") made.captain?.replyEnded(run.replyId);
+        if (run.status !== "done") return;
+        made.captain?.replyEnded(run.replyId);
+        replyToChannel(run);
       },
     },
   ]);
@@ -1118,6 +1159,7 @@ export function createProduct(options: {
     backoffBaseMs: options.channels?.backoffBaseMs,
     backoffMaxMs: options.channels?.backoffMaxMs,
   });
+  made.channels = channels;
   captainChangeObserver = () => {
     captainSupervisor.requestTick();
     triggerHub.captainChanged();
@@ -1267,15 +1309,8 @@ export function createProduct(options: {
     conversationId: string | null,
     prompt: Prompt,
   ) => {
-    const conversation =
-      conversationId === null ? undefined : conversations.get(conversationId);
-    if (conversation === undefined) return;
-    void channels.announce(
-      conversation.kind === "captain"
-        ? { kind: "captain" }
-        : { kind: "group", id: conversation.id },
-      prompt,
-    );
+    const target = channelTargetOf(conversationId);
+    if (target !== undefined) void channels.announce(target, prompt);
   };
   board.onDrafted((draft) =>
     announceToChannels(

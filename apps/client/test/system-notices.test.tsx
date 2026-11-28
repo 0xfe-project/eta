@@ -62,16 +62,12 @@ test("a channel's message shows its source line apart from the text, line breaks
     locale: "en-US",
   });
   expect(
-    app.shows(
-      'text:telegram · account Home bot · from "Ada L" (id 42) · external, not typed by the eta user',
-    ),
+    app.shows('text:telegram · account Home bot · from "Ada L" (id 42)'),
   ).toBe(true);
   expect(app.shows("text:first line\nsecond line")).toBe(true);
   // The quote mark of the header is not shown.
   expect(
-    app.shows(
-      'text:> telegram · account Home bot · from "Ada L" (id 42) · external, not typed by the eta user',
-    ),
+    app.shows('text:> telegram · account Home bot · from "Ada L" (id 42)'),
   ).toBe(false);
 });
 

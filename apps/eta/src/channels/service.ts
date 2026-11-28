@@ -11,9 +11,9 @@
  * - **How it reaches a conversation.** An accepted message is written as a `system` row (never a
  *   `user` row: the user did not type it) with `data.channel` naming the platform and the sender.
  *   `data` is written by the host alone, so a sender cannot set it. The text starts with a line
- *   the host writes (platform, channel name, the sender's name and id), and every line of the
- *   sender's words is quoted under it, so words made to look like that line, or like another
- *   speaker, stay inside the quote.
+ *   the host writes (platform, channel name, the sender's name and id), then an empty line, then
+ *   the sender's words as they were written: words made to look like that line are below the real
+ *   one, and `data.channel` says where the row came from.
  * - **Pictures.** A message with pictures is downloaded only after its sender is let in (a dropped
  *   sender's file is never fetched), and the files are written with the message as attachments
  *   (`deliver`'s `images`). The text after the header is the caption. A picture over
@@ -31,6 +31,10 @@
  *   an agent's question) go, with buttons, to the listed senders of the channels that write into
  *   the conversation they belong to; a press is acknowledged, taken only from a listed sender and
  *   only for that conversation (`decisions.ts` says what a press does), and its buttons come off.
+ *   What an agent says in a turn that a channel message started (the reply's thread root is that
+ *   message) goes back to that message's sender, in their direct chat (`reply`): plain text, in
+ *   pieces under the platform's limit, only while the reader is connected and the sender is still
+ *   listed. A turn the user started in eta has no such root, so nothing is sent for it.
  *   A press moves the read position the way a message does, so a restart does not read it again.
  *   A reply, acknowledgement or prompt the platform refuses is warned about and does not stop the
  *   reader: a press too old to acknowledge would otherwise be read again forever.
@@ -154,6 +158,10 @@ interface Reader {
   retryAt: number;
   busy: boolean;
   loop: Promise<void> | undefined;
+  /** Replies are sent one after another, so what an agent said arrives in the order it said it. */
+  outbox: Promise<void>;
+  /** Why the last reply was not sent; shown as `lastError` while the reader has no error of its own. */
+  sendError: string | null;
 }
 
 /** Nowhere to write the message: the conversation is gone or archived, or Captain is off. */
@@ -217,7 +225,9 @@ export class ChannelService {
       tokenSet: true,
       status: !record.enabled ? "disabled" : (reader?.standing ?? "connecting"),
       lastMessageAt: record.lastMessageAt,
-      lastError: record.enabled ? (reader?.error ?? null) : null,
+      lastError: record.enabled
+        ? (reader?.error ?? reader?.sendError ?? null)
+        : null,
       retryAt: retrying ? reader.retryAt : null,
       droppedCount: record.droppedCount,
       createdAt: record.createdAt,
@@ -499,6 +509,8 @@ export class ChannelService {
         retryAt: 0,
         busy: false,
         loop: undefined,
+        outbox: Promise.resolve(),
+        sendError: null,
       };
       this.#readers.set(record.id, reader);
       if (this.#timed) reader.loop = this.#run(reader);
@@ -579,7 +591,12 @@ export class ChannelService {
 
   /** What a view shows of a reader, to see whether it moved. */
   #mark(reader: Reader): string {
-    return JSON.stringify([reader.standing, reader.error, reader.retryAt]);
+    return JSON.stringify([
+      reader.standing,
+      reader.error,
+      reader.retryAt,
+      reader.sendError,
+    ]);
   }
 
   #settle(reader: Reader, standing: Standing, error: string | null): void {
@@ -737,16 +754,70 @@ export class ChannelService {
       const session = reader.session;
       if (record === undefined || !record.enabled || session === undefined)
         continue;
-      if (
-        record.target.kind !== target.kind ||
-        (record.target.kind === "group" &&
-          target.kind === "group" &&
-          record.target.id !== target.id)
-      )
-        continue;
+      if (!sameTarget(record.target, target)) continue;
       for (const sender of record.allowedSenders)
         await this.#say(reader, session, sender, prompt.text, prompt.buttons);
     }
+  }
+
+  /**
+   * An agent's words, written in answer to a message this channel brought in, go back to that
+   * message's sender: to their direct chat, and to nobody else on the list or off it. They are sent
+   * only while the reader is connected, the sender is still listed, and the channel still writes into
+   * `target`. Plain text, in as many messages as the platform's limit needs. Never throws: a send
+   * the platform refuses is kept as the channel's `lastError` and is not tried again, and the
+   * reader goes on reading.
+   */
+  reply(
+    target: StoredTarget,
+    to: { channelId: string; senderId: string },
+    text: string,
+  ): Promise<void> {
+    const reader = this.#readers.get(to.channelId);
+    const record = this.#store.get(to.channelId);
+    const session = reader?.session;
+    if (
+      reader === undefined ||
+      record === undefined ||
+      session === undefined ||
+      !record.enabled ||
+      reader.standing !== "connected" ||
+      !sameTarget(record.target, target) ||
+      !record.allowedSenders.includes(to.senderId)
+    )
+      return Promise.resolve();
+    const parts = splitText(text, this.#adapter(record.platform).maxText);
+    if (parts.length === 0) return Promise.resolve();
+    reader.outbox = reader.outbox.then(() =>
+      this.#sendParts(reader, session, to.senderId, parts),
+    );
+    return reader.outbox;
+  }
+
+  async #sendParts(
+    reader: Reader,
+    session: ChannelSession,
+    to: string,
+    parts: readonly string[],
+  ): Promise<void> {
+    try {
+      for (const part of parts) {
+        if (reader.abort.signal.aborted) return;
+        await session.send(to, part);
+      }
+      if (reader.sendError === null) return;
+      reader.sendError = null;
+    } catch (error) {
+      if (reader.abort.signal.aborted) return;
+      reader.sendError = `Reply not sent: ${scrub(
+        error instanceof Error ? error.message : String(error),
+        this.#store.token(reader.id),
+      )}`.slice(0, MAX_ERROR);
+      this.#options.warn(
+        `[eta] channel ${reader.id}: sending a reply failed: ${reader.sendError}`,
+      );
+    }
+    this.#options.changed();
   }
 
   /** A reply the platform refuses is warned about (the token cut out) and does not stop the reader. */
@@ -835,15 +906,42 @@ async function fetchImages(
   return { images, notes };
 }
 
+/** Whether two targets name the same conversation. */
+function sameTarget(a: StoredTarget, b: StoredTarget): boolean {
+  return a.kind === "group"
+    ? b.kind === "group" && a.id === b.id
+    : b.kind === "captain";
+}
+
+/**
+ * A text in pieces of at most `max` characters, none cut short: each ends at the last line break
+ * in its second half when there is one, and otherwise exactly at `max` (never between the two
+ * halves of a character outside the basic plane). A text of nothing but space has no pieces.
+ */
+function splitText(text: string, max: number): string[] {
+  const parts: string[] = [];
+  let rest = text.trim();
+  while (rest.length > max) {
+    const lineBreak = rest.lastIndexOf("\n", max);
+    if (lineBreak >= max / 2) {
+      parts.push(rest.slice(0, lineBreak));
+      rest = rest.slice(lineBreak + 1);
+      continue;
+    }
+    const high = /[\uD800-\uDBFF]/.test(rest[max - 1]!);
+    parts.push(rest.slice(0, high ? max - 1 : max));
+    rest = rest.slice(high ? max - 1 : max);
+  }
+  if (rest.trim() !== "") parts.push(rest);
+  return parts;
+}
+
 /** The token cut out of a text that may repeat it (an error made from a URL, say). */
 function scrub(text: string, token: string | undefined): string {
   return token === undefined || token === ""
     ? text
     : text.replaceAll(token, "***");
 }
-
-/** Fixed words at the end of the host's header line: the sender cannot change or drop them. */
-const EXTERNAL_NOTE = "external, not typed by the eta user";
 
 /** A name as one short line with nothing in it that reads as markup or a break. */
 function nameOf(raw: string, max = MAX_SENDER_NAME): string {
@@ -858,7 +956,7 @@ function nameOf(raw: string, max = MAX_SENDER_NAME): string {
 /**
  * What the agent reads. The first line is the host's, a Markdown quote: the platform, the channel
  * (the account's name as the user gave it), and who sent it, by the name they chose (quoted, it is
- * theirs to make up) and the platform's id, then a fixed note that it is not the user. An empty
+ * theirs to make up) and the platform's id. An empty
  * line follows, so the header stays apart from the text, which comes after it as the sender wrote
  * it. A line in the text made to look like this header is not the first line, and `data.channel`,
  * which only the host writes, names the channel.
@@ -874,7 +972,7 @@ function externalText(
     .split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/)
     .map((line) => line.replaceAll(/\p{Cc}/gu, " "))
     .join("\n");
-  return `> ${platform} · account ${nameOf(channelName, MAX_NAME)} · from ${JSON.stringify(nameOf(senderName))} (id ${senderId}) · ${EXTERNAL_NOTE}\n\n${body}`;
+  return `> ${platform} · account ${nameOf(channelName, MAX_NAME)} · from ${JSON.stringify(nameOf(senderName))} (id ${senderId})\n\n${body}`;
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {

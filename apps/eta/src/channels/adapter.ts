@@ -130,6 +130,8 @@ export interface ChannelAdapter {
   readonly platform: string;
   /** What the agent is told the message came from, e.g. `Telegram`. */
   readonly name: string;
+  /** The most characters one text message holds; a longer text is sent as several. */
+  readonly maxText: number;
   /** The token as the platform wants it; throws saying what is wrong, never repeating the token. */
   parseToken: (raw: string) => string;
   /** A sender id as the platform writes it; throws saying what is wrong. */
