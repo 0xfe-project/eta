@@ -622,7 +622,7 @@ function scrub(text: string, token: string | undefined): string {
     : text.replaceAll(token, "***");
 }
 
-/** Fixed words at the end of the host's line: the sender cannot change or drop them. */
+/** Fixed words at the end of the host's header line: the sender cannot change or drop them. */
 const EXTERNAL_NOTE = "external, not typed by the eta user";
 
 /** A name as one short line with nothing in it that reads as markup or a break. */
@@ -636,10 +636,12 @@ function nameOf(raw: string, max = MAX_SENDER_NAME): string {
 }
 
 /**
- * What the agent reads. The first line is the host's: the platform, the channel (the account's name
- * as the user gave it), and who sent it, by the name they chose (quoted, it is theirs to make up)
- * and the platform's id, then a fixed note that it is not the user. Everything the sender wrote is quoted under it, line by line, so a line
- * made to look like another speaker, or like this one, is plainly inside the quote.
+ * What the agent reads. The first line is the host's, a Markdown quote: the platform, the channel
+ * (the account's name as the user gave it), and who sent it, by the name they chose (quoted, it is
+ * theirs to make up) and the platform's id, then a fixed note that it is not the user. An empty
+ * line follows, so the header stays apart from the text, which comes after it as the sender wrote
+ * it. A line in the text made to look like this header is not the first line, and `data.channel`,
+ * which only the host writes, names the channel.
  */
 function externalText(
   platform: string,
@@ -648,14 +650,11 @@ function externalText(
   senderName: string,
   text: string,
 ): string {
-  const quoted = text
+  const body = text
     .split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/)
-    .map((line) => `> ${line.replaceAll(/\p{Cc}/gu, " ")}`)
+    .map((line) => line.replaceAll(/\p{Cc}/gu, " "))
     .join("\n");
-  return [
-    `[${platform} · account ${nameOf(channelName, MAX_NAME)} · from ${JSON.stringify(nameOf(senderName))} (id ${senderId}) · ${EXTERNAL_NOTE}]`,
-    quoted,
-  ].join("\n");
+  return `> ${platform} · account ${nameOf(channelName, MAX_NAME)} · from ${JSON.stringify(nameOf(senderName))} (id ${senderId}) · ${EXTERNAL_NOTE}\n\n${body}`;
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
