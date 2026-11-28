@@ -25,6 +25,7 @@ import { control, icon, opacity, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { channelMarkOf, ChannelMessage } from "./channel-message";
 import { Message } from "./message";
 import { questionRowIndex } from "./question-row";
 import { createQuoteSelection, QuoteSelectionOverlay } from "./quote-selection";
@@ -354,7 +355,20 @@ export function ConversationTimeline(props: {
             const row = (
               <If
                 when={!isSystemNotice(message())}
-                else={<SystemNotice item={message()} phone={phone()} />}
+                else={
+                  <If
+                    when={channelMarkOf(message())}
+                    else={<SystemNotice item={message()} phone={phone()} />}
+                  >
+                    {(mark) => (
+                      <ChannelMessage
+                        item={message()}
+                        mark={mark()}
+                        phone={phone()}
+                      />
+                    )}
+                  </If>
+                }
               >
                 <Message
                   item={message()}

@@ -66,6 +66,17 @@ const rows: MessageView[] = [
     event: "checklist_archived",
   }),
   system(
+    '> telegram · account Home bot · from "Ada L" (id 42) · external, not typed by the eta user\n\nfirst line\nsecond line',
+    {
+      channel: {
+        channelId: "channel-1",
+        platform: "telegram",
+        senderId: "42",
+        senderName: "Ada L",
+      },
+    },
+  ),
+  system(
     'Captain proposed the group "Docs revamp". It is made when the user confirms it.',
     {
       event: "captain_proposal",

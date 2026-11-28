@@ -55,6 +55,26 @@ test("a renamed agent's notices use its new name", async () => {
   );
 });
 
+test("a channel's message shows its source line apart from the text, line breaks kept", async () => {
+  const app = await open(fixture, {
+    width: 1440,
+    height: 1400,
+    locale: "en-US",
+  });
+  expect(
+    app.shows(
+      'text:telegram · account Home bot · from "Ada L" (id 42) · external, not typed by the eta user',
+    ),
+  ).toBe(true);
+  expect(app.shows("text:first line\nsecond line")).toBe(true);
+  // The quote mark of the header is not shown.
+  expect(
+    app.shows(
+      'text:> telegram · account Home bot · from "Ada L" (id 42) · external, not typed by the eta user',
+    ),
+  ).toBe(false);
+});
+
 test("Captain's proposal stays a card, not a notice", async () => {
   const app = await open(fixture, {
     width: 1440,
