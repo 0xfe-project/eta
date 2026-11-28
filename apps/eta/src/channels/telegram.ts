@@ -43,6 +43,8 @@ const FILE_PATH_FORMAT = /^[\w-]+(?:\/[\w.-]+)*$/;
 const UPDATES = ["message", "callback_query"];
 /** The most characters `sendMessage` takes in one text. */
 const MAX_TEXT = 4096;
+/** The most commands a bot's menu holds. */
+const MAX_COMMANDS = 100;
 /** `/name`, `/name@bot`, `/name args`: what a command in a direct chat looks like. */
 const COMMAND_FORMAT = /^\/(\w{1,32})(?:@\w+)?(?:\s([\s\S]*))?$/;
 
@@ -124,6 +126,7 @@ export function createTelegramAdapter(
     platform: "telegram",
     name: "Telegram",
     maxText: MAX_TEXT,
+    maxCommands: MAX_COMMANDS,
     parseToken: (raw) => {
       const token = raw.trim();
       // The message never repeats the token.

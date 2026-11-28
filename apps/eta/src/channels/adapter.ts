@@ -132,6 +132,8 @@ export interface ChannelAdapter {
   readonly name: string;
   /** The most characters one text message holds; a longer text is sent as several. */
   readonly maxText: number;
+  /** The most entries the bot's command menu holds. */
+  readonly maxCommands: number;
   /** The token as the platform wants it; throws saying what is wrong, never repeating the token. */
   parseToken: (raw: string) => string;
   /** A sender id as the platform writes it; throws saying what is wrong. */

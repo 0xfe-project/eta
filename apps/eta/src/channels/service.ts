@@ -35,6 +35,12 @@
  *   message) goes back to that message's sender, in their direct chat (`reply`): plain text, in
  *   pieces under the platform's limit, only while the reader is connected and the sender is still
  *   listed. A turn the user started in eta has no such root, so nothing is sent for it.
+ *   In a channel bound to a group, each member has a command, `/to_<alias> words` (`members.ts`
+ *   makes the aliases: ASCII, told apart by the end of the member's id, and the same whatever
+ *   order the members are listed in). The words are written as any message of the channel is, with
+ *   the member named in `mentions`, so the conversation routes them to that member and not to the
+ *   steward. The menu is set when the reader connects (and again when the channel's target
+ *   changes), not when members come and go; what a full menu leaves out is said in `lastError`.
  *   A press moves the read position the way a message does, so a restart does not read it again.
  *   A reply, acknowledgement or prompt the platform refuses is warned about and does not stop the
  *   reader: a press too old to acknowledge would otherwise be read again forever.
@@ -61,6 +67,7 @@ import type {
   ChannelSession,
 } from "./adapter";
 import type { ChannelDecisions, Prompt } from "./decisions";
+import type { GroupMember } from "./members";
 import type { ChannelRecord, ChannelStore, StoredTarget } from "./store";
 import { AppError, safeFetch } from "@searxng-js/sex-egress";
 import { blockedHere, privateNetworkAccessOf, proxyFor } from "../web/service";
@@ -70,6 +77,7 @@ import {
   ChannelFileUnavailableError,
   ChannelRateLimitedError,
 } from "./adapter";
+import { memberCommands } from "./members";
 
 const DEFAULT_TIMEOUT_MS = 45_000;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -86,6 +94,8 @@ const MAX_SENDER_NAME = 40;
 const USER_AGENT = "eta (+https://github.com/0xfe-project/eta)";
 /** What a platform shows a toast with: the shortest limit among them (Telegram: 200). */
 const MAX_TOAST = 200;
+/** The longest description a command in a platform's menu has (Telegram: 256). */
+const MAX_COMMAND_DESCRIPTION = 256;
 
 /** The bot's command menu. `/start`, which a platform sends when a person first opens the bot, answers like `/help`. */
 const CHANNEL_COMMANDS: readonly ChannelCommand[] = [
@@ -115,12 +125,16 @@ export interface ChannelServiceOptions {
   captain: () => Promise<string | undefined>;
   /** Make a group with Captain as its only member, and return its id. Throws when it cannot (Captain is off, the name is taken). */
   makeGroup: (input: { name: string; goal: string }) => Promise<string>;
+  /** The members of a group, in the order they joined; empty when there is no such group. */
+  members: (groupId: string) => GroupMember[];
   /** Write one message into a conversation, with its pictures as attachments. The same `clientId` is the same message. */
   deliver: (input: {
     conversationId: string;
     clientId: string;
     text: string;
     images: ChannelFile[];
+    /** The members it is for (their agent ids); none sends it to the conversation's steward. */
+    mentions: readonly string[];
     data: { channel: ChannelMessageMark };
   }) => Promise<void>;
   /** What a person can decide from a chat: the prompts, and what a button press does. */
@@ -162,6 +176,8 @@ interface Reader {
   outbox: Promise<void>;
   /** Why the last reply was not sent; shown as `lastError` while the reader has no error of its own. */
   sendError: string | null;
+  /** What the command menu left out, as of the last connection; shown as `lastError` after the others. */
+  menuNote: string | null;
 }
 
 /** Nowhere to write the message: the conversation is gone or archived, or Captain is off. */
@@ -226,7 +242,7 @@ export class ChannelService {
       status: !record.enabled ? "disabled" : (reader?.standing ?? "connecting"),
       lastMessageAt: record.lastMessageAt,
       lastError: record.enabled
-        ? (reader?.error ?? reader?.sendError ?? null)
+        ? (reader?.error ?? reader?.sendError ?? reader?.menuNote ?? null)
         : null,
       retryAt: retrying ? reader.retryAt : null,
       droppedCount: record.droppedCount,
@@ -315,6 +331,11 @@ export class ChannelService {
     })!;
     // A new token is another account: its reader starts over.
     if (token !== undefined) this.#drop(id);
+    // A new target has other members: the reader connects again, which sets the command menu again.
+    else if (target !== undefined) {
+      const reader = this.#readers.get(id);
+      if (reader !== undefined) reader.session = undefined;
+    }
     this.#sync();
     this.#options.changed();
     return this.#view(record);
@@ -511,6 +532,7 @@ export class ChannelService {
         loop: undefined,
         outbox: Promise.resolve(),
         sendError: null,
+        menuNote: null,
       };
       this.#readers.set(record.id, reader);
       if (this.#timed) reader.loop = this.#run(reader);
@@ -560,7 +582,13 @@ export class ChannelService {
           token,
           http: this.#httpFor(reader),
         });
-        await session.setCommands(CHANNEL_COMMANDS);
+        const adapter = this.#adapter(record.platform);
+        const { commands, left } = this.#menuOf(record, adapter.maxCommands);
+        await session.setCommands(commands);
+        reader.menuNote =
+          left === 0
+            ? null
+            : `The command menu holds ${adapter.maxCommands} commands: ${left} group member(s) have none`;
         reader.session = session;
       }
       let cursor = record.cursor;
@@ -596,6 +624,7 @@ export class ChannelService {
       reader.error,
       reader.retryAt,
       reader.sendError,
+      reader.menuNote,
     ]);
   }
 
@@ -638,30 +667,104 @@ export class ChannelService {
       // Only now, with the sender let in and the target open, is anything downloaded.
       const { images, notes } = await fetchImages(message);
       if (reader.abort.signal.aborted) return;
-      await this.#options.deliver({
-        conversationId,
-        clientId: `channel-${reader.id}-${message.id}`,
+      await this.#write(reader, record, message, conversationId, {
+        text: [...notes, message.text].filter((line) => line !== "").join("\n"),
         images,
-        text: externalText(
-          platform,
-          record.name,
-          message.senderId,
-          message.senderName,
-          [...notes, message.text].filter((line) => line !== "").join("\n"),
-        ),
-        data: {
-          channel: {
-            channelId: reader.id,
-            platform,
-            senderId: message.senderId,
-            senderName: nameOf(message.senderName),
-          },
-        },
+        mentions: [],
       });
-      this.#store.recordMessage(reader.id, message.cursor);
     }
     if (!reader.abort.signal.aborted)
       this.#store.setCursor(reader.id, poll.cursor);
+  }
+
+  /** What a listed sender wrote, as the conversation gets it: the host's header line, then their words. */
+  async #write(
+    reader: Reader,
+    record: ChannelRecord,
+    message: ChannelMessage,
+    conversationId: string,
+    input: { text: string; images: ChannelFile[]; mentions: readonly string[] },
+  ): Promise<void> {
+    await this.#options.deliver({
+      conversationId,
+      clientId: `channel-${reader.id}-${message.id}`,
+      images: input.images,
+      mentions: input.mentions,
+      text: externalText(
+        record.platform,
+        record.name,
+        message.senderId,
+        message.senderName,
+        input.text,
+      ),
+      data: {
+        channel: {
+          channelId: reader.id,
+          platform: record.platform,
+          senderId: message.senderId,
+          senderName: nameOf(message.senderName),
+        },
+      },
+    });
+    this.#store.recordMessage(reader.id, message.cursor);
+  }
+
+  /** The bot's command menu for a channel: the built-in commands, then one for each member of its group that fits. */
+  #menuOf(
+    record: ChannelRecord,
+    max: number,
+  ): { commands: ChannelCommand[]; left: number } {
+    const members =
+      record.target.kind === "group"
+        ? memberCommands(this.#options.members(record.target.id))
+        : [];
+    const room = Math.max(0, max - CHANNEL_COMMANDS.length);
+    return {
+      commands: [
+        ...CHANNEL_COMMANDS,
+        ...members.slice(0, room).map(({ alias, member }) => ({
+          name: alias,
+          description: `发给 ${member.name}`.slice(0, MAX_COMMAND_DESCRIPTION),
+        })),
+      ],
+      left: Math.max(0, members.length - room),
+    };
+  }
+
+  /**
+   * `/to_<alias> words`: the words go into the channel's group for that member, written as any
+   * message of the channel is, and they are read by that member and not by the steward. A member
+   * who is no longer in the group, or no words, is answered here and nothing is written.
+   */
+  async #toMember(
+    reader: Reader,
+    session: ChannelSession,
+    record: ChannelRecord,
+    message: ChannelMessage,
+    command: { name: string; args: string },
+  ): Promise<void> {
+    const conversationId = await this.#conversationOf(record.target);
+    const named = memberCommands(this.#options.members(conversationId)).find(
+      ({ alias }) => alias === command.name,
+    );
+    if (named === undefined) {
+      await this.#say(reader, session, message.senderId, "该成员已不在群里");
+      return;
+    }
+    if (command.args === "") {
+      await this.#say(
+        reader,
+        session,
+        message.senderId,
+        `用法:/${named.alias} 后面写要说的话`,
+      );
+      return;
+    }
+    await this.#write(reader, record, message, conversationId, {
+      text: command.args,
+      images: [],
+      mentions: [named.member.id],
+    });
   }
 
   /** A command from a listed sender: answered here, written nowhere. */
@@ -672,6 +775,14 @@ export class ChannelService {
     message: ChannelMessage,
   ): Promise<void> {
     const name = message.command?.name;
+    if (
+      message.command !== undefined &&
+      name?.startsWith("to_") === true &&
+      record.target.kind === "group"
+    ) {
+      await this.#toMember(reader, session, record, message, message.command);
+      return;
+    }
     if (name === "pending") {
       const prompts = this.#options.decisions.pending(
         await this.#conversationOf(record.target),
@@ -701,9 +812,17 @@ export class ChannelService {
       [
         ...(known ? [] : [`There is no command /${name}.`, ""]),
         "Commands:",
-        ...CHANNEL_COMMANDS.map(
-          (command) => `/${command.name} - ${command.description}`,
-        ),
+        ...[
+          ...CHANNEL_COMMANDS,
+          ...(record.target.kind === "group"
+            ? memberCommands(this.#options.members(record.target.id)).map(
+                ({ alias, member }) => ({
+                  name: alias,
+                  description: `发给 ${member.name}`,
+                }),
+              )
+            : []),
+        ].map((command) => `/${command.name} - ${command.description}`),
         "",
         `Anything else you write here goes to ${record.name} in eta, for its agent to read.`,
       ].join("\n"),

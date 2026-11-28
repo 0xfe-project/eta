@@ -1126,6 +1126,11 @@ export function createProduct(options: {
       changed([group.id]);
       return group.id;
     },
+    members: (groupId) =>
+      conversations.participants(groupId).flatMap((participant) => {
+        const agent = agents.get(participant.agentId);
+        return agent === undefined ? [] : [{ id: agent.id, name: agent.name }];
+      }),
     deliver: async (input) => {
       const files: string[] = [];
       for (const image of input.images)
@@ -1142,7 +1147,7 @@ export function createProduct(options: {
         text: input.text,
         author: "system",
         data: input.data,
-        mentions: [],
+        mentions: input.mentions,
         mode: "queue",
         clientId: input.clientId,
         attachments: files,

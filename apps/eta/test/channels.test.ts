@@ -26,6 +26,10 @@
  *   sender, as plain text and in pieces under Telegram's limit; a turn the user started in eta, a
  *   sender who is not listed, a channel that is off, and a sender taken off the list get nothing; a
  *   send Telegram refuses is the channel's `lastError` and nothing more.
+ * - Naming a member: in a channel bound to a group, `/to_<alias> words` writes the words with that
+ *   member named, so the member (not the steward) reads them and answers the sender; the aliases
+ *   are ASCII and do not depend on the members' order; a menu too small for the group says what it
+ *   left out; a command from a sender who is not listed is dropped like any message.
  * - The token is in no view, no log line, no error and not in the clear in the database.
  * - `web.privateNetwork`: refused by default, let through when the list opens it.
  */
@@ -39,6 +43,7 @@ import type { ChannelFetch } from "../src/channels/service";
 import type { ChannelsTuning } from "../src/product";
 import { Buffer } from "node:buffer";
 import { describe, expect, it } from "vitest";
+import { memberCommands } from "../src/channels/members";
 import { until } from "./support/client";
 import { call, gate, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
@@ -1887,6 +1892,220 @@ describe("answering back", () => {
     expect(t.view(channel.id).status).toBe("connected");
     await pause();
     expect(t.bot.of("sendMessage")).toHaveLength(1);
+  });
+});
+
+describe("naming a member", () => {
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
+  /** A group of the named agents, in that order (the first is its steward), and a channel that writes there. */
+  async function withMembers(
+    t: Awaited<ReturnType<typeof setup>>,
+    names: string[],
+  ) {
+    const project = await t.w.project();
+    const agents = [];
+    for (const name of names) agents.push(await t.w.agent(name));
+    const group = await t.w.group(
+      project.id,
+      agents.map((agent) => agent.id),
+      "login",
+    );
+    await t.w.watch(group.id);
+    const channel = await t.add({ target: { kind: "group", id: group.id } });
+    await t.channels.tick();
+    return { agents, group, channel };
+  }
+  const menus = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.bot
+      .of("setMyCommands")
+      .map((params) =>
+        (params.commands as { command: string; description: string }[]).map(
+          (entry) => entry.command,
+        ),
+      );
+
+  it("writes /to_<name> words into the group for that member, who answers, and the steward does not", async () => {
+    const { models, requests } = scriptedModels((request) =>
+      say(`${request.agent} here`),
+    );
+    const t = await setup(telegram(), {}, { models });
+    const { agents, group } = await withMembers(t, ["Ada", "Forge"]);
+    t.bot.updates.push(dm(1, 42, "/to_forge fix the login"));
+    await t.channels.tick();
+    await until(() => t.external(group.id).length === 1);
+    const [row] = t.external(group.id);
+    expect(row!.text).toBe(
+      [
+        '> telegram · account My bot · from "Ann" (id 42)',
+        "",
+        "fix the login",
+      ].join("\n"),
+    );
+    expect(row!.author).toBe("system");
+    expect(row!.mentions).toEqual([agents[1]!.id]);
+    expect(row!.data.channel).toMatchObject({ senderId: "42" });
+    // Forge, who is not the steward, answers, and the answer goes to the sender's chat.
+    await until(() => t.bot.sent().length === 1);
+    expect(t.bot.sent()).toEqual([{ chat_id: 42, text: "Forge here" }]);
+    await pause();
+    expect(new Set(requests.map((request) => request.agent))).toEqual(
+      new Set(["Forge"]),
+    );
+    // Without the command the steward reads it, as before.
+    t.bot.updates.push(dm(2, 42, "anyone?"));
+    await t.channels.tick();
+    await until(() => t.bot.sent().length === 2);
+    expect(t.bot.sent()[1]).toEqual({ chat_id: 42, text: "Ada here" });
+  });
+
+  it("answers a command with no words with the usage, and writes nothing", async () => {
+    const t = await setup();
+    const { group } = await withMembers(t, ["Ada", "Forge"]);
+    t.bot.updates.push(dm(1, 42, "/to_forge"), dm(2, 42, "/to_forge   "));
+    await t.channels.tick();
+    expect(t.bot.sent().map((sent) => sent.text)).toEqual([
+      "用法:/to_forge 后面写要说的话",
+      "用法:/to_forge 后面写要说的话",
+    ]);
+    expect(t.external(group.id)).toEqual([]);
+  });
+
+  it("neither writes nor answers a command from a sender who is not on the list", async () => {
+    const t = await setup();
+    const { group, channel } = await withMembers(t, ["Ada", "Forge"]);
+    t.bot.updates.push(dm(1, 77, "/to_forge hello"), dm(2, 77, "/to_forge"));
+    await t.channels.tick();
+    await pause();
+    expect(t.external(group.id)).toEqual([]);
+    expect(t.bot.sent()).toEqual([]);
+    expect(t.view(channel.id).droppedCount).toBe(2);
+  });
+
+  it("says so, and writes nothing, when the member has left the group", async () => {
+    const t = await setup();
+    const { agents, group } = await withMembers(t, ["Ada", "Forge"]);
+    t.w.host.db
+      .query(
+        "DELETE FROM participant WHERE conversation_id = ? AND agent_id = ?",
+      )
+      .run(group.id, agents[1]!.id);
+    t.bot.updates.push(dm(1, 42, "/to_forge hello"));
+    await t.channels.tick();
+    expect(t.bot.sent()).toEqual([{ chat_id: 42, text: "该成员已不在群里" }]);
+    expect(t.external(group.id)).toEqual([]);
+  });
+
+  it("sets a menu of the built-in commands and one for each member, and none for Captain's conversation", async () => {
+    const t = await setup();
+    await withMembers(t, ["Ada", "Forge"]);
+    expect(menus(t)).toEqual([["help", "pending", "to_ada", "to_forge"]]);
+    expect(t.bot.of("setMyCommands")[0]!.commands).toContainEqual({
+      command: "to_forge",
+      description: "发给 Forge",
+    });
+
+    const other = await setup();
+    await other.add();
+    await other.channels.tick();
+    expect(menus(other)).toEqual([["help", "pending"]]);
+    // A command naming a member is not one there, and says so as any unknown command does.
+    other.bot.updates.push(dm(1, 42, "/to_ada hello"));
+    await other.channels.tick();
+    expect(String(other.bot.sent()[0]!.text)).toContain(
+      "There is no command /to_ada",
+    );
+    expect(other.external()).toEqual([]);
+  });
+
+  it("sets the menu again when the channel is moved to another group", async () => {
+    const t = await setup();
+    const { channel } = await withMembers(t, ["Ada"]);
+    const project = await t.w.project();
+    const bo = await t.w.agent("Bo");
+    const other = await t.w.group(project.id, [bo.id], "other");
+    await t.call("update", {
+      channelId: channel.id,
+      target: { kind: "group", id: other.id },
+    });
+    t.clock.now += 5_000;
+    await t.channels.tick();
+    expect(menus(t)).toEqual([
+      ["help", "pending", "to_ada"],
+      ["help", "pending", "to_bo"],
+    ]);
+  });
+
+  it("gives a name in Chinese an ASCII command, and members who share a name different ones", async () => {
+    const t = await setup();
+    const { agents } = await withMembers(t, [
+      "小明",
+      "Sam",
+      "Sam!",
+      "Ada Lovelace",
+    ]);
+    const [menu] = menus(t);
+    expect(menu!.slice(2)).toHaveLength(4);
+    expect(menu!.every((name) => /^[a-z0-9_]{1,32}$/.test(name))).toBe(true);
+    expect(new Set(menu).size).toBe(menu!.length);
+    expect(menu![2]).toMatch(/^to_[a-z0-9]{6}$/);
+    expect(menu![3]).toMatch(/^to_sam_[a-z0-9]{6}$/);
+    expect(menu![4]).toMatch(/^to_sam_[a-z0-9]{6}$/);
+    expect(menu![5]).toBe("to_ada_lovelace");
+    // Each one reaches its own member.
+    for (const i of agents.keys()) {
+      t.bot.updates.push(dm(i + 1, 42, `/${menu![i + 2]} hi`));
+    }
+    await t.channels.tick();
+    const group = t.groups().at(-1)!.id;
+    await until(() => t.external(group).length === 4);
+    expect(t.external(group).map((row) => row.mentions)).toEqual(
+      agents.map((agent) => [agent.id]),
+    );
+  });
+
+  it("keeps an alias with its member whatever order the members are listed in", () => {
+    const members = [
+      { id: "aaaa-111111", name: "小明" },
+      { id: "bbbb-222222", name: "Sam" },
+      { id: "cccc-333333", name: "Sam" },
+      { id: "dddd-444444", name: "Ada" },
+    ];
+    const aliasOf = (list: typeof members) =>
+      Object.fromEntries(
+        memberCommands(list).map(({ alias, member }) => [member.id, alias]),
+      );
+    expect(aliasOf([...members].reverse())).toEqual(aliasOf(members));
+    expect(aliasOf(members)).toEqual({
+      "aaaa-111111": "to_111111",
+      "bbbb-222222": "to_sam_222222",
+      "cccc-333333": "to_sam_333333",
+      "dddd-444444": "to_ada",
+    });
+    // Long names leave room for the suffix.
+    const long = memberCommands([
+      { id: "x-123456", name: "a".repeat(60) },
+      { id: "y-654321", name: "a".repeat(60) },
+    ]);
+    expect(long.every(({ alias }) => alias.length <= 32)).toBe(true);
+    expect(new Set(long.map(({ alias }) => alias)).size).toBe(2);
+  });
+
+  it("registers the first commands that fit when there are more members than the menu holds, and says how many are left out", async () => {
+    const t = await setup();
+    const project = await t.w.project();
+    const ids: string[] = [];
+    for (let i = 0; i < 99; i++) ids.push((await t.w.agent(`member${i}`)).id);
+    const group = await t.w.group(project.id, ids, "big");
+    await t.w.watch(group.id);
+    const channel = await t.add({ target: { kind: "group", id: group.id } });
+    await t.channels.tick();
+    const [menu] = menus(t);
+    expect(menu).toHaveLength(100);
+    expect(menu!.slice(0, 3)).toEqual(["help", "pending", "to_member0"]);
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      lastError: expect.stringMatching(/1 group member\(s\) have none/),
+    });
   });
 });
 
