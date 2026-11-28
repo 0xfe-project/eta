@@ -132,6 +132,14 @@ export interface ChannelAdapter {
   readonly name: string;
   /** The most characters one text message holds; a longer text is sent as several. */
   readonly maxText: number;
+  /**
+   * Cuts a text (Markdown, as an agent wrote it) into messages that each fit `maxText` as the
+   * platform will show them, `lead` (plain text) before each. A platform that does not read
+   * Markdown leaves it out, and the service cuts the plain text itself.
+   */
+  readonly pieces?:
+    | ((text: string, lead: string, max: number) => string[])
+    | undefined;
   /** The most entries the bot's command menu holds. */
   readonly maxCommands: number;
   /** The token as the platform wants it; throws saying what is wrong, never repeating the token. */
@@ -142,6 +150,8 @@ export interface ChannelAdapter {
   open: (input: {
     token: string;
     http: ChannelHttp;
+    /** Say something went wrong without stopping: a line for the host's log, which never holds the token. */
+    warn: (message: string) => void;
   }) => Promise<ChannelSession>;
 }
 

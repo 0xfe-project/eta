@@ -581,6 +581,10 @@ export class ChannelService {
         const session = await this.#adapter(record.platform).open({
           token,
           http: this.#httpFor(reader),
+          warn: (message) =>
+            this.#options.warn(
+              `[eta] channel ${reader.id}: ${scrub(message, token)}`,
+            ),
         });
         const adapter = this.#adapter(record.platform);
         const { commands, left } = this.#menuOf(record, adapter.maxCommands);
@@ -911,13 +915,15 @@ export class ChannelService {
       !record.allowedSenders.includes(to.senderId)
     )
       return Promise.resolve();
-    const max = this.#adapter(record.platform).maxText;
+    const adapter = this.#adapter(record.platform);
     const named =
       speaker !== undefined &&
       target.kind === "group" &&
       this.#options.members(target.id).length >= 2;
     const lead = named ? `${nameOf(speaker)}：\n` : "";
-    const parts = splitText(text, max - lead.length).map((part) => lead + part);
+    const parts =
+      adapter.pieces?.(text, lead, adapter.maxText) ??
+      splitText(text, adapter.maxText - lead.length).map((part) => lead + part);
     if (parts.length === 0) return Promise.resolve();
     reader.outbox = reader.outbox.then(() =>
       this.#sendParts(reader, session, to.senderId, parts),

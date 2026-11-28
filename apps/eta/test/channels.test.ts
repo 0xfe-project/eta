@@ -137,7 +137,7 @@ function telegram(token = TOKEN) {
     params: Record<string, unknown>;
   }[] = [];
   /** Every call of this method fails with this. */
-  const fail = new Map<string, () => Response | Error>();
+  const fail = new Map<string, () => Response | Error | undefined>();
   const bot = {
     updates,
     files,
@@ -1474,6 +1474,7 @@ describe("talking back", () => {
     const offered = t.bot.sent()[1]!;
     expect(offered.chat_id).toBe(42);
     expect(String(offered.text)).toContain("Fix login");
+    expect(offered.parse_mode).toBe("HTML");
     expect(buttonsOf(offered)).toEqual([
       { text: "Accept", callback_data: `d:${row.id}:y` },
       { text: "Discard", callback_data: `d:${row.id}:n` },
@@ -1680,7 +1681,7 @@ describe("answering back", () => {
     await until(() => t.bot.sent().length === 1);
     // No parse mode and no buttons: the words, as the agent said them.
     expect(t.bot.sent()).toEqual([
-      { chat_id: 42, text: "Nothing urgent today." },
+      { chat_id: 42, text: "Nothing urgent today.", parse_mode: "HTML" },
     ]);
     // The message itself is not echoed back.
     await pause();
@@ -1695,7 +1696,9 @@ describe("answering back", () => {
     await t.channels.tick();
     await until(() => t.external(group.id).length === 1);
     await until(() => t.bot.sent().length === 1);
-    expect(t.bot.sent()).toEqual([{ chat_id: 42, text: "Ada here." }]);
+    expect(t.bot.sent()).toEqual([
+      { chat_id: 42, text: "Ada here.", parse_mode: "HTML" },
+    ]);
     expect(t.external()).toHaveLength(0);
   });
 
@@ -1713,7 +1716,9 @@ describe("answering back", () => {
     await t.channels.tick();
     await until(() => t.bot.sent().length === 1);
     await pause();
-    expect(t.bot.sent()).toEqual([{ chat_id: 42, text: "noted" }]);
+    expect(t.bot.sent()).toEqual([
+      { chat_id: 42, text: "noted", parse_mode: "HTML" },
+    ]);
   });
 
   it("neither writes nor answers a sender who is not on the list", async () => {
@@ -1747,8 +1752,12 @@ describe("answering back", () => {
     await t.channels.tick();
     await until(() => t.bot.sent().length === 2);
     await pause();
-    expect(sentTo(t, 42)).toEqual([{ chat_id: 42, text: "reply-to-42" }]);
-    expect(sentTo(t, 43)).toEqual([{ chat_id: 43, text: "reply-to-43" }]);
+    expect(sentTo(t, 42)).toEqual([
+      { chat_id: 42, text: "reply-to-42", parse_mode: "HTML" },
+    ]);
+    expect(sentTo(t, 43)).toEqual([
+      { chat_id: 43, text: "reply-to-43", parse_mode: "HTML" },
+    ]);
     expect(t.bot.sent()).toHaveLength(2);
   });
 
@@ -1947,7 +1956,7 @@ describe("naming a member", () => {
     // Forge, who is not the steward, answers, and the answer goes to the sender's chat.
     await until(() => t.bot.sent().length === 1);
     expect(t.bot.sent()).toEqual([
-      { chat_id: 42, text: "Forge：\nForge here" },
+      { chat_id: 42, text: "Forge：\nForge here", parse_mode: "HTML" },
     ]);
     await pause();
     expect(new Set(requests.map((request) => request.agent))).toEqual(
@@ -1957,7 +1966,11 @@ describe("naming a member", () => {
     t.bot.updates.push(dm(2, 42, "anyone?"));
     await t.channels.tick();
     await until(() => t.bot.sent().length === 2);
-    expect(t.bot.sent()[1]).toEqual({ chat_id: 42, text: "Ada：\nAda here" });
+    expect(t.bot.sent()[1]).toEqual({
+      chat_id: 42,
+      text: "Ada：\nAda here",
+      parse_mode: "HTML",
+    });
   });
 
   it("puts the speaker's name before each reply in a group of two agents, and not in a group of one or in Captain's conversation", async () => {
@@ -1987,7 +2000,9 @@ describe("naming a member", () => {
     alone.bot.updates.push(dm(1, 42, "hello"));
     await alone.channels.tick();
     await until(() => alone.bot.sent().length === 1);
-    expect(alone.bot.sent()).toEqual([{ chat_id: 42, text: "on it" }]);
+    expect(alone.bot.sent()).toEqual([
+      { chat_id: 42, text: "on it", parse_mode: "HTML" },
+    ]);
 
     // Captain's conversation: no name.
     const captain = await setup(telegram(), {}, { models });
@@ -1996,7 +2011,9 @@ describe("naming a member", () => {
     captain.bot.updates.push(dm(1, 42, "hello"));
     await captain.channels.tick();
     await until(() => captain.bot.sent().length === 1);
-    expect(captain.bot.sent()).toEqual([{ chat_id: 42, text: "on it" }]);
+    expect(captain.bot.sent()).toEqual([
+      { chat_id: 42, text: "on it", parse_mode: "HTML" },
+    ]);
   });
 
   it("uses the name an agent has when it speaks: a renamed agent is called by its new name", async () => {
@@ -2006,7 +2023,11 @@ describe("naming a member", () => {
     t.bot.updates.push(dm(1, 42, "first"));
     await t.channels.tick();
     await until(() => t.bot.sent().length === 1);
-    expect(t.bot.sent()[0]).toEqual({ chat_id: 42, text: "Ada：\nhere" });
+    expect(t.bot.sent()[0]).toEqual({
+      chat_id: 42,
+      text: "Ada：\nhere",
+      parse_mode: "HTML",
+    });
     await t.w.client.call("agents", "update", {
       agentId: agents[0]!.id,
       name: "Grace",
@@ -2014,7 +2035,11 @@ describe("naming a member", () => {
     t.bot.updates.push(dm(2, 42, "second"));
     await t.channels.tick();
     await until(() => t.bot.sent().length === 2);
-    expect(t.bot.sent()[1]).toEqual({ chat_id: 42, text: "Grace：\nhere" });
+    expect(t.bot.sent()[1]).toEqual({
+      chat_id: 42,
+      text: "Grace：\nhere",
+      parse_mode: "HTML",
+    });
   });
 
   it("names each piece of a long reply, and keeps each within the limit with its name", async () => {
@@ -2068,7 +2093,9 @@ describe("naming a member", () => {
       .run(group.id, agents[1]!.id);
     t.bot.updates.push(dm(1, 42, "/to_forge hello"));
     await t.channels.tick();
-    expect(t.bot.sent()).toEqual([{ chat_id: 42, text: "该成员已不在群里" }]);
+    expect(t.bot.sent()).toEqual([
+      { chat_id: 42, text: "该成员已不在群里", parse_mode: "HTML" },
+    ]);
     expect(t.external(group.id)).toEqual([]);
   });
 
@@ -2183,6 +2210,191 @@ describe("naming a member", () => {
       status: "connected",
       lastError: expect.stringMatching(/1 group member\(s\) have none/),
     });
+  });
+});
+
+describe("markdown sent to Telegram", () => {
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
+  /** A group of the named agents (the first is its steward), and a channel that writes there. */
+  async function withNamed(
+    t: Awaited<ReturnType<typeof setup>>,
+    names: string[],
+  ) {
+    const project = await t.w.project();
+    const agents = [];
+    for (const name of names) agents.push(await t.w.agent(name));
+    const group = await t.w.group(
+      project.id,
+      agents.map((agent) => agent.id),
+      "login",
+    );
+    await t.w.watch(group.id);
+    await t.add({ target: { kind: "group", id: group.id } });
+    await t.channels.tick();
+    return group;
+  }
+  const entityError = () =>
+    json(
+      {
+        ok: false,
+        error_code: 400,
+        description:
+          "Bad Request: can't parse entities: Unsupported start tag at byte offset 3",
+      },
+      400,
+    );
+  const markdown = [
+    "## Goal",
+    "Do **this** with _care_ and ~~not that~~, see [docs](https://example.com/a?x=1&y=2).",
+    "1 < 2 && 3 > 2",
+    "",
+    "```ts",
+    "const a = 1 < 2;",
+    "```",
+  ].join("\n");
+  const html = [
+    "<b>Goal</b>",
+    'Do <b>this</b> with <i>care</i> and <s>not that</s>, see <a href="https://example.com/a?x=1&amp;y=2">docs</a>.',
+    "1 &lt; 2 &amp;&amp; 3 &gt; 2",
+    "",
+    '<pre><code class="language-ts">const a = 1 &lt; 2;</code></pre>',
+  ].join("\n");
+
+  it("sends an agent's reply as Telegram HTML with a parse mode, and keeps the Markdown in the conversation", async () => {
+    const { models } = scriptedModels(() => say(markdown));
+    const t = await setup(telegram(), {}, { models });
+    await t.add();
+    await t.channels.tick();
+    t.bot.updates.push(dm(1, 42, "show me"));
+    await t.channels.tick();
+    await until(() => t.bot.sent().length === 1);
+    expect(t.bot.sent()).toEqual([
+      { chat_id: 42, text: html, parse_mode: "HTML" },
+    ]);
+    const kept = t.w
+      .rows(t.conversationId)
+      .filter((row) => row.author === "agent")
+      .map((row) => row.text);
+    expect(kept).toEqual([markdown]);
+  });
+
+  it("writes the name before a reply as text: its characters are escaped, not read as marks", async () => {
+    const { models } = scriptedModels(() => say("**done**"));
+    const t = await setup(telegram(), {}, { models });
+    await withNamed(t, ["R&D *bot*", "Forge"]);
+    t.bot.updates.push(dm(1, 42, "hi"));
+    await t.channels.tick();
+    await until(() => t.bot.sent().length === 1);
+    expect(t.bot.sent()[0]).toEqual({
+      chat_id: 42,
+      text: "R&amp;D *bot*：\n<b>done</b>",
+      parse_mode: "HTML",
+    });
+  });
+
+  it("splits a long reply so every message has paired tags and is within 4096 characters", async () => {
+    const body = Array.from(
+      { length: 700 },
+      (_, i) => `row <${i}> & more`,
+    ).join("\n");
+    const reply = `**intro**\n\`\`\`js\n${body}\n\`\`\`\nthe end`;
+    const { models } = scriptedModels(() => say(reply));
+    const t = await setup(telegram(), {}, { models });
+    await withNamed(t, ["Ada", "Forge"]);
+    t.bot.updates.push(dm(1, 42, "long"));
+    await t.channels.tick();
+    await until(() => t.bot.sent().length >= 3);
+    await pause();
+    const texts = t.bot.sent().map((sent) => String(sent.text));
+    expect(texts.every((text) => text.length <= 4096)).toBe(true);
+    expect(texts.every((text) => text.startsWith("Ada：\n"))).toBe(true);
+    for (const text of texts) {
+      expect(text.match(/<pre>/g)?.length ?? 0).toBe(
+        text.match(/<\/pre>/g)?.length ?? 0,
+      );
+      expect(text.match(/<code/g)?.length ?? 0).toBe(
+        text.match(/<\/code>/g)?.length ?? 0,
+      );
+      expect(text.match(/<b>/g)?.length ?? 0).toBe(
+        text.match(/<\/b>/g)?.length ?? 0,
+      );
+    }
+    // The code block is closed where it was cut and opened again: every row is in some message.
+    const joined = texts.join("\n");
+    for (const i of [0, 350, 699])
+      expect(joined).toContain(`row &lt;${i}&gt; &amp; more`);
+    expect(texts.at(-1)).toContain("the end");
+    expect(texts.slice(1, -1).every((text) => text.includes("<pre>"))).toBe(
+      true,
+    );
+  });
+
+  it("sends the same words again with no parse mode, once, when Telegram cannot parse the entities, and says so", async () => {
+    const { models } = scriptedModels(() => say("**bold** text"));
+    const t = await setup(telegram(), {}, { models });
+    const channel = await t.add();
+    await t.channels.tick();
+    let first = true;
+    t.bot.fail.set("sendMessage", () => {
+      if (!first) return undefined;
+      first = false;
+      return entityError();
+    });
+    t.bot.updates.push(dm(1, 42, "go"));
+    await t.channels.tick();
+    await until(() => t.bot.of("sendMessage").length === 2);
+    await pause();
+    expect(t.bot.sent()).toEqual([
+      { chat_id: 42, text: "<b>bold</b> text", parse_mode: "HTML" },
+      { chat_id: 42, text: "**bold** text" },
+    ]);
+    expect(
+      t.warnings.some((line) => line.includes("sent it as plain text")),
+    ).toBe(true);
+    expect(t.warnings.join("\n")).not.toContain(TOKEN);
+    expect(t.view(channel.id).lastError).toBeNull();
+  });
+
+  it("does not fall back for another 400 or a 429: one try, as before", async () => {
+    const { models } = scriptedModels(() => say("**x**"));
+    const t = await setup(telegram(), {}, { models });
+    const channel = await t.add();
+    await t.channels.tick();
+    t.bot.fail.set("sendMessage", () =>
+      json(
+        {
+          ok: false,
+          error_code: 429,
+          description: "Too Many Requests",
+          parameters: { retry_after: 3 },
+        },
+        429,
+      ),
+    );
+    t.bot.updates.push(dm(1, 42, "one"));
+    await t.channels.tick();
+    await until(() => t.view(channel.id).lastError !== null);
+    await pause();
+    expect(t.bot.of("sendMessage")).toHaveLength(1);
+
+    t.bot.fail.set("sendMessage", () =>
+      json(
+        {
+          ok: false,
+          error_code: 400,
+          description: "Bad Request: chat not found",
+        },
+        400,
+      ),
+    );
+    t.bot.updates.push(dm(2, 42, "two"));
+    await t.channels.tick();
+    await until(() => t.bot.of("sendMessage").length === 2);
+    await pause();
+    expect(t.bot.of("sendMessage")).toHaveLength(2);
+    expect(
+      t.warnings.some((line) => line.includes("sent it as plain text")),
+    ).toBe(false);
   });
 });
 

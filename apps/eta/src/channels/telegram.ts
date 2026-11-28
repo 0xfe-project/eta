@@ -31,6 +31,11 @@ import {
   ChannelFileUnavailableError,
   ChannelRateLimitedError,
 } from "./adapter";
+import {
+  escapeMarkdown,
+  markdownPieces,
+  toTelegramHtml,
+} from "./telegram-markdown";
 
 const TELEGRAM_API = "https://api.telegram.org";
 const DEFAULT_LONG_POLL_SECONDS = 30;
@@ -127,6 +132,8 @@ export function createTelegramAdapter(
     name: "Telegram",
     maxText: MAX_TEXT,
     maxCommands: MAX_COMMANDS,
+    pieces: (text, lead, max) =>
+      markdownPieces(text, lead === "" ? "" : escapeMarkdown(lead), max),
     parseToken: (raw) => {
       const token = raw.trim();
       // The message never repeats the token.
@@ -144,7 +151,7 @@ export function createTelegramAdapter(
         );
       return id;
     },
-    open: async ({ token, http }) => {
+    open: async ({ token, http, warn }) => {
       const me = await call<TelegramUser>(http, api, token, "getMe", {});
       return {
         kind: "poll",
@@ -194,12 +201,34 @@ export function createTelegramAdapter(
           });
         },
         send: async (to, text, buttons) => {
-          await call<unknown>(http, api, token, "sendMessage", {
+          const rest = {
             chat_id: Number(to),
-            text,
             ...(buttons === undefined || buttons.length === 0
               ? {}
               : { reply_markup: { inline_keyboard: keyboardOf(buttons) } }),
+          };
+          // The text is Markdown. It goes as Telegram's HTML; a text that is too long once tagged,
+          // or that Telegram cannot read as HTML, goes as it was written, with no parse mode.
+          const html = toTelegramHtml(text);
+          if (html.length <= MAX_TEXT) {
+            try {
+              await call<unknown>(http, api, token, "sendMessage", {
+                ...rest,
+                text: html,
+                parse_mode: "HTML",
+              });
+              return;
+            } catch (error) {
+              if (!(error instanceof TelegramApiError && isEntityError(error)))
+                throw error;
+              warn(
+                `Telegram could not read a message as HTML (${error.message}); sent it as plain text`,
+              );
+            }
+          }
+          await call<unknown>(http, api, token, "sendMessage", {
+            ...rest,
+            text,
           });
         },
         answer: async (callbackId, text) => {
@@ -218,6 +247,11 @@ export function createTelegramAdapter(
       };
     },
   };
+}
+
+/** Telegram's 400 for markup it cannot parse (its words: "can't parse entities"). */
+function isEntityError(error: TelegramApiError): boolean {
+  return error.code === 400 && /can't parse entities/i.test(error.message);
 }
 
 /** What `download` needs to fetch one picture. */
