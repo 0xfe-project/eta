@@ -1010,7 +1010,11 @@ export function Message(props: {
                   style={{ paddingHorizontal: space[2] }}
                 >
                   <chatText.View
-                    text={{ text: text(), mentions: mentionRefs() }}
+                    text={{
+                      text: text(),
+                      mentions: mentionRefs(),
+                      files: attached(),
+                    }}
                     plugins={shown}
                     label={uiText("replyOf", {
                       name: host.agent(item().agentId)?.name ?? uiText("agent"),
