@@ -123,6 +123,8 @@ export function Modal(props: {
   panelStyle?: ViewStyle;
   overPhoneNavigation?: boolean;
   children?: JSX.Element;
+  /** Return false to keep the modal open without starting its exit animation. */
+  onBeforeClose?: () => boolean;
   onClose: () => void;
 }) {
   const color = colors();
@@ -140,6 +142,7 @@ export function Modal(props: {
   });
   const close = () => {
     if (props.dismissible === false || leaving()) return;
+    if (props.onBeforeClose?.() === false) return;
     leaving.set(true);
     void Promise.all([
       shade.play(fade(0, motion.dialogOut[pace])),

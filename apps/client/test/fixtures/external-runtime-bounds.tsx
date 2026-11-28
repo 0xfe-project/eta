@@ -357,6 +357,7 @@ function Fixture() {
       "places.resolve",
       "places.search",
       "places.list",
+      "places.mkdir",
       "places.capabilities",
     ],
     targets: {
@@ -413,7 +414,7 @@ function Fixture() {
   host.call = async <T,>(target: string, action: string, args?: unknown) => {
     if (target === "agents" && action === "runtimes") return { runtimes } as T;
     if (target === "places" && action === "capabilities")
-      return { git: true, gh: "missing" } as T;
+      return { git: true, gh: "missing", mkdir: true } as T;
     if (target === "places" && action === "resolve") {
       const raw = (args as { raw?: string } | undefined)?.raw ?? "";
       return { path: raw, display: raw, exists: true, directory: true } as T;
@@ -496,6 +497,7 @@ function Page(props: {
 }) {
   const noop = () => {};
   const extAgent = agents[1]!;
+  const conversationOpen = signal(true);
   return (
     <View style={{ flex: 1 }}>
       <Text>{props.calls().join("\n")}</Text>
@@ -555,7 +557,13 @@ function Page(props: {
       ) : props.page === "conv-members" ? (
         <MembersHarness />
       ) : props.page === "new-conv" ? (
-        <NewConversation layout="desktop" onClose={noop} onOpen={noop} />
+        <If when={conversationOpen()}>
+          <NewConversation
+            layout="desktop"
+            onClose={() => conversationOpen.set(false)}
+            onOpen={noop}
+          />
+        </If>
       ) : props.page === "invite" ? (
         <InviteAgents
           conversationId="c-primary"
