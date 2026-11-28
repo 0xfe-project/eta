@@ -1,4 +1,7 @@
-import type { ChannelPlatform } from "@eta/client-contracts";
+import type {
+  ChannelPlatform,
+  ChannelTargetInput,
+} from "@eta/client-contracts";
 /**
  * The `channel` table: one row per chat-platform account. The token is sealed under the host's key
  * (`../secret`) in the row, so removing a row removes the token with it, and nothing here returns
@@ -9,12 +12,14 @@ import type { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { seal, unseal } from "../secret";
 
+/** Where a channel writes: a group by its id, or Captain's own conversation (never stored as an id). */
+export type StoredTarget = ChannelTargetInput;
+
 export interface ChannelRecord {
   id: string;
   platform: ChannelPlatform;
   name: string;
-  /** Null is Captain's own conversation. */
-  conversationId: string | null;
+  target: StoredTarget;
   allowedSenders: string[];
   enabled: boolean;
   /** The platform's read position; null until enabling has dropped the backlog. */
@@ -29,7 +34,8 @@ interface Row {
   id: string;
   platform: string;
   name: string;
-  conversation_id: string | null;
+  target_kind: string;
+  target_group_id: string | null;
   allowed_senders: string;
   enabled: number;
   cursor: string | null;
@@ -39,14 +45,17 @@ interface Row {
   updated_at: number;
 }
 
-const COLUMNS = `id, platform, name, conversation_id, allowed_senders, enabled, cursor,
+const COLUMNS = `id, platform, name, target_kind, target_group_id, allowed_senders, enabled, cursor,
   last_message_at, dropped_count, created_at, updated_at`;
 
 const recordOf = (row: Row): ChannelRecord => ({
   id: row.id,
   platform: row.platform as ChannelPlatform,
   name: row.name,
-  conversationId: row.conversation_id,
+  target:
+    row.target_kind === "group"
+      ? { kind: "group", id: row.target_group_id! }
+      : { kind: "captain" },
   allowedSenders: JSON.parse(row.allowed_senders) as string[],
   enabled: row.enabled === 1,
   cursor: row.cursor,
@@ -87,21 +96,22 @@ export class ChannelStore {
     name: string;
     token: string;
     allowedSenders: readonly string[];
-    conversationId: string | null;
+    target: StoredTarget;
     enabled: boolean;
   }): ChannelRecord {
     const id = randomUUID();
     const now = this.#now();
     this.#db
       .query(
-        `INSERT INTO channel (id, platform, name, conversation_id, allowed_senders, enabled, secret, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO channel (id, platform, name, target_kind, target_group_id, allowed_senders, enabled, secret, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
         input.platform,
         input.name,
-        input.conversationId,
+        input.target.kind,
+        input.target.kind === "group" ? input.target.id : null,
         JSON.stringify(input.allowedSenders),
         input.enabled ? 1 : 0,
         seal(this.#key, input.token),
@@ -118,24 +128,24 @@ export class ChannelStore {
       name?: string | undefined;
       token?: string | undefined;
       allowedSenders?: readonly string[] | undefined;
-      conversationId?: string | null | undefined;
+      target?: StoredTarget | undefined;
       enabled?: boolean | undefined;
     },
   ): ChannelRecord | undefined {
     const current = this.get(id);
     if (current === undefined) return undefined;
     const forget = patch.token !== undefined || patch.enabled === true;
+    const target = patch.target ?? current.target;
     this.#db
       .query(
-        `UPDATE channel SET name = ?, allowed_senders = ?, conversation_id = ?, enabled = ?, cursor = ?, updated_at = ?
+        `UPDATE channel SET name = ?, allowed_senders = ?, target_kind = ?, target_group_id = ?, enabled = ?, cursor = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
         patch.name ?? current.name,
         JSON.stringify(patch.allowedSenders ?? current.allowedSenders),
-        patch.conversationId === undefined
-          ? current.conversationId
-          : patch.conversationId,
+        target.kind,
+        target.kind === "group" ? target.id : null,
         (patch.enabled ?? current.enabled) ? 1 : 0,
         forget ? null : current.cursor,
         this.#now(),

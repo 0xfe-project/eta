@@ -5,12 +5,34 @@
  * The list is eager (a client draws its channels from `hello`). The rules and the readers are not
  * here (`service.ts`): this file is the surface in front of them.
  */
-import type { ChannelPlatform } from "@eta/client-contracts";
+import type {
+  ChannelPlatform,
+  ChannelTargetInput,
+} from "@eta/client-contracts";
+import type { CallFrame } from "@eta/client-wire-proto";
 import type { ChannelService } from "./service";
 import { Args, productPlugin, publish } from "../wire";
 
 export interface ChannelsDeps {
   service: ChannelService;
+}
+
+/** `args.target`, read from untrusted JSON: absent, `{ kind: "captain" }`, or `{ kind: "group", id }`. */
+function targetOf(call: CallFrame): ChannelTargetInput | undefined {
+  const raw = (call.args as Record<string, unknown> | undefined)?.target;
+  if (raw === undefined) return undefined;
+  const target = raw as { kind?: unknown; id?: unknown } | null;
+  if (typeof target !== "object" || target === null)
+    throw new TypeError(`channels.${call.action}: target must be an object`);
+  if (target.kind === "captain") return { kind: "captain" };
+  if (target.kind === "group") {
+    if (typeof target.id !== "string" || target.id.trim() === "")
+      throw new Error(`channels.${call.action}: a group target needs an id`);
+    return { kind: "group", id: target.id };
+  }
+  throw new Error(
+    `channels.${call.action}: target.kind must be "group" or "captain"`,
+  );
 }
 
 export function channelsPlugin(deps: ChannelsDeps, applied: () => void) {
@@ -31,7 +53,6 @@ export function channelsPlugin(deps: ChannelsDeps, applied: () => void) {
 
         wire.handle("channels", "add", async (call) => {
           const args = new Args(call);
-          const conversationId = args.nullableString("conversationId");
           return {
             result: {
               channel: await service.add({
@@ -39,7 +60,7 @@ export function channelsPlugin(deps: ChannelsDeps, applied: () => void) {
                 name: args.string("name"),
                 token: args.string("token"),
                 allowedSenders: args.strings("allowedSenders"),
-                conversationId: conversationId ?? null,
+                target: targetOf(call),
                 enabled: args.optionalBoolean("enabled") ?? false,
               }),
             },
@@ -51,14 +72,13 @@ export function channelsPlugin(deps: ChannelsDeps, applied: () => void) {
           const name = args.optionalString("name");
           const token = args.optionalString("token");
           const allowedSenders = args.optionalStrings("allowedSenders");
-          const conversationId = args.nullableString("conversationId");
           return {
             result: {
               channel: await service.update(args.string("channelId"), {
                 name,
                 token,
                 allowedSenders,
-                conversationId,
+                target: targetOf(call),
               }),
             },
           };

@@ -45,6 +45,7 @@ import { parseModelId, peerAddressOf, redactionMiddleware } from "@eta/server";
 import { acpPlugin } from "./acp/plugin";
 import { AcpService } from "./acp/service";
 import { deleteAgent } from "./agents/delete";
+import { ensureHome } from "./agents/home";
 import { agentsPlugin } from "./agents/plugin";
 import { AgentStore } from "./agents/store";
 import { approvalMiddleware } from "./approval-middleware";
@@ -81,6 +82,7 @@ import {
   RESTART_TEXT,
 } from "./conversations/engine";
 import { groupPolicy } from "./conversations/group-policy";
+import { createGroup, groupNamed } from "./conversations/groups";
 import { conversationsPlugin } from "./conversations/plugin";
 import { ConversationPolicies } from "./conversations/policy";
 import { ConversationStore } from "./conversations/store";
@@ -1024,15 +1026,34 @@ export function createProduct(options: {
         apiBase: options.channels?.apiBase,
       }),
     ],
-    target: async (conversationId) => {
-      if (conversationId === null)
-        return captainOn
-          ? (await captain.conversation()).conversationId
-          : undefined;
-      const conversation = conversations.get(conversationId);
-      return conversation === undefined || conversation.archived
+    group: (id) => {
+      const conversation = conversations.get(id);
+      return conversation === undefined || conversation.kind !== "group"
         ? undefined
-        : conversation.id;
+        : { name: conversation.name, usable: !conversation.archived };
+    },
+    captain: async () =>
+      captainOn ? (await captain.conversation()).conversationId : undefined,
+    // The group of a channel nobody gave a target: Captain alone, in Captain's own project, which
+    // always exists. With Captain the only member it is the steward, so what is written there wakes it.
+    makeGroup: async ({ name, goal }) => {
+      if (!captainOn)
+        throw new Error(
+          "Captain is off, so a group for the channel cannot be made; choose a group",
+        );
+      const { agent } = await captain.conversation();
+      const project = ensureHome({ dataDir, machines, projects }, agent);
+      if (groupNamed(conversations, project.id, name) !== undefined)
+        throw new Error(
+          `a group named "${name}" already exists; choose it as the target, or give the channel another name`,
+        );
+      const group = createGroup(
+        { agents, machines, projects, conversations },
+        { projectId: project.id, agentIds: [agent.id], name, goal },
+      );
+      created(group.id);
+      changed([group.id]);
+      return group.id;
     },
     deliver: async (input) => {
       await engine.send({

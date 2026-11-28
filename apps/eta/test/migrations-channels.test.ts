@@ -50,21 +50,39 @@ describe("0069 channels", () => {
       { key: "k", value: '"v"' },
     ]);
     db.query(
-      "INSERT INTO channel (id, platform, name, allowed_senders, secret, created_at, updated_at) VALUES ('c', 'telegram', 'Bot', '[]', x'00', ?, ?)",
+      "INSERT INTO channel (id, platform, name, target_kind, allowed_senders, secret, created_at, updated_at) VALUES ('c', 'telegram', 'Bot', 'captain', '[]', x'00', ?, ?)",
     ).run(now, now);
     expect(
       db
         .query(
-          "SELECT conversation_id, enabled, cursor, last_message_at, dropped_count FROM channel",
+          "SELECT target_kind, target_group_id, enabled, cursor, last_message_at, dropped_count FROM channel",
         )
         .get(),
     ).toEqual({
-      conversation_id: null,
+      target_kind: "captain",
+      target_group_id: null,
       enabled: 0,
       cursor: null,
       last_message_at: null,
       dropped_count: 0,
     });
+  });
+
+  it("keeps a group target to a group id and a Captain target to none", async () => {
+    const db = await database();
+    applyMigrations(db, ALL);
+    const now = Date.now();
+    const insert = (kind: string, group: string | null) =>
+      db
+        .query(
+          "INSERT INTO channel (id, platform, name, target_kind, target_group_id, allowed_senders, secret, created_at, updated_at) VALUES (?, 'telegram', 'Bot', ?, ?, '[]', x'00', ?, ?)",
+        )
+        .run(`c-${kind}-${group}`, kind, group, now, now);
+    insert("group", "g1");
+    insert("captain", null);
+    expect(() => insert("group", null)).toThrow(/CHECK/);
+    expect(() => insert("captain", "g1")).toThrow(/CHECK/);
+    expect(() => insert("room", null)).toThrow(/CHECK/);
   });
 
   it("is not applied twice", async () => {

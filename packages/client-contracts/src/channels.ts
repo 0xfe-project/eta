@@ -1,16 +1,18 @@
 /**
  * Channels: a chat-platform account (a Telegram bot) whose direct messages are written into a
- * conversation, by default Captain's own, where Captain reads them.
+ * group, or into Captain's own conversation, where they are read.
  *
  * `channels` is eager and publishes the `list` section. A channel is one platform account, one
- * target conversation, one list of senders it listens to, and an on/off switch. The token is
+ * target (a group, or Captain's conversation), one list of senders it listens to, and an on/off
+ * switch. The token is
  * sealed on the host: a view says only whether one is set (`tokenSet`), never what it is.
  *
  * Only people on `allowedSenders` are heard. A message from anybody else is dropped and counted
  * (`droppedCount`); it reaches no conversation. Only direct chats are read: group messages and the
  * bot's own are ignored. A message that is let in is written into the target conversation as a
- * `system` row whose `data.channel` says where it came from (`ChannelMessageMark`), and its text
- * starts with a line saying so, so neither a person nor an agent reads it as the user's own words.
+ * `system` row (never the user's) whose `data.channel` says where it came from
+ * (`ChannelMessageMark`). Its text starts with a line the host writes (platform, channel name,
+ * sender's name and id) and quotes every line of the sender's words with `> `.
  *
  * Times are epoch milliseconds.
  */
@@ -30,8 +32,8 @@ export type ChannelPlatform = (typeof CHANNEL_PLATFORMS)[number];
  * - `error`: the last attempt failed (network, the platform's error, a rate limit); `lastError`
  *   says why and `retryAt` when it tries again.
  * - `conflict`: another process reads the same bot (Telegram answers 409); retried, `retryAt`.
- * - `target_unavailable`: the target conversation is missing or archived (or Captain is off, for
- *   Captain's own); messages wait on the platform and are retried, `retryAt`.
+ * - `target_unavailable`: the target group is missing or archived, or Captain is off (the target
+ *   is Captain's conversation); messages wait on the platform and are retried, `retryAt`.
  * - `disabled`: switched off; nothing is read.
  */
 export type ChannelStatus =
@@ -53,12 +55,25 @@ export interface ChannelMessageMark {
   senderName: string;
 }
 
+/**
+ * Where a channel's messages go. A group is named by its conversation id (`name` is its name now;
+ * a group that is gone shows "(deleted)" and the channel is `target_unavailable`). `captain` is
+ * Captain's own conversation, whichever it is when a message arrives: it is never stored as an id.
+ */
+export type ChannelTarget =
+  | { kind: "group"; id: string; name: string }
+  | { kind: "captain" };
+
+/** What a client sends to choose a target. */
+export type ChannelTargetInput =
+  | { kind: "group"; id: string }
+  | { kind: "captain" };
+
 export interface ChannelView {
   id: string;
   platform: ChannelPlatform;
   name: string;
-  /** The conversation messages are written into; null is Captain's own. */
-  conversationId: string | null;
+  target: ChannelTarget;
   /** The platform ids of the senders heard (Telegram: numeric user ids). Never empty while enabled. */
   allowedSenders: string[];
   enabled: boolean;
@@ -96,29 +111,32 @@ export type ChannelAction = (typeof CHANNEL_ACTIONS)[number];
 /** Valid requests from a client. The server still validates untrusted JSON at runtime. */
 export interface ChannelArgs {
   /**
-   * Off unless `enabled` is true, which needs a non-empty `allowedSenders`. A `conversationId`
-   * must be a conversation that exists and is not archived; absent or null is Captain's own.
+   * Off unless `enabled` is true, which needs a non-empty `allowedSenders`. A group `target` must
+   * be a group that exists and is not archived. With no `target`, a group is made for the channel
+   * (Captain is its only member, named "<platform> · <channel name>") and the channel is bound to
+   * it; `{ kind: "captain" }` is only ever what the client asks for.
    */
   add: {
     platform: ChannelPlatform;
     name: string;
     token: string;
     allowedSenders: string[];
-    conversationId?: string | null;
+    target?: ChannelTargetInput;
     enabled?: boolean;
   };
   /**
    * Only what is given changes. A new `token` replaces the saved one, clears `needs_reauth`, and
    * drops what waited on the platform; `allowedSenders` cannot be emptied while enabled. A
-   * `conversationId` of null goes back to Captain's own.
+   * `target` rebinds the channel (a group, or Captain's conversation); absent leaves it.
    */
   update: {
     channelId: string;
     name?: string;
     token?: string;
     allowedSenders?: string[];
-    conversationId?: string | null;
+    target?: ChannelTargetInput;
   };
+  /** Unbinds the channel; the group it wrote into, and Captain's conversation, stay as they are. */
   remove: { channelId: string };
   /** Enabling needs a non-empty `allowedSenders` and drops what waited on the platform meanwhile. */
   setEnabled: { channelId: string; enabled: boolean };
