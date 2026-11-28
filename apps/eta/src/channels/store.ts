@@ -1,0 +1,186 @@
+import type { ChannelPlatform } from "@eta/client-contracts";
+/**
+ * The `channel` table: one row per chat-platform account. The token is sealed under the host's key
+ * (`../secret`) in the row, so removing a row removes the token with it, and nothing here returns
+ * it except `token()`, which the poller alone calls.
+ */
+import type { Database } from "bun:sqlite";
+import type { Buffer } from "node:buffer";
+import { randomUUID } from "node:crypto";
+import { seal, unseal } from "../secret";
+
+export interface ChannelRecord {
+  id: string;
+  platform: ChannelPlatform;
+  name: string;
+  /** Null is Captain's own conversation. */
+  conversationId: string | null;
+  allowedSenders: string[];
+  enabled: boolean;
+  /** The platform's read position; null until enabling has dropped the backlog. */
+  cursor: string | null;
+  lastMessageAt: number | null;
+  droppedCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface Row {
+  id: string;
+  platform: string;
+  name: string;
+  conversation_id: string | null;
+  allowed_senders: string;
+  enabled: number;
+  cursor: string | null;
+  last_message_at: number | null;
+  dropped_count: number;
+  created_at: number;
+  updated_at: number;
+}
+
+const COLUMNS = `id, platform, name, conversation_id, allowed_senders, enabled, cursor,
+  last_message_at, dropped_count, created_at, updated_at`;
+
+const recordOf = (row: Row): ChannelRecord => ({
+  id: row.id,
+  platform: row.platform as ChannelPlatform,
+  name: row.name,
+  conversationId: row.conversation_id,
+  allowedSenders: JSON.parse(row.allowed_senders) as string[],
+  enabled: row.enabled === 1,
+  cursor: row.cursor,
+  lastMessageAt: row.last_message_at,
+  droppedCount: row.dropped_count,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+});
+
+export class ChannelStore {
+  readonly #db: Database;
+  readonly #key: Buffer;
+  readonly #now: () => number;
+
+  constructor(db: Database, key: Buffer, now: () => number = Date.now) {
+    this.#db = db;
+    this.#key = key;
+    this.#now = now;
+  }
+
+  /** Oldest first. */
+  list(): ChannelRecord[] {
+    return this.#db
+      .query<Row, []>(`SELECT ${COLUMNS} FROM channel ORDER BY created_at, id`)
+      .all()
+      .map(recordOf);
+  }
+
+  get(id: string): ChannelRecord | undefined {
+    const row = this.#db
+      .query<Row, [string]>(`SELECT ${COLUMNS} FROM channel WHERE id = ?`)
+      .get(id);
+    return row === null ? undefined : recordOf(row);
+  }
+
+  create(input: {
+    platform: ChannelPlatform;
+    name: string;
+    token: string;
+    allowedSenders: readonly string[];
+    conversationId: string | null;
+    enabled: boolean;
+  }): ChannelRecord {
+    const id = randomUUID();
+    const now = this.#now();
+    this.#db
+      .query(
+        `INSERT INTO channel (id, platform, name, conversation_id, allowed_senders, enabled, secret, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.platform,
+        input.name,
+        input.conversationId,
+        JSON.stringify(input.allowedSenders),
+        input.enabled ? 1 : 0,
+        seal(this.#key, input.token),
+        now,
+        now,
+      );
+    return this.get(id)!;
+  }
+
+  /** What changed in `patch` is written; a new `token` or an enabling also forgets the read position. */
+  update(
+    id: string,
+    patch: {
+      name?: string | undefined;
+      token?: string | undefined;
+      allowedSenders?: readonly string[] | undefined;
+      conversationId?: string | null | undefined;
+      enabled?: boolean | undefined;
+    },
+  ): ChannelRecord | undefined {
+    const current = this.get(id);
+    if (current === undefined) return undefined;
+    const forget = patch.token !== undefined || patch.enabled === true;
+    this.#db
+      .query(
+        `UPDATE channel SET name = ?, allowed_senders = ?, conversation_id = ?, enabled = ?, cursor = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        patch.name ?? current.name,
+        JSON.stringify(patch.allowedSenders ?? current.allowedSenders),
+        patch.conversationId === undefined
+          ? current.conversationId
+          : patch.conversationId,
+        (patch.enabled ?? current.enabled) ? 1 : 0,
+        forget ? null : current.cursor,
+        this.#now(),
+        id,
+      );
+    if (patch.token !== undefined)
+      this.#db
+        .query("UPDATE channel SET secret = ? WHERE id = ?")
+        .run(seal(this.#key, patch.token), id);
+    return this.get(id);
+  }
+
+  delete(id: string): void {
+    this.#db.query("DELETE FROM channel WHERE id = ?").run(id);
+  }
+
+  /** The token, or `undefined` when it does not open under this host's key. */
+  token(id: string): string | undefined {
+    const row = this.#db
+      .query<{ secret: Uint8Array }, [string]>(
+        "SELECT secret FROM channel WHERE id = ?",
+      )
+      .get(id);
+    return row === null ? undefined : unseal(this.#key, row.secret);
+  }
+
+  setCursor(id: string, cursor: string): void {
+    this.#db
+      .query("UPDATE channel SET cursor = ? WHERE id = ?")
+      .run(cursor, id);
+  }
+
+  /** A message was written into the conversation; the read position moves past it in the same write. */
+  recordMessage(id: string, cursor: string): void {
+    this.#db
+      .query("UPDATE channel SET cursor = ?, last_message_at = ? WHERE id = ?")
+      .run(cursor, this.#now(), id);
+  }
+
+  /** A message from a sender not on the list was dropped; the read position moves past it. */
+  recordDropped(id: string, cursor: string): void {
+    this.#db
+      .query(
+        "UPDATE channel SET cursor = ?, dropped_count = dropped_count + 1 WHERE id = ?",
+      )
+      .run(cursor, id);
+  }
+}
