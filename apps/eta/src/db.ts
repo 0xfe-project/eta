@@ -12,7 +12,7 @@ import { basename, dirname, join } from "node:path";
  * per-feature directory to keep in step, and two branches that pick the same number collide
  * when they merge, not at runtime on somebody's data.
  */
-import { Database } from "bun:sqlite";
+import { Database } from "xmas:sqlite";
 import { resource, resourceNames } from "./resources";
 
 export interface Migration {

@@ -3,6 +3,7 @@
  * model is given and the logos the host keeps.
  */
 import type { Buffer } from "node:buffer";
+import { Image } from "xmas:image";
 
 /** How much of its width and height an image keeps, in turn, until it fits (1: re-encoded only). */
 const SHRINK_SCALES = [1, 0.75, 0.5, 0.35, 0.25, 0.15];
@@ -28,7 +29,7 @@ export async function fitImage(
   const over = `${name} is ${megabytes(bytes.byteLength)}, over the ${megabytes(limit)} an image may be`;
   let size: { width: number; height: number };
   try {
-    size = await new Bun.Image(bytes).metadata();
+    size = await new Image(bytes).metadata();
   } catch (error) {
     throw new Error(
       `${over}, and it could not be decoded to shrink it: ${error instanceof Error ? error.message : String(error)}`,
@@ -39,7 +40,7 @@ export async function fitImage(
     mime === "image/jpeg" || mime === "image/webp" ? mime : "image/png";
   let smallest = bytes.byteLength;
   for (const scale of SHRINK_SCALES) {
-    let image = new Bun.Image(bytes);
+    let image = new Image(bytes);
     if (scale < 1)
       image = image.resize(
         Math.max(1, Math.round(size.width * scale)),

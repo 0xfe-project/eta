@@ -22,7 +22,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { UPSTREAM_SETTING } from "@eta/releases";
-import { Database } from "bun:sqlite";
+import { Database } from "xmas:sqlite";
 import { databasePath } from "../db";
 import { loadSecretKey } from "../secret";
 import { SettingStore } from "../settings/store";
