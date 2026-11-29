@@ -10,6 +10,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type {
   AgentRuntimeAccount,
   AgentRuntimeInfo,
+  MessageView,
   PrivateNetworkConfig,
   RoutinesStatus,
 } from "@eta/client-contracts";
@@ -41,6 +42,7 @@ import type { SessionHooks } from "./session-hooks";
 import type { TaskRecord } from "./tasks/store";
 import type { UpgradePluginOptions } from "./upgrade/plugin";
 import type { WebOptions } from "./web/service";
+import { readFile } from "node:fs/promises";
 import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
 import { kernelOn, thinkingLevelsFor } from "@eta/core";
@@ -1023,6 +1025,61 @@ export function createProduct(options: {
       ? said
       : `${said} Mirrored to ${mirrored} chat account${mirrored === 1 ? "" : "s"}.`;
   };
+  // What a person wrote goes to every sender of the channels that mirror this conversation: the
+  // words, then each file. A person is the user in eta (author "user") or a sender of a channel (a
+  // "system" row with `data.channel`, which only the host writes); a channel's own sender is not
+  // sent it back. Other rows (cards, Captain's, reviews) are not. A held message gets here when a
+  // lane takes it, not when it is written.
+  const userSaid = async (message: MessageView): Promise<void> => {
+    const channels = made.channels;
+    const target = channelTargetOf(message.conversationId);
+    if (channels === undefined || target === undefined) return;
+    const mark = message.author === "system" ? message.data.channel : undefined;
+    const via =
+      typeof mark === "object" && mark !== null
+        ? (mark as {
+            channelId?: unknown;
+            platform?: unknown;
+            senderName?: unknown;
+          })
+        : undefined;
+    const from =
+      message.author === "user"
+        ? ({ eta: true } as const)
+        : typeof via?.channelId === "string" &&
+            typeof via.platform === "string" &&
+            typeof via.senderName === "string"
+          ? {
+              channelId: via.channelId,
+              platform: via.platform,
+              name: via.senderName,
+            }
+          : undefined;
+    if (from === undefined) return;
+    // A channel's text starts with the host's header line and an empty line; the words follow.
+    const body =
+      "eta" in from
+        ? message.text
+        : message.text.slice(
+            message.text.includes("\n\n")
+              ? message.text.indexOf("\n\n") + 2
+              : 0,
+          );
+    const files = attachments.carried(message.data).map((record) => {
+      // Read once, however many senders it goes to; a file that is gone fails each of them alike.
+      let bytes: Promise<ChannelFile> | undefined;
+      return {
+        name: record.name,
+        load: () =>
+          (bytes ??= readFile(attachments.pathOf(record)).then((data) => ({
+            name: record.name,
+            contentType: record.contentType,
+            bytes: new Uint8Array(data),
+          }))),
+      };
+    });
+    await channels.mirrorUser(target, message.id, from, body, files);
+  };
   // The sender of a channel message sees "typing" from when its reply starts until it ends, whatever way.
   const typing = new Map<string, () => void>();
   const runHooks = combineRunHooks([
@@ -1064,6 +1121,7 @@ export function createProduct(options: {
       }`,
     runHooks,
     channelFile,
+    messaged: userSaid,
   });
   // The executors of tasks: a fresh session of the agent that made a task for each run, on the
   // machine of the task's project.

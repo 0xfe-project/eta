@@ -169,6 +169,10 @@ const PHRASES = {
   },
   noAnswerGiven: { en: "No answer given", zh: "已选择不回答" },
   answered: { en: "Answered: {option}", zh: "已回答:{option}" },
+  /** The line in front of what the user wrote in eta, when it goes to a chat app. */
+  fromEta: { en: "You (eta):", zh: "你（eta）：" },
+  /** The line in front of what a sender wrote in one chat app, when it goes to the senders of another. */
+  fromSender: { en: "{name} ({platform}):", zh: "{name}（{platform}）：" },
   fileNotSent: {
     en: "[File {file} could not be sent here. It is in the eta conversation.]",
     zh: "[文件 {file} 未能发到这里,请在 eta 里查看]",

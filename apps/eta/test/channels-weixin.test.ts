@@ -18,6 +18,10 @@
  *   that names it, and a question is words pointing at eta.
  * - Answering a question: `/answer [code] <answer>` answers it the way the app does, for the question the code names
  *   and no other; with no code, the one question that waits; several are listed and left alone.
+ * - Mirroring: with a channel's mirror on, what the user sends in eta and what a sender writes in another channel
+ *   of the same conversation reach a WeChat sender under a line that says who wrote it, and what a WeChat sender
+ *   writes reaches the other channel's senders and not the WeChat sender's own channel (Telegram is a small fake
+ *   of the Bot API here, so no real bot or WeChat account has been used).
  * - Deciding a draft: `/accept <code>` and `/discard <code>` do what the buttons do elsewhere, for the draft the
  *   code names and no other; with no code, the one draft that waits; several are listed and left alone; a code that
  *   names nothing says so; a sender who is not listed changes nothing.
@@ -2387,5 +2391,165 @@ describe("deciding what Captain proposes by command", () => {
       "Captain 提议:新建定时任务,等你决定",
     );
     expect(await say("/accept")).toBe("已创建:新建定时任务 Monday digest");
+  });
+});
+
+/** A Telegram bot behind the Bot API's address: reads the updates it was given, and keeps what it sent. */
+function bot(token = "123456:TG-token_abc") {
+  const updates: { update_id: number; message: unknown }[] = [];
+  const said: { chat_id: number; text: string }[] = [];
+  return {
+    updates,
+    said,
+    token,
+    fetch: (async (url, init) => {
+      const method = /\/bot[^/]+\/(\w+)$/.exec(url)![1]!;
+      const params = JSON.parse(
+        typeof init.body === "string" ? init.body : "{}",
+      ) as Record<string, any>;
+      const ok = (result: unknown) =>
+        new Response(JSON.stringify({ ok: true, result }), { status: 200 });
+      if (method === "getMe") return ok({ id: 999, is_bot: true });
+      if (method === "getUpdates")
+        return ok(
+          updates.filter(
+            (update) => update.update_id >= Number(params.offset ?? 0),
+          ),
+        );
+      if (method === "sendMessage") {
+        said.push({ chat_id: params.chat_id, text: params.text });
+        return ok({ message_id: said.length });
+      }
+      return ok(true);
+    }) as ChannelFetch,
+  };
+}
+
+describe("mirroring a conversation between a Telegram bot and WeChat", () => {
+  /** A group with one WeChat channel and one Telegram channel writing into it, both with mirror on. */
+  async function both(options: { telegramMirror?: boolean } = {}) {
+    const tg = bot();
+    const gw = gateway();
+    const { models } = scriptedModels(() => say("on it"));
+    const joined = {
+      ...gw,
+      fetch: ((url: string, init: never) =>
+        url.startsWith("https://api.telegram.org")
+          ? tg.fetch(url, init)
+          : gw.fetch(url, init)) as ChannelFetch,
+    };
+    const t = await setup(joined, {}, { models });
+    const { group } = await t.withMembers(["Ada"], { mirror: true });
+    await t.call("add", {
+      platform: "telegram",
+      name: "TG",
+      token: tg.token,
+      allowedSenders: ["42", "43"],
+      target: { kind: "group", id: group.id },
+      mirror: options.telegramMirror ?? true,
+      enabled: true,
+    });
+    await t.channels.tick();
+    return { t, tg, gw, group };
+  }
+  const tgText = (id: number, from: number, text: string) => ({
+    update_id: id,
+    message: {
+      from: { id: from, is_bot: false, first_name: "Tom" },
+      chat: { type: "private" },
+      text,
+    },
+  });
+
+  /** The WeChat sender writes once, so the gateway has a `context_token` to answer on; waits for the quiet. */
+  async function primed(options: { telegramMirror?: boolean } = {}) {
+    const all = await both(options);
+    all.gw.push(dm(1, ANN, "hello"));
+    await all.t.channels.tick();
+    await until(() => all.gw.sent().length === 1);
+    await pause();
+    return all;
+  }
+  const texts = (items: { text: string }[]) => items.map((item) => item.text);
+
+  it("sends the user's words from eta to the WeChat sender and to the Telegram senders, each under the line that says they are from eta", async () => {
+    const { t, tg, gw, group } = await primed();
+    const [wx, tgs] = [gw.sent().length, tg.said.length];
+    const typed = await t.w.send(group.id, "typed in eta");
+    await t.w.settled(group.id, typed.replies[0]!.id);
+    await until(
+      () => gw.sent().length === wx + 2 && tg.said.length === tgs + 4,
+    );
+    await pause();
+    expect(gw.sent()).toHaveLength(wx + 2);
+    expect(tg.said).toHaveLength(tgs + 4);
+    expect(texts(gw.sent().slice(wx)).sort()).toEqual(
+      ["You (eta):\ntyped in eta", "on it"].sort(),
+    );
+    expect(gw.sent().every((sent) => sent.to === ANN)).toBe(true);
+    for (const chat of [42, 43])
+      expect(
+        texts(
+          tg.said.slice(tgs).filter((sent) => sent.chat_id === chat),
+        ).sort(),
+      ).toEqual(["You (eta):\ntyped in eta", "on it"].sort());
+  });
+
+  it("sends a Telegram sender's words to the WeChat sender under their name, and the WeChat sender's words to the Telegram senders, with no loop and no echo to the channel they came from", async () => {
+    const { t, tg, gw, group } = await primed();
+    const [wx, tgs] = [gw.sent().length, tg.said.length];
+    tg.updates.push(tgText(1, 42, "hi from Telegram"));
+    await t.channels.tick();
+    await until(
+      () => gw.sent().length === wx + 2 && tg.said.length === tgs + 2,
+    );
+    await pause();
+    expect(gw.sent()).toHaveLength(wx + 2);
+    expect(tg.said).toHaveLength(tgs + 2);
+    const heardInWeChat = texts(gw.sent().slice(wx));
+    expect(heardInWeChat).toContain("on it");
+    expect(heardInWeChat.find((text) => text !== "on it")).toMatch(
+      /^.+ \(Telegram\):\nhi from Telegram$/,
+    );
+    expect(texts(tg.said.slice(tgs))).toEqual(["on it", "on it"]);
+
+    const [wx2, tgs2] = [gw.sent().length, tg.said.length];
+    gw.push(dm(10, ANN, "hi from WeChat"));
+    await t.channels.tick();
+    await until(
+      () => gw.sent().length === wx2 + 1 && tg.said.length === tgs2 + 4,
+    );
+    await pause();
+    expect(gw.sent()).toHaveLength(wx2 + 1);
+    expect(tg.said).toHaveLength(tgs2 + 4);
+    expect(JSON.stringify(gw.sent().slice(wx2))).not.toContain(
+      "hi from WeChat",
+    );
+    for (const chat of [42, 43])
+      expect(
+        texts(
+          tg.said.slice(tgs2).filter((sent) => sent.chat_id === chat),
+        ).filter((text) => /\(WeChat\):\nhi from WeChat$/.test(text)),
+      ).toHaveLength(1);
+    expect(
+      t.w.rows(group.id).filter((row) => row.data.channel !== undefined),
+    ).toHaveLength(3);
+  });
+
+  it("sends nothing across when the channel that would receive has mirror off", async () => {
+    const { t, tg, gw } = await primed({ telegramMirror: false });
+    // The Telegram channel is off for mirroring: it got neither the WeChat words nor the mirrored reply.
+    expect(tg.said).toEqual([]);
+    await t.call("update", {
+      channelId: t.channels.list().find((c) => c.platform === "weixin")!.id,
+      mirror: false,
+    });
+    const wx = gw.sent().length;
+    tg.updates.push(tgText(2, 42, "hi from Telegram"));
+    await t.channels.tick();
+    await until(() => tg.said.length === 1);
+    await pause();
+    expect(texts(tg.said)).toEqual(["on it"]);
+    expect(gw.sent()).toHaveLength(wx);
   });
 });

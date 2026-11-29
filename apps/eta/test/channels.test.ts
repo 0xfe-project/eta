@@ -4717,11 +4717,51 @@ describe("mirroring a conversation to its channel's senders", () => {
       .of(method)
       .map((params) => String(params.chat_id))
       .sort();
-  const wordsTo = (t: Awaited<ReturnType<typeof setup>>, chat: number) =>
+  /** Everything sent to one chat. */
+  const allTo = (t: Awaited<ReturnType<typeof setup>>, chat: number) =>
     t.bot
       .sent()
       .filter((sent) => sent.chat_id === chat)
       .map((sent) => sent.text);
+  /** What the user's own messages from eta look like in a chat app, under the byline. */
+  const FROM_ETA = "You (eta):";
+  const fromEta = (words: string) => `${FROM_ETA}\n${words}`;
+  /** What was sent that is not the user's own words from eta: the agent's replies and what they carry. */
+  const heard = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.bot.sent().filter((sent) => !String(sent.text).startsWith(FROM_ETA));
+  const wordsTo = (t: Awaited<ReturnType<typeof setup>>, chat: number) =>
+    heard(t)
+      .filter((sent) => sent.chat_id === chat)
+      .map((sent) => sent.text);
+  /** A file uploaded to a conversation, ready to be sent with a message. */
+  async function attach(
+    t: Awaited<ReturnType<typeof setup>>,
+    conversationId: string,
+    bytes: Uint8Array,
+    name: string,
+    contentType: string,
+  ): Promise<string> {
+    const result = (await t.w.client.call("conversations", "attach", {
+      conversationId,
+      uploadId: crypto.randomUUID(),
+      name,
+      contentType,
+      index: 0,
+      last: true,
+      data: Buffer.from(bytes).toString("base64"),
+    })) as { attachment: { id: string } | null };
+    return result.attachment!.id;
+  }
+  /** Two Telegram bots behind one fetch, each with its own token and its own chats. */
+  function twoBots() {
+    const a = telegram();
+    const b = telegram("222:BBB-token_b");
+    const fetch = ((url: string, init: never) =>
+      url.includes("bot222:BBB-token_b/")
+        ? b.fetch(url, init)
+        : a.fetch(url, init)) as ChannelFetch;
+    return { a, b, joined: { ...a, fetch } };
+  }
 
   it("is off for a channel until it is turned on, and a channel that has it off sends nothing of the conversation", async () => {
     const { models } = scriptedModels(() => say("on it"));
@@ -4733,18 +4773,70 @@ describe("mirroring a conversation to its channel's senders", () => {
     expect(t.bot.sent()).toEqual([]);
   });
 
-  it("sends an agent's words to every sender on the list, and not what the user typed in eta", async () => {
+  it("sends what the user typed in eta, under a line that says it came from eta, and the agent's answer, each once to every sender on the list", async () => {
     const { models } = scriptedModels(() => say("on it"));
     const t = await setup(telegram(), {}, { models });
     const { group } = await inGroup(t);
     await typeIn(t, group.id, "typed in eta");
-    await until(() => t.bot.sent().length === 2);
+    await until(() => t.bot.sent().length === 4);
     await later();
-    expect(t.bot.sent()).toEqual([
-      { chat_id: 42, text: "on it", parse_mode: "HTML" },
-      { chat_id: 43, text: "on it", parse_mode: "HTML" },
+    expect(t.bot.sent()).toHaveLength(4);
+    for (const chat of [42, 43])
+      expect(allTo(t, chat).sort()).toEqual(
+        [fromEta("typed in eta"), "on it"].sort(),
+      );
+  });
+
+  it("sends an image and a file the user sent from eta to every sender, each under the same line, and a message of files alone has no line of its own", async () => {
+    const { models } = scriptedModels(() => say("on it"));
+    const t = await setup(telegram(), {}, { models });
+    const { group } = await inGroup(t);
+    const image = await attach(t, group.id, PNG, "look.png", "image/png");
+    const note = await attach(
+      t,
+      group.id,
+      Buffer.from("some notes"),
+      "notes.txt",
+      "text/plain",
+    );
+    const sent = await t.w.send(group.id, "", { attachments: [image, note] });
+    await t.w.settled(group.id, sent.replies[0]!.id);
+    await until(
+      () =>
+        t.bot.of("sendPhoto").length === 2 &&
+        t.bot.of("sendDocument").length === 2,
+    );
+    await later();
+    expect(chats(t, "sendPhoto")).toEqual(["42", "43"]);
+    expect(chats(t, "sendDocument")).toEqual(["42", "43"]);
+    for (const params of [
+      ...t.bot.of("sendPhoto"),
+      ...t.bot.of("sendDocument"),
+    ])
+      expect(params.caption).toBe(FROM_ETA);
+    // No line on its own: the only words sent are the agent's.
+    expect(t.bot.sent().map((message) => message.text)).toEqual([
+      "on it",
+      "on it",
     ]);
-    expect(JSON.stringify(t.bot.calls)).not.toContain("typed in eta");
+  });
+
+  it("sends the words and the image of one message once each, and does not send them again when it is told twice", async () => {
+    const { models } = scriptedModels(() => say("on it"));
+    const t = await setup(telegram(), {}, { models });
+    const { group } = await inGroup(t, { senders: ["42"] });
+    const image = await attach(t, group.id, PNG, "look.png", "image/png");
+    const sent = await t.w.send(group.id, "look at this", {
+      attachments: [image],
+    });
+    await t.w.settled(group.id, sent.replies[0]!.id);
+    await until(() => t.bot.of("sendPhoto").length === 1);
+    await later();
+    expect(allTo(t, 42).sort()).toEqual(
+      [fromEta("look at this"), "on it"].sort(),
+    );
+    expect(t.bot.of("sendPhoto")).toHaveLength(1);
+    expect(t.bot.of("sendPhoto")[0]!.caption).toBe(FROM_ETA);
   });
 
   it("sends the answer to a message a sender wrote once to that sender and once to each other, and does not echo the message", async () => {
@@ -4765,12 +4857,12 @@ describe("mirroring a conversation to its channel's senders", () => {
     const t = await setup(telegram(), {}, { models });
     const { group } = await inGroup(t, { agents: ["Ada", "Forge"] });
     await typeIn(t, group.id);
-    await until(() => t.bot.sent().length === 2);
+    await until(() => heard(t).length === 2);
     expect(wordsTo(t, 42)).toEqual(["Ada：\non it"]);
     expect(wordsTo(t, 43)).toEqual(["Ada：\non it"]);
   });
 
-  it("does not send what was said before it was turned on, and sends what is said after", async () => {
+  it("does not send what was said before it was turned on, user's words and agent's alike, and sends what is said after", async () => {
     const { models } = scriptedModels(() => say("on it"));
     const t = await setup(telegram(), {}, { models });
     const { group, channel } = await inGroup(t, { mirror: false });
@@ -4785,7 +4877,11 @@ describe("mirroring a conversation to its channel's senders", () => {
     await later();
     expect(t.bot.sent()).toEqual([]);
     await typeIn(t, group.id, "second");
-    await until(() => t.bot.sent().length === 2);
+    await until(() => t.bot.sent().length === 4);
+    await later();
+    expect(t.bot.sent()).toHaveLength(4);
+    expect(JSON.stringify(t.bot.sent())).not.toContain("first");
+    expect(allTo(t, 42)).toContain(fromEta("second"));
   });
 
   it("sends nothing to a channel that is off, and none to a sender taken off the list, and does not fail", async () => {
@@ -4794,15 +4890,15 @@ describe("mirroring a conversation to its channel's senders", () => {
     const { group, channel } = await inGroup(t);
     await t.call("update", { channelId: channel.id, allowedSenders: ["42"] });
     await typeIn(t, group.id);
-    await until(() => t.bot.sent().length === 1);
+    await until(() => heard(t).length === 1);
     await later();
-    expect(t.bot.sent()).toEqual([
+    expect(heard(t)).toEqual([
       { chat_id: 42, text: "on it", parse_mode: "HTML" },
     ]);
     await t.call("setEnabled", { channelId: channel.id, enabled: false });
     await typeIn(t, group.id, "again");
     await later();
-    expect(t.bot.sent()).toHaveLength(1);
+    expect(heard(t)).toHaveLength(1);
     expect(
       t.w.rows(group.id).filter((row) => row.author === "agent"),
     ).toHaveLength(2);
@@ -4836,16 +4932,170 @@ describe("mirroring a conversation to its channel's senders", () => {
     });
     await t.add({ allowedSenders: ["43"], mirror: true });
     await t.channels.tick();
-    await typeIn(t, group.id);
-    await until(() => t.bot.sent().length === 1);
-    await later();
-    expect(t.bot.sent()).toEqual([
-      { chat_id: 42, text: "on it", parse_mode: "HTML" },
-    ]);
-    await typeIn(t, t.conversationId);
+    await typeIn(t, group.id, "to the group");
     await until(() => t.bot.sent().length === 2);
     await later();
-    expect(t.bot.sent().map((sent) => sent.chat_id)).toEqual([42, 43]);
+    // The user's words and the agent's go to the channel that writes into the group, and no other.
+    expect(t.bot.sent()).toEqual([
+      { chat_id: 42, text: fromEta("to the group"), parse_mode: "HTML" },
+      { chat_id: 42, text: "on it", parse_mode: "HTML" },
+    ]);
+    await typeIn(t, t.conversationId, "to Captain");
+    await until(() => t.bot.sent().length === 4);
+    await later();
+    expect(allTo(t, 43).sort()).toEqual(
+      [fromEta("to Captain"), "on it"].sort(),
+    );
+    expect(allTo(t, 42)).not.toContain(fromEta("to Captain"));
+    expect(allTo(t, 44)).toEqual([]);
+  });
+
+  it("does not send a message the user sent to a conversation back to a channel that is off for it, and each channel's switch decides for itself", async () => {
+    const { models } = scriptedModels(() => say("on it"));
+    const { a, b, joined } = twoBots();
+    const t = await setup(joined, {}, { models });
+    const { group } = await inGroup(t, { senders: ["42"], mirror: true });
+    await t.add({
+      name: "B off",
+      token: "222:BBB-token_b",
+      target: { kind: "group", id: group.id },
+      allowedSenders: ["52"],
+      mirror: false,
+    });
+    await t.channels.tick();
+    await typeIn(t, group.id, "hello");
+    await until(() => a.sent().length === 2);
+    await later();
+    expect(
+      a
+        .sent()
+        .map((sent) => sent.text)
+        .sort(),
+    ).toEqual([fromEta("hello"), "on it"].sort());
+    expect(b.sent()).toEqual([]);
+  });
+
+  it("sends what a sender wrote in one channel to the other channel's senders under their name, and the other way, without the source getting it back and without a loop", async () => {
+    const { models } = scriptedModels(() => say("on it"));
+    const { a, b, joined } = twoBots();
+    const t = await setup(joined, {}, { models });
+    const { group } = await inGroup(t, { senders: ["42", "43"] });
+    await t.add({
+      name: "B",
+      token: "222:BBB-token_b",
+      target: { kind: "group", id: group.id },
+      allowedSenders: ["52", "53"],
+      mirror: true,
+    });
+    await t.channels.tick();
+    const wordsOf = (bot: ReturnType<typeof telegram>, chat: number) =>
+      bot
+        .sent()
+        .filter((sent) => sent.chat_id === chat)
+        .map((sent) => sent.text);
+
+    // B's sender writes: A's senders read it under a byline, B's other sender does not.
+    b.updates.push(dm(1, 52, "hello from B"));
+    await t.channels.tick();
+    await until(() => a.sent().length === 4 && b.sent().length === 2);
+    await later();
+    for (const chat of [42, 43]) {
+      const words = wordsOf(a, chat);
+      expect(words).toHaveLength(2);
+      expect(words).toContain("on it");
+      expect(words.find((text) => text !== "on it")).toMatch(
+        /^.+ \(Telegram\):\nhello from B$/,
+      );
+    }
+    expect(wordsOf(b, 52)).toEqual(["on it"]);
+    expect(wordsOf(b, 53)).toEqual(["on it"]);
+    expect(JSON.stringify(b.sent())).not.toContain("hello from B");
+
+    // And the other way, once: A's sender writes; nothing from before is sent again, nothing loops.
+    a.updates.push(dm(2, 42, "hello from A"));
+    await t.channels.tick();
+    await until(() => a.sent().length === 6 && b.sent().length === 6);
+    await later();
+    expect(a.sent()).toHaveLength(6);
+    expect(b.sent()).toHaveLength(6);
+    expect(JSON.stringify(a.sent())).not.toContain("hello from A");
+    for (const chat of [52, 53])
+      expect(
+        wordsOf(b, chat).filter((text) =>
+          String(text).endsWith("hello from A"),
+        ),
+      ).toHaveLength(1);
+    expect(
+      t.w.rows(group.id).filter((row) => row.data.channel !== undefined),
+    ).toHaveLength(2);
+  });
+
+  it("does not send a sender's words to the other channel when that channel's switch is off, though the sender's own channel is on", async () => {
+    const { models } = scriptedModels(() => say("on it"));
+    const { a, b, joined } = twoBots();
+    const t = await setup(joined, {}, { models });
+    const { group } = await inGroup(t, { senders: ["42", "43"] });
+    await t.add({
+      name: "B",
+      token: "222:BBB-token_b",
+      target: { kind: "group", id: group.id },
+      allowedSenders: ["52"],
+      mirror: false,
+    });
+    await t.channels.tick();
+    a.updates.push(dm(1, 42, "hello from A"));
+    await t.channels.tick();
+    await until(() => a.sent().length === 2);
+    await later();
+    expect(b.sent()).toEqual([]);
+    expect(JSON.stringify(a.sent())).not.toContain("hello from A");
+  });
+
+  it("does not send a message the user typed while the agent was busy until the agent takes it, then once", async () => {
+    const first = gate();
+    const { models } = scriptedModels(async (request) => {
+      if (request.index === 0) {
+        await first.opened;
+        return say("on it");
+      }
+      return say("done");
+    });
+    const t = await setup(telegram(), {}, { models });
+    const { group } = await inGroup(t, { senders: ["42"] });
+    const one = await t.w.send(group.id, "write the report");
+    await t.w.settled(group.id, one.replies[0]!.id, ["working"]);
+    await until(() => allTo(t, 42).includes(fromEta("write the report")));
+    const two = await t.w.send(group.id, "and the summary");
+    await until(() => t.w.held(group.id).length === 1);
+    await later();
+    expect(allTo(t, 42)).toEqual([fromEta("write the report")]);
+    first.open();
+    await t.w.settled(group.id, two.replies[0]!.id, ["done"]);
+    await until(() => allTo(t, 42).includes(fromEta("and the summary")));
+    await later();
+    expect(
+      allTo(t, 42).filter((text) => text === fromEta("and the summary")),
+    ).toHaveLength(1);
+  });
+
+  it("says in one line that names the file that an image from eta could not be sent to a sender, keeps the message in eta, and logs the failure", async () => {
+    const { models } = scriptedModels(() => say("on it"));
+    const t = await setup(telegram(), {}, { models });
+    const { group } = await inGroup(t, { senders: ["42"] });
+    t.bot.fail.set("sendPhoto", () => refusal(500, "Internal Server Error"));
+    const image = await attach(t, group.id, PNG, "look.png", "image/png");
+    const sent = await t.w.send(group.id, "look", { attachments: [image] });
+    await t.w.settled(group.id, sent.replies[0]!.id);
+    await until(() => allTo(t, 42).length === 3);
+    expect(allTo(t, 42)).toContain(
+      `${FROM_ETA}\n[File look.png could not be sent here. It is in the eta conversation.]`,
+    );
+    expect(
+      t.warnings.some((warning) => warning.includes("sending a file failed")),
+    ).toBe(true);
+    expect(t.warnings.join("\n")).not.toContain(TOKEN);
+    const row = t.w.rows(group.id).find((r) => r.id === sent.message.id)!;
+    expect(row.text).toBe("look");
   });
 
   it("keeps a send Telegram refuses as the channel's error, and the words stay in the conversation", async () => {
@@ -4873,7 +5123,7 @@ describe("mirroring a conversation to its channel's senders", () => {
       const t = await setup(telegram(), {}, { models });
       const { group } = await inGroup(t, { files: { "chart.png": PNG } });
       await typeIn(t, group.id);
-      await until(() => t.bot.sent().length === 2);
+      await until(() => heard(t).length === 2);
       expect(results[0]).toContain("Not sent to a chat app");
       expect(results[0]).toContain("Mirrored to 2 chat accounts.");
       expect(chats(t, "sendPhoto")).toEqual(["42", "43"]);
@@ -4890,7 +5140,7 @@ describe("mirroring a conversation to its channel's senders", () => {
       await inGroup(t, { files: { "chart.png": PNG } });
       t.bot.updates.push(dm(1, 42, "show me"));
       await t.channels.tick();
-      await until(() => t.bot.sent().length === 2);
+      await until(() => heard(t).length === 2);
       await later();
       expect(chats(t, "sendPhoto")).toEqual(["42", "43"]);
       expect(wordsTo(t, 42)).toEqual(["Here."]);
@@ -4912,7 +5162,7 @@ describe("mirroring a conversation to its channel's senders", () => {
       );
       t.bot.updates.push(dm(1, 42, "show me"));
       await t.channels.tick();
-      await until(() => t.bot.sent().length === 2);
+      await until(() => heard(t).length === 2);
       await later();
       expect(
         t.bot.of("sendPhoto").map((params) => String(params.chat_id)),
@@ -4933,7 +5183,7 @@ describe("mirroring a conversation to its channel's senders", () => {
       });
       t.bot.fail.set("sendPhoto", () => refusal(500, "Internal Server Error"));
       await typeIn(t, group.id);
-      await until(() => t.bot.sent().length === 2);
+      await until(() => heard(t).length === 2);
       expect(wordsTo(t, 43)).toEqual([
         "[File chart.png could not be sent here. It is in the eta conversation.]",
         "Here.",
@@ -4953,7 +5203,7 @@ describe("mirroring a conversation to its channel's senders", () => {
       const t = await setup(telegram(), {}, { models });
       const { group } = await inGroup(t);
       await typeIn(t, group.id);
-      await until(() => t.bot.sent().length === 2);
+      await until(() => heard(t).length === 2);
       expect(results[0]).toContain("No such file");
       expect(t.bot.of("sendPhoto")).toEqual([]);
       expect(t.bot.of("sendDocument")).toEqual([]);
@@ -4991,7 +5241,7 @@ describe("mirroring a conversation to its channel's senders", () => {
       const t = await setup(telegram(), {}, { models });
       const { group } = await inGroup(t);
       await ask(t, seen, { conversationId: group.id, text: "PR 4 changed" });
-      await until(() => t.bot.sent().length === 2);
+      await until(() => heard(t).length === 2);
       for (const chat of [42, 43])
         expect(String(wordsTo(t, chat)[0])).toMatch(/^.+：\nPR 4 changed$/);
     });
@@ -5006,7 +5256,7 @@ describe("mirroring a conversation to its channel's senders", () => {
         channelId: channel.id,
         senderId: "42",
       });
-      await until(() => t.bot.sent().length === 2);
+      await until(() => heard(t).length === 2);
       await later();
       expect(wordsTo(t, 42)).toHaveLength(1);
       expect(wordsTo(t, 43)).toHaveLength(1);

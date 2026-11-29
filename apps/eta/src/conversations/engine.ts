@@ -157,6 +157,13 @@ export interface EngineOptions {
         caption: string;
       }) => Promise<string>)
     | undefined;
+  /**
+   * A message has become a message of the conversation: it was written and no lane was busy, or it
+   * was held and has now reached one. Told for every author (the host decides which it cares
+   * about), once per message, and never for a held one while it waits. Not waited for, and it
+   * cannot fail the send: an error is reported.
+   */
+  messaged?: ((message: MessageView) => void | Promise<void>) | undefined;
   /** What an agent's plugins add to the stamp of its sessions: a change reopens them. */
   pluginStamp?: ((agent: AgentRecord) => string) | undefined;
   /** Look at the plugins on disk again; waited for before a session is brought in line. */
@@ -221,6 +228,7 @@ export class Engine {
   readonly #warn: (message: string) => void;
   readonly #hooks: RunHooks;
   readonly #channelFile: EngineOptions["channelFile"];
+  readonly #messaged: EngineOptions["messaged"];
   readonly #local: LocalPlace;
   readonly #remote: SessionPlace | undefined;
   readonly #pluginStamp: EngineOptions["pluginStamp"];
@@ -260,6 +268,7 @@ export class Engine {
     this.#warn = options.warn;
     this.#hooks = options.runHooks ?? {};
     this.#channelFile = options.channelFile;
+    this.#messaged = options.messaged;
     this.#remote = options.remote;
     this.#pluginStamp = options.pluginStamp;
     this.#pluginsRead = options.pluginsRead;
@@ -803,6 +812,9 @@ export class Engine {
     for (const reply of replies)
       this.#schedule(conversation.id, reply.agentId!, reply.id);
 
+    // A held message is told when a lane takes it (`#execute`), not now.
+    const written = this.#timeline.get(message.id)!;
+    if (written.data.held === undefined) this.#tellMessaged(written);
     this.#changed([conversation.id]);
     return {
       message: this.#timeline.get(message.id)!,
@@ -1511,8 +1523,13 @@ export class Engine {
     if (reply === undefined || reply.status !== "queued") return;
     // The message this reply answers reached its lane, so it is a message now. Idempotent: a
     // message that was never held is not `queued` and this touches nothing.
-    if (reply.rootMessageId !== null)
+    if (reply.rootMessageId !== null) {
+      const held = this.#timeline.get(reply.rootMessageId);
       this.#timeline.deliver(reply.rootMessageId);
+      // It became a message of the conversation just now; a replay or a second reply finds it delivered.
+      if (held?.data.held !== undefined)
+        this.#tellMessaged(this.#timeline.get(held.id)!);
+    }
     const { conversationId } = reply;
     const fail = (code: string, text: string): void => {
       this.#timeline.finish(replyId, {
@@ -1756,6 +1773,17 @@ export class Engine {
     } catch (error) {
       this.#warn(`[eta] started hook failed: ${messageOf(error)}`);
     }
+  }
+
+  /** Tell the host a message is part of the conversation, without waiting or letting it fail the send. */
+  #tellMessaged(message: MessageView): void {
+    const told = this.#messaged;
+    if (told === undefined) return;
+    void Promise.resolve()
+      .then(() => told(message))
+      .catch((error: unknown) =>
+        this.#warn(`[eta] messaged failed: ${messageOf(error)}`),
+      );
   }
 
   /** Tell the hook how the reply ended, without waiting for it or letting it fail the reply. */

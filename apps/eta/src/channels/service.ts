@@ -1354,8 +1354,12 @@ export class ChannelService {
     text: string,
     speaker: string | undefined,
   ): string[] {
+    return this.#split(record, this.#lead(target, speaker), text);
+  }
+
+  /** A text in the messages the platform takes, each starting with `lead`. */
+  #split(record: ChannelRecord, lead: string, text: string): string[] {
     const adapter = this.#adapter(record.platform);
-    const lead = this.#lead(target, speaker);
     return (
       adapter.pieces?.(text, lead, adapter.maxText) ??
       splitText(text, adapter.maxText - lead.length).map((part) => lead + part)
@@ -1454,12 +1458,95 @@ export class ChannelService {
     caption: string,
     speaker?: string,
   ): Promise<number> {
+    return await this.#mirrorFile(
+      target,
+      block,
+      file.name,
+      () => Promise.resolve(file),
+      caption,
+      speaker,
+    );
+  }
+
+  /**
+   * What a person wrote, to the same senders and on the same terms as `mirrorText`: first the words,
+   * under a line that says who wrote them (`from`, in the channel's language), then each file in
+   * order. `from` is the user in eta, or a sender of a channel: that channel (all of its accounts)
+   * is left out, since they wrote it there. A file that cannot be read or sent is one line that
+   * names it, as in `mirrorFile`. The blocks are `<messageId>:text` and `<messageId>:file:<index>`,
+   * so a message told twice reaches nobody twice. What is sent here is not read back as a message.
+   */
+  async mirrorUser(
+    target: StoredTarget,
+    messageId: string,
+    from: { eta: true } | { channelId: string; platform: string; name: string },
+    text: string,
+    files: readonly { name: string; load: () => Promise<ChannelFile> }[],
+  ): Promise<number> {
+    const except = "eta" in from ? undefined : from.channelId;
+    // A message of files alone has no words block: each file carries the line that says who wrote it.
+    let sent =
+      text.trim() === ""
+        ? 0
+        : await this.#mirror(
+            target,
+            `${messageId}:text`,
+            async (reader, record, session, to) => {
+              const parts = this.#split(
+                record,
+                "",
+                `${this.#byline(record, from)}\n${text}`,
+              );
+              const failure = await this.#enqueue(reader, () =>
+                this.#sendParts(reader, session, to, parts),
+              );
+              return failure === undefined ? "sent" : "none";
+            },
+            except,
+          );
+    for (const [index, file] of files.entries())
+      sent += await this.#mirrorFile(
+        target,
+        `${messageId}:file:${index}`,
+        file.name,
+        file.load,
+        "",
+        undefined,
+        except,
+        (record) => `${this.#byline(record, from)}\n`,
+      );
+    return sent;
+  }
+
+  /** The line that says who wrote a message, in the channel's language. */
+  #byline(
+    record: ChannelRecord,
+    from: { eta: true } | { channelId: string; platform: string; name: string },
+  ): string {
+    if ("eta" in from) return phrase(record.language, "fromEta");
+    const platform = this.#adapters.get(from.platform)?.name;
+    return phrase(record.language, "fromSender", {
+      name: nameOf(from.name),
+      platform: platform ?? from.platform,
+    });
+  }
+
+  async #mirrorFile(
+    target: StoredTarget,
+    block: string,
+    fileName: string,
+    load: () => Promise<ChannelFile>,
+    caption: string,
+    speaker: string | undefined,
+    except?: string,
+    byline?: (record: ChannelRecord) => string,
+  ): Promise<number> {
     return await this.#mirror(
       target,
       block,
       async (reader, record, session, to) => {
-        const lead = this.#lead(target, speaker);
-        const name = nameOf(file.name, MAX_NAME);
+        const lead = this.#lead(target, speaker) + (byline?.(record) ?? "");
+        const name = nameOf(fileName, MAX_NAME);
         const said = (key: "fileUnsupported" | "fileNotSent") =>
           this.#enqueue(reader, () =>
             this.#sendParts(reader, session, to, [
@@ -1469,6 +1556,14 @@ export class ChannelService {
         const send = session.sendFile;
         if (send === undefined) {
           await said("fileUnsupported");
+          return "noted";
+        }
+        let file: ChannelFile;
+        try {
+          file = await load();
+        } catch {
+          // Gone from the host: nothing to send, and trying again would not bring it back.
+          await said("fileNotSent");
           return "noted";
         }
         const failure = await this.#enqueue(reader, () =>
@@ -1492,10 +1587,12 @@ export class ChannelService {
       session: ChannelSession,
       to: string,
     ) => Promise<"sent" | "noted" | "none">,
+    except?: string,
   ): Promise<number> {
     const counts = await Promise.all(
       [...this.#readers.values()].map(async (reader) => {
         let sent = 0;
+        if (reader.id === except) return sent;
         const record = this.#store.get(reader.id);
         if (record === undefined || !record.mirror) return sent;
         for (const senderId of record.allowedSenders) {
