@@ -1,15 +1,17 @@
-On base 14bc0565, with the two tests this PR adds (apps/client/test/composer.test.tsx, and its fixture):
+On base 14bc0565, with the three tests this PR adds (apps/client/test/composer.test.tsx and its fixture):
 
 $ cd apps/client && bun ../../scripts/nsh-client.ts test test/composer.test.tsx
 
-✗ test/composer.test.tsx › a queued message shows the files it carries, in the card and to a screen reader (1.1s)
+✗ test/composer.test.tsx › a queued message shows the files it carries, in the card and to a screen reader (1.2s)
     expected false to be true
     at <anonymous> (test/composer.test.tsx:268:64)
     on screen: "Switch", "Finish upload", "Queue one", "Queue one with files", "Hand it on", "Quote", "", "", "", "Queued · waits for Ada to finish", "earlier", "Pull back to edit", "Delete", "Everyone", "Ada · writing", "Choose who should reply", "\u{200b}Message alpha…", "Send"
 
-✗ test/composer.test.tsx › a queued message comes back into the box with its files, and goes again (1.3s)
+✗ test/composer.test.tsx › a queued message comes back into the box with its files, and goes again (998ms)
     no pressable view matches `label:Pull back into the box: earlier · attached: shot.png, notes.pdf`; on screen: ["Switch", "Finish upload", "Queue one", "Queue one with files", "Hand it on", "Quote", "", "", "", "Queued · waits for Ada to finish", "earlier", "Pull back to edit", "Delete", "Everyone", "Ada · writing", "Choose who should reply", "current", "Send"]
-✓ test/composer.test.tsx › a queued message the host had already handed on stays out of the box (1.2s)
-✓ test/composer.test.tsx › a queued message can be deleted from the queue without entering the box (1.2s)
 
-error 32 tests: 30 passed, 2 failed (41.9s)
+✗ test/composer.test.tsx › a send that failed shows the files it carries, in the card and to a screen reader (821ms)
+    expected false to be true
+    at <anonymous> (test/composer.test.tsx:304:62)
+    on screen: "Switch", "Finish upload", "Queue one", "Queue one with files", "Hand it on", "Quote", "delivery failed", "", "", "Sending · will queue, waits for Ada to finish", "retry · pixel.png", "Not sent: delivery failed", "Retry", "Edit", "Discard", "Everyone", "Ada · writing", "Choose who should reply", "\u{200b}Message alpha…", "Send"
+error 33 tests: 30 passed, 3 failed (36.3s)
