@@ -1,3 +1,4 @@
+import type { AssistantMessage } from "@earendil-works/pi-ai";
 /**
  * Chat channels: a Telegram bot's direct messages written into a conversation. Everything runs
  * against a fake Bot API (a `fetch` that answers `getMe` and `getUpdates` like Telegram does),
@@ -46,9 +47,13 @@ import type {
 import type { ChannelFetch } from "../src/channels/service";
 import type { ChannelsTuning } from "../src/product";
 import { Buffer } from "node:buffer";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { memberCommands } from "../src/channels/members";
+import { createTelegramAdapter } from "../src/channels/telegram";
 import { until } from "./support/client";
+import { tempDir } from "./support/host";
 import { call, gate, HANG, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
@@ -131,6 +136,30 @@ const buttonsOf = (params: Record<string, unknown>) =>
     )?.inline_keyboard ?? []
   ).flat();
 
+/**
+ * The fields of a multipart body; a file field is `{ name, type, bytes }`. A form writes a line
+ * break in a text field as CRLF, so those are read back as LF.
+ */
+async function formOf(
+  body: Uint8Array,
+  contentType: string,
+): Promise<Record<string, unknown>> {
+  const form = await new Response(body, {
+    headers: { "content-type": contentType },
+  }).formData();
+  const fields: Record<string, unknown> = {};
+  for (const [name, value] of form.entries())
+    fields[name] =
+      typeof value === "string"
+        ? value.replace(/\r\n/g, "\n")
+        : {
+            name: value.name,
+            type: value.type,
+            bytes: new Uint8Array(await value.arrayBuffer()),
+          };
+  return fields;
+}
+
 /** The Bot API, the part channels use: `getMe`, and `getUpdates` with its offset semantics. */
 function telegram(token = TOKEN) {
   const updates: Update[] = [];
@@ -171,7 +200,11 @@ function telegram(token = TOKEN) {
       }
       const match = /\/bot([^/]+)\/(\w+)$/.exec(url)!;
       const method = match[2]!;
-      const params = JSON.parse(init.body ?? "{}") as Record<string, unknown>;
+      // A file upload is multipart: its fields, and the file as `{ name, type, bytes }`.
+      const params =
+        init.body instanceof Uint8Array
+          ? await formOf(init.body, init.headers["content-type"]!)
+          : (JSON.parse(init.body ?? "{}") as Record<string, unknown>);
       calls.push({ method, token: match[1]!, params });
       const failure = fail.get(method)?.();
       if (failure instanceof Error) throw failure;
@@ -2924,6 +2957,392 @@ describe("markdown sent to Telegram", () => {
     expect(
       t.warnings.some((line) => line.includes("sent it as plain text")),
     ).toBe(false);
+  });
+});
+
+describe("sending a file", () => {
+  const MB = 1024 * 1024;
+  const PNG = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const refusal = (code: number, description: string) =>
+    json({ ok: false, error_code: code, description }, code);
+
+  /** A model that makes these calls in turn, then keeps answering with the last one; the tool results it saw are kept. */
+  function plan(...steps: AssistantMessage[]) {
+    const results: string[] = [];
+    let next = 0;
+    const { models } = scriptedModels((request) => {
+      if (request.lastRole === "toolResult") results.push(request.last);
+      return steps[Math.min(next++, steps.length - 1)]!;
+    });
+    return { models, results };
+  }
+
+  /** A group of the named agents (the first is the steward) working in a directory with these files, and a connected channel writing there. */
+  async function inProject(
+    t: Awaited<ReturnType<typeof setup>>,
+    files: Record<string, Uint8Array | string>,
+    names = ["Ada"],
+  ) {
+    const dir = await tempDir("eta-project-");
+    for (const [name, content] of Object.entries(files))
+      await writeFile(join(dir, name), content);
+    const project = await t.w.project({ path: dir });
+    const agents = [];
+    for (const name of names) agents.push(await t.w.agent(name));
+    const group = await t.w.group(
+      project.id,
+      agents.map((agent) => agent.id),
+      "login",
+    );
+    await t.w.watch(group.id);
+    const channel = await t.add({ target: { kind: "group", id: group.id } });
+    await t.channels.tick();
+    return { group, channel };
+  }
+  /** What the agents put in a conversation as files. */
+  const filesIn = (t: Awaited<ReturnType<typeof setup>>, id: string) =>
+    t.w
+      .rows(id)
+      .filter(
+        (row) => row.author === "agent" && row.data.attachments !== undefined,
+      );
+  /** A file as the bot's multipart request carries it. */
+  const sentFile = (name: string, type: string, bytes: Uint8Array) => ({
+    name,
+    // The form may add a charset to a text type.
+    type: expect.stringContaining(type) as unknown as string,
+    bytes: new Uint8Array(bytes),
+  });
+  const methods = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.bot.calls
+      .map((sent) => sent.method)
+      .filter((method) =>
+        ["sendPhoto", "sendDocument", "sendMessage"].includes(method),
+      );
+
+  it("sends a PNG, a JPEG and a WebP up to 10 MB as photos, to the sender whose message started the turn, and writes them into the conversation", async () => {
+    const { models, results } = plan(
+      call("send_file", { path: "chart.png", caption: "the chart" }),
+      call("send_file", { path: "face.jpg" }),
+      call("send_file", { path: "logo.webp" }),
+      say("Here they are."),
+    );
+    const t = await setup(telegram(), {}, { models });
+    const jpeg = bytesOf(0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9);
+    const webp = Buffer.from("RIFF....WEBPVP8 ");
+    const { group } = await inProject(t, {
+      "chart.png": PNG,
+      "face.jpg": jpeg,
+      "logo.webp": webp,
+    });
+    t.bot.updates.push(dm(1, 42, "show me"));
+    await t.channels.tick();
+    await until(() => t.bot.sent().length === 1);
+    expect(t.bot.of("sendDocument")).toEqual([]);
+    // The chat, the file and the caption are what Telegram was given, as a form.
+    expect(t.bot.of("sendPhoto")).toEqual([
+      {
+        chat_id: "42",
+        caption: "the chart",
+        photo: sentFile("chart.png", "image/png", PNG),
+      },
+      { chat_id: "42", photo: sentFile("face.jpg", "image/jpeg", jpeg) },
+      { chat_id: "42", photo: sentFile("logo.webp", "image/webp", webp) },
+    ]);
+    expect(results[0]).toContain("chart.png is in the conversation");
+    expect(results[0]).toContain(
+      "Also sent to the sender's direct chat on Telegram",
+    );
+    // The conversation has all three, with the caption as the first one's text.
+    expect(filesIn(t, group.id).map((row) => row.text)).toEqual([
+      "the chart",
+      "",
+      "",
+    ]);
+    expect(
+      filesIn(t, group.id).map(
+        (row) => (row.data.attachments as { name: string }[])[0]!.name,
+      ),
+    ).toEqual(["chart.png", "face.jpg", "logo.webp"]);
+    // The bot's token is in no message the agent read.
+    expect(results.join("\n")).not.toContain(TOKEN);
+  });
+
+  it("sends anything else, and a picture over 10 MB, as a document", async () => {
+    const { models } = plan(
+      call("send_file", { path: "notes.txt" }),
+      call("send_file", { path: "poster.png" }),
+      say("Sent."),
+    );
+    const t = await setup(telegram(), {}, { models });
+    const poster = new Uint8Array(10 * MB + 1);
+    await inProject(t, { "notes.txt": "line one\n", "poster.png": poster });
+    t.bot.updates.push(dm(1, 42, "files please"));
+    await t.channels.tick();
+    await until(() => t.bot.sent().length === 1);
+    expect(t.bot.of("sendPhoto")).toEqual([]);
+    const documents = t.bot.of("sendDocument");
+    expect(documents).toHaveLength(2);
+    expect(documents[0]).toEqual({
+      chat_id: "42",
+      document: sentFile("notes.txt", "text/plain", Buffer.from("line one\n")),
+    });
+    // Compared by `equals`: `toEqual` walks a 10 MB array one element at a time.
+    const big = documents[1] as {
+      chat_id: string;
+      document: { name: string; type: string; bytes: Uint8Array };
+    };
+    expect(big).toMatchObject({
+      chat_id: "42",
+      document: { name: "poster.png", type: "image/png" },
+    });
+    expect(Buffer.from(big.document.bytes).equals(poster)).toBe(true);
+  });
+
+  it("sends a photo Telegram answers 400 to once more as a document, and says so in the log", async () => {
+    const { models, results } = plan(
+      call("send_file", { path: "wide.png", caption: "panorama" }),
+      say("Sent."),
+    );
+    const t = await setup(telegram(), {}, { models });
+    t.bot.fail.set("sendPhoto", () =>
+      refusal(400, "Bad Request: PHOTO_INVALID_DIMENSIONS"),
+    );
+    const { channel } = await inProject(t, { "wide.png": PNG });
+    t.bot.updates.push(dm(1, 42, "wide one"));
+    await t.channels.tick();
+    await until(() => t.bot.sent().length === 1);
+    expect(t.bot.of("sendPhoto")).toHaveLength(1);
+    expect(t.bot.of("sendDocument")).toEqual([
+      {
+        chat_id: "42",
+        caption: "panorama",
+        document: sentFile("wide.png", "image/png", PNG),
+      },
+    ]);
+    expect(results[0]).toContain("Also sent to the sender's direct chat");
+    expect(
+      t.warnings.some((line) => line.includes("sent it as a document")),
+    ).toBe(true);
+    expect(t.view(channel.id).lastError).toBeNull();
+  });
+
+  it("does not send a file over the 50 MB a bot may send: the adapter refuses it before any request", async () => {
+    const requests: string[] = [];
+    const session = await createTelegramAdapter().open({
+      token: TOKEN,
+      warn: () => undefined,
+      http: async (url) => {
+        requests.push(url);
+        return {
+          status: 200,
+          text: JSON.stringify({
+            ok: true,
+            result: { id: BOT_ID, is_bot: true },
+          }),
+          bytes: new Uint8Array(),
+        };
+      },
+    });
+    const before = requests.length;
+    await expect(
+      session.sendFile!(
+        "42",
+        {
+          name: "big.bin",
+          contentType: "application/octet-stream",
+          bytes: new Uint8Array(50 * MB + 1),
+        },
+        "",
+      ),
+    ).rejects.toThrow(/over the 50 MB/);
+    expect(requests.length).toBe(before);
+  });
+
+  it("sends nothing to Telegram for a turn the user started in eta: the file is only in the conversation", async () => {
+    const { models, results } = plan(
+      call("send_file", { path: "chart.png" }),
+      say("Done."),
+    );
+    const t = await setup(telegram(), {}, { models });
+    const { group } = await inProject(t, { "chart.png": PNG });
+    const typed = await t.w.send(group.id, "typed in eta");
+    await t.w.settled(group.id, typed.replies[0]!.id);
+    await until(() => filesIn(t, group.id).length === 1);
+    expect(results[0]).toContain("Not sent to a chat app");
+    expect(methods(t)).toEqual([]);
+  });
+
+  it("puts the speaker's name in front of the caption in a group of two agents, and alone when there is no caption", async () => {
+    const { models } = plan(
+      call("send_file", { path: "chart.png", caption: "the chart" }),
+      call("send_file", { path: "notes.txt" }),
+      say("ok"),
+    );
+    const t = await setup(telegram(), {}, { models });
+    await inProject(t, { "chart.png": PNG, "notes.txt": "x" }, [
+      "Ada",
+      "Forge",
+    ]);
+    t.bot.updates.push(dm(1, 42, "anyone?"));
+    await t.channels.tick();
+    await until(() => t.bot.sent().length === 1);
+    expect(t.bot.of("sendPhoto")[0]!.caption).toBe("Ada：\nthe chart");
+    expect(t.bot.of("sendDocument")[0]!.caption).toBe("Ada：");
+  });
+
+  it("keeps files and words in the order the agent gave them", async () => {
+    const { models } = plan(
+      call("send_file", { path: "chart.png" }),
+      call("send_file", { path: "notes.txt" }),
+      say("Both are on their way."),
+    );
+    const t = await setup(telegram(), {}, { models });
+    await inProject(t, { "chart.png": PNG, "notes.txt": "x" });
+    t.bot.updates.push(dm(1, 42, "go"));
+    await t.channels.tick();
+    await until(() => t.bot.sent().length === 1);
+    expect(methods(t)).toEqual(["sendPhoto", "sendDocument", "sendMessage"]);
+  });
+
+  it("says why a file did not go when the channel is off, the sender is off the list or the token needs entering again, and leaves it in the conversation", async () => {
+    const { models, results } = plan(
+      call("send_file", { path: "a.txt" }),
+      say("ok"),
+    );
+    const t = await setup(telegram(), {}, { models });
+    const { group, channel } = await inProject(t, { "a.txt": "a" });
+    const to = { channelId: channel.id, senderId: "42" };
+    const target = { kind: "group", id: group.id } as const;
+    const file = {
+      name: "a.txt",
+      contentType: "text/plain",
+      bytes: bytesOf(97),
+    };
+
+    await t.call("update", { channelId: channel.id, allowedSenders: ["43"] });
+    expect(await t.channels.sendFile(target, to, file, "")).toEqual({
+      sent: false,
+      failed: false,
+      reason: "the sender is no longer on the channel's list",
+    });
+    await t.call("update", { channelId: channel.id, allowedSenders: ["42"] });
+    await t.channels.tick();
+
+    await t.call("setEnabled", { channelId: channel.id, enabled: false });
+    expect(await t.channels.sendFile(target, to, file, "")).toMatchObject({
+      sent: false,
+      failed: false,
+      reason: "the channel is off",
+    });
+    await t.call("setEnabled", { channelId: channel.id, enabled: true });
+    await t.channels.tick();
+
+    t.bot.fail.set("getUpdates", () => refusal(401, "Unauthorized"));
+    await t.channels.tick();
+    expect(t.view(channel.id).status).toBe("needs_reauth");
+    expect(await t.channels.sendFile(target, to, file, "")).toMatchObject({
+      sent: false,
+      failed: false,
+      reason: "the channel needs its token entered again",
+    });
+    expect(methods(t)).toEqual([]);
+    expect(results).toEqual([]);
+  });
+
+  it("keeps a refusal from Telegram as the channel's error, with no token in it, and goes on reading", async () => {
+    const { models } = plan(say("ok"));
+    const t = await setup(telegram(), {}, { models });
+    const { group, channel } = await inProject(t, { "a.txt": "a" });
+    const to = { channelId: channel.id, senderId: "42" };
+    const target = { kind: "group", id: group.id } as const;
+    const file = {
+      name: "a.txt",
+      contentType: "text/plain",
+      bytes: bytesOf(97),
+    };
+    t.bot.fail.set("sendDocument", () =>
+      refusal(403, `Forbidden: bot was blocked by the user ${TOKEN}`),
+    );
+    const outcome = await t.channels.sendFile(target, to, file, "");
+    expect(outcome).toMatchObject({ sent: false, failed: true });
+    expect(JSON.stringify(outcome)).not.toContain(TOKEN);
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      lastError: expect.stringMatching(/File not sent.*blocked by the user/),
+    });
+    expect(t.view(channel.id).lastError).not.toContain(TOKEN);
+    expect(
+      t.warnings.some((line) => line.includes("sending a file failed")),
+    ).toBe(true);
+    expect(t.warnings.join("\n")).not.toContain(TOKEN);
+    // One try, no second.
+    expect(t.bot.of("sendDocument")).toHaveLength(1);
+
+    // The next message is read and answered, and the next file that goes clears the error.
+    t.bot.updates.push(dm(1, 42, "still there?"));
+    await t.channels.tick();
+    await until(() => t.external(group.id).length === 1);
+    t.bot.fail.delete("sendDocument");
+    expect(await t.channels.sendFile(target, to, file, "")).toEqual({
+      sent: true,
+      via: "Telegram",
+    });
+    expect(t.view(channel.id).lastError).toBeNull();
+  });
+
+  it("carries an upload over the real wire, whole, past the 2 MB a JSON answer may be", async () => {
+    const bot = telegram();
+    const seen: { chat: string; bytes: Uint8Array }[] = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: async (request) => {
+        const type = request.headers.get("content-type") ?? "";
+        if (!type.startsWith("multipart/form-data"))
+          return bot.fetch(request.url, {
+            method: request.method as "GET" | "POST",
+            headers: {},
+            body: await request.text(),
+            signal: request.signal,
+          });
+        const form = await request.formData();
+        const upload = form.get("document") as File;
+        seen.push({
+          chat: String(form.get("chat_id")),
+          bytes: new Uint8Array(await upload.arrayBuffer()),
+        });
+        return json({ ok: true, result: { message_id: 1 } });
+      },
+    });
+    try {
+      const { models } = plan(
+        call("send_file", { path: "big.bin" }),
+        say("Sent."),
+      );
+      const t = await setup(
+        bot,
+        { fetch: undefined, apiBase: `http://127.0.0.1:${server.port}` },
+        { models },
+      );
+      t.w.host.product.setPrivateNetwork({
+        allow: [],
+        loopback: true,
+        invalid: [],
+      });
+      const big = new Uint8Array(3 * MB).map((_, index) => index % 251);
+      await inProject(t, { "big.bin": big });
+      bot.updates.push(dm(1, 42, "the big one"));
+      await t.channels.tick();
+      await until(() => seen.length === 1);
+      expect(seen[0]!.chat).toBe("42");
+      expect(Buffer.from(seen[0]!.bytes).equals(big)).toBe(true);
+    } finally {
+      await server.stop(true);
+    }
   });
 });
 

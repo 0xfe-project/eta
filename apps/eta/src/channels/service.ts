@@ -146,7 +146,7 @@ export type ChannelFetch = (
   init: {
     method: "GET" | "POST";
     headers: Record<string, string>;
-    body: string | undefined;
+    body: string | Uint8Array | undefined;
     signal: AbortSignal;
   },
 ) => Promise<Response>;
@@ -224,6 +224,11 @@ class TargetUnavailableError extends Error {
     this.name = "TargetUnavailableError";
   }
 }
+
+/** What became of a file an agent sent to a sender; `reason` is a sentence for the agent, with no token in it. */
+export type ChannelFileOutcome =
+  | { sent: true; via: string }
+  | { sent: false; failed: boolean; reason: string };
 
 export class ChannelService {
   readonly #options: ChannelServiceOptions;
@@ -615,7 +620,9 @@ export class ChannelService {
         const response = await safeFetch(url, {
           method,
           headers,
-          ...(init.body === undefined ? {} : { body: init.body }),
+          // `safeFetch` hands the body to `fetch` as it is, so the bytes of an upload go through
+          // unchanged; its type only says string.
+          ...(init.body === undefined ? {} : { body: init.body as string }),
           signal,
           allowPrivateNetwork:
             this.#options.allowPrivateNetwork === true
@@ -1105,46 +1112,114 @@ export class ChannelService {
     text: string,
     speaker?: string,
   ): Promise<void> {
-    const open = this.#audience(target, to);
-    if (open === undefined) return Promise.resolve();
-    const { reader, record, session } = open;
+    const audience = this.#audience(target, to);
+    if (typeof audience === "string") return Promise.resolve();
+    const { reader, record, session } = audience;
     const adapter = this.#adapter(record.platform);
-    const named =
-      speaker !== undefined &&
-      target.kind === "group" &&
-      this.#options.members(target.id).length >= 2;
-    const lead = named ? `${nameOf(speaker)}：\n` : "";
+    const lead = this.#lead(target, speaker);
     const parts =
       adapter.pieces?.(text, lead, adapter.maxText) ??
       splitText(text, adapter.maxText - lead.length).map((part) => lead + part);
     if (parts.length === 0) return Promise.resolve();
-    reader.outbox = reader.outbox.then(() =>
+    return this.#enqueue(reader, () =>
       this.#sendParts(reader, session, to.senderId, parts),
     );
-    return reader.outbox;
   }
 
-  /** The reader, record and session a sender can be spoken to through now, or undefined: the conditions of `reply`. */
+  /**
+   * A file an agent sends, to the sender whose message started its turn, under the same rules as
+   * `reply` (the reader connected, the sender still listed, the channel still writing into
+   * `target`) and in the same queue, so it arrives where the agent put it among its words. The
+   * caption is plain text, with the speaker's name in front in a group of two or more agents (alone
+   * when there is no caption). A platform that cannot send files gets one line saying so, in the
+   * channel's language. Never throws: a platform's refusal is the channel's `lastError` and the
+   * outcome, and the reader goes on reading.
+   */
+  async sendFile(
+    target: StoredTarget,
+    to: { channelId: string; senderId: string },
+    file: ChannelFile,
+    caption: string,
+    speaker?: string,
+  ): Promise<ChannelFileOutcome> {
+    const audience = this.#audience(target, to);
+    if (typeof audience === "string")
+      return { sent: false, failed: false, reason: audience };
+    const { reader, record, session } = audience;
+    const adapter = this.#adapter(record.platform);
+    const lead = this.#lead(target, speaker);
+    const send = session.sendFile;
+    if (send === undefined) {
+      const notice =
+        lead +
+        phrase(record.language, "fileUnsupported", {
+          file: nameOf(file.name, MAX_NAME),
+        });
+      await this.#enqueue(reader, () =>
+        this.#sendParts(reader, session, to.senderId, [notice]),
+      );
+      return {
+        sent: false,
+        failed: false,
+        reason: `${adapter.name} cannot receive files from eta yet`,
+      };
+    }
+    const failure = await this.#enqueue(reader, () =>
+      this.#deliver(reader, "file", () =>
+        send(to.senderId, file, (lead + caption).trimEnd()),
+      ),
+    );
+    return failure === undefined
+      ? { sent: true, via: adapter.name }
+      : { sent: false, failed: true, reason: failure };
+  }
+
+  /** Who an agent's words or file may go to: the sender's reader, connected, or why there is none. */
   #audience(
     target: StoredTarget,
     to: { channelId: string; senderId: string },
   ):
     | { reader: Reader; record: ChannelRecord; session: ChannelSession }
-    | undefined {
+    | string {
     const reader = this.#readers.get(to.channelId);
     const record = this.#store.get(to.channelId);
-    const session = reader?.session;
-    if (
-      reader === undefined ||
-      record === undefined ||
-      session === undefined ||
-      !record.enabled ||
-      reader.standing !== "connected" ||
-      !sameTarget(record.target, target) ||
-      !record.allowedSenders.includes(to.senderId)
-    )
-      return undefined;
+    if (reader === undefined || record === undefined || !record.enabled)
+      return "the channel is off";
+    if (reader.standing === "needs_reauth")
+      return "the channel needs its token entered again";
+    const session = reader.session;
+    if (session === undefined || reader.standing !== "connected")
+      return "the channel is not connected right now";
+    if (!sameTarget(record.target, target))
+      return "the channel no longer writes into this conversation";
+    if (!record.allowedSenders.includes(to.senderId))
+      return "the sender is no longer on the channel's list";
     return { reader, record, session };
+  }
+
+  /** The session a sender can be spoken to through now, or undefined: the conditions of `reply`. */
+  #sessionFor(
+    target: StoredTarget,
+    to: { channelId: string; senderId: string },
+  ): ChannelSession | undefined {
+    const audience = this.#audience(target, to);
+    return typeof audience === "string" ? undefined : audience.session;
+  }
+
+  /** What goes in front of an agent's words: its name, in a group of two or more agents. */
+  #lead(target: StoredTarget, speaker: string | undefined): string {
+    const named =
+      speaker !== undefined &&
+      target.kind === "group" &&
+      this.#options.members(target.id).length >= 2;
+    return named ? `${nameOf(speaker)}：\n` : "";
+  }
+
+  /** Run `work` after everything queued before it, so what an agent said arrives in the order it said it. */
+  #enqueue<T>(reader: Reader, work: () => Promise<T>): Promise<T> {
+    const done = reader.outbox.then(work);
+    reader.outbox = done.then(() => undefined);
+    return done;
   }
 
   /**
@@ -1159,8 +1234,7 @@ export class ChannelService {
     target: StoredTarget,
     to: { channelId: string; senderId: string },
   ): () => void {
-    if (this.#audience(target, to)?.session.typing === undefined)
-      return () => {};
+    if (this.#sessionFor(target, to)?.typing === undefined) return () => {};
     const key = `${to.channelId}\n${to.senderId}`;
     const held = this.#typing.get(key);
     if (held === undefined) {
@@ -1185,7 +1259,7 @@ export class ChannelService {
     to: { channelId: string; senderId: string },
   ): void {
     const entry = this.#typing.get(key);
-    const session = this.#audience(target, to)?.session;
+    const session = this.#sessionFor(target, to);
     if (entry === undefined || session?.typing === undefined) return;
     this.#unwarned(entry, to.channelId, session.typing(to.senderId));
   }
@@ -1201,7 +1275,7 @@ export class ChannelService {
     if (entry.count > 0) return;
     clearInterval(entry.timer);
     this.#typing.delete(key);
-    const session = this.#audience(target, to)?.session;
+    const session = this.#sessionFor(target, to);
     if (session?.stopTyping !== undefined)
       this.#unwarned(entry, to.channelId, session.stopTyping(to.senderId));
   }
@@ -1230,24 +1304,45 @@ export class ChannelService {
     to: string,
     parts: readonly string[],
   ): Promise<void> {
-    try {
+    await this.#deliver(reader, "reply", async () => {
       for (const part of parts) {
         if (reader.abort.signal.aborted) return;
         await session.send(to, part);
       }
-      if (reader.sendError === null) return;
+    });
+  }
+
+  /**
+   * Run one send. A platform's refusal becomes the reader's `sendError` (the token cut out), is
+   * warned about, and is returned; a send that works clears an earlier one. Never throws.
+   */
+  async #deliver(
+    reader: Reader,
+    noun: "reply" | "file",
+    work: () => Promise<void>,
+  ): Promise<string | undefined> {
+    let failure: string | undefined;
+    try {
+      await work();
+      if (reader.sendError === null) return undefined;
       reader.sendError = null;
     } catch (error) {
-      if (reader.abort.signal.aborted) return;
-      reader.sendError = `Reply not sent: ${scrub(
+      if (reader.abort.signal.aborted) return "the channel was stopped";
+      failure = scrub(
         error instanceof Error ? error.message : String(error),
         this.#store.token(reader.id),
-      )}`.slice(0, MAX_ERROR);
+      ).slice(0, MAX_ERROR);
+      reader.sendError =
+        `${noun === "reply" ? "Reply" : "File"} not sent: ${failure}`.slice(
+          0,
+          MAX_ERROR,
+        );
       this.#options.warn(
-        `[eta] channel ${reader.id}: sending a reply failed: ${reader.sendError}`,
+        `[eta] channel ${reader.id}: sending a ${noun} failed: ${reader.sendError}`,
       );
     }
     this.#options.changed();
+    return failure;
   }
 
   /** A reply the platform refuses is warned about (the token cut out) and does not stop the reader. */

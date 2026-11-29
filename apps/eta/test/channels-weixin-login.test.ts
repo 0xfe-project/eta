@@ -64,7 +64,7 @@ function gateway() {
         url,
         method: init.method,
         headers: init.headers,
-        body: init.body,
+        body: init.body as string | undefined,
       });
       if (endpoint === "get_bot_qrcode") {
         if (state.qrStatus !== 200) return json({}, state.qrStatus);

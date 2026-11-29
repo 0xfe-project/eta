@@ -28,7 +28,7 @@ export interface ChannelMessage {
   command?: { name: string; args: string } | undefined;
 }
 
-/** A picture's bytes, as the service hands them to the conversation. */
+/** A file's bytes: a picture a sender sent, as the service hands it to the conversation, or a file an agent sends to a sender. */
 export interface ChannelFile {
   name: string;
   contentType: string;
@@ -112,6 +112,15 @@ interface ChannelPollSession {
   typing?: ((to: string) => Promise<void>) | undefined;
   /** Take the "typing" mark away, for a platform whose mark does not fade by itself. */
   stopTyping?: ((to: string) => Promise<void>) | undefined;
+  /**
+   * A file to a sender's direct chat, with a plain-text `caption` (empty for none): a picture shown
+   * as one when the platform can, otherwise a file. Throws, saying why and never repeating the
+   * token, when the platform refuses it or it is over the platform's size. A platform that cannot
+   * send files leaves it out.
+   */
+  sendFile?:
+    | ((to: string, file: ChannelFile, caption: string) => Promise<void>)
+    | undefined;
 }
 
 export type ChannelSession = ChannelPollSession;
@@ -130,7 +139,8 @@ export type ChannelHttp = (
   init?: {
     method?: "GET" | "POST";
     headers?: Record<string, string>;
-    body?: string;
+    /** Text, or the bytes of a file upload (the caller's `content-type` says what they are). */
+    body?: string | Uint8Array;
     /** Deadline of this request; the service's default when absent. */
     timeoutMs?: number;
     /** The most body bytes read; a few MB when absent. A larger body throws. */

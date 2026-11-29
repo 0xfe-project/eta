@@ -26,6 +26,7 @@ import type {
 } from "@eta/server";
 import type { Database } from "bun:sqlite";
 import type { SiteLimits } from "./artifacts/files";
+import type { ChannelFile } from "./channels/adapter";
 import type { PromptIn } from "./channels/decisions";
 import type { ChannelFetch } from "./channels/service";
 import type { StoredTarget } from "./channels/store";
@@ -919,7 +920,16 @@ export function createProduct(options: {
   };
   // A reply that answers a message a channel wrote (its thread's root carries `data.channel`, which
   // only the host writes) goes back to that message's sender. Anything else goes nowhere.
-  const channelOfReply = (run: { replyId: string; conversationId: string }) => {
+  const channelOf = (run: {
+    replyId: string;
+    conversationId: string;
+  }):
+    | {
+        target: StoredTarget;
+        to: { channelId: string; senderId: string };
+        speaker: string | undefined;
+      }
+    | undefined => {
     const reply = timeline.get(run.replyId);
     const root =
       reply?.rootMessageId == null
@@ -935,31 +945,55 @@ export function createProduct(options: {
     };
     if (typeof channelId !== "string" || typeof senderId !== "string")
       return undefined;
-    return { reply, target, to: { channelId, senderId } };
+    // The name is the agent's now, read as the reply goes out; with none, the words go unnamed.
+    const speaker =
+      reply?.agentId == null
+        ? undefined
+        : agents.get(reply.agentId)?.name.trim();
+    return {
+      target,
+      to: { channelId, senderId },
+      speaker: speaker || undefined,
+    };
   };
   const replyToChannel = (run: {
     replyId: string;
     conversationId: string;
     said: string;
   }): void => {
-    const found = channelOfReply(run);
-    if (found === undefined) return;
-    const { reply, target, to } = found;
-    // The name is the agent's now, read as the reply goes out; with none, the words go unnamed.
-    const speaker =
-      reply?.agentId == null
-        ? undefined
-        : agents.get(reply.agentId)?.name.trim();
-    void made.channels?.reply(target, to, run.said, speaker || undefined);
+    const via = channelOf(run);
+    if (via === undefined) return;
+    void made.channels?.reply(via.target, via.to, run.said, via.speaker);
+  };
+  // A file an agent sent: to the same sender as its words would go to, and to nobody otherwise.
+  const channelFile = async (run: {
+    replyId: string;
+    conversationId: string;
+    file: ChannelFile;
+    caption: string;
+  }): Promise<string> => {
+    const via = channelOf(run);
+    if (via === undefined || made.channels === undefined)
+      return "Not sent to a chat app: this turn was not started by a message from one.";
+    const outcome = await made.channels.sendFile(
+      via.target,
+      via.to,
+      run.file,
+      run.caption,
+      via.speaker,
+    );
+    return outcome.sent
+      ? `Also sent to the sender's direct chat on ${outcome.via}.`
+      : `Not sent to the chat app: ${outcome.reason}.`;
   };
   // The sender of a channel message sees "typing" from when its reply starts until it ends, whatever way.
   const typing = new Map<string, () => void>();
   const runHooks = combineRunHooks([
     {
       started: (run) => {
-        const found = channelOfReply(run);
-        if (found === undefined || made.channels === undefined) return;
-        typing.set(run.replyId, made.channels.typing(found.target, found.to));
+        const via = channelOf(run);
+        if (via === undefined || made.channels === undefined) return;
+        typing.set(run.replyId, made.channels.typing(via.target, via.to));
       },
       afterRun: (run) => {
         typing.get(run.replyId)?.();
@@ -992,6 +1026,7 @@ export function createProduct(options: {
         captainStore.latestPrompt("global", "base")?.version ?? 0
       }`,
     runHooks,
+    channelFile,
   });
   // The executors of tasks: a fresh session of the agent that made a task for each run, on the
   // machine of the task's project.

@@ -10,6 +10,9 @@
  *   the sender is let in. `getFile` gives a path, and the file is read from
  *   `/file/bot<token>/<path>` (the token is in that URL like in every Bot API URL). Telegram hands
  *   over files up to 20 MB only.
+ * - A file an agent sends goes as multipart (`sendPhoto` for a PNG, JPEG or WebP up to 10 MB, else
+ *   `sendDocument`, up to 50 MB); a photo Telegram answers 400 to (its size or shape limits) is sent
+ *   once more as a document. The caption is plain text.
  * - One bot token has one `getUpdates` reader; a second one gets 409.
  * - Errors this file makes never carry the request URL, which holds the token (the service also
  *   cuts the token out of any error that does).
@@ -52,6 +55,13 @@ const UPDATES = ["message", "callback_query"];
 const MAX_TEXT = 4096;
 /** The most commands a bot's menu holds. */
 const MAX_COMMANDS = 100;
+/** The largest picture `sendPhoto` takes, and the types it takes (others go as documents). */
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+const PHOTO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+/** The largest file a bot may send. */
+const MAX_DOCUMENT_BYTES = 50 * 1024 * 1024;
+/** An upload of tens of MB takes longer than the usual request. */
+const UPLOAD_TIMEOUT_MS = 5 * 60_000;
 /** `/name`, `/name@bot`, `/name args`: what a command in a direct chat looks like. */
 const COMMAND_FORMAT = /^\/(\w{1,32})(?:@\w+)?(?:\s([\s\S]*))?$/;
 
@@ -255,6 +265,51 @@ export function createTelegramAdapter(
             ...rest,
             text,
           });
+        },
+        sendFile: async (to, file, caption) => {
+          const size = file.bytes.byteLength;
+          if (size > MAX_DOCUMENT_BYTES)
+            throw new Error(
+              `${Math.ceil(size / (1024 * 1024))} MB is over the ${MAX_DOCUMENT_BYTES / (1024 * 1024)} MB Telegram takes from a bot`,
+            );
+          const upload = (field: "photo" | "document") => {
+            const form = new FormData();
+            form.append("chat_id", to);
+            if (caption !== "") form.append("caption", caption);
+            form.append(
+              field,
+              new Blob([file.bytes], { type: file.contentType }),
+              file.name,
+            );
+            return form;
+          };
+          if (PHOTO_TYPES.has(file.contentType) && size <= MAX_PHOTO_BYTES) {
+            try {
+              await call<unknown>(
+                http,
+                api,
+                token,
+                "sendPhoto",
+                upload("photo"),
+                UPLOAD_TIMEOUT_MS,
+              );
+              return;
+            } catch (error) {
+              if (!(error instanceof TelegramApiError && error.code === 400))
+                throw error;
+              warn(
+                `Telegram would not take a file as a photo (${error.message}); sent it as a document`,
+              );
+            }
+          }
+          await call<unknown>(
+            http,
+            api,
+            token,
+            "sendDocument",
+            upload("document"),
+            UPLOAD_TIMEOUT_MS,
+          );
         },
         answer: async (callbackId, text) => {
           await call<boolean>(http, api, token, "answerCallbackQuery", {
@@ -473,19 +528,39 @@ function nameOf(person: TelegramUser): string {
   return full !== "" ? full : (person.username ?? "");
 }
 
+/** A form as the request sends it: its bytes, and the `content-type` that holds their boundary. */
+async function multipart(
+  form: FormData,
+): Promise<{ headers: Record<string, string>; body: Uint8Array }> {
+  const request = new Request("http://form.invalid", {
+    method: "POST",
+    body: form,
+  });
+  return {
+    headers: { "content-type": request.headers.get("content-type")! },
+    body: new Uint8Array(await request.arrayBuffer()),
+  };
+}
+
 /** One Bot API call. Errors never carry the URL, which holds the token. */
 async function call<T>(
   http: ChannelHttp,
   api: string,
   token: string,
   method: string,
-  params: Record<string, unknown>,
+  params: Record<string, unknown> | FormData,
   timeoutMs?: number,
 ): Promise<T> {
+  const request =
+    params instanceof FormData
+      ? await multipart(params)
+      : {
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(params),
+        };
   const response = await http(`${api}/bot${token}/${method}`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(params),
+    ...request,
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
   });
   let reply: TelegramReply;

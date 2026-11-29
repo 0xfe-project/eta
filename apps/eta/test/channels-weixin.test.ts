@@ -30,9 +30,12 @@ import type { ChannelFetch } from "../src/channels/service";
 import type { ChannelsTuning } from "../src/product";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createDecisions } from "../src/channels/decisions";
 import { until } from "./support/client";
+import { tempDir } from "./support/host";
 import { call, gate, HANG, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
@@ -110,7 +113,9 @@ function gateway(token = TOKEN) {
     },
     fetch: (async (url, init) => {
       const endpoint = new URL(url).pathname.split("/").at(-1)!;
-      const body = JSON.parse(init.body ?? "{}") as Record<string, any>;
+      const body = JSON.parse(
+        (init.body as string | undefined) ?? "{}",
+      ) as Record<string, any>;
       calls.push({ endpoint, url, headers: init.headers, body });
       const failure = fail.get(endpoint)?.();
       if (failure instanceof Error) throw failure;
@@ -1283,6 +1288,54 @@ describe("deciding a task draft by command", () => {
       ).toBe(`Accepted: #1 ${two}`);
       expect(confirmed).toEqual([two]);
     })();
+  });
+});
+
+describe("sending a file", () => {
+  it("leaves the file in the conversation, says in Chinese that WeChat cannot take it, and tells the agent it was not sent", async () => {
+    const results: string[] = [];
+    let step = 0;
+    const { models } = scriptedModels((request) => {
+      if (request.lastRole === "toolResult") results.push(request.last);
+      return step++ === 0
+        ? call("send_file", { path: "chart.png", caption: "the chart" })
+        : say("ok");
+    });
+    const t = await setup(gateway(), {}, { models });
+    const dir = await tempDir("eta-project-");
+    await writeFile(join(dir, "chart.png"), Buffer.from("png bytes"));
+    const project = await t.w.project({ path: dir });
+    const ada = await t.w.agent("Ada");
+    const group = await t.w.group(project.id, [ada.id], "login");
+    await t.w.watch(group.id);
+    await t.add({
+      target: { kind: "group", id: group.id },
+      language: "zh",
+    });
+    await t.channels.tick();
+    t.gw.push(dm(1, ANN, "send me the chart"));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 2);
+    // The file is in the conversation, the agent is told it did not go, and the sender is told too.
+    expect(
+      t.w
+        .rows(group.id)
+        .filter((row) => row.author === "agent" && row.data.attachments),
+    ).toHaveLength(1);
+    expect(results[0]).toContain("chart.png is in the conversation");
+    expect(results[0]).toMatch(
+      /Not sent to the chat app: WeChat cannot receive files/,
+    );
+    expect(results[0]).not.toContain("Also sent");
+    expect(t.gw.sent()[0]).toMatchObject({
+      to: ANN,
+      text: expect.stringMatching(/^该渠道暂不支持发文件,chart\.png 没有发出/),
+    });
+    expect(t.gw.sent()[1]!.text).toBe("ok");
+    // No file request went to the gateway: only `sendmessage`, the reading calls and "typing".
+    expect(new Set(t.gw.calls.map((sent) => sent.endpoint))).toEqual(
+      new Set(["getupdates", "getconfig", "sendtyping", "sendmessage"]),
+    );
   });
 });
 

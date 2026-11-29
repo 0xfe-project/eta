@@ -29,6 +29,7 @@ import type { SshTransport } from "@eta/ssh";
  */
 import type { Database } from "bun:sqlite";
 import type { AgentInput, AgentRecord, AgentStore } from "../agents/store";
+import type { ChannelFile } from "../channels/adapter";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { AttachmentRecord, AttachmentStore } from "./attachments";
@@ -53,6 +54,7 @@ import { explainRunError, missingModel } from "../agents/model";
 import { heldIn } from "../session-owner";
 import { viewOf as attachmentView } from "./attachments";
 import { briefing } from "./briefing";
+import { readOutgoing } from "./outgoing";
 import { LocalPlace, messageOf } from "./places";
 import { judgeMention, resolveNamed, WAKE_BUDGET } from "./routing";
 import { conversationTools } from "./tools";
@@ -141,6 +143,18 @@ export function combineRunHooks(hooks: readonly RunHooks[]): RunHooks {
 
 export interface EngineOptions {
   runHooks?: RunHooks | undefined;
+  /**
+   * A file an agent sent with `send_file`, to be passed on to the chat the turn came from. Says in
+   * a sentence what became of it (sent, or why not), which is the tool's result for the agent.
+   */
+  channelFile?:
+    | ((input: {
+        replyId: string;
+        conversationId: string;
+        file: ChannelFile;
+        caption: string;
+      }) => Promise<string>)
+    | undefined;
   /** What an agent's plugins add to the stamp of its sessions: a change reopens them. */
   pluginStamp?: ((agent: AgentRecord) => string) | undefined;
   /** Look at the plugins on disk again; waited for before a session is brought in line. */
@@ -204,6 +218,7 @@ export class Engine {
   readonly #changed: EngineOptions["changed"];
   readonly #warn: (message: string) => void;
   readonly #hooks: RunHooks;
+  readonly #channelFile: EngineOptions["channelFile"];
   readonly #local: LocalPlace;
   readonly #remote: SessionPlace | undefined;
   readonly #pluginStamp: EngineOptions["pluginStamp"];
@@ -242,6 +257,7 @@ export class Engine {
     this.#changed = options.changed;
     this.#warn = options.warn;
     this.#hooks = options.runHooks ?? {};
+    this.#channelFile = options.channelFile;
     this.#remote = options.remote;
     this.#pluginStamp = options.pluginStamp;
     this.#pluginsRead = options.pluginsRead;
@@ -1061,6 +1077,77 @@ export class Engine {
       ok: true,
       text: `Woke ${names}; they will answer in the conversation.${unheard}${verdict === "wake_last" ? ` That was the last wake-up this thread gets.` : ""}`,
     };
+  }
+
+  /**
+   * A file an agent hands to the user (`send_file`): written into the conversation as a message of
+   * the agent's, with the file as its attachment, and passed on to the chat the turn came from when
+   * there is one. Throws a sentence for the agent when the file cannot be sent. Only files on this
+   * machine can: the project's directory (when the agent works in it) and the conversation's
+   * attachments.
+   */
+  async sendFile(input: {
+    conversationId: string;
+    agentId: string;
+    path: string;
+    caption: string;
+  }): Promise<string> {
+    const running = this.#running.get(
+      keyOf(input.conversationId, input.agentId),
+    );
+    const reply =
+      running === undefined ? undefined : this.#timeline.get(running.replyId);
+    if (running === undefined || reply === undefined)
+      throw new Error(
+        "You can only send a file while you are answering a message.",
+      );
+    if (running.machine.remote)
+      throw new Error(
+        `You run on ${running.machine.name}, not on the machine eta runs on: send_file can only send files from the eta machine.`,
+      );
+    const conversation = this.#requireConversation(input.conversationId);
+    const project = this.#projects.get(conversation.projectId);
+    // The agent works in the project's directory only when its session is on the project's machine.
+    const here =
+      project !== undefined &&
+      project.machineId === running.machine.id &&
+      this.#machines.get(project.machineId)?.kind === "primary";
+    const file = await readOutgoing({
+      path: input.path,
+      base: here ? project.path : undefined,
+      roots: [
+        this.#attachments.directoryOf({ conversationId: conversation.id }),
+        ...(here ? [project.path] : []),
+      ],
+    });
+    const caption = input.caption.trim();
+    const saved = await this.#attachments.save(
+      { conversationId: conversation.id },
+      file,
+    );
+    this.#db.transaction(() => {
+      const message = this.#timeline.append({
+        conversationId: conversation.id,
+        kind: "message",
+        author: "agent",
+        agentId: input.agentId,
+        text: caption,
+        rootMessageId: reply.rootMessageId,
+        data: { attachments: [saved] },
+      });
+      this.#attachments.claim([saved.id], message.id);
+    })();
+    this.#changed([conversation.id]);
+    const chat =
+      this.#channelFile === undefined
+        ? "Not sent to a chat app: this turn was not started by a message from one."
+        : await this.#channelFile({
+            replyId: running.replyId,
+            conversationId: conversation.id,
+            file: { ...file, name: saved.name },
+            caption,
+          });
+    return `${saved.name} is in the conversation. ${chat}`;
   }
 
   /**

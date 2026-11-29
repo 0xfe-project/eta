@@ -1,6 +1,7 @@
 /**
  * The tools an agent has because it is in a conversation: reaching the other members,
- * looking at the room it is in, and looking at the images the user attached. They are registered on each (agent x conversation) session when
+ * looking at the room it is in, looking at the images the user attached, and handing the user a
+ * file. They are registered on each (agent x conversation) session when
  * it opens (`sessionTools`), so they know which conversation and which agent they speak for
  * without being told.
  */
@@ -81,9 +82,47 @@ export function conversationTools(
     },
   });
 
+  const sendFile = defineTool({
+    name: "send_file",
+    description:
+      "Hand a file to the user. It appears in this conversation as a message from you: an image is " +
+      "shown as a picture, anything else as a file. When this turn was started by a message from a " +
+      "chat app (Telegram), the file is also sent to that sender's direct chat, and nowhere else; " +
+      "for any other turn it stays in the conversation, and the result says so. The path is " +
+      "absolute, or relative to the project directory. Only files inside the project directory or " +
+      "this conversation's attachments can be sent; a link that leads out of them is refused, and " +
+      "so are directories and empty files. At most 20 MB (Telegram shows a PNG, JPEG or WebP up " +
+      "to 10 MB as a picture and sends the rest as a file). It reads files on the machine eta " +
+      "runs on, so a session on another machine cannot use it. The caption is a short text shown " +
+      "with the file.",
+    parameters: Type.Object({
+      path: Type.String({ description: "The file to send" }),
+      caption: Type.Optional(
+        Type.String({ description: "A short text to show with the file" }),
+      ),
+    }),
+    async execute(args) {
+      try {
+        return text(
+          await engine.sendFile({
+            conversationId,
+            agentId,
+            path: args.path,
+            caption: args.caption ?? "",
+          }),
+        );
+      } catch (error) {
+        return toolError(
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    },
+  });
+
   return [
     toKernelTool(mention, () => undefined),
     toKernelTool(info, () => undefined),
     toKernelTool(readImage, () => undefined),
+    toKernelTool(sendFile, () => undefined),
   ] as KernelTool[];
 }
