@@ -1232,6 +1232,36 @@ export class ChannelService {
   }
 
   /**
+   * Every account a message to `target` can go to now: the listed senders of each enabled, connected
+   * channel that writes into it (only `only`, when given), with the name each goes by.
+   */
+  async candidates(
+    target: StoredTarget,
+    only?: string,
+  ): Promise<{ channelId: string; senderId: string; name: string }[]> {
+    const found: { channelId: string; senderId: string; name: string }[] = [];
+    for (const record of this.#store.list()) {
+      if (only !== undefined && record.id !== only) continue;
+      const first = record.allowedSenders[0];
+      if (first === undefined) continue;
+      if (
+        typeof this.#audience(target, {
+          channelId: record.id,
+          senderId: first,
+        }) === "string"
+      )
+        continue;
+      for (const senderId of record.allowedSenders)
+        found.push({
+          channelId: record.id,
+          senderId,
+          name: await this.nameOf(record.id, senderId),
+        });
+    }
+    return found;
+  }
+
+  /**
    * A message that answers nothing, to one listed sender's direct chat: what Captain sends on its
    * own. It is sent under the conditions of `reply` and in its queue, and `speaker` names the
    * sender of the words the same way. Unlike `reply`, what became of it is the answer: sent, or why

@@ -4207,4 +4207,163 @@ describe("captain sending to an account", () => {
     expect(rowsWith(t, "PR 4 changed")).toBe(0);
     expect(t.bot.sent()).toEqual([]);
   });
+
+  it("sends to the one account that goes by the name in `to`, ignoring case and outer space, and to no other", async () => {
+    const { models, seen } = pushing();
+    const { t, group } = await inGroup(models, ["42", "43"], {
+      "43": "Bo Pinned",
+    });
+    const result = await ask(t, seen, {
+      conversationId: group.id,
+      text: "PR 4 changed",
+      to: "  bo PINNED ",
+    });
+    expect(result).toMatch(
+      /^Posted \(message .+\) and sent to the account's direct chat on Telegram\.$/,
+    );
+    await until(() => t.bot.sent().length === 1);
+    expect(t.bot.sent()[0]).toMatchObject({ chat_id: 43 });
+    expect(rowsWith(t, "PR 4 changed")).toBe(1);
+  });
+
+  it("takes a sender's platform name for `to`, and its id", async () => {
+    const { models, seen } = pushing();
+    const { t, group } = await inGroup(models, ["42", "43"]);
+    t.bot.chats.set("42", { first_name: "Ann", last_name: "Lee" });
+    await ask(t, seen, {
+      conversationId: group.id,
+      text: "by name",
+      to: "ann lee",
+    });
+    await until(() => t.bot.sent().length === 1);
+    expect(t.bot.sent()[0]).toMatchObject({ chat_id: 42 });
+    await ask(t, seen, {
+      conversationId: group.id,
+      text: "by id",
+      to: "43",
+    });
+    await until(() => t.bot.sent().length === 2);
+    expect(t.bot.sent()[1]).toMatchObject({ chat_id: 43 });
+  });
+
+  it("lists every account, and sends nothing, when `to` matches none", async () => {
+    const { models, seen } = pushing();
+    const { t, group, channel } = await inGroup(models, ["42", "43"], {
+      "43": "Bo Pinned",
+    });
+    const result = await ask(t, seen, {
+      conversationId: group.id,
+      text: "PR 4 changed",
+      to: "Nobody",
+    });
+    expect(result).toContain('no account goes by "Nobody" here');
+    expect(result).toContain(
+      `Bo Pinned (channelId ${channel.id}, senderId 43)`,
+    );
+    expect(result).toContain(`(channelId ${channel.id}, senderId 42)`);
+    expect(rowsWith(t, "PR 4 changed")).toBe(0);
+    expect(t.bot.sent()).toEqual([]);
+  });
+
+  it("lists both accounts when two channels have one of the same name, and `channelId` narrows it", async () => {
+    const { models, seen } = pushing();
+    const { t, group, channel } = await inGroup(models, ["42"], {
+      "42": "Ann",
+    });
+    const second = await t.add({
+      target: { kind: "group", id: group.id },
+      allowedSenders: ["43"],
+      senderNames: { "43": "Ann" },
+    });
+    await t.channels.tick();
+    const result = await ask(t, seen, {
+      conversationId: group.id,
+      text: "PR 4 changed",
+      to: "Ann",
+    });
+    expect(result).toContain('2 accounts go by "Ann" here');
+    expect(result).toContain(`Ann (channelId ${channel.id}, senderId 42)`);
+    expect(result).toContain(`Ann (channelId ${second.id}, senderId 43)`);
+    expect(rowsWith(t, "PR 4 changed")).toBe(0);
+    expect(t.bot.sent()).toEqual([]);
+
+    // With the channel too, only that channel is looked in.
+    await ask(t, seen, {
+      conversationId: group.id,
+      text: "PR 4 changed",
+      to: "Ann",
+      channelId: second.id,
+    });
+    await until(() => t.bot.sent().length === 1);
+    expect(t.bot.sent()[0]).toMatchObject({ chat_id: 43 });
+  });
+
+  it("refuses `to` with `senderId`, and sends nothing", async () => {
+    const { models, seen } = pushing();
+    const { t, group, channel } = await inGroup(models, ["42", "43"]);
+    expect(
+      await ask(t, seen, {
+        conversationId: group.id,
+        text: "PR 4 changed",
+        channelId: channel.id,
+        senderId: "42",
+        to: "42",
+      }),
+    ).toContain("give to or senderId, not both");
+    expect(rowsWith(t, "PR 4 changed")).toBe(0);
+    expect(t.bot.sent()).toEqual([]);
+  });
+
+  it("sends only to the account when `to` is given with no conversationId, for a channel bound to Captain", async () => {
+    const { models, seen } = pushing();
+    const t = await setup(telegram(), {}, { models });
+    await t.add({
+      allowedSenders: ["42", "43"],
+      senderNames: { "43": "Bo Pinned" },
+    });
+    await t.channels.tick();
+    const result = await ask(t, seen, {
+      text: "PR 4 changed",
+      to: "bo pinned",
+    });
+    expect(result).toBe(
+      "Sent to the account's direct chat on Telegram. It was not written into any conversation.",
+    );
+    await until(() => t.bot.sent().length === 1);
+    expect(t.bot.sent()).toEqual([
+      { chat_id: 43, text: "PR 4 changed", parse_mode: "HTML" },
+    ]);
+    expect(rowsWith(t, "PR 4 changed")).toBe(0);
+  });
+
+  it("looks for `to` only among the channels of the conversation it is for", async () => {
+    const { models, seen } = pushing();
+    const { t, group } = await inGroup(models, ["42"], { "42": "Ann" });
+    const onCaptain = await t.add({
+      allowedSenders: ["43"],
+      senderNames: { "43": "Cy" },
+    });
+    await t.channels.tick();
+    // A group's call does not see Captain's channel.
+    const fromGroup = await ask(t, seen, {
+      conversationId: group.id,
+      text: "PR 4 changed",
+      to: "Cy",
+    });
+    expect(fromGroup).toContain('no account goes by "Cy" here');
+    expect(fromGroup).toContain("senderId 42");
+    expect(fromGroup).not.toContain("senderId 43");
+    // Captain's does not see the group's.
+    const fromCaptain = await ask(t, seen, {
+      text: "PR 4 changed",
+      to: "Ann",
+    });
+    expect(fromCaptain).toContain('no account goes by "Ann" here');
+    expect(fromCaptain).toContain(
+      `Cy (channelId ${onCaptain.id}, senderId 43)`,
+    );
+    expect(fromCaptain).not.toContain("senderId 42");
+    expect(rowsWith(t, "PR 4 changed")).toBe(0);
+    expect(t.bot.sent()).toEqual([]);
+  });
 });
