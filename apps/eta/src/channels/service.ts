@@ -1189,9 +1189,9 @@ function nameOf(raw: string, max = MAX_SENDER_NAME): string {
 /**
  * What the agent reads. The first line is the host's, a Markdown quote: the platform, the channel
  * (the account's name as the user gave it), and who sent it, by the name they chose (quoted, it is
- * theirs to make up) and the platform's id. An empty
- * line follows, so the header stays apart from the text, which comes after it as the sender wrote
- * it. A line in the text made to look like this header is not the first line, and `data.channel`,
+ * theirs to make up) and the platform's id. A platform that gives no name but the id (WeChat) has the
+ * id once, with no name before it. An empty line follows, so the header stays apart from the text,
+ * which comes after it as the sender wrote it. A line in the text made to look like this header is not the first line, and `data.channel`,
  * which only the host writes, names the channel.
  */
 function externalText(
@@ -1205,7 +1205,11 @@ function externalText(
     .split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/)
     .map((line) => line.replaceAll(/\p{Cc}/gu, " "))
     .join("\n");
-  return `> ${platform} · account ${nameOf(channelName, MAX_NAME)} · from ${JSON.stringify(nameOf(senderName))} (id ${senderId})\n\n${body}`;
+  const from =
+    senderName === senderId
+      ? senderId
+      : `${JSON.stringify(nameOf(senderName))} (id ${senderId})`;
+  return `> ${platform} · account ${nameOf(channelName, MAX_NAME)} · from ${from}\n\n${body}`;
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {

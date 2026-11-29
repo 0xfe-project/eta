@@ -440,7 +440,7 @@ describe("reading", () => {
     expect(text!.author).toBe("system");
     expect(text!.text).toBe(
       [
-        '> weixin · account My WeChat · from "ann@im.wechat" (id ann@im.wechat)',
+        "> weixin · account My WeChat · from ann@im.wechat",
         "",
         "plain text",
       ].join("\n"),
@@ -453,6 +453,19 @@ describe("reading", () => {
       senderName: ANN,
     });
     expect(t.view(channel.id).lastMessageAt).not.toBeNull();
+  });
+
+  it("names a sender once in the header when the id is all the name there is", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    t.gw.push(dm(1, ANN, "hello"));
+    await t.channels.tick();
+    await until(() => t.external().length === 1);
+    const [header] = t.external()[0]!.text.split("\n");
+    expect(header).toBe(`> weixin · account My WeChat · from ${ANN}`);
+    expect(header!.split(ANN)).toHaveLength(2);
+    expect(header).not.toContain("(id ");
   });
 
   it("leaves out what is not a private text: other items, bot messages, groups, a message with no id", async () => {
@@ -758,7 +771,7 @@ describe("answering back", () => {
 
   it("keeps two senders apart: each reply goes to the one it answers, with that one's token", async () => {
     const { models } = scriptedModels((request) => {
-      const ids = [...request.last.matchAll(/\(id (\S+@im\.wechat)\)/g)];
+      const ids = [...request.last.matchAll(/from (\S+@im\.wechat)/g)];
       return say(`reply-to-${ids.at(-1)?.[1]}`);
     });
     const t = await setup(gateway(), {}, { models });
@@ -1007,11 +1020,9 @@ describe("talking back", () => {
     await until(() => t.external(group.id).length === 1);
     const [row] = t.external(group.id);
     expect(row!.text).toBe(
-      [
-        `> weixin · account My WeChat · from "${ANN}" (id ${ANN})`,
-        "",
-        "fix the login",
-      ].join("\n"),
+      [`> weixin · account My WeChat · from ${ANN}`, "", "fix the login"].join(
+        "\n",
+      ),
     );
     expect(row!.mentions).toEqual([agents[1]!.id]);
     await until(() => t.gw.sent().length === 1);
