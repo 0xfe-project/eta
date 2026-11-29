@@ -153,7 +153,9 @@ jobs:
             runner: ubuntu-latest
             desktop: eta-harmonyos.hap
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    # HarmonyOS downloads its 3.15 GB SDK from Huawei's mirror on every tag: a tag's run cannot
+    # read the cache another tag saved. That took 1-3 minutes until rc.6, where it took 28.
+    timeout-minutes: ${{ matrix.target == 'harmonyos' && 60 || 30 }}
     permissions:
       contents: write
     defaults:
