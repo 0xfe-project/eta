@@ -105,6 +105,13 @@ interface ChannelPollSession {
   answer: (callbackId: string, text?: string) => Promise<void>;
   /** Take the buttons off a message the bot sent to `to`. */
   clearButtons: (to: string, messageRef: string) => Promise<void>;
+  /**
+   * Show "typing" in a sender's direct chat for a few seconds; the service sends it again while an
+   * agent works. A platform that has no such mark leaves it out.
+   */
+  typing?: ((to: string) => Promise<void>) | undefined;
+  /** Take the "typing" mark away, for a platform whose mark does not fade by itself. */
+  stopTyping?: ((to: string) => Promise<void>) | undefined;
 }
 
 export type ChannelSession = ChannelPollSession;

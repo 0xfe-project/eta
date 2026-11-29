@@ -94,6 +94,8 @@ const MAX_AVATAR_BYTES = 512 * 1024;
 const AVATAR_TTL_MS = 60 * 60_000;
 /** How long a failed ask is remembered, so a platform that is down is not asked for every open of a list. */
 const AVATAR_FAILED_TTL_MS = 60_000;
+/** How often "typing" is shown again while an agent works: Telegram's mark fades in about 5 seconds, WeChat's keepalive is 5. */
+const TYPING_BEAT_MS = 4_000;
 /** The least a reader waits between two polls, so an answer that comes at once is not asked for again at once. */
 const POLL_GAP_MS = 500;
 const DEFAULT_BACKOFF_BASE_MS = 2_000;
@@ -222,6 +224,11 @@ export class ChannelService {
   readonly #avatars = new Map<
     string,
     { until: number; image: string | null }
+  >();
+  /** The senders "typing" is being shown to, by channel and sender: how many replies are being written for them. */
+  readonly #typing = new Map<
+    string,
+    { count: number; warned: boolean; timer: ReturnType<typeof setInterval> }
   >();
   /** The WeChat QR logins: in memory only, and over the same network rules as a reader. */
   readonly weixinLogin: WeixinLogin;
@@ -643,6 +650,8 @@ export class ChannelService {
     for (const reader of this.#readers.values()) reader.abort.abort();
     this.#readers.clear();
     this.weixinLogin.close();
+    for (const entry of this.#typing.values()) clearInterval(entry.timer);
+    this.#typing.clear();
     await Promise.allSettled(loops);
   }
 
@@ -1066,19 +1075,9 @@ export class ChannelService {
     text: string,
     speaker?: string,
   ): Promise<void> {
-    const reader = this.#readers.get(to.channelId);
-    const record = this.#store.get(to.channelId);
-    const session = reader?.session;
-    if (
-      reader === undefined ||
-      record === undefined ||
-      session === undefined ||
-      !record.enabled ||
-      reader.standing !== "connected" ||
-      !sameTarget(record.target, target) ||
-      !record.allowedSenders.includes(to.senderId)
-    )
-      return Promise.resolve();
+    const open = this.#audience(target, to);
+    if (open === undefined) return Promise.resolve();
+    const { reader, record, session } = open;
     const adapter = this.#adapter(record.platform);
     const named =
       speaker !== undefined &&
@@ -1093,6 +1092,106 @@ export class ChannelService {
       this.#sendParts(reader, session, to.senderId, parts),
     );
     return reader.outbox;
+  }
+
+  /** The reader, record and session a sender can be spoken to through now, or undefined: the conditions of `reply`. */
+  #audience(
+    target: StoredTarget,
+    to: { channelId: string; senderId: string },
+  ):
+    | { reader: Reader; record: ChannelRecord; session: ChannelSession }
+    | undefined {
+    const reader = this.#readers.get(to.channelId);
+    const record = this.#store.get(to.channelId);
+    const session = reader?.session;
+    if (
+      reader === undefined ||
+      record === undefined ||
+      session === undefined ||
+      !record.enabled ||
+      reader.standing !== "connected" ||
+      !sameTarget(record.target, target) ||
+      !record.allowedSenders.includes(to.senderId)
+    )
+      return undefined;
+    return { reader, record, session };
+  }
+
+  /**
+   * Shows "typing" in a sender's direct chat while an agent writes a reply to their message: at
+   * once, and every few seconds until the returned function is called (a reply of each agent that
+   * is answering counts; the mark goes when the last is over). It is shown under the conditions
+   * `reply` sends under, and not at all on a platform that has no such mark. It is sent apart
+   * from the replies, and a failure to send it is warned about once and is nothing else: not the
+   * channel's `lastError`, and the reply does not wait for it.
+   */
+  typing(
+    target: StoredTarget,
+    to: { channelId: string; senderId: string },
+  ): () => void {
+    if (this.#audience(target, to)?.session.typing === undefined)
+      return () => {};
+    const key = `${to.channelId}\n${to.senderId}`;
+    const held = this.#typing.get(key);
+    if (held === undefined) {
+      this.#typing.set(key, {
+        count: 1,
+        warned: false,
+        timer: setInterval(() => this.#beat(key, target, to), TYPING_BEAT_MS),
+      });
+      this.#beat(key, target, to);
+    } else held.count += 1;
+    let stopped = false;
+    return () => {
+      if (stopped) return;
+      stopped = true;
+      this.#untype(key, target, to);
+    };
+  }
+
+  #beat(
+    key: string,
+    target: StoredTarget,
+    to: { channelId: string; senderId: string },
+  ): void {
+    const entry = this.#typing.get(key);
+    const session = this.#audience(target, to)?.session;
+    if (entry === undefined || session?.typing === undefined) return;
+    this.#unwarned(entry, to.channelId, session.typing(to.senderId));
+  }
+
+  #untype(
+    key: string,
+    target: StoredTarget,
+    to: { channelId: string; senderId: string },
+  ): void {
+    const entry = this.#typing.get(key);
+    if (entry === undefined) return;
+    entry.count -= 1;
+    if (entry.count > 0) return;
+    clearInterval(entry.timer);
+    this.#typing.delete(key);
+    const session = this.#audience(target, to)?.session;
+    if (session?.stopTyping !== undefined)
+      this.#unwarned(entry, to.channelId, session.stopTyping(to.senderId));
+  }
+
+  /** What sending "typing" did: a failure is warned about once for the entry, with the token cut out. */
+  #unwarned(
+    entry: { warned: boolean },
+    channelId: string,
+    sending: Promise<void>,
+  ): void {
+    sending.catch((error: unknown) => {
+      if (entry.warned || this.#stop.signal.aborted) return;
+      entry.warned = true;
+      this.#options.warn(
+        `[eta] channel ${channelId}: showing "typing" failed: ${scrub(
+          error instanceof Error ? error.message : String(error),
+          this.#store.token(channelId),
+        ).slice(0, MAX_ERROR)}`,
+      );
+    });
   }
 
   async #sendParts(

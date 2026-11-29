@@ -11,6 +11,9 @@
  *   a long poll that gets no answer in time is not a failure.
  * - Answering back: a reply carries the sender's latest `context_token`; with none it is the channel's
  *   `lastError` and nothing is sent; a long text goes out in order in pieces of at most 4000 characters.
+ * - Typing: while an agent writes the reply to a message, the sender's chat shows "typing" (`sendtyping` with
+ *   the `typing_ticket` `getconfig` gave for that sender), again every 4 seconds, and the mark is taken away when
+ *   the turn ends however it ends; no ticket, no mark; a failure to show it is a warning and nothing else.
  * - Talking back: `/help`, `/pending` and `/to_<name>` work as typed commands; a draft and a question are
  *   words only, pointing at eta.
  */
@@ -23,9 +26,9 @@ import type {
 import type { ChannelFetch } from "../src/channels/service";
 import type { ChannelsTuning } from "../src/product";
 import { Buffer } from "node:buffer";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { until } from "./support/client";
-import { call, say, scriptedModels } from "./support/models";
+import { call, gate, HANG, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
 const TOKEN = "wx-bot-token-SECRET-0123456789abcdef";
@@ -84,7 +87,7 @@ function gateway(token = TOKEN) {
   /** The `context_token` the gateway accepts for each sender: the latest it issued. */
   const contexts = new Map<string, string>();
   /** An empty `getupdates` is held until the client gives up, as the real one is held up to 35 s. */
-  const state = { hold: false };
+  const state = { hold: false, ticket: "ticket-1" };
   const gw = {
     inbox,
     calls,
@@ -109,6 +112,9 @@ function gateway(token = TOKEN) {
       if (failure !== undefined) return failure;
       if (init.headers.Authorization !== `Bearer ${token}`)
         return json({ ret: -14, errcode: -14, errmsg: "session timeout" });
+      if (endpoint === "getconfig")
+        return json({ ret: 0, typing_ticket: state.ticket });
+      if (endpoint === "sendtyping") return json({ ret: 0 });
       if (endpoint === "sendmessage") {
         const msg = body.msg as { to_user_id: string; context_token?: string };
         return msg.context_token === contexts.get(msg.to_user_id)
@@ -534,8 +540,12 @@ describe("reading", () => {
     t.gw.push(dm(3, ANN, "three"));
     await t.channels.tick();
     await until(() => t.external().length === 3);
+    // What the reader asks with; showing "typing" for the replies is not reading.
     expect(
-      t.gw.calls.slice(before).map((sent) => sent.body.get_updates_buf),
+      t.gw.calls
+        .slice(before)
+        .filter((sent) => sent.endpoint === "getupdates")
+        .map((sent) => sent.body.get_updates_buf),
     ).toEqual(["buf-2"]);
 
     // A crash between writing a message and saving the position: the batch is read again, and
@@ -902,6 +912,159 @@ describe("answering back", () => {
     await t.w.settled(t.conversationId, typed.replies[0]!.id);
     await pause();
     expect(t.gw.sent()).toEqual([]);
+  });
+});
+
+describe("showing typing", () => {
+  const typings = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.gw.of("sendtyping").map((sent) => sent.body);
+  /** Only the repeat is faked, so the beat of "typing" is ours to move and nothing else waits on a fake clock. */
+  const fakeBeat = () =>
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const beat = (ms: number) => vi.advanceTimersByTime(ms);
+
+  it("asks for the sender's ticket once, shows typing with it every 4 seconds, and takes it away when the reply is sent", async () => {
+    const hold = gate();
+    const { models, requests } = scriptedModels(async () => {
+      await hold.opened;
+      return say("done");
+    });
+    const t = await setup(gateway(), {}, { models });
+    const channel = await t.add();
+    await t.channels.tick();
+    fakeBeat();
+    try {
+      t.gw.push(dm(1, ANN, "think about it"));
+      await t.channels.tick();
+      await until(() => requests.length === 1);
+      await until(() => typings(t).length === 1);
+      const config = t.gw.of("getconfig");
+      expect(config).toHaveLength(1);
+      expect(config[0]!.url).toBe(`${BASE}/ilink/bot/getconfig`);
+      expect(config[0]!.headers.Authorization).toBe(`Bearer ${TOKEN}`);
+      expect(config[0]!.body).toMatchObject({
+        ilink_user_id: ANN,
+        context_token: "ctx-1",
+        base_info: { channel_version: "2.4.6" },
+      });
+      const first = t.gw.of("sendtyping")[0]!;
+      expect(first.url).toBe(`${BASE}/ilink/bot/sendtyping`);
+      expect(first.headers.Authorization).toBe(`Bearer ${TOKEN}`);
+      expect(first.body).toMatchObject({
+        ilink_user_id: ANN,
+        typing_ticket: "ticket-1",
+        status: 1,
+        base_info: { channel_version: "2.4.6" },
+      });
+      expect(first.body).not.toHaveProperty("context_token");
+
+      beat(3_999);
+      await pause();
+      expect(typings(t)).toHaveLength(1);
+      beat(1);
+      await until(() => typings(t).length === 2);
+      expect(typings(t)[1]).toMatchObject({ status: 1 });
+      expect(t.gw.of("getconfig")).toHaveLength(1);
+
+      hold.open();
+      await until(() => t.gw.sent().length === 1);
+      await until(() => typings(t).length === 3);
+      expect(typings(t)[2]).toMatchObject({
+        ilink_user_id: ANN,
+        typing_ticket: "ticket-1",
+        status: 2,
+      });
+      expect(vi.getTimerCount()).toBe(0);
+      beat(20_000);
+      await pause();
+      expect(typings(t)).toHaveLength(3);
+      expect(t.view(channel.id)).toMatchObject({
+        status: "connected",
+        lastError: null,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows nothing when the gateway gives no ticket, and still answers", async () => {
+    const { models } = scriptedModels(() => say("ok"));
+    const gw = gateway();
+    gw.state.ticket = "";
+    const t = await setup(gw, {}, { models });
+    const channel = await t.add();
+    await t.channels.tick();
+    t.gw.push(dm(1, ANN, "one"));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 1);
+    await pause();
+    expect(t.gw.of("getconfig")).toHaveLength(1);
+    expect(t.gw.of("sendtyping")).toEqual([]);
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      lastError: null,
+    });
+  });
+
+  it("does not wait for it, does not count it as the channel's error, and warns once without the token", async () => {
+    const { models } = scriptedModels(() => say("ok"));
+    const t = await setup(gateway(), {}, { models });
+    const channel = await t.add();
+    await t.channels.tick();
+    t.gw.fail.set("getconfig", () => json({ ret: 1, errmsg: "no config" }));
+    t.gw.push(dm(1, ANN, "one"));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 1);
+    expect(t.gw.sent()[0]).toMatchObject({ to: ANN, text: "ok" });
+    expect(t.gw.of("sendtyping")).toEqual([]);
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      lastError: null,
+    });
+    const warned = t.warnings.filter((line) => line.includes('"typing"'));
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain("no config");
+    expect(t.warnings.join("\n")).not.toContain(TOKEN);
+  });
+
+  it("shows none for a turn the user typed in eta", async () => {
+    const { models } = scriptedModels(() => say("noted"));
+    const t = await setup(gateway(), {}, { models });
+    await t.add();
+    await t.channels.tick();
+    const typed = await t.w.send(t.conversationId, "typed in eta");
+    await t.w.settled(t.conversationId, typed.replies[0]!.id);
+    await pause();
+    expect(t.gw.of("getconfig")).toEqual([]);
+    expect(t.gw.of("sendtyping")).toEqual([]);
+  });
+
+  it("stops and takes the mark away when the user stops the turn", async () => {
+    const { models } = scriptedModels(() => HANG);
+    const t = await setup(gateway(), {}, { models });
+    await t.add();
+    await t.channels.tick();
+    fakeBeat();
+    try {
+      t.gw.push(dm(1, ANN, "never answered"));
+      await t.channels.tick();
+      await until(() => typings(t).length === 1);
+      beat(4_000);
+      await until(() => typings(t).length === 2);
+
+      await t.w.client.call("conversations", "stop", {
+        conversationId: t.conversationId,
+      });
+      await until(() => typings(t).length === 3);
+      expect(typings(t)[2]).toMatchObject({ status: 2 });
+      expect(vi.getTimerCount()).toBe(0);
+      beat(20_000);
+      await pause();
+      expect(typings(t)).toHaveLength(3);
+      expect(t.gw.sent()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

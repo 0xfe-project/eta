@@ -26,6 +26,10 @@
  *   sender, as plain text and in pieces under Telegram's limit; a turn the user started in eta, a
  *   sender who is not listed, a channel that is off, and a sender taken off the list get nothing; a
  *   send Telegram refuses is the channel's `lastError` and nothing more.
+ * - Typing: while an agent writes the reply to a channel message, the sender's chat shows "typing"
+ *   (`sendChatAction`), again every 4 seconds, until the turn ends however it ends; a turn typed in
+ *   eta, a channel that is off, and a sender taken off the list get none; a failure to show it is a
+ *   warning and nothing else.
  * - Naming a member: in a channel bound to a group, `/to_<alias> words` writes the words with that
  *   member named, so the member (not the steward) reads them and answers the sender; the aliases
  *   are ASCII and do not depend on the members' order; a menu too small for the group says what it
@@ -42,10 +46,10 @@ import type {
 import type { ChannelFetch } from "../src/channels/service";
 import type { ChannelsTuning } from "../src/product";
 import { Buffer } from "node:buffer";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { memberCommands } from "../src/channels/members";
 import { until } from "./support/client";
-import { call, gate, say, scriptedModels } from "./support/models";
+import { call, gate, HANG, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
 const TOKEN = "123456:GOOD-token_abc";
@@ -909,7 +913,10 @@ describe("reading", () => {
     const before = t.bot.calls.length;
     await t.channels.tick();
     await until(() => t.external().length === 3);
-    const after = t.bot.calls.slice(before);
+    // Showing "typing" for the replies is not reading.
+    const after = t.bot.calls
+      .slice(before)
+      .filter((sent) => sent.method !== "sendChatAction");
     expect(after.map((sent) => [sent.method, sent.params.offset])).toEqual([
       ["getMe", undefined],
       ["setMyCommands", undefined],
@@ -2204,6 +2211,193 @@ describe("answering back", () => {
     expect(t.view(channel.id).status).toBe("connected");
     await pause();
     expect(t.bot.of("sendMessage")).toHaveLength(1);
+  });
+});
+
+describe("showing typing", () => {
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
+  const actions = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.bot.of("sendChatAction");
+  /** Only the repeat is faked, so the beat of "typing" is ours to move and nothing else waits on a fake clock. */
+  const fakeBeat = () =>
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const beat = (ms: number) => vi.advanceTimersByTime(ms);
+
+  it("shows typing to the sender while the agent works, every 4 seconds, and stops with the reply", async () => {
+    const hold = gate();
+    const { models, requests } = scriptedModels(async () => {
+      await hold.opened;
+      return say("done");
+    });
+    const t = await setup(telegram(), {}, { models });
+    const channel = await t.add();
+    await t.channels.tick();
+    fakeBeat();
+    try {
+      t.bot.updates.push(dm(1, 42, "think about it"));
+      await t.channels.tick();
+      await until(() => requests.length === 1);
+      await until(() => actions(t).length === 1);
+      expect(actions(t)).toEqual([{ chat_id: 42, action: "typing" }]);
+      beat(3_999);
+      await pause();
+      expect(actions(t)).toHaveLength(1);
+      beat(1);
+      await until(() => actions(t).length === 2);
+      beat(4_000);
+      await until(() => actions(t).length === 3);
+
+      hold.open();
+      await until(() => t.bot.sent().length === 1);
+      expect(t.bot.sent()[0]).toMatchObject({ chat_id: 42, text: "done" });
+      expect(vi.getTimerCount()).toBe(0);
+      beat(20_000);
+      await pause();
+      expect(actions(t)).toHaveLength(3);
+      // The channel is as it was: connected, and no error.
+      expect(t.view(channel.id)).toMatchObject({
+        status: "connected",
+        lastError: null,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows typing for a channel that writes into a group, to the sender of the message", async () => {
+    const hold = gate();
+    const { models, requests } = scriptedModels(async () => {
+      await hold.opened;
+      return say("here");
+    });
+    const t = await setup(telegram(), {}, { models });
+    const ada = await t.w.agent("Ada");
+    const project = await t.w.project();
+    const group = await t.w.group(project.id, [ada.id], "login");
+    await t.w.watch(group.id);
+    await t.add({ target: { kind: "group", id: group.id } });
+    await t.channels.tick();
+    t.bot.updates.push(dm(1, 42, "anyone there?"));
+    await t.channels.tick();
+    await until(() => requests.length === 1);
+    await until(() => actions(t).length === 1);
+    expect(actions(t)).toEqual([{ chat_id: 42, action: "typing" }]);
+    hold.open();
+    await until(() => t.bot.sent().length === 1);
+  });
+
+  it("shows none for a turn the user typed in eta, and none for a sender who is not listed", async () => {
+    const { models, requests } = scriptedModels(() => say("noted"));
+    const t = await setup(telegram(), {}, { models });
+    await t.add();
+    await t.channels.tick();
+    const typed = await t.w.send(t.conversationId, "typed in eta");
+    await t.w.settled(t.conversationId, typed.replies[0]!.id);
+    t.bot.updates.push(dm(1, 77, "let me in"));
+    await t.channels.tick();
+    await pause();
+    expect(requests).toHaveLength(1);
+    expect(actions(t)).toEqual([]);
+    expect(t.bot.sent()).toEqual([]);
+  });
+
+  it("stops showing it once the channel is off or the sender is off the list, and clears its timer when the turn ends", async () => {
+    const hold = gate();
+    const { models, requests } = scriptedModels(async () => {
+      await hold.opened;
+      return say("too late");
+    });
+    const t = await setup(telegram(), {}, { models });
+    const channel = await t.add({ allowedSenders: ["42", "43"] });
+    await t.channels.tick();
+    fakeBeat();
+    try {
+      t.bot.updates.push(dm(1, 42, "while you think"));
+      await t.channels.tick();
+      await until(() => requests.length === 1);
+      await until(() => actions(t).length === 1);
+
+      await t.call("update", { channelId: channel.id, allowedSenders: ["43"] });
+      beat(4_000);
+      await pause();
+      expect(actions(t)).toHaveLength(1);
+
+      hold.open();
+      await until(() =>
+        t.w
+          .rows(t.conversationId)
+          .some((row) => row.author === "agent" && row.text === "too late"),
+      );
+      expect(vi.getTimerCount()).toBe(0);
+      await pause();
+      expect(t.bot.sent()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not wait for it, does not count it as the channel's error, and warns once without the token", async () => {
+    const { models } = scriptedModels(() => say("ok"));
+    const t = await setup(telegram(), {}, { models });
+    const channel = await t.add();
+    await t.channels.tick();
+    t.bot.fail.set("sendChatAction", () =>
+      json(
+        {
+          ok: false,
+          error_code: 400,
+          description: "Bad Request: chat not found",
+        },
+        400,
+      ),
+    );
+    t.bot.updates.push(dm(1, 42, "one"));
+    await t.channels.tick();
+    await until(() => t.bot.sent().length === 1);
+    expect(t.bot.sent()[0]).toMatchObject({ chat_id: 42, text: "ok" });
+    expect(actions(t)).toHaveLength(1);
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      lastError: null,
+    });
+    const warned = t.warnings.filter((line) => line.includes('"typing"'));
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain("chat not found");
+    expect(t.warnings.join("\n")).not.toContain(TOKEN);
+  });
+
+  it("stops showing it when the user stops the turn, and clears its timer", async () => {
+    const t = await setup(
+      telegram(),
+      {},
+      { models: scriptedModels(() => HANG).models },
+    );
+    await t.add();
+    await t.channels.tick();
+    fakeBeat();
+    try {
+      t.bot.updates.push(dm(1, 42, "never answered"));
+      await t.channels.tick();
+      await until(() => actions(t).length === 1);
+      beat(4_000);
+      await until(() => actions(t).length === 2);
+
+      await t.w.client.call("conversations", "stop", {
+        conversationId: t.conversationId,
+      });
+      await until(() =>
+        t.w
+          .rows(t.conversationId)
+          .some((row) => row.author === "agent" && row.status === "stopped"),
+      );
+      expect(vi.getTimerCount()).toBe(0);
+      beat(20_000);
+      await pause();
+      expect(actions(t)).toHaveLength(2);
+      expect(t.bot.sent()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

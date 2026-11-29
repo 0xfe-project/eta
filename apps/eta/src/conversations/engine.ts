@@ -89,6 +89,11 @@ export interface RunInfo {
  * can fail a reply: an error is reported and the run goes on as if the hook had nothing to say.
  */
 export interface RunHooks {
+  /**
+   * The reply's run is starting. Not waited for. Every run that starts ends with `afterRun`
+   * (unlike `beforeRun`, a stop that came while that hook asked ends the wake before this one).
+   */
+  started?: (run: RunInfo) => void;
   /** Words put ahead of the briefing for this run. Waited for, so it must be quick. */
   beforeRun?: (
     run: RunInfo,
@@ -105,6 +110,17 @@ export interface RunHooks {
  */
 export function combineRunHooks(hooks: readonly RunHooks[]): RunHooks {
   return {
+    started: (run) => {
+      const failed: unknown[] = [];
+      for (const hook of hooks) {
+        try {
+          hook.started?.(run);
+        } catch (error) {
+          failed.push(error);
+        }
+      }
+      if (failed.length > 0) throw failed[0];
+    },
     beforeRun: async (run) => {
       const words = (
         await Promise.all(hooks.map((hook) => hook.beforeRun?.(run)))
@@ -1562,6 +1578,7 @@ export class Engine {
       this.#timeline.setData(replyId, { ...reply.data, runFrom });
     this.#timeline.transition(replyId, ["queued"], "working");
     this.#changed([conversationId]);
+    this.#started(info);
 
     try {
       const run = handle.run(prompt, () => !this.#closing, told.images);
@@ -1642,6 +1659,15 @@ export class Engine {
     } catch (error) {
       this.#warn(`[eta] beforeRun failed: ${messageOf(error)}`);
       return undefined;
+    }
+  }
+
+  /** Tell the hook the run is starting; a hook that fails does not stop the run. */
+  #started(info: RunInfo): void {
+    try {
+      this.#hooks.started?.(info);
+    } catch (error) {
+      this.#warn(`[eta] started hook failed: ${messageOf(error)}`);
     }
   }
 

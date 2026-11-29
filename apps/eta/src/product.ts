@@ -919,11 +919,7 @@ export function createProduct(options: {
   };
   // A reply that answers a message a channel wrote (its thread's root carries `data.channel`, which
   // only the host writes) goes back to that message's sender. Anything else goes nowhere.
-  const replyToChannel = (run: {
-    replyId: string;
-    conversationId: string;
-    said: string;
-  }): void => {
+  const channelOfReply = (run: { replyId: string; conversationId: string }) => {
     const reply = timeline.get(run.replyId);
     const root =
       reply?.rootMessageId == null
@@ -932,27 +928,42 @@ export function createProduct(options: {
     const mark = root?.author === "system" ? root.data.channel : undefined;
     const target = channelTargetOf(run.conversationId);
     if (typeof mark !== "object" || mark === null || target === undefined)
-      return;
+      return undefined;
     const { channelId, senderId } = mark as {
       channelId?: unknown;
       senderId?: unknown;
     };
-    if (typeof channelId !== "string" || typeof senderId !== "string") return;
+    if (typeof channelId !== "string" || typeof senderId !== "string")
+      return undefined;
+    return { reply, target, to: { channelId, senderId } };
+  };
+  const replyToChannel = (run: {
+    replyId: string;
+    conversationId: string;
+    said: string;
+  }): void => {
+    const found = channelOfReply(run);
+    if (found === undefined) return;
+    const { reply, target, to } = found;
     // The name is the agent's now, read as the reply goes out; with none, the words go unnamed.
     const speaker =
       reply?.agentId == null
         ? undefined
         : agents.get(reply.agentId)?.name.trim();
-    void made.channels?.reply(
-      target,
-      { channelId, senderId },
-      run.said,
-      speaker || undefined,
-    );
+    void made.channels?.reply(target, to, run.said, speaker || undefined);
   };
+  // The sender of a channel message sees "typing" from when its reply starts until it ends, whatever way.
+  const typing = new Map<string, () => void>();
   const runHooks = combineRunHooks([
     {
+      started: (run) => {
+        const found = channelOfReply(run);
+        if (found === undefined || made.channels === undefined) return;
+        typing.set(run.replyId, made.channels.typing(found.target, found.to));
+      },
       afterRun: (run) => {
+        typing.get(run.replyId)?.();
+        typing.delete(run.replyId);
         if (run.status !== "done") return;
         made.captain?.replyEnded(run.replyId);
         replyToChannel(run);

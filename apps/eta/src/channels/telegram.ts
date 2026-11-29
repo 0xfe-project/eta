@@ -41,6 +41,8 @@ const TELEGRAM_API = "https://api.telegram.org";
 const DEFAULT_LONG_POLL_SECONDS = 30;
 /** Time beyond the long poll that one request may take. */
 const REQUEST_SLACK_MS = 15_000;
+/** The deadline of one "typing" mark: it is gone in about 5 seconds, so a late one is worth nothing. */
+const TYPING_TIMEOUT_MS = 10_000;
 const TOKEN_FORMAT = /^\d+:[\w-]+$/;
 const SENDER_FORMAT = /^\d+$/;
 /** A `file_path` Telegram returns: folders and a name, nothing that climbs out of `/file/bot<token>/`. */
@@ -266,6 +268,17 @@ export function createTelegramAdapter(
             message_id: Number(messageRef),
             reply_markup: { inline_keyboard: [] },
           });
+        },
+        // The mark fades after about 5 seconds, so there is nothing to take away.
+        typing: async (to) => {
+          await call<boolean>(
+            http,
+            api,
+            token,
+            "sendChatAction",
+            { chat_id: Number(to), action: "typing" },
+            TYPING_TIMEOUT_MS,
+          );
         },
       };
     },

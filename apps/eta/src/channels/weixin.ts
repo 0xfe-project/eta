@@ -19,8 +19,10 @@
  *   eta started cannot be answered, and the send says so.
  * - WeChat has no buttons and no command menu, and shows no Markdown: text goes out as it is, in pieces of at
  *   most `textChunkLimit` (4000).
- * - `notifystart`, `notifystop`, `getconfig` and `sendtyping` are not called: nothing in the official source
- *   makes `getupdates` depend on them. Whether the gateway does is not verified without a live token.
+ * - "Typing" is `sendtyping` with a `typing_ticket` that `getconfig` gives for the sender (the official client
+ *   keeps one per sender and asks again within a day; no ticket, no mark). Status 1 shows it, 2 takes it away.
+ * - `notifystart` and `notifystop` are not called: nothing in the official source makes `getupdates` depend on
+ *   them. Whether the gateway does is not verified without a live token.
  */
 import type {
   ChannelAdapter,
@@ -45,6 +47,14 @@ const STALE_TOKEN_CODE = -14;
 const DEFAULT_LONG_POLL_MS = 35_000;
 const DEFAULT_PROBE_MS = 5_000;
 const SEND_TIMEOUT_MS = 15_000;
+/** The deadline of `getconfig` and `sendtyping`, the official client's. */
+const TYPING_TIMEOUT_MS = 10_000;
+/** How long a `typing_ticket` is kept; the official client asks again at a random time within a day. */
+const TICKET_TTL_MS = 24 * 60 * 60_000;
+/** How long a failed `getconfig` is not asked again. */
+const TICKET_RETRY_MS = 60_000;
+const TYPING = 1;
+const TYPING_CANCEL = 2;
 /** The official channel's `textChunkLimit`. */
 const MAX_TEXT = 4_000;
 /** The most senders whose `context_token` is kept; the one written to longest ago goes first. */
@@ -90,6 +100,8 @@ interface WeixinReply {
   msgs?: WeixinMessage[];
   get_updates_buf?: string;
   longpolling_timeout_ms?: number;
+  /** From `getconfig`. */
+  typing_ticket?: string;
 }
 
 /** A gateway address the token may be sent to: https, under weixin.qq.com, without credentials. A missing one is the default. */
@@ -170,6 +182,47 @@ export function createWeixinAdapter(
       const accountKey = `${base} ${token}`;
       const tokens = contextTokens.get(accountKey) ?? new Map<string, string>();
       contextTokens.set(accountKey, tokens);
+      /** The `typing_ticket` of each sender, asked for the first time one is shown. */
+      const tickets = new Map<string, { ticket: string; until: number }>();
+      /** A failed ask is kept as no ticket for a minute, so a gateway that fails is not asked every few seconds. */
+      const ticketFor = async (to: string): Promise<string> => {
+        const kept = tickets.get(to);
+        if (kept !== undefined && kept.until > Date.now()) return kept.ticket;
+        let ticket = "";
+        let ttl = TICKET_RETRY_MS;
+        try {
+          const contextToken = tokens.get(to);
+          const reply = await post(
+            http,
+            base,
+            token,
+            "getconfig",
+            {
+              ilink_user_id: to,
+              ...(contextToken === undefined
+                ? {}
+                : { context_token: contextToken }),
+            },
+            TYPING_TIMEOUT_MS,
+          );
+          ticket = reply.typing_ticket ?? "";
+          ttl = TICKET_TTL_MS;
+        } finally {
+          tickets.set(to, { ticket, until: Date.now() + ttl });
+        }
+        return ticket;
+      };
+      const typing = async (to: string, status: number, ticket: string) => {
+        if (ticket === "") return;
+        await post(
+          http,
+          base,
+          token,
+          "sendtyping",
+          { ilink_user_id: to, typing_ticket: ticket, status },
+          TYPING_TIMEOUT_MS,
+        );
+      };
       let nextTimeoutMs = initialLongPollMs;
       const getUpdates = async (cursor: string, timeoutMs: number) => {
         const reply = await post(
@@ -239,6 +292,10 @@ export function createWeixinAdapter(
         setCommands: async () => {},
         answer: async () => {},
         clearButtons: async () => {},
+        typing: async (to) => typing(to, TYPING, await ticketFor(to)),
+        // Only a ticket already asked for: a mark that was never shown has nothing to take away.
+        stopTyping: async (to) =>
+          typing(to, TYPING_CANCEL, tickets.get(to)?.ticket ?? ""),
         send: async (to, text) => {
           const contextToken = tokens.get(to);
           if (contextToken === undefined)
