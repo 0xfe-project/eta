@@ -8,9 +8,9 @@
  * `apps/eta/src/resources.ts` is how the host finds them:
  *
  *   migrations/     apps/eta/src/migrations
- *   web/            apps/client/dist/Eta, the page (built first: `bun run --cwd apps/client package:web`), and
- *                   THIRD_PARTY_NOTICES.md, written here next to it
- *   cpa/            CLIProxyAPI for this platform, and `cpa-launcher` next to it
+ *   web/            apps/client/dist/Eta, the page (built first: `bun run --cwd apps/client package:web`)
+ *                   without its `.gz` copies, and THIRD_PARTY_NOTICES.md, written here next to it
+ *   cpa/            CLIProxyAPI for this platform, and `cpa-launcher` next to it, both compressed
  *   daemon/         the manifest of the eta-daemon builds made with it: the version, and each
  *                   platform's file, hash and size
  *
@@ -136,6 +136,10 @@ const defines = [
     : []),
 ].flatMap((define) => ["--define", define]);
 const outfile = process.platform === "win32" ? "eta-host.exe" : "eta-host";
-await $`${bunExecutable()} build --compile --target=bun ${defines} ${externals} ${entries} --outfile ${join(out, outfile)}`;
+// Minified whole: the host's own code is 28 MB as written and 16 MB like this. Whitespace and
+// syntax alone leave 4.8 MB of that on the table, which is why identifiers go too. An error still
+// says what it is, and where by line and column of this build's bundle, but a frame reads
+// `at CVo (/$bunfs/root/eta-host:6468:22479)` where it read `at startHost`.
+await $`${bunExecutable()} build --compile --minify --target=bun ${defines} ${externals} ${entries} --outfile ${join(out, outfile)}`;
 
 console.log(`built the host ${version} in ${out}`);

@@ -20,21 +20,32 @@
  */
 import { createHash } from "node:crypto";
 import {
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import process from "node:process";
 
 /** The directories whose files are unpacked; `resources.ts` names their directories by digest. */
 const UNPACKED = ["cpa"];
+
+/**
+ * CLIProxyAPI is 78 MB of Go and comes to 20.3 MB at 19 (22.8 at 9, 20.0 at 22). It takes 40
+ * seconds, so a file is compressed once and kept by its hash; unpacking it takes a fifth of one.
+ */
+const ZSTD_LEVEL = 19;
 
 /** One embedded file: its name in the table, and the file to read at build time. */
 export interface EmbeddedFile {
   name: string;
   path: string;
+  /** What a compressed file (`.zst`) unpacks to. */
+  unpacked?: { size: number; sha256: string };
 }
 
 const isDotfile = (segment: string): boolean => segment.startsWith(".");
@@ -85,6 +96,44 @@ const WORKERS: Readonly<
   },
 };
 
+/**
+ * A file compressed for the executable, named `<prefix>/<its name>.zst`, with what it has to unpack
+ * to. `cache` keeps the compressed file from one build to the next, by the hash of the original.
+ */
+export async function compressed(
+  path: string,
+  prefix: string,
+  cache: string,
+): Promise<EmbeddedFile> {
+  const bytes = readFileSync(path);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const packed = join(cache, `${sha256}-${ZSTD_LEVEL}.zst`);
+  if (!existsSync(packed)) {
+    mkdirSync(cache, { recursive: true });
+    const part = `${packed}.${process.pid}.part`;
+    writeFileSync(part, await Bun.zstdCompress(bytes, { level: ZSTD_LEVEL }));
+    renameSync(part, packed);
+  }
+  return {
+    name: `${prefix}/${path.split(sep).at(-1) ?? path}.zst`,
+    path: packed,
+    unpacked: { size: bytes.length, sha256 },
+  };
+}
+
+/**
+ * The page's files without their `.gz` copies. The build writes each compressible file three
+ * times, as it is, `.gz` and `.br`; the host serves the `.br` to whoever takes it and makes the
+ * gzip itself for whoever only takes that (`apps/eta/src/http.ts`).
+ */
+function pageFiles(dir: string): EmbeddedFile[] {
+  const files = filesIn(dir, "web");
+  const names = new Set(files.map(({ name }) => name));
+  return files.filter(
+    ({ name }) => !(name.endsWith(".gz") && names.has(name.slice(0, -3))),
+  );
+}
+
 /** The text of `embedded.ts`. */
 export function embeddedModule(
   files: readonly EmbeddedFile[],
@@ -115,6 +164,13 @@ export function embeddedModule(
         `    ${JSON.stringify(name)}: new URL(${JSON.stringify(`./${WORKERS[name]?.file ?? name}`)}, import.meta.url).href,`,
     ),
     "  },",
+    `  unpacked: ${JSON.stringify(
+      Object.fromEntries(
+        sorted.flatMap(({ name, unpacked }) =>
+          unpacked === undefined ? [] : [[name, unpacked]],
+        ),
+      ),
+    )},`,
     "});",
     "",
   ];
@@ -131,21 +187,24 @@ export async function writeEmbedded(options: {
    * downloads its own (`apps/eta/src/machines/builds.ts`).
    */
   daemonManifest: string;
-  /** CLIProxyAPI for this platform, and `cpa-launcher` where there is one. */
+  /** CLIProxyAPI for this platform, and `cpa-launcher` where there is one; embedded compressed. */
   cpa: readonly string[];
+  /** Where compressed files are kept between builds; beside `out` by default. */
+  cache?: string;
 }): Promise<string[]> {
   const { out } = options;
   const eta = resolve(import.meta.dirname, "..");
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
 
-  const cpa = options.cpa.map((path) => ({
-    name: `cpa/${path.split(sep).at(-1) ?? path}`,
-    path,
-  }));
+  const cpa = await Promise.all(
+    options.cpa.map((path) =>
+      compressed(path, "cpa", options.cache ?? join(out, "..", "zst")),
+    ),
+  );
   const files = [
     ...filesIn(join(eta, "src", "migrations"), "migrations"),
-    ...filesIn(options.web, "web"),
+    ...pageFiles(options.web),
     ...cpa,
     { name: "daemon/manifest.json", path: options.daemonManifest },
   ];
