@@ -89,9 +89,8 @@ export function conversationTools(
       "shown as a picture, anything else as a file. When this turn was started by a message from a " +
       "chat app (Telegram), the file is also sent to that sender's direct chat, and nowhere else; " +
       "for any other turn it stays in the conversation, and the result says so. The path is " +
-      "absolute, or relative to the project directory. Only files inside the project directory or " +
-      "this conversation's attachments can be sent; a link that leads out of them is refused, and " +
-      "so are directories and empty files. At most 20 MB (Telegram shows a PNG, JPEG or WebP up " +
+      "absolute, or relative to the project directory. Any file on the machine eta runs on that " +
+      "eta can read can be sent; directories and empty files are refused. At most 20 MB (Telegram shows a PNG, JPEG or WebP up " +
       "to 10 MB as a picture and sends the rest as a file). It reads files on the machine eta " +
       "runs on, so a session on another machine cannot use it. The caption is a short text shown " +
       "with the file.",

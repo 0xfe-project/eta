@@ -164,11 +164,6 @@ export class AttachmentStore {
     }
   }
 
-  /** The directory an owner's files are kept in. */
-  directoryOf(owner: AttachmentOwner): string {
-    return join(this.#root, ownerKey(owner));
-  }
-
   pathOf(record: AttachmentRecord): string {
     return join(this.#root, folderOf(record), `${record.id}-${record.name}`);
   }

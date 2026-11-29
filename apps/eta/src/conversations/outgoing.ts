@@ -1,14 +1,12 @@
 /**
- * A file an agent hands to the host to show the user (`send_file`): which files it may name, and
- * the bytes it gets for them.
+ * A file an agent hands to the host to show the user (`send_file`): the bytes of the file it names.
  *
- * The file leaves this machine for the conversation, and for a chat platform's servers, so the
- * path is checked on the real file: `..` and a link that leads out of the allowed directories
- * are refused because the check is made after links are followed. Only a regular, non-empty file
- * up to the size a conversation keeps is read.
+ * The path is resolved to the real file (links followed) and any file on this machine the host can
+ * read may be named: this is not a security boundary, since an agent that can run commands can copy
+ * a file anywhere first. Only a regular, non-empty file up to the size a conversation keeps is read.
  */
 import { readFile, realpath, stat } from "node:fs/promises";
-import { basename, extname, isAbsolute, relative, resolve } from "node:path";
+import { basename, extname, isAbsolute, resolve } from "node:path";
 import { MAX_ATTACHMENT_BYTES } from "@eta/client-contracts";
 
 const TYPES: Readonly<Record<string, string>> = {
@@ -28,21 +26,14 @@ const TYPES: Readonly<Record<string, string>> = {
   ".zip": "application/zip",
 };
 
-/** Whether `path` is `root` or inside it. */
-function within(root: string, path: string): boolean {
-  const from = relative(root, path);
-  return from === "" || (!from.startsWith("..") && !isAbsolute(from));
-}
-
 /**
- * The file `path` names, if it is inside one of `roots` once every link is followed. A relative
- * path is read from `base` (the agent's working directory); with none, only an absolute path will
- * do. Throws a sentence for the agent when it cannot be sent.
+ * The file `path` names once every link is followed. A relative path is read from `base` (the
+ * agent's working directory); with none, only an absolute path will do. Throws a sentence for the
+ * agent when it cannot be sent.
  */
 export async function readOutgoing(input: {
   path: string;
   base: string | undefined;
-  roots: readonly string[];
 }): Promise<{ name: string; contentType: string; bytes: Uint8Array }> {
   const given = input.path.trim();
   if (given === "") throw new Error("path is empty");
@@ -55,18 +46,6 @@ export async function readOutgoing(input: {
   } catch {
     throw new Error(`No such file: ${given}`);
   }
-  const roots: string[] = [];
-  for (const root of input.roots) {
-    try {
-      roots.push(await realpath(root));
-    } catch {
-      // A directory that is not there holds no file.
-    }
-  }
-  if (!roots.some((root) => within(root, real)))
-    throw new Error(
-      `${given} is outside what send_file may send: only files in the project directory or this conversation's attachments`,
-    );
   const info = await stat(real);
   if (!info.isFile()) throw new Error(`${given} is not a regular file`);
   if (info.size === 0) throw new Error(`${given} is empty`);

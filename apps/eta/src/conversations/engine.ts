@@ -1083,8 +1083,7 @@ export class Engine {
    * A file an agent hands to the user (`send_file`): written into the conversation as a message of
    * the agent's, with the file as its attachment, and passed on to the chat the turn came from when
    * there is one. Throws a sentence for the agent when the file cannot be sent. Only files on this
-   * machine can: the project's directory (when the agent works in it) and the conversation's
-   * attachments.
+   * machine can; a relative path is read from the project's directory when the agent works in it.
    */
   async sendFile(input: {
     conversationId: string;
@@ -1115,10 +1114,6 @@ export class Engine {
     const file = await readOutgoing({
       path: input.path,
       base: here ? project.path : undefined,
-      roots: [
-        this.#attachments.directoryOf({ conversationId: conversation.id }),
-        ...(here ? [project.path] : []),
-      ],
     });
     const caption = input.caption.trim();
     const saved = await this.#attachments.save(

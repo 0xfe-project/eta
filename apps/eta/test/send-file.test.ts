@@ -1,7 +1,7 @@
 /**
  * `send_file`: an agent hands a file to the user. It lands in the conversation as a message of the
- * agent's with the file attached; only files inside the project directory or the conversation's own
- * attachments may be named, with links followed; a turn no chat app started sends nothing to one.
+ * agent's with the file attached; any regular file on this machine may be named, with links
+ * followed; a turn no chat app started sends nothing to one.
  */
 import type { MessageView } from "@eta/client-contracts";
 import { Buffer } from "node:buffer";
@@ -29,7 +29,7 @@ async function sending(
 ) {
   const project = await tempDir("eta-project-");
   const outside = await tempDir("eta-outside-");
-  await writeFile(join(outside, "secret.txt"), "not for sending");
+  await writeFile(join(outside, "notes.txt"), "kept outside the project");
   for (const [name, content] of Object.entries(files))
     await writeFile(join(project, name), content);
   const results: string[] = [];
@@ -109,6 +109,30 @@ describe("send_file in a conversation", () => {
     expect(t.files()).toHaveLength(1);
   });
 
+  it("takes an absolute path to a file outside the project", async () => {
+    const t = await sending({}, ({ outside }) => ({
+      path: join(outside, "notes.txt"),
+    }));
+    expect(await t.send()).toContain("notes.txt is in the conversation");
+    expect(t.files()).toHaveLength(1);
+  });
+
+  it("takes a path that climbs out of the project with ..", async () => {
+    const t = await sending({}, ({ project, outside }) => ({
+      path: join(project, "..", outside.split(/[\\/]/).at(-1)!, "notes.txt"),
+    }));
+    expect(await t.send()).toContain("notes.txt is in the conversation");
+    expect(t.files()).toHaveLength(1);
+  });
+
+  it("takes a link inside the project that leads out of it", async () => {
+    const t = await sending({}, () => ({ path: "gate/notes.txt" }));
+    // A junction on Windows, a symbolic link elsewhere: neither needs a privilege.
+    await symlink(t.outside, join(t.project, "gate"), "junction");
+    expect(await t.send()).toContain("notes.txt is in the conversation");
+    expect(t.files()).toHaveLength(1);
+  });
+
   it("is offered to every member session of a conversation, Captain's too", async () => {
     const t = await sending({ "a.txt": "a" }, () => ({ path: "a.txt" }));
     await t.send();
@@ -148,36 +172,6 @@ describe("what send_file refuses", () => {
     return t;
   };
 
-  it("a path that climbs out of the project with ..", async () => {
-    await refused(
-      {},
-      ({ project, outside }) => ({
-        path: join(project, "..", outside.split(/[\\/]/).at(-1)!, "secret.txt"),
-      }),
-      /outside what send_file may send/,
-    );
-  });
-
-  it("an absolute path outside the project and the attachments", async () => {
-    await refused(
-      {},
-      ({ outside }) => ({ path: join(outside, "secret.txt") }),
-      /outside what send_file may send/,
-    );
-  });
-
-  it("a link inside the project that leads out of it", async () => {
-    await refused(
-      {},
-      () => ({ path: "gate/secret.txt" }),
-      /outside what send_file may send/,
-      async ({ project, outside }) => {
-        // A junction on Windows, a symbolic link elsewhere: neither needs a privilege.
-        await symlink(outside, join(project, "gate"), "junction");
-      },
-    );
-  });
-
   it("a file that is not there", async () => {
     await refused({}, () => ({ path: "missing.txt" }), /No such file/);
   });
@@ -209,21 +203,10 @@ describe("what send_file refuses", () => {
     );
   });
 
-  it("says the same for the files this conversation was given, and refuses another conversation's", async () => {
-    const t = await sending({}, () => ({ path: "unused" }));
-    const mine = join(t.w.host.dataDir, "attachments", t.group.id);
-    await mkdir(mine, { recursive: true });
-    await writeFile(join(mine, "given.txt"), "mine");
-    const other = join(t.w.host.dataDir, "attachments", "another-conversation");
-    await mkdir(other, { recursive: true });
-    await writeFile(join(other, "theirs.txt"), "theirs");
-    const roots = [mine, t.project];
+  it("needs an absolute path when the agent has no project directory to read from", async () => {
     await expect(
-      readOutgoing({ path: join(mine, "given.txt"), base: t.project, roots }),
-    ).resolves.toMatchObject({ name: "given.txt", contentType: "text/plain" });
-    await expect(
-      readOutgoing({ path: join(other, "theirs.txt"), base: t.project, roots }),
-    ).rejects.toThrow(/outside what send_file may send/);
+      readOutgoing({ path: "notes.txt", base: undefined }),
+    ).rejects.toThrow(/Give an absolute path/);
   });
 });
 
