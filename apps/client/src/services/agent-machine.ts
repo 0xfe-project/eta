@@ -27,6 +27,17 @@ export function agentAllowedOnMachine(
   return agent.machineId === machineId;
 }
 
+/** As the host judges it: the owner of an `agent_home` may always run in it, anyone else by machine. */
+export function agentAllowedInProject(
+  agent: AgentMachineRef & { id: string },
+  project: { machineId: string; ownerAgentId: string | null } | undefined,
+): boolean {
+  return (
+    agent.id === project?.ownerAgentId ||
+    agentAllowedOnMachine(agent, project?.machineId)
+  );
+}
+
 /**
  * Muted single-machine note shown when disabling an external agent whose pinned machine differs
  * from `targetMachineId`, or `undefined` when the agent can join.

@@ -577,6 +577,47 @@ describe("external runtime rule 2: single-machine only, no cross-machine use", (
         mentions: [laptopAcp.id],
       }),
     ).rejects.toThrow(/laptop.*desk/);
+
+    // An agent's home is on desk. Its owner, on laptop, runs there and can be re-pinned at will;
+    // anyone else is judged by desk: a desk guest joins and is then held to desk, a laptop one can't.
+    const owner = await r.agent("HomeOwner", {
+      runtime: "acp.fake",
+      machineId: daemonId,
+    });
+    const ownerHome = await r.group(
+      owner.homeProjectId,
+      [owner.id],
+      "owner-home",
+    );
+    const deskGuest = await r.agent("DeskGuest", {
+      runtime: "claude",
+      machineId: primaryId,
+    });
+    for (const agentId of [ada.id, deskGuest.id])
+      await r.client.call("conversations", "invite", {
+        conversationId: ownerHome.id,
+        agentId,
+      });
+    await expect(
+      r.client.call("conversations", "invite", {
+        conversationId: ownerHome.id,
+        agentId: laptopAcp.id,
+      }),
+    ).rejects.toThrow(/laptop.*desk/);
+    await expect(
+      r.client.call("agents", "update", {
+        agentId: deskGuest.id,
+        machineId: daemonId,
+      }),
+    ).rejects.toThrow(/owner-home \(desk\)/);
+    await r.client.call("agents", "update", {
+      agentId: owner.id,
+      machineId: primaryId,
+    });
+    await r.client.call("agents", "update", {
+      agentId: owner.id,
+      machineId: daemonId,
+    });
   });
 
   it("fails legacy cross-machine replies and task runs cleanly while allowing agent_home 1-on-1 chat on daemon", async () => {

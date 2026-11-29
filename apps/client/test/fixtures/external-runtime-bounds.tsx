@@ -210,6 +210,8 @@ const agents: AgentView[] = [
   },
 ];
 
+agents.push({ ...agents[2]!, id: "a-gpu-guest", name: "GpuGuest" });
+
 const projects: ProjectView[] = [
   {
     id: "p-primary",
@@ -237,6 +239,14 @@ const projects: ProjectView[] = [
   },
 ];
 
+// DaemonAcp runs on gpu-box; its home, like every agent's, is on primary.
+projects.push({
+  ...projects[0]!,
+  id: "p-home-acp",
+  kind: "agent_home",
+  ownerAgentId: "a-ext-daemon",
+});
+
 const primaryGroup: ConversationSummary = {
   id: "c-primary",
   projectId: "p-primary",
@@ -256,6 +266,12 @@ const primaryGroup: ConversationSummary = {
   ],
   createdAt: now,
   updatedAt: now,
+};
+
+const homeGroup: ConversationSummary = {
+  ...primaryGroup,
+  id: "c-home",
+  projectId: "p-home-acp",
 };
 
 const run: TaskRunView = {
@@ -298,6 +314,13 @@ const primaryTask: BoardTaskDetail = {
   comments: 0,
   createdAt: now,
   updatedAt: now,
+};
+
+const homeTask: BoardTaskDetail = {
+  ...primaryTask,
+  id: "t-home",
+  conversationId: "c-home",
+  projectId: "p-home-acp",
 };
 
 const etaProposal: CaptainOperationView = {
@@ -392,12 +415,17 @@ function Fixture() {
       conversations: {
         version: 1,
         revisions: {},
-        sections: { list: [primaryGroup] },
+        sections: { list: [primaryGroup, homeGroup] },
       },
       tasks: {
         version: 1,
         revisions: {},
-        sections: { list: [primaryTask] },
+        sections: { list: [primaryTask, homeTask] },
+      },
+      "tasks.t-home": {
+        version: 1,
+        revisions: {},
+        sections: { task: homeTask, activity: [] },
       },
       "tasks.t-primary": {
         version: 1,
@@ -508,6 +536,8 @@ function Page(props: {
   const noop = () => {};
   const extAgent = agents[1]!;
   const conversationOpen = signal(true);
+  // `<page>-home`: the same page in DaemonAcp's home group.
+  const home = props.page.endsWith("-home");
   return (
     <View style={{ flex: 1 }}>
       <Text>{props.calls().join("\n")}</Text>
@@ -574,6 +604,13 @@ function Page(props: {
             onOpen={noop}
           />
         </If>
+      ) : props.page === "invite-home" ? (
+        <InviteAgents
+          conversationId="c-home"
+          members={homeGroup.participants}
+          layout="desktop"
+          onClose={noop}
+        />
       ) : props.page === "invite" ? (
         <InviteAgents
           conversationId="c-primary"
@@ -588,16 +625,16 @@ function Page(props: {
           layout="desktop"
           onClose={noop}
         />
-      ) : props.page === "new-task" ? (
+      ) : props.page.startsWith("new-task") ? (
         <NewTask
           phone={false}
-          conversation="c-primary"
+          conversation={home ? "c-home" : "c-primary"}
           onOpen={noop}
           onClose={noop}
         />
       ) : (
         <TaskDetail
-          id="t-primary"
+          id={home ? "t-home" : "t-primary"}
           layout="desktop"
           onClose={noop}
           onTask={noop}
