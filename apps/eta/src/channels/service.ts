@@ -1218,9 +1218,30 @@ export class ChannelService {
     });
   }
 
-  /** Where the channel writes, or undefined when there is no such channel. */
-  targetOf(channelId: string): StoredTarget | undefined {
-    return this.#store.get(channelId)?.target;
+  /**
+   * Every channel as Captain finds one: by its id or the name the user gave it. With where it
+   * writes, how many accounts are on its list, and `unavailable`: why nothing can be sent through it
+   * to what it writes into now (it is off, not connected, has no account), or undefined.
+   */
+  named(): {
+    id: string;
+    name: string;
+    platform: ChannelPlatform;
+    target: StoredTarget;
+    accounts: number;
+    unavailable: string | undefined;
+  }[] {
+    return this.#store.list().map((record) => {
+      const reachable = this.accounts(record.target, record.id);
+      return {
+        id: record.id,
+        name: record.name,
+        platform: record.platform,
+        target: record.target,
+        accounts: record.allowedSenders.length,
+        unavailable: typeof reachable === "string" ? reachable : undefined,
+      };
+    });
   }
 
   /** Why `reply`, `sendFile` and `push` cannot reach this sender now, or undefined when they can. */
