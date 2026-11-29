@@ -121,6 +121,12 @@ interface ChannelPollSession {
   sendFile?:
     | ((to: string, file: ChannelFile, caption: string) => Promise<void>)
     | undefined;
+  /**
+   * Whether a message to this sender can be sent now. A platform that can only answer a sender who
+   * wrote first (WeChat) says false for one who has not; a platform that can always send leaves it
+   * out. A send to a sender it says false for throws `ChannelSenderNotReachableError`.
+   */
+  canReach?: ((to: string) => boolean) | undefined;
 }
 
 export type ChannelSession = ChannelPollSession;
@@ -251,6 +257,18 @@ export class ChannelTimeoutError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ChannelTimeoutError";
+  }
+}
+
+/**
+ * A send to a sender the platform cannot reach yet (WeChat: no `context_token` until they write to the
+ * bot). It is not a fault of the channel: what is sent on its own initiative skips the sender, and a
+ * send that asked for them says why it did not go.
+ */
+export class ChannelSenderNotReachableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ChannelSenderNotReachableError";
   }
 }
 

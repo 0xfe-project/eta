@@ -16,7 +16,8 @@
  *   transcribed (`voice_item.text`), become messages; pictures, files, video and the rest are left out.
  * - A reply needs the `context_token` of the sender's latest message. They are kept in memory, per sender, for
  *   the life of the process (not saved: the source has no expiry for them). A sender who has not written since
- *   eta started cannot be answered, and the send says so.
+ *   eta started cannot be answered: the send throws `ChannelSenderNotReachableError`, and `canReach` says so
+ *   beforehand, so what eta sends on its own (a mirror, a prompt) skips them.
  * - WeChat has no buttons and no command menu, and shows no Markdown: text goes out as it is, in pieces of at
  *   most `textChunkLimit` (4000).
  * - A file goes the way the official client sends one: `getuploadurl` with the sizes, the md5 and a random key, the
@@ -45,7 +46,11 @@ import {
   randomBytes,
   randomUUID,
 } from "node:crypto";
-import { ChannelAuthError, ChannelTimeoutError } from "./adapter";
+import {
+  ChannelAuthError,
+  ChannelSenderNotReachableError,
+  ChannelTimeoutError,
+} from "./adapter";
 
 export const DEFAULT_BASE_URL = "https://ilinkai.weixin.qq.com";
 const CHANNEL_VERSION = "2.4.6";
@@ -270,7 +275,7 @@ export function createWeixinAdapter(
       const contextOf = (to: string): string => {
         const contextToken = tokens.get(to);
         if (contextToken === undefined)
-          throw new Error(
+          throw new ChannelSenderNotReachableError(
             "WeChat can only be answered after the sender has written to the bot since eta started: no context_token for them yet",
           );
         return contextToken;
@@ -364,6 +369,8 @@ export function createWeixinAdapter(
                 : reply.get_updates_buf,
           };
         },
+        // Only a sender whose `context_token` is known can be sent to.
+        canReach: (to) => tokens.has(to),
         // WeChat has no command menu and no buttons.
         setCommands: async () => {},
         answer: async () => {},

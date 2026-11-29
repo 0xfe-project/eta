@@ -40,6 +40,7 @@ import { createDecipheriv, createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { ChannelSenderNotReachableError } from "../src/channels/adapter";
 import { createDecisions } from "../src/channels/decisions";
 import { createWeixinAdapter } from "../src/channels/weixin";
 import { until } from "./support/client";
@@ -2551,5 +2552,181 @@ describe("mirroring a conversation between a Telegram bot and WeChat", () => {
     await pause();
     expect(texts(tg.said)).toEqual(["on it"]);
     expect(gw.sent()).toHaveLength(wx);
+  });
+});
+
+describe("a WeChat sender eta cannot send to yet", () => {
+  /** Ann has written once, so she has a `context_token`; Bo is on the list and has not. Mirror is on. */
+  async function half() {
+    const { models } = scriptedModels(() => say("on it"));
+    const t = await setup(gateway(), {}, { models });
+    const made = await t.withMembers(["Ada"], {
+      mirror: true,
+      allowedSenders: [ANN, BO],
+    });
+    t.gw.push(dm(1, ANN, "hello"));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 1);
+    await pause();
+    return { t, ...made };
+  }
+
+  it("is told by the adapter with its own error type, and sends nothing to them", async () => {
+    const session = await createWeixinAdapter().open({
+      token: TOKEN,
+      baseUrl: BASE,
+      cursor: "buf-0",
+      http: (() => {
+        throw new Error("the gateway must not be asked");
+      }) as never,
+      warn: () => {},
+    });
+    expect(session.canReach?.(BO)).toBe(false);
+    await expect(session.send(BO, "hi")).rejects.toBeInstanceOf(
+      ChannelSenderNotReachableError,
+    );
+    await expect(
+      session.sendFile?.(
+        BO,
+        { name: "a.txt", contentType: "text/plain", bytes: new Uint8Array(1) },
+        "",
+      ),
+    ).rejects.toBeInstanceOf(ChannelSenderNotReachableError);
+  });
+
+  it("is skipped by the mirror without an error, while the one who can be reached gets it, and the view lists them", async () => {
+    const { t, group, channel } = await half();
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      lastError: null,
+      unreachableSenders: [BO],
+    });
+    const before = t.gw.sent().length;
+    const typed = await t.w.send(group.id, "typed in eta");
+    await t.w.settled(group.id, typed.replies[0]!.id);
+    await until(() => t.gw.sent().length === before + 2);
+    await pause();
+    expect(t.gw.sent()).toHaveLength(before + 2);
+    expect(t.gw.sent().every((sent) => sent.to === ANN)).toBe(true);
+    expect(
+      t.gw
+        .sent()
+        .slice(before)
+        .map((sent) => sent.text)
+        .sort(),
+    ).toEqual(["You (eta):\ntyped in eta", "on it"].sort());
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      lastError: null,
+      unreachableSenders: [BO],
+    });
+    expect(t.warnings.filter((line) => line.includes("failed"))).toEqual([]);
+  });
+
+  it("is skipped when a proposal is offered, and the channel is not marked as failing", async () => {
+    const t = await setup();
+    const channel = await t.add({ allowedSenders: [ANN, BO] });
+    await t.channels.tick();
+    t.gw.push(dm(1, ANN, "/pending"));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 1);
+    const captain = t.w.host.product.captain;
+    await captain.proposals.propose(
+      captain.propose.routine,
+      {
+        name: "Monday digest",
+        brief: "Read the weekly tasks and report what moved.",
+        schedule: { kind: "weekly", days: [1], time: "09:00" },
+        timezone: "Asia/Shanghai",
+      },
+      t.conversationId,
+    );
+    await until(() => t.gw.sent().length === 2);
+    await pause();
+    expect(t.gw.sent()).toHaveLength(2);
+    expect(t.gw.sent().every((sent) => sent.to === ANN)).toBe(true);
+    expect(t.view(channel.id).lastError).toBeNull();
+    expect(t.warnings.filter((line) => line.includes("failed"))).toEqual([]);
+  });
+
+  it("stops being listed once they write to the bot, and the mirror then reaches them", async () => {
+    const { t, group, channel } = await half();
+    t.gw.push(dm(2, BO, "me too"));
+    await t.channels.tick();
+    await until(() => t.view(channel.id).unreachableSenders.length === 0);
+    await until(() => t.gw.sent().some((sent) => sent.to === BO));
+    await pause();
+    const before = t.gw.sent().length;
+    const typed = await t.w.send(group.id, "after Bo wrote");
+    await t.w.settled(group.id, typed.replies[0]!.id);
+    await until(() => t.gw.sent().length === before + 4);
+    expect(
+      t.gw
+        .sent()
+        .slice(before)
+        .filter((sent) => sent.to === BO)
+        .map((sent) => sent.text)
+        .sort(),
+    ).toEqual(["You (eta):\nafter Bo wrote", "on it"].sort());
+    expect(t.view(channel.id).lastError).toBeNull();
+  });
+
+  describe("sent to by name, as Captain asks for them", () => {
+    /** Captain's turn calls post_in_group with `seen.args` and keeps what the tool answered. */
+    async function asking() {
+      const seen: { args?: Record<string, unknown>; result?: string } = {};
+      const { models } = scriptedModels((request) => {
+        if (!request.tools.includes("post_in_group") || seen.args === undefined)
+          return say("on it");
+        if (request.lastRole === "toolResult") {
+          seen.result = request.last;
+          return say("done");
+        }
+        return call("post_in_group", seen.args, "push-1");
+      });
+      const t = await setup(gateway(), {}, { models });
+      const made = await t.withMembers(["Ada"], {
+        allowedSenders: [ANN, BO],
+      });
+      t.gw.push(dm(1, ANN, "hello"));
+      await t.channels.tick();
+      await until(() => t.gw.sent().length === 1);
+      await pause();
+      const ask = async (args: Record<string, unknown>) => {
+        seen.args = args;
+        seen.result = undefined;
+        await t.w.send(t.conversationId, "go");
+        await until(() => seen.result !== undefined);
+        return seen.result!;
+      };
+      return { t, ask, ...made };
+    }
+
+    it("still fails for an account with no context_token, and says why to Captain", async () => {
+      const { t, ask, group, channel } = await asking();
+      const before = t.gw.of("sendmessage").length;
+      const told = await ask({
+        conversationId: group.id,
+        channelId: channel.id,
+        senderId: BO,
+        text: "for Bo",
+      });
+      expect(told).toMatch(/context_token|written to the bot/);
+      expect(t.gw.of("sendmessage")).toHaveLength(before);
+      expect(told).not.toContain(TOKEN);
+    });
+
+    it("sends to an account that has one", async () => {
+      const { t, ask, group, channel } = await asking();
+      const told = await ask({
+        conversationId: group.id,
+        channelId: channel.id,
+        senderId: ANN,
+        text: "for Ann",
+      });
+      expect(told).toMatch(/sent|Posted/i);
+      expect(t.gw.sent().at(-1)!.to).toBe(ANN);
+      expect(t.gw.sent().at(-1)!.text).toContain("for Ann");
+    });
   });
 });
