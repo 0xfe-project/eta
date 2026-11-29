@@ -16,6 +16,8 @@ import type {
 import type { SessionMeta } from "@eta/server";
 import type { Database } from "bun:sqlite";
 import type { AgentRecord, AgentStore } from "../agents/store";
+import type { ChannelService } from "../channels/service";
+import type { StoredTarget } from "../channels/store";
 import type { AttachmentStore } from "../conversations/attachments";
 import type { Engine } from "../conversations/engine";
 import type { ConversationPolicies } from "../conversations/policy";
@@ -117,7 +119,22 @@ export interface CaptainServiceDeps {
   ) => Promise<{ path: string; exists: boolean; directory: boolean }>;
   /** The routines Captain runs, proposes and changes. */
   routines?: RoutineService | undefined;
+  /** The chat channels, for a message Captain sends to one account; they are made after Captain. */
+  channels?: (() => CaptainChannels | undefined) | undefined;
 }
+
+/** The account a message goes to as well, and the channel that reaches it. */
+interface PushRoute {
+  channels: CaptainChannels;
+  target: StoredTarget;
+  to: { channelId: string; senderId: string };
+}
+
+/** What Captain needs of the chat channels: where one writes, and sending to one of its accounts. */
+type CaptainChannels = Pick<
+  ChannelService,
+  "targetOf" | "unreachable" | "push" | "accounts" | "nameOf"
+>;
 
 export interface CaptainOperationRequest {
   kind: string;
@@ -477,11 +494,40 @@ export class CaptainService {
    * work: no agent is named, the steward is not defaulted to, no reply is queued, and no assignment
    * is recorded. Only a group: Captain's own conversation is the user's with Captain. Captain joins
    * a group it is not in, as `assign` does, so the members see who spoke.
+   *
+   * With `channelId` the words also go to one account's direct chat: `senderId`, or the channel's
+   * only listed account when it has just one and `senderId` is left out (with several, the error
+   * lists them). `senderId` alone is an error, and with neither nothing is sent. The channel's own
+   * record says where it writes. A channel bound to a group needs that
+   * group as `conversationId`: the message is posted there, then sent. A channel bound to Captain's
+   * own conversation takes no `conversationId`: the message is only sent, and written nowhere
+   * (`messageId` is null). It fails, before anything is written, when the channel is off, not
+   * connected, or the account is not on its list; a send the platform refuses after the post is an
+   * error that says so.
    */
-  async post(input: { conversationId: string; text: string }): Promise<{
-    messageId: string;
-  }> {
+  async post(input: {
+    conversationId?: string | undefined;
+    text: string;
+    channelId?: string | undefined;
+    senderId?: string | undefined;
+  }): Promise<{ messageId: string | null; via?: string }> {
     const captain = (await this.ensure()).identity;
+    const push = await this.#pushTo(input);
+    if (push?.target.kind === "captain") {
+      const words = input.text.trim();
+      if (words === "") throw new Error("a message needs text");
+      const via = await this.#push(push, captain.agentId, words, null);
+      await this.#deps.audit.record({
+        action: "captain.push",
+        actorAgentId: captain.agentId,
+        data: { channelId: push.to.channelId },
+      });
+      return { messageId: null, via };
+    }
+    if (input.conversationId === undefined)
+      throw new Error(
+        "conversationId is required unless channelId names a channel bound to Captain",
+      );
     const conversation = this.#deps.conversations.get(input.conversationId);
     if (conversation === undefined) throw new Error("no such conversation");
     if (conversation.kind !== "group")
@@ -510,10 +556,99 @@ export class CaptainService {
     await this.#deps.audit.record({
       action: "captain.post",
       actorAgentId: captain.agentId,
-      data: { conversationId: conversation.id, messageId: id },
+      data: {
+        conversationId: conversation.id,
+        messageId: id,
+        ...(push === undefined ? {} : { channelId: push.to.channelId }),
+      },
     });
     this.#deps.changed([conversation.id]);
-    return { messageId: id };
+    if (push === undefined) return { messageId: id };
+    return {
+      messageId: id,
+      via: await this.#push(push, captain.agentId, text, id),
+    };
+  }
+
+  /**
+   * Where a message with `channelId` goes, checked before anything is written; or undefined when
+   * it names no channel. The channel's own record says which conversation it writes into, so the
+   * caller does not say it twice.
+   */
+  async #pushTo(input: {
+    conversationId?: string | undefined;
+    channelId?: string | undefined;
+    senderId?: string | undefined;
+  }): Promise<PushRoute | undefined> {
+    const { channelId } = input;
+    if (channelId === undefined) {
+      if (input.senderId === undefined) return undefined;
+      throw new Error(
+        "senderId needs channelId: give the channel too, or neither",
+      );
+    }
+    const channels = this.#deps.channels?.();
+    if (channels === undefined)
+      throw new Error("chat channels are not available");
+    const target = channels.targetOf(channelId);
+    if (target === undefined) throw new Error("no such channel");
+    if (target.kind === "group") {
+      if (input.conversationId === undefined)
+        throw new Error(
+          `that channel writes into the group ${target.id}: give it as conversationId`,
+        );
+      if (input.conversationId !== target.id)
+        throw new Error(
+          `that channel writes into the group ${target.id}, not ${input.conversationId}`,
+        );
+    } else if (input.conversationId !== undefined) {
+      throw new Error(
+        "that channel writes into Captain's own conversation: leave conversationId out",
+      );
+    }
+    let { senderId } = input;
+    if (senderId === undefined) {
+      const accounts = channels.accounts(target, channelId);
+      if (typeof accounts === "string")
+        throw new Error(`not sent to the chat app: ${accounts}`);
+      if (accounts.length === 1) senderId = accounts[0]!;
+      else {
+        const named = await Promise.all(
+          accounts.map(async (id) => {
+            const name = await channels.nameOf(channelId, id);
+            return name === id ? id : `${id} (${name})`;
+          }),
+        );
+        throw new Error(
+          `that channel has ${accounts.length} accounts, so say which with senderId: ${named.join(", ")}`,
+        );
+      }
+    }
+    const to = { channelId, senderId };
+    const reason = channels.unreachable(target, to);
+    if (reason !== undefined)
+      throw new Error(`not sent to the chat app: ${reason}`);
+    return { channels, target, to };
+  }
+
+  /** Send to the account, as Captain; the platform's refusal is an error, saying what was posted already. */
+  async #push(
+    push: PushRoute,
+    captainId: string,
+    words: string,
+    postedAs: string | null,
+  ): Promise<string> {
+    const speaker = this.#deps.agents.get(captainId)?.name.trim();
+    const outcome = await push.channels.push(
+      push.target,
+      push.to,
+      words,
+      speaker || undefined,
+    );
+    if (outcome.sent) return outcome.via;
+    throw new Error(
+      `${postedAs === null ? "" : `posted in the group (message ${postedAs}), but `}not sent to the chat app: ${outcome.reason}`,
+    );
   }
 
   /** Explicit name from the product plan; `assign` is the shorter internal spelling. */

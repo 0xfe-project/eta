@@ -1099,6 +1099,7 @@ export function createProduct(options: {
       }
     },
     routines: routineService,
+    channels: () => made.channels,
   });
   made.captain = captain;
   made.engine = engine;

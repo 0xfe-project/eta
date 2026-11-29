@@ -225,7 +225,7 @@ class TargetUnavailableError extends Error {
   }
 }
 
-/** What became of a file an agent sent to a sender; `reason` is a sentence for the agent, with no token in it. */
+/** What became of a file or a message sent to a sender; `reason` is a sentence for the agent, with no token in it. */
 export type ChannelFileOutcome =
   | { sent: true; via: string }
   | { sent: false; failed: boolean; reason: string };
@@ -1184,14 +1184,92 @@ export class ChannelService {
     const audience = this.#audience(target, to);
     if (typeof audience === "string") return Promise.resolve();
     const { reader, record, session } = audience;
-    const adapter = this.#adapter(record.platform);
-    const lead = this.#lead(target, speaker);
-    const parts =
-      adapter.pieces?.(text, lead, adapter.maxText) ??
-      splitText(text, adapter.maxText - lead.length).map((part) => lead + part);
+    const parts = this.#pieces(record, target, text, speaker);
     if (parts.length === 0) return Promise.resolve();
     return this.#enqueue(reader, () =>
       this.#sendParts(reader, session, to.senderId, parts),
+    ).then(() => undefined);
+  }
+
+  /** Where the channel writes, or undefined when there is no such channel. */
+  targetOf(channelId: string): StoredTarget | undefined {
+    return this.#store.get(channelId)?.target;
+  }
+
+  /** Why `reply`, `sendFile` and `push` cannot reach this sender now, or undefined when they can. */
+  unreachable(
+    target: StoredTarget,
+    to: { channelId: string; senderId: string },
+  ): string | undefined {
+    const audience = this.#audience(target, to);
+    return typeof audience === "string" ? audience : undefined;
+  }
+
+  /**
+   * The accounts a message to this channel can go to now: the ids on its list, or why there is no
+   * such account (the channel is off, not connected, or writes somewhere else than `target`, or its
+   * list is empty).
+   */
+  accounts(
+    target: StoredTarget,
+    channelId: string,
+  ): readonly string[] | string {
+    const senders = this.#store.get(channelId)?.allowedSenders ?? [];
+    if (senders.length === 0 && this.#store.get(channelId) !== undefined)
+      return "the channel has no account on its list";
+    const audience = this.#audience(target, {
+      channelId,
+      senderId: senders[0] ?? "",
+    });
+    return typeof audience === "string" ? audience : senders;
+  }
+
+  /** What a listed sender is called: the name the user gave, else the platform's, else the id. */
+  async nameOf(channelId: string, senderId: string): Promise<string> {
+    const given = this.#store.get(channelId)?.senderNames[senderId];
+    if (given !== undefined) return given;
+    return (await this.senderAvatar(channelId, senderId)).name ?? senderId;
+  }
+
+  /**
+   * A message that answers nothing, to one listed sender's direct chat: what Captain sends on its
+   * own. It is sent under the conditions of `reply` and in its queue, and `speaker` names the
+   * sender of the words the same way. Unlike `reply`, what became of it is the answer: sent, or why
+   * not (the platform's refusal is also the channel's `lastError`). Never throws.
+   */
+  async push(
+    target: StoredTarget,
+    to: { channelId: string; senderId: string },
+    text: string,
+    speaker?: string,
+  ): Promise<ChannelFileOutcome> {
+    const audience = this.#audience(target, to);
+    if (typeof audience === "string")
+      return { sent: false, failed: false, reason: audience };
+    const { reader, record, session } = audience;
+    const parts = this.#pieces(record, target, text, speaker);
+    if (parts.length === 0)
+      return { sent: false, failed: false, reason: "there is nothing to send" };
+    const failure = await this.#enqueue(reader, () =>
+      this.#sendParts(reader, session, to.senderId, parts),
+    );
+    return failure === undefined
+      ? { sent: true, via: this.#adapter(record.platform).name }
+      : { sent: false, failed: true, reason: failure };
+  }
+
+  /** A text in the messages the platform takes, each with the speaker's name in front when there is one. */
+  #pieces(
+    record: ChannelRecord,
+    target: StoredTarget,
+    text: string,
+    speaker: string | undefined,
+  ): string[] {
+    const adapter = this.#adapter(record.platform);
+    const lead = this.#lead(target, speaker);
+    return (
+      adapter.pieces?.(text, lead, adapter.maxText) ??
+      splitText(text, adapter.maxText - lead.length).map((part) => lead + part)
     );
   }
 
@@ -1372,8 +1450,8 @@ export class ChannelService {
     session: ChannelSession,
     to: string,
     parts: readonly string[],
-  ): Promise<void> {
-    await this.#deliver(reader, "reply", async () => {
+  ): Promise<string | undefined> {
+    return await this.#deliver(reader, "reply", async () => {
       for (const part of parts) {
         if (reader.abort.signal.aborted) return;
         await session.send(to, part);

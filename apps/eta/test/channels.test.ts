@@ -3896,3 +3896,315 @@ describe("a sender's picture", () => {
     await expect(ask()).rejects.toThrow(/no such channel/);
   });
 });
+
+describe("captain sending to an account", () => {
+  /** Captain's turn calls post_in_group with `seen.args` and keeps what the tool answered in `seen.result`. */
+  function pushing() {
+    const seen: { args?: Record<string, unknown>; result?: string } = {};
+    const { models } = scriptedModels((request) => {
+      if (!request.tools.includes("post_in_group") || seen.args === undefined)
+        return say("");
+      if (request.lastRole === "toolResult") {
+        seen.result = request.last;
+        return say("done");
+      }
+      return call("post_in_group", seen.args, "push-1");
+    });
+    return { models, seen };
+  }
+
+  async function ask(
+    t: Awaited<ReturnType<typeof setup>>,
+    seen: ReturnType<typeof pushing>["seen"],
+    args: Record<string, unknown>,
+  ): Promise<string> {
+    seen.args = args;
+    seen.result = undefined;
+    await t.w.send(t.conversationId, "go");
+    await until(() => seen.result !== undefined);
+    return seen.result!;
+  }
+
+  const rowsWith = (t: Awaited<ReturnType<typeof setup>>, text: string) =>
+    t.w.host.db
+      .query<{ n: number }, [string]>(
+        "SELECT COUNT(*) AS n FROM message WHERE text LIKE ?",
+      )
+      .get(`%${text}%`)!.n;
+
+  /** A group of Ada's with a channel writing into it, for senders 42 and 43, connected. */
+  async function inGroup(
+    models: ReturnType<typeof pushing>["models"],
+    senders = ["42", "43"],
+    senderNames: Record<string, string> = {},
+  ) {
+    const t = await setup(telegram(), {}, { models });
+    const ada = await t.w.agent("Ada");
+    const project = await t.w.project();
+    const group = await t.w.group(project.id, [ada.id], "login");
+    await t.w.watch(group.id);
+    const channel = await t.add({
+      target: { kind: "group", id: group.id },
+      allowedSenders: senders,
+      senderNames,
+    });
+    await t.channels.tick();
+    return { t, project, group, channel, ada };
+  }
+
+  it("posts in the group and sends to that account, and to no other on the list", async () => {
+    const { models, seen } = pushing();
+    const { t, group, channel } = await inGroup(models);
+    const result = await ask(t, seen, {
+      conversationId: group.id,
+      text: "PR 4 changed",
+      channelId: channel.id,
+      senderId: "42",
+    });
+    expect(result).toMatch(
+      /^Posted \(message .+\) and sent to the account's direct chat on Telegram\.$/,
+    );
+    const posted = t.w.rows(group.id).filter((row) => row.author === "captain");
+    expect(posted.map((row) => row.text)).toEqual(["PR 4 changed"]);
+    await until(() => t.bot.sent().length === 1);
+    // Ada and Captain are two agents now, so the words carry the speaker's name.
+    const [sent] = t.bot.sent();
+    expect(sent).toMatchObject({ chat_id: 42, parse_mode: "HTML" });
+    expect(String(sent!.text)).toMatch(/^.+：\nPR 4 changed$/);
+    // Nobody was woken.
+    expect(t.w.rows(group.id).filter((row) => row.author === "agent")).toEqual(
+      [],
+    );
+  });
+
+  it("sends only to the account when the channel is bound to Captain, and writes nothing", async () => {
+    const { models, seen } = pushing();
+    const t = await setup(telegram(), {}, { models });
+    const channel = await t.add();
+    await t.channels.tick();
+    const result = await ask(t, seen, {
+      text: "PR 4 changed",
+      channelId: channel.id,
+      senderId: "42",
+    });
+    expect(result).toBe(
+      "Sent to the account's direct chat on Telegram. It was not written into any conversation.",
+    );
+    await until(() => t.bot.sent().length === 1);
+    // Captain's own conversation: no speaker's name.
+    expect(t.bot.sent()).toEqual([
+      { chat_id: 42, text: "PR 4 changed", parse_mode: "HTML" },
+    ]);
+    expect(rowsWith(t, "PR 4 changed")).toBe(0);
+  });
+
+  it("is refused, and writes and sends nothing, when the fields do not fit", async () => {
+    const { models, seen } = pushing();
+    const { t, project, group, channel, ada } = await inGroup(models);
+    const other = await t.w.group(project.id, [ada.id], "other");
+
+    expect(
+      await ask(t, seen, {
+        conversationId: group.id,
+        text: "PR 4 changed",
+        channelId: channel.id,
+      }),
+    ).toMatch(
+      /that channel has 2 accounts, so say which with senderId: 42, 43/,
+    );
+    expect(
+      await ask(t, seen, {
+        conversationId: group.id,
+        text: "PR 4 changed",
+        senderId: "42",
+      }),
+    ).toMatch(/senderId needs channelId/);
+    expect(
+      await ask(t, seen, {
+        conversationId: other.id,
+        text: "PR 4 changed",
+        channelId: channel.id,
+        senderId: "42",
+      }),
+    ).toContain(`writes into the group ${group.id}, not ${other.id}`);
+    expect(
+      await ask(t, seen, {
+        text: "PR 4 changed",
+        channelId: channel.id,
+        senderId: "42",
+      }),
+    ).toContain("give it as conversationId");
+    expect(
+      await ask(t, seen, {
+        conversationId: group.id,
+        text: "PR 4 changed",
+        channelId: channel.id,
+        senderId: "99",
+      }),
+    ).toContain("not sent to the chat app: the sender is no longer");
+    expect(
+      await ask(t, seen, {
+        conversationId: group.id,
+        text: "PR 4 changed",
+        channelId: "no-such-channel",
+        senderId: "42",
+      }),
+    ).toContain("no such channel");
+
+    expect(rowsWith(t, "PR 4 changed")).toBe(0);
+    expect(t.bot.sent()).toEqual([]);
+  });
+
+  it("is refused when the channel is not connected", async () => {
+    const { models, seen } = pushing();
+    const t = await setup(telegram(), {}, { models });
+    const ada = await t.w.agent("Ada");
+    const project = await t.w.project();
+    const group = await t.w.group(project.id, [ada.id], "login");
+    const channel = await t.add({ target: { kind: "group", id: group.id } });
+    // No tick: the reader has not connected.
+    expect(
+      await ask(t, seen, {
+        conversationId: group.id,
+        text: "PR 4 changed",
+        channelId: channel.id,
+        senderId: "42",
+      }),
+    ).toContain("not sent to the chat app: the channel is not connected");
+    // With no senderId the reason is the same: there is no account to name.
+    expect(
+      await ask(t, seen, {
+        conversationId: group.id,
+        text: "PR 4 changed",
+        channelId: channel.id,
+      }),
+    ).toContain("not sent to the chat app: the channel is not connected");
+    expect(rowsWith(t, "PR 4 changed")).toBe(0);
+    expect(t.bot.sent()).toEqual([]);
+  });
+
+  it("gives Captain the platform's refusal, and says what was posted already", async () => {
+    const { models, seen } = pushing();
+    const { t, group, channel } = await inGroup(models);
+    t.bot.fail.set("sendMessage", () =>
+      json(
+        {
+          ok: false,
+          error_code: 403,
+          description: "Forbidden: bot can't initiate conversation with a user",
+        },
+        403,
+      ),
+    );
+    const result = await ask(t, seen, {
+      conversationId: group.id,
+      text: "PR 4 changed",
+      channelId: channel.id,
+      senderId: "42",
+    });
+    expect(result).toMatch(
+      /posted in the group \(message .+\), but not sent to the chat app: .*can't initiate conversation/,
+    );
+    expect(rowsWith(t, "PR 4 changed")).toBe(1);
+  });
+
+  it("is the same call as before when neither field is given", async () => {
+    const { models, seen } = pushing();
+    const { t, group } = await inGroup(models);
+    const result = await ask(t, seen, {
+      conversationId: group.id,
+      text: "Weekly: all green.",
+    });
+    expect(result).toMatch(/^Posted \(message .+\)\.$/);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(t.bot.sent()).toEqual([]);
+  });
+
+  it("sends to the only account of a group's channel when senderId is left out", async () => {
+    const { models, seen } = pushing();
+    const { t, group, channel } = await inGroup(models, ["42"]);
+    const result = await ask(t, seen, {
+      conversationId: group.id,
+      text: "PR 4 changed",
+      channelId: channel.id,
+    });
+    expect(result).toMatch(
+      /^Posted \(message .+\) and sent to the account's direct chat on Telegram\.$/,
+    );
+    await until(() => t.bot.sent().length === 1);
+    expect(t.bot.sent()[0]).toMatchObject({ chat_id: 42 });
+    expect(rowsWith(t, "PR 4 changed")).toBe(1);
+  });
+
+  it("lists the accounts with their names, and sends nothing, when a group's channel has several", async () => {
+    const { models, seen } = pushing();
+    const { t, group, channel } = await inGroup(models, ["42", "43"], {
+      "43": "Bo Pinned",
+    });
+    t.bot.chats.set("42", { first_name: "Ann", last_name: "Lee" });
+    const result = await ask(t, seen, {
+      conversationId: group.id,
+      text: "PR 4 changed",
+      channelId: channel.id,
+    });
+    expect(result).toContain(
+      "that channel has 2 accounts, so say which with senderId: 42 (Ann Lee), 43 (Bo Pinned)",
+    );
+    expect(rowsWith(t, "PR 4 changed")).toBe(0);
+    expect(t.bot.sent()).toEqual([]);
+  });
+
+  it("sends to the only account of a channel bound to Captain when senderId is left out", async () => {
+    const { models, seen } = pushing();
+    const t = await setup(telegram(), {}, { models });
+    const channel = await t.add();
+    await t.channels.tick();
+    const result = await ask(t, seen, {
+      text: "PR 4 changed",
+      channelId: channel.id,
+    });
+    expect(result).toBe(
+      "Sent to the account's direct chat on Telegram. It was not written into any conversation.",
+    );
+    await until(() => t.bot.sent().length === 1);
+    expect(t.bot.sent()).toEqual([
+      { chat_id: 42, text: "PR 4 changed", parse_mode: "HTML" },
+    ]);
+    expect(rowsWith(t, "PR 4 changed")).toBe(0);
+  });
+
+  it("lists the accounts with their names, and sends nothing, when Captain's channel has several", async () => {
+    const { models, seen } = pushing();
+    const t = await setup(telegram(), {}, { models });
+    const channel = await t.add({
+      allowedSenders: ["42", "43"],
+      senderNames: { "43": "Bo Pinned" },
+    });
+    t.bot.chats.set("42", { first_name: "Ann", last_name: "Lee" });
+    await t.channels.tick();
+    const result = await ask(t, seen, {
+      text: "PR 4 changed",
+      channelId: channel.id,
+    });
+    expect(result).toContain(
+      "that channel has 2 accounts, so say which with senderId: 42 (Ann Lee), 43 (Bo Pinned)",
+    );
+    expect(rowsWith(t, "PR 4 changed")).toBe(0);
+    expect(t.bot.sent()).toEqual([]);
+  });
+
+  it("refuses a senderId with no channelId, and a Captain-side call with neither, and sends nothing", async () => {
+    const { models, seen } = pushing();
+    const t = await setup(telegram(), {}, { models });
+    await t.add();
+    await t.channels.tick();
+    expect(
+      await ask(t, seen, { text: "PR 4 changed", senderId: "42" }),
+    ).toContain("senderId needs channelId");
+    expect(await ask(t, seen, { text: "PR 4 changed" })).toContain(
+      "conversationId is required",
+    );
+    expect(rowsWith(t, "PR 4 changed")).toBe(0);
+    expect(t.bot.sent()).toEqual([]);
+  });
+});
