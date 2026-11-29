@@ -89,7 +89,7 @@ const rows: MessageView[] = [
   // The same sender again: the host is asked about them once. And a WeChat sender, whose name is
   // their id, written into a text with no header of the host's.
   system(
-    '> telegram · account Home bot · from "Ada L" (id 42)\n\nthird line',
+    '> telegram · account Home bot · from "Ada L" (id 42)\n\nthird line (id 42)',
     {
       channel: {
         channelId: "channel-1",
@@ -102,6 +102,19 @@ const rows: MessageView[] = [
   ),
   system(
     "no header here",
+    {
+      channel: {
+        channelId: "channel-2",
+        platform: "weixin",
+        senderId: "ann@im.wechat",
+        senderName: "ann@im.wechat",
+      },
+    },
+    "message",
+  ),
+  // A WeChat sender's header: the id stands as the name, once.
+  system(
+    "> weixin · account Home WeChat · from ann@im.wechat\n\nwith header",
     {
       channel: {
         channelId: "channel-2",

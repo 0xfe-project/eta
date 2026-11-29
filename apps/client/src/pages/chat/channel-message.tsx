@@ -31,20 +31,30 @@ export function channelMarkOf(
 /**
  * The host writes the text as a quoted header line (platform, channel, sender, a note that it is
  * external), an empty line, then the sender's words. The header is the host's, the body is not:
- * they are drawn apart. A text without that header gets a header from `data.channel`, which names a
- * sender once when the platform gave nothing but the id.
+ * they are drawn apart. A text without that header gets a header from `data.channel`. The sender's id
+ * is not drawn: the header's closing ` (id …)`, or the id that stands as the name when the platform
+ * gave nothing else, is cut from its end, and only there, so the body is left as written.
  */
 function partsOf(text: string, mark: ChannelMessageMark) {
   const end = text.indexOf("\n\n");
-  return text.startsWith("> ") && end !== -1
-    ? { source: text.slice(2, end), body: text.slice(end + 2) }
-    : {
-        source:
-          mark.senderName === mark.senderId
-            ? `${mark.platform} · ${mark.senderId}`
-            : `${mark.platform} · ${mark.senderName} (id ${mark.senderId})`,
-        body: text,
-      };
+  if (text.startsWith("> ") && end !== -1)
+    return {
+      source: withoutId(text.slice(2, end), mark),
+      body: text.slice(end + 2),
+    };
+  return {
+    source:
+      mark.senderName === mark.senderId
+        ? mark.platform
+        : `${mark.platform} · ${mark.senderName}`,
+    body: text,
+  };
+}
+
+function withoutId(source: string, mark: ChannelMessageMark): string {
+  for (const tail of [` (id ${mark.senderId})`, ` · from ${mark.senderId}`])
+    if (source.endsWith(tail)) return source.slice(0, -tail.length);
+  return source;
 }
 
 /**

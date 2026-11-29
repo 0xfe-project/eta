@@ -61,14 +61,14 @@ test("a channel's message shows its source line apart from the text, line breaks
     height: 1400,
     locale: "en-US",
   });
-  expect(
-    app.shows('text:telegram · account Home bot · from "Ada L" (id 42)'),
-  ).toBe(true);
+  expect(app.shows('text:telegram · account Home bot · from "Ada L"')).toBe(
+    true,
+  );
   expect(app.shows("text:first line\nsecond line")).toBe(true);
   // The quote mark of the header is not shown.
-  expect(
-    app.shows('text:> telegram · account Home bot · from "Ada L" (id 42)'),
-  ).toBe(false);
+  expect(app.shows('text:> telegram · account Home bot · from "Ada L"')).toBe(
+    false,
+  );
 });
 
 test("a channel message shows its sender's picture before the source line, one ask for each sender", async () => {
@@ -84,8 +84,8 @@ test("a channel message shows its sender's picture before the source line, one a
   expect(asked()).toEqual([
     'channels.senderAvatar {"channelId":"channel-1","senderId":"42"}',
   ]);
-  // WeChat gives no picture, so it is its logo, and it is not asked for.
-  expect(app.count("id:social-face:logo")).toBe(1);
+  // WeChat gives no picture, so it is its logo (two rows), and it is not asked for.
+  expect(app.count("id:social-face:logo")).toBe(2);
 });
 
 test("a channel's message is drawn the same whether its kind is message or system", async () => {
@@ -94,9 +94,9 @@ test("a channel's message is drawn the same whether its kind is message or syste
     height: 1400,
     locale: "en-US",
   });
-  expect(app.shows("text:third line")).toBe(true);
+  expect(app.shows("text:third line (id 42)")).toBe(true);
   expect(app.shows("text:written as a system row")).toBe(true);
-  expect(app.count("id:channel-message")).toBe(4);
+  expect(app.count("id:channel-message")).toBe(5);
   // Neither shows the quote mark of the host's header.
   expect(app.shows("text:> telegram")).toBe(false);
 });
@@ -107,16 +107,16 @@ test("a channel message has a name row, a marker row with the rule, and a body w
     height: 1400,
     locale: "en-US",
   });
-  // Four rows (three Telegram from "Ada L", one WeChat named by its id): each has its own name row.
-  expect(app.count("id:channel-message-sender")).toBe(4);
+  // Five rows (three Telegram from "Ada L", two WeChat named by their id): each has its own name row.
+  expect(app.count("id:channel-message-sender")).toBe(5);
   expect(app.count("text:Ada L")).toBe(3);
-  expect(app.count("text:ann@im.wechat")).toBe(1);
+  expect(app.count("text:ann@im.wechat")).toBe(2);
   // The marker row keeps its text, and is another element than the name row.
-  expect(app.count("id:channel-message-marker")).toBe(4);
-  expect(
-    app.shows('text:telegram · account Home bot · from "Ada L" (id 42)'),
-  ).toBe(true);
-  expect(app.shows("text:weixin · ann@im.wechat")).toBe(true);
+  expect(app.count("id:channel-message-marker")).toBe(5);
+  expect(app.shows('text:telegram · account Home bot · from "Ada L"')).toBe(
+    true,
+  );
+  expect(app.shows("text:weixin")).toBe(true);
   // The test tool reads no border, so the rule is read from where the boxes sit. The marker row's
   // text is indented from its own box by the rule and its padding (14); the name row and the body
   // start where the content box starts, so neither the content box nor the row holding the whole
@@ -125,7 +125,7 @@ test("a channel message has a name row, a marker row with the rule, and a body w
   const content = box("channel-message-content");
   const marker = box("channel-message-marker");
   const markerText = app.layout(
-    'text:telegram · account Home bot · from "Ada L" (id 42) >> nth=0',
+    'text:telegram · account Home bot · from "Ada L" >> nth=0',
   )!;
   expect(marker.x).toBe(content.x);
   expect(markerText.x - marker.x).toBeGreaterThan(0);
@@ -139,14 +139,33 @@ test("a channel message has a name row, a marker row with the rule, and a body w
   );
 });
 
-test("a message with no header of the host's names a sender once when the platform gave only the id", async () => {
+test("a message with no header of the host's shows the platform alone when the platform gave only the id", async () => {
   const app = await open(fixture, {
     width: 1440,
     height: 1400,
     locale: "en-US",
   });
-  expect(app.shows("text:weixin · ann@im.wechat")).toBe(true);
+  expect(app.shows("text:weixin")).toBe(true);
+  expect(app.shows("text:weixin · ann@im.wechat")).toBe(false);
   expect(app.shows("text:no header here")).toBe(true);
+});
+
+test("a channel message's source line does not show the sender's id, and the body is left as written", async () => {
+  const app = await open(fixture, {
+    width: 1440,
+    height: 1400,
+    locale: "en-US",
+  });
+  // A Telegram header loses its "(id 42)", a WeChat header its "from <id>".
+  expect(
+    app.shows('text:telegram · account Home bot · from "Ada L" (id 42)'),
+  ).toBe(false);
+  expect(app.shows("text:weixin · account Home WeChat")).toBe(true);
+  expect(
+    app.shows("text:weixin · account Home WeChat · from ann@im.wechat"),
+  ).toBe(false);
+  // The same digits in a body are the sender's words, not the header's.
+  expect(app.shows("text:third line (id 42)")).toBe(true);
 });
 
 test("Captain's proposal stays a card, not a notice", async () => {

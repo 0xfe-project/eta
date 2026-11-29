@@ -4,6 +4,7 @@ import { colors, Label, row } from "../../components";
 import { avatar, sizes, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { platformLabel } from "../settings/channels/model";
 import { channelMarkOf } from "./channel-message";
 import { senderName, SocialFace } from "./social-face";
 
@@ -19,7 +20,9 @@ interface Account {
  * bound to that group; Captain's (`captain`) are the channels bound to Captain, and the two do not
  * mix. Nothing when no channel is bound. The list holds ids: a name is the one the user gave in the
  * channel's settings, else the one the platform gives (the host looks it up), else what the sender
- * called themselves in a message already in the conversation (the newest), else the id.
+ * called themselves in a message already in the conversation (the newest), else the platform's name
+ * and "account". The id is not shown: a platform that gives only the id (WeChat) writes it as the
+ * name in a message, and that is not taken as a name.
  */
 export function SocialAccounts(props: {
   conversationId: string;
@@ -47,7 +50,11 @@ export function SocialAccounts(props: {
     );
     for (const message of timeline?.messages ?? []) {
       const mark = channelMarkOf(message);
-      if (mark !== undefined && mark.senderName !== "")
+      if (
+        mark !== undefined &&
+        mark.senderName !== "" &&
+        mark.senderName !== mark.senderId
+      )
         found.set(`${mark.channelId}\n${mark.senderId}`, mark.senderName);
     }
     return found;
@@ -98,6 +105,9 @@ export function SocialAccounts(props: {
                 item().senderId,
                 names().get(`${item().channel.id}\n${item().senderId}`),
                 item().channel.senderNames[item().senderId],
+                uiText("socialAccountName", {
+                  platform: uiText(platformLabel[item().channel.platform]),
+                }),
               )}
             </Label>
           </View>

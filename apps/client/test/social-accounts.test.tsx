@@ -44,10 +44,15 @@ test("a sender shows the name the platform gives, else the name they gave in a m
   // The platform's name wins over the one in the message ("Ann Lee").
   expect(app.shows("id:social-account:42 >> text:Ann Platform")).toBe(true);
   expect(app.shows("id:social-account:42 >> text:Ann Lee")).toBe(false);
-  expect(app.shows("id:social-account:44 >> text:44")).toBe(true);
+  // With no name at all, the platform's name and "account" stand in: the id is not shown.
+  expect(app.shows("id:social-account:44 >> text:Telegram account")).toBe(true);
+  expect(app.shows("id:social-account:44 >> text:44")).toBe(false);
+  expect(
+    app.shows("id:social-account:ann@im.wechat >> text:WeChat account"),
+  ).toBe(true);
   expect(
     app.shows("id:social-account:ann@im.wechat >> text:ann@im.wechat"),
-  ).toBe(true);
+  ).toBe(false);
 });
 
 test("the name the user gave comes before the one the platform gives", async () => {
@@ -106,7 +111,8 @@ test("a Captain account is named from the message in Captain's conversation, els
   const app = await list("captain");
   await app.waitUntil(() => asked(app).length === 2);
   expect(app.shows("id:social-account:51 >> text:Cy Lee")).toBe(true);
-  expect(app.shows("id:social-account:52 >> text:52")).toBe(true);
+  expect(app.shows("id:social-account:52 >> text:Telegram account")).toBe(true);
+  expect(app.shows("id:social-account:52 >> text:52")).toBe(false);
   // Pictures are asked for by the Captain channel's id, for Telegram senders only.
   expect(asked(app).sort()).toEqual([
     'channels.senderAvatar {"channelId":"c3","senderId":"51"}',
