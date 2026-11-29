@@ -673,8 +673,14 @@ export async function openSession(
     const state = await promptState();
     const blocks = etaPromptBlockChars(base, state);
     const sections = etaPromptSectionsDetailed(base, state);
-    // eslint-disable-next-line ts/no-use-before-define -- only read when a prompt is composed, after the assembly below
-    if (revision === promptRevision) promptBox.value = { sections, ...blocks };
+    if (revision === promptRevision) {
+      const next = { sections, ...blocks };
+      // eslint-disable-next-line ts/no-use-before-define -- only read when a prompt is composed, after the assembly below
+      promptBox.value = next;
+      // The signature is paid once here, not on every frame that reads it.
+      // eslint-disable-next-line ts/no-use-before-define -- only read when a prompt is composed, after the assembly below
+      promptBox.signature = signatureOf(next);
+    }
     return { state, sections, ...blocks };
   };
   const promptSections = async () => {
@@ -771,7 +777,8 @@ export async function openSession(
           sections: { name: string; stable: boolean; text: string }[];
         }
       | undefined;
-  } = {};
+    signature: string;
+  } = { signature: signatureOf(null) };
   const memoryBox: { chars?: number } = {};
   const view = new ViewService(servicesCtx, {
     core: () => ({
@@ -828,7 +835,9 @@ export async function openSession(
   view.contribute({
     name: "prompt",
     project: () => promptBox.value,
-    revision: () => signatureOf(promptBox.value ?? null),
+    // Held on the box: value changes only inside refreshPrompt, which signs it
+    // there, so a frame never re-stringifies the prompt it was not about to send.
+    revision: () => promptBox.signature,
   });
   view.contribute({
     name: "memory",

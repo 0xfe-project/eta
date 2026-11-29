@@ -11,6 +11,7 @@ import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { describe, expect, it, vi } from "vitest";
 import { openSession } from "../src/open";
 import { DEFAULT_SYSTEM_PROMPT } from "../src/prompts";
+import { signatureOf } from "../src/view";
 
 const userMsg = (text: string) => ({
   role: "user" as const,
@@ -289,6 +290,54 @@ describe("what the prompt panel reads", () => {
         (section) => section.name === "persona",
       )?.text,
     ).toBe("Ship it.");
+    await session.kernel.dispose();
+    session.stop();
+  });
+
+  it("holds the same signature across idle frames, and moves it with the prompt", async () => {
+    const session = await sessionWith({
+      storage: new MemoryStorage(),
+      models: fakeModels([]) as never,
+    });
+    const first = session.view.snapshot().revisions.prompt;
+    // The signature is exactly what the value signs to — paid at refresh, not per frame.
+    expect(first).toBe(signatureOf(promptSection(session) ?? null));
+    for (let i = 0; i < 5; i += 1) {
+      expect(session.view.snapshot().revisions.prompt).toBe(first);
+    }
+
+    session.kernel.persona.loadCards([
+      { id: "Executor", name: "Executor", content: "Ship it." },
+    ]);
+    session.kernel.persona.setActive(["Executor"]);
+    await vi.waitFor(() => {
+      expect(session.view.snapshot().revisions.prompt).not.toBe(first);
+    });
+    const moved = session.view.snapshot();
+    expect(moved.revisions.prompt).toBe(
+      signatureOf(moved.sections.prompt ?? null),
+    );
+    await session.kernel.dispose();
+    session.stop();
+  });
+
+  it("does not re-stringify the prompt on a frame", async () => {
+    const session = await sessionWith({
+      storage: new MemoryStorage(),
+      models: fakeModels([]) as never,
+      memorySource: () => "<memory>notes</memory>",
+    });
+    const stringifySpy = vi.spyOn(JSON, "stringify");
+    try {
+      const prompt = promptSection(session);
+      for (let i = 0; i < 5; i += 1) session.view.snapshot();
+      // Other sections still sign every frame; the prompt's value never does.
+      expect(stringifySpy.mock.calls.every(([value]) => value !== prompt)).toBe(
+        true,
+      );
+    } finally {
+      stringifySpy.mockRestore();
+    }
     await session.kernel.dispose();
     session.stop();
   });
