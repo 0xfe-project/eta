@@ -140,6 +140,7 @@ type CaptainChannels = Pick<
   | "nameOf"
   | "listed"
   | "candidates"
+  | "mirrorText"
 >;
 
 export interface CaptainOperationRequest {
@@ -571,11 +572,27 @@ export class CaptainService {
       },
     });
     this.#deps.changed([conversation.id]);
-    if (push === undefined) return { messageId: id };
-    return {
-      messageId: id,
-      via: await this.#push(push, captain.agentId, text, id),
-    };
+    // The account asked for gets it first; the channels that mirror the group send it to the rest,
+    // and it is mirrored even when the account asked for could not be reached.
+    let via: string | undefined;
+    let refused: unknown;
+    if (push !== undefined) {
+      try {
+        via = await this.#push(push, captain.agentId, text, id, `${id}:text`);
+      } catch (error) {
+        refused = error;
+      }
+    }
+    await this.#deps
+      .channels?.()
+      ?.mirrorText(
+        { kind: "group", id: conversation.id },
+        `${id}:text`,
+        text,
+        this.#deps.agents.get(captain.agentId)?.name.trim() || undefined,
+      );
+    if (refused !== undefined) throw refused;
+    return via === undefined ? { messageId: id } : { messageId: id, via };
   }
 
   /**
@@ -710,6 +727,7 @@ export class CaptainService {
     captainId: string,
     words: string,
     postedAs: string | null,
+    block?: string,
   ): Promise<string> {
     const speaker = this.#deps.agents.get(captainId)?.name.trim();
     const outcome = await push.channels.push(
@@ -717,6 +735,7 @@ export class CaptainService {
       push.to,
       words,
       speaker || undefined,
+      block,
     );
     if (outcome.sent) return outcome.via;
     throw new Error(

@@ -64,6 +64,7 @@ export function channelsPlugin(deps: ChannelsDeps, applied: () => void) {
                 target: targetOf(call),
                 language: args.optionalString("language"),
                 baseUrl: args.optionalString("baseUrl"),
+                mirror: args.optionalBoolean("mirror"),
                 enabled: args.optionalBoolean("enabled") ?? false,
               }),
             },
@@ -85,6 +86,7 @@ export function channelsPlugin(deps: ChannelsDeps, applied: () => void) {
                 target: targetOf(call),
                 language: args.optionalString("language"),
                 baseUrl: args.optionalString("baseUrl"),
+                mirror: args.optionalBoolean("mirror"),
               }),
             },
           };

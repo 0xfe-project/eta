@@ -267,6 +267,8 @@ export interface AddForm {
   senderNames?: Readonly<Record<string, string>> | undefined;
   target: TargetChoice;
   language: ChannelLanguage;
+  /** Absent is off. */
+  mirror?: boolean | undefined;
   enabled: boolean;
 }
 
@@ -297,6 +299,7 @@ export function addArgs(form: AddForm): ChannelArgs["add"] {
     ...(baseUrl ? { baseUrl } : {}),
     ...(target ? { target } : {}),
     language: form.language,
+    ...(form.mirror ? { mirror: true } : {}),
     enabled: form.enabled,
   };
 }
@@ -312,6 +315,7 @@ export interface EditForm {
   senderNames?: Readonly<Record<string, string>> | undefined;
   target: TargetChoice;
   language: ChannelLanguage;
+  mirror?: boolean | undefined;
 }
 
 export function editProblem(
@@ -349,6 +353,9 @@ export function updateArgs(
     ...(names && !sameNames(names, saved) ? { senderNames: names } : {}),
     ...(target && !sameTarget(form.target, channel.target) ? { target } : {}),
     ...(form.language !== channel.language ? { language: form.language } : {}),
+    ...(form.mirror !== undefined && form.mirror !== channel.mirror
+      ? { mirror: form.mirror }
+      : {}),
   };
   return Object.keys(args).length > 1 ? args : undefined;
 }

@@ -151,6 +151,8 @@ export interface EngineOptions {
     | ((input: {
         replyId: string;
         conversationId: string;
+        /** The message of the conversation the file is attached to. */
+        messageId: string;
         file: ChannelFile;
         caption: string;
       }) => Promise<string>)
@@ -1120,6 +1122,7 @@ export class Engine {
       { conversationId: conversation.id },
       file,
     );
+    let messageId = "";
     this.#db.transaction(() => {
       const message = this.#timeline.append({
         conversationId: conversation.id,
@@ -1130,6 +1133,7 @@ export class Engine {
         rootMessageId: reply.rootMessageId,
         data: { attachments: [saved] },
       });
+      messageId = message.id;
       this.#attachments.claim([saved.id], message.id);
     })();
     this.#changed([conversation.id]);
@@ -1139,6 +1143,7 @@ export class Engine {
         : await this.#channelFile({
             replyId: running.replyId,
             conversationId: conversation.id,
+            messageId,
             file: { ...file, name: saved.name },
             caption,
           });

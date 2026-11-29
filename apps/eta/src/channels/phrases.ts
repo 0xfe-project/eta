@@ -123,6 +123,10 @@ const PHRASES = {
   },
   noAnswerGiven: { en: "No answer given", zh: "已选择不回答" },
   answered: { en: "Answered: {option}", zh: "已回答:{option}" },
+  fileNotSent: {
+    en: "[File {file} could not be sent here. It is in the eta conversation.]",
+    zh: "[文件 {file} 未能发到这里,请在 eta 里查看]",
+  },
   fileUnsupported: {
     en: "This chat app cannot receive files from eta yet, so {file} was not sent. It is in the eta conversation.",
     zh: "该渠道暂不支持发文件,{file} 没有发出。文件在 eta 的对话里。",

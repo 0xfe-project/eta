@@ -39,6 +39,7 @@ const channel = (
   language: "en",
   allowedSenders,
   senderNames: names,
+  mirror: false,
   enabled: true,
   tokenSet: true,
   status: "connected",

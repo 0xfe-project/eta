@@ -205,6 +205,14 @@ export const channelsMessages = {
     "WeChat confirmed the login but gave no token.",
     "微信确认了登录，但没有给出 token。",
   ],
+  channelMirror: [
+    "Send this conversation to the allowed senders",
+    "把这个对话的内容发给白名单账号",
+  ],
+  channelMirrorHint: [
+    "When on, what agents say and the files they send in the group (or Captain's conversation) this channel writes into, and what Captain posts in the group, also go to every allowed sender. Only what is said after you turn it on is sent. What you type in eta is not sent.",
+    "开启后，这个渠道所写入的群（或 Captain 主对话）里，agent 说的话、发的文件和 Captain 在群里的发言，也会发给白名单里的每个账号。只发送开启之后产生的内容，你在 eta 里输入的内容不会发。",
+  ],
   channelEnableNow: ["Enable now", "立即启用"],
   channelEnableNeedsSenders: [
     "Add at least one allowed sender first. The host does not enable a channel that listens to nobody.",

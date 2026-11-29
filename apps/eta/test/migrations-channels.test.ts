@@ -159,6 +159,23 @@ describe("0070 channel language and base url", () => {
     ]);
   });
 
+  it("leaves the channels that exist without mirroring, and a channel written without the column the same, and holds 0 or 1", async () => {
+    const db = await database();
+    applyMigrations(db, ALL);
+    insert(db, "before");
+    applyMigrations(db, WITH_COLUMNS);
+    insert(db, "after");
+    expect(
+      db.query("SELECT id, mirror FROM channel ORDER BY id").all(),
+    ).toEqual([
+      { id: "after", mirror: 0 },
+      { id: "before", mirror: 0 },
+    ]);
+    expect(() =>
+      db.query("UPDATE channel SET mirror = 2 WHERE id = 'after'").run(),
+    ).toThrow(/CHECK/);
+  });
+
   it("holds Chinese or English and nothing else", async () => {
     const db = await database();
     applyMigrations(db, WITH_COLUMNS);

@@ -104,6 +104,8 @@ const MAX_NAME = 80;
 const MAX_SENDERS = 50;
 const MAX_ERROR = 500;
 const MAX_SENDER_NAME = 40;
+/** How many (block, sender) pairs are remembered as delivered; the oldest are forgotten first. */
+const MAX_TOLD = 2_000;
 const USER_AGENT = "eta (+https://github.com/0xfe-project/eta)";
 /** What a platform shows a toast with: the shortest limit among them (Telegram: 200). */
 const MAX_TOAST = 200;
@@ -249,6 +251,8 @@ export class ChannelService {
     string,
     { count: number; warned: boolean; timer: ReturnType<typeof setInterval> }
   >();
+  /** What has reached whom, so that `mirror` sends no block twice to one sender: `told(block, to)`. In memory only. */
+  readonly #told = new Set<string>();
   /** The WeChat QR logins: in memory only, and over the same network rules as a reader. */
   readonly weixinLogin: WeixinLogin;
 
@@ -301,6 +305,7 @@ export class ChannelService {
       allowedSenders: record.allowedSenders,
       senderNames: record.senderNames,
       ...(record.baseUrl === null ? {} : { baseUrl: record.baseUrl }),
+      mirror: record.mirror,
       enabled: record.enabled,
       tokenSet: true,
       status: !record.enabled ? "disabled" : (reader?.standing ?? "connecting"),
@@ -339,6 +344,7 @@ export class ChannelService {
     target: ChannelTargetInput | undefined;
     language?: string | undefined;
     baseUrl?: string | undefined;
+    mirror?: boolean | undefined;
     enabled: boolean;
   }): Promise<ChannelView> {
     const adapter = this.#adapter(input.platform);
@@ -370,6 +376,7 @@ export class ChannelService {
       target,
       language: this.#language(input.language) ?? "en",
       baseUrl,
+      mirror: input.mirror ?? false,
       enabled: input.enabled,
     });
     this.#sync();
@@ -387,6 +394,7 @@ export class ChannelService {
       target?: ChannelTargetInput | undefined;
       language?: string | undefined;
       baseUrl?: string | undefined;
+      mirror?: boolean | undefined;
     },
   ): Promise<ChannelView> {
     const current = this.#existing(id);
@@ -428,6 +436,7 @@ export class ChannelService {
       ...(target === undefined ? {} : { target }),
       ...(language === undefined ? {} : { language }),
       ...(baseUrl === undefined ? {} : { baseUrl }),
+      ...(patch.mirror === undefined ? {} : { mirror: patch.mirror }),
     })!;
     // A new token or gateway is another account: its reader starts over.
     if (token !== undefined || baseUrl !== undefined) {
@@ -1187,13 +1196,15 @@ export class ChannelService {
    * `speaker` is the name the agent has now. In a group of two or more agents (counted as the reply
    * goes out) each message starts with a line `<speaker>：`, so a reader can tell the agents apart;
    * the line counts in the platform's limit. With no `speaker`, or in Captain's conversation or a
-   * group of one agent, the words go as they are.
+   * group of one agent, the words go as they are. A `block` names these words (the reply's id and
+   * what part of it): once they are sent, `mirror` does not send the same block to this sender again.
    */
   reply(
     target: StoredTarget,
     to: { channelId: string; senderId: string },
     text: string,
     speaker?: string,
+    block?: string,
   ): Promise<void> {
     const audience = this.#audience(target, to);
     if (typeof audience === "string") return Promise.resolve();
@@ -1202,7 +1213,9 @@ export class ChannelService {
     if (parts.length === 0) return Promise.resolve();
     return this.#enqueue(reader, () =>
       this.#sendParts(reader, session, to.senderId, parts),
-    ).then(() => undefined);
+    ).then((failure) => {
+      if (failure === undefined) this.#delivered(block, to);
+    });
   }
 
   /** Where the channel writes, or undefined when there is no such channel. */
@@ -1295,6 +1308,7 @@ export class ChannelService {
     to: { channelId: string; senderId: string },
     text: string,
     speaker?: string,
+    block?: string,
   ): Promise<ChannelFileOutcome> {
     const audience = this.#audience(target, to);
     if (typeof audience === "string")
@@ -1306,6 +1320,7 @@ export class ChannelService {
     const failure = await this.#enqueue(reader, () =>
       this.#sendParts(reader, session, to.senderId, parts),
     );
+    if (failure === undefined) this.#delivered(block, to);
     return failure === undefined
       ? { sent: true, via: this.#adapter(record.platform).name }
       : { sent: false, failed: true, reason: failure };
@@ -1341,6 +1356,7 @@ export class ChannelService {
     file: ChannelFile,
     caption: string,
     speaker?: string,
+    block?: string,
   ): Promise<ChannelFileOutcome> {
     const audience = this.#audience(target, to);
     if (typeof audience === "string")
@@ -1358,6 +1374,8 @@ export class ChannelService {
       await this.#enqueue(reader, () =>
         this.#sendParts(reader, session, to.senderId, [notice]),
       );
+      // The line said where the file is; `mirror` does not say it again.
+      this.#delivered(block, to);
       return {
         sent: false,
         failed: false,
@@ -1369,9 +1387,125 @@ export class ChannelService {
         send(to.senderId, file, (lead + caption).trimEnd()),
       ),
     );
+    if (failure === undefined) this.#delivered(block, to);
     return failure === undefined
       ? { sent: true, via: adapter.name }
       : { sent: false, failed: true, reason: failure };
+  }
+
+  /**
+   * An agent's words, or what Captain posted, to every sender on the list of each channel that has
+   * `mirror` on, is enabled, connected and writes into `target`; the same rules as `reply` and its
+   * queue, and nothing waits for a channel that is not connected. A sender that already has this
+   * `block` (`reply`, `push` or `sendFile` sent it, or an earlier `mirror`) is skipped, so nobody is
+   * sent a block twice. Never throws: a send the platform refuses is the channel's `lastError`.
+   * Resolves to how many senders it sent to.
+   */
+  async mirrorText(
+    target: StoredTarget,
+    block: string,
+    text: string,
+    speaker?: string,
+  ): Promise<number> {
+    return await this.#mirror(
+      target,
+      block,
+      async (reader, record, session, to) => {
+        const parts = this.#pieces(record, target, text, speaker);
+        if (parts.length === 0) return "none";
+        const failure = await this.#enqueue(reader, () =>
+          this.#sendParts(reader, session, to, parts),
+        );
+        return failure === undefined ? "sent" : "none";
+      },
+    );
+  }
+
+  /**
+   * A file an agent sent, to the same senders and on the same terms as `mirrorText`. A sender the
+   * file cannot go to (the platform sends no files, or refuses this one) is sent one line that names
+   * the file instead, in the channel's language.
+   */
+  async mirrorFile(
+    target: StoredTarget,
+    block: string,
+    file: ChannelFile,
+    caption: string,
+    speaker?: string,
+  ): Promise<number> {
+    return await this.#mirror(
+      target,
+      block,
+      async (reader, record, session, to) => {
+        const lead = this.#lead(target, speaker);
+        const name = nameOf(file.name, MAX_NAME);
+        const said = (key: "fileUnsupported" | "fileNotSent") =>
+          this.#enqueue(reader, () =>
+            this.#sendParts(reader, session, to, [
+              lead + phrase(record.language, key, { file: name }),
+            ]),
+          );
+        const send = session.sendFile;
+        if (send === undefined) {
+          await said("fileUnsupported");
+          return "noted";
+        }
+        const failure = await this.#enqueue(reader, () =>
+          this.#deliver(reader, "file", () =>
+            send(to, file, (lead + caption).trimEnd()),
+          ),
+        );
+        if (failure === undefined) return "sent";
+        await said("fileNotSent");
+        return "none";
+      },
+    );
+  }
+
+  async #mirror(
+    target: StoredTarget,
+    block: string,
+    send: (
+      reader: Reader,
+      record: ChannelRecord,
+      session: ChannelSession,
+      to: string,
+    ) => Promise<"sent" | "noted" | "none">,
+  ): Promise<number> {
+    const counts = await Promise.all(
+      [...this.#readers.values()].map(async (reader) => {
+        let sent = 0;
+        const record = this.#store.get(reader.id);
+        if (record === undefined || !record.mirror) return sent;
+        for (const senderId of record.allowedSenders) {
+          const to = { channelId: reader.id, senderId };
+          if (this.#told.has(told(block, to))) continue;
+          const audience = this.#audience(target, to);
+          if (typeof audience === "string") break;
+          const outcome = await send(
+            audience.reader,
+            audience.record,
+            audience.session,
+            senderId,
+          );
+          if (outcome !== "none") this.#delivered(block, to);
+          if (outcome === "sent") sent += 1;
+        }
+        return sent;
+      }),
+    );
+    return counts.reduce((sum, count) => sum + count, 0);
+  }
+
+  /** `block` has reached this sender: `mirror` leaves it out from now on. The oldest records go first. */
+  #delivered(
+    block: string | undefined,
+    to: { channelId: string; senderId: string },
+  ): void {
+    if (block === undefined) return;
+    this.#told.add(told(block, to));
+    if (this.#told.size > MAX_TOLD)
+      this.#told.delete(this.#told.values().next().value!);
   }
 
   /** Who an agent's words or file may go to: the sender's reader, connected, or why there is none. */
@@ -1629,6 +1763,14 @@ async function fetchImages(
     }
   }
   return { images, notes };
+}
+
+/** The record that a block of words or a file reached a sender. */
+function told(
+  block: string,
+  to: { channelId: string; senderId: string },
+): string {
+  return `${block}\n${to.channelId}\n${to.senderId}`;
 }
 
 /** Whether two targets name the same conversation. */

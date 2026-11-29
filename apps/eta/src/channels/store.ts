@@ -27,6 +27,8 @@ export interface ChannelRecord {
   senderNames: Record<string, string>;
   /** The gateway address the token goes with (WeChat); null for a platform with one address. */
   baseUrl: string | null;
+  /** What is said in the conversation the channel writes into also goes to every sender on the list. */
+  mirror: boolean;
   enabled: boolean;
   /** The platform's read position; null until enabling has dropped the backlog. */
   cursor: string | null;
@@ -46,6 +48,7 @@ interface Row {
   allowed_senders: string;
   sender_names: string;
   base_url: string | null;
+  mirror: number;
   enabled: number;
   cursor: string | null;
   last_message_at: number | null;
@@ -54,7 +57,7 @@ interface Row {
   updated_at: number;
 }
 
-const COLUMNS = `id, platform, name, target_kind, target_group_id, language, allowed_senders, sender_names, base_url, enabled, cursor,
+const COLUMNS = `id, platform, name, target_kind, target_group_id, language, allowed_senders, sender_names, base_url, mirror, enabled, cursor,
   last_message_at, dropped_count, created_at, updated_at`;
 
 const recordOf = (row: Row): ChannelRecord => ({
@@ -69,6 +72,7 @@ const recordOf = (row: Row): ChannelRecord => ({
   allowedSenders: JSON.parse(row.allowed_senders) as string[],
   senderNames: JSON.parse(row.sender_names) as Record<string, string>,
   baseUrl: row.base_url,
+  mirror: row.mirror === 1,
   enabled: row.enabled === 1,
   cursor: row.cursor,
   lastMessageAt: row.last_message_at,
@@ -112,14 +116,15 @@ export class ChannelStore {
     target: StoredTarget;
     language: ChannelLanguage;
     baseUrl?: string | undefined;
+    mirror: boolean;
     enabled: boolean;
   }): ChannelRecord {
     const id = randomUUID();
     const now = this.#now();
     this.#db
       .query(
-        `INSERT INTO channel (id, platform, name, target_kind, target_group_id, language, allowed_senders, sender_names, base_url, enabled, secret, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO channel (id, platform, name, target_kind, target_group_id, language, allowed_senders, sender_names, base_url, mirror, enabled, secret, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -131,6 +136,7 @@ export class ChannelStore {
         JSON.stringify(input.allowedSenders),
         JSON.stringify(input.senderNames),
         input.baseUrl ?? null,
+        input.mirror ? 1 : 0,
         input.enabled ? 1 : 0,
         seal(this.#key, input.token),
         now,
@@ -150,6 +156,7 @@ export class ChannelStore {
       target?: StoredTarget | undefined;
       language?: ChannelLanguage | undefined;
       baseUrl?: string | undefined;
+      mirror?: boolean | undefined;
       enabled?: boolean | undefined;
     },
   ): ChannelRecord | undefined {
@@ -162,7 +169,7 @@ export class ChannelStore {
     const target = patch.target ?? current.target;
     this.#db
       .query(
-        `UPDATE channel SET name = ?, allowed_senders = ?, sender_names = ?, target_kind = ?, target_group_id = ?, language = ?, base_url = ?, enabled = ?, cursor = ?, updated_at = ?
+        `UPDATE channel SET name = ?, allowed_senders = ?, sender_names = ?, target_kind = ?, target_group_id = ?, language = ?, base_url = ?, mirror = ?, enabled = ?, cursor = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -173,6 +180,7 @@ export class ChannelStore {
         target.kind === "group" ? target.id : null,
         patch.language ?? current.language,
         patch.baseUrl ?? current.baseUrl,
+        (patch.mirror ?? current.mirror) ? 1 : 0,
         (patch.enabled ?? current.enabled) ? 1 : 0,
         forget ? null : current.cursor,
         this.#now(),

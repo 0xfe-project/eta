@@ -143,6 +143,25 @@ test("the language is the interface's at first, and the one chosen is what is ad
   expect(called(app, "add")[0]).toContain('"language":"en"');
 });
 
+test("sending the conversation to the senders is off at first, and is added only when it is turned on", async () => {
+  const mirror = "label:Send this conversation to the allowed senders";
+  const app = await form();
+  expect(app.shows(mirror)).toBe(true);
+  await app.type("label:Name", "Ops");
+  await app.type("label:Bot token", "tg-token");
+  await app.press("label:Add channel");
+  await app.waitUntil(() => called(app, "add").length === 1);
+  expect(called(app, "add")[0]).not.toContain("mirror");
+
+  const second = await form();
+  await second.press(mirror);
+  await second.type("label:Name", "Ops");
+  await second.type("label:Bot token", "tg-token");
+  await second.press("label:Add channel");
+  await second.waitUntil(() => called(second, "add").length === 1);
+  expect(called(second, "add")[0]).toContain('"mirror":true');
+});
+
 test("choosing the other language from the menu is what is added", async () => {
   const app = await form();
   await chooseLanguage(app, "中文");

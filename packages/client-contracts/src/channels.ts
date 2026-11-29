@@ -86,6 +86,8 @@ export interface ChannelView {
   senderNames: Record<string, string>;
   /** The gateway address the token goes with, for a platform that has one (WeChat); absent for the others. Not a secret. */
   baseUrl?: string;
+  /** What is said in the conversation the channel writes into, from the moment this was turned on, also goes to every sender on `allowedSenders`: an agent's words and files, and what Captain posts. What the user writes, and what a channel brought in, does not. */
+  mirror: boolean;
   enabled: boolean;
   /** A token is saved. Its value is never in a view. */
   tokenSet: boolean;
@@ -175,6 +177,8 @@ export interface ChannelArgs {
     language?: ChannelLanguage;
     /** WeChat only: the gateway address the token goes with (https, under weixin.qq.com); absent is `https://ilinkai.weixin.qq.com`. */
     baseUrl?: string;
+    /** Absent is off. */
+    mirror?: boolean;
     enabled?: boolean;
   };
   /**
@@ -193,6 +197,7 @@ export interface ChannelArgs {
     language?: ChannelLanguage;
     /** WeChat only. Another address is another gateway: the read position starts over. */
     baseUrl?: string;
+    mirror?: boolean;
   };
   /** Unbinds the channel; the group it wrote into, and Captain's conversation, stay as they are. */
   remove: { channelId: string };

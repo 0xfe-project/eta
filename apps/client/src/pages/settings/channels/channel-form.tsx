@@ -84,6 +84,7 @@ export function ChannelForm(props: {
   const language = signal<ChannelLanguage>(
     channel?.language ?? startLanguage(formatLocale()),
   );
+  const mirror = signal(channel?.mirror ?? false);
   const wantsEnabled = signal(false);
   const busy = signal(false);
   const problem = signal("");
@@ -144,6 +145,7 @@ export function ChannelForm(props: {
     senderNames: names(),
     target: target(),
     language: language(),
+    mirror: mirror(),
   });
   const blocked = () => {
     const found = channel
@@ -380,6 +382,21 @@ export function ChannelForm(props: {
               />
             </View>
           </FormField>
+          <View style={{ gap: space[4] }}>
+            <View style={{ ...row, gap: space[16] }}>
+              <Label style={{ flex: 1, minWidth: 0 }}>
+                {uiText("channelMirror")}
+              </Label>
+              <ToggleSwitch
+                label={uiText("channelMirror")}
+                checked={mirror()}
+                onChange={mirror.set}
+              />
+            </View>
+            <Label variant="small" tone="muted">
+              {uiText("channelMirrorHint")}
+            </Label>
+          </View>
           <View style={{ gap: space[4] }}>
             <Label variant="small" weight={weight.strong}>
               {uiText("channelTarget")}

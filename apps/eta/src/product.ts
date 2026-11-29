@@ -918,6 +918,14 @@ export function createProduct(options: {
       ? { kind: "captain" }
       : { kind: "group", id: conversation.id };
   };
+  // The name of the agent that wrote a reply, as it is now when the words go out; with none, they go unnamed.
+  const speakerOf = (replyId: string): string | undefined => {
+    const agentId = timeline.get(replyId)?.agentId;
+    return (
+      (agentId == null ? undefined : agents.get(agentId)?.name.trim()) ||
+      undefined
+    );
+  };
   // A reply that answers a message a channel wrote (its thread's root carries `data.channel`, which
   // only the host writes) goes back to that message's sender. Anything else goes nowhere.
   const channelOf = (run: {
@@ -945,46 +953,75 @@ export function createProduct(options: {
     };
     if (typeof channelId !== "string" || typeof senderId !== "string")
       return undefined;
-    // The name is the agent's now, read as the reply goes out; with none, the words go unnamed.
-    const speaker =
-      reply?.agentId == null
-        ? undefined
-        : agents.get(reply.agentId)?.name.trim();
     return {
       target,
       to: { channelId, senderId },
-      speaker: speaker || undefined,
+      speaker: speakerOf(run.replyId),
     };
   };
-  const replyToChannel = (run: {
+  // An agent's words go back to the sender they answer, and to every sender of the channels that
+  // mirror this conversation (the sender they answer has them already, and is skipped there).
+  const sayToChannels = async (run: {
     replyId: string;
     conversationId: string;
     said: string;
-  }): void => {
+  }): Promise<void> => {
+    const channels = made.channels;
+    if (channels === undefined) return;
+    const block = `${run.replyId}:text`;
     const via = channelOf(run);
-    if (via === undefined) return;
-    void made.channels?.reply(via.target, via.to, run.said, via.speaker);
+    if (via !== undefined)
+      await channels.reply(via.target, via.to, run.said, via.speaker, block);
+    const target = channelTargetOf(run.conversationId);
+    if (target !== undefined)
+      await channels.mirrorText(
+        target,
+        block,
+        run.said,
+        speakerOf(run.replyId),
+      );
   };
-  // A file an agent sent: to the same sender as its words would go to, and to nobody otherwise.
+  // A file an agent sent: to the sender its words would go to; and to every sender of the channels
+  // that mirror this conversation, which also makes up for a send to that sender that did not work.
   const channelFile = async (run: {
     replyId: string;
     conversationId: string;
+    messageId: string;
     file: ChannelFile;
     caption: string;
   }): Promise<string> => {
+    const channels = made.channels;
+    const block = `${run.messageId}:file`;
     const via = channelOf(run);
-    if (via === undefined || made.channels === undefined)
-      return "Not sent to a chat app: this turn was not started by a message from one.";
-    const outcome = await made.channels.sendFile(
-      via.target,
-      via.to,
-      run.file,
-      run.caption,
-      via.speaker,
-    );
-    return outcome.sent
-      ? `Also sent to the sender's direct chat on ${outcome.via}.`
-      : `Not sent to the chat app: ${outcome.reason}.`;
+    let said =
+      "Not sent to a chat app: this turn was not started by a message from one.";
+    if (via !== undefined && channels !== undefined) {
+      const outcome = await channels.sendFile(
+        via.target,
+        via.to,
+        run.file,
+        run.caption,
+        via.speaker,
+        block,
+      );
+      said = outcome.sent
+        ? `Also sent to the sender's direct chat on ${outcome.via}.`
+        : `Not sent to the chat app: ${outcome.reason}.`;
+    }
+    const target = channelTargetOf(run.conversationId);
+    const mirrored =
+      channels === undefined || target === undefined
+        ? 0
+        : await channels.mirrorFile(
+            target,
+            block,
+            run.file,
+            run.caption,
+            speakerOf(run.replyId),
+          );
+    return mirrored === 0
+      ? said
+      : `${said} Mirrored to ${mirrored} chat account${mirrored === 1 ? "" : "s"}.`;
   };
   // The sender of a channel message sees "typing" from when its reply starts until it ends, whatever way.
   const typing = new Map<string, () => void>();
@@ -1000,7 +1037,7 @@ export function createProduct(options: {
         typing.delete(run.replyId);
         if (run.status !== "done") return;
         made.captain?.replyEnded(run.replyId);
-        replyToChannel(run);
+        return sayToChannels(run);
       },
     },
   ]);

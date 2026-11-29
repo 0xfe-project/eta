@@ -55,6 +55,7 @@ const channel = (patch: Partial<ChannelView> = {}): ChannelView => ({
   language: "en",
   allowedSenders: ["111"],
   senderNames: {},
+  mirror: false,
   enabled: false,
   tokenSet: true,
   status: "disabled",
@@ -294,6 +295,20 @@ test("a new channel starts in the language the interface is in, and a saved one 
 test("adding sends the language chosen, in Chinese as well as English", () => {
   expect(addArgs(form).language).toBe("en");
   expect(addArgs({ ...form, language: "zh" }).language).toBe("zh");
+});
+
+test("adding sends mirror only when it is on, and an edit sends it only when it changed", () => {
+  expect("mirror" in addArgs(form)).toBe(false);
+  expect(addArgs({ ...form, mirror: true }).mirror).toBe(true);
+  expect(updateArgs(channel(), { ...edit, mirror: false })).toBeUndefined();
+  expect(updateArgs(channel(), edit)).toBeUndefined();
+  expect(updateArgs(channel(), { ...edit, mirror: true })).toEqual({
+    channelId: "c1",
+    mirror: true,
+  });
+  expect(
+    updateArgs(channel({ mirror: true }), { ...edit, mirror: false }),
+  ).toEqual({ channelId: "c1", mirror: false });
 });
 
 test("an edit sends the language only when it changed", () => {
