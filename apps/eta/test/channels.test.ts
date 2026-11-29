@@ -2321,7 +2321,7 @@ describe("answering back", () => {
   });
 
   it("sends nothing once the channel is off, or the sender is off the list", async () => {
-    const hold = gate();
+    let hold = gate();
     const { models, requests } = scriptedModels(async () => {
       await hold.opened;
       return say("too late");
@@ -2342,12 +2342,16 @@ describe("answering back", () => {
     await pause();
     expect(t.bot.sent()).toEqual([]);
 
-    // Turned on again, a sender who was taken off the list while the agent thought gets nothing.
+    // Turned on again, a sender who was taken off the list while the agent thought gets nothing. The
+    // agent is held again, or a fast machine has it answered before the list changes.
+    hold = gate();
+    const asked = requests.length;
     await t.call("setEnabled", { channelId: off.id, enabled: true });
     await t.channels.tick();
     t.bot.updates.push(dm(3, 42, "back again"));
     await t.channels.tick();
     await until(() => t.external().length === 3);
+    await until(() => requests.length > asked);
     const answered = () =>
       t.w
         .rows(t.conversationId)
@@ -2355,6 +2359,7 @@ describe("answering back", () => {
         .length;
     const before = answered();
     await t.call("update", { channelId: off.id, allowedSenders: ["43"] });
+    hold.open();
     await until(() => answered() > before);
     await pause();
     expect(sentTo(t, 42)).toEqual([]);
