@@ -48,9 +48,21 @@ const PHRASES = {
     en: "To change it before accepting, open it in eta.",
     zh: "要先修改再接受,请在 eta 里打开。",
   },
-  draftDecideInEta: {
-    en: "Accept, change or discard it in eta.",
-    zh: "请在 eta 里接受、修改或丢弃。",
+  draftDecideByCommand: {
+    en: "Reply /accept {code} to accept it or /discard {code} to discard it. To change it first, open it in eta.",
+    zh: "回复 /accept {code} 接受,回复 /discard {code} 丢弃。要先修改,请在 eta 里打开。",
+  },
+  draftWhich: {
+    en: "Several drafts are waiting. Say which one, with its code:",
+    zh: "有多份草稿在等,请带上草稿码说明是哪一份:",
+  },
+  acceptCommand: {
+    en: "Accept a task draft, with its code (the code can be left out when only one waits)",
+    zh: "接受任务草稿,带上草稿码(只有一份在等时可省略)",
+  },
+  discardCommand: {
+    en: "Discard a task draft, with its code (the code can be left out when only one waits)",
+    zh: "丢弃任务草稿,带上草稿码(只有一份在等时可省略)",
   },
   accept: { en: "Accept", zh: "接受" },
   discard: { en: "Discard", zh: "丢弃" },

@@ -110,10 +110,22 @@ const MAX_TOAST = 200;
 /** The longest description a command in a platform's menu has (Telegram: 256). */
 const MAX_COMMAND_DESCRIPTION = 256;
 
-/** The bot's command menu. `/start`, which a platform sends when a person first opens the bot, answers like `/help`. */
-const commandsIn = (language: ChannelLanguage): ChannelCommand[] => [
+/**
+ * The bot's command menu. `/start`, which a platform sends when a person first opens the bot, answers like `/help`.
+ * A platform with no buttons also has `/accept` and `/discard`, the way to decide a task draft there.
+ */
+const commandsIn = (
+  language: ChannelLanguage,
+  buttons: boolean,
+): ChannelCommand[] => [
   { name: "help", description: phrase(language, "helpCommand") },
   { name: "pending", description: phrase(language, "pendingCommand") },
+  ...(buttons
+    ? []
+    : [
+        { name: "accept", description: phrase(language, "acceptCommand") },
+        { name: "discard", description: phrase(language, "discardCommand") },
+      ]),
 ];
 
 /** The menu entry of a group member: their real name is not translated. */
@@ -874,7 +886,10 @@ export class ChannelService {
       record.target.kind === "group"
         ? memberCommands(this.#options.members(record.target.id))
         : [];
-    const builtIn = commandsIn(record.language);
+    const builtIn = commandsIn(
+      record.language,
+      this.#adapter(record.platform).buttons !== false,
+    );
     const room = Math.max(0, max - builtIn.length);
     return {
       commands: [
@@ -938,6 +953,7 @@ export class ChannelService {
     message: ChannelMessage,
   ): Promise<void> {
     const name = message.command?.name;
+    const buttons = this.#adapter(record.platform).buttons !== false;
     if (
       message.command !== undefined &&
       name?.startsWith("to_") === true &&
@@ -950,7 +966,6 @@ export class ChannelService {
       const prompts = this.#options.decisions.pending(
         await this.#conversationOf(record.target),
       );
-      const buttons = this.#adapter(record.platform).buttons !== false;
       if (prompts.length === 0)
         await this.#say(
           reader,
@@ -970,6 +985,21 @@ export class ChannelService {
       }
       return;
     }
+    if (!buttons && (name === "accept" || name === "discard")) {
+      let told: string;
+      try {
+        told = await this.#options.decisions.decideByCode(
+          name,
+          message.command?.args.split(/\s+/)[0] ?? "",
+          await this.#conversationOf(record.target),
+          record.language,
+        );
+      } catch (error) {
+        told = error instanceof Error ? error.message : String(error);
+      }
+      await this.#say(reader, session, message.senderId, told);
+      return;
+    }
     const known = name === "help" || name === "start";
     await this.#say(
       reader,
@@ -984,7 +1014,7 @@ export class ChannelService {
           : []),
         phrase(record.language, "commands"),
         ...[
-          ...commandsIn(record.language),
+          ...commandsIn(record.language, buttons),
           ...(record.target.kind === "group"
             ? memberCommands(this.#options.members(record.target.id)).map(
                 ({ alias, member }) =>

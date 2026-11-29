@@ -14,8 +14,11 @@
  * - Typing: while an agent writes the reply to a message, the sender's chat shows "typing" (`sendtyping` with
  *   the `typing_ticket` `getconfig` gave for that sender), again every 4 seconds, and the mark is taken away when
  *   the turn ends however it ends; no ticket, no mark; a failure to show it is a warning and nothing else.
- * - Talking back: `/help`, `/pending` and `/to_<name>` work as typed commands; a draft and a question are
- *   words only, pointing at eta.
+ * - Talking back: `/help`, `/pending` and `/to_<name>` work as typed commands; a draft is words with the code
+ *   that names it, and a question is words pointing at eta.
+ * - Deciding a draft: `/accept <code>` and `/discard <code>` do what the buttons do elsewhere, for the draft the
+ *   code names and no other; with no code, the one draft that waits; several are listed and left alone; a code that
+ *   names nothing says so; a sender who is not listed changes nothing.
  */
 import type {
   ChannelArgs,
@@ -26,7 +29,9 @@ import type {
 import type { ChannelFetch } from "../src/channels/service";
 import type { ChannelsTuning } from "../src/product";
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { createDecisions } from "../src/channels/decisions";
 import { until } from "./support/client";
 import { call, gate, HANG, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
@@ -1068,6 +1073,219 @@ describe("showing typing", () => {
   });
 });
 
+describe("deciding a task draft by command", () => {
+  const taskCount = (t: Awaited<ReturnType<typeof setup>>) =>
+    (
+      t.w.host.db
+        .query<{ n: number }, []>("SELECT COUNT(*) AS n FROM task")
+        .get() as { n: number }
+    ).n;
+  /** A group with Ada, a token for ANN (she wrote once), and a draft for each title, offered to her. */
+  async function waiting(titles: string[]) {
+    const t = await setup();
+    const { agents, group } = await t.withMembers(["Ada"]);
+    let next = 1;
+    const say = async (text: string, from = ANN) => {
+      const before = t.gw.sent().length;
+      t.gw.push(dm(next++, from, text));
+      await t.channels.tick();
+      await until(() => t.gw.sent().length === before + 1);
+      return t.gw.sent().at(-1)!.text;
+    };
+    await say("/pending");
+    for (const title of titles)
+      t.w.host.product.board.draft({
+        conversationId: group.id,
+        agentId: agents[0]!.id,
+        draft: { title, goal: "g", acceptance: "a", workspace: "local" },
+      });
+    await until(() => t.gw.sent().length === 1 + titles.length);
+    const offered = (title: string) =>
+      t.gw.sent().find((sent) => sent.text.includes(title))!.text;
+    const codeOf = (title: string) =>
+      /\/accept ([0-9a-f]+) to accept/.exec(offered(title))![1]!;
+    return { t, agents, group, say, offered, codeOf };
+  }
+
+  it("puts the draft's code and the two commands in the words that offer it", async () => {
+    const { t, offered, codeOf } = await waiting(["Fix login"]);
+    const code = codeOf("Fix login");
+    expect(code).toMatch(/^[0-9a-f]{4,}$/);
+    expect(offered("Fix login")).toContain(
+      `Reply /accept ${code} to accept it or /discard ${code} to discard it. To change it first, open it in eta.`,
+    );
+    // /pending offers it again, with the same code.
+    t.gw.push(dm(50, ANN, "/pending"));
+    await t.channels.tick();
+    expect(t.gw.sent().at(-1)!.text).toBe(offered("Fix login"));
+  });
+
+  it("accepts the draft the code names, once, and says it is gone after", async () => {
+    const { t, say, codeOf } = await waiting(["Fix login"]);
+    expect(await say(`/accept ${codeOf("Fix login")}`)).toBe(
+      "Accepted: #1 Fix login",
+    );
+    expect(taskCount(t)).toBe(1);
+    expect(await say(`/accept ${codeOf("Fix login")}`)).toBe(
+      "That draft is not here any more",
+    );
+    expect(taskCount(t)).toBe(1);
+  });
+
+  it("discards the draft the code names and makes no task", async () => {
+    const { t, say, codeOf } = await waiting(["Fix login"]);
+    expect(await say(`/discard ${codeOf("Fix login")}`)).toBe(
+      "Discarded, no task was made",
+    );
+    expect(taskCount(t)).toBe(0);
+    expect(await say("/discard")).toBe("Nothing is waiting for you.");
+  });
+
+  it("takes the one draft that waits when there is no code, and answers in the channel's language", async () => {
+    const { t, say } = await waiting(["Fix login"]);
+    await t.call("update", {
+      channelId: t.channels.list()[0]!.id,
+      language: "zh",
+    });
+    await t.channels.tick();
+    expect(await say("/accept")).toBe("已接受:#1 Fix login");
+    expect(taskCount(t)).toBe(1);
+  });
+
+  it("does not choose between several drafts: it lists their codes, and a code decides only its own", async () => {
+    const { t, say, codeOf } = await waiting(["Alpha task", "Beta task"]);
+    const asked = await say("/accept");
+    expect(asked).toContain("Several drafts are waiting");
+    expect(asked).toContain(`/accept ${codeOf("Alpha task")} - Alpha task`);
+    expect(asked).toContain(`/accept ${codeOf("Beta task")} - Beta task`);
+    expect(taskCount(t)).toBe(0);
+    expect(codeOf("Alpha task")).not.toBe(codeOf("Beta task"));
+
+    // The code of the second still names it after the first is decided.
+    expect(await say(`/discard ${codeOf("Alpha task")}`)).toBe(
+      "Discarded, no task was made",
+    );
+    expect(await say(`/accept ${codeOf("Beta task")}`)).toBe(
+      "Accepted: #1 Beta task",
+    );
+    expect(taskCount(t)).toBe(1);
+  });
+
+  it("says a code that names nothing names nothing: unknown, too short, or another conversation's", async () => {
+    const { t, say, codeOf, agents } = await waiting(["Fix login"]);
+    expect(await say("/accept ffff")).toBe("That draft is not here any more");
+    expect(await say(`/accept ${codeOf("Fix login").slice(0, 2)}`)).toBe(
+      "That draft is not here any more",
+    );
+    expect(taskCount(t)).toBe(0);
+
+    // A draft of a conversation the channel does not write into is not reachable from it.
+    const project = await t.w.project();
+    const other = await t.w.group(project.id, [agents[0]!.id], "other");
+    t.w.host.product.board.draft({
+      conversationId: other.id,
+      agentId: agents[0]!.id,
+      draft: {
+        title: "Elsewhere",
+        goal: "g",
+        acceptance: "a",
+        workspace: "local",
+      },
+    });
+    const row = t.w.host.db
+      .query<{ id: string }, []>(
+        "SELECT id FROM message WHERE kind = 'task_draft' AND data LIKE '%Elsewhere%'",
+      )
+      .get()!;
+    const elsewhere = createHash("sha256")
+      .update(row.id)
+      .digest("hex")
+      .slice(0, 8);
+    expect(await say(`/accept ${elsewhere}`)).toBe(
+      "That draft is not here any more",
+    );
+    expect(taskCount(t)).toBe(0);
+  });
+
+  it("does nothing for a sender who is not listed", async () => {
+    const { t, codeOf } = await waiting(["Fix login"]);
+    const channel = t.channels.list()[0]!;
+    const before = t.gw.sent().length;
+    t.gw.push(dm(60, BO, `/accept ${codeOf("Fix login")}`));
+    await t.channels.tick();
+    await pause();
+    expect(t.gw.sent()).toHaveLength(before);
+    expect(taskCount(t)).toBe(0);
+    expect(t.view(channel.id).droppedCount).toBe(1);
+  });
+
+  it("lists /accept and /discard in /help, and they are not offered as words when a platform has buttons", async () => {
+    const { say } = await waiting([]);
+    const help = await say("/help");
+    expect(help).toMatch(/\/accept - Accept a task draft/);
+    expect(help).toMatch(/\/discard - Discard a task draft/);
+  });
+
+  it("names a draft with a longer code when another draft's starts the same", () => {
+    const hashOf = (id: string) =>
+      createHash("sha256").update(id).digest("hex").slice(0, 16);
+    const seen = new Map<string, string>();
+    let pair: [string, string] | undefined;
+    for (let i = 0; pair === undefined; i += 1) {
+      const id = `draft-${i}`;
+      const head = hashOf(id).slice(0, 4);
+      const other = seen.get(head);
+      if (other === undefined) seen.set(head, id);
+      else pair = [other, id];
+    }
+    const [one, two] = pair;
+    const confirmed: string[] = [];
+    const rows = [one, two].map((id) => ({
+      id,
+      conversationId: "c1",
+      data: { title: id, description: "" },
+    })) as unknown as MessageView[];
+    const decisions = createDecisions({
+      board: {
+        confirmDraft: ({ messageId }) => {
+          confirmed.push(messageId);
+          return { task: { number: 1, title: messageId } };
+        },
+        discardDraft: () => ({}),
+      },
+      timeline: {
+        get: (id) => rows.find((row) => row.id === id),
+        pendingDraftsBefore: () => rows,
+      },
+      inbox: { list: () => [] },
+      answer: () => Promise.resolve({ answered: true }),
+    });
+    const codes = rows.map(
+      (row) =>
+        /\/accept ([0-9a-f]+) to accept/.exec(
+          decisions.draftPrompt(row)("en", false).text,
+        )![1]!,
+    );
+    expect(codes[0]).not.toBe(codes[1]);
+    for (const [index, code] of codes.entries()) {
+      expect(code.length).toBeGreaterThan(4);
+      expect(hashOf(rows[index]!.id).startsWith(code)).toBe(true);
+    }
+    return (async () => {
+      // The shared four characters name both, so nothing is decided.
+      const shared = hashOf(one).slice(0, 4);
+      expect(
+        await decisions.decideByCode("accept", shared, "c1", "en"),
+      ).toContain("Several drafts are waiting");
+      expect(confirmed).toEqual([]);
+      expect(
+        await decisions.decideByCode("accept", codes[1]!, "c1", "en"),
+      ).toBe(`Accepted: #1 ${two}`);
+      expect(confirmed).toEqual([two]);
+    })();
+  });
+});
+
 describe("talking back", () => {
   it("answers /help as text that says to type the commands, in the channel's language, and writes nothing", async () => {
     const t = await setup();
@@ -1113,7 +1331,7 @@ describe("talking back", () => {
     expect(t.view(channel.id).droppedCount).toBe(1);
   });
 
-  it("offers a task draft as words that point at eta, with no buttons, and /pending offers it again", async () => {
+  it("offers a task draft as words with its code and the commands that decide it, with no buttons, and /pending offers it again", async () => {
     const t = await setup();
     const { agents, group } = await t.withMembers(["Ada"]);
     t.gw.push(dm(1, ANN, "/pending"));
@@ -1136,7 +1354,8 @@ describe("talking back", () => {
     const offered = t.gw.sent()[1]!;
     expect(offered.to).toBe(ANN);
     expect(offered.text).toContain("Fix login");
-    expect(offered.text).toContain("Accept, change or discard it in eta.");
+    expect(offered.text).toContain("/accept ");
+    expect(offered.text).toContain("open it in eta");
     expect(offered.text).not.toMatch(/button|press|tap/i);
     // The body of the request has no buttons: WeChat takes text only.
     expect(JSON.stringify(t.gw.of("sendmessage")[1]!.body)).not.toContain(

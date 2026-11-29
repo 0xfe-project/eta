@@ -1472,6 +1472,34 @@ describe("talking back", () => {
     expect(cursorOf(t, channel.id)).toBe("5");
   });
 
+  it("keeps Telegram as it was: no /accept or /discard in the menu, in /help or in a draft's words, and they are no commands", async () => {
+    const t = await setup();
+    const { draft } = await inGroup(t);
+    const row = draft();
+    await until(() => t.bot.sent().length === 1);
+    const offered = t.bot.sent()[0]!;
+    expect(String(offered.text)).toContain(
+      "To change it before accepting, open it in eta.",
+    );
+    expect(String(offered.text)).not.toContain("/accept");
+    expect(buttonsOf(offered)).toEqual([
+      { text: "Accept", callback_data: `d:${row.id}:y` },
+      { text: "Discard", callback_data: `d:${row.id}:n` },
+    ]);
+    t.bot.updates.push(dm(1, 42, "/help"), dm(2, 42, "/accept"));
+    await t.channels.tick();
+    const [help, accept] = t.bot.sent().slice(1);
+    expect(String(help!.text)).not.toContain("/accept");
+    expect(String(help!.text)).not.toContain("/discard");
+    expect(String(accept!.text)).toContain("There is no command /accept.");
+    expect(
+      (t.bot.of("setMyCommands")[0]!.commands as { command: string }[]).map(
+        (c) => c.command,
+      ),
+    ).toEqual(["help", "pending", "to_ada"]);
+    expect(tasks(t)).toEqual({ n: 0 });
+  });
+
   it("drops /help from a sender who is not listed: no reply, counted", async () => {
     const t = await setup();
     const channel = await t.add();
