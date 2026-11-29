@@ -215,6 +215,27 @@ test("task comment @ mentions exclude cross-machine external agents", async () =
   expect(app.shows("label:Mention DaemonAcp")).toBe(false);
 });
 
+// DaemonAcp, on gpu-box, owns a home on studio: it stays, guests are judged by studio.
+test("a home group's invite, executor and @ lists keep the owner and judge guests by machine", async () => {
+  const invite = await openPage("invite-home");
+  await invite.waitFor("label:GpuGuest");
+  expect(invite.enabled("label:ExtMissingModel")).toBe(true);
+  expect(invite.enabled("label:GpuGuest")).toBe(false);
+  expect(invite.texts()).toContain("Only on gpu-box");
+  const task = await openPage("new-task-home");
+  await task.waitFor("label:Executor");
+  await task.press("label:Executor");
+  await task.waitFor("label:PrimaryClaude");
+  expect(task.shows("label:DaemonAcp")).toBe(true);
+  const detail = await openPage("task-detail-home");
+  await detail.waitFor("label:Comment");
+  await detail.type("label:Comment", "@");
+  await detail.waitFor("label:Mention Ada");
+  expect(detail.shows("label:Mention DaemonAcp")).toBe(true);
+  expect(detail.shows("label:Mention PrimaryClaude")).toBe(true);
+  expect(detail.shows("label:Mention GpuGuest")).toBe(false);
+});
+
 test("modelWarning shows See it in Runtimes instead of Go to model services for external runtimes", async () => {
   const ext = await openPage("edit-ext-missing-model");
   await ext.waitFor(
