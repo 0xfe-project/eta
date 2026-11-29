@@ -42,10 +42,10 @@ export function checkExternalMachineRequired(
  * external runtimes. Returns a clear, actionable message when forbidden, or `undefined` when OK.
  *
  * - Built-in `"eta"` agents are unconstrained.
- * - On an `agent_home` project: only the owning agent may run there (its home directory row lives
+ * - On an `agent_home` project: the owning agent may always run there (its home directory row lives
  *   on primary while its external sessions run on `agent.machineId`).
- * - On any regular project: an external agent may participate or run only when pinned to the
- *   project's own machine.
+ * - On any other project, and on another agent's `agent_home`: an external agent may participate
+ *   or run only when pinned to the project's own machine.
  */
 export function externalAgentProjectError(
   agent: Pick<AgentRecord, "id" | "name" | "runtime" | "machineId">,
@@ -55,8 +55,6 @@ export function externalAgentProjectError(
   const block = externalAgentProjectBlock(agent, project);
   if (block === "unpinned")
     return `${agent.name} runs on ${agent.runtime} and must be pinned to a machine`;
-  if (block === "foreign_home")
-    return `${agent.name} runs on ${agent.runtime} and cannot be used in another agent's home workspace`;
   if (block === "other_machine")
     return `${agent.name} runs on ${agent.runtime} (${machineLabel(machines, agent.machineId!)}), so it cannot be used in a project on ${machineLabel(machines, project.machineId)}`;
   return undefined;
@@ -105,7 +103,7 @@ export function checkExternalMachineChange(
     const project = deps.projects.get(conversation.projectId);
     if (
       project === undefined ||
-      project.kind === "agent_home" ||
+      (project.kind === "agent_home" && project.ownerAgentId === before.id) ||
       project.machineId === nextMachineId
     )
       continue;

@@ -85,8 +85,6 @@ export function projectBlockNote(
       : externalAgentProjectBlock(agent, project);
   if (block === "unpinned")
     return localizedText("Not pinned to a machine", "未固定机器");
-  if (block === "foreign_home")
-    return localizedText("Only in its own workspace", "仅限自己的工作区");
   if (block === "other_machine")
     return onlyOnMachineNote(agent, project!.machineId, machines);
   return undefined;

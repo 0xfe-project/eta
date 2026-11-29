@@ -388,18 +388,17 @@ export function isExternalRuntime(runtime: AgentRuntime): boolean {
 }
 
 /** Why an external agent cannot be in a project: the host and the clients read it the same way. */
-export type ExternalAgentProjectBlock =
-  | "unpinned"
-  | "foreign_home"
-  | "other_machine";
+export type ExternalAgentProjectBlock = "unpinned" | "other_machine";
 
 /**
  * Whether an agent is forbidden from a project under the single-machine bounds of external
  * runtimes, or undefined when it may be there. Built-in `"eta"` agents are never blocked.
  *
  * - An external agent not pinned to a machine is blocked everywhere.
- * - On an `agent_home` project only its owner may be present.
- * - On any other project it must be pinned to the project's own machine.
+ * - On an `agent_home` project its owner is always allowed: the home row lives on primary while the
+ *   owner's own sessions run on its machine.
+ * - Anywhere else, including another agent's `agent_home`, it must be pinned to the project's own
+ *   machine.
  */
 export function externalAgentProjectBlock(
   agent: Pick<AgentView, "id" | "runtime" | "machineId">,
@@ -407,8 +406,8 @@ export function externalAgentProjectBlock(
 ): ExternalAgentProjectBlock | undefined {
   if (!isExternalRuntime(agent.runtime)) return undefined;
   if (agent.machineId === null) return "unpinned";
-  if (project.kind === "agent_home")
-    return project.ownerAgentId === agent.id ? undefined : "foreign_home";
+  if (project.kind === "agent_home" && project.ownerAgentId === agent.id)
+    return undefined;
   return agent.machineId === project.machineId ? undefined : "other_machine";
 }
 

@@ -440,15 +440,35 @@ describe("external runtime rule 2: single-machine only, no cross-machine use", (
       agentId: primaryClaude.id,
     });
 
-    // Another agent's home workspace takes no external agent, on its machine or off it.
+    // Another agent's home workspace sits on primary: it takes an external agent pinned there and
+    // refuses one pinned elsewhere, like any other project.
     const adaHome = await r.group(ada.homeProjectId, [ada.id]);
-    for (const agent of [primaryClaude, laptopAcp])
-      await expect(
-        r.client.call("conversations", "invite", {
-          conversationId: adaHome.id,
-          agentId: agent.id,
-        }),
-      ).rejects.toThrow(/another agent's home workspace/);
+    await r.client.call("conversations", "invite", {
+      conversationId: adaHome.id,
+      agentId: primaryClaude.id,
+    });
+    await expect(
+      r.client.call("conversations", "invite", {
+        conversationId: adaHome.id,
+        agentId: laptopAcp.id,
+      }),
+    ).rejects.toThrow(/laptop.*desk/);
+
+    // A guest of another agent's home counts for machine changes: it cannot move off primary.
+    const guest = await r.agent("HomeGuest", {
+      runtime: "claude",
+      machineId: primaryId,
+    });
+    await r.client.call("conversations", "invite", {
+      conversationId: adaHome.id,
+      agentId: guest.id,
+    });
+    await expect(
+      r.client.call("agents", "update", {
+        agentId: guest.id,
+        machineId: daemonId,
+      }),
+    ).rejects.toThrow(/cannot be pinned to laptop/);
 
     // Captain propose_group refuses cross-machine external agents on existing and new directories.
     const { conversationId: captain } = await r.host.product.captain.direct();
