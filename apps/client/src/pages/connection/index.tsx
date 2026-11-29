@@ -491,11 +491,18 @@ export function Connection(props: {
                 <If
                   when={desktop()}
                   else={
-                    <Label tone="mutedInk">
-                      {remoteFailure()
-                        ? remoteReason()
-                        : uiText("thePhoneIsOnlyAScreen")}
-                    </Label>
+                    <View style={{ gap: space[4] }}>
+                      <Label tone="mutedInk">
+                        {remoteFailure()
+                          ? remoteReason()
+                          : uiText("thePhoneIsOnlyAScreen")}
+                      </Label>
+                      <If when={remoteFailure() && detail()}>
+                        <Label variant="caption" tone="muted">
+                          {detail()}
+                        </Label>
+                      </If>
+                    </View>
                   }
                 >
                   <View style={{ gap: space[8] }}>
@@ -559,7 +566,7 @@ export function Connection(props: {
                   paddingHorizontal: space[16],
                 }}
               >
-                <If when={tablet() && !remoteFailure()}>
+                <If when={tablet()}>
                   <Button
                     label={scanLabel()}
                     size={control.touch}
@@ -576,9 +583,6 @@ export function Connection(props: {
                       ? uiText("flatpakLocalHostFooter")
                       : uiText("theTwoKeepSeparateDataSwitching")}
                   </Label>
-                </If>
-                <If when={tablet() && remoteFailure()}>
-                  <View style={{ flex: 1 }} />
                 </If>
                 <View style={{ ...row, gap: space[8] }}>
                   <If when={props.onCancel}>
