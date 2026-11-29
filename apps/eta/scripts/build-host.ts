@@ -13,6 +13,8 @@
  *   cpa/            CLIProxyAPI for this platform, and `cpa-launcher` next to it
  *   daemon/         eta-daemon for every platform, compressed, with its manifest
  *
+ * and the worker threads' modules, each an entry of the compile beside the host's.
+ *
  * The host is the same build as the daemons it carries: it takes their version from their manifest
  * (`ETA_DAEMON_VERSION`, or what `apps/daemon/scripts/build.ts` makes of the commit) and the commit
  * from git, by `--define` (`apps/eta/src/version.ts`). `ETA_HOST_UPSTREAM` is the repository the
@@ -80,7 +82,7 @@ const server = (await import(Bun.resolveSync("@cpajs/cpa/server", app))) as {
 const cpa = server.resolveBinary().path;
 const launcher = join(dirname(cpa), "cpa-launcher");
 
-const entry = await writeEmbedded({
+const entries = await writeEmbedded({
   out: join(app, "out", "embed"),
   web,
   daemons,
@@ -105,6 +107,6 @@ const defines = [
     : []),
 ].flatMap((define) => ["--define", define]);
 const outfile = process.platform === "win32" ? "eta-host.exe" : "eta-host";
-await $`${bunExecutable()} build --compile --target=bun ${defines} ${externals} ${entry} --outfile ${join(out, outfile)}`;
+await $`${bunExecutable()} build --compile --target=bun ${defines} ${externals} ${entries} --outfile ${join(out, outfile)}`;
 
 console.log(`built the host ${version} in ${out}`);
