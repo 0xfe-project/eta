@@ -11,7 +11,7 @@
 本设计让 eta 客户端自身能：
 
 1. **浏览项目文件**：目录树/清单 + 文件内容只读查看。
-2. **运行命令**：在项目目录跑一次性命令并看到输出。
+2. **运行命令**：本机项目在 Files 页开一个交互 shell（键入即进该 shell）。不在这台机器上的项目没有终端，也不留一次性运行按钮。host 上的 `projects.run` 仍在，Files 页不再调用它。
 
 边界（任务描述已定）：遵循现有机器/权限模型——文件与命令属于某台机器上的某个项目；不绕过现有任务/确认机制；Artifacts 面板语义不变。
 
@@ -19,16 +19,16 @@
 
 Lody 是共享工作区产品：任意 ACP agent + 机器经 daemon 接入，桌面/移动/Web/CLI 多端派活。eta 与它同族（都有 daemon 机器模型），但 eta 是自托管单主机、四端共用一套 client 代码。值得借鉴的交互与其在 eta 里的对应（下列交互逐条核对自其 `site-docs/content/docs/` 原文：`file-list` / `terminal` / `session-tabs` / `worktrees` / `local-project` / `diff-viewer` 六篇）：
 
-| Lody 做法                                                                                                                                                                                          | eta 里的对应与取舍                                                                                                                                                                                                                        |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 会话旁直接浏览工作区文件、看 per-turn / 全会话 diff，行级评论，PR+CI 状态                                                                                                                          | eta 已有 worktree 化任务（`apps/eta/src/tasks/workspace.ts`），「任务 diff 视图」是天然对应物，放后续范围                                                                                                                                 |
-| 终端入口在会话顶部工具栏（⌘J / Ctrl+`），终端出现在聊天区底部而非侧栏                                                                                                                              | eta 的聊天区底部已有吸底滚动先例（`ProcessWindow` 固定 176 高、读者上滑让位，`apps/client/src/pages/chat/process-step.tsx`）——命令面板沿用「底部展开」心智                                                                                |
-| tabs 化工作区：chats / files / diffs / terminals / previews 平铺                                                                                                                                   | eta 是右栏 tab（`PanelTab`，`apps/client/src/pages/chat/conversation-panel.tsx:37`）+ 移动端 more 页；Files 作为新 tab 融入现有结构，不引入新窗口模型                                                                                     |
-| 机器信任模型：文件与命令属于某台机器，权限跟机器走                                                                                                                                                 | eta 已内建：project = machine + path（`apps/eta/src/projects/plugin.ts:1-7`），places 的一切按机器回答（`packages/client-contracts/src/places/types.ts:1-8`）——直接复用，不新造信任层                                                     |
-| 远程机器不开放终端（旧版核实：仅本地会话有终端入口，远程/Web/移动不显示）                                                                                                                          | eta 受同样约束：daemon 链路的 `run` 是一次性整段返回、无 PTY 流（`apps/eta/src/machines/link-transport.ts:29-54`）。所以 eta 的 MVP 是「一次性命令面板，本地远程同构」，交互式 PTY 作为需要链路扩展的后续项——这与 Lody 的实际演进路线一致 |
-| 两个文件面：**Project files**（无会话即可浏览，mobile 从 Projects tab → Files 钻目录、开文本文件）与 **Session files**（会话侧栏 Files tab，当前会话 worktree 全量清单，**本会话改动的文件高亮**） | 「两层文件面」的划分直接可借：对应 eta 的 project 目录层（MVP）与任务 worktree 层（后续）；「改动高亮」是 worktree 层的核心卖点                                                                                                           |
-| 只读预览的可用性状态机：过大 / 二进制 / 只读 / **宿主机器离线** 都在状态栏说明原因，不渲染半空的页面（`file-list.mdx`）                                                                            | eta 的 daemon 机器离线是常态，离线/不可读态必须一等公民                                                                                                                                                                                   |
-| 会话 tabs：chats / files / diffs / terminals / previews 并排，桌面左右分栏（`session-tabs.mdx`）                                                                                                   | 不借：eta 无多 tab 工作区模型，右栏 tab（§5.1）已够 MVP                                                                                                                                                                                   |
+| Lody 做法                                                                                                                                                                                          | eta 里的对应与取舍                                                                                                                                                                                                                                        |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 会话旁直接浏览工作区文件、看 per-turn / 全会话 diff，行级评论，PR+CI 状态                                                                                                                          | eta 已有 worktree 化任务（`apps/eta/src/tasks/workspace.ts`），「任务 diff 视图」是天然对应物，放后续范围                                                                                                                                                 |
+| 终端入口在会话顶部工具栏（⌘J / Ctrl+`），终端出现在聊天区底部而非侧栏                                                                                                                              | eta 的聊天区底部已有吸底滚动先例（`ProcessWindow` 固定 176 高、读者上滑让位，`apps/client/src/pages/chat/process-step.tsx`）——命令面板沿用「底部展开」心智                                                                                                |
+| tabs 化工作区：chats / files / diffs / terminals / previews 平铺                                                                                                                                   | eta 是右栏 tab（`PanelTab`，`apps/client/src/pages/chat/conversation-panel.tsx:37`）+ 移动端 more 页；Files 作为新 tab 融入现有结构，不引入新窗口模型                                                                                                     |
+| 机器信任模型：文件与命令属于某台机器，权限跟机器走                                                                                                                                                 | eta 已内建：project = machine + path（`apps/eta/src/projects/plugin.ts:1-7`），places 的一切按机器回答（`packages/client-contracts/src/places/types.ts:1-8`）——直接复用，不新造信任层                                                                     |
+| 远程机器不开放终端（旧版核实：仅本地会话有终端入口，远程/Web/移动不显示）                                                                                                                          | daemon 链路的 `run` 仍是一次性整段返回、无 PTY 流（`apps/eta/src/machines/link-transport.ts:29-54`）。本机项目的 Files 页是交互式 PTY；不在这台机器上的项目没有终端，也不退回运行按钮。远程交互式 PTY 仍要等链路能中途流式——与 Lody「先本地、后远程」一致 |
+| 两个文件面：**Project files**（无会话即可浏览，mobile 从 Projects tab → Files 钻目录、开文本文件）与 **Session files**（会话侧栏 Files tab，当前会话 worktree 全量清单，**本会话改动的文件高亮**） | 「两层文件面」的划分直接可借：对应 eta 的 project 目录层（MVP）与任务 worktree 层（后续）；「改动高亮」是 worktree 层的核心卖点                                                                                                                           |
+| 只读预览的可用性状态机：过大 / 二进制 / 只读 / **宿主机器离线** 都在状态栏说明原因，不渲染半空的页面（`file-list.mdx`）                                                                            | eta 的 daemon 机器离线是常态，离线/不可读态必须一等公民                                                                                                                                                                                                   |
+| 会话 tabs：chats / files / diffs / terminals / previews 并排，桌面左右分栏（`session-tabs.mdx`）                                                                                                   | 不借：eta 无多 tab 工作区模型，右栏 tab（§5.1）已够 MVP                                                                                                                                                                                                   |
 
 ## 3. 设计原则
 
@@ -47,7 +47,7 @@ Lody 是共享工作区产品：任意 ACP agent + 机器经 daemon 接入，桌
 | 跨机器命令执行原语 | `apps/eta/src/machines/shell.ts:14`（`transportOn`）→ `packages/eta-ssh/src/transport.ts:74-82`（`SshTransport`）    | `run(script, {input, timeoutMs, signal, onChunk})`；本地 `LocalTransport` 是 spawn + 逐块 `onChunk` 真流式（`packages/eta-ssh/src/local-transport.ts:134-160`）                                                  |
 | daemon 链路执行    | `apps/eta/src/machines/link-transport.ts:29-70`                                                                      | 一次性调用：输出整段返回、stdin 可传（base64）、可 abort（code 143）、超时 code 124；单脚本默认 60s、上限 `LINK_LIMITS.runTimeoutMs` = 2h（`packages/client-contracts/src/link.ts:63-77`）；**无 PTY、无中途流** |
 | 右栏 tab 结构      | `apps/client/src/pages/chat/conversation-panel.tsx:37`                                                               | `PanelTab = "Context" \| "Tasks" \| "Pending" \| "Artifacts"`——Files tab 的接入点                                                                                                                                |
-| 文本渲染           | nsh `TextView`（CommonMark+GFM，`apps/client/src/components/text.tsx:11`）                                           | 文件预览可复用；无专用 diff/语法高亮渲染器                                                                                                                                                                       |
+| 文本渲染           | nsh `TextView`（CommonMark+GFM，`apps/client/src/components/text.tsx:11`）                                           | 文件预览复用 TextView：代码按扩展名围栏高亮，Markdown 默认渲染并可切回高亮源码；无专用 diff 渲染器                                                                                                               |
 | 鉴权与权限面       | `apps/eta/src/access.ts`（origin+token，守 `/ws`）；`apps/client/src/services/host.ts:418`（`can(op)` 读握手 `ops`） | wire action 天然过闸；新增 action 只需决定是否进 `ops` 协商                                                                                                                                                      |
 | **文件内容读取**   | `@eta/places` 无 `read` op                                                                                           | **MVP 的主要缺口**：`MachinePlaceOp` 只有 capabilities/resolve/list/search/mkdir/repos/clone（`apps/eta/src/places/on-machine.ts:30-38`）                                                                        |
 | daemon 侧执行入口  | `apps/daemon/src/node.ts:412`（`peer.handle("exec")` → 本机 `LocalTransport`）                                       | MVP 不动 daemon 的依据：`exec` 已带超时/中止/base64 stdin，命令面板直接消费                                                                                                                                      |
@@ -76,12 +76,12 @@ Lody 是共享工作区产品：任意 ACP agent + 机器经 daemon 接入，桌
 
 - `conversation-panel.tsx` 的 `PanelTab` 增加 `"Files"`；无 project 的会话（不在项目里的群聊）隐藏该 tab。
 - 列表：MVP 用**搜索框 + 扁平清单**（数据源就是 `projects.files`，与 composer `@` 同源），不做完整树——目录树留后续（`places.list` 已具备能力，纯 UI 工作），形态采用 Lody mobile 的逐层懒展开（drill-down）心智。
-- 预览：点文件 → `places.read` → `TextView` 渲染（代码围栏包裹，保持等宽与横向滚动）；binary/超大显示元信息卡。
+- 预览：点文件 → `places.read`。普通文本和代码按扩展名放进带语言的代码围栏（只读高亮，横向滚动）；`.md` / `.markdown` / `.mdx` 默认用 TextView 渲染，同一预览可切回高亮源码；binary 只显示路径和大小，截断仍提示打开了前 N 行。
 - 文案：新 i18n 域 `apps/client/src/i18n/messages/files.ts`，`[EN, ZH]` 元组，禁止裸字符串。
 
-**不做（MVP）**：编辑/保存、语法高亮、diff、目录树、非 project 的任意路径浏览（有 `places.list` 能力，但暴露面先收窄到已登记项目）。
+**不做（MVP）**：编辑/保存、diff、目录树、PDF/Office/表格/图片查看、非 project 的任意路径浏览（有 `places.list` 能力，但暴露面先收窄到已登记项目）。语法高亮和 Markdown 渲染已做（见上）。本机交互式终端已做（§5.2）；远程交互式 PTY 仍不做。
 
-### 5.2 MVP-B：命令执行（一次性命令面板）
+### 5.2 MVP-B：命令执行（host 上仍是一次性 `run`；Files 页是本机终端）
 
 **Host 侧**
 
@@ -107,6 +107,8 @@ Lody 是共享工作区产品：任意 ACP agent + 机器经 daemon 接入，桌
 - 历史：按 project 存 Storage（`eta.run-history.v1` 之类），只存命令行文本，可重跑。
 - 停止：运行中「停止」按钮 → `projects.runStop`。
 
+**Files 页现状（任务 #16）**：底部不再是命令输入和运行按钮。项目在本机时，同一位置是一个交互终端（`projects.terminalOpen` / `terminalInput` / `terminalResize` / `terminalClose`；输出是 `projects.terminals.<id>` 上的事件，`data` 为字符串，`exit` 为 `{ code }`）。shell 沿用本地 shell（Unix `/bin/sh`，Windows 为 Git 的 `sh.exe`，可用 `ETA_LOCAL_SHELL` 覆盖）。不在本机的项目显示「这台机器没有终端」，不退回 `projects.run`。`projects.run` / `runStop` 仍在 host 上，Files 页不再调用。
+
 **安全边界（明说）**
 
 - 信任级别与 `conversations.send` 相同：已过 token 闸的真人用户，在自己已登记的项目里，以 host/daemon 进程用户身份执行——与用户在终端里亲手跑等价，也不宽于 agent 的 Bash 工具今天的权限面。
@@ -115,7 +117,7 @@ Lody 是共享工作区产品：任意 ACP agent + 机器经 daemon 接入，桌
 
 ### 5.3 后续范围（明确不在本 MVP）
 
-1. **交互式 PTY 终端**：需要 daemon 链路支持中途流式帧（现在是整段返回）+ 客户端终端组件（QuickJS 上没有 xterm.js，需自研轻量 ANSI 渲染）。大工程，单独拆任务；Lody 也是先本地后远程。
+1. **远程交互式 PTY**：本机已接上（POSIX 用 Bun 的 PTY，Windows 用 `@lydell/node-pty`；客户端是 NSH `Terminal`，web 与原生都画）。daemon 链路仍是整段返回，远程终端继续不做。
 2. **任务 diff 视图**：任务 worktree 的 `git diff`（`apps/eta/src/tasks/workspace.ts` 已管理 worktree 生命周期），对应 Lody 的 per-turn diff；可复用 run 面板的输出区交互。
 3. **文件编辑/写**：走 inbox 审批（`ask`）或显式确认对话框；写操作必须过机器的 places 写路径。
 4. **目录树 UI**：`places.list` 惰性展开，替换扁平清单。
@@ -123,25 +125,25 @@ Lody 是共享工作区产品：任意 ACP agent + 机器经 daemon 接入，桌
 6. **移动端**：Files 只读清单天然可用；命令面板按平台裁量（移动端跑命令的审慎默认可以是「仅查看历史 + 确认弹窗」）。
 7. **变更文件高亮**：清单/树里标记「本会话或本任务改过的文件」——`git status --porcelain` 一段脚本经 `transportOn` 即可（Lody Session files 的核心卖点，eta 的对应物是任务 worktree）。
 8. **独立项目文件页**：Lody 的 Project files 层——侧栏项目列表直接进文件浏览，无需开会话。
-9. **Markdown 预览 / 快速打开 / 文件内搜索**：`TextView` 已内建 CommonMark+GFM 读取（`apps/client/src/components/text.tsx:11`），预览切换是纯 UI 工作。
+9. **快速打开 / 文件内搜索**：Markdown 预览已做（`.md` / `.markdown` / `.mdx` 默认渲染，可切回高亮源码）。快速打开和文件内搜索仍未做。
 
 ## 6. 涉及模块清单
 
-| 层        | 文件                                                                                                                      | 改动                                                                                      |
-| --------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| contracts | `packages/client-contracts/src/places/types.ts`                                                                           | `read` op 与结果类型、`PlaceProblem` 无需新增                                             |
-| contracts | `packages/client-contracts/src/projects.ts`（若无则在就近域文件）                                                         | `run`/`runStop` 参数与 run 状态类型                                                       |
-| 地板      | `packages/eta-places/src/places.ts`                                                                                       | `read` 实现（primary）                                                                    |
-| daemon    | `apps/daemon`（`DaemonServiceParams.places`）                                                                             | `read` 实现 + 版本协商                                                                    |
-| host      | `apps/eta/src/places/plugin.ts`                                                                                           | `handle("read")`                                                                          |
-| host      | `apps/eta/src/projects/plugin.ts`                                                                                         | `run` / `runStop` action                                                                  |
-| host      | `apps/eta/src/projects/runs.ts`（新）                                                                                     | 运行器：transport、AbortController、`projects.runs.<runId>` 发布、输出 cap                |
-| host      | `apps/eta/src/product.ts`                                                                                                 | 装配接线（若 runs 需要独立 store/生命周期）                                               |
-| client    | `apps/client/src/pages/chat/conversation-panel.tsx`                                                                       | `PanelTab` + "Files"                                                                      |
-| client    | `apps/client/src/pages/chat/files/`（新目录）                                                                             | 清单、预览、命令面板（`index.tsx` / `file-list.tsx` / `file-view.tsx` / `run-panel.tsx`） |
-| client    | `apps/client/src/i18n/messages/files.ts`（新）                                                                            | `[EN, ZH]` 元组                                                                           |
-| client    | `apps/client/src/services/host.ts`                                                                                        | 若 `run` 进 `ops` 协商则补类型化助手                                                      |
-| 测试      | `packages/eta-places`（place 规则测试同侧）；`apps/eta` wire 层；`apps/client/test/files.test.tsx`（`nsh/test` headless） | read 规则、run 状态机、面板渲染与吸底滚动                                                 |
+| 层        | 文件                                                                                                                      | 改动                                                                                           |
+| --------- | ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| contracts | `packages/client-contracts/src/places/types.ts`                                                                           | `read` op 与结果类型、`PlaceProblem` 无需新增                                                  |
+| contracts | `packages/client-contracts/src/projects.ts`（若无则在就近域文件）                                                         | `run`/`runStop` 参数与 run 状态类型                                                            |
+| 地板      | `packages/eta-places/src/places.ts`                                                                                       | `read` 实现（primary）                                                                         |
+| daemon    | `apps/daemon`（`DaemonServiceParams.places`）                                                                             | `read` 实现 + 版本协商                                                                         |
+| host      | `apps/eta/src/places/plugin.ts`                                                                                           | `handle("read")`                                                                               |
+| host      | `apps/eta/src/projects/plugin.ts`                                                                                         | `run` / `runStop` action                                                                       |
+| host      | `apps/eta/src/projects/runs.ts`（新）                                                                                     | 运行器：transport、AbortController、`projects.runs.<runId>` 发布、输出 cap                     |
+| host      | `apps/eta/src/product.ts`                                                                                                 | 装配接线（若 runs 需要独立 store/生命周期）                                                    |
+| client    | `apps/client/src/pages/chat/conversation-panel.tsx`                                                                       | `PanelTab` + "Files"                                                                           |
+| client    | `apps/client/src/pages/chat/files/`（新目录）                                                                             | 清单、预览、本机终端（`index.tsx` / `file-list.tsx` / `file-view.tsx` / `terminal-panel.tsx`） |
+| client    | `apps/client/src/i18n/messages/files.ts`（新）                                                                            | `[EN, ZH]` 元组                                                                                |
+| client    | `apps/client/src/services/host.ts`                                                                                        | 若 `run` 进 `ops` 协商则补类型化助手                                                           |
+| 测试      | `packages/eta-places`（place 规则测试同侧）；`apps/eta` wire 层；`apps/client/test/files.test.tsx`（`nsh/test` headless） | read 规则、run 状态机、面板渲染与吸底滚动                                                      |
 
 ## 7. 开放问题
 

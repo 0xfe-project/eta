@@ -32,7 +32,7 @@ import { taskNeedsAttention } from "../tasks/status";
 import { Proposal } from "./approvals";
 import { ConversationArtifacts } from "./artifacts/conversation-artifacts";
 import { ConversationFiles } from "./files/conversation-files";
-import { ProjectRunPanel } from "./files/run-panel";
+import { ProjectTerminal } from "./files/terminal-panel";
 import { ConversationMembers } from "./member-list";
 import { PanelTask } from "./panel-task";
 import { ContextTasks, TasksTab } from "./panel-tasks";
@@ -375,8 +375,8 @@ export function ConversationPanel(props: {
                   }
                 >
                   {(project) => (
-                    // The directory browser stays. A one-shot command sits under it,
-                    // in the same Files tab, and does not replace the listing.
+                    // Directory browser above. On this computer a shell sits under
+                    // it; anywhere else that half says so and does not offer Run.
                     <View style={grow}>
                       <View style={{ ...grow, minHeight: 0 }}>
                         <ConversationFiles
@@ -394,7 +394,7 @@ export function ConversationPanel(props: {
                           borderColor: c().border,
                         }}
                       >
-                        <ProjectRunPanel project={project()} phone={phone()} />
+                        <ProjectTerminal project={project()} />
                       </View>
                     </View>
                   )}

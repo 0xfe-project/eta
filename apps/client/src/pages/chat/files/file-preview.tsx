@@ -4,7 +4,7 @@ import type {
   ProjectView,
 } from "@eta/client-contracts";
 import type { Layout } from "../../../components";
-import { cleanup, effect, signal, View } from "nsh";
+import { cleanup, computed, effect, signal, View } from "nsh";
 import {
   Button,
   colors,
@@ -12,6 +12,7 @@ import {
   dialogWidth,
   grow,
   Label,
+  Markdown,
   Modal,
   row,
   SmoothScroll,
@@ -24,6 +25,7 @@ import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { CopyButton } from "../../../ui";
 import { fencedCode, formatFileSize, languageForPath } from "./format";
+import { codeLanguage, previewKind } from "./preview";
 
 /** Desktop preview modal height. */
 const previewHeight = "80%" as const;
@@ -39,27 +41,36 @@ export function ProjectFilePreview(props: {
   onClose: () => void;
 }) {
   const host = useHost();
-  const c = colors();
   const phone = () => props.layout === "phone";
   const content = signal<ProjectFileContent | undefined>(undefined);
   const loading = signal(true);
   const error = signal<unknown>(undefined);
   const attempt = signal(0);
+  // The project row is replaced on every host push. The id string is not, so a
+  // push does not blank the preview or read the file again.
+  const projectId = computed(() => props.project.id);
+  const filePath = computed(() => props.path);
+  let seen = "";
 
   effect(() => {
-    const projectId = props.project.id;
-    const path = props.path;
+    const id = projectId();
+    const path = filePath();
     void attempt();
+    const place = `${id}\0${path}`;
+    const moved = place !== seen;
+    if (moved) {
+      seen = place;
+      content.set(undefined);
+      loading.set(true);
+    }
     let active = true;
     cleanup(() => {
       active = false;
     });
-    loading.set(true);
     error.set(undefined);
-    content.set(undefined);
     void host
       .call<ProjectResults["readFile"]>("projects", "readFile", {
-        projectId,
+        projectId: id,
         path,
       })
       .then((result) => {
@@ -156,59 +167,113 @@ export function ProjectFilePreview(props: {
               const textFile = () =>
                 loaded() as Extract<ProjectFileContent, { kind: "text" }>;
               return (
-                <View style={grow}>
-                  <If
-                    when={textFile().text.length > 0}
-                    else={
-                      <EmptyState
-                        size="page"
-                        status="empty"
-                        loading={null}
-                        error={null}
-                        empty={{ title: uiText("fileEmpty") }}
-                        style={{ padding: space[16] }}
-                      />
-                    }
-                  >
-                    <SmoothScroll style={grow}>
-                      <View style={{ padding: space[12] }}>
-                        <codeText.View
-                          variant="small"
-                          text={{
-                            text: fencedCode(
-                              textFile().text,
-                              languageForPath(props.path),
-                            ),
-                          }}
-                        />
-                      </View>
-                    </SmoothScroll>
-                  </If>
-                  <If when={textFile().truncated}>
-                    <View
-                      style={{
-                        paddingHorizontal: space[12],
-                        paddingVertical: space[8],
-                        borderTopWidth: 1,
-                        borderColor: c().border,
-                        backgroundColor: c().surface,
-                        flexShrink: 0,
-                      }}
-                    >
-                      <Label variant="caption" tone="muted">
-                        {uiText("fileTruncatedNotice", {
-                          shown: formatFileSize(maxPreviewBytes),
-                          total: formatFileSize(textFile().size),
-                        })}
-                      </Label>
-                    </View>
-                  </If>
-                </View>
+                <If
+                  when={textFile().text.length > 0}
+                  else={
+                    <EmptyState
+                      size="page"
+                      status="empty"
+                      loading={null}
+                      error={null}
+                      empty={{ title: uiText("fileEmpty") }}
+                      style={{ padding: space[16] }}
+                    />
+                  }
+                >
+                  <TextPreview
+                    path={props.path}
+                    text={textFile().text}
+                    truncated={textFile().truncated}
+                    size={textFile().size}
+                  />
+                </If>
               );
             }}
           </If>
         )}
       </If>
     </Modal>
+  );
+}
+
+/**
+ * Markdown opens rendered and can switch to highlighted source. Other text is
+ * the highlighted source. The mode resets when another file is opened.
+ */
+function TextPreview(props: {
+  path: string;
+  text: string;
+  truncated: boolean;
+  size: number;
+}) {
+  const c = colors();
+  const markdown = () => previewKind(props.path, false) === "markdown";
+  const source = signal(false);
+  let shown = "";
+  effect(() => {
+    const path = props.path;
+    if (path === shown) return;
+    shown = path;
+    source.set(false);
+  });
+  const language = () => codeLanguage(props.path);
+  return (
+    <View style={grow}>
+      <If when={markdown()}>
+        <View
+          style={{
+            ...row,
+            justifyContent: "flex-end",
+            paddingRight: space[12],
+            flexShrink: 0,
+          }}
+        >
+          <Button
+            label={
+              source() ? uiText("filesShowRendered") : uiText("filesShowSource")
+            }
+            tone="ghost"
+            onPress={() => source.set(!source())}
+          />
+        </View>
+      </If>
+      <SmoothScroll style={grow}>
+        <View style={{ padding: space[12] }}>
+          <If
+            when={markdown() && !source()}
+            else={
+              <codeText.View
+                variant="small"
+                label={language()?.label}
+                text={{
+                  text: fencedCode(props.text, languageForPath(props.path)),
+                }}
+              />
+            }
+          >
+            <Markdown value={props.text} dense />
+          </If>
+        </View>
+      </SmoothScroll>
+      <If when={props.truncated}>
+        <View
+          style={{
+            paddingHorizontal: space[12],
+            paddingVertical: space[8],
+            borderTopWidth: 1,
+            borderColor: c().border,
+            backgroundColor: c().surface,
+            flexShrink: 0,
+          }}
+        >
+          <Label variant="caption" tone="muted">
+            {uiText("fileTruncatedNotice", {
+              shown: formatFileSize(maxPreviewBytes),
+              total: formatFileSize(props.size),
+            })}
+          </Label>
+        </View>
+      </If>
+    </View>
   );
 }

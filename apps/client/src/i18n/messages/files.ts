@@ -1,15 +1,18 @@
+/** Copy the Files tab adds on top of the workspace browser. Tuples are [English, 中文]. */
 export const filesMessages = {
-  runCommand: ["Run a command", "运行命令"],
-  runCommandPlaceholder: ["Command", "命令"],
-  run: ["Run", "运行"],
-  stopRun: ["Stop command", "停止命令"],
-  runEmpty: [
-    "Run a command in this project. Its output stays here.",
-    "在这个项目里运行一条命令。输出显示在这里。",
+  filesShowSource: ["Source", "源码"],
+  filesShowRendered: ["Preview", "预览"],
+  terminalLabel: ["Terminal", "终端"],
+  terminalUnavailable: ["No terminal on this machine", "这台机器没有终端"],
+  terminalUnavailableDetail: [
+    "A shell here only runs for a project on this computer.",
+    "只有在这台电脑上的项目才能在这里开一个 shell。",
   ],
-  runOutputTruncated: ["Output truncated", "输出已截断"],
-  runTimedOut: ["Timed out", "已超时"],
-  runStopped: ["Stopped", "已停止"],
-  runExited: ["Exited {{code}}", "退出码 {{code}}"],
-  rerunCommand: ["Run {{command}} again", "再次运行 {{command}}"],
+  terminalUnsupported: ["This host has no terminal", "这个 host 没有终端"],
+  terminalUnsupportedDetail: [
+    "The host that is connected does not offer a shell.",
+    "连上的 host 不提供 shell。",
+  ],
+  terminalFailed: ["The terminal did not open", "终端没有打开"],
+  terminalRestart: ["Open again", "重新打开"],
 };

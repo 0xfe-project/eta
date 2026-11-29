@@ -868,6 +868,12 @@ export interface ProjectRunStatus {
   aborted: boolean;
 }
 
+/** `projects.terminals.<id>` section `status`. */
+export interface ProjectTerminalStatus {
+  /** False once the shell has exited. Closing the terminal drops the target. */
+  open: boolean;
+}
+
 export const PROJECT_ACTIONS = [
   "create",
   "update",
@@ -876,6 +882,10 @@ export const PROJECT_ACTIONS = [
   "readFile",
   "run",
   "runStop",
+  "terminalOpen",
+  "terminalInput",
+  "terminalResize",
+  "terminalClose",
 ] as const;
 export type ProjectAction = (typeof PROJECT_ACTIONS)[number];
 
@@ -911,6 +921,19 @@ export interface ProjectArgs {
   run: { projectId: string; command: string; timeoutMs?: number };
   /** Stop a run that is still going. `stopped` is false when it was not. */
   runStop: { runId: string };
+  /**
+   * Open an interactive shell in the project directory. Only a project on this
+   * host's own machine: a daemon or SSH machine has no PTY here. Output is
+   * events on `projects.terminals.<terminalId>` (`data` is a string, `exit` is
+   * `{ code }`). `cols` and `rows` default to 80×24.
+   */
+  terminalOpen: { projectId: string; cols?: number; rows?: number };
+  /** Bytes for the shell, as text (keys, a paste, a reply to a query). */
+  terminalInput: { terminalId: string; data: string };
+  /** The panel changed size. Both are in cells, from 1 to 500. */
+  terminalResize: { terminalId: string; cols: number; rows: number };
+  /** End the shell. `closed` is false when it was not open. */
+  terminalClose: { terminalId: string };
 }
 export interface ProjectResults {
   /** `existed` when the machine already had a project at that path: that one is returned. */
@@ -922,6 +945,11 @@ export interface ProjectResults {
   readFile: ProjectFileContent;
   run: { runId: string };
   runStop: { stopped: boolean };
+  terminalOpen: { terminalId: string };
+  /** `ok` is false when that shell is not open. */
+  terminalInput: { ok: boolean };
+  terminalResize: { ok: boolean };
+  terminalClose: { closed: boolean };
 }
 export type ProjectCall = {
   [A in ProjectAction]: Omit<CallFrame, "target" | "action" | "args"> & {
