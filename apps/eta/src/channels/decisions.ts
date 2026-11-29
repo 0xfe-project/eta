@@ -14,7 +14,9 @@
  * after a restart: `d:<draft id>:y|n`, `q:<hash of the interaction id>:<option number>|x`
  * (Telegram allows 64 bytes). A press is only taken for the conversation its channel writes into.
  * Where there are no buttons, a task draft is decided by typing `/accept <code>` or `/discard <code>`;
- * the code is the start of the hash of the draft's id, so it names that draft and no other.
+ * the code is the start of the hash of the draft's id, so it names that draft and no other. A
+ * question is answered there by `/answer [code] <answer>`, with a code made the same way from the
+ * hash of the question's id; both ways end in the same `answer`.
  */
 import type {
   ChannelLanguage,
@@ -34,9 +36,15 @@ export interface Prompt {
 
 /**
  * A prompt not yet in a language: each channel it is offered to says it in its own. `buttons`
- * false (a platform with none) gives words only, ending with where to decide it.
+ * false (a platform with none) gives words only, ending with where to decide it. `typed` true (a
+ * platform whose people answer with `/answer`) makes a question say how to answer it that way; a
+ * question that does not fit buttons says to answer it in eta, as before, when it is not.
  */
-export type PromptIn = (language: ChannelLanguage, buttons?: boolean) => Prompt;
+export type PromptIn = (
+  language: ChannelLanguage,
+  buttons?: boolean,
+  typed?: boolean,
+) => Prompt;
 
 export interface ChannelDecisions {
   draftPrompt: (draft: MessageView) => PromptIn;
@@ -52,6 +60,18 @@ export interface ChannelDecisions {
   decideByCode: (
     action: "accept" | "discard",
     code: string,
+    conversationId: string,
+    language: ChannelLanguage,
+  ) => Promise<string>;
+  /**
+   * `/answer` typed in the channel of `conversationId`, for a platform with no buttons: `args` is
+   * what follows the command, `[code] <answer>`. The first word is a code when it starts a waiting
+   * question's code (at least four characters); otherwise all of it is the answer, and the one
+   * question that waits is meant. With several waiting and no code, or a code more than one starts,
+   * they are listed with their codes and none is answered. What to tell the person.
+   */
+  answerByCode: (
+    args: string,
     conversationId: string,
     language: ChannelLanguage,
   ) => Promise<string>;
@@ -90,6 +110,8 @@ export interface ChannelDecisionDeps {
 const MAX_DESCRIPTION = 2_500;
 const MAX_QUESTION = 2_500;
 const MAX_LABEL = 60;
+/** An option as a line of words: nothing here is a button, so more room than a label has. */
+const MAX_OPTION_LINE = 120;
 /** More options than this are not buttons: a wall of them is no easier than the app. */
 const MAX_OPTIONS = 12;
 
@@ -108,16 +130,8 @@ export function createDecisions(deps: ChannelDecisionDeps): ChannelDecisions {
       .pendingDraftsBefore(Number.MAX_SAFE_INTEGER)
       .filter((draft) => draft.conversationId === conversationId);
 
-  /**
-   * What a person types to name a draft where there are no buttons: the start of the hash of its id,
-   * as short as no other waiting draft of its conversation starts the same. It is the draft's own, not
-   * its place in a list, so what was said about it earlier still names it after another is decided.
-   */
-  const codeOf = (draft: MessageView): string => {
-    const hash = hashOf(draft.id);
-    const others = waitingDrafts(draft.conversationId)
-      .filter((other) => other.id !== draft.id)
-      .map((other) => hashOf(other.id));
+  /** The start of `hash`, as short as no hash of `others` starts the same (and not under `MIN_CODE`). */
+  const shortest = (hash: string, others: string[]): string => {
     let length = MIN_CODE;
     while (
       length < hash.length &&
@@ -126,6 +140,63 @@ export function createDecisions(deps: ChannelDecisionDeps): ChannelDecisions {
       length += 1;
     return hash.slice(0, length);
   };
+
+  /**
+   * What a person types to name a draft where there are no buttons: the start of the hash of its id,
+   * as short as no other waiting draft of its conversation starts the same. It is the draft's own, not
+   * its place in a list, so what was said about it earlier still names it after another is decided.
+   */
+  const codeOf = (draft: MessageView): string =>
+    shortest(
+      hashOf(draft.id),
+      waitingDrafts(draft.conversationId)
+        .filter((other) => other.id !== draft.id)
+        .map((other) => hashOf(other.id)),
+    );
+
+  const pendingQuestions = (): InteractionView[] =>
+    deps.inbox.list().filter((question) => question.status === "pending");
+
+  /** The same for a question: its code among the questions waiting in its conversation. */
+  const questionCodeOf = (question: InteractionView): string =>
+    shortest(
+      hashOf(question.id),
+      pendingQuestions()
+        .filter(
+          (other) =>
+            other.id !== question.id &&
+            other.conversationId === question.conversationId,
+        )
+        .map((other) => hashOf(other.id)),
+    );
+
+  /** The options as numbered lines, every one of them, with a word when one was cut short. */
+  const optionLines = (
+    language: ChannelLanguage,
+    question: InteractionView,
+  ): string[] => {
+    const lines = question.options.map(
+      (option, index) => `${index + 1}. ${clip(option, MAX_OPTION_LINE)}`,
+    );
+    return question.options.some((option) => option.length > MAX_OPTION_LINE)
+      ? [...lines, phrase(language, "questionClipped")]
+      : lines;
+  };
+
+  /** How to answer a question with `/answer`: for the kind of question it is. */
+  const howToAnswer = (
+    language: ChannelLanguage,
+    question: InteractionView,
+  ): string =>
+    phrase(
+      language,
+      question.options.length === 0
+        ? "answerFree"
+        : question.multi
+          ? "answerMulti"
+          : "answerSingle",
+      { code: questionCodeOf(question) },
+    );
 
   const draftPrompt =
     (draft: MessageView): PromptIn =>
@@ -156,7 +227,7 @@ export function createDecisions(deps: ChannelDecisionDeps): ChannelDecisions {
 
   const questionPrompt =
     (question: InteractionView): PromptIn =>
-    (language, withButtons = true) => {
+    (language, withButtons = true, typed = false) => {
       const buttons =
         withButtons &&
         !question.multi &&
@@ -169,7 +240,16 @@ export function createDecisions(deps: ChannelDecisionDeps): ChannelDecisions {
       ];
       if (question.context !== undefined && question.context !== "")
         lines.push("", clip(question.context, MAX_QUESTION));
-      if (!buttons) lines.push("", phrase(language, "questionOpen"));
+      if (!buttons) {
+        if (typed)
+          lines.push(
+            "",
+            ...optionLines(language, question),
+            ...(question.options.length > 0 ? [""] : []),
+            howToAnswer(language, question),
+          );
+        else lines.push("", phrase(language, "questionOpen"));
+      }
       return {
         text: lines.join("\n"),
         buttons: buttons
@@ -191,8 +271,85 @@ export function createDecisions(deps: ChannelDecisionDeps): ChannelDecisions {
       };
     };
 
-  const pendingQuestions = (): InteractionView[] =>
-    deps.inbox.list().filter((question) => question.status === "pending");
+  const waitingQuestions = (conversationId: string): InteractionView[] =>
+    pendingQuestions().filter(
+      (question) => question.conversationId === conversationId,
+    );
+
+  /** The one way an answer reaches the agent, from a button or from `/answer`: what to tell the person. */
+  const submit = async (
+    question: InteractionView,
+    response: InboxResponse,
+    language: ChannelLanguage,
+  ): Promise<string> => {
+    const { answered } = await deps.answer(question.id, response);
+    if (!answered) throw new Error(phrase(language, "agentGone"));
+    if (response.kind === "none") return phrase(language, "noAnswerGiven");
+    return phrase(language, "answered", {
+      option:
+        response.kind === "selection"
+          ? response.selections.join(", ")
+          : clip(response.text, MAX_LABEL),
+    });
+  };
+
+  /** The option a number (from 1) or the text of an option names, ignoring case and outer space. */
+  const optionIndex = (
+    question: InteractionView,
+    token: string,
+  ): number | undefined => {
+    const wanted = token.trim().toLowerCase();
+    if (/^\d+$/.test(wanted)) {
+      const number = Number(wanted);
+      if (number >= 1 && number <= question.options.length) return number - 1;
+    }
+    const index = question.options.findIndex(
+      (option) => option.trim().toLowerCase() === wanted,
+    );
+    return index < 0 ? undefined : index;
+  };
+
+  /** What a person typed to answer a question, or undefined when it names no option the question has. */
+  const responseTo = (
+    question: InteractionView,
+    answer: string,
+  ): InboxResponse | undefined => {
+    if (question.options.length === 0)
+      return { kind: "freeform", text: answer };
+    if (/^(?:x|不回答)$/i.test(answer)) return { kind: "none" };
+    const whole = optionIndex(question, answer);
+    if (!question.multi)
+      return whole === undefined
+        ? undefined
+        : { kind: "selection", selections: [question.options[whole]!] };
+    const parts =
+      whole !== undefined
+        ? [answer]
+        : (/[,，、;；]/.test(answer)
+            ? answer.split(/[,，、;；]+/)
+            : answer.split(/\s+/)
+          ).filter((part) => part.trim() !== "");
+    const indexes = parts.map((part) => optionIndex(question, part));
+    if (indexes.length === 0 || indexes.includes(undefined)) return undefined;
+    return {
+      kind: "selection",
+      selections: [...new Set(indexes as number[])].map(
+        (index) => question.options[index]!,
+      ),
+    };
+  };
+
+  const whichQuestion = (
+    questions: InteractionView[],
+    language: ChannelLanguage,
+  ): string =>
+    [
+      phrase(language, "questionWhich"),
+      ...questions.map(
+        (question) =>
+          `/answer ${questionCodeOf(question)} - ${clip(question.prompt, MAX_LABEL)}`,
+      ),
+    ].join("\n");
 
   const decide: ChannelDecisions["decide"] = async (
     data,
@@ -234,13 +391,8 @@ export function createDecisions(deps: ChannelDecisionDeps): ChannelDecisions {
           : option === undefined
             ? undefined
             : { kind: "selection", selections: [option] };
-      if (response !== undefined) {
-        const { answered } = await deps.answer(question.id, response);
-        if (!answered) throw new Error(phrase(language, "agentGone"));
-        return option === undefined
-          ? phrase(language, "noAnswerGiven")
-          : phrase(language, "answered", { option });
-      }
+      if (response !== undefined)
+        return await submit(question, response, language);
     }
     throw new Error(phrase(language, "buttonUnknown"));
   };
@@ -274,6 +426,41 @@ export function createDecisions(deps: ChannelDecisionDeps): ChannelDecisions {
         conversationId,
         language,
       );
+    },
+    answerByCode: async (args, conversationId, language) => {
+      const waiting = waitingQuestions(conversationId);
+      const typed = args.trim();
+      if (waiting.length === 0)
+        return phrase(
+          language,
+          typed === "" ? "nothingWaiting" : "questionGone",
+        );
+      const first = /^\S+/.exec(typed)?.[0] ?? "";
+      const wanted = first.toLowerCase();
+      // Less than the shortest code names nothing, as for a draft.
+      const named =
+        wanted.length < MIN_CODE
+          ? []
+          : waiting.filter((question) =>
+              hashOf(question.id).startsWith(wanted),
+            );
+      if (named.length > 1) return whichQuestion(named, language);
+      if (named.length === 0 && waiting.length > 1)
+        return whichQuestion(waiting, language);
+      const question = named[0] ?? waiting[0]!;
+      const answer =
+        named.length === 1 ? typed.slice(first.length).trim() : typed;
+      if (answer === "")
+        return questionPrompt(question)(language, false, true).text;
+      const response = responseTo(question, answer);
+      if (response === undefined)
+        return [
+          phrase(language, "answerInvalid", { text: clip(answer, MAX_LABEL) }),
+          ...optionLines(language, question),
+          "",
+          howToAnswer(language, question),
+        ].join("\n");
+      return await submit(question, response, language);
     },
     pending: (conversationId) => [
       ...waitingDrafts(conversationId).map(draftPrompt),

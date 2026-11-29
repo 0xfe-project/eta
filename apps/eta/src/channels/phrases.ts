@@ -68,6 +68,34 @@ const PHRASES = {
   discard: { en: "Discard", zh: "丢弃" },
   questionHeading: { en: "An agent is asking you", zh: "有 agent 在问你" },
   questionOpen: { en: "Answer it in eta.", zh: "请在 eta 里回答。" },
+  answerSingle: {
+    en: "Reply /answer 2 with the number of your choice, or its text. With several questions waiting, use /answer {code} 2. To give no answer, reply /answer x.",
+    zh: "回复 /answer 2 作答(选项编号或原文)。有多个待答提问时用 /answer {code} 2。不想回答就回复 /answer x。",
+  },
+  answerMulti: {
+    en: "Reply /answer 1,3 with the numbers of your choices, or their texts, separated by commas. With several questions waiting, use /answer {code} 1,3. To give no answer, reply /answer x.",
+    zh: "回复 /answer 1,3 作答(多个选项编号或原文,用逗号分隔)。有多个待答提问时用 /answer {code} 1,3。不想回答就回复 /answer x。",
+  },
+  answerFree: {
+    en: "Reply /answer followed by your answer. With several questions waiting, use /answer {code} followed by your answer.",
+    zh: "回复 /answer 加上你的回答。有多个待答提问时用 /answer {code} 加上你的回答。",
+  },
+  answerInvalid: {
+    en: '"{text}" is not one of the options. Options:',
+    zh: "“{text}”不是选项之一。选项:",
+  },
+  questionClipped: {
+    en: "Long options are cut short here; the full text is in eta.",
+    zh: "过长的选项在这里被截短,完整内容在 eta 里。",
+  },
+  questionWhich: {
+    en: "Several questions are waiting. Say which one, with its code:",
+    zh: "有多个问题在等,请带上提问码说明是哪一个:",
+  },
+  answerCommand: {
+    en: "Answer an agent's question: the number or text of an option, or your own words (add its code when several wait)",
+    zh: "回答 agent 的提问:选项编号或原文,或直接写回答(有多个在等时带上提问码)",
+  },
   noAnswer: { en: "No answer", zh: "不回答" },
   draftGone: {
     en: "That draft is not here any more",

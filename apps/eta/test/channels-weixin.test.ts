@@ -16,6 +16,8 @@
  *   the turn ends however it ends; no ticket, no mark; a failure to show it is a warning and nothing else.
  * - Talking back: `/help`, `/pending` and `/to_<name>` work as typed commands; a draft is words with the code
  *   that names it, and a question is words pointing at eta.
+ * - Answering a question: `/answer [code] <answer>` answers it the way the app does, for the question the code names
+ *   and no other; with no code, the one question that waits; several are listed and left alone.
  * - Deciding a draft: `/accept <code>` and `/discard <code>` do what the buttons do elsewhere, for the draft the
  *   code names and no other; with no code, the one draft that waits; several are listed and left alone; a code that
  *   names nothing says so; a sender who is not listed changes nothing.
@@ -24,6 +26,7 @@ import type {
   ChannelArgs,
   ChannelResults,
   ChannelView,
+  InteractionView,
   MessageView,
 } from "@eta/client-contracts";
 import type { ChannelFetch } from "../src/channels/service";
@@ -1334,6 +1337,301 @@ describe("deciding a task draft by command", () => {
   });
 });
 
+describe("answering an agent's question by command", () => {
+  const hashOf = (id: string) =>
+    createHash("sha256").update(id).digest("hex").slice(0, 16);
+
+  /** A question as the inbox lists it. */
+  const question = (
+    id: string,
+    over: Partial<InteractionView> = {},
+  ): InteractionView => ({
+    id,
+    sessionId: "s",
+    questionId: "q",
+    agentId: "a",
+    conversationId: "c1",
+    replyId: null,
+    prompt: `Question ${id}`,
+    options: ["red", "blue", "green"],
+    multi: false,
+    status: "pending",
+    answer: null,
+    revision: 1,
+    createdAt: 0,
+    updatedAt: 0,
+    ...over,
+  });
+
+  /** The decisions over these questions; what was answered, and for which, is kept. */
+  function asking(questions: InteractionView[], answered = true) {
+    const given: { id: string; response: unknown }[] = [];
+    const decisions = createDecisions({
+      board: {
+        confirmDraft: () => ({ task: { number: 1, title: "t" } }),
+        discardDraft: () => ({}),
+      },
+      timeline: { get: () => undefined, pendingDraftsBefore: () => [] },
+      inbox: { list: () => questions },
+      answer: (id, response) => {
+        given.push({ id, response });
+        return Promise.resolve({ answered });
+      },
+    });
+    const answer = (args: string, conversationId = "c1") =>
+      decisions.answerByCode(args, conversationId, "en");
+    return { decisions, given, answer };
+  }
+
+  it("takes a number or the text of an option, ignoring case and outer space, or x for no answer", async () => {
+    const { answer, given } = asking([question("one")]);
+    expect(await answer("2")).toBe("Answered: blue");
+    expect(await answer("  GREEN ")).toBe("Answered: green");
+    expect(await answer("x")).toBe("No answer given");
+    expect(await answer("不回答")).toBe("No answer given");
+    expect(given.map((entry) => entry.response)).toEqual([
+      { kind: "selection", selections: ["blue"] },
+      { kind: "selection", selections: ["green"] },
+      { kind: "none" },
+      { kind: "none" },
+    ]);
+    expect(new Set(given.map((entry) => entry.id))).toEqual(new Set(["one"]));
+  });
+
+  it("does not guess: a number past the options or words that are none of them list the options and answer nothing", async () => {
+    const { answer, given } = asking([question("one")]);
+    for (const wrong of ["4", "0", "purple", "1 2"]) {
+      const told = await answer(wrong);
+      expect(told).toContain(`"${wrong}" is not one of the options.`);
+      expect(told).toContain("1. red\n2. blue\n3. green");
+      expect(told).toContain("Reply /answer 2");
+    }
+    expect(given).toEqual([]);
+  });
+
+  it("takes several options for a question that allows them, by number or text, once each", async () => {
+    const { answer, given } = asking([question("one", { multi: true })]);
+    expect(await answer("1,3")).toBe("Answered: red, green");
+    expect(await answer("blue green")).toBe("Answered: blue, green");
+    expect(await answer("3, 3，1")).toBe("Answered: green, red");
+    expect(given.map((entry) => entry.response)).toEqual([
+      { kind: "selection", selections: ["red", "green"] },
+      { kind: "selection", selections: ["blue", "green"] },
+      { kind: "selection", selections: ["green", "red"] },
+    ]);
+    expect(await answer("1,9")).toContain("is not one of the options");
+    expect(given).toHaveLength(3);
+  });
+
+  it("takes all the words as the answer to a question with no options", async () => {
+    const { answer, given } = asking([question("one", { options: [] })]);
+    expect(await answer("use the blue one, please")).toBe(
+      "Answered: use the blue one, please",
+    );
+    expect(given[0]!.response).toEqual({
+      kind: "freeform",
+      text: "use the blue one, please",
+    });
+  });
+
+  it("shows the question again when no answer comes with it", async () => {
+    const { answer, given } = asking([question("one")]);
+    const told = await answer("");
+    expect(told).toContain("Question one");
+    expect(told).toContain("1. red");
+    expect(given).toEqual([]);
+  });
+
+  it("does not choose between several questions: it lists their codes, and a code answers only its own", async () => {
+    const { answer, given } = asking([
+      question("one", { prompt: "Which colour?" }),
+      question("two", { prompt: "Which size?", options: ["S", "L"] }),
+    ]);
+    const asked = await answer("2");
+    expect(asked).toContain("Several questions are waiting");
+    expect(asked).toContain(
+      `/answer ${hashOf("one").slice(0, 4)} - Which colour?`,
+    );
+    expect(asked).toContain(
+      `/answer ${hashOf("two").slice(0, 4)} - Which size?`,
+    );
+    expect(given).toEqual([]);
+
+    expect(await answer(`${hashOf("two").slice(0, 4)} 2`)).toBe("Answered: L");
+    expect(await answer(`${hashOf("one").toUpperCase()} blue`)).toBe(
+      "Answered: blue",
+    );
+    expect(given).toEqual([
+      { id: "two", response: { kind: "selection", selections: ["L"] } },
+      { id: "one", response: { kind: "selection", selections: ["blue"] } },
+    ]);
+  });
+
+  it("takes a code shorter than four characters for no code, so with several waiting it names nothing", async () => {
+    const { answer, given } = asking([question("one"), question("two")]);
+    expect(await answer(`${hashOf("one").slice(0, 3)} 2`)).toContain(
+      "Several questions are waiting",
+    );
+    expect(given).toEqual([]);
+  });
+
+  it("names a question with a longer code when another one's starts the same", async () => {
+    const seen = new Map<string, string>();
+    let pair: [string, string] | undefined;
+    for (let i = 0; pair === undefined; i += 1) {
+      const id = `question-${i}`;
+      const head = hashOf(id).slice(0, 4);
+      const other = seen.get(head);
+      if (other === undefined) seen.set(head, id);
+      else pair = [other, id];
+    }
+    const [one, two] = pair;
+    const { decisions, answer, given } = asking([question(one), question(two)]);
+    const codes = [one, two].map(
+      (id) =>
+        /\/answer ([0-9a-f]+) 2/.exec(
+          decisions.questionPrompt(question(id))("en", false, true).text,
+        )![1]!,
+    );
+    expect(codes[0]).not.toBe(codes[1]);
+    for (const [index, code] of codes.entries()) {
+      expect(code.length).toBeGreaterThan(4);
+      expect(hashOf([one, two][index]!).startsWith(code)).toBe(true);
+    }
+    // The four they share name both, so nothing is answered.
+    expect(await answer(`${hashOf(one).slice(0, 4)} 2`)).toContain(
+      "Several questions are waiting",
+    );
+    expect(given).toEqual([]);
+    expect(await answer(`${codes[1]} 2`)).toBe("Answered: blue");
+    expect(given.map((entry) => entry.id)).toEqual([two]);
+  });
+
+  it("answers only a question of the conversation the channel writes into, and only one still waiting", async () => {
+    const { answer, given } = asking([
+      question("elsewhere", { conversationId: "c2" }),
+      question("settled", { status: "answered" }),
+    ]);
+    expect(await answer("2")).toBe(
+      "That question is not waiting for an answer any more",
+    );
+    expect(await answer("")).toBe("Nothing is waiting for you.");
+    expect(await answer(`${hashOf("elsewhere")} 2`)).toBe(
+      "That question is not waiting for an answer any more",
+    );
+    expect(given).toEqual([]);
+  });
+
+  it("says the agent is gone when the answer reaches no one", async () => {
+    const { answer } = asking([question("one")], false);
+    await expect(answer("2")).rejects.toThrow(
+      "The agent is no longer waiting for that answer",
+    );
+  });
+
+  it("says how to answer only where the platform takes /answer; elsewhere words still say to answer in eta, and buttons are as they were", () => {
+    const { decisions } = asking([]);
+    const single = decisions.questionPrompt(question("one"));
+    const multi = decisions.questionPrompt(question("one", { multi: true }));
+    const free = decisions.questionPrompt(question("one", { options: [] }));
+
+    // Buttons: the same as before, and nothing about /answer.
+    expect(single("en").text).not.toContain("/answer");
+    expect(
+      single("en")
+        .buttons.flat()
+        .map((button) => button.label),
+    ).toEqual(["red", "blue", "green", "No answer"]);
+    // No buttons and no /answer: it is answered in eta.
+    for (const prompt of [multi, free, single]) {
+      const said = prompt("en", false);
+      expect(said.text).toContain("Answer it in eta.");
+      expect(said.text).not.toContain("/answer");
+      expect(said.buttons).toEqual([]);
+    }
+    // No buttons and /answer: the options are numbered and the way to answer is said, for each kind.
+    expect(single("en", false, true).text).toContain("Reply /answer 2");
+    expect(multi("en", false, true).text).toContain("Reply /answer 1,3");
+    expect(free("en", false, true).text).toContain(
+      "Reply /answer followed by your answer.",
+    );
+    expect(single("zh", false, true).text).toContain("回复 /answer 2");
+    expect(single("en", false, true).buttons).toEqual([]);
+  });
+
+  /** Ann writes, an agent asks her a question, and what she types back. */
+  async function asked(
+    options: { title: string }[] = [{ title: "red" }, { title: "blue" }],
+  ) {
+    const { models } = scriptedModels((request) =>
+      request.lastRole === "toolResult"
+        ? say(`Chose: ${request.last}`)
+        : call("ask_user", { question: "Which colour?", options }, "q-1"),
+    );
+    const t = await setup(gateway(), {}, { models });
+    await t.withMembers(["Ada"]);
+    t.gw.push(dm(1, ANN, "paint it"));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 1);
+    let next = 2;
+    const type = async (text: string, from = ANN) => {
+      const before = t.gw.sent().length;
+      t.gw.push(dm(next++, from, text));
+      await t.channels.tick();
+      await until(() => t.gw.sent().length > before);
+    };
+    return { t, type };
+  }
+
+  it("answers for the run that waits, and the run goes on with it", async () => {
+    const { t, type } = await asked();
+    expect(t.gw.sent()[0]!.text).toContain("Reply /answer 2");
+    await type("/answer 2");
+    await until(() => t.gw.sent().length === 3);
+    const texts = t.gw.sent().map((sent) => sent.text);
+    expect(texts).toContain("Answered: blue");
+    expect(texts.find((text) => text.startsWith("Chose:"))).toContain("blue");
+    expect(t.gw.sent().every((sent) => sent.to === ANN)).toBe(true);
+  });
+
+  it("says the question is gone once it is answered, and tells the answer in the channel's language", async () => {
+    const { t, type } = await asked();
+    await type("/answer blue");
+    await until(() => t.gw.sent().length === 3);
+    await type("/answer red");
+    expect(t.gw.sent().at(-1)!.text).toBe(
+      "That question is not waiting for an answer any more",
+    );
+  });
+
+  it("does nothing for a sender who is not listed", async () => {
+    const { t, type } = await asked();
+    const before = t.gw.sent().length;
+    t.gw.push(dm(40, BO, "/answer 2"));
+    await t.channels.tick();
+    await pause();
+    expect(t.gw.sent()).toHaveLength(before);
+    expect(t.view(t.channels.list()[0]!.id).droppedCount).toBe(1);
+    // The question still waits: the listed sender answers it.
+    await type("/answer 1");
+    expect(t.gw.sent().map((sent) => sent.text)).toContain("Answered: red");
+  });
+
+  it("repeats the question, with the way to answer, on /pending", async () => {
+    const { t, type } = await asked();
+    await type("/pending");
+    expect(t.gw.sent().at(-1)!.text).toBe(t.gw.sent()[0]!.text);
+  });
+
+  it("lists /answer in /help", async () => {
+    const { t, type } = await asked();
+    await type("/help");
+    expect(t.gw.sent().at(-1)!.text).toMatch(
+      /\/answer - Answer an agent's question/,
+    );
+  });
+});
+
 describe("sending a file", () => {
   const MB = 1024 * 1024;
   const PNG = Buffer.from(
@@ -1756,7 +2054,7 @@ describe("talking back", () => {
     expect(t.gw.sent()[2]!.text).toBe(offered.text);
   });
 
-  it("offers an agent's question as words that point at eta, with its options not as buttons", async () => {
+  it("offers an agent's question as words with numbered options and how to answer, not as buttons", async () => {
     const { models } = scriptedModels((request) =>
       request.lastRole === "toolResult"
         ? say("done")
@@ -1777,7 +2075,11 @@ describe("talking back", () => {
     await until(() => t.gw.sent().length === 1);
     expect(t.gw.sent()[0]!.to).toBe(ANN);
     expect(t.gw.sent()[0]!.text).toContain("Which colour?");
-    expect(t.gw.sent()[0]!.text).toContain("Answer it in eta.");
+    expect(t.gw.sent()[0]!.text).toContain("1. red");
+    expect(t.gw.sent()[0]!.text).toContain("2. blue");
+    expect(t.gw.sent()[0]!.text).toContain("Reply /answer 2");
+    expect(t.gw.sent()[0]!.text).not.toContain("Answer it in eta.");
+    expect(JSON.stringify(t.gw.of("sendmessage")[0]!.body)).not.toContain("q:");
   });
 
   it("writes /to_<name> words into the group for that member, who answers, and the steward does not", async () => {

@@ -1661,12 +1661,18 @@ describe("talking back", () => {
       { text: "Accept", callback_data: `d:${row.id}:y` },
       { text: "Discard", callback_data: `d:${row.id}:n` },
     ]);
-    t.bot.updates.push(dm(1, 42, "/help"), dm(2, 42, "/accept"));
+    t.bot.updates.push(
+      dm(1, 42, "/help"),
+      dm(2, 42, "/accept"),
+      dm(3, 42, "/answer 1"),
+    );
     await t.channels.tick();
-    const [help, accept] = t.bot.sent().slice(1);
+    const [help, accept, answer] = t.bot.sent().slice(1);
     expect(String(help!.text)).not.toContain("/accept");
     expect(String(help!.text)).not.toContain("/discard");
+    expect(String(help!.text)).not.toContain("/answer");
     expect(String(accept!.text)).toContain("There is no command /accept.");
+    expect(String(answer!.text)).toContain("There is no command /answer.");
     expect(
       (t.bot.of("setMyCommands")[0]!.commands as { command: string }[]).map(
         (c) => c.command,
@@ -1830,6 +1836,7 @@ describe("talking back", () => {
     const offered = t.bot.sent()[0]!;
     expect(offered.chat_id).toBe(42);
     expect(String(offered.text)).toContain("Which colour?");
+    expect(String(offered.text)).not.toContain("/answer");
     expect(buttonsOf(offered).map((button) => button.text)).toEqual([
       "red",
       "blue",

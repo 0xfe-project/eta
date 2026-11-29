@@ -112,7 +112,8 @@ const MAX_COMMAND_DESCRIPTION = 256;
 
 /**
  * The bot's command menu. `/start`, which a platform sends when a person first opens the bot, answers like `/help`.
- * A platform with no buttons also has `/accept` and `/discard`, the way to decide a task draft there.
+ * A platform with no buttons also has `/accept` and `/discard`, the way to decide a task draft there,
+ * and `/answer`, the way to answer an agent's question.
  */
 const commandsIn = (
   language: ChannelLanguage,
@@ -125,6 +126,7 @@ const commandsIn = (
     : [
         { name: "accept", description: phrase(language, "acceptCommand") },
         { name: "discard", description: phrase(language, "discardCommand") },
+        { name: "answer", description: phrase(language, "answerCommand") },
       ]),
 ];
 
@@ -1050,7 +1052,7 @@ export class ChannelService {
           phrase(record.language, "nothingWaiting"),
         );
       for (const prompt of prompts) {
-        const said = prompt(record.language, buttons);
+        const said = prompt(record.language, buttons, !buttons);
         await this.#say(
           reader,
           session,
@@ -1067,6 +1069,20 @@ export class ChannelService {
         told = await this.#options.decisions.decideByCode(
           name,
           message.command?.args.split(/\s+/)[0] ?? "",
+          await this.#conversationOf(record.target),
+          record.language,
+        );
+      } catch (error) {
+        told = error instanceof Error ? error.message : String(error);
+      }
+      await this.#say(reader, session, message.senderId, told);
+      return;
+    }
+    if (!buttons && name === "answer") {
+      let told: string;
+      try {
+        told = await this.#options.decisions.answerByCode(
+          message.command?.args ?? "",
           await this.#conversationOf(record.target),
           record.language,
         );
@@ -1153,10 +1169,8 @@ export class ChannelService {
       if (record === undefined || !record.enabled || session === undefined)
         continue;
       if (!sameTarget(record.target, target)) continue;
-      const said = prompt(
-        record.language,
-        this.#adapter(record.platform).buttons !== false,
-      );
+      const buttons = this.#adapter(record.platform).buttons !== false;
+      const said = prompt(record.language, buttons, !buttons);
       for (const sender of record.allowedSenders)
         await this.#say(reader, session, sender, said.text, said.buttons);
     }
