@@ -76,6 +76,7 @@ import {
   withSessionServers,
 } from "./plugin-launch";
 import { loadPlugin } from "./plugin-package";
+import { serveProjectFiles } from "./project-files";
 import { Reports } from "./reports";
 import { lastSeq, runAndWait } from "./run";
 import { proxyTools } from "./tools";
@@ -453,6 +454,10 @@ export class DaemonNode {
     // are the primary's: it checks that before it asks for a rename or a delete.
     peer.handle("skillFiles", (raw) =>
       this.#skillFiles.execute(raw as DaemonServiceParams["skillFiles"]),
+    );
+    // The file browser's directories and previews, read here with Node's filesystem: no shell.
+    peer.handle("projectFiles", (raw) =>
+      serveProjectFiles(raw as DaemonServiceParams["projectFiles"]),
     );
     peer.handle("acpList", async (raw) => {
       const { settled } = (raw ?? {}) as DaemonServiceParams["acpList"];

@@ -843,6 +843,14 @@ export type ProjectFileContent =
       reason: "binary";
     };
 
+/**
+ * What the primary asks a project's machine for the file browser (the daemon's `projectFiles`
+ * call): `root` is the project's absolute path there, `path` relative POSIX inside it.
+ */
+export type ProjectFileRequest =
+  | { action: "directory"; root: string; path?: string; limit?: number }
+  | { action: "readFile"; root: string; path: string };
+
 export const PROJECT_ACTIONS = [
   "create",
   "update",
