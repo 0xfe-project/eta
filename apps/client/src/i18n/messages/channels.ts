@@ -210,8 +210,8 @@ export const channelsMessages = {
     "把这个对话的内容发给白名单账号",
   ],
   channelMirrorHint: [
-    "When on, what agents say and the files they send in the group (or Captain's conversation) this channel writes into, and what Captain posts in the group, also go to every allowed sender, as do the messages and files you send in eta (marked as coming from eta) and what senders write in other channels on the same conversation (marked with their name). What a sender writes in this channel is not sent back to it. Only what is said after you turn it on is sent.",
-    "开启后，这个渠道所写入的群（或 Captain 主对话）里，agent 说的话、发的文件和 Captain 在群里的发言，也会发给白名单里的每个账号。你在 eta 里发的消息和文件（标明来自 eta），以及同一对话上其他渠道里发送者写的消息（标明发送者），也会发过来。本渠道里发送者写的消息不会再发回本渠道。只发送开启之后产生的内容。",
+    "Also sends the conversation's agent replies, agent files, Captain posts and your messages to every allowed sender, plus messages from other channels. A channel never gets its own messages back. Only new content is sent.",
+    "开启后，对话里 agent 的回复和文件、Captain 的发言、你的消息和其他渠道的消息，都会发给白名单里的每个账号。渠道自己的消息不会发回给它。只发送开启之后的内容。",
   ],
   channelEnableNow: ["Enable now", "立即启用"],
   channelEnableNeedsSenders: [
