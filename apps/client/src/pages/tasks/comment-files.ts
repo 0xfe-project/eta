@@ -42,11 +42,23 @@ function createCommentFiles(key: string) {
     /** The attachment plugin's view of the box's uploads. */
     uploads: (host: Host, taskId: string) =>
       queue.uploads(host, taskUploads(host, taskId)),
-    /** The comment went with `kept`: the uploads it did not carry are taken back. */
-    sent(host: Host, taskId: string, kept: readonly string[]) {
-      const left = Object.keys(saved).filter((id) => !kept.includes(id));
+    /**
+     * The comment went with `kept`: the uploads it did not carry are taken back, except those in
+     * the box now (`inBox`, added while it was on its way), which stay with the box.
+     */
+    sent(
+      host: Host,
+      taskId: string,
+      kept: readonly string[],
+      inBox: readonly AttachmentView[] = [],
+    ) {
+      const staying = new Set(inBox.map((file) => file.id));
+      const left = Object.keys(saved).filter(
+        (id) => !kept.includes(id) && !staying.has(id),
+      );
       queue.clear(host, taskUploads(host, taskId), left);
-      saved = {};
+      queue.remember(inBox);
+      saved = Object.fromEntries(inBox.map((file) => [file.id, file]));
       write();
     },
   };

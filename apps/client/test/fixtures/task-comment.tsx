@@ -5,6 +5,7 @@ import type {
 } from "@eta/client-contracts";
 import type { Layout } from "../../src/components";
 import { mount, signal, Storage, Text, View, windowSize } from "nsh";
+import { NotificationHost } from "../../src/components/notifications";
 import { PanelTask } from "../../src/pages/chat/panel-task";
 import { TaskDetail } from "../../src/pages/tasks/task-detail";
 import { createHost, Host } from "../../src/services/host";
@@ -14,6 +15,10 @@ import { createHost, Host } from "../../src/services/host";
 // lands on the task's timeline, as the host's answer would put it there, with its files. The host
 // takes files with a comment (`tasks.attach`) unless storage `host` is "old"; with "blind" the
 // executor's model takes no images, which the host adds to the comment once it was handed over.
+// Storage `answer` says when the host answers a comment: "now" (default); "hold" (its row is on
+// the timeline at once, the answer waits for the Answer button); "hang" (no row, no answer ever);
+// "fail" (the first try is refused at the Answer button, before any row; later ones go as "now").
+// "Ids:" lists the client id of each comment sent.
 const start = Date.UTC(2026, 10, 21, 9, 0);
 
 function run(status: TaskRunView["status"]): TaskRunView {
@@ -124,9 +129,13 @@ function Fixture(props: {
   state: string;
   old: boolean;
   blind: boolean;
+  answer: string;
 }) {
   const host = createHost();
   const sent = signal<string[]>([]);
+  const ids = signal<string[]>([]);
+  const held: (() => void)[] = [];
+  let tries = 0;
   const task = taskIn(props.state);
   host.state.update((state) => ({
     ...state,
@@ -153,11 +162,12 @@ function Fixture(props: {
     },
   }));
   host.call = (async (target: string, action: string, args: unknown) => {
-    const { taskId, body, mentions, attachments } = args as {
+    const { taskId, body, mentions, attachments, clientId } = args as {
       taskId?: string;
       body?: string;
       mentions?: string[];
       attachments?: string[];
+      clientId?: string;
     };
     if (action === "attach") {
       // One chunk is the whole file here: the upload is done at once.
@@ -188,13 +198,24 @@ function Fixture(props: {
       }${files.length ? ` files=${files.map((file) => file.name).join("+")}` : ""}`,
     ]);
     if (action !== "comment" || (!body && !files.length)) return undefined;
+    ids.set([...ids(), clientId ?? ""]);
+    tries++;
+    if (props.answer === "hang") return new Promise(() => {});
+    if (props.answer === "fail" && tries === 1)
+      return new Promise((_, reject) => {
+        held.push(() => reject(new Error("Host rejected")));
+      });
     const entry: TaskActivityView = {
       id: `c${sent().length}`,
       kind: "comment",
       runId: null,
       actor: { kind: "user", agentId: null },
       body: body ?? "",
-      data: files.length ? { attachments: files } : {},
+      data: {
+        ...(clientId ? { clientId } : {}),
+        ...(mentions?.length ? { mentions } : {}),
+        ...(files.length ? { attachments: files } : {}),
+      },
       createdAt: start + 180_000,
     };
     host.state.update((state) => {
@@ -240,6 +261,10 @@ function Fixture(props: {
           };
         });
       }, 50);
+    if (props.answer === "hold")
+      return new Promise<unknown>((resolve) => {
+        held.push(() => resolve({ task, activity: entry }));
+      });
     return { task, activity: entry };
   }) as typeof host.call;
   const noop = () => {};
@@ -248,6 +273,16 @@ function Fixture(props: {
     <Host.Provider value={host}>
       <View style={{ flex: 1 }}>
         <Text>{`Sent: ${sent().join(", ")}`}</Text>
+        <Text>{`Ids: ${ids().join(", ")}`}</Text>
+        <View
+          role="button"
+          accessibilityLabel="Answer"
+          onPress={() => {
+            while (held.length) held.shift()!();
+          }}
+        >
+          <Text>Answer</Text>
+        </View>
         <If
           when={props.surface === "page"}
           else={
@@ -271,6 +306,7 @@ function Fixture(props: {
         >
           <TaskDetail id="t2" layout={layout()} onClose={noop} onTask={noop} />
         </If>
+        <NotificationHost />
       </View>
     </Host.Provider>
   );
@@ -280,13 +316,15 @@ void Promise.all([
   Storage.getItem("surface"),
   Storage.getItem("state"),
   Storage.getItem("host"),
-]).then(([surface, state, old]) =>
+  Storage.getItem("answer"),
+]).then(([surface, state, old, answer]) =>
   mount(() => (
     <Fixture
       surface={surface ?? "panel"}
       state={state ?? "in_review"}
       old={old === "old"}
       blind={old === "blind"}
+      answer={answer ?? "now"}
     />
   )),
 );
