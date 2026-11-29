@@ -1,5 +1,4 @@
-import type { WeixinLoginView } from "@eta/client-contracts";
-import type { ChannelResults } from "@eta/client-contracts";
+import type { ChannelResults, WeixinLoginView } from "@eta/client-contracts";
 import { cleanup, Image, signal, untracked, View } from "nsh";
 import qrCode from "qrcode-generator";
 import { Button, colors, Field, Label, row } from "../../../components";
