@@ -4023,9 +4023,9 @@ describe("captain sending to an account", () => {
       await ask(t, seen, {
         conversationId: group.id,
         text: "PR 4 changed",
-        senderId: "42",
+        senderId: "99",
       }),
-    ).toMatch(/senderId needs channelId/);
+    ).toContain('no account goes by "99" here');
     expect(
       await ask(t, seen, {
         conversationId: other.id,
@@ -4048,7 +4048,7 @@ describe("captain sending to an account", () => {
         channelId: channel.id,
         senderId: "99",
       }),
-    ).toContain("not sent to the chat app: the sender is no longer");
+    ).toContain('no account goes by "99" here');
     expect(
       await ask(t, seen, {
         conversationId: group.id,
@@ -4200,14 +4200,11 @@ describe("captain sending to an account", () => {
     expect(t.bot.sent()).toEqual([]);
   });
 
-  it("refuses a senderId with no channelId, and a Captain-side call with neither, and sends nothing", async () => {
+  it("refuses a Captain-side call with neither field, and sends nothing", async () => {
     const { models, seen } = pushing();
     const t = await setup(telegram(), {}, { models });
     await t.add();
     await t.channels.tick();
-    expect(
-      await ask(t, seen, { text: "PR 4 changed", senderId: "42" }),
-    ).toContain("senderId needs channelId");
     expect(await ask(t, seen, { text: "PR 4 changed" })).toContain(
       "conversationId is required",
     );
@@ -4215,7 +4212,7 @@ describe("captain sending to an account", () => {
     expect(t.bot.sent()).toEqual([]);
   });
 
-  it("sends to the one account that goes by the name in `to`, ignoring case and outer space, and to no other", async () => {
+  it("sends to the one account whose name is in senderId, ignoring case and outer space, and to no other", async () => {
     const { models, seen } = pushing();
     const { t, group } = await inGroup(models, ["42", "43"], {
       "43": "Bo Pinned",
@@ -4223,7 +4220,7 @@ describe("captain sending to an account", () => {
     const result = await ask(t, seen, {
       conversationId: group.id,
       text: "PR 4 changed",
-      to: "  bo PINNED ",
+      senderId: "  bo PINNED ",
     });
     expect(result).toMatch(
       /^Posted \(message .+\) and sent to the account's direct chat on Telegram\.$/,
@@ -4233,27 +4230,79 @@ describe("captain sending to an account", () => {
     expect(rowsWith(t, "PR 4 changed")).toBe(1);
   });
 
-  it("takes a sender's platform name for `to`, and its id", async () => {
+  it("takes a sender's platform name in senderId, and its id", async () => {
     const { models, seen } = pushing();
     const { t, group } = await inGroup(models, ["42", "43"]);
     t.bot.chats.set("42", { first_name: "Ann", last_name: "Lee" });
     await ask(t, seen, {
       conversationId: group.id,
       text: "by name",
-      to: "ann lee",
+      senderId: "ann lee",
     });
     await until(() => t.bot.sent().length === 1);
     expect(t.bot.sent()[0]).toMatchObject({ chat_id: 42 });
     await ask(t, seen, {
       conversationId: group.id,
       text: "by id",
-      to: "43",
+      senderId: "43",
     });
     await until(() => t.bot.sent().length === 2);
     expect(t.bot.sent()[1]).toMatchObject({ chat_id: 43 });
   });
 
-  it("lists every account, and sends nothing, when `to` matches none", async () => {
+  it("asks the platform for no name when senderId is an id on the list", async () => {
+    const { models, seen } = pushing();
+    const { t, group } = await inGroup(models, ["42", "43"]);
+    await ask(t, seen, {
+      conversationId: group.id,
+      text: "by id",
+      senderId: "43",
+    });
+    await until(() => t.bot.sent().length === 1);
+    expect(t.bot.of("getChat")).toEqual([]);
+  });
+
+  it("matches an id and a manual name when the platform cannot give a name", async () => {
+    const { models, seen } = pushing();
+    const { t, group, channel } = await inGroup(models, ["42", "43"], {
+      "43": "Bo Pinned",
+    });
+    t.bot.fail.set("getChat", () =>
+      json(
+        {
+          ok: false,
+          error_code: 400,
+          description: "Bad Request: chat not found",
+        },
+        400,
+      ),
+    );
+    await ask(t, seen, {
+      conversationId: group.id,
+      text: "by name",
+      senderId: "Bo Pinned",
+    });
+    await until(() => t.bot.sent().length === 1);
+    expect(t.bot.sent()[0]).toMatchObject({ chat_id: 43 });
+    await ask(t, seen, {
+      conversationId: group.id,
+      text: "by id",
+      senderId: "42",
+    });
+    await until(() => t.bot.sent().length === 2);
+    expect(t.bot.sent()[1]).toMatchObject({ chat_id: 42 });
+    // A name nobody has: the call fails with the list, and the platform's failure is not its cause.
+    const result = await ask(t, seen, {
+      conversationId: group.id,
+      text: "nobody",
+      senderId: "Ann",
+    });
+    expect(result).toContain('no account goes by "Ann" here');
+    expect(result).toContain(`(channelId ${channel.id}, senderId 42)`);
+    expect(t.bot.sent()).toHaveLength(2);
+  });
+
+  it("lists every account, and sends nothing, when senderId matches none", async () => {
     const { models, seen } = pushing();
     const { t, group, channel } = await inGroup(models, ["42", "43"], {
       "43": "Bo Pinned",
@@ -4261,7 +4310,7 @@ describe("captain sending to an account", () => {
     const result = await ask(t, seen, {
       conversationId: group.id,
       text: "PR 4 changed",
-      to: "Nobody",
+      senderId: "Nobody",
     });
     expect(result).toContain('no account goes by "Nobody" here');
     expect(result).toContain(
@@ -4272,7 +4321,7 @@ describe("captain sending to an account", () => {
     expect(t.bot.sent()).toEqual([]);
   });
 
-  it("lists both accounts when two channels have one of the same name, and `channelId` narrows it", async () => {
+  it("lists both accounts when two channels have one of the same name, and channelId narrows it", async () => {
     const { models, seen } = pushing();
     const { t, group, channel } = await inGroup(models, ["42"], {
       "42": "Ann",
@@ -4286,7 +4335,7 @@ describe("captain sending to an account", () => {
     const result = await ask(t, seen, {
       conversationId: group.id,
       text: "PR 4 changed",
-      to: "Ann",
+      senderId: "Ann",
     });
     expect(result).toContain('2 accounts go by "Ann" here');
     expect(result).toContain(`Ann (channelId ${channel.id}, senderId 42)`);
@@ -4298,30 +4347,46 @@ describe("captain sending to an account", () => {
     await ask(t, seen, {
       conversationId: group.id,
       text: "PR 4 changed",
-      to: "Ann",
+      senderId: "Ann",
       channelId: second.id,
     });
     await until(() => t.bot.sent().length === 1);
     expect(t.bot.sent()[0]).toMatchObject({ chat_id: 43 });
   });
 
-  it("refuses `to` with `senderId`, and sends nothing", async () => {
+  it("lists both accounts when two accounts on one channel go by the same name", async () => {
     const { models, seen } = pushing();
-    const { t, group, channel } = await inGroup(models, ["42", "43"]);
-    expect(
-      await ask(t, seen, {
-        conversationId: group.id,
-        text: "PR 4 changed",
-        channelId: channel.id,
-        senderId: "42",
-        to: "42",
-      }),
-    ).toContain("give to or senderId, not both");
-    expect(rowsWith(t, "PR 4 changed")).toBe(0);
+    const { t, group, channel } = await inGroup(models, ["42", "43"], {
+      "42": "Ann",
+      "43": "ann",
+    });
+    const result = await ask(t, seen, {
+      conversationId: group.id,
+      text: "PR 4 changed",
+      senderId: "Ann",
+    });
+    expect(result).toContain('2 accounts go by "Ann" here');
+    expect(result).toContain(`senderId 42)`);
+    expect(result).toContain(`senderId 43)`);
+    expect(result).toContain(channel.id);
     expect(t.bot.sent()).toEqual([]);
   });
 
-  it("sends only to the account when `to` is given with no conversationId, for a channel bound to Captain", async () => {
+  it("takes an id before another account's name", async () => {
+    const { models, seen } = pushing();
+    const { t, group } = await inGroup(models, ["42", "43"], {
+      "43": "42",
+    });
+    await ask(t, seen, {
+      conversationId: group.id,
+      text: "PR 4 changed",
+      senderId: "42",
+    });
+    await until(() => t.bot.sent().length === 1);
+    expect(t.bot.sent()[0]).toMatchObject({ chat_id: 42 });
+  });
+
+  it("sends only to the account when senderId is given with no conversationId, for a channel bound to Captain", async () => {
     const { models, seen } = pushing();
     const t = await setup(telegram(), {}, { models });
     await t.add({
@@ -4331,7 +4396,7 @@ describe("captain sending to an account", () => {
     await t.channels.tick();
     const result = await ask(t, seen, {
       text: "PR 4 changed",
-      to: "bo pinned",
+      senderId: "bo pinned",
     });
     expect(result).toBe(
       "Sent to the account's direct chat on Telegram. It was not written into any conversation.",
@@ -4343,7 +4408,7 @@ describe("captain sending to an account", () => {
     expect(rowsWith(t, "PR 4 changed")).toBe(0);
   });
 
-  it("looks for `to` only among the channels of the conversation it is for", async () => {
+  it("looks for senderId only among the channels of the conversation it is for", async () => {
     const { models, seen } = pushing();
     const { t, group } = await inGroup(models, ["42"], { "42": "Ann" });
     const onCaptain = await t.add({
@@ -4355,7 +4420,7 @@ describe("captain sending to an account", () => {
     const fromGroup = await ask(t, seen, {
       conversationId: group.id,
       text: "PR 4 changed",
-      to: "Cy",
+      senderId: "Cy",
     });
     expect(fromGroup).toContain('no account goes by "Cy" here');
     expect(fromGroup).toContain("senderId 42");
@@ -4363,7 +4428,7 @@ describe("captain sending to an account", () => {
     // Captain's does not see the group's.
     const fromCaptain = await ask(t, seen, {
       text: "PR 4 changed",
-      to: "Ann",
+      senderId: "Ann",
     });
     expect(fromCaptain).toContain('no account goes by "Ann" here');
     expect(fromCaptain).toContain(

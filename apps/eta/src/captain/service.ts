@@ -133,7 +133,13 @@ interface PushRoute {
 /** What Captain needs of the chat channels: where one writes, and sending to one of its accounts. */
 type CaptainChannels = Pick<
   ChannelService,
-  "targetOf" | "unreachable" | "push" | "accounts" | "nameOf" | "candidates"
+  | "targetOf"
+  | "unreachable"
+  | "push"
+  | "accounts"
+  | "nameOf"
+  | "listed"
+  | "candidates"
 >;
 
 export interface CaptainOperationRequest {
@@ -495,12 +501,12 @@ export class CaptainService {
    * is recorded. Only a group: Captain's own conversation is the user's with Captain. Captain joins
    * a group it is not in, as `assign` does, so the members see who spoke.
    *
-   * With `channelId` the words also go to one account's direct chat: `senderId`, or the channel's
-   * only listed account when it has just one and `senderId` is left out (with several, the error
-   * lists them). `to` names the account instead (not with `senderId`): its name or id, found among
-   * the connected channels that write here, or only in `channelId`'s; no match or several lists
-   * every account. `senderId` alone is an error, and with none of them nothing is sent. The channel's own
-   * record says where it writes. A channel bound to a group needs that
+   * With `channelId` or `senderId` the words also go to one account's direct chat. `senderId` is
+   * the account's id or its name (case and outer space ignored), found among the connected channels
+   * that write here, or only in `channelId`'s; an id wins over a name, and no match or several lists
+   * every account. `channelId` alone takes the channel's only listed account (with several, the error
+   * lists them). With neither, nothing is sent. A channel given by `channelId` says by its own record
+   * where it writes. A channel bound to a group needs that
    * group as `conversationId`: the message is posted there, then sent. A channel bound to Captain's
    * own conversation takes no `conversationId`: the message is only sent, and written nowhere
    * (`messageId` is null). It fails, before anything is written, when the channel is off, not
@@ -512,7 +518,6 @@ export class CaptainService {
     text: string;
     channelId?: string | undefined;
     senderId?: string | undefined;
-    to?: string | undefined;
   }): Promise<{ messageId: string | null; via?: string }> {
     const captain = (await this.ensure()).identity;
     const push = await this.#pushTo(input);
@@ -529,7 +534,7 @@ export class CaptainService {
     }
     if (input.conversationId === undefined)
       throw new Error(
-        "conversationId is required unless channelId or to names an account of a channel bound to Captain",
+        "conversationId is required unless channelId or senderId names an account of a channel bound to Captain",
       );
     const conversation = this.#deps.conversations.get(input.conversationId);
     if (conversation === undefined) throw new Error("no such conversation");
@@ -574,26 +579,18 @@ export class CaptainService {
   }
 
   /**
-   * Where a message with `channelId` or `to` goes, checked before anything is written; or undefined
-   * when it names neither. A channel's own record says which conversation it writes into, so the
-   * caller does not say it twice; with `to` alone the conversation asked for is the target (Captain's
-   * own when there is none).
+   * Where a message with `channelId` or `senderId` goes, checked before anything is written; or
+   * undefined when it names neither. A channel's own record says which conversation it writes into,
+   * so the caller does not say it twice; with `senderId` alone the conversation asked for is the
+   * target (Captain's own when there is none).
    */
   async #pushTo(input: {
     conversationId?: string | undefined;
     channelId?: string | undefined;
     senderId?: string | undefined;
-    to?: string | undefined;
   }): Promise<PushRoute | undefined> {
-    const { channelId, senderId, to: named } = input;
-    if (named !== undefined && senderId !== undefined)
-      throw new Error("give to or senderId, not both");
-    if (channelId === undefined && named === undefined) {
-      if (senderId === undefined) return undefined;
-      throw new Error(
-        "senderId needs channelId: give the channel too, or neither",
-      );
-    }
+    const { channelId, senderId } = input;
+    if (channelId === undefined && senderId === undefined) return undefined;
     const channels = this.#deps.channels?.();
     if (channels === undefined)
       throw new Error("chat channels are not available");
@@ -604,9 +601,9 @@ export class CaptainService {
           ? { kind: "captain" }
           : { kind: "group", id: input.conversationId };
     const to =
-      named !== undefined
-        ? await this.#byName(channels, target, named, channelId)
-        : await this.#onlyAccount(channels, target, channelId!, senderId);
+      senderId !== undefined
+        ? await this.#find(channels, target, senderId, channelId)
+        : await this.#onlyAccount(channels, target, channelId!);
     const reason = channels.unreachable(target, to);
     if (reason !== undefined)
       throw new Error(`not sent to the chat app: ${reason}`);
@@ -638,14 +635,12 @@ export class CaptainService {
     return target;
   }
 
-  /** `senderId`, or the only account the channel lists; with several, an error that lists them. */
+  /** The only account the channel lists; with several, an error that lists them with their names. */
   async #onlyAccount(
     channels: CaptainChannels,
     target: StoredTarget,
     channelId: string,
-    senderId: string | undefined,
   ): Promise<{ channelId: string; senderId: string }> {
-    if (senderId !== undefined) return { channelId, senderId };
     const accounts = channels.accounts(target, channelId);
     if (typeof accounts === "string")
       throw new Error(`not sent to the chat app: ${accounts}`);
@@ -662,14 +657,16 @@ export class CaptainService {
   }
 
   /**
-   * The one account that goes by `named` (its id, or its name with case and outer space ignored)
-   * among those a message to `target` can reach, only in `channelId` when given. None or several is
-   * an error that lists every account, so the call can be made again with their ids.
+   * The one account `asked` names among those a message to `target` can reach, only in `channelId`
+   * when given. An id is tried first; only when no account has it are the names asked for (the user's
+   * own, else the platform's), compared ignoring case and outer space. An account whose name is only
+   * its id is not matched by name. None or several is an error that lists every account, so the call
+   * can be made again with the ids.
    */
-  async #byName(
+  async #find(
     channels: CaptainChannels,
     target: StoredTarget,
-    named: string,
+    asked: string,
     channelId: string | undefined,
   ): Promise<{ channelId: string; senderId: string }> {
     if (channelId !== undefined) {
@@ -677,18 +674,24 @@ export class CaptainService {
       if (typeof accounts === "string")
         throw new Error(`not sent to the chat app: ${accounts}`);
     }
-    const candidates = await channels.candidates(target, channelId);
-    if (candidates.length === 0)
+    const listed = channels.listed(target, channelId);
+    if (listed.length === 0)
       throw new Error(
         "not sent to the chat app: no connected channel writes into this conversation",
       );
-    const asked = named.trim();
-    const wanted = asked.toLowerCase();
-    const found = candidates.filter(
-      (account) =>
-        account.senderId === asked ||
-        account.name.trim().toLowerCase() === wanted,
-    );
+    const id = asked.trim();
+    const byId = listed.filter((account) => account.senderId === id);
+    if (byId.length === 1) return byId[0]!;
+    const candidates = await channels.candidates(target, channelId);
+    const wanted = id.toLowerCase();
+    const found =
+      byId.length > 1
+        ? byId
+        : candidates.filter(
+            (account) =>
+              account.name !== account.senderId &&
+              account.name.trim().toLowerCase() === wanted,
+          );
     if (found.length === 1) return found[0]!;
     const all = candidates
       .map(
@@ -697,7 +700,7 @@ export class CaptainService {
       )
       .join("; ");
     throw new Error(
-      `${found.length === 0 ? "no account goes" : `${found.length} accounts go`} by "${asked}" here. The accounts are: ${all}. Call again with channelId and senderId.`,
+      `${found.length === 0 ? "no account goes" : `${found.length} accounts go`} by "${id}" here. The accounts are: ${all}. Call again with senderId set to one id, and channelId.`,
     );
   }
 

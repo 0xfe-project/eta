@@ -1247,13 +1247,13 @@ export class ChannelService {
 
   /**
    * Every account a message to `target` can go to now: the listed senders of each enabled, connected
-   * channel that writes into it (only `only`, when given), with the name each goes by.
+   * channel that writes into it (only `only`, when given). Nothing is asked of the platform.
    */
-  async candidates(
+  listed(
     target: StoredTarget,
     only?: string,
-  ): Promise<{ channelId: string; senderId: string; name: string }[]> {
-    const found: { channelId: string; senderId: string; name: string }[] = [];
+  ): { channelId: string; senderId: string }[] {
+    const found: { channelId: string; senderId: string }[] = [];
     for (const record of this.#store.list()) {
       if (only !== undefined && record.id !== only) continue;
       const first = record.allowedSenders[0];
@@ -1266,13 +1266,22 @@ export class ChannelService {
       )
         continue;
       for (const senderId of record.allowedSenders)
-        found.push({
-          channelId: record.id,
-          senderId,
-          name: await this.nameOf(record.id, senderId),
-        });
+        found.push({ channelId: record.id, senderId });
     }
     return found;
+  }
+
+  /** The same accounts, with the name each goes by. */
+  async candidates(
+    target: StoredTarget,
+    only?: string,
+  ): Promise<{ channelId: string; senderId: string; name: string }[]> {
+    return await Promise.all(
+      this.listed(target, only).map(async (account) => ({
+        ...account,
+        name: await this.nameOf(account.channelId, account.senderId),
+      })),
+    );
   }
 
   /**
