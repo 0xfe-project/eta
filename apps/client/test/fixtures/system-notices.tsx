@@ -7,15 +7,21 @@ import { createHost, Host } from "../../src/services/host";
 const PICTURE =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
 
-// A group's system rows as the host writes them: English for its agents, the event in `data`.
+// A group's system rows as the host writes them: English for its agents, the event in `data`. A
+// channel's message is written as a `message` row whose author is `system`; one written with kind
+// `system` is read the same.
 let seq = 0;
-function system(text: string, data: Record<string, unknown>): MessageView {
+function system(
+  text: string,
+  data: Record<string, unknown>,
+  kind: MessageView["kind"] = "system",
+): MessageView {
   seq += 1;
   return {
     id: `system-${seq}`,
     conversationId: "group",
     seq,
-    kind: "system",
+    kind,
     author: "system",
     status: "done",
     revision: 1,
@@ -78,25 +84,46 @@ const rows: MessageView[] = [
         senderName: "Ada L",
       },
     },
+    "message",
   ),
   // The same sender again: the host is asked about them once. And a WeChat sender, whose name is
   // their id, written into a text with no header of the host's.
-  system('> telegram · account Home bot · from "Ada L" (id 42)\n\nthird line', {
-    channel: {
-      channelId: "channel-1",
-      platform: "telegram",
-      senderId: "42",
-      senderName: "Ada L",
+  system(
+    '> telegram · account Home bot · from "Ada L" (id 42)\n\nthird line',
+    {
+      channel: {
+        channelId: "channel-1",
+        platform: "telegram",
+        senderId: "42",
+        senderName: "Ada L",
+      },
     },
-  }),
-  system("no header here", {
-    channel: {
-      channelId: "channel-2",
-      platform: "weixin",
-      senderId: "ann@im.wechat",
-      senderName: "ann@im.wechat",
+    "message",
+  ),
+  system(
+    "no header here",
+    {
+      channel: {
+        channelId: "channel-2",
+        platform: "weixin",
+        senderId: "ann@im.wechat",
+        senderName: "ann@im.wechat",
+      },
     },
-  }),
+    "message",
+  ),
+  // The same, written with kind `system`.
+  system(
+    '> telegram · account Home bot · from "Ada L" (id 42)\n\nwritten as a system row',
+    {
+      channel: {
+        channelId: "channel-1",
+        platform: "telegram",
+        senderId: "42",
+        senderName: "Ada L",
+      },
+    },
+  ),
   system(
     'Captain proposed the group "Docs revamp". It is made when the user confirms it.',
     {

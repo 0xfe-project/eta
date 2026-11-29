@@ -79,13 +79,26 @@ test("a channel message shows its sender's picture before the source line, one a
   });
   const asked = () =>
     app.texts().filter((text) => text.startsWith("channels.senderAvatar"));
-  // Two Telegram messages from sender 42 and a WeChat one: the host is asked about 42 once.
-  await app.waitUntil(() => app.count("id:social-face:photo") === 2);
+  // Three Telegram messages from sender 42 (one written with kind `system`) and a WeChat one: the host is asked about 42 once.
+  await app.waitUntil(() => app.count("id:social-face:photo") === 3);
   expect(asked()).toEqual([
     'channels.senderAvatar {"channelId":"channel-1","senderId":"42"}',
   ]);
   // WeChat gives no picture, so it is its logo, and it is not asked for.
   expect(app.count("id:social-face:logo")).toBe(1);
+});
+
+test("a channel's message is drawn the same whether its kind is message or system", async () => {
+  const app = await open(fixture, {
+    width: 1440,
+    height: 1400,
+    locale: "en-US",
+  });
+  expect(app.shows("text:third line")).toBe(true);
+  expect(app.shows("text:written as a system row")).toBe(true);
+  expect(app.count("id:channel-message")).toBe(4);
+  // Neither shows the quote mark of the host's header.
+  expect(app.shows("text:> telegram")).toBe(false);
 });
 
 test("a message with no header of the host's names a sender once when the platform gave only the id", async () => {

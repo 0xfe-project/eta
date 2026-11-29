@@ -1,14 +1,23 @@
-import type { ChannelMessageMark, MessageView } from "@eta/client-contracts";
+import type {
+  AttachmentView,
+  ChannelMessageMark,
+  MessageView,
+} from "@eta/client-contracts";
 import { View } from "nsh";
 import { colors, Label, row } from "../../components";
+import { chatText, shownFiles } from "../../components/eta-editor";
 import { avatar, border, space, weight } from "../../components/tokens";
 import { SocialFace } from "./social-face";
 
-/** What a channel wrote: a system row whose `data.channel` only the host sets. */
+/**
+ * What a channel wrote: a row the host authored (`author` is "system"; its `kind` is "message" as
+ * written today, "system" is read the same) whose `data.channel` only the host sets. Other rows the
+ * host authors have no `data.channel`, which is what tells them apart.
+ */
 export function channelMarkOf(
   message: MessageView,
 ): ChannelMessageMark | undefined {
-  if (message.kind !== "system") return undefined;
+  if (message.author !== "system") return undefined;
   const mark = message.data.channel as Partial<ChannelMessageMark> | undefined;
   return typeof mark?.channelId === "string" &&
     typeof mark.platform === "string" &&
@@ -49,6 +58,11 @@ export function ChannelMessage(props: {
 }) {
   const c = colors();
   const parts = () => partsOf(props.item.text, props.mark);
+  /** The pictures and files the sender sent with the text, kept in `data.attachments`. */
+  const files = () =>
+    Array.isArray(props.item.data.attachments)
+      ? (props.item.data.attachments as AttachmentView[])
+      : [];
   return (
     <View
       testID="channel-message"
@@ -85,6 +99,13 @@ export function ChannelMessage(props: {
         </View>
         <If when={parts().body !== ""}>
           <Label>{parts().body}</Label>
+        </If>
+        <If when={files().length > 0}>
+          <chatText.View
+            text={{ text: "", files: files() }}
+            plugins={[shownFiles()]}
+            label={parts().source}
+          />
         </If>
       </View>
     </View>

@@ -70,7 +70,7 @@ const written: MessageView = {
   id: "row-1",
   conversationId: "group",
   seq: 1,
-  kind: "system",
+  kind: "message",
   author: "system",
   status: "done",
   revision: 1,
