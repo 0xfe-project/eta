@@ -25,7 +25,81 @@ const primaryMachine: MachineView = {
   build: null,
 };
 
+const loopbackRoute: MachineResults["addresses"]["routes"][number] = {
+  kind: "loopback",
+  url: "http://127.0.0.1:8787",
+  label: "Local",
+  reachable: false,
+};
+
+const tailscaleOff: MachineResults["addresses"]["tailscaleServe"] = {
+  installed: true,
+  running: true,
+  magicDnsName: "mac.tail.ts.net",
+  httpsCapable: true,
+  enabled: false,
+  activeUrl: null,
+  port: 443,
+  holderStatus: "none",
+};
+
 function initialAddressesFor(scenario: string): MachineResults["addresses"] {
+  if (scenario === "not-installed" || scenario === "not-running") {
+    return {
+      tailnet: null,
+      routes: [loopbackRoute],
+      preferredUrl: null,
+      listeningHost: "127.0.0.1",
+      port: 8787,
+      tailscaleServe: {
+        installed: scenario === "not-running",
+        running: false,
+        magicDnsName: null,
+        httpsCapable: null,
+        enabled: false,
+        activeUrl: null,
+        port: 443,
+        diagnostic:
+          scenario === "not-running" ? "not-running" : "not-installed",
+      },
+    };
+  }
+  if (scenario === "lan") {
+    return {
+      tailnet: null,
+      routes: [
+        {
+          kind: "lan",
+          url: "http://192.168.1.10:8787",
+          label: "LAN",
+          reachable: true,
+        },
+        loopbackRoute,
+      ],
+      preferredUrl: "http://192.168.1.10:8787",
+      listeningHost: "0.0.0.0",
+      port: 8787,
+      tailscaleServe: tailscaleOff,
+    };
+  }
+  if (scenario === "public-no-token") {
+    return {
+      tailnet: null,
+      routes: [
+        {
+          kind: "public",
+          url: "https://eta.example.com",
+          label: "Public URL",
+          reachable: true,
+        },
+        loopbackRoute,
+      ],
+      preferredUrl: "https://eta.example.com",
+      listeningHost: "127.0.0.1",
+      port: 8787,
+      tailscaleServe: tailscaleOff,
+    };
+  }
   if (scenario === "multi-route") {
     return {
       tailnet: "https://mac.tail.ts.net",
@@ -98,12 +172,14 @@ function Fixture() {
   const lastTailscaleTimeout = signal("");
   const log: string[] = [];
   let probeFailureCount = 0;
+  let discoverCount = 0;
 
   host.state.update((prev) => ({
     ...prev,
     status: "open",
     ops: [
       "machines.addresses",
+      "machines.discover",
       "machines.phoneLink",
       "machines.setTailscaleServe",
       "machines.enroll",
@@ -129,13 +205,36 @@ function Fixture() {
       lastTailscaleTimeout.set(`timeoutMs=${options.timeoutMs}`);
     }
     if (action === "addresses") return currentAddresses as T;
+    if (action === "discover") {
+      // `recheck`: the host is restarted on the tailnet once the dialog has looked the first time.
+      discoverCount += 1;
+      if (scenario === "recheck" && discoverCount === 2)
+        currentAddresses = initialAddressesFor("multi-route");
+      const result: MachineResults["discover"] =
+        scenario === "not-installed" || scenario === "not-running"
+          ? {
+              available: false,
+              reason:
+                scenario === "not-installed"
+                  ? "Tailscale is not installed on this host"
+                  : "Tailscale is not running on this host",
+              peers: [],
+            }
+          : {
+              available: true,
+              self: { name: "mac", dnsName: "mac.tail.ts.net", login: "ada" },
+              peers: [],
+            };
+      return result as T;
+    }
     if (action === "phoneLink") {
       const given = (args ?? {}) as { url?: string };
       const url =
         given.url ?? currentAddresses.preferredUrl ?? "http://127.0.0.1:8787";
+      const token = scenario === "public-no-token" ? "" : "&token=test-tok";
       return {
         url,
-        link: `eta://connect?address=${encodeURIComponent(url)}&token=test-tok`,
+        link: `eta://connect?address=${encodeURIComponent(url)}${token}`,
       } as T;
     }
     if (action === "setTailscaleServe") {
@@ -284,6 +383,7 @@ function Fixture() {
     <Host.Provider value={host}>
       <View style={{ flex: 1 }}>
         <Text>{calls().join("\n")}</Text>
+
         <Machines
           machines={[primaryMachine]}
           layout={layout}

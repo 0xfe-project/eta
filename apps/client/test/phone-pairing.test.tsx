@@ -14,10 +14,10 @@ test("loopback-only host hides broken QR code and enables Tailscale HTTPS in one
   // Never render a broken 127.0.0.1 QR code in the loopback-only setup state.
   expect(app.count("label:Eta pairing code")).toBe(0);
   expect(app.texts()).toContain(
-    "This host only listens locally, so a phone can't reach it yet.",
+    "This host listens only on 127.0.0.1:8787, so your phone can't reach it.",
   );
-  // Custom URL field is directly accessible without an error gate.
-  expect(app.count("label:Phone host address")).toBe(1);
+  // No address form while nothing forwards to this host: it could only make a code that fails.
+  expect(app.count("label:Phone host address")).toBe(0);
 
   await app.press("label:Enable Tailscale HTTPS");
   await app.waitFor("label:Eta pairing code");
@@ -128,7 +128,9 @@ test("Chinese locale renders concise zh copy in setup and port-occupied retry", 
   await app.press("label:连接手机");
   await app.waitFor("label:开启 Tailscale HTTPS");
   expect(app.count("label:Eta 配对码")).toBe(0);
-  expect(app.texts()).toContain("当前主机仅监听本机地址，手机还无法直接连接。");
+  expect(app.texts()).toContain(
+    "主机只监听本机地址 127.0.0.1:8787，手机连不上。",
+  );
 
   await app.press("label:开启 Tailscale HTTPS");
   await app.waitFor("label:改用端口 8443 重试");
@@ -215,4 +217,145 @@ test("probe-failed when holderStatus is ours reports active Serve and offers Tur
   );
   await app.press("label:Close");
   await app.waitFor("id:tailscale-https-error", { state: "gone" });
+});
+
+test("without Tailscale installed, the dialog says what to install and shows no code", async () => {
+  const app = await open("./fixtures/phone-pairing.tsx", {
+    width: 1440,
+    height: 900,
+    locale: "en-US",
+    urlScheme: "eta://fixture/not-installed",
+  });
+
+  await app.press("label:Connect phone");
+  await app.waitFor(
+    "text:Install Tailscale to reach this host from your phone",
+  );
+
+  expect(app.count("label:Eta pairing code")).toBe(0);
+  expect(app.count("label:Phone host address")).toBe(0);
+  expect(app.count("label:Download Tailscale")).toBe(1);
+  expect(app.texts()).toContain(
+    "Install Tailscale on this computer and on your phone, signed in to the same account.",
+  );
+  expect(app.texts()).toContain(
+    "In the Tailscale admin DNS page, turn on MagicDNS and HTTPS Certificates.",
+  );
+  expect(app.count("label:Check again")).toBe(1);
+});
+
+test("with Tailscale installed but not running, the dialog asks for tailscale up and shows no code", async () => {
+  const app = await open("./fixtures/phone-pairing.tsx", {
+    width: 1440,
+    height: 900,
+    locale: "en-US",
+    urlScheme: "eta://fixture/not-running",
+  });
+
+  await app.press("label:Connect phone");
+  await app.waitFor("text:Tailscale is installed but not connected");
+
+  expect(app.count("label:Eta pairing code")).toBe(0);
+  expect(app.count("label:Download Tailscale")).toBe(0);
+  expect(app.texts()).toContain(
+    "Connect this computer: open the Tailscale app, or run tailscale up.",
+  );
+  expect(app.count("label:Check again")).toBe(1);
+});
+
+test("a LAN route shows the code with where the phone has to be, and the token it carries", async () => {
+  const app = await open("./fixtures/phone-pairing.tsx", {
+    width: 1440,
+    height: 900,
+    locale: "en-US",
+    urlScheme: "eta://fixture/lan",
+  });
+
+  await app.press("label:Connect phone");
+  await app.waitFor("label:Eta pairing code");
+
+  expect(app.texts()).toContain("http://192.168.1.10:8787");
+  expect(app.texts()).toContain(
+    "LAN address: works only while your phone is on the same Wi-Fi or network as this computer. On mobile data or another network, it can't connect.",
+  );
+  expect(app.texts()).toContain(
+    "The link carries the access token from ~/.eta/access-token. Keep the code to yourself.",
+  );
+  expect(app.count("label:Check again")).toBe(1);
+});
+
+test("a ready Tailscale HTTPS route shows the code at preferredUrl with the token", async () => {
+  const app = await open("./fixtures/phone-pairing.tsx", {
+    width: 1440,
+    height: 900,
+    locale: "en-US",
+    urlScheme: "eta://fixture/multi-route",
+  });
+
+  await app.press("label:Connect phone");
+  await app.waitFor("label:Eta pairing code");
+
+  expect(app.texts()).toContain("https://mac.tail.ts.net");
+  expect(app.texts()).toContain(
+    "Works while Tailscale is on in your phone, in the same tailnet.",
+  );
+  expect(app.texts()).toContain(
+    "The link carries the access token from ~/.eta/access-token. Keep the code to yourself.",
+  );
+  expect(app.count("label:Check again")).toBe(1);
+});
+
+test("a link without a token says why the host has none", async () => {
+  const app = await open("./fixtures/phone-pairing.tsx", {
+    width: 1440,
+    height: 900,
+    locale: "en-US",
+    urlScheme: "eta://fixture/public-no-token",
+  });
+
+  await app.press("label:Connect phone");
+  await app.waitFor("label:Eta pairing code");
+
+  expect(app.texts()).toContain("https://eta.example.com");
+  expect(app.texts()).toContain(
+    "The link carries no access token. This host listens only on this computer with Tailscale HTTPS off, so it has no token gate and ~/.eta/access-token isn't created: anyone who reaches this address gets in. The token is created once the host listens beyond this computer or Tailscale HTTPS is on.",
+  );
+});
+
+test("Check again asks the host anew and moves from local-only to a code", async () => {
+  const app = await open("./fixtures/phone-pairing.tsx", {
+    width: 1440,
+    height: 900,
+    locale: "en-US",
+    urlScheme: "eta://fixture/recheck",
+  });
+
+  await app.press("label:Connect phone");
+  await app.waitFor("label:Enable Tailscale HTTPS");
+  expect(app.count("label:Eta pairing code")).toBe(0);
+
+  await app.press("label:Check again");
+  await app.waitFor("label:Eta pairing code");
+
+  expect(app.texts()).toContain("https://mac.tail.ts.net");
+  expect(app.texts()[0]).toContain(
+    'machines.discover {}\nmachines.addresses {}\nmachines.phoneLink {"url":"https://mac.tail.ts.net"}',
+  );
+});
+
+test("Chinese locale renders the not-running guidance and Check again", async () => {
+  const app = await open("./fixtures/phone-pairing.tsx", {
+    width: 390,
+    height: 844,
+    locale: "zh-CN",
+    urlScheme: "eta://fixture/not-running",
+  });
+
+  await app.press("label:连接手机");
+  await app.waitFor("text:Tailscale 已安装，但没有连上");
+  expect(app.count("label:Eta 配对码")).toBe(0);
+  expect(app.texts()).toContain(
+    "让这台电脑连上：打开 Tailscale 应用，或运行 tailscale up。",
+  );
+  expect(app.count("label:重新检查")).toBe(1);
 });
