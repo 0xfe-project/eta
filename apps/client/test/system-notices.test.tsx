@@ -141,6 +141,16 @@ test("a channel message has a name row, a marker row with the rule, and a body w
   );
 });
 
+test("a channel message is not padded at the sides on a phone nor where the layout is compact", async () => {
+  const left = async (width: number) => {
+    const app = await open(fixture, { width, height: 1400, locale: "en-US" });
+    return app.layout("id:channel-message-content >> nth=0")!.x;
+  };
+  // A phone's width (400) and a compact one (800) start the message at the same place: an agent's
+  // reply is not padded in either, so the two are in line.
+  expect(await left(800)).toBe(await left(400));
+});
+
 test("a message with no header of the host's shows the platform alone when the platform gave only the id", async () => {
   const app = await open(fixture, {
     width: 1440,

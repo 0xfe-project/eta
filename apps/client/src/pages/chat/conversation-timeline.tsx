@@ -403,6 +403,7 @@ export function ConversationTimeline(props: {
                     item={message()}
                     mark={mark()}
                     phone={phone()}
+                    compact={props.compact}
                   />
                 )}
               </If>

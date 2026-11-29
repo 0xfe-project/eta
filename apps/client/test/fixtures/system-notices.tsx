@@ -224,6 +224,8 @@ function Fixture() {
           hasMessages
           paging={false}
           phone={windowSize().width < 600}
+          // A tablet's width: not a phone, but the sides are not padded either.
+          compact={windowSize().width >= 600 && windowSize().width < 1000}
           onAccessLost={noop}
           onPageOlder={noop}
           onInsert={noop}

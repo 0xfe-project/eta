@@ -72,6 +72,8 @@ export function ChannelMessage(props: {
   item: MessageView;
   mark: ChannelMessageMark;
   phone: boolean;
+  /** Set where a phone's width is not what the layout is (a tablet's): the sides are not padded either. */
+  compact?: boolean;
 }) {
   const c = colors();
   const host = useHost();
@@ -101,7 +103,8 @@ export function ChannelMessage(props: {
       style={{
         alignSelf: "stretch",
         paddingVertical: space[8],
-        paddingHorizontal: props.phone ? 0 : space[16],
+        // As an agent's reply: none on a phone, nor where the layout is compact.
+        paddingHorizontal: props.phone || props.compact ? 0 : space[16],
       }}
     >
       <View
