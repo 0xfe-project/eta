@@ -21,6 +21,7 @@ import { describe, expect, it } from "vitest";
 import { openSession } from "../src/open";
 import {
   builtinViewContributions,
+  VIEW_MESSAGE_WINDOW,
   ViewService,
   withoutImageData,
 } from "../src/view";
@@ -386,5 +387,75 @@ describe("pictures in the transcript", () => {
     expect(
       (message.content as { data: string }[]).map((part) => part.data),
     ).toEqual([twelve, eleven, ten]);
+  });
+});
+
+describe("the entry-derived sections share one read", () => {
+  /** A sources object that counts how often the branch path is walked. */
+  function counting(log: SessionLog) {
+    const calls = { reads: 0 };
+    const sources = {
+      session: "s",
+      entries: () => {
+        calls.reads += 1;
+        return log.graph.pathOldestFirst();
+      },
+      entryVersion: () => log.graph.size(),
+      ask: () => undefined,
+    } as unknown as ViewSources;
+    return { calls, sources };
+  }
+
+  it("reads the branch once per snapshot, and not at all while nothing moved", () => {
+    const log = SessionLog.create(new MemoryStorage());
+    for (let i = 0; i < 30; i += 1) log.recordMessage(userMsg(`m${i}`));
+    const { calls, sources } = counting(log);
+    const service = new ViewService(new Context(), {
+      core: () => ({ session: "s", running: false }),
+    });
+    for (const contribution of builtinViewContributions(sources))
+      service.contribute(contribution);
+    service.snapshot();
+    expect(calls.reads).toBe(1);
+    // A frame with nothing behind it costs no walk at all: the path is read once and
+    // held until the journal moves.
+    for (let i = 0; i < 10; i += 1) service.snapshot();
+    expect(calls.reads).toBe(1);
+    // One new message is one new read, for all three sections together.
+    log.recordMessage(userMsg("next"));
+    service.snapshot();
+    expect(calls.reads).toBe(2);
+  });
+
+  it("keeps the last window of messages and counts what came before", () => {
+    const log = SessionLog.create(new MemoryStorage());
+    for (let i = 0; i < VIEW_MESSAGE_WINDOW + 5; i += 1)
+      log.recordMessage(userMsg(`m${i}`));
+    const { sources } = counting(log);
+    const transcript = builtinViewContributions(sources).find(
+      (c) => c.name === "transcript",
+    );
+    const result = transcript?.project() as {
+      messages: { entryId: string; message: AgentMessage }[];
+      messagesBefore?: number;
+    };
+    expect(result.messages).toHaveLength(VIEW_MESSAGE_WINDOW);
+    expect(result.messagesBefore).toBe(5);
+    // The window is the newest messages, oldest first.
+    const last = result.messages[VIEW_MESSAGE_WINDOW - 1];
+    expect(
+      (last?.message as { content: { text: string }[] }).content[0]?.text,
+    ).toBe(`m${VIEW_MESSAGE_WINDOW + 4}`);
+  });
+
+  it("counts no window when the branch is shorter than one", () => {
+    const log = SessionLog.create(new MemoryStorage());
+    log.recordMessage(userMsg("only"));
+    const { sources } = counting(log);
+    const transcript = builtinViewContributions(sources).find(
+      (c) => c.name === "transcript",
+    );
+    const result = transcript?.project() as { messagesBefore?: number };
+    expect(result.messagesBefore).toBeUndefined();
   });
 });

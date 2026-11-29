@@ -395,31 +395,50 @@ export function builtinViewContributions(
   // The transcript and its siblings come from entries, so they share the entry
   // version: one new message resends all three, and a task edit resends none of them.
   const fromEntries = (): string => String(sources.entryVersion());
+  // Reading the entries walks the whole branch — the graph's path from the tip back to
+  // the root — and a snapshot used to do that three times over, once per section, even
+  // when nothing had moved. The path only changes when the journal does, so one read
+  // serves all three until the version moves.
+  let read: { version: number; entries: readonly Entry[] } | undefined;
+  const entries = (): readonly Entry[] => {
+    const version = sources.entryVersion();
+    if (read?.version !== version)
+      read = { version, entries: sources.entries() };
+    return read.entries;
+  };
   const contributions: ViewContribution[] = [
     {
       name: "transcript",
       project: () => {
-        const messages = sources
-          .entries()
-          .filter(
-            (entry): entry is Extract<Entry, { type: "message" }> =>
-              entry.type === "message",
-          )
-          .map<ViewMessageRow>((entry) => ({
-            entryId: entry.id,
-            seq: entry.seq,
-            at: entry.timestamp,
-            message: entry.message,
-          }));
-        const window = messages.slice(-VIEW_MESSAGE_WINDOW);
+        // One pass from the end, keeping at most a window: the last VIEW_MESSAGE_WINDOW
+        // messages are what the section shows, and how many messages precede them is all
+        // `messagesBefore` needs. Filtering and mapping every entry first allocated an
+        // array per entry of a branch that can hold thousands of them.
+        const all = entries();
+        const rows: ViewMessageRow[] = [];
+        let messages = 0;
+        for (let index = all.length - 1; index >= 0; index -= 1) {
+          const entry = all[index]!;
+          if (entry.type !== "message") continue;
+          messages += 1;
+          if (rows.length < VIEW_MESSAGE_WINDOW) {
+            rows.push({
+              entryId: entry.id,
+              seq: entry.seq,
+              at: entry.timestamp,
+              message: entry.message,
+            });
+          }
+        }
+        rows.reverse();
         return {
           // Pictures stay in the journal; `sessions.image` fetches one on demand.
-          messages: window.map((row) => {
+          messages: rows.map((row) => {
             const message = withoutImageData(row.message);
             return message === row.message ? row : { ...row, message };
           }),
-          ...(messages.length > window.length
-            ? { messagesBefore: messages.length - window.length }
+          ...(messages > rows.length
+            ? { messagesBefore: messages - rows.length }
             : {}),
         };
       },
@@ -427,24 +446,27 @@ export function builtinViewContributions(
     },
     {
       name: "systems",
-      project: () => ({
-        rows: sources.entries().flatMap((entry) => systemRowOf(entry) ?? []),
-      }),
+      project: () => {
+        // One array, not one per entry: a `flatMap` over the branch allocated an empty
+        // array for every entry that was not a system row.
+        const rows: ViewSystemRow[] = [];
+        for (const entry of entries()) {
+          const row = systemRowOf(entry);
+          if (row !== undefined) rows.push(row);
+        }
+        return { rows };
+      },
       revision: fromEntries,
     },
     {
       name: "thinking",
-      project: () => ({
-        rows: thinkingRows(
-          sources
-            .entries()
-            .filter(
-              (entry): entry is Extract<Entry, { type: "message" }> =>
-                entry.type === "message",
-            )
-            .map((entry) => entry.message),
-        ),
-      }),
+      project: () => {
+        const messages: AgentMessage[] = [];
+        for (const entry of entries()) {
+          if (entry.type === "message") messages.push(entry.message);
+        }
+        return { rows: thinkingRows(messages) };
+      },
       revision: fromEntries,
     },
     {
