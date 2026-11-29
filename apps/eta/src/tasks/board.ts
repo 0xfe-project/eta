@@ -396,7 +396,7 @@ export class TaskBoard {
     const executorId = assigneeAgent ?? actor.agentId;
     const executor = this.#deps.agents.get(executorId);
     if (executor !== undefined && project !== undefined)
-      checkExternalAgentProject(executor, project, this.#deps.machines);
+      checkExternalAgentProject(executor, project, this.#deps);
     const dependsOn = this.#dependenciesOf(input.dependsOn);
     const parent =
       input.parent === undefined || input.parent.trim() === ""
@@ -506,7 +506,7 @@ export class TaskBoard {
         throw new Error(`task ${index + 1} needs an executor`);
       const executor = this.#deps.agents.get(assigneeAgent);
       if (executor !== undefined && project !== undefined)
-        checkExternalAgentProject(executor, project, this.#deps.machines);
+        checkExternalAgentProject(executor, project, this.#deps);
       for (const at of [
         ...(entry.after ?? []),
         ...(entry.under === undefined ? [] : [entry.under]),
@@ -1595,11 +1595,7 @@ export class TaskBoard {
       for (const agentId of mentions) {
         const mentionedAgent = this.#deps.agents.get(agentId);
         if (mentionedAgent !== undefined)
-          checkExternalAgentProject(
-            mentionedAgent,
-            project,
-            this.#deps.machines,
-          );
+          checkExternalAgentProject(mentionedAgent, project, this.#deps);
       }
     }
     if (task.originConversationId === null) return;

@@ -246,6 +246,19 @@ const projects: ProjectView[] = [
     createdAt: now,
     updatedAt: now,
   },
+  // The home row of an external agent pinned to the daemon sits on primary all the same.
+  {
+    id: "p-home-acp",
+    machineId: "m-primary",
+    path: "/agents/daemon-acp",
+    display: "/agents/daemon-acp",
+    name: "DaemonAcp",
+    kind: "agent_home",
+    ownerAgentId: "a-ext-daemon",
+    archived: false,
+    createdAt: now,
+    updatedAt: now,
+  },
 ];
 
 const primaryGroup: ConversationSummary = {
@@ -276,6 +289,16 @@ const homeChat: ConversationSummary = {
   name: "Ada",
   participants: [
     { agentId: "a-eta", sessionId: null, lastSeq: 0, status: "idle" },
+  ],
+};
+
+const homeAcpChat: ConversationSummary = {
+  ...homeChat,
+  id: "c-home-acp",
+  projectId: "p-home-acp",
+  name: "DaemonAcp",
+  participants: [
+    { agentId: "a-ext-daemon", sessionId: null, lastSeq: 0, status: "idle" },
   ],
 };
 
@@ -410,7 +433,7 @@ function Fixture() {
       conversations: {
         version: 1,
         revisions: {},
-        sections: { list: [primaryGroup, homeChat] },
+        sections: { list: [primaryGroup, homeChat, homeAcpChat] },
       },
       tasks: {
         version: 1,
@@ -584,6 +607,20 @@ function Page(props: {
           members={[
             {
               agentId: "a-eta",
+              sessionId: null,
+              lastSeq: 0,
+              status: "idle",
+            },
+          ]}
+          layout="desktop"
+          onClose={noop}
+        />
+      ) : props.page === "invite-home-acp" ? (
+        <InviteAgents
+          conversationId="c-home-acp"
+          members={[
+            {
+              agentId: "a-ext-daemon",
               sessionId: null,
               lastSeq: 0,
               status: "idle",

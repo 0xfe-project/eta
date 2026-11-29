@@ -65,7 +65,7 @@ export function NewTask(props: {
     const target = project();
     const allowed = host
       .people()
-      .filter((entry) => agentAllowedInProject(entry, target));
+      .filter((entry) => agentAllowedInProject(entry, target, host.agents()));
     if (group === undefined) return allowed;
     const members = new Set(group.participants.map((member) => member.agentId));
     return allowed.filter((entry) => members.has(entry.id));

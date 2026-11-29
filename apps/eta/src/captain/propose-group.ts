@@ -147,7 +147,7 @@ export function groupProposals(
         checkExternalAgentProject(
           deps.agents.get(agentId)!,
           targetProject,
-          deps.machines,
+          deps,
         );
       return {
         name,

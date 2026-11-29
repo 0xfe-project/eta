@@ -192,7 +192,7 @@ export class TaskCards {
     const project = this.#deps.projects.get(conversation.projectId);
     const executor = this.#deps.agents.get(assignee ?? input.agentId);
     if (executor !== undefined && project !== undefined)
-      checkExternalAgentProject(executor, project, this.#deps.machines);
+      checkExternalAgentProject(executor, project, this.#deps);
     // The draft belongs to the turn that is writing it: that row says both where the draft came
     // from (the range of messages below) and where the page should draw it.
     const turn = this.#turnOf(input.conversationId, input.agentId);
@@ -296,7 +296,7 @@ export class TaskCards {
         : this.#deps.projects.get(conversation.projectId);
     const executor = this.#deps.agents.get(assignee ?? row.agentId ?? "");
     if (executor !== undefined && project !== undefined)
-      checkExternalAgentProject(executor, project, this.#deps.machines);
+      checkExternalAgentProject(executor, project, this.#deps);
     return db.transaction(() => {
       const task = tasks.create({
         title,

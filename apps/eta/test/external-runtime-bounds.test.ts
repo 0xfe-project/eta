@@ -470,6 +470,32 @@ describe("external runtime rule 2: single-machine only, no cross-machine use", (
       }),
     ).rejects.toThrow(/cannot be pinned to laptop/);
 
+    // The home of an external agent counts as its owner's machine: its row sits on desk, but only
+    // an agent pinned to laptop may join, so the group never spans two machines.
+    const laptopOwner = await r.agent("LaptopOwner", {
+      runtime: "acp.fake",
+      machineId: daemonId,
+    });
+    const ownerHome = await r.group(laptopOwner.homeProjectId, [
+      laptopOwner.id,
+    ]);
+    await expect(
+      r.client.call("conversations", "invite", {
+        conversationId: ownerHome.id,
+        agentId: primaryClaude.id,
+      }),
+    ).rejects.toThrow(/desk.*laptop/);
+    await r.client.call("conversations", "invite", {
+      conversationId: ownerHome.id,
+      agentId: laptopAcp.id,
+    });
+    await expect(
+      r.client.call("agents", "update", {
+        agentId: laptopAcp.id,
+        machineId: primaryId,
+      }),
+    ).rejects.toThrow(/cannot be pinned to desk.*LaptopOwner \(laptop\)/);
+
     // Captain propose_group refuses cross-machine external agents on existing and new directories.
     const { conversationId: captain } = await r.host.product.captain.direct();
     await expect(

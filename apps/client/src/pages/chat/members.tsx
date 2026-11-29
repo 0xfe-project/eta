@@ -220,7 +220,10 @@ export function InviteAgents(props: {
     const target = project();
     return selected().filter((id) => {
       const found = candidates().find((agent) => agent.id === id);
-      return found !== undefined && agentAllowedInProject(found, target);
+      return (
+        found !== undefined &&
+        agentAllowedInProject(found, target, host.agents())
+      );
     });
   };
   async function invite() {
@@ -294,7 +297,7 @@ export function InviteAgents(props: {
           <Each of={candidates()} key={(agent) => agent.id}>
             {(agent, index) => {
               const note = () =>
-                projectBlockNote(agent(), project(), machines());
+                projectBlockNote(agent(), project(), machines(), host.agents());
               const disabled = () => note() !== undefined;
               return (
                 <CheckControl

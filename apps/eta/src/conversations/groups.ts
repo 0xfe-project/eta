@@ -45,7 +45,7 @@ export function createGroup(
   if (members.length === 0)
     throw new Error("a group needs at least one member");
   for (const id of members)
-    checkExternalAgentProject(agents.get(id)!, project, deps.machines);
+    checkExternalAgentProject(agents.get(id)!, project, deps);
   const stewardId =
     input.stewardId === undefined ? members[0]! : input.stewardId;
   if (stewardId !== null && !members.includes(agent(stewardId)))

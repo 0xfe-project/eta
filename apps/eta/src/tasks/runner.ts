@@ -865,8 +865,7 @@ export class TaskRunner implements TaskRuns {
         : this.#deps.projects.get(task.projectId);
     if (
       project !== undefined &&
-      externalAgentProjectError(maker, project, this.#deps.machines) !==
-        undefined
+      externalAgentProjectError(maker, project, this.#deps) !== undefined
     )
       return;
     const executor = agents.get(this.#executorOf(task) ?? "")?.name;
@@ -1023,7 +1022,7 @@ export class TaskRunner implements TaskRuns {
           : this.#deps.agents.get(run.agentId ?? this.#executorOf(task) ?? "");
       const boundProblem =
         runnerAgent !== undefined && project !== undefined
-          ? (externalAgentProjectError(runnerAgent, project, machines) ??
+          ? (externalAgentProjectError(runnerAgent, project, this.#deps) ??
             (isExternalRuntime(runnerAgent.runtime) &&
             run.machineId !== runnerAgent.machineId
               ? `${runnerAgent.name} runs on ${runnerAgent.runtime} and may only run on its pinned machine`
@@ -1240,11 +1239,7 @@ export class TaskRunner implements TaskRuns {
       return {
         ended: { status: "failed", error: "The task's project is gone." },
       };
-    const boundProblem = externalAgentProjectError(
-      agent,
-      project,
-      this.#deps.machines,
-    );
+    const boundProblem = externalAgentProjectError(agent, project, this.#deps);
     if (boundProblem !== undefined)
       return { ended: { status: "failed", error: boundProblem } };
     if (isExternalRuntime(agent.runtime) && machine.id !== agent.machineId)

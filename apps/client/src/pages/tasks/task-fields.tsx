@@ -104,7 +104,7 @@ function useCommentEditor(state: TaskDetailState, origin: string | undefined) {
       if (entry.actor.agentId) own.add(entry.actor.agentId);
     const agents = host
       .agents()
-      .filter((agent) => agentAllowedInProject(agent, project));
+      .filter((agent) => agentAllowedInProject(agent, project, host.agents()));
     const ordered = [
       ...agents.filter((agent) => own.has(agent.id)),
       ...agents.filter((agent) => !own.has(agent.id)),

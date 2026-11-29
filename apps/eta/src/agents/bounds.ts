@@ -2,11 +2,28 @@ import type { AgentRuntime } from "@eta/client-contracts";
 import type { ConversationStore } from "../conversations/store";
 import type { MachineStore } from "../machines/store";
 import type { ProjectRecord, ProjectStore } from "../projects/store";
-import type { AgentRecord } from "./store";
+import type { AgentRecord, AgentStore } from "./store";
 import {
   externalAgentProjectBlock,
+  externalProjectMachineId,
   isExternalRuntime,
 } from "@eta/client-contracts";
+
+/** What the bounds read besides the agent and the project: machine names and the home owners. */
+export interface ExternalBoundsDeps {
+  machines: MachineStore;
+  agents: Pick<AgentStore, "get">;
+}
+
+/** The agent that owns `project` as its `agent_home`, if any. */
+function ownerOf(
+  project: Pick<ProjectRecord, "ownerAgentId">,
+  agents: Pick<AgentStore, "get">,
+): AgentRecord | undefined {
+  return project.ownerAgentId === null
+    ? undefined
+    : agents.get(project.ownerAgentId);
+}
 
 /** Readable label for a machine id, falling back to the raw id when its row is gone. */
 function machineLabel(machines: MachineStore, machineId: string): string {
@@ -44,19 +61,22 @@ export function checkExternalMachineRequired(
  * - Built-in `"eta"` agents are unconstrained.
  * - On an `agent_home` project: the owning agent may always run there (its home directory row lives
  *   on primary while its external sessions run on `agent.machineId`).
- * - On any other project, and on another agent's `agent_home`: an external agent may participate
- *   or run only when pinned to the project's own machine.
+ * - On any other project: an external agent may participate or run only when pinned to the project's
+ *   own machine.
+ * - On another agent's `agent_home`: the same, except that the home of an external agent counts as
+ *   being on its owner's machine.
  */
 export function externalAgentProjectError(
   agent: Pick<AgentRecord, "id" | "name" | "runtime" | "machineId">,
   project: Pick<ProjectRecord, "kind" | "ownerAgentId" | "machineId">,
-  machines: MachineStore,
+  deps: ExternalBoundsDeps,
 ): string | undefined {
-  const block = externalAgentProjectBlock(agent, project);
+  const owner = ownerOf(project, deps.agents);
+  const block = externalAgentProjectBlock(agent, project, owner);
   if (block === "unpinned")
     return `${agent.name} runs on ${agent.runtime} and must be pinned to a machine`;
   if (block === "other_machine")
-    return `${agent.name} runs on ${agent.runtime} (${machineLabel(machines, agent.machineId!)}), so it cannot be used in a project on ${machineLabel(machines, project.machineId)}`;
+    return `${agent.name} runs on ${agent.runtime} (${machineLabel(deps.machines, agent.machineId!)}), so it cannot be used in a project on ${machineLabel(deps.machines, externalProjectMachineId(project, owner))}`;
   return undefined;
 }
 
@@ -66,9 +86,9 @@ export function externalAgentProjectError(
 export function checkExternalAgentProject(
   agent: Pick<AgentRecord, "id" | "name" | "runtime" | "machineId">,
   project: Pick<ProjectRecord, "kind" | "ownerAgentId" | "machineId">,
-  machines: MachineStore,
+  deps: ExternalBoundsDeps,
 ): void {
-  const problem = externalAgentProjectError(agent, project, machines);
+  const problem = externalAgentProjectError(agent, project, deps);
   if (problem !== undefined) throw new Error(problem);
 }
 
@@ -82,6 +102,7 @@ export function checkExternalMachineChange(
     conversations: ConversationStore;
     projects: ProjectStore;
     machines: MachineStore;
+    agents: Pick<AgentStore, "get">;
   },
   before: AgentRecord,
   nextRuntime: AgentRuntime,
@@ -104,11 +125,12 @@ export function checkExternalMachineChange(
     if (
       project === undefined ||
       (project.kind === "agent_home" && project.ownerAgentId === before.id) ||
-      project.machineId === nextMachineId
+      externalProjectMachineId(project, ownerOf(project, deps.agents)) ===
+        nextMachineId
     )
       continue;
     conflicts.push(
-      `${conversation.name} (${machineLabel(deps.machines, project.machineId)})`,
+      `${conversation.name} (${machineLabel(deps.machines, externalProjectMachineId(project, ownerOf(project, deps.agents)))})`,
     );
   }
   if (conflicts.length > 0)

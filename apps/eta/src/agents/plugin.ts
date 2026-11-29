@@ -217,7 +217,7 @@ export function agentsPlugin(deps: AgentsDeps, applied: () => void) {
               : fields.machineId,
           );
           checkExternalMachineChange(
-            { conversations: deps.conversations, projects, machines },
+            { conversations: deps.conversations, projects, machines, agents },
             before,
             nextRuntime,
             nextMachineId,

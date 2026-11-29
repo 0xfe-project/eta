@@ -225,7 +225,16 @@ test("InviteAgents judges another agent's home workspace by its machine", async 
   expect(app.enabled("label:PrimaryClaude")).toBe(true);
   expect(app.enabled("label:DaemonAcp")).toBe(false);
   expect(app.enabled("label:EtaMissingModel")).toBe(true);
-  expect(app.texts()).toContain("Only on gpu-box");
+  expect(app.texts()).toContain("Only on gpu-box · this group is on studio");
+});
+
+test("InviteAgents judges an external agent's home workspace by its owner's machine", async () => {
+  const app = await openPage("invite-home-acp");
+  await app.waitFor("label:PrimaryClaude");
+  expect(app.enabled("label:PrimaryClaude")).toBe(false);
+  expect(app.enabled("label:ExtMissingModel")).toBe(false);
+  expect(app.enabled("label:EtaMissingModel")).toBe(true);
+  expect(app.texts()).toContain("Only on studio · this group is on gpu-box");
 });
 
 test("InviteAgents says an agent without a machine is not pinned", async () => {

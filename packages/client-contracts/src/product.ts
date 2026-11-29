@@ -397,18 +397,40 @@ export type ExternalAgentProjectBlock = "unpinned" | "other_machine";
  * - An external agent not pinned to a machine is blocked everywhere.
  * - On an `agent_home` project its owner is always allowed: the home row lives on primary while the
  *   owner's own sessions run on its machine.
- * - Anywhere else, including another agent's `agent_home`, it must be pinned to the project's own
- *   machine.
+ * - Anywhere else, including another agent's `agent_home`, it must be pinned to the machine the
+ *   project runs on (see `externalProjectMachineId`).
  */
 export function externalAgentProjectBlock(
   agent: Pick<AgentView, "id" | "runtime" | "machineId">,
   project: Pick<ProjectView, "kind" | "ownerAgentId" | "machineId">,
+  owner: Pick<AgentView, "runtime" | "machineId"> | undefined,
 ): ExternalAgentProjectBlock | undefined {
   if (!isExternalRuntime(agent.runtime)) return undefined;
   if (agent.machineId === null) return "unpinned";
   if (project.kind === "agent_home" && project.ownerAgentId === agent.id)
     return undefined;
-  return agent.machineId === project.machineId ? undefined : "other_machine";
+  return agent.machineId === externalProjectMachineId(project, owner)
+    ? undefined
+    : "other_machine";
+}
+
+/**
+ * The machine an external agent has to be pinned to for `project`. It is the project's own machine,
+ * except in the `agent_home` of an external agent: that home row sits on primary, but its owner
+ * runs on its own machine, and a group never holds external agents of two machines.
+ */
+export function externalProjectMachineId(
+  project: Pick<ProjectView, "kind" | "machineId">,
+  owner: Pick<AgentView, "runtime" | "machineId"> | undefined,
+): string {
+  if (
+    project.kind === "agent_home" &&
+    owner !== undefined &&
+    isExternalRuntime(owner.runtime) &&
+    owner.machineId !== null
+  )
+    return owner.machineId;
+  return project.machineId;
 }
 
 /** A model an external runtime can run, in its own names. */

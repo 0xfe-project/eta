@@ -170,11 +170,7 @@ export function conversationsPlugin(
           for (const id of agentIds) {
             agent(id);
             if (project !== undefined)
-              checkExternalAgentProject(
-                agents.get(id)!,
-                project,
-                deps.machines,
-              );
+              checkExternalAgentProject(agents.get(id)!, project, deps);
           }
           conversations.addParticipants(conversation.id, agentIds);
           deps.changed([conversation.id]);

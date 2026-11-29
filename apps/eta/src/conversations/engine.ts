@@ -1438,11 +1438,10 @@ export class Engine {
       project === undefined ? undefined : this.#machines.get(project.machineId);
     if (project === undefined || home === undefined)
       return fail("unavailable", "The conversation's project is gone.");
-    const boundProblem = externalAgentProjectError(
-      agent,
-      project,
-      this.#machines,
-    );
+    const boundProblem = externalAgentProjectError(agent, project, {
+      machines: this.#machines,
+      agents: this.#agents,
+    });
     if (boundProblem !== undefined) return fail("unavailable", boundProblem);
     // An agent pinned to a machine answers from there, wherever the project is: in its home
     // directory, told (out of the transcript's sight) that the project's paths are another
