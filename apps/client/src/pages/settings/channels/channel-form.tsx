@@ -22,6 +22,7 @@ import { control, space, weight } from "../../../components/tokens";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { Callout, FormField } from "../../../ui";
+import { senderName } from "../../chat/social-face";
 import { WarningLine } from "../section";
 import {
   addArgs,
@@ -72,6 +73,7 @@ export function ChannelForm(props: {
   const token = signal("");
   const baseUrl = signal(channel?.baseUrl ?? "");
   const senders = signal<string[]>([...(channel?.allowedSenders ?? [])]);
+  const names = signal<Record<string, string>>({ ...channel?.senderNames });
   const draft = signal("");
   const senderProblem = signal<Parameters<typeof uiText>[0] | undefined>(
     undefined,
@@ -104,6 +106,7 @@ export function ChannelForm(props: {
     token.set("");
     baseUrl.set("");
     senders.set([]);
+    names.set({});
     draft.set("");
     senderProblem.set(undefined);
   }
@@ -138,6 +141,7 @@ export function ChannelForm(props: {
     name: name(),
     token: token(),
     senders: senders(),
+    senderNames: names(),
     target: target(),
     language: language(),
   });
@@ -306,26 +310,54 @@ export function ChannelForm(props: {
           >
             <Each of={senders()} key={(id) => id}>
               {(id) => (
-                <View style={{ ...row, gap: space[8], minHeight: control.md }}>
-                  <Label
-                    variant="small"
-                    lines={1}
-                    style={{ flex: 1, minWidth: 0 }}
+                <View style={{ gap: space[4] }}>
+                  <View
+                    style={{ ...row, gap: space[8], minHeight: control.md }}
                   >
-                    {id()}
-                  </Label>
-                  <Button
-                    label={uiText("channelSenderRemove", { id: id() })}
-                    icon="close"
-                    iconOnly
-                    tone="ghost"
-                    onPress={() =>
-                      senders.set(senders().filter((item) => item !== id()))
+                    <Label
+                      variant="small"
+                      lines={1}
+                      style={{ flex: 1, minWidth: 0 }}
+                    >
+                      {id()}
+                    </Label>
+                    <Button
+                      label={uiText("channelSenderRemove", { id: id() })}
+                      icon="close"
+                      iconOnly
+                      tone="ghost"
+                      onPress={() =>
+                        senders.set(senders().filter((item) => item !== id()))
+                      }
+                    />
+                  </View>
+                  <Field
+                    label={uiText("channelSenderName", { id: id() })}
+                    placeholder={
+                      channel
+                        ? senderName(
+                            host,
+                            channel.id,
+                            platform(),
+                            id(),
+                            undefined,
+                          )
+                        : id()
                     }
+                    value={names()[id()] ?? ""}
+                    compact
+                    style={fieldStyle()}
+                    onChange={(value) =>
+                      names.set({ ...names(), [id()]: value })
+                    }
+                    onSubmit={() => void save()}
                   />
                 </View>
               )}
             </Each>
+            <Label variant="small" tone="muted">
+              {uiText("channelSenderNameHint")}
+            </Label>
             <View style={{ ...row, gap: space[8] }}>
               <Field
                 label={uiText("channelSenders")}

@@ -11,7 +11,8 @@ import { createHost, Host } from "../../src/services/host";
 
 // The member list of a group with chat-platform channels bound to it, over a scripted host. The
 // fixture's address ends in the scenario: `bound` (a Telegram channel with senders 42 and 43, a
-// WeChat channel with one, and a channel of another group that must not show), `none` (only that
+// WeChat channel with one, and a channel of another group that must not show), `named` (the same, and
+// the user has named 43 "Bo Pinned" in the channel's settings), `none` (only that
 // other group's channel), `fail` (the host cannot get 42's picture and name). Sender 42 has a picture
 // and the name "Ann Platform" on the platform, and has written once, as "Ann Lee"; 43 has the name
 // "Bo" and no picture; 44 has nothing. Every `senderAvatar` call is listed under the
@@ -25,6 +26,7 @@ const channel = (
   platform: ChannelView["platform"],
   group: string,
   allowedSenders: string[],
+  names: Record<string, string> = {},
 ): ChannelView => ({
   id,
   platform,
@@ -32,6 +34,7 @@ const channel = (
   target: { kind: "group", id: group, name: group },
   language: "en",
   allowedSenders,
+  senderNames: names,
   enabled: true,
   tokenSet: true,
   status: "connected",
@@ -109,7 +112,13 @@ function Fixture() {
         scenario === "none"
           ? [elsewhere]
           : [
-              channel("c1", "telegram", "group", ["42", "43", "44"]),
+              channel(
+                "c1",
+                "telegram",
+                "group",
+                ["42", "43", "44"],
+                scenario === "named" ? { "43": "Bo Pinned" } : {},
+              ),
               channel("c2", "weixin", "group", ["ann@im.wechat"]),
               elsewhere,
             ],

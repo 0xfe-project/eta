@@ -79,6 +79,11 @@ export const channelsMessages = {
     "Telegram user id, for example 123456789",
     "Telegram 用户 id，例如 123456789",
   ],
+  channelSenderName: ["Name for {{id}}", "{{id}} 的显示名"],
+  channelSenderNameHint: [
+    "A name is optional. Left empty, a sender is shown by the name the platform gives, or the id.",
+    "显示名可以不填。留空时用平台给的名字，没有就显示 id。",
+  ],
   channelSenderAdd: ["Add", "添加"],
   channelSenderRemove: ["Remove {{id}}", "移除 {{id}}"],
   channelSenderInvalid: [

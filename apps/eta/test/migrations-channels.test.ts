@@ -1,6 +1,6 @@
 /**
- * 0070: a channel has a language, English for the channels that exist, and a gateway address, empty
- * for the channels that exist.
+ * 0070: a channel has a language, English for the channels that exist, a gateway address, empty
+ * for the channels that exist, and the names given to its senders, none for the channels that exist.
  * 0069: the `channel` table is added. On an empty database it is made and starts empty; on a
  * database that already holds data (a conversation, a setting) nothing that was there changes, and
  * a channel row can be written and read back with its defaults.
@@ -142,6 +142,20 @@ describe("0070 channel language and base url", () => {
     ).toEqual([
       { id: "after", language: "en", base_url: null },
       { id: "before", language: "en", base_url: null },
+    ]);
+  });
+
+  it("gives the channels that exist no names for their senders, and a channel written without any the same", async () => {
+    const db = await database();
+    applyMigrations(db, ALL);
+    insert(db, "before");
+    applyMigrations(db, WITH_COLUMNS);
+    insert(db, "after");
+    expect(
+      db.query("SELECT id, sender_names FROM channel ORDER BY id").all(),
+    ).toEqual([
+      { id: "after", sender_names: "{}" },
+      { id: "before", sender_names: "{}" },
     ]);
   });
 

@@ -536,6 +536,126 @@ describe("who is heard", () => {
   });
 });
 
+describe("names given to senders", () => {
+  const SENDERS = ["42", "43"];
+
+  it("keeps the names a client gives, trimmed, and none for the rest", async () => {
+    const t = await setup();
+    expect((await t.add({ allowedSenders: SENDERS })).senderNames).toEqual({});
+    const named = await t.add({
+      name: "Named",
+      allowedSenders: SENDERS,
+      senderNames: { "42": "  Ann Lee ", "43": "   " },
+    });
+    expect(named.senderNames).toEqual({ "42": "Ann Lee" });
+    expect(t.view(named.id).senderNames).toEqual({ "42": "Ann Lee" });
+  });
+
+  it("drops a name for someone who is not on the list, and a name goes with its sender off the list", async () => {
+    const t = await setup();
+    const channel = await t.add({
+      allowedSenders: SENDERS,
+      senderNames: { "42": "Ann", "43": "Bo", "99": "Ghost" },
+    });
+    expect(channel.senderNames).toEqual({ "42": "Ann", "43": "Bo" });
+    const shorter = await t.call("update", {
+      channelId: channel.id,
+      allowedSenders: ["42"],
+    });
+    expect(shorter.channel.senderNames).toEqual({ "42": "Ann" });
+    // Back on the list, 43 has no name: the old one did not wait for it.
+    const back = await t.call("update", {
+      channelId: channel.id,
+      allowedSenders: SENDERS,
+    });
+    expect(back.channel.senderNames).toEqual({ "42": "Ann" });
+    const dropped = await t.call("update", {
+      channelId: channel.id,
+      senderNames: { "42": "Ann", "77": "Ghost" },
+    });
+    expect(dropped.channel.senderNames).toEqual({ "42": "Ann" });
+  });
+
+  it("leaves the names alone when an update does not send them, and clears one that is sent blank or left out", async () => {
+    const t = await setup();
+    const channel = await t.add({
+      allowedSenders: SENDERS,
+      senderNames: { "42": "Ann", "43": "Bo" },
+    });
+    const renamed = await t.call("update", {
+      channelId: channel.id,
+      name: "Renamed",
+    });
+    expect(renamed.channel.senderNames).toEqual({ "42": "Ann", "43": "Bo" });
+    const blank = await t.call("update", {
+      channelId: channel.id,
+      senderNames: { "42": "Ann", "43": "" },
+    });
+    expect(blank.channel.senderNames).toEqual({ "42": "Ann" });
+    const none = await t.call("update", {
+      channelId: channel.id,
+      senderNames: {},
+    });
+    expect(none.channel.senderNames).toEqual({});
+  });
+
+  it("refuses a name of more than one line or of more than 40 characters, and changes nothing", async () => {
+    const t = await setup();
+    const channel = await t.add({ senderNames: { "42": "Ann" } });
+    await expect(
+      t.call("update", {
+        channelId: channel.id,
+        senderNames: { "42": "Ann\nLee" },
+      }),
+    ).rejects.toThrow(/one line/);
+    await expect(
+      t.call("update", {
+        channelId: channel.id,
+        senderNames: { "42": "x".repeat(41) },
+      }),
+    ).rejects.toThrow(/longer than 40/);
+    expect(
+      (
+        await t.call("update", {
+          channelId: channel.id,
+          senderNames: { "42": "x".repeat(40) },
+        })
+      ).channel.senderNames["42"],
+    ).toHaveLength(40);
+    await expect(
+      t.add({ name: "Bad", senderNames: ["Ann"] as never }),
+    ).rejects.toThrow(/senderNames must be an object of strings/);
+    await expect(
+      t.add({ name: "Bad", senderNames: { "42": 7 } as never }),
+    ).rejects.toThrow(/senderNames must be an object of strings/);
+  });
+
+  it("writes the name the user gave in the header and in data.channel, and the platform's again once it is cleared", async () => {
+    const t = await setup();
+    const channel = await t.add({ senderNames: { "42": "Ann Lee" } });
+    await t.channels.tick();
+    t.bot.updates.push(dm(1, 42, "hello", "Ann"));
+    await t.channels.tick();
+    await until(() => t.external().length === 1);
+    const [row] = t.external();
+    expect(row!.text).toBe(
+      [
+        `> telegram · account My bot · from "Ann Lee" (id 42)`,
+        "",
+        "hello",
+      ].join("\n"),
+    );
+    expect((row!.data.channel as { senderName: string }).senderName).toBe(
+      "Ann Lee",
+    );
+    await t.call("update", { channelId: channel.id, senderNames: {} });
+    t.bot.updates.push(dm(2, 42, "again", "Ann"));
+    await t.channels.tick();
+    await until(() => t.external().length === 2);
+    expect(t.external()[1]!.text).toContain(`from "Ann" (id 42)`);
+  });
+});
+
 describe("what the agent reads", () => {
   it("writes a message from a listed sender into Captain's conversation as the system's", async () => {
     const t = await setup();
@@ -3687,16 +3807,18 @@ describe("a sender's picture", () => {
     expect(JSON.stringify(t.warnings)).not.toContain(TOKEN);
   });
 
-  it("is only given for a sender on the channel's list, and asks Telegram nothing for any other", async () => {
+  it("is given for a sender not yet on the list, which the form asks about before saving, and refuses an id that is none and a channel that is not there", async () => {
     const t = await setup(withFace());
     const channel = await t.add({ enabled: false });
     await expect(
-      t.call("senderAvatar", { channelId: channel.id, senderId: "43" }),
-    ).rejects.toThrow(/not a sender/);
+      t.call("senderAvatar", { channelId: channel.id, senderId: "@ann" }),
+    ).rejects.toThrow(/not a Telegram user id/);
     await expect(
       t.call("senderAvatar", { channelId: "nope", senderId: "42" }),
     ).rejects.toThrow(/no such channel/);
     expect(t.bot.of("getUserProfilePhotos")).toEqual([]);
+    await t.call("senderAvatar", { channelId: channel.id, senderId: "43" });
+    expect(t.bot.of("getUserProfilePhotos")).toHaveLength(1);
   });
 
   it("comes with the name the sender goes by: first and last name, else @username, else null", async () => {

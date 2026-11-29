@@ -202,6 +202,38 @@ test("choosing Captain's conversation shows the warning, and going back to a new
   expect(app.shows(warning)).toBe(false);
 });
 
+test("each sender on a saved channel has a name box with the name the user gave in it, and saving a new one sends the names", async () => {
+  const app = await form("edit");
+  expect(app.shows("label:Name for 42")).toBe(true);
+  await app.type("label:Name for 42", "Zed");
+  await app.press("label:Save");
+  await app.waitUntil(() => called(app, "update").length === 1);
+  expect(called(app, "update")[0]).toMatch(
+    /"senderNames":\{"42":"[^"]*Zed[^"]*"\}/,
+  );
+});
+
+test("saving a saved channel without touching the names sends none", async () => {
+  const app = await form("edit");
+  await chooseLanguage(app, "English");
+  await app.press("label:Save");
+  await app.waitUntil(() => called(app, "update").length === 1);
+  expect(called(app, "update")[0]).not.toContain("senderNames");
+});
+
+test("a sender added to a new channel gets a name box, and the name typed is what is added", async () => {
+  const app = await form();
+  await app.type("label:Allowed senders", "42");
+  await app.press("label:Add");
+  await app.waitFor("label:Name for 42");
+  await app.type("label:Name for 42", "Ann");
+  await app.type("label:Name", "Ops");
+  await app.type("label:Bot token", "tg-token");
+  await app.press("label:Add channel");
+  await app.waitUntil(() => called(app, "add").length === 1);
+  expect(called(app, "add")[0]).toContain('"senderNames":{"42":"Ann"}');
+});
+
 test("a saved channel's target menu has no new group in it", async () => {
   const app = await form("edit");
   expect(app.shows("text:Captain's conversation")).toBe(true);

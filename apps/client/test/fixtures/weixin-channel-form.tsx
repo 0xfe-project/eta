@@ -24,6 +24,7 @@ const saved: ChannelView = {
   target: { kind: "captain" },
   language: "zh",
   allowedSenders: ["42"],
+  senderNames: { "42": "Ann Lee" },
   enabled: false,
   tokenSet: true,
   status: "disabled",

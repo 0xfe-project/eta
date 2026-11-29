@@ -82,6 +82,8 @@ export interface ChannelView {
   language: ChannelLanguage;
   /** The platform ids of the senders heard (Telegram: numeric user ids; WeChat: `...@im.wechat`). Never empty while enabled. */
   allowedSenders: string[];
+  /** The names the user gave to some of `allowedSenders`, by id. A sender with none is shown by the name the platform gives, else by the id. */
+  senderNames: Record<string, string>;
   /** The gateway address the token goes with, for a platform that has one (WeChat); absent for the others. Not a secret. */
   baseUrl?: string;
   enabled: boolean;
@@ -166,6 +168,8 @@ export interface ChannelArgs {
     name: string;
     token: string;
     allowedSenders: string[];
+    /** Names for some of `allowedSenders`; a key that is not one of them is dropped. */
+    senderNames?: Record<string, string>;
     target?: ChannelTargetInput;
     /** Absent is `en`. */
     language?: ChannelLanguage;
@@ -183,6 +187,8 @@ export interface ChannelArgs {
     name?: string;
     token?: string;
     allowedSenders?: string[];
+    /** Absent leaves the names; given, it is all of them: one left out loses its name, and an empty string clears one. A sender taken off `allowedSenders` loses its name. */
+    senderNames?: Record<string, string>;
     target?: ChannelTargetInput;
     language?: ChannelLanguage;
     /** WeChat only. Another address is another gateway: the read position starts over. */

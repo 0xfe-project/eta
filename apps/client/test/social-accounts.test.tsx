@@ -50,6 +50,15 @@ test("a sender shows the name the platform gives, else the name they gave in a m
   ).toBe(true);
 });
 
+test("the name the user gave comes before the one the platform gives", async () => {
+  const app = await list("named");
+  await app.waitUntil(() => asked(app).length === 3);
+  expect(app.shows("id:social-account:43 >> text:Bo Pinned")).toBe(true);
+  expect(app.shows("id:social-account:43 >> text:Bo")).toBe(false);
+  // The others keep the name the platform gives.
+  expect(app.shows("id:social-account:42 >> text:Ann Platform")).toBe(true);
+});
+
 test("a Telegram sender with a picture shows it, the others show their platform's logo", async () => {
   const app = await list();
   await app.waitUntil(() => app.count("id:social-face:photo") === 1);

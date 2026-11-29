@@ -232,6 +232,29 @@ export function canEnable(senders: readonly string[]): boolean {
   return senders.length > 0;
 }
 
+/** The names typed for the senders on the list: trimmed, a blank one left out, one for someone no longer on the list dropped. */
+function namesOf(
+  senders: readonly string[],
+  names: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const kept: Record<string, string> = {};
+  for (const id of senders) {
+    const name = names[id]?.trim();
+    if (name) kept[id] = name;
+  }
+  return kept;
+}
+
+function sameNames(
+  a: Readonly<Record<string, string>>,
+  b: Readonly<Record<string, string>>,
+): boolean {
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length && keys.every((id) => a[id] === b[id])
+  );
+}
+
 export interface AddForm {
   /** Absent is Telegram. */
   platform?: ChannelPlatform | undefined;
@@ -240,6 +263,8 @@ export interface AddForm {
   name: string;
   token: string;
   senders: readonly string[];
+  /** The names typed for some of `senders`, by id. */
+  senderNames?: Readonly<Record<string, string>> | undefined;
   target: TargetChoice;
   language: ChannelLanguage;
   enabled: boolean;
@@ -262,11 +287,13 @@ export function addArgs(form: AddForm): ChannelArgs["add"] {
   const target = targetInput(form.target);
   const platform = form.platform ?? "telegram";
   const baseUrl = platform === "weixin" ? form.baseUrl?.trim() : undefined;
+  const senderNames = namesOf(form.senders, form.senderNames ?? {});
   return {
     platform,
     name: form.name.trim(),
     token: form.token.trim(),
     allowedSenders: [...form.senders],
+    ...(Object.keys(senderNames).length > 0 ? { senderNames } : {}),
     ...(baseUrl ? { baseUrl } : {}),
     ...(target ? { target } : {}),
     language: form.language,
@@ -281,6 +308,8 @@ export interface EditForm {
   /** Empty keeps the saved token. */
   token: string;
   senders: readonly string[];
+  /** The names typed for some of `senders`, by id; absent leaves the saved ones. */
+  senderNames?: Readonly<Record<string, string>> | undefined;
   target: TargetChoice;
   language: ChannelLanguage;
 }
@@ -304,6 +333,11 @@ export function updateArgs(
   const target = targetInput(form.target);
   const baseUrl =
     channel.platform === "weixin" ? form.baseUrl?.trim() : undefined;
+  const names =
+    form.senderNames === undefined
+      ? undefined
+      : namesOf(form.senders, form.senderNames);
+  const saved = namesOf(form.senders, channel.senderNames);
   const args: ChannelArgs["update"] = {
     channelId: channel.id,
     ...(name !== "" && name !== channel.name ? { name } : {}),
@@ -312,6 +346,7 @@ export function updateArgs(
     ...(form.senders.join(",") !== channel.allowedSenders.join(",")
       ? { allowedSenders: [...form.senders] }
       : {}),
+    ...(names && !sameNames(names, saved) ? { senderNames: names } : {}),
     ...(target && !sameTarget(form.target, channel.target) ? { target } : {}),
     ...(form.language !== channel.language ? { language: form.language } : {}),
   };

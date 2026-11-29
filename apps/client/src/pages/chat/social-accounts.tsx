@@ -16,9 +16,9 @@ interface Account {
 /**
  * The accounts of chat platforms that write into this group: each sender on the list of each
  * channel bound to it, one row each, whether or not they have written. Nothing when no channel is
- * bound. The list only holds ids: a name is the one the platform gives (the host looks it up), else
- * what the sender called themselves in a message already in the conversation (the newest), else
- * the id.
+ * bound. The list holds ids: a name is the one the user gave in the channel's settings, else the
+ * one the platform gives (the host looks it up), else what the sender called themselves in a message
+ * already in the conversation (the newest), else the id.
  */
 export function SocialAccounts(props: { conversationId: string }) {
   const host = useHost();
@@ -92,6 +92,7 @@ export function SocialAccounts(props: { conversationId: string }) {
                 item().channel.platform,
                 item().senderId,
                 names().get(`${item().channel.id}\n${item().senderId}`),
+                item().channel.senderNames[item().senderId],
               )}
             </Label>
           </View>

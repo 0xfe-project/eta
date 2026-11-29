@@ -297,6 +297,7 @@ export class ChannelService {
           : { kind: "captain" },
       language: record.language,
       allowedSenders: record.allowedSenders,
+      senderNames: record.senderNames,
       ...(record.baseUrl === null ? {} : { baseUrl: record.baseUrl }),
       enabled: record.enabled,
       tokenSet: true,
@@ -332,6 +333,7 @@ export class ChannelService {
     name: string;
     token: string;
     allowedSenders: readonly string[];
+    senderNames?: Readonly<Record<string, string>> | undefined;
     target: ChannelTargetInput | undefined;
     language?: string | undefined;
     baseUrl?: string | undefined;
@@ -339,6 +341,7 @@ export class ChannelService {
   }): Promise<ChannelView> {
     const adapter = this.#adapter(input.platform);
     const allowedSenders = this.#senders(adapter, input.allowedSenders);
+    const senderNames = this.#senderNames(allowedSenders, input.senderNames);
     if (input.enabled && allowedSenders.length === 0)
       throw new Error("Add at least one sender before enabling the channel");
     const name = this.#name(input.name);
@@ -361,6 +364,7 @@ export class ChannelService {
       name,
       token,
       allowedSenders,
+      senderNames,
       target,
       language: this.#language(input.language) ?? "en",
       baseUrl,
@@ -377,6 +381,7 @@ export class ChannelService {
       name?: string | undefined;
       token?: string | undefined;
       allowedSenders?: readonly string[] | undefined;
+      senderNames?: Readonly<Record<string, string>> | undefined;
       target?: ChannelTargetInput | undefined;
       language?: string | undefined;
       baseUrl?: string | undefined;
@@ -392,6 +397,14 @@ export class ChannelService {
       throw new Error(
         "A channel that is on needs at least one sender; turn it off first",
       );
+    // Names stay as they are unless the client sends them; a sender taken off the list loses its.
+    const senderNames =
+      patch.senderNames === undefined && allowedSenders === undefined
+        ? undefined
+        : this.#senderNames(
+            allowedSenders ?? current.allowedSenders,
+            patch.senderNames ?? current.senderNames,
+          );
     const token =
       patch.token === undefined ? undefined : adapter.parseToken(patch.token);
     const target =
@@ -409,6 +422,7 @@ export class ChannelService {
       ...(patch.name === undefined ? {} : { name: this.#name(patch.name) }),
       ...(token === undefined ? {} : { token }),
       ...(allowedSenders === undefined ? {} : { allowedSenders }),
+      ...(senderNames === undefined ? {} : { senderNames }),
       ...(target === undefined ? {} : { target }),
       ...(language === undefined ? {} : { language }),
       ...(baseUrl === undefined ? {} : { baseUrl }),
@@ -464,9 +478,9 @@ export class ChannelService {
     senderId: string,
   ): Promise<{ image: string | null; name: string | null }> {
     const record = this.#existing(channelId);
-    if (!record.allowedSenders.includes(senderId))
-      throw new Error(`not a sender of this channel: ${senderId}`);
     const adapter = this.#adapter(record.platform);
+    // The form asks about a sender it has just typed, before the list is saved.
+    adapter.parseSender(senderId);
     if (adapter.avatar === undefined && adapter.displayName === undefined)
       return { image: null, name: null };
     const key = `${channelId}\n${senderId}`;
@@ -565,6 +579,30 @@ export class ChannelService {
     if (senders.length > MAX_SENDERS)
       throw new Error(`A channel hears at most ${MAX_SENDERS} senders`);
     return senders;
+  }
+
+  /**
+   * The names a client gives to senders, from untrusted JSON: only for senders on the list (the rest
+   * are dropped), each one line of at most 40 characters once trimmed, and a blank one is no name.
+   */
+  #senderNames(
+    allowed: readonly string[],
+    raw: Readonly<Record<string, string>> | undefined,
+  ): Record<string, string> {
+    const names: Record<string, string> = {};
+    for (const [id, given] of Object.entries(raw ?? {})) {
+      if (!allowed.includes(id)) continue;
+      const name = given.trim();
+      if (name === "") continue;
+      if (/[\p{C}\u2028\u2029]/u.test(name))
+        throw new Error("A sender's name is one line");
+      if (name.length > MAX_SENDER_NAME)
+        throw new Error(
+          `A sender's name is longer than ${MAX_SENDER_NAME} characters`,
+        );
+      names[id] = name;
+    }
+    return names;
   }
 
   /** A target a client names must be there to be written into. */
@@ -888,6 +926,9 @@ export class ChannelService {
     conversationId: string,
     input: { text: string; images: ChannelFile[]; mentions: readonly string[] },
   ): Promise<void> {
+    // The name the user gave comes before the one the platform reports.
+    const senderName =
+      record.senderNames[message.senderId] ?? message.senderName;
     await this.#options.deliver({
       conversationId,
       clientId: `channel-${reader.id}-${message.id}`,
@@ -897,7 +938,7 @@ export class ChannelService {
         record.platform,
         record.name,
         message.senderId,
-        message.senderName,
+        senderName,
         input.text,
       ),
       data: {
@@ -905,7 +946,7 @@ export class ChannelService {
           channelId: reader.id,
           platform: record.platform,
           senderId: message.senderId,
-          senderName: nameOf(message.senderName),
+          senderName: nameOf(senderName),
         },
       },
     });

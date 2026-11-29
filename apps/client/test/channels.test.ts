@@ -54,6 +54,7 @@ const channel = (patch: Partial<ChannelView> = {}): ChannelView => ({
   target: { kind: "group", id: "g1", name: "Telegram · Home" },
   language: "en",
   allowedSenders: ["111"],
+  senderNames: {},
   enabled: false,
   tokenSet: true,
   status: "disabled",
@@ -418,6 +419,43 @@ test("an edit of a WeChat channel sends the gateway address only when it differs
       baseUrl: "https://ilinkbot.weixin.qq.com",
     }),
   ).toBeUndefined();
+});
+
+test("names typed for senders are sent when adding, for the senders on the list only, and blank ones are left out", () => {
+  const added = addArgs({
+    ...form,
+    senders: ["111", "222"],
+    senderNames: { "111": " Ann ", "222": "  ", "999": "Ghost" },
+  });
+  expect(added.senderNames).toEqual({ "111": "Ann" });
+  expect("senderNames" in addArgs({ ...form, senders: ["111"] })).toBe(false);
+});
+
+test("an edit sends the names only when they differ from the saved ones", () => {
+  const saved = channel({ senderNames: { "111": "Ann" } });
+  const same = { ...edit, senderNames: { "111": "Ann" } };
+  expect(updateArgs(saved, same)).toBeUndefined();
+  expect(
+    updateArgs(saved, { ...same, senderNames: { "111": " Ann " } }),
+  ).toBeUndefined();
+  expect(
+    updateArgs(saved, { ...edit, senderNames: undefined }),
+  ).toBeUndefined();
+  expect(
+    updateArgs(saved, { ...same, senderNames: { "111": "Anna" } }),
+  ).toEqual({
+    channelId: "c1",
+    senderNames: { "111": "Anna" },
+  });
+  // Clearing the box sends the names that are left: none.
+  expect(updateArgs(saved, { ...same, senderNames: { "111": "" } })).toEqual({
+    channelId: "c1",
+    senderNames: {},
+  });
+  // A sender taken off the list takes its name along, which the host does itself.
+  expect(
+    updateArgs(saved, { ...same, senders: [], senderNames: { "111": "Ann" } }),
+  ).toEqual({ channelId: "c1", allowedSenders: [] });
 });
 
 test("every state a QR login waits in, and every way it fails, has words in both languages", () => {

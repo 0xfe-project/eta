@@ -47,16 +47,20 @@ function senderProfile(
   return profile;
 }
 
-/** The name to show for a sender: the one the platform gives, else `written` (the name in a message they sent), else the id. */
+/**
+ * The name to show for a sender: the one the user gave (`given`, in the channel's settings), else the
+ * one the platform gives, else `written` (the name in a message they sent), else the id.
+ */
 export function senderName(
   host: Host,
   channelId: string,
   platform: ChannelPlatform,
   senderId: string,
   written: string | undefined,
+  given?: string,
 ): string {
   const name = senderProfile(host, channelId, platform, senderId)()?.name;
-  return name ?? written ?? senderId;
+  return given ?? name ?? written ?? senderId;
 }
 
 /**
