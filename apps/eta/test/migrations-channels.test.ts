@@ -1,7 +1,6 @@
 /**
- * 0070: a channel has a language, English for the channels that exist, a gateway address, empty
- * for the channels that exist, and the names given to its senders, none for the channels that exist.
- * 0069: the `channel` table is added. On an empty database it is made and starts empty; on a
+ * 0069: the `channel` table is added, with a language (English by default), a gateway address, the names
+ * given to its senders and a mirror switch (off by default). On an empty database it is made and starts empty; on a
  * database that already holds data (a conversation, a setting) nothing that was there changes, and
  * a channel row can be written and read back with its defaults.
  */
@@ -19,11 +18,6 @@ import { tempDir } from "./support/host";
 const NEWEST = "0069-channels";
 const ALL = loadMigrations().filter((migration) => migration.id <= NEWEST);
 const BEFORE = ALL.filter((migration) => migration.id < NEWEST);
-
-const COLUMNS = "0070-channel-language-base-url";
-const WITH_COLUMNS = loadMigrations().filter(
-  (migration) => migration.id <= COLUMNS,
-);
 
 const open: Database[] = [];
 afterEach(() => {
@@ -99,7 +93,7 @@ describe("0069 channels", () => {
   });
 });
 
-describe("0070 channel language and base url", () => {
+describe("0069 channel columns", () => {
   const insert = (
     db: Database,
     id: string,
@@ -131,54 +125,27 @@ describe("0070 channel language and base url", () => {
       .run(...values, now, now);
   };
 
-  it("gives the channels that exist English and no address, and a channel written with neither the same", async () => {
+  it("gives a channel written with none of them English, no address, no sender names and no mirroring", async () => {
     const db = await database();
     applyMigrations(db, ALL);
-    insert(db, "before");
-    expect(applyMigrations(db, WITH_COLUMNS)).toEqual([COLUMNS]);
-    insert(db, "after");
+    insert(db, "c");
     expect(
-      db.query("SELECT id, language, base_url FROM channel ORDER BY id").all(),
-    ).toEqual([
-      { id: "after", language: "en", base_url: null },
-      { id: "before", language: "en", base_url: null },
-    ]);
-  });
-
-  it("gives the channels that exist no names for their senders, and a channel written without any the same", async () => {
-    const db = await database();
-    applyMigrations(db, ALL);
-    insert(db, "before");
-    applyMigrations(db, WITH_COLUMNS);
-    insert(db, "after");
-    expect(
-      db.query("SELECT id, sender_names FROM channel ORDER BY id").all(),
-    ).toEqual([
-      { id: "after", sender_names: "{}" },
-      { id: "before", sender_names: "{}" },
-    ]);
-  });
-
-  it("leaves the channels that exist without mirroring, and a channel written without the column the same, and holds 0 or 1", async () => {
-    const db = await database();
-    applyMigrations(db, ALL);
-    insert(db, "before");
-    applyMigrations(db, WITH_COLUMNS);
-    insert(db, "after");
-    expect(
-      db.query("SELECT id, mirror FROM channel ORDER BY id").all(),
-    ).toEqual([
-      { id: "after", mirror: 0 },
-      { id: "before", mirror: 0 },
-    ]);
-    expect(() =>
-      db.query("UPDATE channel SET mirror = 2 WHERE id = 'after'").run(),
-    ).toThrow(/CHECK/);
+      db
+        .query(
+          "SELECT language, base_url, sender_names, mirror FROM channel WHERE id = 'c'",
+        )
+        .get(),
+    ).toEqual({
+      language: "en",
+      base_url: null,
+      sender_names: "{}",
+      mirror: 0,
+    });
   });
 
   it("holds Chinese or English and nothing else", async () => {
     const db = await database();
-    applyMigrations(db, WITH_COLUMNS);
+    applyMigrations(db, ALL);
     insert(db, "zh", { language: "zh" });
     insert(db, "en", { language: "en" });
     expect(() => insert(db, "fr", { language: "fr" })).toThrow(/CHECK/);
@@ -187,7 +154,7 @@ describe("0070 channel language and base url", () => {
 
   it("keeps the address of a channel, as it was written", async () => {
     const db = await database();
-    applyMigrations(db, WITH_COLUMNS);
+    applyMigrations(db, ALL);
     insert(db, "wx", { baseUrl: "https://ilinkai.weixin.qq.com" });
     expect(
       db.query("SELECT base_url FROM channel WHERE id = 'wx'").get(),
@@ -196,9 +163,13 @@ describe("0070 channel language and base url", () => {
     });
   });
 
-  it("is not applied twice", async () => {
+  it("holds 0 or 1 for mirroring", async () => {
     const db = await database();
-    applyMigrations(db, WITH_COLUMNS);
-    expect(applyMigrations(db, WITH_COLUMNS)).toEqual([]);
+    applyMigrations(db, ALL);
+    insert(db, "c");
+    db.query("UPDATE channel SET mirror = 1 WHERE id = 'c'").run();
+    expect(() =>
+      db.query("UPDATE channel SET mirror = 2 WHERE id = 'c'").run(),
+    ).toThrow(/CHECK/);
   });
 });
