@@ -149,6 +149,15 @@ test("a filter with no match says so without a query", async () => {
   expect(app.texts()).toContain("No artifacts match these filters");
 });
 
+test("hides Files when the conversation's project is not on the host", async () => {
+  const app = await open(fixture, {
+    width: 1440,
+    height: 900,
+    locale: "en-US",
+  });
+  expect(app.shows("label:Files")).toBe(false);
+});
+
 test("the filters stay while the panel shows another tab", async () => {
   const app = await artifactsTab();
   await pick(app, "Bo");

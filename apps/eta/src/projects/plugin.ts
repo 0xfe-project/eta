@@ -22,6 +22,7 @@ import {
   listProjectFiles,
   readProjectFile,
 } from "./files";
+import { ProjectRuns, runTimeout } from "./runs";
 
 export interface ProjectsDeps {
   machines: MachineStore;
@@ -68,6 +69,8 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
   return productPlugin(
     "projects",
     ({ wire }) => {
+      // A person's command, not a session tool: nothing an agent can call.
+      const runs = new ProjectRuns(wire);
       const offs = [
         publish(
           wire,
@@ -177,8 +180,41 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
             ),
           };
         }),
+
+        // Both stay out of the connection's queue: a run reads a machine, and
+        // stop has to get through while that run is still in flight. The wire
+        // has no client-to-host cancel, so stop is its own action.
+        wire.handle(
+          "projects",
+          "run",
+          (call) => {
+            const args = new Args(call);
+            const project = existing(args.string("projectId"));
+            const machine = machines.get(project.machineId);
+            if (machine === undefined) throw new Error("no such machine");
+            const command = args.string("command").trim();
+            return {
+              result: runs.start({
+                transport: transportOn(machine, deps.hub),
+                path: project.path,
+                command,
+                timeoutMs: runTimeout(args.optionalInteger("timeoutMs")),
+              }),
+            };
+          },
+          { unordered: true },
+        ),
+        wire.handle(
+          "projects",
+          "runStop",
+          (call) => ({
+            result: runs.stop(new Args(call).string("runId")),
+          }),
+          { unordered: true },
+        ),
       ];
       return () => {
+        runs.dispose();
         for (const off of offs.splice(0)) off();
       };
     },

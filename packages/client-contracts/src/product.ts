@@ -843,12 +843,39 @@ export type ProjectFileContent =
       reason: "binary";
     };
 
+/** One piece of a command's output, in the order the machine produced it. */
+export interface ProjectRunChunk {
+  stream: "stdout" | "stderr";
+  text: string;
+}
+
+/**
+ * `projects.runs.<runId>` section `output`. `truncated` once the cap dropped
+ * the rest; `chunks` is what was kept, oldest first.
+ */
+export interface ProjectRunOutput {
+  chunks: ProjectRunChunk[];
+  truncated: boolean;
+}
+
+/** `projects.runs.<runId>` section `status`. */
+export interface ProjectRunStatus {
+  /** False once the command has exited, timed out, or been stopped. */
+  running: boolean;
+  /** The exit code once it has finished; null while it runs. */
+  code: number | null;
+  timedOut: boolean;
+  aborted: boolean;
+}
+
 export const PROJECT_ACTIONS = [
   "create",
   "update",
   "files",
   "directory",
   "readFile",
+  "run",
+  "runStop",
 ] as const;
 export type ProjectAction = (typeof PROJECT_ACTIONS)[number];
 
@@ -876,6 +903,14 @@ export interface ProjectArgs {
   directory: { projectId: string; path?: string; limit?: number };
   /** Read-only preview of one file inside the project, named by a relative POSIX path. */
   readFile: { projectId: string; path: string };
+  /**
+   * Run `command` in the project directory, on the project's machine. Returns
+   * before it finishes; the output and status are `projects.runs.<runId>`.
+   * `timeoutMs` defaults to 60s and cannot exceed the link's run ceiling.
+   */
+  run: { projectId: string; command: string; timeoutMs?: number };
+  /** Stop a run that is still going. `stopped` is false when it was not. */
+  runStop: { runId: string };
 }
 export interface ProjectResults {
   /** `existed` when the machine already had a project at that path: that one is returned. */
@@ -885,6 +920,8 @@ export interface ProjectResults {
   files: { files: string[]; truncated: boolean };
   directory: ProjectDirectoryListing;
   readFile: ProjectFileContent;
+  run: { runId: string };
+  runStop: { stopped: boolean };
 }
 export type ProjectCall = {
   [A in ProjectAction]: Omit<CallFrame, "target" | "action" | "args"> & {
