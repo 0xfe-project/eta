@@ -1,6 +1,5 @@
 import type {
   ArtifactView,
-  MachineView,
   MemberView,
   ProjectView,
 } from "@eta/client-contracts";
@@ -73,14 +72,6 @@ export function PhoneConversationInfo(props: {
   const filesOpen = signal(false);
   const canBrowseFiles = () =>
     Boolean(props.projectView) && host.can("projects.directory");
-  const remoteMachineName = () => {
-    const project = props.projectView;
-    if (!project) return undefined;
-    const machine = host
-      .list<MachineView>("machines")
-      .find((entry) => entry.id === project.machineId);
-    return machine && machine.kind !== "primary" ? machine.name : undefined;
-  };
   const tasks = () =>
     host
       .tasks()
@@ -313,7 +304,6 @@ export function PhoneConversationInfo(props: {
           {(project) => (
             <ConversationFiles
               project={project()}
-              machineName={remoteMachineName()}
               phone
               onOpenFile={(path) => props.onOpenFile?.(path)}
             />

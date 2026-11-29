@@ -15,6 +15,8 @@ export function SearchField(props: {
   value: string;
   compact?: boolean;
   clearable?: boolean;
+  /** The clear button's label (default "Close"). */
+  clearLabel?: string;
   style?: ViewStyle;
   inputStyle?: TextStyle;
   onChange: (value: string) => void;
@@ -51,7 +53,7 @@ export function SearchField(props: {
           else={<Icon name="search" size={icon.sm} tone="muted" />}
         >
           <Button
-            label={uiText("close")}
+            label={props.clearLabel ?? uiText("close")}
             icon="close"
             iconOnly
             tone="ghost"

@@ -6,8 +6,8 @@ import type { ProjectResults } from "@eta/client-contracts";
 import { Buffer } from "node:buffer";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { PROJECT_FILE_LIMITS } from "@eta/client-contracts";
 import { describe, expect, it } from "vitest";
-import { MAX_PREVIEW_BYTES } from "../src/projects/files";
 import { tempDir } from "./support/host";
 import { remoteWorld } from "./support/remote";
 import { world } from "./support/world";
@@ -232,8 +232,8 @@ describe("projects.readFile", () => {
 
   it("truncates large text files cleanly even when a multi-byte UTF-8 character straddles the boundary", async () => {
     const dir = await tempDir("eta-read-large-");
-    // Place a 3-byte UTF-8 character right across MAX_PREVIEW_BYTES.
-    const prefix = "a".repeat(MAX_PREVIEW_BYTES - 1);
+    // Place a 3-byte UTF-8 character right across PROJECT_FILE_LIMITS.previewBytes.
+    const prefix = "a".repeat(PROJECT_FILE_LIMITS.previewBytes - 1);
     const full = `${prefix}中tail`;
     await writeFile(join(dir, "big.txt"), full, "utf8");
     const w = await world();
@@ -285,6 +285,27 @@ describe("projects.readFile", () => {
     await expect(
       readFile(w, project.id, "escape-dir/secret.txt"),
     ).rejects.toThrow(/outside the project/);
+  });
+
+  it("previews a symlinked file as its target: the target's size, and truncated like it", async () => {
+    const dir = await tempDir("eta-read-link-in-");
+    // A 3-byte character across the window's end, so a cut that is not known as one would fail.
+    const full = `${"a".repeat(PROJECT_FILE_LIMITS.previewBytes - 1)}中tail`;
+    await writeFile(join(dir, "big.log"), full, "utf8");
+    try {
+      await symlink("big.log", join(dir, "big-link.log"), "file");
+    } catch {
+      return; // Windows without developer mode / symlink privilege
+    }
+    const w = await world();
+    const project = await w.project({ path: dir });
+    expect(await readFile(w, project.id, "big-link.log")).toEqual({
+      kind: "text",
+      path: "big-link.log",
+      text: "a".repeat(PROJECT_FILE_LIMITS.previewBytes - 1),
+      size: Buffer.byteLength(full, "utf8"),
+      truncated: true,
+    });
   });
 
   it("refuses a file symlink pointing outside the project, where the system allows one", async () => {

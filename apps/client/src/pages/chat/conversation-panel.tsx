@@ -2,7 +2,6 @@ import type {
   ArtifactView,
   CaptainOperationView,
   ConversationInfo,
-  MachineView,
   MemberView,
   ProjectView,
 } from "@eta/client-contracts";
@@ -107,14 +106,6 @@ export function ConversationPanel(props: {
   effect(() => {
     if (!canBrowseFiles() && panel() === "Files") panel.set("Context");
   });
-  const remoteMachineName = () => {
-    const project = props.project;
-    if (!project) return undefined;
-    const machine = host
-      .list<MachineView>("machines")
-      .find((entry) => entry.id === project.machineId);
-    return machine && machine.kind !== "primary" ? machine.name : undefined;
-  };
   const tasks = () =>
     host.tasks().filter((entry) => entry.conversationId === props.id);
   const needsAttention = () => panelAttention(host, props.id);
@@ -376,7 +367,6 @@ export function ConversationPanel(props: {
                   {(project) => (
                     <ConversationFiles
                       project={project()}
-                      machineName={remoteMachineName()}
                       phone={phone()}
                       onOpenFile={(path) => props.onOpenFile?.(path)}
                     />

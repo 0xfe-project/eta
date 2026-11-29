@@ -4,31 +4,36 @@ import type {
   ProjectView,
 } from "@eta/client-contracts";
 import type { Layout } from "../../../components";
-import { cleanup, effect, signal, View } from "nsh";
+import { PROJECT_FILE_LIMITS } from "@eta/client-contracts";
+import { resource, View } from "nsh";
+import { Editor } from "nsh/base";
+import { basename } from "pathe";
+import prettyBytes from "pretty-bytes";
 import {
   Button,
   colors,
   DetailSkeleton,
   dialogWidth,
+  Fonts,
   grow,
   Label,
   Modal,
+  monoFontFamily,
   row,
-  SmoothScroll,
+  textFaces,
+  textStyle,
 } from "../../../components";
 import { EmptyState } from "../../../components/empty-state";
-import { codeText } from "../../../components/eta-editor";
 import { control, space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { CopyButton } from "../../../ui";
-import { fencedCode, formatFileSize, languageForPath } from "./format";
 
 /** Desktop preview modal height. */
 const previewHeight = "80%" as const;
-/** Leading window read by the host for large text files (matches `MAX_PREVIEW_BYTES`). */
-const maxPreviewBytes = 256 * 1024;
+/** Sizes in KiB / MiB: the preview window is 256 KiB, not 262 kB. */
+const size = (bytes: number) => prettyBytes(bytes, { binary: true });
 
 /** Read-only modal preview for one file inside a project. */
 export function ProjectFilePreview(props: {
@@ -41,45 +46,20 @@ export function ProjectFilePreview(props: {
   const host = useHost();
   const c = colors();
   const phone = () => props.layout === "phone";
-  const content = signal<ProjectFileContent | undefined>(undefined);
-  const loading = signal(true);
-  const error = signal<unknown>(undefined);
-  const attempt = signal(0);
+  const fonts = Fonts();
+  const type = textFaces();
+  const file = resource(
+    () => ({ projectId: props.project.id, path: props.path }),
+    (source) =>
+      host.call<ProjectResults["readFile"]>("projects", "readFile", source),
+  );
+  // The value stays while another file loads: only the one asked for is shown.
+  const content = () => (!file.loading() && !file.error() ? file() : undefined);
 
-  effect(() => {
-    const projectId = props.project.id;
-    const path = props.path;
-    void attempt();
-    let active = true;
-    cleanup(() => {
-      active = false;
-    });
-    loading.set(true);
-    error.set(undefined);
-    content.set(undefined);
-    void host
-      .call<ProjectResults["readFile"]>("projects", "readFile", {
-        projectId,
-        path,
-      })
-      .then((result) => {
-        if (!active) return;
-        content.set(result);
-        loading.set(false);
-      })
-      .catch((cause: unknown) => {
-        if (!active) return;
-        error.set(cause);
-        loading.set(false);
-      });
-  });
-
-  const fileName = () => props.path.split("/").pop() ?? props.path;
+  const fileName = () => basename(props.path);
   const subtitle = () => {
     const data = content();
-    const parts = [props.path];
-    if (data) parts.push(formatFileSize(data.size));
-    return parts.join(" · ");
+    return data ? `${props.path} · ${size(data.size)}` : props.path;
   };
 
   return (
@@ -119,16 +99,16 @@ export function ProjectFilePreview(props: {
       onClose={props.onClose}
     >
       <If
-        when={!loading() && !error() ? content() : undefined}
+        when={content()}
         else={
           <EmptyState
             size="page"
-            status={loading() ? "loading" : "error"}
+            status={file.error() ? "error" : "loading"}
             loading={<DetailSkeleton label={uiText("fileLoading")} />}
             error={{
               title: uiText("fileLoadError"),
-              description: error() ? problemText(error()) : undefined,
-              retry: () => attempt.set(attempt() + 1),
+              description: file.error() ? problemText(file.error()) : undefined,
+              retry: file.refetch,
             }}
             empty={{ title: uiText("fileEmpty") }}
             style={{ padding: space[16] }}
@@ -170,19 +150,17 @@ export function ProjectFilePreview(props: {
                       />
                     }
                   >
-                    <SmoothScroll style={grow}>
-                      <View style={{ padding: space[12] }}>
-                        <codeText.View
-                          variant="small"
-                          text={{
-                            text: fencedCode(
-                              textFile().text,
-                              languageForPath(props.path),
-                            ),
-                          }}
-                        />
-                      </View>
-                    </SmoothScroll>
+                    <Editor
+                      value={textFile().text}
+                      language={fileName()}
+                      readOnly
+                      lineNumbers
+                      softWrap
+                      accessibilityLabel={props.path}
+                      fontFamily={monoFontFamily(fonts())}
+                      {...textStyle(type("small"))}
+                      style={grow}
+                    />
                   </If>
                   <If when={textFile().truncated}>
                     <View
@@ -197,8 +175,8 @@ export function ProjectFilePreview(props: {
                     >
                       <Label variant="caption" tone="muted">
                         {uiText("fileTruncatedNotice", {
-                          shown: formatFileSize(maxPreviewBytes),
-                          total: formatFileSize(textFile().size),
+                          shown: size(PROJECT_FILE_LIMITS.previewBytes),
+                          total: size(textFile().size),
                         })}
                       </Label>
                     </View>

@@ -65,6 +65,7 @@ export {
   type PluginPackage,
   type PluginServer,
 } from "./plugin-package";
+export { projectDirectory, projectFile } from "./project-files";
 export { lastSeq, listen, runAndWait } from "./run";
 export {
   type DetachedRunner,

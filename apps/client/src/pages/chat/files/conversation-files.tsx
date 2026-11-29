@@ -1,14 +1,12 @@
 import type {
-  ProjectDirectoryListing,
+  MachineView,
   ProjectResults,
   ProjectView,
 } from "@eta/client-contracts";
-import type { ViewRef } from "nsh";
-import { cleanup, computed, effect, signal, View } from "nsh";
+import { computed, effect, resource, signal, View } from "nsh";
 import {
   Button,
   colors,
-  Field,
   focusRing,
   grow,
   Icon,
@@ -16,8 +14,6 @@ import {
   ListSkeleton,
   row,
   SmoothScroll,
-  textFaces,
-  textStyle,
 } from "../../../components";
 import { EmptyState } from "../../../components/empty-state";
 import {
@@ -30,89 +26,62 @@ import {
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
-import { directoryCrumbs, parentDirectory } from "./format";
+import { SearchField } from "../../../ui/search-field";
 
 /** Read-only workspace browser for one project, on the primary or a remote daemon machine. */
 export function ConversationFiles(props: {
   project: ProjectView;
-  /** Shown beside the path when the project lives on a remote machine. */
-  machineName?: string;
   phone: boolean;
   onOpenFile: (path: string) => void;
 }) {
   const host = useHost();
   const c = colors();
-  const type = textFaces();
   const currentPath = signal("");
   const query = signal("");
-  const listing = signal<ProjectDirectoryListing | undefined>(undefined);
-  const loading = signal(true);
-  const error = signal<unknown>(undefined);
-  const revision = signal(0);
-  const cache = new Map<string, ProjectDirectoryListing>();
-  let searchInput: ViewRef | undefined;
-
-  let lastProjectId = props.project.id;
+  // Another project starts at its root, unfiltered.
   effect(() => {
-    const projectId = props.project.id;
-    if (projectId !== lastProjectId) {
-      lastProjectId = projectId;
-      cache.clear();
-      currentPath.set("");
-      query.set("");
-    }
-    const dir = currentPath();
-    void revision();
-    const cacheKey = `${projectId}:${dir}`;
-    const cached = cache.get(cacheKey);
-    if (cached) {
-      listing.set(cached);
-      loading.set(false);
-      error.set(undefined);
-      return;
-    }
-    let active = true;
-    cleanup(() => {
-      active = false;
-    });
-    loading.set(true);
-    error.set(undefined);
-    void host
-      .call<ProjectResults["directory"]>("projects", "directory", {
-        projectId,
-        ...(dir ? { path: dir } : {}),
-      })
-      .then((result) => {
-        if (!active) return;
-        cache.set(cacheKey, result);
-        listing.set(result);
-        loading.set(false);
-      })
-      .catch((cause: unknown) => {
-        if (!active) return;
-        error.set(cause);
-        loading.set(false);
-      });
+    void props.project.id;
+    currentPath.set("");
+    query.set("");
   });
+  const listing = resource(
+    () => ({ projectId: props.project.id, path: currentPath() }),
+    (source) =>
+      host.call<ProjectResults["directory"]>("projects", "directory", source),
+  );
+  /** Where the project is, with its machine's name when that is not this host's. */
+  const place = () => {
+    const machine = host
+      .list<MachineView>("machines")
+      .find((entry) => entry.id === props.project.machineId);
+    return machine === undefined || machine.kind === "primary"
+      ? props.project.display
+      : `${machine.name} · ${props.project.display}`;
+  };
 
   function openDirectory(path: string) {
     query.set("");
     currentPath.set(path);
   }
 
-  function refresh() {
-    cache.clear();
-    revision.set(revision() + 1);
-  }
-
-  const normalizedQuery = () => query().trim().toLowerCase();
+  const needle = () => query().trim().toLowerCase();
   const filteredEntries = computed(() => {
     const entries = listing()?.entries ?? [];
-    const q = normalizedQuery();
-    if (!q) return entries;
-    return entries.filter((entry) => entry.name.toLowerCase().includes(q));
+    return needle()
+      ? entries.filter((entry) => entry.name.toLowerCase().includes(needle()))
+      : entries;
   });
-  const crumbs = computed(() => directoryCrumbs(currentPath()));
+  /** Each folder down to the current one: `src`, `src/app`. */
+  const crumbs = computed(() =>
+    currentPath() === ""
+      ? []
+      : currentPath()
+          .split("/")
+          .map((label, index, parts) => ({
+            label,
+            path: parts.slice(0, index + 1).join("/"),
+          })),
+  );
   const rowHeight = () => (props.phone ? control.touch : space[32]);
 
   return (
@@ -131,9 +100,7 @@ export function ConversationFiles(props: {
       >
         <View style={{ flex: 1, minWidth: 0 }}>
           <Label variant="caption" tone="muted" lines={1}>
-            {[props.machineName, props.project.display]
-              .filter(Boolean)
-              .join(" · ")}
+            {place()}
           </Label>
         </View>
         <Button
@@ -145,7 +112,7 @@ export function ConversationFiles(props: {
           labelTone="muted"
           hoverTone="ink"
           size={control.sm}
-          onPress={refresh}
+          onPress={listing.refetch}
         />
       </View>
       <View
@@ -159,44 +126,15 @@ export function ConversationFiles(props: {
           borderColor: c().border,
         }}
       >
-        <Icon name="search" size={icon.sm} tone="muted" />
-        <Field
+        <SearchField
           label={uiText("filesSearch")}
           placeholder={uiText("filesSearchPlaceholder")}
-          inputRef={(node) => {
-            searchInput = node;
-          }}
-          style={{
-            flex: 1,
-            height: sizes.sectionHeader - space[2],
-            paddingHorizontal: 0,
-            paddingVertical: 0,
-            borderWidth: 0,
-            backgroundColor: "transparent",
-            ...textStyle(type("small")),
-          }}
+          clearLabel={uiText("filesClearSearch")}
+          compact
           value={query()}
           onChange={query.set}
+          style={{ flex: 1 }}
         />
-        <If when={query()}>
-          <View
-            role="button"
-            accessibilityLabel={uiText("filesClearSearch")}
-            onPress={() => {
-              query.set("");
-              searchInput?.focus();
-            }}
-            hitSlop={{
-              top: space[8],
-              bottom: space[8],
-              left: space[8],
-              right: space[8],
-            }}
-            style={{ cursor: "pointer" }}
-          >
-            <Icon name="close" size={icon.sm} tone="muted" />
-          </View>
-        </If>
       </View>
       <If when={currentPath()}>
         <View
@@ -221,7 +159,7 @@ export function ConversationFiles(props: {
             labelTone="muted"
             hoverTone="ink"
             size={control.sm}
-            onPress={() => openDirectory(parentDirectory(currentPath()))}
+            onPress={() => openDirectory(crumbs().at(-2)?.path ?? "")}
           />
           <View
             role="button"
@@ -263,29 +201,36 @@ export function ConversationFiles(props: {
         </View>
       </If>
       <If
-        when={!loading() && !error() && filteredEntries().length > 0}
+        when={
+          !listing.loading() && !listing.error() && filteredEntries().length > 0
+        }
         else={
           <EmptyState
             size="page"
             width="narrow"
-            status={loading() ? "loading" : error() ? "error" : "empty"}
+            status={
+              listing.loading()
+                ? "loading"
+                : listing.error()
+                  ? "error"
+                  : "empty"
+            }
             loading={<ListSkeleton label={uiText("filesLoading")} />}
             error={{
               title: uiText("filesLoadError"),
-              description: error() ? problemText(error()) : undefined,
-              retry: refresh,
+              description: listing.error()
+                ? problemText(listing.error())
+                : undefined,
+              retry: listing.refetch,
             }}
             empty={
-              normalizedQuery()
+              needle()
                 ? {
                     title: uiText("filesNoMatch", { query: query().trim() }),
                     actions: [
                       {
                         label: uiText("filesClearSearch"),
-                        onPress: () => {
-                          query.set("");
-                          searchInput?.focus();
-                        },
+                        onPress: () => query.set(""),
                       },
                     ],
                   }

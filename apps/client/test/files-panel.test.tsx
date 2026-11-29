@@ -60,7 +60,7 @@ test("shows binary refusal and truncation notice in file preview", async () => {
   await app.press("label:src");
   await app.waitFor("text:huge.log");
   await app.press("label:huge.log");
-  await app.waitFor("text:Showing the first 256 KB of 512 KB.");
+  await app.waitFor("text:Showing the first 256 KiB of 512 KiB.");
 });
 
 test("opens workspace browser from the phone conversation info sheet", async () => {

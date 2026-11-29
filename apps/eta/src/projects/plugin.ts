@@ -11,17 +11,13 @@ import type { MachineRecord, MachineStore } from "../machines/store";
 import type { MachinePlaces } from "../places/on-machine";
 import type { PlaceStore } from "../places/store";
 import type { ProjectRecord, ProjectStore } from "./store";
+import { PROJECT_FILE_LIMITS } from "@eta/client-contracts";
 import { PlaceError } from "@eta/places";
 import { transportOn } from "../machines/shell";
 import { wireFailure } from "../places/on-machine";
 import { Args, productPlugin, publish } from "../wire";
-import {
-  DEFAULT_DIRECTORY_LIMIT,
-  DEFAULT_FILE_LIMIT,
-  listProjectDirectory,
-  listProjectFiles,
-  readProjectFile,
-} from "./files";
+import { browseOn } from "./browse";
+import { DEFAULT_FILE_LIMIT, listProjectFiles } from "./files";
 
 export interface ProjectsDeps {
   machines: MachineStore;
@@ -155,12 +151,13 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
           const machine = machines.get(project.machineId);
           if (machine === undefined) throw new Error("no such machine");
           return {
-            result: await listProjectDirectory(
-              transportOn(machine, deps.hub),
-              project.path,
-              args.optionalString("path") ?? "",
-              args.optionalInteger("limit") ?? DEFAULT_DIRECTORY_LIMIT,
-            ),
+            result: await browseOn(machine, deps.hub, "projectDirectory", {
+              root: project.path,
+              path: args.optionalString("path") ?? "",
+              limit:
+                args.optionalInteger("limit") ??
+                PROJECT_FILE_LIMITS.directoryEntries,
+            }),
           };
         }),
 
@@ -170,11 +167,10 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
           const machine = machines.get(project.machineId);
           if (machine === undefined) throw new Error("no such machine");
           return {
-            result: await readProjectFile(
-              transportOn(machine, deps.hub),
-              project.path,
-              args.string("path"),
-            ),
+            result: await browseOn(machine, deps.hub, "projectFile", {
+              root: project.path,
+              path: args.string("path"),
+            }),
           };
         }),
       ];

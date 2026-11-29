@@ -843,6 +843,13 @@ export type ProjectFileContent =
       reason: "binary";
     };
 
+/** The file browser's bounds: entries per directory (by default, at most), bytes per preview. */
+export const PROJECT_FILE_LIMITS = {
+  directoryEntries: 500,
+  maxDirectoryEntries: 2_000,
+  previewBytes: 256 * 1024,
+} as const;
+
 export const PROJECT_ACTIONS = [
   "create",
   "update",
