@@ -6,6 +6,13 @@ export {
   SEARCH_LIMITS,
   SKIPPED_NAMES,
 } from "./places";
+export {
+  BINARY_PROBE_BYTES,
+  MAX_READ_BYTES,
+  type ReadEnv,
+  type ReadFile,
+  readPlaceFile,
+} from "./read";
 export { flavorOf, PathRules } from "./rules";
 export {
   type EntryKind,

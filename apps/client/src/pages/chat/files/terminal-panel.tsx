@@ -1,6 +1,6 @@
 import type { MachineView, ProjectView } from "@eta/client-contracts";
 import type { TerminalRef } from "nsh/base";
-import { cleanup, effect, signal, untracked, View } from "nsh";
+import { cleanup, computed, effect, signal, untracked, View } from "nsh";
 import { Terminal } from "nsh/base";
 import {
   Button,
@@ -25,17 +25,19 @@ import { follow, useHost } from "../../../services/host";
  */
 export function ProjectTerminal(props: { project: ProjectView }) {
   const host = useHost();
-  const machine = () =>
-    host
+  // Booleans, not the machine row. `list` and `can` read the host snapshot, a
+  // new object on every push. `<If>` keeps `<Shell>` until one of these flips,
+  // so a push cannot unmount the terminal and open another.
+  const local = computed(() => {
+    const machine = host
       .list<MachineView>("machines")
       .find((item) => item.id === props.project.machineId);
-  const local = () => machine()?.kind === "primary" && !host.disconnected();
+    return machine?.kind === "primary" && !host.disconnected();
+  });
+  const canOpen = computed(() => host.can("projects.terminalOpen"));
   return (
     <View style={grow}>
-      <If
-        when={local() && host.can("projects.terminalOpen")}
-        else={<Unavailable local={local()} />}
-      >
+      <If when={local() && canOpen()} else={<Unavailable local={local()} />}>
         <Shell projectId={props.project.id} />
       </If>
     </View>
@@ -74,6 +76,11 @@ function Shell(props: { projectId: string }) {
   let cols = 0;
   let rows = 0;
 
+  // `props.projectId` follows the project row through the host snapshot, so an
+  // effect that reads it closes this terminal and opens another on every push.
+  // The id string changes only when the project does.
+  const projectId = computed(() => props.projectId);
+
   // The listener is registered before `follow` subscribes. A subscribe replays
   // output that already happened, and that replay has to find the listener.
   effect(() => {
@@ -92,7 +99,7 @@ function Shell(props: { projectId: string }) {
   });
 
   effect(() => {
-    const projectId = props.projectId;
+    const id = projectId();
     attempt();
     let alive = true;
     cleanup(() => {
@@ -108,7 +115,7 @@ function Shell(props: { projectId: string }) {
     problem.set("");
     void host
       .call<{ terminalId: string }>("projects", "terminalOpen", {
-        projectId,
+        projectId: id,
         ...(cols >= 1 && rows >= 1 ? { cols, rows } : {}),
       })
       .then((opened) => {

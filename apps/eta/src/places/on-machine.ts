@@ -28,7 +28,6 @@ const TIMEOUT_MS: Record<OpName, number> = {
   capabilities: 30_000,
   resolve: 15_000,
   list: 20_000,
-  read: 20_000,
   search: 20_000,
   mkdir: 15_000,
   repos: 30_000,

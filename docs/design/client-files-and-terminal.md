@@ -2,6 +2,8 @@
 
 任务 #5 · 状态：设计稿（未实现）· 2026-11-29 · 分支 `eta/task-5`
 
+> 落到 main（已含 #1114）之后：目录浏览用 `projects.directory`，预览用 `projects.readFile`（256 KiB，远程机器走 SSH）。`places.read` 只留在 `@eta/places` 里当纯函数，不注册 wire，UI 不调用。高亮和 Markdown 渲染不需要超过 256 KiB。
+
 > 本稿由两轮并行执行的产出合并而成：第二轮并入了 wire 取消语义与 `{unordered:true}` 注册先例、Lody `site-docs` 六篇的逐篇核对、路径包含校验、列举的 git 感知问题、开放问题 8–13 等。合并经过见任务时间线。
 
 ## 1. 动机
@@ -76,7 +78,7 @@ Lody 是共享工作区产品：任意 ACP agent + 机器经 daemon 接入，桌
 
 - `conversation-panel.tsx` 的 `PanelTab` 增加 `"Files"`；无 project 的会话（不在项目里的群聊）隐藏该 tab。
 - 列表：MVP 用**搜索框 + 扁平清单**（数据源就是 `projects.files`，与 composer `@` 同源），不做完整树——目录树留后续（`places.list` 已具备能力，纯 UI 工作），形态采用 Lody mobile 的逐层懒展开（drill-down）心智。
-- 预览：点文件 → `places.read`。普通文本和代码按扩展名放进带语言的代码围栏（只读高亮，横向滚动）；`.md` / `.markdown` / `.mdx` 默认用 TextView 渲染，同一预览可切回高亮源码；binary 只显示路径和大小，截断仍提示打开了前 N 行。
+- 预览：点文件 → `projects.readFile`（不是 `places.read`）。普通文本和代码按扩展名放进带语言的代码围栏（只读高亮，横向滚动）；`.md` / `.markdown` / `.mdx` 默认用 TextView 渲染，同一预览可切回高亮源码；binary 只显示路径和大小，截断仍提示打开了前 N 行。上限 256 KiB。
 - 文案：新 i18n 域 `apps/client/src/i18n/messages/files.ts`，`[EN, ZH]` 元组，禁止裸字符串。
 
 **不做（MVP）**：编辑/保存、diff、目录树、PDF/Office/表格/图片查看、非 project 的任意路径浏览（有 `places.list` 能力，但暴露面先收窄到已登记项目）。语法高亮和 Markdown 渲染已做（见上）。本机交互式终端已做（§5.2）；远程交互式 PTY 仍不做。

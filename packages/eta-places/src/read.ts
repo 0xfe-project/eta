@@ -9,7 +9,7 @@
  * At most 1 MiB comes back. Past that the reply is a prefix and `truncated`. The first 8 KiB decide
  * binary: a NUL, or bytes that are not UTF-8, and the reply is the metadata only.
  */
-import type { PathFlavor, PlaceFile } from "@eta/client-contracts";
+import type { PathFlavor } from "@eta/client-contracts";
 import type { PlaceFs } from "./system";
 import { pathModule } from "./rules";
 import { PlaceError } from "./system";
@@ -114,12 +114,23 @@ async function assertContained(env: ReadEnv, lexical: string): Promise<void> {
   }
 }
 
+/** A file's text, or the fact of it when it is not text. Not a wire action. */
+export interface ReadFile {
+  path: string;
+  size: number;
+  /** NUL, or bytes that are not UTF-8, in the first 8 KiB: nothing of the contents is sent. */
+  binary: boolean;
+  /** UTF-8, empty when `binary`, and a prefix when `truncated`. */
+  content: string;
+  truncated: boolean;
+}
+
 export async function readPlaceFile(
   env: ReadEnv,
   raw: string,
   offset?: number,
   limit?: number,
-): Promise<PlaceFile> {
+): Promise<ReadFile> {
   const from = offset ?? 0;
   const asked = limit ?? MAX_READ_BYTES;
   if (!Number.isSafeInteger(from) || from < 0) throw new PlaceError("invalid");

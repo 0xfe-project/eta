@@ -17,7 +17,7 @@ import type { PlaceFs, PlaceRunner } from "@eta/places";
 import { execFile } from "node:child_process";
 import * as nodeFs from "node:fs";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, realpath, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -152,7 +152,6 @@ describe("places on the primary", () => {
       git: true,
       gh: "signed_out",
       mkdir: true,
-      read: true,
     });
     // No ~/Developer: the home.
     expect(before.cloneParent).toEqual({ path: home, display: "~" });
@@ -531,121 +530,8 @@ describe("places on a remote machine", () => {
       "unsupported",
     );
     expect(
-      await problem(call(w, "read", { machineId: id, path: "/srv" })),
-    ).toBe("unsupported");
-    expect(
       await problem(
         w.client.call("projects", "create", { machineId: id, path: "/srv" }),
-      ),
-    ).toBe("unsupported");
-  });
-});
-
-/**
- * A daemon built before `read`: it still answers places, and `mkdir`, and the op it does not know
- * falls through to the same "no such place op" a current daemon uses for anything it has no case for.
- */
-class PlacesBeforeRead extends Places {
-  override async capabilities() {
-    const value = await super.capabilities();
-    const { read: _read, ...rest } = value;
-    return rest as typeof value;
-  }
-
-  override async serve(
-    op: Parameters<Places["serve"]>[0],
-    options?: Parameters<Places["serve"]>[1],
-  ) {
-    if (op.op === "read") {
-      return await super.serve({ op: "missing" } as never, options ?? {});
-    }
-    return await super.serve(op, options ?? {});
-  }
-}
-
-describe("places.read", () => {
-  it("reads a file on the primary, and refuses a climb or a link that leaves", async () => {
-    const { w, home } = await primaryWorld({ run: programs() });
-    await mkdir(join(home, "proj"));
-    await writeFile(join(home, "proj", "note.txt"), "hello");
-    expect(await call(w, "read", { path: "~/proj/note.txt" })).toEqual({
-      path: join(home, "proj", "note.txt"),
-      size: 5,
-      binary: false,
-      content: "hello",
-      truncated: false,
-    });
-    expect(
-      await call(w, "read", { path: "~/proj/note.txt", offset: 1, limit: 2 }),
-    ).toMatchObject({ content: "el", truncated: true, size: 5 });
-
-    expect(
-      await problem(call(w, "read", { path: "~/proj/../../etc/passwd" })),
-    ).toBe("invalid");
-    const outside = await realpath(await tempDir("eta-places-out-"));
-    await writeFile(join(outside, "secret.txt"), "secret");
-    await symlink(join(outside, "secret.txt"), join(home, "proj", "leak"));
-    expect(await problem(call(w, "read", { path: "~/proj/leak" }))).toBe(
-      "invalid",
-    );
-    expect(
-      await call(w, "read", { path: join(outside, "secret.txt") }),
-    ).toMatchObject({ content: "secret", binary: false });
-  });
-
-  it("reads a file on the daemon's own filesystem", async () => {
-    const w = await world();
-    const daemonHome = await realpath(await tempDir("eta-daemon-read-"));
-    const daemon = await startDaemon(w.host, w.client, {
-      node: {
-        places: new Places({ home: daemonHome, os: hostOs, run: programs() }),
-      },
-    });
-    await approve(w.client, daemon);
-    await writeFile(join(daemonHome, "note.txt"), "from-there");
-    expect(
-      await call(w, "read", {
-        machineId: daemon.machineId,
-        path: "~/note.txt",
-      }),
-    ).toEqual({
-      path: join(daemonHome, "note.txt"),
-      size: 10,
-      binary: false,
-      content: "from-there",
-      truncated: false,
-    });
-    expect(
-      (
-        await call<PlaceCapabilities>(w, "capabilities", {
-          machineId: daemon.machineId,
-        })
-      ).read,
-    ).toBe(true);
-  });
-
-  it("says unsupported when the daemon is too old to read, and that it cannot", async () => {
-    const w = await world();
-    const daemonHome = await realpath(await tempDir("eta-daemon-old-"));
-    const daemon = await startDaemon(w.host, w.client, {
-      node: {
-        places: new PlacesBeforeRead({
-          home: daemonHome,
-          os: hostOs,
-          run: programs(),
-        }),
-      },
-    });
-    await approve(w.client, daemon);
-    await writeFile(join(daemonHome, "note.txt"), "hidden");
-    const caps = await call<PlaceCapabilities>(w, "capabilities", {
-      machineId: daemon.machineId,
-    });
-    expect(caps.read).toBe(false);
-    expect(caps.mkdir).toBe(true);
-    expect(
-      await problem(
-        call(w, "read", { machineId: daemon.machineId, path: "~/note.txt" }),
       ),
     ).toBe("unsupported");
   });

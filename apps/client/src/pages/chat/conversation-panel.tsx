@@ -237,7 +237,9 @@ export function ConversationPanel(props: {
             else={
               <If when={!props.taskId}>
                 <If
-                  when={panel() === "Files" ? props.project : undefined}
+                  when={
+                    panel() === "Files" ? props.project?.id : undefined
+                  }
                   else={
                     <If
                       when={panel() === "Artifacts"}
@@ -374,13 +376,14 @@ export function ConversationPanel(props: {
                     </If>
                   }
                 >
-                  {(project) => (
-                    // Directory browser above. On this computer a shell sits under
-                    // it; anywhere else that half says so and does not offer Run.
+                  {() => (
+                    // The id above is stable across host pushes, so this view is not
+                    // remounted when the project row is replaced. Directory browser
+                    // above; a shell under it on this computer, and no Run anywhere.
                     <View style={grow}>
                       <View style={{ ...grow, minHeight: 0 }}>
                         <ConversationFiles
-                          project={project()}
+                          project={props.project!}
                           machineName={remoteMachineName()}
                           phone={phone()}
                           onOpenFile={(path) => props.onOpenFile?.(path)}
@@ -394,7 +397,7 @@ export function ConversationPanel(props: {
                           borderColor: c().border,
                         }}
                       >
-                        <ProjectTerminal project={project()} />
+                        <ProjectTerminal project={props.project!} />
                       </View>
                     </View>
                   )}

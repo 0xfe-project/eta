@@ -398,7 +398,6 @@ describe("capabilities and repositories", () => {
       git: true,
       gh: "ready",
       mkdir: true,
-      read: true,
     });
     await places.capabilities();
     expect(ready.calls.filter(([c]) => c === "git")).toHaveLength(1);

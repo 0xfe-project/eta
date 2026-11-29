@@ -77,8 +77,6 @@ export interface PlaceCapabilities {
   gh: GhState;
   /** Making directories works (false for a daemon too old to do it). */
   mkdir: boolean;
-  /** Reading a file works (false for a daemon too old to do it). */
-  read: boolean;
   /** Where a clone goes when nothing else is chosen, already checked to exist. */
   cloneParent: PlaceRef;
 }
@@ -126,19 +124,6 @@ export interface PlaceSearchResult {
   query: string;
   matches: PlaceMatch[];
   /** The walk stopped at its limits before it saw the whole home. */
-  truncated: boolean;
-}
-
-/**
- * A file's bytes, or the fact of it when it is not text. `size` is the whole file. `content` is
- * UTF-8, empty when `binary`, and a prefix when `truncated` (the file goes on past what was sent).
- */
-export interface PlaceFile {
-  path: string;
-  size: number;
-  /** NUL, or bytes that are not UTF-8, in the first 8 KiB: nothing of the contents is sent. */
-  binary: boolean;
-  content: string;
   truncated: boolean;
 }
 
@@ -210,7 +195,6 @@ export const PLACES_ACTIONS = [
   "capabilities",
   "resolve",
   "list",
-  "read",
   "search",
   "mkdir",
   "repos",
@@ -228,17 +212,6 @@ export interface PlacesArgs {
   resolve: { machineId?: string; path: string };
   /** One level; the machine's home when `path` is absent. */
   list: { machineId?: string; path?: string };
-  /**
-   * A file. At most 1 MiB from `offset` (bytes); `truncated` means the file goes on. NUL or
-   * non-UTF-8 in the first 8 KiB comes back as metadata only. `..`, or a link that leaves the
-   * directory it was named in, is refused.
-   */
-  read: {
-    machineId?: string;
-    path: string;
-    offset?: number;
-    limit?: number;
-  };
   search: { machineId?: string; query: string; limit?: number };
   /** A new directory `name` inside `parent`; neither may be a path the machine cannot hold. */
   mkdir: { machineId?: string; parent: string; name: string };
@@ -269,7 +242,6 @@ export interface PlacesResults {
   capabilities: PlaceCapabilities;
   resolve: PlaceResolved;
   list: PlaceListing;
-  read: PlaceFile;
   search: PlaceSearchResult;
   mkdir: PlaceRef;
   repos: ReposResult;
@@ -288,7 +260,6 @@ export type MachinePlaceOp =
   | { op: "capabilities" }
   | { op: "resolve"; path: string }
   | { op: "list"; path?: string }
-  | { op: "read"; path: string; offset?: number; limit?: number }
   | { op: "search"; query: string; limit?: number }
   | { op: "mkdir"; parent: string; name: string }
   | { op: "repos"; query: string }
@@ -299,7 +270,6 @@ export interface MachinePlaceResults {
   capabilities: Omit<PlaceCapabilities, "cloneParent">;
   resolve: PlaceResolved;
   list: PlaceListing;
-  read: PlaceFile;
   search: PlaceSearchResult;
   mkdir: PlaceRef;
   repos: ReposResult;
