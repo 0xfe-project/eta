@@ -101,6 +101,44 @@ test("a channel's message is drawn the same whether its kind is message or syste
   expect(app.shows("text:> telegram")).toBe(false);
 });
 
+test("a channel message has a name row, a marker row with the rule, and a body with none", async () => {
+  const app = await open(fixture, {
+    width: 1440,
+    height: 1400,
+    locale: "en-US",
+  });
+  // Four rows (three Telegram from "Ada L", one WeChat named by its id): each has its own name row.
+  expect(app.count("id:channel-message-sender")).toBe(4);
+  expect(app.count("text:Ada L")).toBe(3);
+  expect(app.count("text:ann@im.wechat")).toBe(1);
+  // The marker row keeps its text, and is another element than the name row.
+  expect(app.count("id:channel-message-marker")).toBe(4);
+  expect(
+    app.shows('text:telegram · account Home bot · from "Ada L" (id 42)'),
+  ).toBe(true);
+  expect(app.shows("text:weixin · ann@im.wechat")).toBe(true);
+  // The test tool reads no border, so the rule is read from where the boxes sit. The marker row's
+  // text is indented from its own box by the rule and its padding (14); the name row and the body
+  // start where the content box starts, so neither the content box nor the row holding the whole
+  // message has a rule or an indent of its own.
+  const box = (id: string) => app.layout(`id:${id} >> nth=0`)!;
+  const content = box("channel-message-content");
+  const marker = box("channel-message-marker");
+  const markerText = app.layout(
+    'text:telegram · account Home bot · from "Ada L" (id 42) >> nth=0',
+  )!;
+  expect(marker.x).toBe(content.x);
+  expect(markerText.x - marker.x).toBeGreaterThan(0);
+  expect(box("channel-message-sender").x).toBe(content.x);
+  expect(app.layout("text:first line\nsecond line")!.x).toBe(content.x);
+  // The name row, the marker row and the body are three rows, one below the other.
+  expect(box("channel-message-sender").y).toBeLessThan(marker.y);
+  expect(markerText.y).toBeGreaterThanOrEqual(marker.y);
+  expect(app.layout("text:first line\nsecond line")!.y).toBeGreaterThan(
+    marker.y,
+  );
+});
+
 test("a message with no header of the host's names a sender once when the platform gave only the id", async () => {
   const app = await open(fixture, {
     width: 1440,

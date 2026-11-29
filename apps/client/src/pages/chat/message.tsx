@@ -70,7 +70,7 @@ import { Widget, widgetFrom } from "./widgets/widget";
 
 /** Every block of a reply (process, text, widget, artifact, question, time)
  * sits this far from the next, on every screen size. */
-const replyBlockGap = 8;
+export const replyBlockGap = 8;
 
 /** A reply at work keeps this height, however much it writes. */
 const processWindowHeight = 176;

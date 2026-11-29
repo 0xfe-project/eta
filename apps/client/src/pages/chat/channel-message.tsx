@@ -7,6 +7,7 @@ import { View } from "nsh";
 import { colors, Label, row } from "../../components";
 import { chatText, shownFiles } from "../../components/eta-editor";
 import { avatar, border, space, weight } from "../../components/tokens";
+import { replyBlockGap } from "./message";
 import { SocialFace } from "./social-face";
 
 /**
@@ -47,9 +48,11 @@ function partsOf(text: string, mark: ChannelMessageMark) {
 }
 
 /**
- * A message from a chat platform, in the conversation it was written into: the source line above,
- * muted and strong, with the sender's picture before it (their platform's logo when there is none), and the sender's words below it as they were written, line breaks kept. Left
- * aligned behind a rule, so it does not read as a system notice.
+ * A message from a chat platform, in the conversation it was written into, laid out as an agent's
+ * reply is: the sender's picture (their platform's logo when there is none) and name, then the
+ * source line, muted and strong, behind a rule so it does not read as a system notice, then the
+ * sender's words as they were written, line breaks kept, and their files. Only the source line
+ * has the rule and its indent.
  */
 export function ChannelMessage(props: {
   item: MessageView;
@@ -73,21 +76,37 @@ export function ChannelMessage(props: {
       }}
     >
       <View
+        testID="channel-message-content"
         selectable
-        style={{
-          gap: space[4],
-          paddingLeft: space[12],
-          borderLeftWidth: border.thick,
-          borderLeftColor: c().border,
-        }}
+        style={{ gap: replyBlockGap }}
       >
-        <View style={{ ...row, gap: space[8] }}>
+        <View
+          testID="channel-message-sender"
+          style={{
+            ...row,
+            gap: props.phone ? space[4] : space[8],
+            // The name sits 10 from the first block on wider screens, as an agent's does.
+            marginBottom: props.phone ? 0 : 10 - replyBlockGap,
+          }}
+        >
           <SocialFace
             channelId={props.mark.channelId}
             platform={props.mark.platform}
             senderId={props.mark.senderId}
             size={avatar.sm}
           />
+          <Label variant="small" weight={weight.strong}>
+            {props.mark.senderName}
+          </Label>
+        </View>
+        <View
+          testID="channel-message-marker"
+          style={{
+            paddingLeft: space[12],
+            borderLeftWidth: border.thick,
+            borderLeftColor: c().border,
+          }}
+        >
           <Label
             variant="caption"
             tone="muted"
