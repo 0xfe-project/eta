@@ -170,6 +170,23 @@ test("NewConversation drops incompatible selections when switching directory mac
   expect(app.enabled("label:Start")).toBe(false);
 });
 
+test("NewConversation can go back and close via the header from directory creation", async () => {
+  const app = await openPage("new-conv");
+  await app.waitFor("text:studio");
+  await app.press("text:studio");
+  await app.waitUntil(() => app.enabled("label:New directory"));
+  await app.press("label:New directory");
+  await app.waitFor("label:New directory");
+  expect(app.shows("text:How do you want to add it?")).toBe(false);
+
+  await app.press("label:Close");
+  await app.waitFor("text:How do you want to add it?");
+  await app.press("label:Close");
+  await app.waitFor("text:gpu-box");
+  await app.press("label:Close");
+  await app.waitUntil(() => !app.shows("label:Close"));
+});
+
 test("InviteAgents disables cross-machine external agents with Only on <machine>", async () => {
   const app = await openPage("invite");
   await app.waitFor("label:PrimaryClaude");
