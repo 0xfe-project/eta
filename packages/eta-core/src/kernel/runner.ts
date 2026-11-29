@@ -187,35 +187,54 @@ const charsToTokens = (text: string): number => Math.ceil(text.length / 4);
 /** How many tokens a number of characters is worth, on the same chars/4 rule. */
 const tokenCount = (chars: number): number => Math.ceil(chars / 4);
 
-/**
- * The size of a message's content, in characters of its JSON form, kept per
- * content array.
- *
- * A turn's estimate walks the whole transcript to say what the context
- * costs, and a session that carries pictures carries megabytes of base64 in
- * them: measuring the conversation meant building a JSON copy of all of it,
- * every turn, only to throw it away right after. The content of a message
- * does not change once the message is in the transcript, so it is measured
- * once and the number kept.
- */
-const contentChars = new WeakMap<object, { parts: number; chars: number }>();
+const imageData = new WeakMap<object, { data: string; plain: boolean }>();
 
-/**
- * How many characters a message's content takes in JSON.
- *
- * The number is the one `JSON.stringify` would give, measured once per
- * content array. A content that grew since it was measured is measured
- * again: the length is what the array holds, not what it held.
- */
+function plainImageData(part: object, data: string): boolean {
+  const previous = imageData.get(part);
+  if (previous?.data === data) return previous.plain;
+  const plain = /^[a-z0-9+/=]*$/i.test(data);
+  imageData.set(part, { data, plain });
+  return plain;
+}
+
+/** Measure simple image messages without constructing a JSON copy of their base64. */
 function jsonChars(content: unknown): number {
-  if (typeof content !== "object" || content === null)
-    return JSON.stringify(content)?.length ?? 0;
-  const parts = Array.isArray(content) ? content.length : -1;
-  const known = contentChars.get(content);
-  if (known !== undefined && known.parts === parts) return known.chars;
-  const chars = JSON.stringify(content)?.length ?? 0;
-  contentChars.set(content, { parts, chars });
-  return chars;
+  if (
+    Array.isArray(content) &&
+    Object.getPrototypeOf(content) === Array.prototype &&
+    !("toJSON" in content)
+  ) {
+    const parts: Record<string, string>[] = [];
+    let imageChars = 0;
+    for (const part of content) {
+      if (
+        typeof part !== "object" ||
+        part === null ||
+        Object.getPrototypeOf(part) !== Object.prototype ||
+        "toJSON" in part
+      )
+        return JSON.stringify(content).length;
+      const descriptors = Object.getOwnPropertyDescriptors(part);
+      for (const descriptor of Object.values(descriptors)) {
+        if (
+          !descriptor.enumerable ||
+          !("value" in descriptor) ||
+          typeof descriptor.value !== "string"
+        )
+          return JSON.stringify(content).length;
+      }
+      if (
+        part.type === "image" &&
+        typeof part.data === "string" &&
+        plainImageData(part, part.data)
+      ) {
+        imageChars += part.data.length;
+        parts.push({ ...part, data: "" });
+      } else parts.push(part);
+    }
+    if (imageChars > 0) return JSON.stringify(parts).length + imageChars;
+  }
+  return JSON.stringify(content).length;
 }
 
 export class Runner {
