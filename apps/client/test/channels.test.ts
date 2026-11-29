@@ -2,6 +2,8 @@ import type {
   ChannelStatus,
   ChannelView,
   ConversationSummary,
+  WeixinLoginFailure,
+  WeixinLoginView,
 } from "@eta/client-contracts";
 import { WireError } from "@eta/client-contracts/wire";
 import { expect, test } from "nsh/test";
@@ -18,8 +20,15 @@ import {
   groupOptions,
   hintFor,
   languageLabel,
+  loginEnded,
+  loginFailureLabel,
+  loginRenewedLabel,
+  loginStateLabel,
   mentionsPrivateNetwork,
   needsAttention,
+  platformLabel,
+  platforms,
+  platformText,
   startLanguage,
   statusLabel,
   statusTone,
@@ -333,4 +342,115 @@ test("a time is a clock today and a date with a clock another day", () => {
   expect(today).toContain("9:05");
   expect(today).not.toContain("Nov");
   expect(before).toContain("Nov");
+});
+
+const weixin = (patch: Partial<ChannelView> = {}) =>
+  channel({
+    platform: "weixin",
+    allowedSenders: ["ann@im.wechat"],
+    baseUrl: "https://ilinkai.weixin.qq.com",
+    ...patch,
+  });
+
+test("both platforms are offered, each with words in both languages", () => {
+  expect(platforms).toEqual(["telegram", "weixin"]);
+  for (const key of [
+    ...Object.values(platformLabel),
+    ...Object.values(platformText).flatMap((texts) => Object.values(texts)),
+  ]) {
+    const [en, zh] = clientMessages[key];
+    expect(en).not.toBe("");
+    expect(zh).not.toBe("");
+  }
+  expect(clientMessages[platformLabel.weixin]).toEqual(["WeChat", "微信"]);
+});
+
+test("a WeChat sender is an id that ends in @im.wechat, and a Telegram one is still a number", () => {
+  expect(addSenders([], " ann@im.wechat, bo_1@im.wechat", "weixin")).toEqual({
+    senders: ["ann@im.wechat", "bo_1@im.wechat"],
+  });
+  expect(addSenders(["ann@im.wechat"], "ann@im.wechat", "weixin")).toEqual({
+    senders: ["ann@im.wechat"],
+  });
+  for (const bad of ["123", "ann@example.com", "@im.wechat", "ann@im.wechat.x"])
+    expect(addSenders([], bad, "weixin").problem).toBe(
+      "channelSenderInvalidWeixin",
+    );
+  expect(addSenders([], "ann@im.wechat", "telegram").problem).toBe(
+    "channelSenderInvalid",
+  );
+  expect(addSenders([], "123", "weixin").problem).toBe(
+    "channelSenderInvalidWeixin",
+  );
+});
+
+test("adding a WeChat channel sends the platform and the gateway address, and Telegram sends none", () => {
+  const added = addArgs({
+    ...form,
+    platform: "weixin",
+    baseUrl: " https://ilinkai.weixin.qq.com ",
+  });
+  expect(added).toMatchObject({
+    platform: "weixin",
+    baseUrl: "https://ilinkai.weixin.qq.com",
+  });
+  expect(
+    "baseUrl" in addArgs({ ...form, platform: "weixin", baseUrl: " " }),
+  ).toBe(false);
+  // An address left in the form after switching back is not sent to Telegram.
+  const telegram = addArgs({ ...form, baseUrl: "https://x.weixin.qq.com" });
+  expect(telegram.platform).toBe("telegram");
+  expect("baseUrl" in telegram).toBe(false);
+});
+
+test("an edit of a WeChat channel sends the gateway address only when it differs", () => {
+  const saved = weixin();
+  const same = { ...edit, senders: ["ann@im.wechat"], baseUrl: saved.baseUrl };
+  expect(updateArgs(saved, same)).toBeUndefined();
+  expect(updateArgs(saved, { ...same, baseUrl: "" })).toBeUndefined();
+  expect(
+    updateArgs(saved, { ...same, baseUrl: " https://ilinkbot.weixin.qq.com " }),
+  ).toEqual({ channelId: "c1", baseUrl: "https://ilinkbot.weixin.qq.com" });
+  // Telegram has no address to change.
+  expect(
+    updateArgs(channel(), {
+      ...edit,
+      baseUrl: "https://ilinkbot.weixin.qq.com",
+    }),
+  ).toBeUndefined();
+});
+
+test("every state a QR login waits in, and every way it fails, has words in both languages", () => {
+  const waiting: WeixinLoginView["state"][] = ["wait", "scanned", "verify"];
+  expect(Object.keys(loginStateLabel).sort()).toEqual([...waiting].sort());
+  const failures: WeixinLoginFailure[] = [
+    "binded",
+    "expired",
+    "blocked",
+    "timeout",
+    "host_rejected",
+    "incomplete",
+  ];
+  expect(Object.keys(loginFailureLabel).sort()).toEqual([...failures].sort());
+  for (const key of [
+    ...Object.values(loginStateLabel),
+    ...Object.values(loginFailureLabel),
+    ...Object.values(loginRenewedLabel),
+  ]) {
+    const [en, zh] = clientMessages[key];
+    expect(en).not.toBe("");
+    expect(zh).not.toBe("");
+  }
+  expect(clientMessages[loginFailureLabel.binded][1]).toContain("token");
+});
+
+test("a login is over once it is confirmed or failed", () => {
+  const view = (state: WeixinLoginView["state"]): WeixinLoginView => ({
+    sessionId: "s",
+    state,
+  });
+  expect(loginEnded(view("confirmed"))).toBe(true);
+  expect(loginEnded(view("failed"))).toBe(true);
+  for (const state of ["wait", "scanned", "verify"] as const)
+    expect(loginEnded(view(state))).toBe(false);
 });

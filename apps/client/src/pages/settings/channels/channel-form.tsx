@@ -1,5 +1,6 @@
 import type {
   ChannelLanguage,
+  ChannelPlatform,
   ChannelResults,
   ChannelView,
 } from "@eta/client-contracts";
@@ -31,12 +32,19 @@ import {
   canEnable,
   channelProblem,
   choiceOf,
+  DEFAULT_WEIXIN_BASE_URL,
   editProblem,
   groupOptions,
+  groupPrefix,
   languageLabel,
+  platformLabel,
+  platforms,
+  platformText,
   startLanguage,
   updateArgs,
+  withSender,
 } from "./model";
+import { WeixinConnect } from "./weixin-connect";
 
 /** The form scrolls inside the dialog when the window is shorter than it. */
 const bodyMaxHeight = 480;
@@ -62,7 +70,9 @@ export function ChannelForm(props: {
       .list<ChannelView>("channels")
       .find((item) => item.id === channel?.id) ?? channel;
   const name = signal(channel?.name ?? "");
+  const platform = signal<ChannelPlatform>(channel?.platform ?? "telegram");
   const token = signal("");
+  const baseUrl = signal(channel?.baseUrl ?? "");
   const senders = signal<string[]>([...(channel?.allowedSenders ?? [])]);
   const draft = signal("");
   const senderProblem = signal<Parameters<typeof uiText>[0] | undefined>(
@@ -89,6 +99,17 @@ export function ChannelForm(props: {
     captain: "channelTargetCaptainOption",
   } as const satisfies Record<Kind, Parameters<typeof uiText>[0]>;
 
+  /** Another platform's token and ids mean nothing here: the form starts over. */
+  function pickPlatform(next: ChannelPlatform) {
+    if (next === platform()) return;
+    platform.set(next);
+    token.set("");
+    baseUrl.set("");
+    senders.set([]);
+    draft.set("");
+    senderProblem.set(undefined);
+  }
+
   function pick(kind: Kind) {
     const now = target();
     if (kind === now.kind) return;
@@ -102,7 +123,7 @@ export function ChannelForm(props: {
   /** What is typed in the sender field is part of the list: adding it is not another click. */
   function commitDraft(): string[] | undefined {
     if (draft().trim() === "") return senders();
-    const next = addSenders(senders(), draft());
+    const next = addSenders(senders(), draft(), platform());
     senderProblem.set(next.problem);
     if (next.problem) return undefined;
     senders.set(next.senders);
@@ -114,6 +135,8 @@ export function ChannelForm(props: {
   }
 
   const edit = () => ({
+    platform: platform(),
+    baseUrl: baseUrl(),
     name: name(),
     token: token(),
     senders: senders(),
@@ -186,13 +209,54 @@ export function ChannelForm(props: {
         style={props.phone ? undefined : { maxHeight: bodyMaxHeight }}
       >
         <View style={{ padding: space[16], gap: space[16] }}>
-          <FormField label={uiText("channelPlatform")}>
-            <Label>Telegram</Label>
-          </FormField>
+          <View
+            role="radiogroup"
+            accessibilityLabel={uiText("channelPlatform")}
+            style={{ gap: space[4] }}
+          >
+            <Label variant="small" weight={weight.strong}>
+              {uiText("channelPlatform")}
+            </Label>
+            <If
+              when={!channel}
+              else={<Label>{uiText(platformLabel[platform()])}</Label>}
+            >
+              <Each of={platforms} key={(item) => item}>
+                {(item) => (
+                  <CheckControl
+                    role="radio"
+                    label={uiText(platformLabel[item()])}
+                    checked={platform() === item()}
+                    onChange={() => pickPlatform(item())}
+                    size={icon.md}
+                    style={{
+                      ...row,
+                      minHeight: optionRow,
+                      gap: space[12],
+                      cursor: "pointer",
+                    }}
+                  >
+                    <Label>{uiText(platformLabel[item()])}</Label>
+                  </CheckControl>
+                )}
+              </Each>
+            </If>
+          </View>
+          <If when={platform() === "weixin"}>
+            <WeixinConnect
+              phone={props.phone}
+              onConnected={(found) => {
+                token.set(found.token);
+                baseUrl.set(found.baseUrl);
+                senders.set(withSender(senders(), found.userId));
+                senderProblem.set(undefined);
+              }}
+            />
+          </If>
           <FormField label={uiText("channelName")}>
             <Field
               label={uiText("channelName")}
-              placeholder={uiText("channelNamePlaceholder")}
+              placeholder={uiText(platformText.namePlaceholder[platform()])}
               value={name()}
               compact
               autoFocus={!channel}
@@ -206,11 +270,15 @@ export function ChannelForm(props: {
             hint={
               channel?.tokenSet
                 ? uiText("channelTokenSaved")
-                : uiText("channelTokenHint")
+                : uiText(platformText.tokenHint[platform()])
             }
           >
             <If when={reauth()}>
-              <WarningLine text={uiText("channelTokenReauth")} />
+              <WarningLine
+                text={uiText("channelTokenReauth", {
+                  platform: groupPrefix[platform()],
+                })}
+              />
             </If>
             <Field
               label={uiText("channelToken")}
@@ -223,9 +291,25 @@ export function ChannelForm(props: {
               onSubmit={() => void save()}
             />
           </FormField>
+          <If when={platform() === "weixin"}>
+            <FormField
+              label={uiText("channelBaseUrl")}
+              hint={uiText("channelBaseUrlHint")}
+            >
+              <Field
+                label={uiText("channelBaseUrl")}
+                placeholder={DEFAULT_WEIXIN_BASE_URL}
+                value={baseUrl()}
+                compact
+                style={fieldStyle()}
+                onChange={baseUrl.set}
+                onSubmit={() => void save()}
+              />
+            </FormField>
+          </If>
           <FormField
             label={uiText("channelSenders")}
-            hint={uiText("channelSendersHint")}
+            hint={uiText(platformText.sendersHint[platform()])}
             error={senderProblem() ? uiText(senderProblem()!) : undefined}
           >
             <Each of={senders()} key={(id) => id}>
@@ -253,7 +337,7 @@ export function ChannelForm(props: {
             <View style={{ ...row, gap: space[8] }}>
               <Field
                 label={uiText("channelSenders")}
-                placeholder={uiText("channelSenderPlaceholder")}
+                placeholder={uiText(platformText.senderPlaceholder[platform()])}
                 value={draft()}
                 compact
                 style={{ flex: 1, minWidth: 0, ...fieldStyle() }}
@@ -301,7 +385,10 @@ export function ChannelForm(props: {
             </Each>
             <If when={target().kind === "new"}>
               <Label variant="small" tone="muted">
-                {uiText("channelTargetNewHint", { name: name().trim() || "…" })}
+                {uiText("channelTargetNewHint", {
+                  platform: groupPrefix[platform()],
+                  name: name().trim() || "…",
+                })}
               </Label>
             </If>
             <If when={target().kind === "group"}>

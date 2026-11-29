@@ -1,17 +1,58 @@
 import type {
   ChannelArgs,
   ChannelLanguage,
+  ChannelPlatform,
   ChannelStatus,
   ChannelTarget,
   ChannelTargetInput,
   ChannelView,
   ConversationSummary,
+  WeixinLoginFailure,
+  WeixinLoginView,
 } from "@eta/client-contracts";
 import type { uiText } from "../../../i18n";
 import { WireError } from "@eta/client-contracts/wire";
 import { problemText } from "../../../services/problem-text";
 
 type MessageKey = Parameters<typeof uiText>[0];
+
+/** The platforms a channel can be on, in the order the form offers them. */
+export const platforms: ChannelPlatform[] = ["telegram", "weixin"];
+
+/** What each platform is called. */
+export const platformLabel = {
+  telegram: "channelPlatformTelegram",
+  weixin: "channelPlatformWeixin",
+} as const satisfies Record<ChannelPlatform, MessageKey>;
+
+/** The words of the form that depend on the platform. */
+export const platformText = {
+  namePlaceholder: {
+    telegram: "channelNamePlaceholder",
+    weixin: "channelNamePlaceholderWeixin",
+  },
+  tokenHint: {
+    telegram: "channelTokenHint",
+    weixin: "channelTokenHintWeixin",
+  },
+  sendersHint: {
+    telegram: "channelSendersHint",
+    weixin: "channelSendersHintWeixin",
+  },
+  senderPlaceholder: {
+    telegram: "channelSenderPlaceholder",
+    weixin: "channelSenderPlaceholderWeixin",
+  },
+} as const satisfies Record<string, Record<ChannelPlatform, MessageKey>>;
+
+/** What the host calls a platform in the name of the group it makes: the same in every language. */
+export const groupPrefix = {
+  telegram: "Telegram",
+  weixin: "WeChat",
+} as const satisfies Record<ChannelPlatform, string>;
+
+/** The gateway a WeChat channel starts with: where the QR login hands out tokens. */
+export const DEFAULT_WEIXIN_BASE_URL = "https://ilinkai.weixin.qq.com";
 
 /** The label of each status: all seven the host can report. */
 export const statusLabel = {
@@ -157,17 +198,32 @@ export function groupOptions(
   return groups;
 }
 
+/** What a sender id looks like on each platform, and what is said when it does not. */
+const senderFormat = {
+  telegram: { format: /^\d{1,20}$/, problem: "channelSenderInvalid" },
+  weixin: {
+    format: /^[\w.=-]+@im\.wechat$/,
+    problem: "channelSenderInvalidWeixin",
+  },
+} as const satisfies Record<
+  ChannelPlatform,
+  { format: RegExp; problem: MessageKey }
+>;
+
 /**
- * A Telegram user id is a number. Several can be pasted at once, split by commas, spaces or lines;
- * one that is not a number refuses them all, and one already on the list is not added twice.
+ * A Telegram user id is a number, a WeChat user id ends in `@im.wechat`. Several can be pasted at
+ * once, split by commas, spaces or lines; one that is not an id refuses them all, and one already
+ * on the list is not added twice.
  */
 export function addSenders(
   senders: readonly string[],
   input: string,
+  platform: ChannelPlatform = "telegram",
 ): { senders: string[]; problem?: MessageKey } {
   const ids = input.split(/[\s,;，；]+/).filter((item) => item !== "");
-  if (ids.some((id) => !/^\d{1,20}$/.test(id)))
-    return { senders: [...senders], problem: "channelSenderInvalid" };
+  const { format, problem } = senderFormat[platform];
+  if (ids.some((id) => !format.test(id)))
+    return { senders: [...senders], problem };
   return { senders: [...new Set([...senders, ...ids])] };
 }
 
@@ -177,6 +233,10 @@ export function canEnable(senders: readonly string[]): boolean {
 }
 
 export interface AddForm {
+  /** Absent is Telegram. */
+  platform?: ChannelPlatform | undefined;
+  /** The gateway address, for WeChat only; empty is the default. */
+  baseUrl?: string | undefined;
   name: string;
   token: string;
   senders: readonly string[];
@@ -200,11 +260,14 @@ export function addReady(form: AddForm): boolean {
 
 export function addArgs(form: AddForm): ChannelArgs["add"] {
   const target = targetInput(form.target);
+  const platform = form.platform ?? "telegram";
+  const baseUrl = platform === "weixin" ? form.baseUrl?.trim() : undefined;
   return {
-    platform: "telegram",
+    platform,
     name: form.name.trim(),
     token: form.token.trim(),
     allowedSenders: [...form.senders],
+    ...(baseUrl ? { baseUrl } : {}),
     ...(target ? { target } : {}),
     language: form.language,
     enabled: form.enabled,
@@ -213,6 +276,8 @@ export function addArgs(form: AddForm): ChannelArgs["add"] {
 
 export interface EditForm {
   name: string;
+  /** The gateway address, for WeChat only; empty keeps the saved one. */
+  baseUrl?: string | undefined;
   /** Empty keeps the saved token. */
   token: string;
   senders: readonly string[];
@@ -237,9 +302,12 @@ export function updateArgs(
   const name = form.name.trim();
   const token = form.token.trim();
   const target = targetInput(form.target);
+  const baseUrl =
+    channel.platform === "weixin" ? form.baseUrl?.trim() : undefined;
   const args: ChannelArgs["update"] = {
     channelId: channel.id,
     ...(name !== "" && name !== channel.name ? { name } : {}),
+    ...(baseUrl && baseUrl !== channel.baseUrl ? { baseUrl } : {}),
     ...(token !== "" ? { token } : {}),
     ...(form.senders.join(",") !== channel.allowedSenders.join(",")
       ? { allowedSenders: [...form.senders] }
@@ -260,4 +328,69 @@ export function formatTime(at: number, locale: string, now = Date.now()) {
       ? { hour: "numeric", minute: "2-digit" }
       : { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" },
   );
+}
+
+/** What the QR login shows while it waits: the states that are not the end. */
+export const loginStateLabel = {
+  wait: "channelScanWait",
+  scanned: "channelScanScanned",
+  verify: "channelScanVerify",
+} as const satisfies Partial<Record<WeixinLoginView["state"], MessageKey>>;
+
+/** Why a login ended without credentials. `error` and `cancelled` have no fixed words: the host's own, or none. */
+export const loginFailureLabel = {
+  binded: "channelScanBinded",
+  expired: "channelScanExpired",
+  blocked: "channelScanBlocked",
+  timeout: "channelScanTimeout",
+  host_rejected: "channelScanHostRejected",
+  incomplete: "channelScanIncomplete",
+} as const satisfies Partial<Record<WeixinLoginFailure, MessageKey>>;
+
+/** Why the QR code on screen is a new one. */
+export const loginRenewedLabel = {
+  expired: "channelScanRenewedExpired",
+  blocked: "channelScanRenewedBlocked",
+} as const satisfies Record<
+  NonNullable<WeixinLoginView["renewed"]>,
+  MessageKey
+>;
+
+/** A login that has ended, one way or the other: the host has no session for it any more. */
+export function loginEnded(view: WeixinLoginView): boolean {
+  return view.state === "confirmed" || view.state === "failed";
+}
+
+/** The words for why a login ended, when there are fixed ones. */
+export function loginFailureKey(
+  reason: WeixinLoginFailure | undefined,
+): MessageKey | undefined {
+  return reason === undefined
+    ? undefined
+    : (loginFailureLabel as Partial<Record<WeixinLoginFailure, MessageKey>>)[
+        reason
+      ];
+}
+
+/** What a confirmed login hands to the form; absent when it came without a token. */
+export function loginCredentials(
+  view: WeixinLoginView,
+): { token: string; baseUrl: string; userId?: string } | undefined {
+  if (view.state !== "confirmed" || !view.botToken || !view.baseUrl)
+    return undefined;
+  return {
+    token: view.botToken,
+    baseUrl: view.baseUrl,
+    ...(view.userId ? { userId: view.userId } : {}),
+  };
+}
+
+/** The person who scanned is on the list of senders, once. */
+export function withSender(
+  senders: readonly string[],
+  userId: string | undefined,
+): string[] {
+  return userId === undefined || senders.includes(userId)
+    ? [...senders]
+    : [...senders, userId];
 }

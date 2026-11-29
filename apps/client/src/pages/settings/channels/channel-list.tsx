@@ -27,6 +27,7 @@ import {
   formatTime,
   hintFor,
   mentionsPrivateNetwork,
+  platformLabel,
   statusLabel,
   statusTone,
 } from "./model";
@@ -95,7 +96,7 @@ export function ChannelSettings(props: {
   const time = (at: number) => formatTime(at, formatLocale());
   const meta = (item: ChannelView) =>
     [
-      "Telegram",
+      uiText(platformLabel[item.platform]),
       uiText("channelRowTarget", {
         target:
           item.target.kind === "group"
