@@ -14,7 +14,7 @@ import type {
   WindowsOptions,
 } from "@eta/daemon";
 import { realpathSync } from "node:fs";
-import { get } from "node:http";
+
 import process from "node:process";
 import { parseArgs } from "node:util";
 import { detachedRunner, serviceManager } from "@eta/daemon";
@@ -99,18 +99,21 @@ export async function upUrl(args: readonly string[]): Promise<string> {
  * `node:http`, not `fetch`: Bun's `fetch` honours `http_proxy` for anything but loopback, and a
  * proxy cannot reach a tailnet address, which would read as a host that did not come up.
  */
-export const askUp = (url: string): Promise<boolean> =>
-  new Promise((resolve) => {
-    const request = get(url, { timeout: UP_TIMEOUT_MS }, (answer) => {
-      answer.resume();
-      resolve(answer.statusCode === 200);
-    });
-    request.on("error", () => resolve(false));
-    request.on("timeout", () => {
-      request.destroy();
-      resolve(false);
-    });
-  });
+export const askUp = async (url: string): Promise<boolean> => {
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), UP_TIMEOUT_MS);
+    try {
+      const response = await fetch(url, { signal: controller.signal });
+      clearTimeout(timeout);
+      return response.status === 200;
+    } finally {
+      clearTimeout(timeout);
+    }
+  } catch {
+    return false;
+  }
+};
 
 /** The installed service, whether it is running or not; undefined when there is none. */
 export async function findHostService(): Promise<HostService | undefined> {

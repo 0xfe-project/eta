@@ -1,5 +1,5 @@
 import process from "node:process";
-import * as vm from "node:vm";
+import { createRealm } from "xmas:realm";
 
 /**
  * One binding call, as the host saw it.
@@ -43,7 +43,11 @@ export type Authorizer = (
 export interface EvaluateOptions {
   /** Where the source claims to live. Shows up in stack traces and effect rows. */
   identifier?: string;
-  /** Wall clock for the synchronous part. A module parked on `await` is not covered. */
+  /**
+   * Accepted and not enforced here: a spinning module blocks the thread that
+   * would time it out, so the only thing that can stop it is a kill from
+   * outside. That is the stop channel (see `stop.ts`), not a timer.
+   */
   timeoutMs?: number;
 }
 
@@ -54,6 +58,16 @@ export interface Evaluation {
 }
 
 /**
+ * What a linker answers with. The three shapes are `xmas:realm`'s: source for a
+ * module whose text the caller has, values for exports that are not a file, and
+ * named for a module already in the table.
+ */
+export type Mount =
+  | { source: string; identifier?: string }
+  | { values: Record<string, unknown>; identifier?: string }
+  | { module: string };
+
+/**
  * `specifier` as written in an import, plus the module that wrote it.
  *
  * Returning `undefined` means "nobody mounted this", which is reported as a
@@ -62,13 +76,13 @@ export interface Evaluation {
 export type Linker = (
   specifier: string,
   from: string,
-) => vm.Module | undefined | Promise<vm.Module | undefined>;
+) => Mount | undefined | Promise<Mount | undefined>;
 
 export interface RealmOptions {
   /**
    * Builds this realm's linker. It is a function of the realm because mounting a
-   * module means asking the realm to wrap host functions and to build modules
-   * inside its own context — a plain `Linker` cannot do that from outside.
+   * module means asking the realm to bind host functions and to assemble
+   * modules — a plain `Linker` cannot do that from outside.
    */
   mounts?: (realm: Realm) => Linker;
   name?: string;
@@ -80,26 +94,20 @@ export interface RealmOptions {
   authorize?: Authorizer;
 }
 
-const DEFAULT_TIMEOUT_MS = 10_000;
-
 /**
- * `at name (file:line:col)` or `at file:line:col`.
+ * One frame of `Error.stack`: `    at inner (/tmp/a.mjs:2:19)`.
  *
- * Both V8 and JSC print frames this way; the difference that matters is that
- * JSC gives up the identifier we set on the module and prints `unknown`, which
- * is why the file name comes from {@link Realm.#identifier} instead of the frame.
+ * The engine prints the module's filed name, which is the identifier plus the
+ * run it belongs to (`env#r0-7.js`), so {@link unfiled} is what turns a frame
+ * back into a name a reader recognizes.
  */
-const FRAME = /^\s*at\s+([^\s()]+\s+\()?([^\s:]+):(\d+):(\d+)\)?$/;
+const FRAME = /^\s*at\s+(?:.*?\s+\()?(.+?):(\d+):(\d+)\)?$/;
 
-/**
- * JSC (Bun) names module frames `[source:N]` instead of the module's
- * identifier — a global counter, not a file. The line and column in that
- * frame are the real module positions, so accept it and report the module
- * being evaluated; without this the frame is rejected and the walk lands on
- * a host frame (which is how effects used to come back with realm.ts's own
- * line numbers under Bun).
- */
-const SOURCE_FRAME = /^\s*at\s+(?:\[[^\]]+\]|unknown):(\d+):(\d+)$/;
+/** `env#r0-7.js` is `env.js` in realm 0, run 7: the suffix is not part of the name. */
+function unfiled(name: string): string {
+  return name.replace(/#r\d+-\d+(?=\.[^./]*$|$)/, "");
+}
+
 function formatArg(value: unknown): string {
   if (typeof value === "string") return value;
   if (value instanceof Error) return `${value.name}: ${value.message}`;
@@ -129,18 +137,22 @@ function isPromise(value: unknown): value is Promise<string | undefined> {
 }
 
 /**
- * A module graph that evaluates against its own globals.
+ * A module graph, evaluated against the realm's globals.
  *
  * The source is evaluated as it was written: no wrapper, no preamble, so line
- * numbers in a stack trace are line numbers in the file. That is the whole
- * reason this is `SourceTextModule` and not `evaluate` of a function body.
+ * numbers in a stack trace are line numbers in the file.
+ *
+ * One realm per process, not per instance. The engine has a single realm, so
+ * two `Realm` objects here share `globalThis`: separate module tables, separate
+ * kills and separate ledgers, but not separate globals. What that costs is
+ * prototype pollution between agents; what it does not cost is the ledger, which
+ * is per instance and still the complete account of one evaluation's host calls.
  */
 export class Realm {
-  readonly #context: vm.Context;
+  readonly #realm: ReturnType<typeof createRealm>;
   readonly #name: string;
   #linker: Linker | undefined;
   #effects: Effect[] = [];
-  #modules = new Map<string, vm.Module>();
   #onEffect: ((effect: Effect) => void) | undefined;
   #authorize: Authorizer | undefined;
   #killed = false;
@@ -152,28 +164,39 @@ export class Realm {
     this.#onEffect = options.onEffect;
     this.#authorize = options.authorize;
 
-    this.#context = vm.createContext({});
+    this.#realm = createRealm({ name: this.#name });
     this.#installConsole(options.onConsole);
     this.#linker = options.mounts?.(this);
   }
 
-  get context(): vm.Context {
-    return this.#context;
+  /** The `xmas:realm` handle, for a caller that needs an evaluation of its own. */
+  get realm(): ReturnType<typeof createRealm> {
+    return this.#realm;
   }
 
   /**
-   * A host value copied into the realm as plain data. What a host service
-   * answers with carries the host's prototypes; a JSON copy made by the realm's
-   * own `JSON.parse` does not, so `Array.isArray` and `instanceof` answer the
-   * way a script expects. Functions and cycles do not survive, by design.
+   * `expression`, evaluated in the realm, answering with its value.
+   *
+   * For a string that is not a module: a factory (`(fn) => (...args) => fn(...args)`),
+   * an object literal, a function the agent wrote down. Asynchronous, because an
+   * evaluation is a module import under the hood and the engine settles it in
+   * its own time.
+   */
+  eval(expression: string, identifier = "eval.js"): Promise<unknown> {
+    return this.#realm.eval(expression, { identifier });
+  }
+
+  /**
+   * A host value copied into plain data. Functions and cycles do not survive,
+   * by design: what crosses into a script is a description, not a handle.
+   *
+   * There is no separate heap to copy across any more, so this is the realm's
+   * own `JSON` doing the copying. It stays because the shape a script gets is
+   * still the point: `Array.isArray` answers the way a script expects.
    */
   own(value: unknown): unknown {
     if (value === undefined) return undefined;
-    const parse = vm.runInContext(
-      "(json) => JSON.parse(json)",
-      this.#context,
-    ) as (json: string) => unknown;
-    return parse(JSON.stringify(value));
+    return JSON.parse(JSON.stringify(value));
   }
 
   /**
@@ -182,18 +205,7 @@ export class Realm {
    * and fall back to another without running anything twice.
    */
   parses(source: string): boolean {
-    try {
-      // oxlint-disable-next-line no-new -- constructing is the parse
-      new vm.SourceTextModule(source, { context: this.#context });
-      return true;
-    } catch (error) {
-      if (
-        error instanceof SyntaxError ||
-        (error as Error).name === "SyntaxError"
-      )
-        return false;
-      throw error;
-    }
+    return this.#realm.parses(source);
   }
 
   takeEffects(): Effect[] {
@@ -203,21 +215,22 @@ export class Realm {
   }
 
   get killed(): boolean {
-    return this.#killed;
+    return this.#killed || this.#realm.killed;
   }
 
   /**
    * Abandons the realm.
    *
    * This is the answer to a script that parked on a promise and will never
-   * come back. There is nothing to interrupt, so nothing is interrupted: the
-   * realm is dropped, later calls throw, and the next run starts from `env.js`.
-   * That is affordable here only because the state was never in this heap.
+   * come back, and to one that is spinning: nothing can be resumed, so the
+   * realm is killed, later calls throw, and whoever owns it builds the next one.
+   * A kill from outside the JS thread reaches a spinning realm too; a call to
+   * this one does not, because JS does not get a turn while the loop spins.
    */
   kill(): void {
     this.#killed = true;
-    this.#modules.clear();
     this.#effects = [];
+    this.#realm.kill();
   }
 
   /**
@@ -249,22 +262,18 @@ export class Realm {
   }
 
   /**
-   * A host function, wrapped so it belongs to this realm.
+   * A host function, as the realm sees it.
    *
-   * Wrapping is not cosmetic. A host function carries the host's `Function` as
-   * its `constructor`, and `console.log.constructor("return process")()` is
-   * then a way out of the realm. The wrapper is created inside the context, so
-   * what a script sees has the realm's own prototypes and the host function
-   * exists only in the closure.
+   * This used to build a wrapper inside the context, because a host function
+   * carried the host's `Function` and `console.log.constructor("return process")()`
+   * was a way out. There is no boundary to cross now: the code that calls a
+   * binding and the binding are in one realm, so the function is handed over as
+   * it is. The seam stays for the callers that spell it out.
    */
   wrap<Args extends unknown[], R>(
     fn: (...args: Args) => R,
   ): (...args: Args) => R {
-    const factory = vm.runInContext(
-      "(fn) => (...args) => fn(...args)",
-      this.#context,
-    ) as (fn: (...args: Args) => R) => (...args: Args) => R;
-    return factory(fn);
+    return fn;
   }
 
   /**
@@ -305,7 +314,7 @@ export class Realm {
         throw new Error(`${name} was refused: ${reason}`);
       };
       const run = (): R => {
-        if (this.#killed) deny("the realm was killed");
+        if (this.killed) deny("the realm was killed");
         try {
           const result = fn(...args);
           const thenable = result as { then?: unknown } | undefined;
@@ -344,8 +353,8 @@ export class Realm {
   }
 
   /**
-   * A host object rebuilt for the realm, its functions wrapped. The object is
-   * still the host's, so this is for shape, not for isolation.
+   * A host object rebuilt for the realm, its functions passed through
+   * {@link wrap}. The object is still the host's, so this is for shape.
    */
   object<T extends Record<string, unknown>>(source: T): T {
     const wrapped: Record<string, unknown> = {};
@@ -359,65 +368,40 @@ export class Realm {
   }
 
   /**
-   * Sets a global in the realm. The value must already belong to the realm —
-   * pass it through {@link wrap}, {@link binding} or {@link object} first.
+   * Sets a global. Pass the value through {@link wrap}, {@link binding} or
+   * {@link object} first so it reads as one thing.
+   *
+   * Process-wide, because the realm is: a name set here is set for every
+   * evaluation in this process, whichever `Realm` object asks.
    */
   global(name: string, value: unknown): void {
-    (this.#context as Record<string, unknown>)[name] = value;
+    (globalThis as unknown as Record<string, unknown>)[name] = value;
   }
 
   /** A module whose exports are host values, visible under `specifier`. */
-  synthetic(specifier: string, exports: Record<string, unknown>): vm.Module {
-    const names = Object.keys(exports);
-    return new vm.SyntheticModule(
-      names,
-      function (this: vm.SyntheticModule) {
-        for (const name of names) this.setExport(name, exports[name]);
-      },
-      { context: this.#context, identifier: specifier },
-    );
+  synthetic(specifier: string, exports: Record<string, unknown>): Mount {
+    return { values: exports, identifier: specifier };
   }
 
   async evaluate(
     source: string,
     options: EvaluateOptions = {},
   ): Promise<Evaluation> {
-    if (this.#killed) throw new Error(`realm "${this.#name}" was killed`);
+    if (this.killed) throw new Error(`realm "${this.#name}" was killed`);
     const identifier = options.identifier ?? "esm.js";
     const started = Date.now();
     const effectStart = this.#effects.length;
     const previousIdentifier = this.#identifier;
     this.#identifier = identifier;
-    const resolve = this.#resolver();
 
     try {
-      const module = new vm.SourceTextModule(source, {
-        context: this.#context,
+      const evaluation = await this.#realm.evaluate(source, {
         identifier,
-        importModuleDynamically: async (specifier: string) => {
-          const target = await resolve(specifier, identifier);
-          if (target.status === "unlinked") {
-            await target.link((inner: string, referencing: vm.Module) =>
-              resolve(inner, referencing.identifier),
-            );
-          }
-          if (target.status === "linked") await target.evaluate();
-          return target;
-        },
+        linker: (specifier: string, from: string) =>
+          this.#resolve(specifier, from),
       });
-
-      await module.link((specifier: string, referencing: vm.Module) =>
-        resolve(specifier, referencing.identifier),
-      );
-      await module.evaluate({
-        timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-      });
-
-      const namespace = module.namespace as Record<string, unknown>;
       return {
-        value: Object.hasOwn(namespace, "default")
-          ? namespace.default
-          : undefined,
+        value: evaluation.value,
         durationMs: Date.now() - started,
         effects: this.#effects.slice(effectStart),
       };
@@ -427,97 +411,87 @@ export class Realm {
   }
 
   /**
-   * One module instance per (from, specifier) pair for the life of the realm,
-   * which is what makes a second import see the same module the first one got.
-   * The cache lives here rather than per-evaluation for the same reason.
+   * The linker the engine is given: this realm's mounts, with "nobody mounted
+   * this" turned into the error a caller can read.
+   *
+   * A specifier that is not in the walk — `import("m" + n)` — is resolved by the
+   * runtime's own loader, which knows files and packages but not the mounts
+   * this realm has: a computed import of `eta:` or `node:` is a name the loader
+   * answers by itself or not at all.
    */
-  #resolver(): (specifier: string, from: string) => Promise<vm.Module> {
-    return async (specifier, from) => {
-      const key = `${from}\u0000${specifier}`;
-      const cached = this.#modules.get(key);
-      if (cached !== undefined) return cached;
-      const linker = this.#linker;
-      if (linker === undefined) {
-        throw new Error(
-          `cannot import "${specifier}" from ${from}: this realm mounts nothing`,
-        );
-      }
-      const resolved = await linker(specifier, from);
-      if (resolved === undefined) {
-        throw new Error(
-          `cannot import "${specifier}" from ${from}: not mounted`,
-        );
-      }
-      this.#modules.set(key, resolved);
-      return resolved;
-    };
+  async #resolve(specifier: string, from: string): Promise<Mount> {
+    const linker = this.#linker;
+    if (linker === undefined) {
+      throw new Error(
+        `cannot import "${specifier}" from ${from}: this realm mounts nothing`,
+      );
+    }
+    const mount = await linker(specifier, from);
+    if (mount === undefined) {
+      throw new Error(`cannot import "${specifier}" from ${from}: not mounted`);
+    }
+    return mount;
   }
 
   /**
-   * The first frame that belongs to the realm rather than to the host.
+   * The first frame that belongs to the realm rather than to this file.
    *
-   * Every binding call goes host → wrapper → script, so the wrapper frame is a
-   * reliable landmark on both V8 and JSC: skip everything up to it, then take
-   * the first frame after it. Host frames (this package) are all before it.
-   *
-   * JSC prints `unknown` where V8 prints the module's identifier, so on Bun the
-   * name falls back to the module being evaluated. The line is right either way;
-   * the file is only right for the module at the top.
+   * Every binding call goes host → wrapper → script, and both of the first two
+   * are frames in this module, so the file the first frame names is the one to
+   * skip: what is left is the script's own line.
    */
   #callsite(): Effect["at"] {
-    const stack = (new Error("callsite").stack ?? "").split("\n").slice(1);
-    let afterWrapper = false;
-    for (const raw of stack) {
-      if (raw.includes("evalmachine")) {
-        afterWrapper = true;
-        continue;
-      }
-      if (!afterWrapper) continue;
-      const source = SOURCE_FRAME.exec(raw);
-      if (source !== null) {
-        return {
-          identifier: this.#identifier,
-          line: Number(source[1]),
-          column: Number(source[2]),
-        };
-      }
-      const match = FRAME.exec(raw);
-      if (match === null) continue;
-      const file = match[2] ?? "";
-      if (file.startsWith("node:") || file.startsWith("internal/")) continue;
+    const frames = (new Error("callsite").stack ?? "")
+      .split("\n")
+      .slice(1)
+      .flatMap((raw) => {
+        const match = FRAME.exec(raw);
+        if (match === null) return [];
+        return [
+          {
+            file: unfiled(match[1] ?? ""),
+            line: Number(match[2]),
+            column: Number(match[3]),
+          },
+        ];
+      });
+    const mine = frames[0]?.file;
+    for (const frame of frames) {
+      if (mine !== undefined && frame.file === mine) continue;
+      if (frame.file === "" || frame.file.startsWith("node:")) continue;
       return {
         identifier:
-          file === "unknown" || file.length === 0
+          frame.file === this.#identifier
             ? this.#identifier
-            : basename(file),
-        line: Number(match[3]),
-        column: Number(match[4]),
+            : basename(frame.file),
+        line: frame.line,
+        column: frame.column,
       };
     }
     return { identifier: this.#identifier, line: 0, column: 0 };
   }
 
   /**
-   * `console` is rebuilt inside the context on purpose. Handing the host's
-   * console in would hand over a host function, and `console.log.constructor`
-   * is then a way back out of the realm: the object literal must be evaluated
-   * in the realm, not here.
+   * `console`, pointing at the host's sink. Rebuilt per realm, so the last
+   * realm to be built owns the console every evaluation sees — one realm, one
+   * console.
    */
   #installConsole(
     onConsole: ((level: string, line: string) => void) | undefined,
   ): void {
-    const sink = this.wrap((level: string, args: unknown[]) => {
+    const sink = (level: string, args: unknown[]): void => {
       const line = args.map(formatArg).join(" ");
       if (onConsole !== undefined) {
         onConsole(level, line);
         return;
       }
       process.stderr.write(`[${this.#name}:${level}] ${line}\n`);
-    });
-    const build = vm.runInContext(
-      "(sink) => ({ log: (...a) => sink('log', a), info: (...a) => sink('info', a), warn: (...a) => sink('warn', a), error: (...a) => sink('error', a) })",
-      this.#context,
-    ) as (sink: unknown) => unknown;
-    (this.#context as Record<string, unknown>).console = build(sink);
+    };
+    (globalThis as unknown as Record<string, unknown>).console = {
+      log: (...args: unknown[]) => sink("log", args),
+      info: (...args: unknown[]) => sink("info", args),
+      warn: (...args: unknown[]) => sink("warn", args),
+      error: (...args: unknown[]) => sink("error", args),
+    };
   }
 }

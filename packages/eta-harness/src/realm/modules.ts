@@ -3,12 +3,11 @@ import type { CapabilityMeta } from "./env-file";
 import type { AskRequest, AskResult, Hooks } from "./hooks";
 import type { EnvLayers, Layer } from "./layers";
 import type { MemoryApi, MemorySection } from "./memory";
-import type { Linker, Realm } from "./realm";
+import type { Linker, Mount, Realm } from "./realm";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
-import * as vm from "node:vm";
 import { authorize } from "./authorize";
 import { mountNodeModules } from "./host-modules";
 import { linkMcpModule, MCP_PREFIX, mcpDiscovery } from "./mcp";
@@ -300,7 +299,7 @@ export function mountModules(
   options: ModuleMountOptions,
 ): Linker {
   const node = mountNodeModules(realm, options.cwd);
-  const files = new Map<string, vm.Module>();
+  const files = new Map<string, Mount>();
   const { layers, hooks, approvalStore } = options;
 
   // Each layer gets its own modules registry
@@ -396,11 +395,11 @@ export function mountModules(
   async function link(
     specifier: string,
     from: string,
-  ): Promise<vm.Module | undefined> {
+  ): Promise<Mount | undefined> {
     // Built-ins first, prefixed or bare, the way Node resolves them.
     const builtin = builtinSpecifier(specifier);
     if (builtin !== undefined) {
-      return node(builtin, from) as vm.Module | undefined;
+      return node(builtin, from) as Mount | undefined;
     }
 
     // Handle mcp: specifiers (only when hooks.mcp is provided)
@@ -439,7 +438,7 @@ export function mountModules(
     return options.root;
   }
 
-  function loadEtaModule(specifier: string, fromPath: string): vm.Module {
+  function loadEtaModule(specifier: string, fromPath: string): Mount {
     if (!layers) {
       throw new Error("eta: modules require layers to be provided");
     }
@@ -527,180 +526,173 @@ export function mountModules(
     }
   }
 
-  function createEtaModule(layer: Layer, identifier: string): vm.Module {
+  /**
+   * `eta:{layer}`: the layer's own module. Every export is a binding or a
+   * table the layer owns, so the table is built when the specifier is
+   * answered and the same one is handed to the walk each time.
+   */
+  function createEtaModule(layer: Layer, identifier: string): Mount {
     const registry = capabilityRegistries.get(layer)!;
-    const exports = ["default", "define", "modules", "mcp"];
-    if (hooks?.memory) exports.push("memory");
-    if (hooks?.spawn) exports.push("spawn");
-    if (hooks?.ask) exports.push("ask");
-    if (hooks?.platform) exports.push("platform");
-    if (hooks?.state) exports.push("state");
+    const exports = {} as Record<string, unknown>;
 
-    return new vm.SyntheticModule(
-      exports,
-      function () {
-        // A binding, not a bare wrap: a define writes a layer's env.js, so it is an effect
-        // and belongs in the ledger like any other host call.
-        const defineFn = realm.binding(
-          "eta.define",
-          (name: string, source: unknown, meta?: unknown) => {
-            // source can be a function (passed directly from env.js) or a string (to be compiled)
-            let fn: any;
-            let sourceCode: string;
-            if (typeof source === "function") {
-              fn = source;
-              // Convert function back to source code for persistence
-              sourceCode = source.toString();
-            } else if (typeof source === "string") {
-              fn = vm.runInContext(`(${source})`, realm.context);
-              sourceCode = source;
-            } else {
-              throw new TypeError(
-                `eta.define expects source to be function or string, got ${typeof source}`,
-              );
-            }
-
-            // Wrap the function with authorization check for shared layers
-            const wrappedFn = wrapWithAuthorization(fn, name, layer);
-
-            // Register in memory
-            registry[name] = wrappedFn;
-
-            // Write through to the corresponding layer's env.js
-            if (layers) {
-              const envFile = layers.get(layer);
-              if (envFile) {
-                try {
-                  envFile.add(name, sourceCode, (meta as CapabilityMeta) || {});
-                } catch (err) {
-                  // If capability already exists with different source, that's an error
-                  // Remove from registry since write failed
-                  delete registry[name];
-                  throw err;
-                }
-              }
-            }
-
-            return name;
-          },
-          // The row names what was defined and where, not the whole source.
-          (name: string) => `${layer}:${String(name)}`,
-          // Defining is recorded, not gated: env.js defines on every wake, and the
-          // shared-layer gate is on calling a capability (wrapWithAuthorization).
-          { authorize: false },
-        );
-
-        const etaObject: Record<string, any> = {
-          define: defineFn,
-          modules: registry,
-        };
-
-        if (hooks?.memory) {
-          const memory = hooks.memory;
-          etaObject.memory = {
-            append: realm.binding("eta.memory.append", (text: string) =>
-              memory.append(text),
-            ),
-            read: realm.binding("eta.memory.read", (query: string) =>
-              memory.read(query),
-            ),
-          };
-        }
-
-        if (hooks?.spawn) {
-          const spawn = hooks.spawn;
-          etaObject.spawn = realm.binding(
-            "eta.spawn",
-            (request: { prompt: string; model?: string }) => spawn(request),
+    // A binding, not a bare wrap: a define writes a layer's env.js, so it is an effect
+    // and belongs in the ledger like any other host call.
+    const defineFn = realm.binding(
+      "eta.define",
+      (name: string, source: unknown, meta?: unknown) => {
+        // source can be a function (passed directly from env.js) or a string (to be compiled)
+        let fn: any;
+        let sourceCode: string;
+        if (typeof source === "function") {
+          fn = source;
+          // Convert function back to source code for persistence
+          sourceCode = source.toString();
+        } else if (typeof source === "string") {
+          // A function built here is this realm's function, and its body sees
+          // nothing of this file: the constructor is the seam, as evaluating in
+          // the context used to be.
+          fn = new Function(`return (${source});`)();
+          sourceCode = source;
+        } else {
+          throw new TypeError(
+            `eta.define expects source to be function or string, got ${typeof source}`,
           );
         }
 
-        if (hooks?.ask && askQueue) {
-          etaObject.ask = realm.binding(
-            "eta.ask",
-            (prompt: string, options?: { model?: string }) => {
-              // Build the new stack entry: truncate prompt to 30 chars
-              const truncated =
-                prompt.length > 30 ? `${prompt.slice(0, 30)}...` : prompt;
-              const entry = `eta.ask("${truncated}")`;
+        // Wrap the function with authorization check for shared layers
+        const wrappedFn = wrapWithAuthorization(fn, name, layer);
 
-              // Pass the parent stack in the request. The host merges this
-              // with the session stack, so depth here counts from this call
-              // down; if the host's own stack is deeper, its count wins.
-              const parentStack = [entry];
-              const depth = parentStack.length;
+        // Register in memory
+        registry[name] = wrappedFn;
 
-              // Enqueue the request through the concurrent queue
-              return askQueue.enqueue({
-                prompt,
-                model: options?.model,
-                parentStack,
-                depth,
-              });
-            },
-            (prompt, options) =>
-              `${prompt.slice(0, 80)}${options?.model !== undefined ? ` [model:${options.model}]` : ""}`,
-          );
-        }
-
-        if (hooks?.platform) {
-          const services =
-            typeof hooks.platform === "function"
-              ? hooks.platform()
-              : hooks.platform;
-          const platform: Record<string, unknown> = {};
-          for (const [name, call] of Object.entries(services)) {
-            platform[name] = realm.binding(
-              `eta.platform.${name}`,
-              async (input?: unknown) => realm.own(await call(input ?? {})),
-            );
+        // Write through to the corresponding layer's env.js
+        if (layers) {
+          const envFile = layers.get(layer);
+          if (envFile) {
+            try {
+              envFile.add(name, sourceCode, (meta as CapabilityMeta) || {});
+            } catch (err) {
+              // If capability already exists with different source, that's an error
+              // Remove from registry since write failed
+              delete registry[name];
+              throw err;
+            }
           }
-          etaObject.platform = platform;
         }
 
-        // The host's object itself: `eta.state.x = y` is a plain assignment, and every
-        // layer's `eta` sees the same one.
-        if (hooks?.state) etaObject.state = hooks.state;
-
-        // Always there: without a sink every call says MCP is not on this machine.
-        etaObject.mcp = mcpDiscovery(realm, hooks?.mcp);
-
-        // Export default as the eta object
-        this.setExport("default", etaObject);
-        // Also export named exports for backward compat
-        this.setExport("modules", registry);
-        this.setExport("define", defineFn);
-        if (hooks?.memory) this.setExport("memory", etaObject.memory);
-        if (hooks?.spawn) this.setExport("spawn", etaObject.spawn);
-        if (hooks?.ask) this.setExport("ask", etaObject.ask);
-        if (hooks?.platform) this.setExport("platform", etaObject.platform);
-        if (hooks?.state) this.setExport("state", etaObject.state);
-        this.setExport("mcp", etaObject.mcp);
+        return name;
       },
-      { context: realm.context, identifier },
+      // The row names what was defined and where, not the whole source.
+      (name: string) => `${layer}:${String(name)}`,
+      // Defining is recorded, not gated: env.js defines on every wake, and the
+      // shared-layer gate is on calling a capability (wrapWithAuthorization).
+      { authorize: false },
     );
+
+    const etaObject: Record<string, any> = {
+      define: defineFn,
+      modules: registry,
+    };
+
+    if (hooks?.memory) {
+      const memory = hooks.memory;
+      etaObject.memory = {
+        append: realm.binding("eta.memory.append", (text: string) =>
+          memory.append(text),
+        ),
+        read: realm.binding("eta.memory.read", (query: string) =>
+          memory.read(query),
+        ),
+      };
+    }
+
+    if (hooks?.spawn) {
+      const spawn = hooks.spawn;
+      etaObject.spawn = realm.binding(
+        "eta.spawn",
+        (request: { prompt: string; model?: string }) => spawn(request),
+      );
+    }
+
+    if (hooks?.ask && askQueue) {
+      etaObject.ask = realm.binding(
+        "eta.ask",
+        (prompt: string, options?: { model?: string }) => {
+          // Build the new stack entry: truncate prompt to 30 chars
+          const truncated =
+            prompt.length > 30 ? `${prompt.slice(0, 30)}...` : prompt;
+          const entry = `eta.ask("${truncated}")`;
+
+          // Pass the parent stack in the request. The host merges this
+          // with the session stack, so depth here counts from this call
+          // down; if the host's own stack is deeper, its count wins.
+          const parentStack = [entry];
+          const depth = parentStack.length;
+
+          // Enqueue the request through the concurrent queue
+          return askQueue.enqueue({
+            prompt,
+            model: options?.model,
+            parentStack,
+            depth,
+          });
+        },
+        (prompt, options) =>
+          `${prompt.slice(0, 80)}${options?.model !== undefined ? ` [model:${options.model}]` : ""}`,
+      );
+    }
+
+    if (hooks?.platform) {
+      const services =
+        typeof hooks.platform === "function"
+          ? hooks.platform()
+          : hooks.platform;
+      const platform: Record<string, unknown> = {};
+      for (const [name, call] of Object.entries(services)) {
+        platform[name] = realm.binding(
+          `eta.platform.${name}`,
+          async (input?: unknown) => realm.own(await call(input ?? {})),
+        );
+      }
+      etaObject.platform = platform;
+    }
+
+    // The host's object itself: `eta.state.x = y` is a plain assignment, and every
+    // layer's `eta` sees the same one.
+    if (hooks?.state) etaObject.state = hooks.state;
+
+    // Always there: without a sink every call says MCP is not on this machine.
+    etaObject.mcp = mcpDiscovery(realm, hooks?.mcp);
+
+    // Export default as the eta object
+    exports.default = etaObject;
+    // Also export named exports for backward compat
+    exports.modules = registry;
+    exports.define = defineFn;
+    if (hooks?.memory) exports.memory = etaObject.memory;
+    if (hooks?.spawn) exports.spawn = etaObject.spawn;
+    if (hooks?.ask) exports.ask = etaObject.ask;
+    if (hooks?.platform) exports.platform = etaObject.platform;
+    if (hooks?.state) exports.state = etaObject.state;
+    exports.mcp = etaObject.mcp;
+
+    return realm.synthetic(identifier, exports);
   }
 
   function createCapabilityModule(
     identifier: string,
     layer: Layer,
     name: string,
-  ): vm.Module {
+  ): Mount {
     // A capability is a single default export from the registry
-    return new vm.SyntheticModule(
-      ["default"],
-      function () {
-        const registry = capabilityRegistries.get(layer)!;
-        const fn = registry[name];
-        if (fn === undefined) {
-          throw new Error(
-            `Capability ${name} not found in ${layer} layer registry`,
-          );
-        }
-        this.setExport("default", fn);
-      },
-      { context: realm.context, identifier },
-    );
+    const registry = capabilityRegistries.get(layer)!;
+    const fn = registry[name];
+    if (fn === undefined) {
+      throw new Error(
+        `Capability ${name} not found in ${layer} layer registry`,
+      );
+    }
+    return realm.synthetic(identifier, { default: fn });
   }
 
   /**
@@ -710,16 +702,10 @@ export function mountModules(
   function createMemoryModuleWrapper(
     identifier: string,
     memory: MemoryApi,
-  ): vm.Module {
-    const intoRealm = vm.runInContext(
-      "(json) => json === undefined ? undefined : JSON.parse(json)",
-      realm.context,
-    ) as (json: string | undefined) => unknown;
-    const own = (value: unknown): unknown =>
-      intoRealm(value === undefined ? undefined : JSON.stringify(value));
+  ): Mount {
     const api = {
-      list: realm.wrap((section?: MemorySection) => own(memory.list(section))),
-      get: realm.wrap((id: string) => own(memory.get(id))),
+      list: realm.wrap((section?: MemorySection) => realm.own(memory.list(section))),
+      get: realm.wrap((id: string) => realm.own(memory.get(id))),
       add: realm.binding(
         "eta.memory.add",
         (section: MemorySection, text: string) => memory.add(section, text),
@@ -729,61 +715,35 @@ export function mountModules(
         memory.remove(id),
       ),
     };
-    // The default export is built inside the realm too, not a host `{}`.
-    const bundle = vm.runInContext(
-      "(list, get, add, remove) => ({ list, get, add, remove })",
-      realm.context,
-    ) as (...fns: unknown[]) => unknown;
-    const exports = {
+    return realm.synthetic(identifier, {
       ...api,
-      default: bundle(api.list, api.get, api.add, api.remove),
-    };
-    return new vm.SyntheticModule(
-      Object.keys(exports),
-      function () {
-        for (const [name, value] of Object.entries(exports))
-          this.setExport(name, value);
-      },
-      { context: realm.context, identifier },
-    );
+      default: { ...api },
+    });
   }
 
-  function load(path: string): vm.Module {
+  /**
+   * The file at `path`, as a linker's answer: its text and the path it claims.
+   *
+   * Read once per realm, so a second import of the same path answers with the
+   * same identifier and the engine makes of the two one module. A cycle is the
+   * walk coming back to a name it already started, not a second copy.
+   *
+   * What this cannot carry is a *computed* import (`import(path)`) inside the
+   * file: that one is resolved by the runtime's own loader, which knows files
+   * and packages and not the mounts this realm has.
+   */
+  function load(path: string): Mount {
     const cached = files.get(path);
     if (cached !== undefined) return cached;
-
-    const module = new vm.SourceTextModule(readFileSync(path, "utf8"), {
-      context: realm.context,
+    const mount: Mount = {
+      source: readFileSync(path, "utf8"),
       identifier: path,
-      importModuleDynamically: async (specifier: string) => {
-        const target = await link(specifier, path);
-        if (target === undefined)
-          throw new Error(`cannot import "${specifier}" from ${path}`);
-        if (target.status === "unlinked")
-          await target.link(asModuleLinker(link));
-        if (target.status === "linked") await target.evaluate();
-        return target;
-      },
-    });
-    // Registered before linking so a cycle resolves to the same instance.
-    files.set(path, module);
-    return module;
+    };
+    files.set(path, mount);
+    return mount;
   }
 
   return link;
-}
-
-/** `Linker` speaks in identifiers; `vm.ModuleLinker` hands over the module. */
-function asModuleLinker(link: Linker): vm.ModuleLinker {
-  return async (specifier, referencing) => {
-    const resolved = await link(specifier, referencing.identifier);
-    if (resolved === undefined) {
-      throw new Error(
-        `cannot import "${specifier}" from ${referencing.identifier}: not mounted`,
-      );
-    }
-    return resolved;
-  };
 }
 
 /** `specifier` from `from` as an absolute path on disk, or `undefined`. */

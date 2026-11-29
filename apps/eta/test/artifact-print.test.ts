@@ -2,7 +2,6 @@
  * The listener the host appends to a previewed page (`src/artifacts/print.ts`): it prints on the
  * one message from the frame's parent and does nothing for anything else.
  */
-import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import { PRINT_LISTENER } from "../src/artifacts/print";
 
@@ -14,15 +13,33 @@ function framedPage(framed = true) {
   const self = { postMessage };
   const parent = framed ? { postMessage: vi.fn() } : self;
   const code = /^<script>(.*)<\/script>$/s.exec(PRINT_LISTENER)![1]!;
-  runInNewContext(code, {
-    addEventListener: (type: string, listener: (typeof listeners)[number]) => {
+  // The listener is a browser script: it reads these four as globals. The
+  // function constructor binds them by name and keeps the script's own scope
+  // out of it, which is what a fresh context used to give.
+  const run = new Function(
+    "addEventListener",
+    "parent",
+    "window",
+    "print",
+    code,
+  ) as (
+    addEventListener: (
+      type: string,
+      listener: (typeof listeners)[number],
+    ) => void,
+    parent: unknown,
+    window: unknown,
+    print: unknown,
+  ) => void;
+  run(
+    (type: string, listener: (typeof listeners)[number]) => {
       expect(type).toBe("message");
       listeners.push(listener);
     },
     parent,
-    window: self,
+    self,
     print,
-  });
+  );
   const send = (data: unknown, source: unknown = parent) => {
     for (const listener of listeners) listener({ data, source });
   };

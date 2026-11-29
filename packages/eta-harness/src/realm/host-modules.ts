@@ -1,6 +1,5 @@
 import type { WindowsShellProbe } from "@eta/ssh";
-import type * as vm from "node:vm";
-import type { Linker, Realm } from "./realm";
+import type { Linker, Mount, Realm } from "./realm";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
@@ -106,7 +105,7 @@ function syntheticWithDefault(
   realm: Realm,
   specifier: string,
   exports: Record<string, unknown>,
-): vm.Module {
+): Mount {
   return realm.synthetic(specifier, { ...exports, default: exports });
 }
 
@@ -262,7 +261,7 @@ function passthrough(
   realm: Realm,
   specifier: string,
   overrides: Record<string, unknown> = {},
-): vm.Module {
+): Mount {
   const host = hostRequire(specifier) as Record<string, unknown>;
   const value =
     Object.keys(overrides).length === 0
