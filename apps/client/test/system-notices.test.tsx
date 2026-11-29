@@ -71,6 +71,33 @@ test("a channel's message shows its source line apart from the text, line breaks
   ).toBe(false);
 });
 
+test("a channel message shows its sender's picture before the source line, one ask for each sender", async () => {
+  const app = await open(fixture, {
+    width: 1440,
+    height: 1400,
+    locale: "en-US",
+  });
+  const asked = () =>
+    app.texts().filter((text) => text.startsWith("channels.senderAvatar"));
+  // Two Telegram messages from sender 42 and a WeChat one: the host is asked about 42 once.
+  await app.waitUntil(() => app.count("id:social-face:photo") === 2);
+  expect(asked()).toEqual([
+    'channels.senderAvatar {"channelId":"channel-1","senderId":"42"}',
+  ]);
+  // WeChat gives no picture, so it is its logo, and it is not asked for.
+  expect(app.count("id:social-face:logo")).toBe(1);
+});
+
+test("a message with no header of the host's names a sender once when the platform gave only the id", async () => {
+  const app = await open(fixture, {
+    width: 1440,
+    height: 1400,
+    locale: "en-US",
+  });
+  expect(app.shows("text:weixin · ann@im.wechat")).toBe(true);
+  expect(app.shows("text:no header here")).toBe(true);
+});
+
 test("Captain's proposal stays a card, not a notice", async () => {
   const app = await open(fixture, {
     width: 1440,

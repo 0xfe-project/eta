@@ -1,7 +1,8 @@
 import type { ChannelMessageMark, MessageView } from "@eta/client-contracts";
 import { View } from "nsh";
-import { colors, Label } from "../../components";
-import { border, space, weight } from "../../components/tokens";
+import { colors, Label, row } from "../../components";
+import { avatar, border, space, weight } from "../../components/tokens";
+import { SocialFace } from "./social-face";
 
 /** What a channel wrote: a system row whose `data.channel` only the host sets. */
 export function channelMarkOf(
@@ -20,21 +21,25 @@ export function channelMarkOf(
 /**
  * The host writes the text as a quoted header line (platform, channel, sender, a note that it is
  * external), an empty line, then the sender's words. The header is the host's, the body is not:
- * they are drawn apart. A text without that header gets a header from `data.channel`.
+ * they are drawn apart. A text without that header gets a header from `data.channel`, which names a
+ * sender once when the platform gave nothing but the id.
  */
 function partsOf(text: string, mark: ChannelMessageMark) {
   const end = text.indexOf("\n\n");
   return text.startsWith("> ") && end !== -1
     ? { source: text.slice(2, end), body: text.slice(end + 2) }
     : {
-        source: `${mark.platform} · ${mark.senderName} (id ${mark.senderId})`,
+        source:
+          mark.senderName === mark.senderId
+            ? `${mark.platform} · ${mark.senderId}`
+            : `${mark.platform} · ${mark.senderName} (id ${mark.senderId})`,
         body: text,
       };
 }
 
 /**
  * A message from a chat platform, in the conversation it was written into: the source line above,
- * muted and strong, and the sender's words below it as they were written, line breaks kept. Left
+ * muted and strong, with the sender's picture before it (their platform's logo when there is none), and the sender's words below it as they were written, line breaks kept. Left
  * aligned behind a rule, so it does not read as a system notice.
  */
 export function ChannelMessage(props: {
@@ -62,9 +67,22 @@ export function ChannelMessage(props: {
           borderLeftColor: c().border,
         }}
       >
-        <Label variant="caption" tone="muted" weight={weight.strong}>
-          {parts().source}
-        </Label>
+        <View style={{ ...row, gap: space[8] }}>
+          <SocialFace
+            channelId={props.mark.channelId}
+            platform={props.mark.platform}
+            senderId={props.mark.senderId}
+            size={avatar.sm}
+          />
+          <Label
+            variant="caption"
+            tone="muted"
+            weight={weight.strong}
+            style={{ flexShrink: 1, minWidth: 0 }}
+          >
+            {parts().source}
+          </Label>
+        </View>
         <If when={parts().body !== ""}>
           <Label>{parts().body}</Label>
         </If>

@@ -1,8 +1,11 @@
 import type { MessageView } from "@eta/client-contracts";
-import { mount, View, windowSize } from "nsh";
+import { mount, signal, Text, View, windowSize } from "nsh";
 import { Button } from "../../src/components";
 import { ConversationTimeline } from "../../src/pages/chat/conversation-timeline";
 import { createHost, Host } from "../../src/services/host";
+
+const PICTURE =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
 
 // A group's system rows as the host writes them: English for its agents, the event in `data`.
 let seq = 0;
@@ -76,6 +79,24 @@ const rows: MessageView[] = [
       },
     },
   ),
+  // The same sender again: the host is asked about them once. And a WeChat sender, whose name is
+  // their id, written into a text with no header of the host's.
+  system('> telegram · account Home bot · from "Ada L" (id 42)\n\nthird line', {
+    channel: {
+      channelId: "channel-1",
+      platform: "telegram",
+      senderId: "42",
+      senderName: "Ada L",
+    },
+  }),
+  system("no header here", {
+    channel: {
+      channelId: "channel-2",
+      platform: "weixin",
+      senderId: "ann@im.wechat",
+      senderName: "ann@im.wechat",
+    },
+  }),
   system(
     'Captain proposed the group "Docs revamp". It is made when the user confirms it.',
     {
@@ -89,6 +110,15 @@ const rows: MessageView[] = [
 
 function Fixture() {
   const host = createHost();
+  const calls = signal<string[]>([]);
+  // The host has a picture for Telegram sender 42 only.
+  host.call = (async (_target: string, action: string, args: unknown) => {
+    calls.update((all) => [
+      ...all,
+      `channels.${action} ${JSON.stringify(args)}`,
+    ]);
+    return { image: PICTURE, name: null };
+  }) as typeof host.call;
   const agents = [
     { id: "ada", name: "Ada" },
     { id: "bob", name: "Bob" },
@@ -136,6 +166,11 @@ function Fixture() {
     <Host.Provider value={host}>
       <View style={{ flex: 1 }}>
         <Button label="Rename Bob" onPress={() => state("Bea")} />
+        <View>
+          <Each of={calls()} key={(_, index) => index}>
+            {(call) => <Text>{call()}</Text>}
+          </Each>
+        </View>
         <ConversationTimeline
           title="Group"
           accessible
