@@ -45,6 +45,10 @@ export type ChannelStatus =
   | "target_unavailable"
   | "disabled";
 
+/** The language of what eta says to a platform on its own: prompts, replies to commands, the command menu. */
+export const CHANNEL_LANGUAGES = ["zh", "en"] as const;
+export type ChannelLanguage = (typeof CHANNEL_LANGUAGES)[number];
+
 /** What `data.channel` of a message a channel wrote holds. Only the host writes it. */
 export interface ChannelMessageMark {
   channelId: string;
@@ -74,6 +78,8 @@ export interface ChannelView {
   platform: ChannelPlatform;
   name: string;
   target: ChannelTarget;
+  /** What eta's own words to this channel's senders are in; the words of people and agents are as written. */
+  language: ChannelLanguage;
   /** The platform ids of the senders heard (Telegram: numeric user ids). Never empty while enabled. */
   allowedSenders: string[];
   enabled: boolean;
@@ -122,6 +128,8 @@ export interface ChannelArgs {
     token: string;
     allowedSenders: string[];
     target?: ChannelTargetInput;
+    /** Absent is `en`. */
+    language?: ChannelLanguage;
     enabled?: boolean;
   };
   /**
@@ -135,6 +143,7 @@ export interface ChannelArgs {
     token?: string;
     allowedSenders?: string[];
     target?: ChannelTargetInput;
+    language?: ChannelLanguage;
   };
   /** Unbinds the channel; the group it wrote into, and Captain's conversation, stay as they are. */
   remove: { channelId: string };

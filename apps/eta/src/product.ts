@@ -26,7 +26,7 @@ import type {
 } from "@eta/server";
 import type { Database } from "bun:sqlite";
 import type { SiteLimits } from "./artifacts/files";
-import type { Prompt } from "./channels/decisions";
+import type { PromptIn } from "./channels/decisions";
 import type { ChannelFetch } from "./channels/service";
 import type { StoredTarget } from "./channels/store";
 import type { DaemonBuilds } from "./machines/builds";
@@ -1322,7 +1322,7 @@ export function createProduct(options: {
   // What waits on a person is offered, with buttons, to the channels that write into its conversation.
   const announceToChannels = (
     conversationId: string | null,
-    prompt: Prompt,
+    prompt: PromptIn,
   ) => {
     const target = channelTargetOf(conversationId);
     if (target !== undefined) void channels.announce(target, prompt);

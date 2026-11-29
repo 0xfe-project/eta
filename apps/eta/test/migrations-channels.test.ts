@@ -18,6 +18,11 @@ const NEWEST = "0069-channels";
 const ALL = loadMigrations().filter((migration) => migration.id <= NEWEST);
 const BEFORE = ALL.filter((migration) => migration.id < NEWEST);
 
+const LANGUAGE = "0070-channel-language";
+const WITH_LANGUAGE = loadMigrations().filter(
+  (migration) => migration.id <= LANGUAGE,
+);
+
 const open: Database[] = [];
 afterEach(() => {
   for (const db of open.splice(0)) db.close();
@@ -89,5 +94,51 @@ describe("0069 channels", () => {
     const db = await database();
     applyMigrations(db, ALL);
     expect(applyMigrations(db, ALL)).toEqual([]);
+  });
+});
+
+describe("0070 channel language", () => {
+  const insert = (db: Database, id: string, language?: string) => {
+    const now = Date.now();
+    return language === undefined
+      ? db
+          .query(
+            "INSERT INTO channel (id, platform, name, target_kind, allowed_senders, secret, created_at, updated_at) VALUES (?, 'telegram', 'Bot', 'captain', '[]', x'00', ?, ?)",
+          )
+          .run(id, now, now)
+      : db
+          .query(
+            "INSERT INTO channel (id, platform, name, target_kind, allowed_senders, language, secret, created_at, updated_at) VALUES (?, 'telegram', 'Bot', 'captain', '[]', ?, x'00', ?, ?)",
+          )
+          .run(id, language, now, now);
+  };
+
+  it("gives the channels that exist English, and a channel written with none English", async () => {
+    const db = await database();
+    applyMigrations(db, ALL);
+    insert(db, "before");
+    expect(applyMigrations(db, WITH_LANGUAGE)).toEqual([LANGUAGE]);
+    insert(db, "after");
+    expect(
+      db.query("SELECT id, language FROM channel ORDER BY id").all(),
+    ).toEqual([
+      { id: "after", language: "en" },
+      { id: "before", language: "en" },
+    ]);
+  });
+
+  it("holds Chinese or English and nothing else", async () => {
+    const db = await database();
+    applyMigrations(db, WITH_LANGUAGE);
+    insert(db, "zh", "zh");
+    insert(db, "en", "en");
+    expect(() => insert(db, "fr", "fr")).toThrow(/CHECK/);
+    expect(() => insert(db, "empty", "")).toThrow(/CHECK/);
+  });
+
+  it("is not applied twice", async () => {
+    const db = await database();
+    applyMigrations(db, WITH_LANGUAGE);
+    expect(applyMigrations(db, WITH_LANGUAGE)).toEqual([]);
   });
 });

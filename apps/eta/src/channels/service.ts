@@ -49,6 +49,7 @@
  *   Nothing the service stores, logs or returns holds the token.
  */
 import type {
+  ChannelLanguage,
   ChannelMessageMark,
   ChannelPlatform,
   ChannelTargetInput,
@@ -66,7 +67,7 @@ import type {
   ChannelPoll,
   ChannelSession,
 } from "./adapter";
-import type { ChannelDecisions, Prompt } from "./decisions";
+import type { ChannelDecisions, Prompt, PromptIn } from "./decisions";
 import type { GroupMember } from "./members";
 import type { ChannelRecord, ChannelStore, StoredTarget } from "./store";
 import { AppError, safeFetch } from "@searxng-js/sex-egress";
@@ -78,6 +79,7 @@ import {
   ChannelRateLimitedError,
 } from "./adapter";
 import { memberCommands } from "./members";
+import { phrase } from "./phrases";
 
 const DEFAULT_TIMEOUT_MS = 45_000;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -98,13 +100,23 @@ const MAX_TOAST = 200;
 const MAX_COMMAND_DESCRIPTION = 256;
 
 /** The bot's command menu. `/start`, which a platform sends when a person first opens the bot, answers like `/help`. */
-const CHANNEL_COMMANDS: readonly ChannelCommand[] = [
-  { name: "help", description: "List what this bot can do" },
-  {
-    name: "pending",
-    description: "Show what is waiting for your decision in eta",
-  },
+const commandsIn = (language: ChannelLanguage): ChannelCommand[] => [
+  { name: "help", description: phrase(language, "helpCommand") },
+  { name: "pending", description: phrase(language, "pendingCommand") },
 ];
+
+/** The menu entry of a group member: their real name is not translated. */
+const memberEntry = (
+  language: ChannelLanguage,
+  alias: string,
+  member: GroupMember,
+): ChannelCommand => ({
+  name: alias,
+  description: phrase(language, "memberCommand", { name: member.name }).slice(
+    0,
+    MAX_COMMAND_DESCRIPTION,
+  ),
+});
 
 export type ChannelFetch = (
   url: string,
@@ -236,6 +248,7 @@ export class ChannelService {
               name: this.#options.group(record.target.id)?.name ?? "(deleted)",
             }
           : { kind: "captain" },
+      language: record.language,
       allowedSenders: record.allowedSenders,
       enabled: record.enabled,
       tokenSet: true,
@@ -249,6 +262,13 @@ export class ChannelService {
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
     };
+  }
+
+  /** `language` from untrusted JSON: one of the two, or absent. */
+  #language(value: string | undefined): ChannelLanguage | undefined {
+    if (value === undefined) return undefined;
+    if (value === "zh" || value === "en") return value;
+    throw new Error('language must be "zh" or "en"');
   }
 
   #existing(id: string): ChannelRecord {
@@ -265,6 +285,7 @@ export class ChannelService {
     token: string;
     allowedSenders: readonly string[];
     target: ChannelTargetInput | undefined;
+    language?: string | undefined;
     enabled: boolean;
   }): Promise<ChannelView> {
     const adapter = this.#adapter(input.platform);
@@ -291,6 +312,7 @@ export class ChannelService {
       token,
       allowedSenders,
       target,
+      language: this.#language(input.language) ?? "en",
       enabled: input.enabled,
     });
     this.#sync();
@@ -305,6 +327,7 @@ export class ChannelService {
       token?: string | undefined;
       allowedSenders?: readonly string[] | undefined;
       target?: ChannelTargetInput | undefined;
+      language?: string | undefined;
     },
   ): Promise<ChannelView> {
     const current = this.#existing(id);
@@ -323,16 +346,22 @@ export class ChannelService {
       patch.target === undefined
         ? undefined
         : await this.#checked(patch.target);
+    const language = this.#language(patch.language);
     const record = this.#store.update(id, {
       ...(patch.name === undefined ? {} : { name: this.#name(patch.name) }),
       ...(token === undefined ? {} : { token }),
       ...(allowedSenders === undefined ? {} : { allowedSenders }),
       ...(target === undefined ? {} : { target }),
+      ...(language === undefined ? {} : { language }),
     })!;
     // A new token is another account: its reader starts over.
     if (token !== undefined) this.#drop(id);
-    // A new target has other members: the reader connects again, which sets the command menu again.
-    else if (target !== undefined) {
+    // A new target has other members and a new language other words: the reader connects again,
+    // which sets the command menu again.
+    else if (
+      target !== undefined ||
+      (language !== undefined && language !== current.language)
+    ) {
       const reader = this.#readers.get(id);
       if (reader !== undefined) reader.session = undefined;
     }
@@ -722,14 +751,16 @@ export class ChannelService {
       record.target.kind === "group"
         ? memberCommands(this.#options.members(record.target.id))
         : [];
-    const room = Math.max(0, max - CHANNEL_COMMANDS.length);
+    const builtIn = commandsIn(record.language);
+    const room = Math.max(0, max - builtIn.length);
     return {
       commands: [
-        ...CHANNEL_COMMANDS,
-        ...members.slice(0, room).map(({ alias, member }) => ({
-          name: alias,
-          description: `发给 ${member.name}`.slice(0, MAX_COMMAND_DESCRIPTION),
-        })),
+        ...builtIn,
+        ...members
+          .slice(0, room)
+          .map(({ alias, member }) =>
+            memberEntry(record.language, alias, member),
+          ),
       ],
       left: Math.max(0, members.length - room),
     };
@@ -752,7 +783,12 @@ export class ChannelService {
       ({ alias }) => alias === command.name,
     );
     if (named === undefined) {
-      await this.#say(reader, session, message.senderId, "该成员已不在群里");
+      await this.#say(
+        reader,
+        session,
+        message.senderId,
+        phrase(record.language, "memberGone"),
+      );
       return;
     }
     if (command.args === "") {
@@ -760,7 +796,7 @@ export class ChannelService {
         reader,
         session,
         message.senderId,
-        `用法:/${named.alias} 后面写要说的话`,
+        phrase(record.language, "memberUsage", { alias: named.alias }),
       );
       return;
     }
@@ -796,15 +832,15 @@ export class ChannelService {
           reader,
           session,
           message.senderId,
-          "Nothing is waiting for you.",
+          phrase(record.language, "nothingWaiting"),
         );
       for (const prompt of prompts)
         await this.#say(
           reader,
           session,
           message.senderId,
-          prompt.text,
-          prompt.buttons,
+          prompt(record.language).text,
+          prompt(record.language).buttons,
         );
       return;
     }
@@ -814,21 +850,21 @@ export class ChannelService {
       session,
       message.senderId,
       [
-        ...(known ? [] : [`There is no command /${name}.`, ""]),
-        "Commands:",
+        ...(known
+          ? []
+          : [phrase(record.language, "noCommand", { name: name ?? "" }), ""]),
+        phrase(record.language, "commands"),
         ...[
-          ...CHANNEL_COMMANDS,
+          ...commandsIn(record.language),
           ...(record.target.kind === "group"
             ? memberCommands(this.#options.members(record.target.id)).map(
-                ({ alias, member }) => ({
-                  name: alias,
-                  description: `发给 ${member.name}`,
-                }),
+                ({ alias, member }) =>
+                  memberEntry(record.language, alias, member),
               )
             : []),
         ].map((command) => `/${command.name} - ${command.description}`),
         "",
-        `Anything else you write here goes to ${record.name} in eta, for its agent to read.`,
+        phrase(record.language, "anythingElse", { name: record.name }),
       ].join("\n"),
     );
   }
@@ -843,7 +879,11 @@ export class ChannelService {
     const conversationId = await this.#conversationOf(record.target);
     let told: string;
     try {
-      told = await this.#options.decisions.decide(press.data, conversationId);
+      told = await this.#options.decisions.decide(
+        press.data,
+        conversationId,
+        record.language,
+      );
     } catch (error) {
       told = error instanceof Error ? error.message : String(error);
     }
@@ -871,15 +911,16 @@ export class ChannelService {
    * Offer a prompt to the listed senders of every channel that writes into `target` and is
    * connected. Never throws: a sender the platform refuses is warned about.
    */
-  async announce(target: StoredTarget, prompt: Prompt): Promise<void> {
+  async announce(target: StoredTarget, prompt: PromptIn): Promise<void> {
     for (const reader of [...this.#readers.values()]) {
       const record = this.#store.get(reader.id);
       const session = reader.session;
       if (record === undefined || !record.enabled || session === undefined)
         continue;
       if (!sameTarget(record.target, target)) continue;
+      const said = prompt(record.language);
       for (const sender of record.allowedSenders)
-        await this.#say(reader, session, sender, prompt.text, prompt.buttons);
+        await this.#say(reader, session, sender, said.text, said.buttons);
     }
   }
 

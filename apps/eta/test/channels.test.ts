@@ -1650,6 +1650,293 @@ describe("talking back", () => {
   });
 });
 
+describe("the channel's language", () => {
+  /** A group of Ada and Forge, and a connected channel in each language that writes there. */
+  async function twoLanguages(t: Awaited<ReturnType<typeof setup>>) {
+    const ada = await t.w.agent("Ada");
+    const forge = await t.w.agent("Forge");
+    const project = await t.w.project();
+    const group = await t.w.group(project.id, [ada.id, forge.id], "login");
+    await t.w.watch(group.id);
+    const target = { kind: "group", id: group.id } as const;
+    const english = await t.add({ target, name: "English bot" });
+    const chinese = await t.add({ target, name: "中文 bot", language: "zh" });
+    await t.channels.tick();
+    const draft = (conversationId = group.id) =>
+      t.w.host.product.board.draft({
+        conversationId,
+        agentId: ada.id,
+        draft: {
+          title: "Fix login",
+          goal: "Users can sign in again",
+          acceptance: "The sign-in test passes",
+          workspace: "local",
+        },
+      });
+    return { group, english, chinese, draft };
+  }
+  /** Every message of the bot that has this word, to tell the two channels' messages apart. */
+  const withText = (t: Awaited<ReturnType<typeof setup>>, word: string) =>
+    t.bot.sent().filter((sent) => String(sent.text).includes(word));
+  const menusOf = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.bot
+      .of("setMyCommands")
+      .map(
+        (params) =>
+          params.commands as { command: string; description: string }[],
+      );
+
+  it("is English for a channel added with none, and is what a client sets or changes", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    expect(channel.language).toBe("en");
+    const chinese = await t.add({ name: "Another", language: "zh" });
+    expect(chinese.language).toBe("zh");
+    const changed = await t.call("update", {
+      channelId: channel.id,
+      language: "zh",
+    });
+    expect(changed.channel.language).toBe("zh");
+    expect(
+      (await t.call("update", { channelId: channel.id, name: "Renamed" }))
+        .channel.language,
+    ).toBe("zh");
+    await expect(
+      t.call("add", {
+        platform: "telegram",
+        name: "Bad",
+        token: TOKEN,
+        allowedSenders: ["42"],
+        target: { kind: "captain" },
+        language: "fr" as "zh",
+      }),
+    ).rejects.toThrow(/language/);
+    await expect(
+      t.call("update", { channelId: channel.id, language: "fr" as "zh" }),
+    ).rejects.toThrow(/language/);
+  });
+
+  it("offers one draft to two channels, each in its own language, with the same buttons", async () => {
+    const t = await setup();
+    const { draft } = await twoLanguages(t);
+    const row = draft();
+    await until(() => t.bot.sent().length === 2);
+    const [english] = withText(t, "Task draft, waiting");
+    const [chinese] = withText(t, "任务草稿,等你决定");
+    expect(String(english!.text)).toContain(
+      "To change it before accepting, open it in eta.",
+    );
+    expect(String(chinese!.text)).toContain("要先修改再接受,请在 eta 里打开。");
+    // What a person or an agent wrote is as it was written.
+    for (const sent of [english!, chinese!]) {
+      expect(String(sent.text)).toContain("Fix login");
+      expect(String(sent.text)).toContain("The sign-in test passes");
+    }
+    expect(buttonsOf(english!)).toEqual([
+      { text: "Accept", callback_data: `d:${row.id}:y` },
+      { text: "Discard", callback_data: `d:${row.id}:n` },
+    ]);
+    expect(buttonsOf(chinese!)).toEqual([
+      { text: "接受", callback_data: `d:${row.id}:y` },
+      { text: "丢弃", callback_data: `d:${row.id}:n` },
+    ]);
+  });
+
+  it("offers an agent's question in the channel's language, with its own options as written", async () => {
+    const { models } = scriptedModels((request) =>
+      request.lastRole === "toolResult"
+        ? say(`Chose: ${request.last}`)
+        : call(
+            "ask_user",
+            {
+              question: "Which colour?",
+              options: [{ title: "red" }, { title: "blue" }],
+            },
+            "q-1",
+          ),
+    );
+    const t = await setup(telegram(), {}, { models });
+    const { group } = await twoLanguages(t);
+    await t.w.send(group.id, "paint it");
+    await until(() => t.bot.sent().length === 2);
+    const [english] = withText(t, "An agent is asking you");
+    const [chinese] = withText(t, "有 agent 在问你");
+    expect(String(chinese!.text)).toContain("Which colour?");
+    expect(buttonsOf(english!).map((button) => button.text)).toEqual([
+      "red",
+      "blue",
+      "No answer",
+    ]);
+    expect(buttonsOf(chinese!).map((button) => button.text)).toEqual([
+      "red",
+      "blue",
+      "不回答",
+    ]);
+    expect(buttonsOf(chinese!).map((button) => button.callback_data)).toEqual(
+      buttonsOf(english!).map((button) => button.callback_data),
+    );
+  });
+
+  /** A group of Ada and Forge with one channel, in Chinese, alone on its bot: its presses are its own. */
+  async function chineseAlone(t: Awaited<ReturnType<typeof setup>>) {
+    const ada = await t.w.agent("Ada");
+    const forge = await t.w.agent("Forge");
+    const project = await t.w.project();
+    const group = await t.w.group(project.id, [ada.id, forge.id], "login");
+    await t.w.watch(group.id);
+    const channel = await t.add({
+      target: { kind: "group", id: group.id },
+      language: "zh",
+    });
+    await t.channels.tick();
+    const draft = (conversationId = group.id) =>
+      t.w.host.product.board.draft({
+        conversationId,
+        agentId: ada.id,
+        draft: {
+          title: "Fix login",
+          goal: "Users can sign in again",
+          acceptance: "The sign-in test passes",
+          workspace: "local",
+        },
+      });
+    return { group, channel, project, ada, draft };
+  }
+  const toasts = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.bot.of("answerCallbackQuery").map((sent) => sent.text);
+
+  it("tells a person who accepted or discarded a draft what happened, in the channel's language", async () => {
+    const t = await setup();
+    const { draft } = await chineseAlone(t);
+    const accepted = draft();
+    const discarded = draft();
+    await until(() => t.bot.sent().length === 2);
+    t.bot.updates.push(press(1, 42, `d:${accepted.id}:y`));
+    t.bot.updates.push(press(2, 42, `d:${discarded.id}:n`));
+    await t.channels.tick();
+    expect(toasts(t)).toEqual(["已接受:#1 Fix login", "已丢弃,没有创建任务"]);
+  });
+
+  it("refuses a press in the channel's language: a draft of another conversation, a button it does not know", async () => {
+    const t = await setup();
+    const { ada, project, draft } = await chineseAlone(t);
+    const other = await t.w.group(project.id, [ada.id], "elsewhere");
+    const row = draft(other.id);
+    t.bot.updates.push(press(1, 42, `d:${row.id}:y`));
+    t.bot.updates.push(press(2, 42, "z:whatever"));
+    t.bot.updates.push(press(3, 42, "q:0123456789abcdef:0"));
+    await t.channels.tick();
+    expect(toasts(t)).toEqual([
+      "这份草稿已经不在了",
+      "这个按钮 bot 不认识",
+      "这个问题已经不再等待回答",
+    ]);
+  });
+
+  it("answers a question's press in the channel's language", async () => {
+    const { models } = scriptedModels((request) =>
+      request.lastRole === "toolResult"
+        ? say(`Chose: ${request.last}`)
+        : call(
+            "ask_user",
+            { question: "Which colour?", options: [{ title: "red" }] },
+            "q-1",
+          ),
+    );
+    const t = await setup(telegram(), {}, { models });
+    const { group } = await chineseAlone(t);
+    await t.w.send(group.id, "paint it");
+    await until(() => t.bot.sent().length === 1);
+    const offered = t.bot.sent()[0]!;
+    t.bot.updates.push(
+      press(1, 42, buttonsOf(offered)[0]!.callback_data, 7, "cb-q"),
+    );
+    await t.channels.tick();
+    expect(toasts(t)).toEqual(["已回答:red"]);
+  });
+
+  it("answers /pending, /help, /start and an unknown command in the channel's language", async () => {
+    const t = await setup();
+    const { draft } = await chineseAlone(t);
+    t.bot.updates.push(dm(1, 42, "/pending"));
+    await t.channels.tick();
+    expect(t.bot.sent().map((sent) => sent.text)).toEqual([
+      "没有等你处理的事项。",
+    ]);
+    const row = draft();
+    await until(() => t.bot.sent().length === 2);
+    t.bot.updates.push(
+      dm(2, 42, "/pending"),
+      dm(3, 42, "/help"),
+      dm(4, 42, "/nope"),
+    );
+    await t.channels.tick();
+    const sent = t.bot.sent();
+    expect(sent[2]).toEqual(sent[1]);
+    expect(buttonsOf(sent[2]!)).toEqual([
+      { text: "接受", callback_data: `d:${row.id}:y` },
+      { text: "丢弃", callback_data: `d:${row.id}:n` },
+    ]);
+    const help = String(sent[3]!.text);
+    expect(help).toContain("命令:");
+    expect(help).toContain("/help - 列出这个 bot 能做什么");
+    expect(help).toContain("/pending - 显示 eta 里等你决定的事项");
+    expect(help).toContain("/to_forge - 发给 Forge");
+    expect(help).toContain(
+      "你在这里写的其他内容会写进 eta 的 My bot,供 agent 阅读。",
+    );
+    expect(help).not.toContain("没有 /");
+    expect(String(sent[4]!.text)).toContain("没有 /nope 这个命令。");
+  });
+
+  it("answers a member command in the channel's language", async () => {
+    const t = await setup();
+    const { group, ada } = await chineseAlone(t);
+    t.bot.updates.push(dm(1, 42, "/to_forge"));
+    await t.channels.tick();
+    expect(t.bot.sent().map((sent) => sent.text)).toEqual([
+      "用法:/to_forge 后面写要说的话",
+    ]);
+    t.w.host.db
+      .query(
+        "DELETE FROM participant WHERE conversation_id = ? AND agent_id = ?",
+      )
+      .run(group.id, ada.id);
+    t.bot.updates.push(dm(2, 42, "/to_ada hi"));
+    await t.channels.tick();
+    expect(t.bot.sent().at(-1)!.text).toBe("该成员已不在群里");
+  });
+
+  it("sets the command menu in the channel's language, with a member's own name, and again when the language changes", async () => {
+    const t = await setup();
+    const { channel } = await chineseAlone(t);
+    expect(menusOf(t)).toEqual([
+      [
+        { command: "help", description: "列出这个 bot 能做什么" },
+        { command: "pending", description: "显示 eta 里等你决定的事项" },
+        { command: "to_ada", description: "发给 Ada" },
+        { command: "to_forge", description: "发给 Forge" },
+      ],
+    ]);
+    await t.call("update", { channelId: channel.id, language: "en" });
+    await t.channels.tick();
+    expect(menusOf(t)).toHaveLength(2);
+    expect(menusOf(t)[1]).toEqual([
+      { command: "help", description: "List what this bot can do" },
+      {
+        command: "pending",
+        description: "Show what is waiting for your decision in eta",
+      },
+      { command: "to_ada", description: "Send to Ada" },
+      { command: "to_forge", description: "Send to Forge" },
+    ]);
+    // Saving the same language again sets nothing.
+    await t.call("update", { channelId: channel.id, language: "en" });
+    await t.channels.tick();
+    expect(menusOf(t)).toHaveLength(2);
+  });
+});
+
 describe("answering back", () => {
   const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
   const sentTo = (t: Awaited<ReturnType<typeof setup>>, chat: number) =>
@@ -2066,8 +2353,8 @@ describe("naming a member", () => {
     t.bot.updates.push(dm(1, 42, "/to_forge"), dm(2, 42, "/to_forge   "));
     await t.channels.tick();
     expect(t.bot.sent().map((sent) => sent.text)).toEqual([
-      "用法:/to_forge 后面写要说的话",
-      "用法:/to_forge 后面写要说的话",
+      "Usage: /to_forge followed by what to say",
+      "Usage: /to_forge followed by what to say",
     ]);
     expect(t.external(group.id)).toEqual([]);
   });
@@ -2094,7 +2381,11 @@ describe("naming a member", () => {
     t.bot.updates.push(dm(1, 42, "/to_forge hello"));
     await t.channels.tick();
     expect(t.bot.sent()).toEqual([
-      { chat_id: 42, text: "该成员已不在群里", parse_mode: "HTML" },
+      {
+        chat_id: 42,
+        text: "That member is no longer in the group",
+        parse_mode: "HTML",
+      },
     ]);
     expect(t.external(group.id)).toEqual([]);
   });
@@ -2105,7 +2396,7 @@ describe("naming a member", () => {
     expect(menus(t)).toEqual([["help", "pending", "to_ada", "to_forge"]]);
     expect(t.bot.of("setMyCommands")[0]!.commands).toContainEqual({
       command: "to_forge",
-      description: "发给 Forge",
+      description: "Send to Forge",
     });
 
     const other = await setup();

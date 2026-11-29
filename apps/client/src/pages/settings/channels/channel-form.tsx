@@ -1,4 +1,8 @@
-import type { ChannelResults, ChannelView } from "@eta/client-contracts";
+import type {
+  ChannelLanguage,
+  ChannelResults,
+  ChannelView,
+} from "@eta/client-contracts";
 import type { TargetChoice } from "./model";
 import { signal, View } from "nsh";
 import {
@@ -15,7 +19,7 @@ import {
 import { CheckControl } from "../../../components/check-control";
 import { ToggleSwitch } from "../../../components/toggle-switch";
 import { control, icon, space, weight } from "../../../components/tokens";
-import { uiText } from "../../../i18n";
+import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { Callout, FormField } from "../../../ui";
 import { WarningLine } from "../section";
@@ -29,6 +33,8 @@ import {
   choiceOf,
   editProblem,
   groupOptions,
+  languageLabel,
+  startLanguage,
   updateArgs,
 } from "./model";
 
@@ -37,6 +43,8 @@ const bodyMaxHeight = 480;
 const optionRow = 40;
 
 type Kind = TargetChoice["kind"];
+
+const languages: ChannelLanguage[] = ["zh", "en"];
 
 /**
  * Adding a channel (no `channel`) or editing one. Editing never offers a new group, and a token
@@ -62,6 +70,9 @@ export function ChannelForm(props: {
   );
   const target = signal<TargetChoice>(
     channel ? choiceOf(channel.target) : { kind: "new" },
+  );
+  const language = signal<ChannelLanguage>(
+    channel?.language ?? startLanguage(formatLocale()),
   );
   const wantsEnabled = signal(false);
   const busy = signal(false);
@@ -107,6 +118,7 @@ export function ChannelForm(props: {
     token: token(),
     senders: senders(),
     target: target(),
+    language: language(),
   });
   const blocked = () => {
     const found = channel
@@ -333,6 +345,37 @@ export function ChannelForm(props: {
                 description={uiText("channelCaptainWarning")}
               />
             </If>
+          </View>
+          <View
+            role="radiogroup"
+            accessibilityLabel={uiText("channelLanguage")}
+            style={{ gap: space[4] }}
+          >
+            <Label variant="small" weight={weight.strong}>
+              {uiText("channelLanguage")}
+            </Label>
+            <Each of={languages} key={(item) => item}>
+              {(item) => (
+                <CheckControl
+                  role="radio"
+                  label={uiText(languageLabel[item()])}
+                  checked={language() === item()}
+                  onChange={() => language.set(item())}
+                  size={icon.md}
+                  style={{
+                    ...row,
+                    minHeight: optionRow,
+                    gap: space[12],
+                    cursor: "pointer",
+                  }}
+                >
+                  <Label>{uiText(languageLabel[item()])}</Label>
+                </CheckControl>
+              )}
+            </Each>
+            <Label variant="small" tone="muted">
+              {uiText("channelLanguageHint")}
+            </Label>
           </View>
           <If when={!channel}>
             <View style={{ gap: space[4] }}>

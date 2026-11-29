@@ -61,6 +61,7 @@ export function channelsPlugin(deps: ChannelsDeps, applied: () => void) {
                 token: args.string("token"),
                 allowedSenders: args.strings("allowedSenders"),
                 target: targetOf(call),
+                language: args.optionalString("language"),
                 enabled: args.optionalBoolean("enabled") ?? false,
               }),
             },
@@ -79,6 +80,7 @@ export function channelsPlugin(deps: ChannelsDeps, applied: () => void) {
                 token,
                 allowedSenders,
                 target: targetOf(call),
+                language: args.optionalString("language"),
               }),
             },
           };

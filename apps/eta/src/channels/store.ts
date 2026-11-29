@@ -1,4 +1,5 @@
 import type {
+  ChannelLanguage,
   ChannelPlatform,
   ChannelTargetInput,
 } from "@eta/client-contracts";
@@ -20,6 +21,7 @@ export interface ChannelRecord {
   platform: ChannelPlatform;
   name: string;
   target: StoredTarget;
+  language: ChannelLanguage;
   allowedSenders: string[];
   enabled: boolean;
   /** The platform's read position; null until enabling has dropped the backlog. */
@@ -36,6 +38,7 @@ interface Row {
   name: string;
   target_kind: string;
   target_group_id: string | null;
+  language: string;
   allowed_senders: string;
   enabled: number;
   cursor: string | null;
@@ -45,7 +48,7 @@ interface Row {
   updated_at: number;
 }
 
-const COLUMNS = `id, platform, name, target_kind, target_group_id, allowed_senders, enabled, cursor,
+const COLUMNS = `id, platform, name, target_kind, target_group_id, language, allowed_senders, enabled, cursor,
   last_message_at, dropped_count, created_at, updated_at`;
 
 const recordOf = (row: Row): ChannelRecord => ({
@@ -56,6 +59,7 @@ const recordOf = (row: Row): ChannelRecord => ({
     row.target_kind === "group"
       ? { kind: "group", id: row.target_group_id! }
       : { kind: "captain" },
+  language: row.language as ChannelLanguage,
   allowedSenders: JSON.parse(row.allowed_senders) as string[],
   enabled: row.enabled === 1,
   cursor: row.cursor,
@@ -97,14 +101,15 @@ export class ChannelStore {
     token: string;
     allowedSenders: readonly string[];
     target: StoredTarget;
+    language: ChannelLanguage;
     enabled: boolean;
   }): ChannelRecord {
     const id = randomUUID();
     const now = this.#now();
     this.#db
       .query(
-        `INSERT INTO channel (id, platform, name, target_kind, target_group_id, allowed_senders, enabled, secret, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO channel (id, platform, name, target_kind, target_group_id, language, allowed_senders, enabled, secret, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -112,6 +117,7 @@ export class ChannelStore {
         input.name,
         input.target.kind,
         input.target.kind === "group" ? input.target.id : null,
+        input.language,
         JSON.stringify(input.allowedSenders),
         input.enabled ? 1 : 0,
         seal(this.#key, input.token),
@@ -129,6 +135,7 @@ export class ChannelStore {
       token?: string | undefined;
       allowedSenders?: readonly string[] | undefined;
       target?: StoredTarget | undefined;
+      language?: ChannelLanguage | undefined;
       enabled?: boolean | undefined;
     },
   ): ChannelRecord | undefined {
@@ -138,7 +145,7 @@ export class ChannelStore {
     const target = patch.target ?? current.target;
     this.#db
       .query(
-        `UPDATE channel SET name = ?, allowed_senders = ?, target_kind = ?, target_group_id = ?, enabled = ?, cursor = ?, updated_at = ?
+        `UPDATE channel SET name = ?, allowed_senders = ?, target_kind = ?, target_group_id = ?, language = ?, enabled = ?, cursor = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -146,6 +153,7 @@ export class ChannelStore {
         JSON.stringify(patch.allowedSenders ?? current.allowedSenders),
         target.kind,
         target.kind === "group" ? target.id : null,
+        patch.language ?? current.language,
         (patch.enabled ?? current.enabled) ? 1 : 0,
         forget ? null : current.cursor,
         this.#now(),

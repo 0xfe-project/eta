@@ -1,0 +1,92 @@
+/**
+ * What eta says to a chat platform on its own, in each language a channel can have. A phrase has
+ * both languages or the file does not compile. What people and agents wrote (a draft's title, a
+ * question, a reply) is never here: it goes as written.
+ */
+import type { ChannelLanguage } from "@eta/client-contracts";
+
+const PHRASES = {
+  helpCommand: {
+    en: "List what this bot can do",
+    zh: "列出这个 bot 能做什么",
+  },
+  pendingCommand: {
+    en: "Show what is waiting for your decision in eta",
+    zh: "显示 eta 里等你决定的事项",
+  },
+  memberCommand: { en: "Send to {name}", zh: "发给 {name}" },
+  memberGone: {
+    en: "That member is no longer in the group",
+    zh: "该成员已不在群里",
+  },
+  memberUsage: {
+    en: "Usage: /{alias} followed by what to say",
+    zh: "用法:/{alias} 后面写要说的话",
+  },
+  noCommand: {
+    en: "There is no command /{name}.",
+    zh: "没有 /{name} 这个命令。",
+  },
+  commands: { en: "Commands:", zh: "命令:" },
+  anythingElse: {
+    en: "Anything else you write here goes to {name} in eta, for its agent to read.",
+    zh: "你在这里写的其他内容会写进 eta 的 {name},供 agent 阅读。",
+  },
+  nothingWaiting: {
+    en: "Nothing is waiting for you.",
+    zh: "没有等你处理的事项。",
+  },
+  draftHeading: {
+    en: "Task draft, waiting for your decision",
+    zh: "任务草稿,等你决定",
+  },
+  draftOpen: {
+    en: "To change it before accepting, open it in eta.",
+    zh: "要先修改再接受,请在 eta 里打开。",
+  },
+  accept: { en: "Accept", zh: "接受" },
+  discard: { en: "Discard", zh: "丢弃" },
+  questionHeading: { en: "An agent is asking you", zh: "有 agent 在问你" },
+  questionOpen: { en: "Answer it in eta.", zh: "请在 eta 里回答。" },
+  noAnswer: { en: "No answer", zh: "不回答" },
+  draftGone: {
+    en: "That draft is not here any more",
+    zh: "这份草稿已经不在了",
+  },
+  questionGone: {
+    en: "That question is not waiting for an answer any more",
+    zh: "这个问题已经不再等待回答",
+  },
+  agentGone: {
+    en: "The agent is no longer waiting for that answer",
+    zh: "agent 已经不再等这个回答",
+  },
+  buttonUnknown: {
+    en: "That button is not one this bot understands",
+    zh: "这个按钮 bot 不认识",
+  },
+  accepted: {
+    en: "Accepted: #{number} {title}",
+    zh: "已接受:#{number} {title}",
+  },
+  discarded: {
+    en: "Discarded, no task was made",
+    zh: "已丢弃,没有创建任务",
+  },
+  noAnswerGiven: { en: "No answer given", zh: "已选择不回答" },
+  answered: { en: "Answered: {option}", zh: "已回答:{option}" },
+} satisfies Record<string, Record<ChannelLanguage, string>>;
+
+export type PhraseKey = keyof typeof PHRASES;
+
+/** A phrase in a language; `{name}` in it is filled from `values`, once, so a value is never read as a marker. */
+export function phrase(
+  language: ChannelLanguage,
+  key: PhraseKey,
+  values: Record<string, string | number> = {},
+): string {
+  return PHRASES[key][language].replaceAll(
+    /\{(\w+)\}/g,
+    (marker, name: string) => (name in values ? String(values[name]) : marker),
+  );
+}

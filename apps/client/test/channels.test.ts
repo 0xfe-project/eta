@@ -17,8 +17,10 @@ import {
   formatTime,
   groupOptions,
   hintFor,
+  languageLabel,
   mentionsPrivateNetwork,
   needsAttention,
+  startLanguage,
   statusLabel,
   statusTone,
   targetInput,
@@ -41,6 +43,7 @@ const channel = (patch: Partial<ChannelView> = {}): ChannelView => ({
   platform: "telegram",
   name: "Home",
   target: { kind: "group", id: "g1", name: "Telegram · Home" },
+  language: "en",
   allowedSenders: ["111"],
   enabled: false,
   tokenSet: true,
@@ -203,6 +206,7 @@ const form = {
   token: " 123:abc ",
   senders: [] as string[],
   target: { kind: "new" } as const,
+  language: "en" as const,
   enabled: false,
 };
 
@@ -222,6 +226,7 @@ test("adding without a target sends none, and Captain is only sent when chosen",
     name: "Home",
     token: "123:abc",
     allowedSenders: [],
+    language: "en",
     enabled: false,
   });
   expect("target" in plain).toBe(false);
@@ -238,6 +243,7 @@ const edit = {
   token: "",
   senders: ["111"],
   target: { kind: "group", id: "g1" } as const,
+  language: "en" as const,
 };
 
 test("an edit that changes nothing sends nothing", () => {
@@ -267,6 +273,37 @@ test("an edit sends the senders and the target only when they changed", () => {
   expect(
     updateArgs(channel(), { ...edit, target: { kind: "group", id: "g2" } }),
   ).toEqual({ channelId: "c1", target: { kind: "group", id: "g2" } });
+});
+
+test("a new channel starts in the language the interface is in, and a saved one in its own", () => {
+  expect(startLanguage("zh-CN")).toBe("zh");
+  expect(startLanguage("en-US")).toBe("en");
+  expect(startLanguage("fr-FR")).toBe("en");
+});
+
+test("adding sends the language chosen, in Chinese as well as English", () => {
+  expect(addArgs(form).language).toBe("en");
+  expect(addArgs({ ...form, language: "zh" }).language).toBe("zh");
+});
+
+test("an edit sends the language only when it changed", () => {
+  expect(
+    updateArgs(channel({ language: "zh" }), { ...edit, language: "zh" }),
+  ).toBeUndefined();
+  expect(updateArgs(channel(), { ...edit, language: "zh" })).toEqual({
+    channelId: "c1",
+    language: "zh",
+  });
+  expect(
+    updateArgs(channel({ language: "zh" }), { ...edit, language: "en" }),
+  ).toEqual({ channelId: "c1", language: "en" });
+});
+
+test("each language is offered under its own name in both interface languages", () => {
+  for (const key of Object.values(languageLabel))
+    expect(clientMessages[key]).toHaveLength(2);
+  expect(clientMessages[languageLabel.zh]).toEqual(["中文", "中文"]);
+  expect(clientMessages[languageLabel.en]).toEqual(["English", "English"]);
 });
 
 test("an enabled channel's list cannot be emptied in the form", () => {

@@ -1,5 +1,6 @@
 import type {
   ChannelArgs,
+  ChannelLanguage,
   ChannelStatus,
   ChannelTarget,
   ChannelTargetInput,
@@ -81,6 +82,17 @@ export function statusTone(
 export function mentionsPrivateNetwork(error: string | null): boolean {
   return error !== null && /private network/i.test(error);
 }
+
+/** The language a new channel starts with: the one the interface is in. */
+export function startLanguage(locale: string): ChannelLanguage {
+  return locale.startsWith("zh") ? "zh" : "en";
+}
+
+/** The label of each language the host can speak to a platform in; each names itself. */
+export const languageLabel = {
+  zh: "channelLanguageZh",
+  en: "channelLanguageEn",
+} as const satisfies Record<ChannelLanguage, MessageKey>;
 
 /** Where messages go, as the user chooses it; `new` is only offered when adding. */
 export type TargetChoice =
@@ -169,6 +181,7 @@ export interface AddForm {
   token: string;
   senders: readonly string[];
   target: TargetChoice;
+  language: ChannelLanguage;
   enabled: boolean;
 }
 
@@ -193,6 +206,7 @@ export function addArgs(form: AddForm): ChannelArgs["add"] {
     token: form.token.trim(),
     allowedSenders: [...form.senders],
     ...(target ? { target } : {}),
+    language: form.language,
     enabled: form.enabled,
   };
 }
@@ -203,6 +217,7 @@ export interface EditForm {
   token: string;
   senders: readonly string[];
   target: TargetChoice;
+  language: ChannelLanguage;
 }
 
 export function editProblem(
@@ -230,6 +245,7 @@ export function updateArgs(
       ? { allowedSenders: [...form.senders] }
       : {}),
     ...(target && !sameTarget(form.target, channel.target) ? { target } : {}),
+    ...(form.language !== channel.language ? { language: form.language } : {}),
   };
   return Object.keys(args).length > 1 ? args : undefined;
 }

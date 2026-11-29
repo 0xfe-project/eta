@@ -108,6 +108,13 @@ export const channelsMessages = {
     "Each one starts with a line naming the channel and the sender. Add only your own account to the allow list.",
     "每条消息的第一行会标明渠道和发送者。请只把自己的账号加进白名单。",
   ],
+  channelLanguage: ["Language", "语言"],
+  channelLanguageHint: [
+    "What eta says to this bot's senders on its own (task prompts, replies to commands, the command menu) is in this language. What people and agents write is not translated. The menu changes the next time the channel connects.",
+    "eta 自己对这个 bot 的发送者说的话（任务提示、命令回复、命令菜单）使用这个语言。人和 agent 写的内容不翻译。命令菜单在渠道下次连接时更新。",
+  ],
+  channelLanguageZh: ["中文", "中文"],
+  channelLanguageEn: ["English", "English"],
   channelEnableNow: ["Enable now", "立即启用"],
   channelEnableNeedsSenders: [
     "Add at least one allowed sender first. The host does not enable a channel that listens to nobody.",
