@@ -18,6 +18,16 @@ import { isActiveRunStatus } from "./run-log";
 
 export type TaskDetailState = ReturnType<typeof createTaskDetailState>;
 
+/** What the comment box does as a comment goes (`post`). */
+export interface CommentHooks {
+  /** It is on its way (each try): the box gives it up. */
+  sent?: () => void;
+  /** The host refused it: the box takes it back. */
+  failed?: () => void;
+  /** The host has it. */
+  done?: () => void;
+}
+
 export function createTaskDetailState(props: {
   id: string;
   layout: Layout;
@@ -55,11 +65,21 @@ export function createTaskDetailState(props: {
     (seen() && !!host.state().targets.tasks && !listed()) ||
     load.failure() === "missing";
   const pendingComments = signal<TaskActivityView[]>([]);
+  /**
+   * The host's timeline, then the comments on their way. The host shows a comment (its row, with
+   * the `clientId` it was sent with) before it answers the call: from then the row on its way is
+   * not drawn, so a comment is on the timeline once at every moment.
+   */
   const activity = () => {
     const hostItems = host.list<TaskActivityView>(target(), "activity");
     const pending = pendingComments();
     if (!pending.length) return hostItems;
-    return [...hostItems, ...pending];
+    const landed = new Set<unknown>();
+    for (const entry of hostItems)
+      if (entry.kind === "comment" && entry.data.clientId !== undefined)
+        landed.add(entry.data.clientId);
+    const going = pending.filter((entry) => !landed.has(entry.data.clientId));
+    return going.length ? [...hostItems, ...going] : hostItems;
   };
   const posting = signal(false);
   let lastStatusTarget: BoardTaskStatus | undefined;
@@ -123,12 +143,17 @@ export function createTaskDetailState(props: {
   const side = () => props.layout === "desktop" && !props.docked;
   /** The last comment tried, with its id: a retry of the same words is the same comment. */
   let attempt: { key: string; id: string } | undefined;
-  /** Posts a comment optimistically (reusing idempotent `clientId` on retry); preserves input on failure. */
+  /**
+   * Posts a comment optimistically (reusing idempotent `clientId` on retry). `hooks.sent` is
+   * called as it goes (the box empties then, not when the host answers), `hooks.failed` when the
+   * host refused it (the box takes it back), `hooks.done` once the host has it. A failure says so
+   * in a toast whose Retry posts the same comment again, with the same `clientId`.
+   */
   async function post(
     text: string,
     mentions: string[] = [],
     attachments: readonly AttachmentView[] = [],
-    onSuccess?: () => void,
+    hooks: CommentHooks = {},
   ): Promise<boolean> {
     const body = text.trim();
     if ((!body && !attachments.length) || posting()) return false;
@@ -137,19 +162,25 @@ export function createTaskDetailState(props: {
     const key = JSON.stringify([body, attachments.map((file) => file.id)]);
     if (attempt?.key !== key) attempt = { key, id: crypto.randomUUID() };
     const clientId = attempt.id;
+    // Drawn as the host will draw it, so nothing moves when the host's row takes its place.
     const optimisticRow: TaskActivityView = {
       id: `optimistic-${clientId}`,
       kind: "comment",
       actor: { kind: "user", agentId: null },
       body,
       runId: null,
-      data: attachments.length ? { attachments } : {},
+      data: {
+        clientId,
+        ...(mentions.length ? { mentions } : {}),
+        ...(attachments.length ? { attachments } : {}),
+      },
       createdAt: Date.now(),
     };
     pendingComments.update((all) => [
       ...all.filter((entry) => entry.id !== optimisticRow.id),
       optimisticRow,
     ]);
+    hooks.sent?.();
     try {
       await host.call("tasks", "comment", {
         taskId: props.id,
@@ -161,16 +192,17 @@ export function createTaskDetailState(props: {
           : undefined,
       });
       attempt = undefined;
-      onSuccess?.();
+      hooks.done?.();
       return true;
     } catch (problem) {
+      hooks.failed?.();
       showToast({
         title: uiText("saveFailed"),
         body: problem instanceof Error ? problem.message : String(problem),
         tone: "red",
         action: {
           label: uiText("retry"),
-          onPress: () => void post(text, mentions, attachments, onSuccess),
+          onPress: () => void post(text, mentions, attachments, hooks),
         },
       });
       return false;
