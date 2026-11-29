@@ -193,6 +193,18 @@ export interface ChannelAdapter {
         maxBytes: number;
       }) => Promise<ChannelAvatar | undefined>)
     | undefined;
+  /**
+   * The name a sender goes by on the platform; undefined when it has none to give. Throws when the
+   * platform fails (and, on Telegram, for a person who never wrote to the bot). A platform that
+   * cannot give one leaves it out.
+   */
+  readonly displayName?:
+    | ((input: {
+        token: string;
+        http: ChannelHttp;
+        senderId: string;
+      }) => Promise<string | undefined>)
+    | undefined;
   /** Connects and verifies the token; throws `ChannelAuthError` when the platform refuses it. */
   open: (input: {
     token: string;

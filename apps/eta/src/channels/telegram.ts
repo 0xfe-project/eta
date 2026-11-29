@@ -126,6 +126,13 @@ interface TelegramFile {
   file_size?: number;
 }
 
+/** `getChat` of a person who wrote to the bot: how they call themselves. */
+interface TelegramChat {
+  first_name?: string;
+  last_name?: string;
+  username?: string;
+}
+
 /** `getUserProfilePhotos`: the person's pictures, newest first, each in several sizes. */
 interface TelegramProfilePhotos {
   photos: { file_id: string; file_size?: number }[][];
@@ -185,6 +192,30 @@ export function createTelegramAdapter(
         size: smallest.file_size,
       })(maxBytes);
       return { contentType: "image/jpeg", bytes };
+    },
+    // `getChat` knows a person only once they have written to the bot. Their name is the first and
+    // last name, else the @username.
+    displayName: async ({ token, http, senderId }) => {
+      const chat = await call<TelegramChat>(http, api, token, "getChat", {
+        chat_id: Number(senderId),
+      }).catch((error: unknown) => {
+        // A person who never wrote to the bot is not an error, only a name it cannot know.
+        if (
+          error instanceof TelegramApiError &&
+          error.code === 400 &&
+          /chat not found/i.test(error.message)
+        )
+          return undefined;
+        throw error;
+      });
+      if (chat === undefined) return undefined;
+      const name = [chat.first_name, chat.last_name]
+        .filter((part) => part !== undefined && part !== "")
+        .join(" ");
+      if (name !== "") return name;
+      return chat.username === undefined || chat.username === ""
+        ? undefined
+        : `@${chat.username}`;
     },
     open: async ({ token, http, warn }) => {
       const me = await call<TelegramUser>(http, api, token, "getMe", {});

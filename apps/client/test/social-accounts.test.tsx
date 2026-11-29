@@ -38,10 +38,13 @@ test("a group with no channel has no accounts section", async () => {
   expect(asked(app)).toEqual([]);
 });
 
-test("a sender who has written shows the name they gave, and one who has not shows the id", async () => {
+test("a sender shows the name the platform gives, else the name they gave in a message, else the id", async () => {
   const app = await list();
-  expect(app.shows("id:social-account:42 >> text:Ann Lee")).toBe(true);
-  expect(app.shows("id:social-account:43 >> text:43")).toBe(true);
+  await app.waitUntil(() => app.shows("id:social-account:43 >> text:Bo"));
+  // The platform's name wins over the one in the message ("Ann Lee").
+  expect(app.shows("id:social-account:42 >> text:Ann Platform")).toBe(true);
+  expect(app.shows("id:social-account:42 >> text:Ann Lee")).toBe(false);
+  expect(app.shows("id:social-account:44 >> text:44")).toBe(true);
   expect(
     app.shows("id:social-account:ann@im.wechat >> text:ann@im.wechat"),
   ).toBe(true);
@@ -55,22 +58,23 @@ test("a Telegram sender with a picture shows it, the others show their platform'
   expect(
     app.shows("id:social-account:ann@im.wechat >> id:social-face:logo"),
   ).toBe(true);
-  expect(app.count("id:social-face:logo")).toBe(2);
+  expect(app.count("id:social-face:logo")).toBe(3);
 });
 
 test("the host is asked for Telegram senders' pictures by channel and sender id, and for no WeChat one", async () => {
   const app = await list();
-  await app.waitUntil(() => asked(app).length === 2);
+  await app.waitUntil(() => asked(app).length === 3);
   expect(asked(app).sort()).toEqual([
     'channels.senderAvatar {"channelId":"c1","senderId":"42"}',
     'channels.senderAvatar {"channelId":"c1","senderId":"43"}',
+    'channels.senderAvatar {"channelId":"c1","senderId":"44"}',
   ]);
 });
 
-test("when the host cannot get a picture the logo stays and the sender is still listed", async () => {
+test("when the host cannot get a picture the logo stays, and the name falls back to the one in a message", async () => {
   const app = await list("fail");
-  await app.waitUntil(() => asked(app).length === 2);
+  await app.waitUntil(() => asked(app).length === 3);
   expect(app.count("id:social-face:photo")).toBe(0);
-  expect(app.count("id:social-face:logo")).toBe(3);
+  expect(app.count("id:social-face:logo")).toBe(4);
   expect(app.shows("id:social-account:42 >> text:Ann Lee")).toBe(true);
 });

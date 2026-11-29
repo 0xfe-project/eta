@@ -198,7 +198,7 @@ export interface ChannelArgs {
   weixinLoginStatus: { sessionId: string; verifyCode?: string };
   /** Ends a login: the host asks the gateway nothing more for it. */
   weixinLoginCancel: { sessionId: string };
-  /** The picture one of a channel's `allowedSenders` has on the platform. The host asks the platform and keeps the answer for a while; the token and the platform's file address never leave it. */
+  /** The picture and the name one of a channel's `allowedSenders` has on the platform. The host asks the platform and keeps the answer for a while; the token and the platform's file address never leave it. */
   senderAvatar: { channelId: string; senderId: string };
 }
 export interface ChannelResults {
@@ -209,8 +209,11 @@ export interface ChannelResults {
   weixinLoginStart: WeixinLoginView;
   weixinLoginStatus: WeixinLoginView;
   weixinLoginCancel: Record<string, never>;
-  /** A data URL of the picture; null when there is none (or it is hidden, the platform has none to give, or the ask failed). */
-  senderAvatar: { image: string | null };
+  /**
+   * A data URL of the picture, and the name the sender goes by (a person's name, else `@username`); each null when there is none
+   * (the sender keeps it hidden or never wrote to the bot, the platform has none to give, or the ask failed).
+   */
+  senderAvatar: { image: string | null; name: string | null };
 }
 export type ChannelCall = {
   [A in ChannelAction]: Omit<CallFrame, "target" | "action" | "args"> & {

@@ -1,16 +1,11 @@
-import type {
-  ChannelPlatform,
-  ChannelResults,
-  ChannelView,
-  TimelineSection,
-} from "@eta/client-contracts";
-import { effect, Image, signal, untracked, View } from "nsh";
+import type { ChannelView, TimelineSection } from "@eta/client-contracts";
+import { View } from "nsh";
 import { colors, Label, row } from "../../components";
-import { PlatformLogo } from "../../components/platform-logo";
 import { avatar, sizes, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { channelMarkOf } from "./channel-message";
+import { senderName, SocialFace } from "./social-face";
 
 /** One white-listed account of a channel bound to the group. */
 interface Account {
@@ -21,8 +16,9 @@ interface Account {
 /**
  * The accounts of chat platforms that write into this group: each sender on the list of each
  * channel bound to it, one row each, whether or not they have written. Nothing when no channel is
- * bound. The list only holds ids: a name is what the sender called themselves in a message already
- * in the conversation (the newest), else the id.
+ * bound. The list only holds ids: a name is the one the platform gives (the host looks it up), else
+ * what the sender called themselves in a message already in the conversation (the newest), else
+ * the id.
  */
 export function SocialAccounts(props: { conversationId: string }) {
   const host = useHost();
@@ -86,83 +82,21 @@ export function SocialAccounts(props: { conversationId: string }) {
               channelId={item().channel.id}
               platform={item().channel.platform}
               senderId={item().senderId}
+              size={avatar.md}
+              box={avatar.xl}
             />
             <Label lines={1} style={{ flex: 1, minWidth: 0 }}>
-              {names().get(`${item().channel.id}\n${item().senderId}`) ??
-                item().senderId}
+              {senderName(
+                host,
+                item().channel.id,
+                item().channel.platform,
+                item().senderId,
+                names().get(`${item().channel.id}\n${item().senderId}`),
+              )}
             </Label>
           </View>
         )}
       </Each>
     </If>
-  );
-}
-
-/**
- * The sender's picture on Telegram, which the host fetches and keeps (the client never sees the
- * bot token or Telegram's file address); the platform's logo until it comes, and when there is
- * none, it is hidden, or the ask fails. WeChat gives no picture, so it is its logo.
- */
-function SocialFace(props: {
-  channelId: string;
-  platform: ChannelPlatform;
-  senderId: string;
-}) {
-  const host = useHost();
-  const photo = signal<string | null>(null);
-  let asked = "";
-  effect(() => {
-    const { channelId, platform, senderId } = props;
-    const key = `${channelId}\n${senderId}`;
-    if (platform !== "telegram" || key === asked) return;
-    asked = key;
-    photo.set(null);
-    untracked(() => {
-      host
-        .call<ChannelResults["senderAvatar"]>("channels", "senderAvatar", {
-          channelId,
-          senderId,
-        })
-        .then((result) => {
-          if (asked === key) photo.set(result.image);
-        })
-        // The host answers null for what the platform did wrong; a refusal here is the host being
-        // away, or the sender gone from the list. Either way the logo stays.
-        .catch(() => undefined);
-    });
-  });
-  return (
-    <View
-      style={{
-        width: avatar.xl,
-        height: avatar.xl,
-        alignItems: "center",
-        justifyContent: "center",
-        flexShrink: 0,
-      }}
-    >
-      <If
-        when={photo()}
-        else={
-          <View testID="social-face:logo">
-            <PlatformLogo platform={props.platform} size={avatar.md} />
-          </View>
-        }
-      >
-        {(src) => (
-          <View testID="social-face:photo">
-            <Image
-              src={src()}
-              fadeDuration={0}
-              style={{
-                width: avatar.md,
-                height: avatar.md,
-                borderRadius: avatar.md / 2,
-              }}
-            />
-          </View>
-        )}
-      </If>
-    </View>
   );
 }

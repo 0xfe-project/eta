@@ -90,7 +90,7 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 /** The most bytes of a sender's picture the host takes: a small face, not a photo. */
 const MAX_AVATAR_BYTES = 512 * 1024;
-/** How long a sender's picture, or the lack of one, is kept before the platform is asked again. */
+/** How long a sender's picture and name, or the lack of them, are kept before the platform is asked again. */
 const AVATAR_TTL_MS = 60 * 60_000;
 /** How long a failed ask is remembered, so a platform that is down is not asked for every open of a list. */
 const AVATAR_FAILED_TTL_MS = 60_000;
@@ -237,10 +237,10 @@ export class ChannelService {
   readonly #now: () => number;
   readonly #timed: boolean;
   readonly #readers = new Map<string, Reader>();
-  /** The pictures of senders as data URLs (null: none, or the ask failed), by channel and sender. In memory only. */
+  /** The pictures (data URLs) and names of senders (null: none, or the ask failed), by channel and sender. In memory only. */
   readonly #avatars = new Map<
     string,
-    { until: number; image: string | null }
+    { until: number; image: string | null; name: string | null }
   >();
   /** The senders "typing" is being shown to, by channel and sender: how many replies are being written for them. */
   readonly #typing = new Map<
@@ -453,50 +453,77 @@ export class ChannelService {
   }
 
   /**
-   * The picture a sender of a channel has on the platform, as a data URL; null when there is none,
-   * the platform keeps it hidden, the platform cannot give one (WeChat) or the ask failed. A failure
-   * is logged and not thrown: the client draws the platform's logo. The picture is kept in memory,
-   * and a failed ask for a minute, so opening a member list does not ask the platform each time.
+   * The picture a sender of a channel has on the platform, as a data URL, and the name they go by
+   * there; each null when there is none, the platform keeps it hidden or cannot give one (WeChat
+   * has neither), or the ask failed. A failure is logged and not thrown: the client draws the
+   * platform's logo and the name it already knows. Both are kept in memory, and a failed ask for a
+   * minute, so opening a member list does not ask the platform each time.
    */
   async senderAvatar(
     channelId: string,
     senderId: string,
-  ): Promise<string | null> {
+  ): Promise<{ image: string | null; name: string | null }> {
     const record = this.#existing(channelId);
     if (!record.allowedSenders.includes(senderId))
       throw new Error(`not a sender of this channel: ${senderId}`);
     const adapter = this.#adapter(record.platform);
-    if (adapter.avatar === undefined) return null;
+    if (adapter.avatar === undefined && adapter.displayName === undefined)
+      return { image: null, name: null };
     const key = `${channelId}\n${senderId}`;
     const now = this.#now();
     const kept = this.#avatars.get(key);
-    if (kept !== undefined && kept.until > now) return kept.image;
+    if (kept !== undefined && kept.until > now)
+      return { image: kept.image, name: kept.name };
     const token = this.#store.token(channelId);
-    let image: string | null = null;
-    let ttl = AVATAR_FAILED_TTL_MS;
-    try {
-      if (token === undefined)
-        throw new Error("The saved token cannot be read on this host");
-      const found = await adapter.avatar({
-        token,
-        http: this.#http(undefined),
-        senderId,
-        maxBytes: MAX_AVATAR_BYTES,
-      });
-      image =
-        found === undefined
-          ? null
-          : `data:${found.contentType};base64,${Buffer.from(found.bytes).toString("base64")}`;
-      ttl = AVATAR_TTL_MS;
-    } catch (error) {
-      this.#options.warn(
-        `[eta] channel ${channelId}: no picture for a sender: ${scrub(error instanceof Error ? error.message : String(error), token)}`,
-      );
-    }
-    for (const [other, entry] of this.#avatars)
-      if (entry.until <= now) this.#avatars.delete(other);
-    this.#avatars.set(key, { until: now + ttl, image });
-    return image;
+    let failed = false;
+    // One part failing leaves the other: the platform may give a name and no picture.
+    const ask = async <T>(
+      what: string,
+      load: (token: string) => Promise<T>,
+    ) => {
+      try {
+        if (token === undefined)
+          throw new Error("The saved token cannot be read on this host");
+        return await load(token);
+      } catch (error) {
+        failed = true;
+        this.#options.warn(
+          `[eta] channel ${channelId}: no ${what} for a sender: ${scrub(error instanceof Error ? error.message : String(error), token)}`,
+        );
+        return undefined;
+      }
+    };
+    const http = this.#http(undefined);
+    const [found, name] = await Promise.all([
+      adapter.avatar === undefined
+        ? undefined
+        : ask("picture", (token) =>
+            adapter.avatar!({
+              token,
+              http,
+              senderId,
+              maxBytes: MAX_AVATAR_BYTES,
+            }),
+          ),
+      adapter.displayName === undefined
+        ? undefined
+        : ask("name", (token) =>
+            adapter.displayName!({ token, http, senderId }),
+          ),
+    ]);
+    const image =
+      found === undefined
+        ? null
+        : `data:${found.contentType};base64,${Buffer.from(found.bytes).toString("base64")}`;
+    const entry = {
+      until: now + (failed ? AVATAR_FAILED_TTL_MS : AVATAR_TTL_MS),
+      image,
+      name: name ?? null,
+    };
+    for (const [other, kept] of this.#avatars)
+      if (kept.until <= now) this.#avatars.delete(other);
+    this.#avatars.set(key, entry);
+    return { image: entry.image, name: entry.name };
   }
 
   #forgetAvatars(channelId: string): void {

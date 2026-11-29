@@ -166,6 +166,11 @@ function telegram(token = TOKEN) {
   const files = new Map<string, HeldFile>();
   /** The profile pictures of a person (by user id): file ids, newest first. Each is listed small size first. */
   const profiles = new Map<string, string[]>();
+  /** What `getChat` tells of a person who wrote to the bot (by user id). Anyone else is "chat not found". */
+  const chats = new Map<
+    string,
+    { first_name?: string; last_name?: string; username?: string }
+  >();
   const calls: {
     method: string;
     token: string;
@@ -177,6 +182,7 @@ function telegram(token = TOKEN) {
     updates,
     files,
     profiles,
+    chats,
     calls,
     fail,
     fetch: (async (url, init) => {
@@ -228,6 +234,22 @@ function telegram(token = TOKEN) {
             ]),
           },
         });
+      }
+      if (method === "getChat") {
+        const chat = chats.get(String(params.chat_id));
+        return chat === undefined
+          ? json(
+              {
+                ok: false,
+                error_code: 400,
+                description: "Bad Request: chat not found",
+              },
+              400,
+            )
+          : json({
+              ok: true,
+              result: { id: params.chat_id, type: "private", ...chat },
+            });
       }
       if (method === "getFile") {
         const held = files.get(String(params.file_id));
@@ -3675,6 +3697,66 @@ describe("a sender's picture", () => {
       t.call("senderAvatar", { channelId: "nope", senderId: "42" }),
     ).rejects.toThrow(/no such channel/);
     expect(t.bot.of("getUserProfilePhotos")).toEqual([]);
+  });
+
+  it("comes with the name the sender goes by: first and last name, else @username, else null", async () => {
+    const bot = withFace();
+    bot.chats.set("42", {
+      first_name: "Ann",
+      last_name: "Lee",
+      username: "ann",
+    });
+    bot.chats.set("43", { first_name: "Bo" });
+    bot.chats.set("44", { username: "cy" });
+    bot.chats.set("45", {});
+    const t = await setup(bot);
+    const channel = await t.add({
+      enabled: false,
+      allowedSenders: ["42", "43", "44", "45", "46"],
+    });
+    const nameOf = async (senderId: string) =>
+      (await t.call("senderAvatar", { channelId: channel.id, senderId })).name;
+    expect(await nameOf("42")).toBe("Ann Lee");
+    expect(await nameOf("43")).toBe("Bo");
+    expect(await nameOf("44")).toBe("@cy");
+    expect(await nameOf("45")).toBeNull();
+    // Someone who never wrote to the bot is not known to it: no name, and nothing to log.
+    expect(await nameOf("46")).toBeNull();
+    expect(t.warnings).toEqual([]);
+    expect(bot.of("getChat")).toContainEqual({ chat_id: 42 });
+    expect(
+      JSON.stringify(
+        await t.call("senderAvatar", { channelId: channel.id, senderId: "42" }),
+      ),
+    ).not.toContain(TOKEN);
+  });
+
+  it("keeps the name with the picture, and says so when only the name cannot be had", async () => {
+    const bot = withFace();
+    bot.chats.set("42", { first_name: "Ann" });
+    bot.fail.set("getChat", () =>
+      json({ ok: false, error_code: 500, description: "boom" }, 500),
+    );
+    const t = await setup(bot);
+    const channel = await t.add({ enabled: false });
+    const ask = () =>
+      t.call("senderAvatar", { channelId: channel.id, senderId: "42" });
+    // The picture still comes; the name is null and the log says why, without the token.
+    expect(await ask()).toEqual({ image: faceOf(FACE), name: null });
+    expect(t.warnings).toHaveLength(1);
+    expect(t.warnings[0]).toContain("boom");
+    expect(JSON.stringify(t.warnings)).not.toContain(TOKEN);
+    // A failed ask is remembered for a minute, then both are asked for again.
+    t.clock.now += 59_000;
+    await ask();
+    expect(bot.of("getChat")).toHaveLength(1);
+    bot.fail.clear();
+    t.clock.now += 1_000;
+    expect(await ask()).toEqual({ image: faceOf(FACE), name: "Ann" });
+    // Kept for the hour now.
+    t.clock.now += HOUR - 1;
+    await ask();
+    expect(bot.of("getChat")).toHaveLength(2);
   });
 
   it("is asked for again after the token is replaced, and not kept for a channel that is removed", async () => {

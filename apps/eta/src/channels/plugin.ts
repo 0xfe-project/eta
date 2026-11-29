@@ -137,12 +137,10 @@ export function channelsPlugin(deps: ChannelsDeps, applied: () => void) {
           async (call) => {
             const args = new Args(call);
             return {
-              result: {
-                image: await service.senderAvatar(
-                  args.string("channelId"),
-                  args.string("senderId"),
-                ),
-              },
+              result: await service.senderAvatar(
+                args.string("channelId"),
+                args.string("senderId"),
+              ),
             };
           },
           { unordered: true },
