@@ -10,7 +10,7 @@
  * listens.
  */
 import type { ServiceStatus } from "@eta/daemon";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
@@ -143,12 +143,17 @@ export async function findRunningHost(
     strict: false,
     allowPositionals: true,
   });
+  // A loopback host gates itself too while Tailscale HTTPS is on (`--tailscale-serve`, or the
+  // setting the app saved), and its argv does not say so: the token file it would use is there.
+  const defaultTokenFile = join(dataDir, "access-token");
   const tokenFile =
     typeof values["token-file"] === "string"
       ? values["token-file"]
-      : isLoopback(String(values.host))
+      : isLoopback(String(values.host)) &&
+          values["tailscale-serve"] !== true &&
+          !existsSync(defaultTokenFile)
         ? null
-        : join(dataDir, "access-token");
+        : defaultTokenFile;
   return {
     address: url.slice(0, -"/up".length),
     tokenFile,

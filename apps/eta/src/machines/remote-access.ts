@@ -41,6 +41,13 @@ import {
 } from "./tailscale";
 
 export const TAILSCALE_SERVE_SETTING_KEY = "remote.tailscaleServe";
+/**
+ * The Serve ports this host has asked Tailscale to publish and has not yet seen removed. Kept apart
+ * from the preference: the preference is what the user wants, this is what may still be exposed.
+ * Written before `tailscale serve` runs and cleared only once a route is confirmed gone, so a
+ * restart, a crash or a failed rollback can never leave a route that forwards to an ungated host.
+ */
+const TAILSCALE_SERVE_PUBLISHED_KEY = "remote.tailscaleServePublished";
 
 interface TailscaleServePreference {
   enabled: boolean;
@@ -73,6 +80,26 @@ export function readTailscaleServePreference(
       ? record.port
       : DEFAULT_TAILSCALE_SERVE_PORT;
   return { enabled: record.enabled === true, port };
+}
+
+const isServePort = (value: unknown): value is number =>
+  typeof value === "number" &&
+  Number.isInteger(value) &&
+  value >= 1 &&
+  value <= 65_535;
+
+/** The Serve ports that may still forward to this host (see `TAILSCALE_SERVE_PUBLISHED_KEY`). */
+function readPublishedServePorts(settings: SettingStore): number[] {
+  const raw = settings.get(TAILSCALE_SERVE_PUBLISHED_KEY);
+  return Array.isArray(raw) ? [...new Set(raw.filter(isServePort))] : [];
+}
+
+/** Whether a start must turn the token gate on before it listens. */
+export function tailscaleServeNeedsGate(settings: SettingStore): boolean {
+  return (
+    readTailscaleServePreference(settings).enabled ||
+    readPublishedServePorts(settings).length > 0
+  );
 }
 
 function normalizeHttpOrigin(raw: string | undefined): string | undefined {
@@ -191,6 +218,8 @@ export class RemoteAccess {
   #cloudVmPromise: Promise<boolean> | undefined;
   #cloudVmFixed: boolean | undefined;
   #queue: Promise<unknown> = Promise.resolve();
+  readonly #published: Set<number>;
+  #closed = false;
 
   constructor(options: RemoteAccessOptions) {
     this.#settings = options.settings;
@@ -209,6 +238,63 @@ export class RemoteAccess {
     const pref = readTailscaleServePreference(options.settings);
     this.#enabled = options.initialEnabled ?? pref.enabled;
     this.#servePort = options.initialPort ?? pref.port;
+    this.#published = new Set(readPublishedServePorts(options.settings));
+  }
+
+  /** Stop publishing: a reconcile still running when the host closes must not expose it after. */
+  close(): void {
+    this.#closed = true;
+  }
+
+  /** Settles once every queued Serve change (the startup reconcile included) is done. */
+  async idle(): Promise<void> {
+    await this.#queue;
+  }
+
+  #publish(port: number): void {
+    if (this.#published.has(port)) return;
+    this.#published.add(port);
+    this.#settings.set(TAILSCALE_SERVE_PUBLISHED_KEY, [...this.#published]);
+  }
+
+  #unpublish(port: number): void {
+    if (!this.#published.delete(port)) return;
+    if (this.#published.size === 0)
+      this.#settings.delete(TAILSCALE_SERVE_PUBLISHED_KEY);
+    else
+      this.#settings.set(TAILSCALE_SERVE_PUBLISHED_KEY, [...this.#published]);
+  }
+
+  /**
+   * The one rule for the dynamic gate: on while Tailscale HTTPS is wanted or any route this host
+   * published may still forward to it. Every path that changes either calls this, so no path can
+   * turn the gate off while a route remains.
+   */
+  #syncGate(): void {
+    this.#access?.setDynamicGate(this.#enabled || this.#published.size > 0);
+  }
+
+  /** True only when Tailscale confirms the root of `port` does not forward here; unknown is false. */
+  async #confirmedNotOurs(port: number): Promise<boolean> {
+    if (this.#tailscale === undefined) return false;
+    try {
+      const holder = await this.#tailscale.readServeRootHolder(port, {
+        host: localTargetHostOf(this.#hostname),
+        port: this.#port(),
+      });
+      return holder !== "ours";
+    } catch {
+      return false;
+    }
+  }
+
+  #enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.#queue.then(work, work);
+    this.#queue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
   /** Verified Tailscale HTTPS origin, or null when inactive. */
@@ -216,27 +302,31 @@ export class RemoteAccess {
     return this.#activeUrl;
   }
 
-  /** Configured explicit `--public-url` or verified Tailscale HTTPS origin. */
-  effectivePublicUrl(): string | undefined {
-    return this.#explicitPublicUrl ?? this.#activeUrl ?? undefined;
-  }
-
   /** Reconcile persisted or CLI-requested Tailscale Serve once the HTTP server is listening. */
   async reconcileStartup(options: { persist?: boolean } = {}): Promise<void> {
-    if (!this.#enabled) return;
-    // Fail-closed: ensure the token gate is on whenever Tailscale Serve is expected.
-    this.#access?.setDynamicGate(true);
-    const result = await this.setTailscaleServe({
-      enabled: true,
-      port: this.#servePort,
-      persist: options.persist ?? true,
-      keepIntentOnFailure: true,
+    await this.#enqueue(async () => {
+      // Fail-closed: the gate stays on while Serve is wanted or a route may still be published.
+      this.#syncGate();
+      // Forget the published ports Tailscale confirms no longer forward here (removed by hand,
+      // taken over by another server). A port that still does keeps the gate on until a disable
+      // removes it; a start never removes a route on its own.
+      for (const port of [...this.#published]) {
+        if (await this.#confirmedNotOurs(port)) this.#unpublish(port);
+      }
+      this.#syncGate();
+      if (!this.#enabled) return;
+      const result = await this.#applyTailscaleServe({
+        enabled: true,
+        port: this.#servePort,
+        persist: options.persist ?? true,
+        keepIntentOnFailure: true,
+      });
+      if (!result.ok) {
+        this.#warn(
+          `[eta] Tailscale HTTPS could not be started on port ${this.#servePort}: ${result.tailscaleServe.error ?? result.tailscaleServe.diagnostic ?? "unknown error"}`,
+        );
+      }
     });
-    if (!result.ok) {
-      this.#warn(
-        `[eta] Tailscale HTTPS could not be started on port ${this.#servePort}: ${result.tailscaleServe.error ?? result.tailscaleServe.diagnostic ?? "unknown error"}`,
-      );
-    }
   }
 
   /** Discover all routes and current Tailscale HTTPS status. */
@@ -261,15 +351,7 @@ export class RemoteAccess {
     persist?: boolean;
     keepIntentOnFailure?: boolean;
   }): Promise<MachineResults["setTailscaleServe"]> {
-    const run = this.#queue.then(
-      () => this.#applyTailscaleServe(input),
-      () => this.#applyTailscaleServe(input),
-    );
-    this.#queue = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return await run;
+    return await this.#enqueue(() => this.#applyTailscaleServe(input));
   }
 
   async #applyTailscaleServe(input: {
@@ -450,9 +532,12 @@ export class RemoteAccess {
       servePort,
     });
 
-    // Security invariant: ALWAYS turn on the Token Gate & allow the Tailscale origin BEFORE
-    // publishing the loopback port via `tailscale serve`.
-    this.#access?.setDynamicGate(true);
+    if (this.#closed) throw new Error("the host is closing");
+    // Security invariant: record the port and turn on the Token Gate & allow the Tailscale origin
+    // BEFORE publishing the loopback port via `tailscale serve`.
+    const wasPublished = this.#published.has(servePort);
+    this.#publish(servePort);
+    this.#syncGate();
     this.#access?.setExtraAllowedOrigins(
       prevActiveUrl !== null && prevActiveUrl !== baseUrl
         ? [prevActiveUrl, baseUrl]
@@ -466,14 +551,14 @@ export class RemoteAccess {
         localHost,
       });
     } catch (error) {
-      if (!prevEnabled && !options.keepIntentOnFailure) {
-        this.#access?.setExtraAllowedOrigins([]);
-        this.#access?.setDynamicGate(false);
-      } else {
-        this.#access?.setExtraAllowedOrigins(
-          prevActiveUrl === null ? [] : [prevActiveUrl],
-        );
-      }
+      // The command may have failed after Tailscale took the config (a timeout, a partial write):
+      // the port is forgotten only when Tailscale confirms nothing on it forwards here.
+      if (!wasPublished && (await this.#confirmedNotOurs(servePort)))
+        this.#unpublish(servePort);
+      this.#syncGate();
+      this.#access?.setExtraAllowedOrigins(
+        prevActiveUrl === null ? [] : [prevActiveUrl],
+      );
       const diagnostic = diagnosticFromError(error);
       return await fail(diagnostic, {
         installed: true,
@@ -512,16 +597,13 @@ export class RemoteAccess {
             error.diagnostic === "no-existing-handler";
         }
       }
-      // Fail-closed: only turn the dynamic gate back off if we confirmed no serve route remains
-      // and we were not previously enabled.
-      if (!prevEnabled && !options.keepIntentOnFailure && rolledBack) {
-        this.#access?.setExtraAllowedOrigins([]);
-        this.#access?.setDynamicGate(false);
-      } else {
-        this.#access?.setExtraAllowedOrigins(
-          prevActiveUrl === null ? [] : [prevActiveUrl],
-        );
-      }
+      // Fail-closed: the port stays published (and the gate on, across restarts too) unless the
+      // route is confirmed gone.
+      if (rolledBack) this.#unpublish(servePort);
+      this.#syncGate();
+      this.#access?.setExtraAllowedOrigins(
+        prevActiveUrl === null ? [] : [prevActiveUrl],
+      );
       if (rolledBack && prevActiveUrl !== null && prevPort === servePort) {
         this.#activeUrl = null;
         this.#changed();
@@ -540,11 +622,23 @@ export class RemoteAccess {
       });
     }
 
-    // Switching from another port we verified owning: best-effort cleanup of the old route.
+    // Switching from another port we verified owning: remove the old route. When that fails it
+    // stays published, so a later disable retries it and the gate stays on until it is gone.
     if (prevActiveUrl !== null && prevPort !== servePort) {
-      await this.#tailscale
-        .disableServe({ servePort: prevPort, mount: "/" })
-        .catch(() => undefined);
+      try {
+        await this.#tailscale.disableServe({ servePort: prevPort, mount: "/" });
+        this.#unpublish(prevPort);
+      } catch (error) {
+        if (
+          error instanceof TailscaleError &&
+          error.diagnostic === "no-existing-handler"
+        )
+          this.#unpublish(prevPort);
+        else
+          this.#warn(
+            `[eta] Tailscale Serve on the previous HTTPS port ${prevPort} could not be removed; it is retried on turn-off.`,
+          );
+      }
     }
 
     this.#enabled = true;
@@ -603,33 +697,42 @@ export class RemoteAccess {
       };
     };
 
+    // Every port that may forward here, not only the one asked: the active one, the one asked, and
+    // any route an earlier failure left published. The gate goes off only once none remains.
+    const ports = new Set([servePort, this.#servePort, ...this.#published]);
     if (this.#tailscale?.installed) {
-      const ownsActivePort =
-        this.#activeUrl !== null && servePort === this.#servePort;
-      let shouldDisable = ownsActivePort;
-      if (!ownsActivePort) {
+      for (const port of ports) {
+        let holder: TailscaleServeHolderStatus;
         try {
-          const holder = await this.#tailscale.readServeRootHolder(servePort, {
+          holder = await this.#tailscale.readServeRootHolder(port, {
             host: localHost,
             port: this.#port(),
           });
-          shouldDisable = holder === "ours";
-          if (holder === "other") finalHolderStatus = "other";
         } catch (error) {
           return await failDisable(error);
         }
-      }
-
-      if (shouldDisable) {
-        try {
-          await this.#tailscale.disableServe({ servePort, mount: "/" });
-        } catch (error) {
-          const isMissing =
-            error instanceof TailscaleError &&
-            error.diagnostic === "no-existing-handler";
-          if (!isMissing) return await failDisable(error);
+        if (port === servePort && holder === "other")
+          finalHolderStatus = "other";
+        if (holder === "ours") {
+          try {
+            await this.#tailscale.disableServe({ servePort: port, mount: "/" });
+          } catch (error) {
+            const isMissing =
+              error instanceof TailscaleError &&
+              error.diagnostic === "no-existing-handler";
+            if (!isMissing) return await failDisable(error);
+          }
         }
+        this.#unpublish(port);
       }
+    } else if (this.#published.size > 0) {
+      // Without the command nothing can be checked or removed: stay gated.
+      return await failDisable(
+        new TailscaleError(
+          "not-installed",
+          tailscaleDiagnosticMessage("not-installed"),
+        ),
+      );
     }
 
     this.#enabled = false;
@@ -639,7 +742,7 @@ export class RemoteAccess {
     this.#lastError = undefined;
     this.#settings.delete(TAILSCALE_SERVE_SETTING_KEY);
     this.#access?.setExtraAllowedOrigins([]);
-    this.#access?.setDynamicGate(false);
+    this.#syncGate();
     this.#changed();
 
     const status = await this.#tailscale?.status().catch(() => undefined);

@@ -52,7 +52,10 @@ import { GatewayModels } from "./llm/models";
 import { llmPlugin } from "./llm/plugin";
 import { openLlm } from "./llm/runtime";
 import { buildsIn, defaultBuilds } from "./machines/builds";
-import { readTailscaleServePreference } from "./machines/remote-access";
+import {
+  readTailscaleServePreference,
+  tailscaleServeNeedsGate,
+} from "./machines/remote-access";
 import { Tailscale } from "./machines/tailscale";
 import { clearMigrationInput, stageMigrationInput } from "./model-backfill";
 import { createProduct } from "./product";
@@ -224,10 +227,11 @@ export async function startHost(options: HostOptions): Promise<Host> {
       options.tailscaleServe === true || persistedTailscaleServe.enabled;
     const startupTailscaleServePort =
       options.tailscaleServePort ?? persistedTailscaleServe.port;
-    // Security invariant: if Tailscale HTTPS is enabled (via CLI or persisted preference), turn on
-    // the Token Gate BEFORE opening the HTTP listener so traffic proxied from Tailscale Serve is
-    // never unauthenticated.
-    if (startupTailscaleServe) access.setDynamicGate(true);
+    // Security invariant: if Tailscale HTTPS is enabled (via CLI or persisted preference), or a
+    // route this host published may still be live, turn on the Token Gate BEFORE opening the HTTP
+    // listener so traffic proxied from Tailscale Serve is never unauthenticated.
+    if (startupTailscaleServe || tailscaleServeNeedsGate(new SettingStore(db)))
+      access.setDynamicGate(true);
 
     const warn = options.warn ?? ((message: string) => console.warn(message));
     const acp =
@@ -368,11 +372,16 @@ export async function startHost(options: HostOptions): Promise<Host> {
     });
     try {
       await product.mount(server);
-      if (startupTailscaleServe) {
-        await product.remoteAccess.reconcileStartup({
-          persist: options.tailscaleServe === true,
-        });
-      }
+      // Not awaited: the gate is already on, and a failing reconcile (a certificate still being
+      // issued, an unreachable tailnet) can take over a minute; the host must not wait for it.
+      // `product.remoteAccess.idle()` settles when it is done.
+      product.remoteAccess
+        .reconcileStartup({ persist: options.tailscaleServe === true })
+        .catch((error: unknown) =>
+          warn(
+            `[eta] Tailscale HTTPS reconcile failed: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        );
       // After the server: it has applied the network settings, which the gateway's own
       // requests to the providers then inherit.
       if (options.llm !== undefined && options.llm !== false) {

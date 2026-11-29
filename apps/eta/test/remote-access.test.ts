@@ -24,13 +24,40 @@ interface FakeTailscaleOptions {
   addresses?: string[];
   serveStatus?: unknown;
   failServeWith?: Error;
+  /** `serve --bg` writes the route, then fails (a timeout after tailscaled took the config). */
+  failServeAfterApplyWith?: Error;
   failDisableWith?: Error;
+  /** Called with every command before it runs. */
+  onRun?: (args: readonly string[]) => void | Promise<void>;
 }
+
+/** A failed `tailscale` command, as the runner reports one. */
+const failure = (stderr: string, extra: Record<string, unknown> = {}) =>
+  Object.assign(new Error("tailscale failed"), {
+    exitCode: 1,
+    stderr,
+    ...extra,
+  });
+
+/** A request as Tailscale Serve passes it on: loopback, with the MagicDNS name as its `Host`. */
+const viaServe = async (port: number) =>
+  (
+    await fetch(`http://127.0.0.1:${port}/version`, {
+      headers: { host: "box.tail1234.ts.net" },
+    })
+  ).status;
 
 /** A scripted `tailscale` CLI that tracks every command it runs. */
 function fakeTailscale(options: FakeTailscaleOptions = {}) {
   const calls: string[][] = [];
   let serveStatus: unknown = options.serveStatus ?? {};
+  const failDisableOn = new Set<string>();
+  const webOf = (status: unknown): Record<string, unknown> =>
+    typeof status === "object" &&
+    status !== null &&
+    typeof (status as { Web?: unknown }).Web === "object"
+      ? ((status as { Web: Record<string, unknown> }).Web ?? {})
+      : {};
   const running = options.running ?? true;
   const dnsName = options.dnsName ?? "box.tail1234.ts.net.";
   const httpsCapable = options.httpsCapable ?? true;
@@ -55,14 +82,20 @@ function fakeTailscale(options: FakeTailscaleOptions = {}) {
   const tailscale = new Tailscale({
     run: async (args) => {
       calls.push([...args]);
+      await options.onRun?.(args);
       if (args[0] === "status") return JSON.stringify(statusPayload);
       if (args[0] === "serve" && args[1] === "status") {
         return JSON.stringify(serveStatus);
       }
       if (args[0] === "serve" && args.includes("off")) {
+        const httpsArg = args.find((arg) => arg.startsWith("--https="));
+        const servePort = httpsArg ? httpsArg.slice("--https=".length) : "443";
+        if (failDisableOn.has(servePort)) throw failure("permission denied");
         if (options.failDisableWith !== undefined)
           throw options.failDisableWith;
-        serveStatus = {};
+        const web = { ...webOf(serveStatus) };
+        delete web[`${dnsName.replace(/\.$/, "")}:${servePort}`];
+        serveStatus = Object.keys(web).length === 0 ? {} : { Web: web };
         return "";
       }
       if (args[0] === "serve" && args.includes("--bg")) {
@@ -73,6 +106,7 @@ function fakeTailscale(options: FakeTailscaleOptions = {}) {
         const hostKey = `${dnsName.replace(/\.$/, "")}:${servePort}`;
         serveStatus = {
           Web: {
+            ...webOf(serveStatus),
             [hostKey]: {
               Handlers: {
                 "/": { Proxy: target },
@@ -80,6 +114,8 @@ function fakeTailscale(options: FakeTailscaleOptions = {}) {
             },
           },
         };
+        if (options.failServeAfterApplyWith !== undefined)
+          throw options.failServeAfterApplyWith;
         return "";
       }
       if (args[0] === "ip") return `${addresses[0] ?? ""}\n`;
@@ -93,7 +129,28 @@ function fakeTailscale(options: FakeTailscaleOptions = {}) {
     setServeStatus(next: unknown) {
       serveStatus = next;
     },
+    /** The HTTPS ports whose `serve … off` fails from now on. */
+    failDisableOn(ports: readonly number[]) {
+      failDisableOn.clear();
+      for (const port of ports) failDisableOn.add(String(port));
+    },
+    /** The HTTPS ports with a root route that forwards to `localPort`. */
+    routesTo(localPort: number): number[] {
+      return Object.entries(webOf(serveStatus))
+        .filter(([, site]) => JSON.stringify(site).includes(`:${localPort}"`))
+        .map(([hostPort]) =>
+          Number(hostPort.slice(hostPort.lastIndexOf(":") + 1)),
+        )
+        .sort((a, b) => a - b);
+    },
   };
+}
+
+/** A port nothing listens on now, for a host that must come back on the same one. */
+async function freePort(): Promise<number> {
+  const taken = await occupyTcpPort();
+  await taken.close();
+  return taken.port;
 }
 
 /** Start a real local TCP listener to simulate another live service occupying a port. */
@@ -327,6 +384,7 @@ describe("machines.setTailscaleServe", () => {
       onCloudVm: false,
       tailscaleProbe: async () => true,
     });
+    await restarted.product.remoteAccess.idle();
     expect(restarted.tokenFile).toBeDefined();
     expect(
       (await fetch(`http://127.0.0.1:${restarted.port}/version`)).status,
@@ -574,6 +632,7 @@ describe("machines.setTailscaleServe", () => {
       onCloudVm: false,
       warn: (message) => warnings.push(message),
     });
+    await host.product.remoteAccess.idle();
 
     expect(host.tokenFile).toBeDefined();
     expect(fake.calls.some((args) => args.includes("off"))).toBe(true);
@@ -611,6 +670,7 @@ describe("machines.setTailscaleServe", () => {
       onCloudVm: false,
       warn: (message) => warnings.push(message),
     });
+    await host.product.remoteAccess.idle();
     expect(host.tokenFile).toBeDefined();
     expect((await fetch(`http://127.0.0.1:${host.port}/version`)).status).toBe(
       401,
@@ -641,6 +701,7 @@ describe("machines.setTailscaleServe", () => {
         onCloudVm: false,
         warn: () => undefined,
       });
+      await host1.product.remoteAccess.idle();
       const token1 = (await readFile(host1.tokenFile!, "utf8")).trim();
       const client1 = await connect(`ws://127.0.0.1:${host1.port}/ws`, {
         "x-eta-token": token1,
@@ -670,6 +731,7 @@ describe("machines.setTailscaleServe", () => {
         onCloudVm: false,
         warn: () => undefined,
       });
+      await host2.product.remoteAccess.idle();
       const token2 = (await readFile(host2.tokenFile!, "utf8")).trim();
       const client2 = await connect(`ws://127.0.0.1:${host2.port}/ws`, {
         "x-eta-token": token2,
@@ -690,5 +752,197 @@ describe("machines.setTailscaleServe", () => {
     } finally {
       await other.close();
     }
+  });
+});
+
+describe("the token gate never opens while a Serve route forwards here", () => {
+  it("turns the gate on before `tailscale serve` publishes the port", async () => {
+    let gatedAtServe: number | undefined;
+    let port = 0;
+    const fake = fakeTailscale({
+      onRun: async (args) => {
+        if (args.includes("--bg")) gatedAtServe = await viaServe(port);
+      },
+    });
+    const w = await world({
+      tailscale: fake.tailscale,
+      tailscaleProbe: async () => true,
+      onCloudVm: false,
+    });
+    port = w.host.port;
+    await w.client.call("machines", "setTailscaleServe", { enabled: true });
+    expect(gatedAtServe).toBe(401);
+  });
+
+  it("stays gated across a restart when a failed rollback left the route in place", async () => {
+    const dataDir = await tempDir();
+    const fake = fakeTailscale({
+      failDisableWith: failure("permission denied"),
+    });
+    const port = await freePort();
+    const first = await testHost({
+      dataDir,
+      port,
+      tailscale: fake.tailscale,
+      tailscaleProbe: async () => false,
+      onCloudVm: false,
+    });
+    const client = await connect(`ws://127.0.0.1:${port}/ws`);
+    await client.hello();
+    const result = (await client.call("machines", "setTailscaleServe", {
+      enabled: true,
+    })) as MachineResults["setTailscaleServe"];
+    expect(result.tailscaleServe.holderStatus).toBe("ours");
+    client.close();
+    await first.close();
+
+    const again = await testHost({
+      dataDir,
+      port,
+      tailscale: fake.tailscale,
+      tailscaleProbe: async () => false,
+      onCloudVm: false,
+    });
+    await again.product.remoteAccess.idle();
+    expect(fake.routesTo(port)).toEqual([443]);
+    expect(again.tokenFile).toBeDefined();
+    expect(await viaServe(port)).toBe(401);
+  });
+
+  it("stays gated when `tailscale serve` fails after taking the config, until a disable removes it", async () => {
+    const fake = fakeTailscale({
+      failServeAfterApplyWith: failure("", { timedOut: true }),
+    });
+    const w = await world({
+      tailscale: fake.tailscale,
+      tailscaleProbe: async () => true,
+      onCloudVm: false,
+    });
+    const result = (await w.client.call("machines", "setTailscaleServe", {
+      enabled: true,
+    })) as MachineResults["setTailscaleServe"];
+    expect(result.ok).toBe(false);
+    expect(fake.routesTo(w.host.port)).toEqual([443]);
+    expect(await viaServe(w.host.port)).toBe(401);
+
+    const off = (await w.client.call("machines", "setTailscaleServe", {
+      enabled: false,
+    })) as MachineResults["setTailscaleServe"];
+    expect(off.ok).toBe(true);
+    expect(fake.routesTo(w.host.port)).toEqual([]);
+    expect(w.host.tokenFile).toBeUndefined();
+  });
+
+  it("turns the gate on even when `tailscale serve` fails before taking the config, then off again", async () => {
+    const fake = fakeTailscale({ failServeWith: failure("permission denied") });
+    const w = await world({
+      tailscale: fake.tailscale,
+      tailscaleProbe: async () => true,
+      onCloudVm: false,
+    });
+    await w.client.call("machines", "setTailscaleServe", { enabled: true });
+    expect(fake.routesTo(w.host.port)).toEqual([]);
+    expect(w.host.tokenFile).toBeUndefined();
+  });
+
+  it("keeps the old port published when moving ports fails to remove it, and removes it on turn-off", async () => {
+    const fake = fakeTailscale();
+    const w = await world({
+      tailscale: fake.tailscale,
+      tailscaleProbe: async () => true,
+      onCloudVm: false,
+    });
+    await w.client.call("machines", "setTailscaleServe", { enabled: true });
+    fake.failDisableOn([443]);
+    const moved = (await w.client.call("machines", "setTailscaleServe", {
+      enabled: true,
+      port: 8443,
+    })) as MachineResults["setTailscaleServe"];
+    expect(moved.ok).toBe(true);
+    expect(fake.routesTo(w.host.port)).toEqual([443, 8443]);
+
+    // The old route still cannot be removed: the turn-off fails and the gate stays.
+    const stuck = (await w.client.call("machines", "setTailscaleServe", {
+      enabled: false,
+    })) as MachineResults["setTailscaleServe"];
+    expect(stuck.ok).toBe(false);
+    expect(fake.routesTo(w.host.port)).toEqual([443]);
+    expect(await viaServe(w.host.port)).toBe(401);
+
+    fake.failDisableOn([]);
+    const off = (await w.client.call("machines", "setTailscaleServe", {
+      enabled: false,
+    })) as MachineResults["setTailscaleServe"];
+    expect(off.ok).toBe(true);
+    expect(fake.routesTo(w.host.port)).toEqual([]);
+    expect(w.host.tokenFile).toBeUndefined();
+  });
+
+  it("removes the active route even when the turn-off names another port", async () => {
+    const fake = fakeTailscale();
+    const w = await world({
+      tailscale: fake.tailscale,
+      tailscaleProbe: async () => true,
+      onCloudVm: false,
+    });
+    await w.client.call("machines", "setTailscaleServe", { enabled: true });
+    const off = (await w.client.call("machines", "setTailscaleServe", {
+      enabled: false,
+      port: 8443,
+    })) as MachineResults["setTailscaleServe"];
+    expect(off.ok).toBe(true);
+    expect(fake.routesTo(w.host.port)).toEqual([]);
+    expect(w.host.tokenFile).toBeUndefined();
+  });
+
+  it("starts without waiting for the reconcile, gated from the first request", async () => {
+    const dataDir = await tempDir();
+    const fake = fakeTailscale();
+    const first = await testHost({
+      dataDir,
+      tailscale: fake.tailscale,
+      tailscaleProbe: async () => true,
+      onCloudVm: false,
+    });
+    const client = await connect(`ws://127.0.0.1:${first.port}/ws`);
+    await client.hello();
+    await client.call("machines", "setTailscaleServe", { enabled: true });
+    client.close();
+    await first.close();
+
+    let release: (ok: boolean) => void = () => undefined;
+    let probing: () => void = () => undefined;
+    const probed = new Promise<void>((resolve) => {
+      probing = resolve;
+    });
+    const again = await testHost({
+      dataDir,
+      tailscale: fake.tailscale,
+      tailscaleProbe: () =>
+        new Promise<boolean>((resolve) => {
+          release = resolve;
+          probing();
+        }),
+      onCloudVm: false,
+    });
+    await probed;
+    // The probe has not answered, yet the host is up and gated.
+    expect(await viaServe(again.port)).toBe(401);
+    release(true);
+    await again.product.remoteAccess.idle();
+    const token = (await readFile(again.tokenFile!, "utf8")).trim();
+    const client2 = await connect(`ws://127.0.0.1:${again.port}/ws`, {
+      "x-eta-token": token,
+    });
+    await client2.hello();
+    const addresses = (await client2.call(
+      "machines",
+      "addresses",
+      {},
+    )) as MachineResults["addresses"];
+    expect(addresses.tailscaleServe.activeUrl).toBe(
+      "https://box.tail1234.ts.net",
+    );
+    client2.close();
   });
 });

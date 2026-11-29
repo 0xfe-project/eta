@@ -1369,6 +1369,8 @@ export function createProduct(options: {
       webMonitorTriggers.setPrivateNetwork(privateNetwork);
     },
     close: async () => {
+      // Before anything closes: a startup reconcile still running must not publish a route now.
+      remoteAccess.close();
       // The runs stop first: they work through the links and the session host.
       archiver.stop();
       draftExpirer.stop();

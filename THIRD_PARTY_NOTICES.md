@@ -126,7 +126,9 @@ HTTPS endpoint probing, and direct LAN/tailnet endpoint discovery adapted from
 [pingdotgg/t3code](https://github.com/pingdotgg/t3code)
 (`packages/tailscale/src/tailscale.ts`, `apps/server/src/cli/pair.ts`,
 `apps/server/src/environment/DirectEndpoints.ts`, `apps/server/src/startupAccess.ts`,
-`packages/shared/src/hostClassification.ts`).
+`packages/shared/src/hostClassification.ts`). Their tests, `apps/eta/test/tailscale.test.ts` and
+`apps/eta/test/direct-endpoints.test.ts`, adapt fixtures and helpers from the matching upstream tests
+(`packages/tailscale/src/tailscale.test.ts`, `apps/server/src/environment/DirectEndpoints.test.ts`).
 
 Copyright (c) 2026 T3 Tools Inc., under the MIT License:
 

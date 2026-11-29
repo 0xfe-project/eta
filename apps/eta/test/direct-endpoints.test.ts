@@ -1,3 +1,8 @@
+/**
+ * Parts of these tests (the interface fixtures) are adapted from pingdotgg/t3code
+ * (`apps/server/src/environment/DirectEndpoints.test.ts`; Copyright (c) 2026 T3 Tools Inc., MIT).
+ * See THIRD_PARTY_NOTICES.md.
+ */
 import type os from "node:os";
 import net from "node:net";
 import { describe, expect, it } from "vitest";

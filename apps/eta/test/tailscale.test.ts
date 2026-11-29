@@ -1,8 +1,14 @@
+/**
+ * Parts of these tests (the secret-carrying error walk, the Serve status and probe fixtures) are
+ * adapted from pingdotgg/t3code (`packages/tailscale/src/tailscale.test.ts`; Copyright (c) 2026
+ * T3 Tools Inc., MIT). See THIRD_PARTY_NOTICES.md.
+ */
 import type { IncomingMessage, RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { NetworkInterfaceInfo } from "node:os";
 import type { HttpsRequestFn } from "../src/machines/tailscale";
 import { Buffer } from "node:buffer";
+import { lookup } from "node:dns/promises";
 import { EventEmitter } from "node:events";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import https from "node:https";
@@ -30,6 +36,10 @@ import {
   TailscaleError,
   tailscaleServeOffArgs,
 } from "../src/machines/tailscale";
+
+const localhostHasIpv6 = (
+  await lookup("localhost", { all: true }).catch(() => [])
+).some((address) => address.family === 6);
 
 function assertCarriesNoSecret(error: object, secret: string): void {
   const seen = new WeakSet<object>();
@@ -976,40 +986,45 @@ describe("probeHttpsEndpoint", () => {
     }
   });
 
-  it("works when tailnetIpv4 is omitted and falls back to url.hostname when tailnetIpv4 is unreachable", async () => {
-    const ipv6Server = await startTlsServer(
-      (_req, res) => {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ hostId: "host-v6" }));
-      },
-      { host: "::1" },
-    );
+  // The server listens on ::1 only, so `localhost` has to resolve there; a machine whose hosts file
+  // maps it to 127.0.0.1 alone (many minimal containers) cannot run this one.
+  it.skipIf(!localhostHasIpv6)(
+    "works when tailnetIpv4 is omitted and falls back to url.hostname when tailnetIpv4 is unreachable",
+    async () => {
+      const ipv6Server = await startTlsServer(
+        (_req, res) => {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ hostId: "host-v6" }));
+        },
+        { host: "::1" },
+      );
 
-    try {
-      // Omitted tailnetIpv4 -> resolves localhost directly.
-      expect(
-        await probeHttpsEndpoint({
-          baseUrl: `https://localhost:${ipv6Server.port}`,
-          expectedHostId: "host-v6",
-          attempts: 1,
-          ca: VALID_PROBE_CERT,
-        }),
-      ).toBe(true);
+      try {
+        // Omitted tailnetIpv4 -> resolves localhost directly.
+        expect(
+          await probeHttpsEndpoint({
+            baseUrl: `https://localhost:${ipv6Server.port}`,
+            expectedHostId: "host-v6",
+            attempts: 1,
+            ca: VALID_PROBE_CERT,
+          }),
+        ).toBe(true);
 
-      // Unreachable tailnetIpv4 (nothing listens on 127.0.0.1:<port>) -> falls back to localhost (::1).
-      expect(
-        await probeHttpsEndpoint({
-          baseUrl: `https://localhost:${ipv6Server.port}`,
-          tailnetIpv4: "127.0.0.1",
-          expectedHostId: "host-v6",
-          attempts: 1,
-          ca: VALID_PROBE_CERT,
-        }),
-      ).toBe(true);
-    } finally {
-      await ipv6Server.close();
-    }
-  });
+        // Unreachable tailnetIpv4 (nothing listens on 127.0.0.1:<port>) -> falls back to localhost (::1).
+        expect(
+          await probeHttpsEndpoint({
+            baseUrl: `https://localhost:${ipv6Server.port}`,
+            tailnetIpv4: "127.0.0.1",
+            expectedHostId: "host-v6",
+            attempts: 1,
+            ca: VALID_PROBE_CERT,
+          }),
+        ).toBe(true);
+      } finally {
+        await ipv6Server.close();
+      }
+    },
+  );
 
   it("retries transient TLS/timeout/502 failures with real TLS servers and mock request options", async () => {
     // 1. Real TLS server: first request stalls past timeoutMs, second returns 502, third succeeds.
