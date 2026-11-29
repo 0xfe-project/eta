@@ -7,29 +7,34 @@ import { useHost } from "../../services/host";
 import { channelMarkOf } from "./channel-message";
 import { senderName, SocialFace } from "./social-face";
 
-/** One white-listed account of a channel bound to the group. */
+/** One white-listed account of a channel bound to the conversation. */
 interface Account {
   channel: ChannelView;
   senderId: string;
 }
 
 /**
- * The accounts of chat platforms that write into this group: each sender on the list of each
- * channel bound to it, one row each, whether or not they have written. Nothing when no channel is
- * bound. The list holds ids: a name is the one the user gave in the channel's settings, else the
- * one the platform gives (the host looks it up), else what the sender called themselves in a message
- * already in the conversation (the newest), else the id.
+ * The accounts of chat platforms that write into this conversation: each sender on the list of each
+ * channel bound to it, one row each, whether or not they have written. A group's are the channels
+ * bound to that group; Captain's (`captain`) are the channels bound to Captain, and the two do not
+ * mix. Nothing when no channel is bound. The list holds ids: a name is the one the user gave in the
+ * channel's settings, else the one the platform gives (the host looks it up), else what the sender
+ * called themselves in a message already in the conversation (the newest), else the id.
  */
-export function SocialAccounts(props: { conversationId: string }) {
+export function SocialAccounts(props: {
+  conversationId: string;
+  captain?: boolean;
+}) {
   const host = useHost();
   const c = colors();
   const accounts = (): Account[] =>
     host
       .list<ChannelView>("channels")
-      .filter(
-        (channel) =>
-          channel.target.kind === "group" &&
-          channel.target.id === props.conversationId,
+      .filter((channel) =>
+        props.captain
+          ? channel.target.kind === "captain"
+          : channel.target.kind === "group" &&
+            channel.target.id === props.conversationId,
       )
       .flatMap((channel) =>
         channel.allowedSenders.map((senderId) => ({ channel, senderId })),

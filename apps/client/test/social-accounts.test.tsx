@@ -87,3 +87,46 @@ test("when the host cannot get a picture the logo stays, and the name falls back
   expect(app.count("id:social-face:logo")).toBe(4);
   expect(app.shows("id:social-account:42 >> text:Ann Lee")).toBe(true);
 });
+
+test("Captain's page lists the accounts of the channels bound to Captain, and none of the groups'", async () => {
+  const app = await list("captain");
+  expect(app.shows("text:Social accounts")).toBe(true);
+  expect(app.shows("id:social-account:51")).toBe(true);
+  expect(app.shows("id:social-account:52")).toBe(true);
+  expect(app.shows("id:social-account:42")).toBe(false);
+  expect(app.shows("id:social-account:ann@im.wechat")).toBe(false);
+  expect(app.shows("id:social-account:99")).toBe(false);
+  // Only the two Captain accounts are rows.
+  expect(app.count("id:social-face:logo")).toBe(2);
+  // The member count is still the agents'.
+  expect(app.shows("text:1 member")).toBe(true);
+});
+
+test("a Captain account is named from the message in Captain's conversation, else by its id", async () => {
+  const app = await list("captain");
+  await app.waitUntil(() => asked(app).length === 2);
+  expect(app.shows("id:social-account:51 >> text:Cy Lee")).toBe(true);
+  expect(app.shows("id:social-account:52 >> text:52")).toBe(true);
+  // Pictures are asked for by the Captain channel's id, for Telegram senders only.
+  expect(asked(app).sort()).toEqual([
+    'channels.senderAvatar {"channelId":"c3","senderId":"51"}',
+    'channels.senderAvatar {"channelId":"c3","senderId":"52"}',
+  ]);
+});
+
+test("a group's page does not list the accounts of a channel bound to Captain", async () => {
+  const app = await list("group-with-captain");
+  expect(app.shows("id:social-account:42")).toBe(true);
+  expect(app.shows("id:social-account:ann@im.wechat")).toBe(true);
+  expect(app.shows("id:social-account:51")).toBe(false);
+  expect(app.shows("id:social-account:52")).toBe(false);
+  expect(app.shows("id:social-account:99")).toBe(false);
+});
+
+test("Captain's page has no accounts section when only groups have channels", async () => {
+  const app = await list("captain-none");
+  expect(app.shows("text:Social accounts")).toBe(false);
+  expect(app.count("id:social-face:logo")).toBe(0);
+  expect(app.shows("id:social-account:42")).toBe(false);
+  expect(asked(app)).toEqual([]);
+});

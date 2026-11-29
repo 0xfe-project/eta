@@ -232,8 +232,13 @@ export function ConversationMembers(props: {
           </View>
         )}
       </Each>
-      <If when={props.group ? props.info?.id : undefined}>
-        {(id) => <SocialAccounts conversationId={id()} />}
+      <If when={props.info?.id}>
+        {(id) => (
+          <SocialAccounts
+            conversationId={id()}
+            captain={props.info?.kind === "captain"}
+          />
+        )}
       </If>
     </>
   );
