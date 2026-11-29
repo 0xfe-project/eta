@@ -100,7 +100,12 @@ export function ConnectionError(
         <Label tone="mutedInk">
           {lost() ? uiText("agentsKeepRunningOnTheHost") : props.message[1]}
         </Label>
-        <If when={props.problem === "local" && props.error}>
+        <If
+          when={
+            (props.problem === "local" || props.problem === "unknown") &&
+            props.error
+          }
+        >
           <Mono>{props.error}</Mono>
         </If>
       </View>
