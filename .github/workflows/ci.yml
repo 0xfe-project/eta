@@ -256,6 +256,7 @@ jobs:
           SCM_BASE: ${{ needs.plan.outputs.scm_base }}
           SCOPE: ${{ needs.plan.outputs.scope }}
           FORCE: ${{ inputs.force && '--force' || '' }}
+          MATRIX_OS: ${{ matrix.os }}
         run: |
           touch "$RUNNER_TEMP/turbo-start"
           if [[ -n "$SCM_BASE" ]]; then
@@ -263,7 +264,7 @@ jobs:
           fi
           # Linux runs every planned task; the other OSes run the ones whose
           # result can differ per platform (build and the tests).
-          if [[ "${{ matrix.os }}" == "ubuntu-latest" ]]; then
+          if [[ "$MATRIX_OS" == "ubuntu-latest" ]]; then
             read -ra tasks <<< "$TURBO_TASKS"
           else
             read -ra tasks <<< "$TURBO_TASKS_PLATFORM"
