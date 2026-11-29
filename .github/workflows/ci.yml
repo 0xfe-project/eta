@@ -150,12 +150,23 @@ jobs:
             const hasMeta = process.env.HAS_META === "true";
             const scmBase = process.env.SCM_BASE || "";
 
-            const include = [{ os: "ubuntu-latest", name: "Linux", timeout: 60 }];
+            // static marks the one entry that runs the static checks (dprint and
+            // the full TURBO_TASKS); verify reads it instead of comparing runner
+            // labels, so renaming a runner cannot silently drop those checks.
+            const include = [{ os: "ubuntu-latest", name: "Linux", timeout: 60, static: true }];
             if (hasTasks && platforms !== "linux") {
               include.push(
-                { os: "windows-latest", name: "Windows", timeout: 90 },
-                { os: "macos-latest", name: "macOS", timeout: 90 },
+                { os: "windows-latest", name: "Windows", timeout: 90, static: false },
+                { os: "macos-latest", name: "macOS", timeout: 90, static: false },
               );
+            }
+            const staticEntries = include.filter((m) => m.static === true);
+            if (staticEntries.length !== 1) {
+              console.error(
+                "::error title=CI matrix::exactly one matrix entry must set static: true, found " +
+                  staticEntries.length + " (" + (staticEntries.map((m) => m.name).join(", ") || "none") + ")",
+              );
+              process.exit(1);
             }
 
             appendFileSync(
@@ -226,7 +237,7 @@ jobs:
         uses: ./.github/actions/setup-nsh
 
       - name: Cache dprint
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.static
         uses: actions/cache@v6
         with:
           path: ~/.cache/dprint
@@ -235,7 +246,7 @@ jobs:
             dprint-${{ runner.os }}-
 
       - name: Check formatting (dprint)
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.static
         run: bun --bun dprint check
 
       - name: Use long temp path on Windows
@@ -256,15 +267,15 @@ jobs:
           SCM_BASE: ${{ needs.plan.outputs.scm_base }}
           SCOPE: ${{ needs.plan.outputs.scope }}
           FORCE: ${{ inputs.force && '--force' || '' }}
-          MATRIX_OS: ${{ matrix.os }}
+          MATRIX_STATIC: ${{ matrix.static }}
         run: |
           touch "$RUNNER_TEMP/turbo-start"
           if [[ -n "$SCM_BASE" ]]; then
             export TURBO_SCM_BASE="$SCM_BASE"
           fi
-          # Linux runs every planned task; the other OSes run the ones whose
-          # result can differ per platform (build and the tests).
-          if [[ "$MATRIX_OS" == "ubuntu-latest" ]]; then
+          # The static entry (Linux) runs every planned task; the other OSes run
+          # the ones whose result can differ per platform (build and the tests).
+          if [[ "$MATRIX_STATIC" == "true" ]]; then
             read -ra tasks <<< "$TURBO_TASKS"
           else
             read -ra tasks <<< "$TURBO_TASKS_PLATFORM"
