@@ -87,11 +87,12 @@ export function conversationTools(
     description:
       "Hand a file to the user. It appears in this conversation as a message from you: an image is " +
       "shown as a picture, anything else as a file. When this turn was started by a message from a " +
-      "chat app (Telegram), the file is also sent to that sender's direct chat, and nowhere else; " +
+      "chat app, the file is also sent to that sender's direct chat, and nowhere else; " +
       "for any other turn it stays in the conversation, and the result says so. The path is " +
       "absolute, or relative to the project directory. Any file on the machine eta runs on that " +
-      "eta can read can be sent; directories and empty files are refused. At most 20 MB (Telegram shows a PNG, JPEG or WebP up " +
-      "to 10 MB as a picture and sends the rest as a file). It reads files on the machine eta " +
+      "eta can read can be sent; directories and empty files are refused. At most 20 MB. How the chat app " +
+      "shows the file, as a picture or as a file, depends on the platform, the type and the size. " +
+      "It reads files on the machine eta " +
       "runs on, so a session on another machine cannot use it. The caption is a short text shown " +
       "with the file.",
     parameters: Type.Object({
