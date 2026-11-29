@@ -1,5 +1,6 @@
 /**
- * 0071: a channel has a gateway address, empty for the channels that exist.
+ * 0070: a channel has a language, English for the channels that exist, and a gateway address, empty
+ * for the channels that exist.
  * 0069: the `channel` table is added. On an empty database it is made and starts empty; on a
  * database that already holds data (a conversation, a setting) nothing that was there changes, and
  * a channel row can be written and read back with its defaults.
@@ -19,14 +20,9 @@ const NEWEST = "0069-channels";
 const ALL = loadMigrations().filter((migration) => migration.id <= NEWEST);
 const BEFORE = ALL.filter((migration) => migration.id < NEWEST);
 
-const LANGUAGE = "0070-channel-language";
-const WITH_LANGUAGE = loadMigrations().filter(
-  (migration) => migration.id <= LANGUAGE,
-);
-
-const BASE_URL = "0071-channel-base-url";
-const WITH_BASE_URL = loadMigrations().filter(
-  (migration) => migration.id <= BASE_URL,
+const COLUMNS = "0070-channel-language-base-url";
+const WITH_COLUMNS = loadMigrations().filter(
+  (migration) => migration.id <= COLUMNS,
 );
 
 const open: Database[] = [];
@@ -103,86 +99,65 @@ describe("0069 channels", () => {
   });
 });
 
-describe("0070 channel language", () => {
-  const insert = (db: Database, id: string, language?: string) => {
+describe("0070 channel language and base url", () => {
+  const insert = (
+    db: Database,
+    id: string,
+    columns: { language?: string; baseUrl?: string } = {},
+  ) => {
     const now = Date.now();
-    return language === undefined
-      ? db
-          .query(
-            "INSERT INTO channel (id, platform, name, target_kind, allowed_senders, secret, created_at, updated_at) VALUES (?, 'telegram', 'Bot', 'captain', '[]', x'00', ?, ?)",
-          )
-          .run(id, now, now)
-      : db
-          .query(
-            "INSERT INTO channel (id, platform, name, target_kind, allowed_senders, language, secret, created_at, updated_at) VALUES (?, 'telegram', 'Bot', 'captain', '[]', ?, x'00', ?, ?)",
-          )
-          .run(id, language, now, now);
+    const { language, baseUrl } = columns;
+    const names = ["id", "platform", "name", "target_kind", "allowed_senders"];
+    const values: (string | number)[] = [
+      id,
+      "telegram",
+      "Bot",
+      "captain",
+      "[]",
+    ];
+    if (language !== undefined) {
+      names.push("language");
+      values.push(language);
+    }
+    if (baseUrl !== undefined) {
+      names.push("base_url");
+      values.push(baseUrl);
+    }
+    names.push("secret", "created_at", "updated_at");
+    return db
+      .query(
+        `INSERT INTO channel (${names.join(", ")}) VALUES (${names.map((name) => (name === "secret" ? "x'00'" : "?")).join(", ")})`,
+      )
+      .run(...values, now, now);
   };
 
-  it("gives the channels that exist English, and a channel written with none English", async () => {
+  it("gives the channels that exist English and no address, and a channel written with neither the same", async () => {
     const db = await database();
     applyMigrations(db, ALL);
     insert(db, "before");
-    expect(applyMigrations(db, WITH_LANGUAGE)).toEqual([LANGUAGE]);
+    expect(applyMigrations(db, WITH_COLUMNS)).toEqual([COLUMNS]);
     insert(db, "after");
     expect(
-      db.query("SELECT id, language FROM channel ORDER BY id").all(),
+      db.query("SELECT id, language, base_url FROM channel ORDER BY id").all(),
     ).toEqual([
-      { id: "after", language: "en" },
-      { id: "before", language: "en" },
+      { id: "after", language: "en", base_url: null },
+      { id: "before", language: "en", base_url: null },
     ]);
   });
 
   it("holds Chinese or English and nothing else", async () => {
     const db = await database();
-    applyMigrations(db, WITH_LANGUAGE);
-    insert(db, "zh", "zh");
-    insert(db, "en", "en");
-    expect(() => insert(db, "fr", "fr")).toThrow(/CHECK/);
-    expect(() => insert(db, "empty", "")).toThrow(/CHECK/);
-  });
-
-  it("is not applied twice", async () => {
-    const db = await database();
-    applyMigrations(db, WITH_LANGUAGE);
-    expect(applyMigrations(db, WITH_LANGUAGE)).toEqual([]);
-  });
-});
-
-describe("0071 channel base url", () => {
-  const insert = (db: Database, id: string, baseUrl?: string) => {
-    const now = Date.now();
-    return baseUrl === undefined
-      ? db
-          .query(
-            "INSERT INTO channel (id, platform, name, target_kind, allowed_senders, secret, created_at, updated_at) VALUES (?, 'telegram', 'Bot', 'captain', '[]', x'00', ?, ?)",
-          )
-          .run(id, now, now)
-      : db
-          .query(
-            "INSERT INTO channel (id, platform, name, target_kind, allowed_senders, base_url, secret, created_at, updated_at) VALUES (?, 'weixin', 'Bot', 'captain', '[]', ?, x'00', ?, ?)",
-          )
-          .run(id, baseUrl, now, now);
-  };
-
-  it("leaves the channels that exist without an address, and a channel written with none without one", async () => {
-    const db = await database();
-    applyMigrations(db, WITH_LANGUAGE);
-    insert(db, "before");
-    expect(applyMigrations(db, WITH_BASE_URL)).toEqual([BASE_URL]);
-    insert(db, "after");
-    expect(
-      db.query("SELECT id, base_url FROM channel ORDER BY id").all(),
-    ).toEqual([
-      { id: "after", base_url: null },
-      { id: "before", base_url: null },
-    ]);
+    applyMigrations(db, WITH_COLUMNS);
+    insert(db, "zh", { language: "zh" });
+    insert(db, "en", { language: "en" });
+    expect(() => insert(db, "fr", { language: "fr" })).toThrow(/CHECK/);
+    expect(() => insert(db, "empty", { language: "" })).toThrow(/CHECK/);
   });
 
   it("keeps the address of a channel, as it was written", async () => {
     const db = await database();
-    applyMigrations(db, WITH_BASE_URL);
-    insert(db, "wx", "https://ilinkai.weixin.qq.com");
+    applyMigrations(db, WITH_COLUMNS);
+    insert(db, "wx", { baseUrl: "https://ilinkai.weixin.qq.com" });
     expect(
       db.query("SELECT base_url FROM channel WHERE id = 'wx'").get(),
     ).toEqual({
@@ -192,7 +167,7 @@ describe("0071 channel base url", () => {
 
   it("is not applied twice", async () => {
     const db = await database();
-    applyMigrations(db, WITH_BASE_URL);
-    expect(applyMigrations(db, WITH_BASE_URL)).toEqual([]);
+    applyMigrations(db, WITH_COLUMNS);
+    expect(applyMigrations(db, WITH_COLUMNS)).toEqual([]);
   });
 });
