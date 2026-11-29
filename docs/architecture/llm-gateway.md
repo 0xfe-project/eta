@@ -72,12 +72,12 @@ action: `refresh` (check all accounts and read quota), `loginStart`, `loginPoll`
 
 ## State directory
 
-`<data directory>/llm/`: `auths/` (CPA's credential files, same format as with the Go gateway, reused as is), `models.json` (models seen, format reused), `config.yaml` (rewritten on every start, whose `api-keys` is the single source of truth for API keys, don't edit by hand).
+`<data directory>/llm/`: `auths/` (CPA's credential files, same format as with the Go gateway, reused as is), `models.json` (models seen, format reused), `config.yaml` (rewritten on every start, whose `api-keys` is the single source of truth for API keys, don't edit by hand; `server.server-id`, the identity CPA gives itself on its first start, is carried over).
 
 ## Build and test
 
 No build needed: `bun install` installs `@cpajs/cpa-lite` and the CPA binary for the current platform. Upgrading CPA means upgrading the `@cpajs/cpa-lite` version in `apps/eta/package.json` (it pins one CPA version), then running the tests below.
 
 - **State derivation** (`apps/eta/test/llm-state.test.ts`, pure functions): mapping the cooldown view to account state and model state, Codex credential file format and plan names.
-- **Gateway against real CPA** (`apps/eta/test/llm-gateway.test.ts`, fake Google and OpenAI logins): Google AI Studio key validation (empty, invalid, duplicate), account and models appearing after writing the config, checks, disable and enable, still there after a restart, models kept as unavailable after removal; the Go gateway's `providers.json` migrating into the config; Codex device-code login becoming a CPA credential file, models coming online, disable and removal; CPA restarting after SIGKILL with a notification, and the `/v1` key and management client working on the new process.
+- **Gateway against real CPA** (`apps/eta/test/llm-gateway.test.ts`, fake Google and OpenAI logins): Google AI Studio key validation (empty, invalid, duplicate), account and models appearing after writing the config, checks, disable and enable, still there after a restart, models kept as unavailable after removal; CPA's `server-id` the same after a restart; the Go gateway's `providers.json` migrating into the config; Codex device-code login becoming a CPA credential file, models coming online, disable and removal; CPA restarting after SIGKILL with a notification, and the `/v1` key and management client working on the new process.
 - **Host tests** (`apps/eta/test/llm.test.ts`, real CPA, fake upstream): the `llm` target and models coming online, streaming generation via `host.server.models` and getting tokens, usage recorded with provider `llm`, stopping midway cancels the upstream, an upstream 500/429 fails only that generation.

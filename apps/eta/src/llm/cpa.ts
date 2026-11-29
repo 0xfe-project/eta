@@ -7,7 +7,8 @@
  * leaves this process (agents get keys of their own, checked in `runtime.ts`); its management
  * API takes a key cpajs makes up and keeps behind `server.client()`. The config is written on
  * every launch: the settings below, the API keys the previous run kept in it (`api-keys`,
- * changed at runtime through the management API), and the test overrides. CPA cannot outlive
+ * changed at runtime through the management API), the identity CPA gave itself in it
+ * (`server.server-id`), and the test overrides. CPA cannot outlive
  * the host (cpajs's launcher).
  *
  * When CPA exits on its own it is started again, on whatever port is free: `client` and
@@ -169,6 +170,11 @@ async function launch(
     ...(binaryPath === undefined ? {} : { binaryPath }),
     host: "127.0.0.1",
     config: ({ existing }) => ({
+      // CPA (v8.1 on) writes a UUID here on its first start and reads it on every other; left
+      // out, every start of the host would make it a new deployment.
+      ...(typeof existing?.server?.["server-id"] === "string"
+        ? { server: { "server-id": existing.server["server-id"] } }
+        : {}),
       access: { "api-keys": [accessKey] },
       management: {
         "disable-control-panel": true,
