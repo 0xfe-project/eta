@@ -615,6 +615,7 @@ export class ChannelService {
           return httpResponse(
             response.status,
             new Uint8Array(await response.arrayBuffer()),
+            response.headers,
           );
         }
         const response = await safeFetch(url, {
@@ -632,7 +633,7 @@ export class ChannelService {
           userAgent: USER_AGENT,
           maxBodyBytes: init.maxBytes ?? MAX_BODY_BYTES,
         });
-        return httpResponse(response.status, response.body);
+        return httpResponse(response.status, response.body, response.headers);
       } catch (error) {
         if (timeout.aborted && owner?.aborted !== true)
           throw new ChannelTimeoutError(
@@ -1403,8 +1404,8 @@ export class ChannelService {
   }
 }
 
-function httpResponse(status: number, bytes: Uint8Array) {
-  return { status, bytes, text: new TextDecoder().decode(bytes) };
+function httpResponse(status: number, bytes: Uint8Array, headers: Headers) {
+  return { status, bytes, headers, text: new TextDecoder().decode(bytes) };
 }
 
 /**

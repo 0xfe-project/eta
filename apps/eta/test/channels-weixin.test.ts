@@ -29,11 +29,12 @@ import type {
 import type { ChannelFetch } from "../src/channels/service";
 import type { ChannelsTuning } from "../src/product";
 import { Buffer } from "node:buffer";
-import { createHash } from "node:crypto";
+import { createDecipheriv, createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createDecisions } from "../src/channels/decisions";
+import { createWeixinAdapter } from "../src/channels/weixin";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
 import { call, gate, HANG, say, scriptedModels } from "./support/models";
@@ -66,7 +67,13 @@ interface Call {
   url: string;
   headers: Record<string, string>;
   body: Record<string, any>;
+  /** The body of a request that carries bytes (the CDN upload). */
+  raw: Uint8Array | undefined;
 }
+
+/** Where the gateway says to upload, and what it signs the address with (which must never be repeated). */
+const CDN = "https://novac2c.cdn.weixin.qq.com/c2c";
+const SIGNATURE = "SIGNED-secret-0123";
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status });
@@ -95,7 +102,14 @@ function gateway(token = TOKEN) {
   /** The `context_token` the gateway accepts for each sender: the latest it issued. */
   const contexts = new Map<string, string>();
   /** An empty `getupdates` is held until the client gives up, as the real one is held up to 35 s. */
-  const state = { hold: false, ticket: "ticket-1" };
+  const state = {
+    hold: false,
+    ticket: "ticket-1",
+    /** What `getuploadurl` gives: the whole address, or only the parameter. */
+    upload: "full" as "full" | "param",
+    /** The address `getuploadurl` gives, when it is not the CDN's. */
+    uploadUrl: undefined as string | undefined,
+  };
   const gw = {
     inbox,
     calls,
@@ -113,18 +127,35 @@ function gateway(token = TOKEN) {
     },
     fetch: (async (url, init) => {
       const endpoint = new URL(url).pathname.split("/").at(-1)!;
+      const raw = typeof init.body === "string" ? undefined : init.body;
       const body = JSON.parse(
-        (init.body as string | undefined) ?? "{}",
+        raw === undefined ? ((init.body as string | undefined) ?? "{}") : "{}",
       ) as Record<string, any>;
-      calls.push({ endpoint, url, headers: init.headers, body });
+      calls.push({ endpoint, url, headers: init.headers, body, raw });
       const failure = fail.get(endpoint)?.();
       if (failure instanceof Error) throw failure;
       if (failure !== undefined) return failure;
+      // The CDN takes no token and answers with the reference of what it kept.
+      if (endpoint === "upload")
+        return new Response(null, {
+          status: 200,
+          headers: { "x-encrypted-param": "download-ref-1" },
+        });
       if (init.headers.Authorization !== `Bearer ${token}`)
         return json({ ret: -14, errcode: -14, errmsg: "session timeout" });
       if (endpoint === "getconfig")
         return json({ ret: 0, typing_ticket: state.ticket });
       if (endpoint === "sendtyping") return json({ ret: 0 });
+      if (endpoint === "getuploadurl")
+        return json(
+          state.upload === "param"
+            ? { upload_param: "up-param-1" }
+            : {
+                upload_full_url:
+                  state.uploadUrl ??
+                  `${CDN}/upload?encrypted_query_param=${SIGNATURE}&filekey=${body.filekey}`,
+              },
+        );
       if (endpoint === "sendmessage") {
         const msg = body.msg as { to_user_id: string; context_token?: string };
         return msg.context_token === contexts.get(msg.to_user_id)
@@ -153,13 +184,25 @@ function gateway(token = TOKEN) {
     }) as ChannelFetch,
     of: (endpoint: string): Call[] =>
       calls.filter((sent) => sent.endpoint === endpoint),
+    /** The item of each `sendmessage`, in order. */
+    items: (): Record<string, any>[] =>
+      calls
+        .filter((sent) => sent.endpoint === "sendmessage")
+        .map((sent) => sent.body.msg.item_list[0]),
+    /** The endpoints asked for, leaving out reading and "typing". */
+    flow: (): string[] =>
+      calls
+        .map((sent) => sent.endpoint)
+        .filter(
+          (name) => !["getupdates", "getconfig", "sendtyping"].includes(name),
+        ),
     /** What the bot said: the text of each `sendmessage`, with who it went to. */
     sent: (): { to: string; text: string; context: string | undefined }[] =>
       calls
         .filter((sent) => sent.endpoint === "sendmessage")
         .map((sent) => ({
           to: sent.body.msg.to_user_id,
-          text: sent.body.msg.item_list[0].text_item.text,
+          text: sent.body.msg.item_list[0].text_item?.text ?? "",
           context: sent.body.msg.context_token,
         })),
   };
@@ -1292,50 +1335,343 @@ describe("deciding a task draft by command", () => {
 });
 
 describe("sending a file", () => {
-  it("leaves the file in the conversation, says in Chinese that WeChat cannot take it, and tells the agent it was not sent", async () => {
+  const MB = 1024 * 1024;
+  const PNG = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const PDF = Buffer.from("%PDF-1.4 a file that is not a picture, 40 bytes");
+  const padded = (size: number) => Math.ceil((size + 1) / 16) * 16;
+
+  /** A turn in which the agent sends these files in turn; the tool results it saw are kept. */
+  async function turn(
+    files: Record<string, Uint8Array>,
+    calls: Record<string, unknown>[],
+    gw = gateway(),
+  ) {
     const results: string[] = [];
-    let step = 0;
+    let next = 0;
     const { models } = scriptedModels((request) => {
       if (request.lastRole === "toolResult") results.push(request.last);
-      return step++ === 0
-        ? call("send_file", { path: "chart.png", caption: "the chart" })
+      return next < calls.length
+        ? call("send_file", calls[next++]!)
         : say("ok");
     });
-    const t = await setup(gateway(), {}, { models });
+    const t = await setup(gw, {}, { models });
     const dir = await tempDir("eta-project-");
-    await writeFile(join(dir, "chart.png"), Buffer.from("png bytes"));
+    for (const [name, bytes] of Object.entries(files))
+      await writeFile(join(dir, name), bytes);
     const project = await t.w.project({ path: dir });
     const ada = await t.w.agent("Ada");
     const group = await t.w.group(project.id, [ada.id], "login");
     await t.w.watch(group.id);
-    await t.add({
-      target: { kind: "group", id: group.id },
-      language: "zh",
+    const channel = await t.add({ target: { kind: "group", id: group.id } });
+    await t.channels.tick();
+    return { t, results, group, channel };
+  }
+  const start = async (t: Awaited<ReturnType<typeof setup>>, id = 1) => {
+    t.gw.push(dm(id, ANN, "send me the file"));
+    await t.channels.tick();
+  };
+  /** What the CDN got, taken back to the file with the key `getuploadurl` was given. */
+  const decrypted = (t: Awaited<ReturnType<typeof setup>>) => {
+    const key = Buffer.from(t.gw.of("getuploadurl")[0]!.body.aeskey, "hex");
+    const decipher = createDecipheriv("aes-128-ecb", key, null);
+    return Buffer.concat([
+      decipher.update(t.gw.of("upload")[0]!.raw!),
+      decipher.final(),
+    ]);
+  };
+
+  it("sends a picture the way the official client does: the upload address, the ciphertext to the CDN, then the caption and an image item", async () => {
+    const { t, results, channel } = await turn({ "chart.png": PNG }, [
+      { path: "chart.png", caption: "the chart" },
+    ]);
+    await start(t);
+    await until(() => t.gw.of("sendmessage").length === 3);
+    expect(t.gw.flow()).toEqual([
+      "getuploadurl",
+      "upload",
+      "sendmessage",
+      "sendmessage",
+      "sendmessage",
+    ]);
+    const [ask] = t.gw.of("getuploadurl");
+    expect(ask!.url).toBe(`${BASE}/ilink/bot/getuploadurl`);
+    expect(ask!.headers.Authorization).toBe(`Bearer ${TOKEN}`);
+    expect(ask!.body).toMatchObject({
+      media_type: 1,
+      to_user_id: ANN,
+      rawsize: PNG.length,
+      rawfilemd5: createHash("md5").update(PNG).digest("hex"),
+      filesize: padded(PNG.length),
+      no_need_thumb: true,
+      base_info: { channel_version: "2.4.6" },
     });
-    await t.channels.tick();
-    t.gw.push(dm(1, ANN, "send me the chart"));
-    await t.channels.tick();
-    await until(() => t.gw.sent().length === 2);
-    // The file is in the conversation, the agent is told it did not go, and the sender is told too.
-    expect(
-      t.w
-        .rows(group.id)
-        .filter((row) => row.author === "agent" && row.data.attachments),
-    ).toHaveLength(1);
-    expect(results[0]).toContain("chart.png is in the conversation");
-    expect(results[0]).toMatch(
-      /Not sent to the chat app: WeChat cannot receive files/,
+    expect(ask!.body.filekey).toMatch(/^[0-9a-f]{32}$/);
+    expect(ask!.body.aeskey).toMatch(/^[0-9a-f]{32}$/);
+    expect(ask!.body.thumb_rawsize).toBeUndefined();
+
+    // The CDN gets the address the gateway gave, the ciphertext, and not the token.
+    const [up] = t.gw.of("upload");
+    expect(up!.url).toBe(
+      `${CDN}/upload?encrypted_query_param=${SIGNATURE}&filekey=${ask!.body.filekey}`,
     );
-    expect(results[0]).not.toContain("Also sent");
-    expect(t.gw.sent()[0]).toMatchObject({
-      to: ANN,
-      text: expect.stringMatching(/^该渠道暂不支持发文件,chart\.png 没有发出/),
+    expect(up!.headers).toEqual({ "Content-Type": "application/octet-stream" });
+    expect(up!.raw!.length).toBe(padded(PNG.length));
+    expect(Buffer.from(up!.raw!).equals(PNG)).toBe(false);
+    expect(decrypted(t).equals(PNG)).toBe(true);
+
+    const [caption, image] = t.gw.items();
+    expect(caption).toEqual({ type: 1, text_item: { text: "the chart" } });
+    expect(image).toEqual({
+      type: 2,
+      image_item: {
+        media: {
+          encrypt_query_param: "download-ref-1",
+          // The base64 of the key's hex text, as the official client writes it.
+          aes_key: Buffer.from(ask!.body.aeskey).toString("base64"),
+          encrypt_type: 1,
+        },
+        mid_size: padded(PNG.length),
+      },
+    });
+    for (const sent of t.gw.of("sendmessage").slice(0, 2))
+      expect(sent.body.msg).toMatchObject({
+        from_user_id: "",
+        to_user_id: ANN,
+        message_type: 2,
+        message_state: 2,
+        context_token: "ctx-1",
+      });
+    expect(t.gw.sent()[2]!.text).toBe("ok");
+    expect(results[0]).toContain(
+      "Also sent to the sender's direct chat on WeChat",
+    );
+    expect(t.view(channel.id).lastError).toBeNull();
+  });
+
+  it("sends anything else as a file item, with its name and its length, and no caption message when there is none", async () => {
+    const { t } = await turn({ "report.pdf": PDF }, [{ path: "report.pdf" }]);
+    await start(t);
+    await until(() => t.gw.of("sendmessage").length === 2);
+    expect(t.gw.flow()).toEqual([
+      "getuploadurl",
+      "upload",
+      "sendmessage",
+      "sendmessage",
+    ]);
+    expect(t.gw.of("getuploadurl")[0]!.body).toMatchObject({
+      media_type: 3,
+      rawsize: PDF.length,
+      filesize: padded(PDF.length),
+    });
+    expect(decrypted(t).equals(PDF)).toBe(true);
+    expect(t.gw.items()[0]).toEqual({
+      type: 4,
+      file_item: {
+        media: {
+          encrypt_query_param: "download-ref-1",
+          aes_key: Buffer.from(
+            t.gw.of("getuploadurl")[0]!.body.aeskey,
+          ).toString("base64"),
+          encrypt_type: 1,
+        },
+        file_name: "report.pdf",
+        len: String(PDF.length),
+      },
     });
     expect(t.gw.sent()[1]!.text).toBe("ok");
-    // No file request went to the gateway: only `sendmessage`, the reading calls and "typing".
-    expect(new Set(t.gw.calls.map((sent) => sent.endpoint))).toEqual(
-      new Set(["getupdates", "getconfig", "sendtyping", "sendmessage"]),
+  });
+
+  it("uploads to the default CDN with the upload_param when the gateway gives no whole address", async () => {
+    const gw = gateway();
+    gw.state.upload = "param";
+    const { t } = await turn(
+      { "report.pdf": PDF },
+      [{ path: "report.pdf" }],
+      gw,
     );
+    await start(t);
+    await until(() => t.gw.of("sendmessage").length === 2);
+    const filekey = t.gw.of("getuploadurl")[0]!.body.filekey;
+    expect(t.gw.of("upload")[0]!.url).toBe(
+      `${CDN}/upload?encrypted_query_param=up-param-1&filekey=${filekey}`,
+    );
+  });
+
+  it("sends a second file after the first, in the order the agent sent them", async () => {
+    const { t } = await turn({ "chart.png": PNG, "report.pdf": PDF }, [
+      { path: "chart.png" },
+      { path: "report.pdf" },
+    ]);
+    await start(t);
+    await until(() => t.gw.of("sendmessage").length === 3);
+    expect(t.gw.items().map((item) => item.type)).toEqual([2, 4, 1]);
+  });
+
+  it("refuses a file over 100 MB in the adapter, before any request", async () => {
+    const requests: string[] = [];
+    const reply = (body: unknown) => ({
+      status: 200,
+      text: JSON.stringify(body),
+      bytes: new Uint8Array(),
+      headers: new Headers(),
+    });
+    const session = await createWeixinAdapter().open({
+      token: TOKEN,
+      baseUrl: BASE,
+      cursor: "buf-0",
+      warn: () => undefined,
+      http: async (url) => {
+        requests.push(url);
+        return reply({
+          ret: 0,
+          msgs: [dm(1, ANN, "hi")],
+          get_updates_buf: "buf-1",
+        });
+      },
+    });
+    await session.poll("buf-0");
+    const before = requests.length;
+    await expect(
+      session.sendFile!(
+        ANN,
+        {
+          name: "big.bin",
+          contentType: "application/octet-stream",
+          bytes: new Uint8Array(100 * MB + 1),
+        },
+        "",
+      ),
+    ).rejects.toThrow(/101 MB is over the 100 MB/);
+    expect(requests.length).toBe(before);
+  });
+
+  it("sends nothing for a sender who has not written since eta started, and says why", async () => {
+    const t = await setup();
+    const { agents, group, channel } = await t.withMembers(["Ada"]);
+    void agents;
+    const outcome = await t.channels.sendFile(
+      { kind: "group", id: group.id },
+      { channelId: channel.id, senderId: ANN },
+      { name: "a.txt", contentType: "text/plain", bytes: new Uint8Array(3) },
+      "",
+    );
+    expect(outcome).toMatchObject({ sent: false, failed: true });
+    expect(t.view(channel.id).lastError).toMatch(/no context_token/);
+    expect(t.gw.flow()).toEqual([]);
+  });
+
+  /** A sender who has written, answered once, and a file sent to them by the service directly (a later good send would clear the error). */
+  async function direct(gw = gateway()) {
+    const { models } = scriptedModels(() => say("ok"));
+    const t = await setup(gw, {}, { models });
+    const { group, channel } = await t.withMembers(["Ada"]);
+    t.gw.push(dm(1, ANN, "hi"));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 1);
+    const before = t.gw.flow().length;
+    const send = (caption = "") =>
+      t.channels.sendFile(
+        { kind: "group", id: group.id },
+        { channelId: channel.id, senderId: ANN },
+        { name: "report.pdf", contentType: "application/pdf", bytes: PDF },
+        caption,
+      );
+    /** The requests the file made. */
+    const flow = () => t.gw.flow().slice(before);
+    return { t, channel, send, flow };
+  }
+  /** The error the channel shows and the outcome the agent is told: neither holds the token or a signed address. */
+  const clean = (texts: string[]) => {
+    for (const text of texts) {
+      expect(text).not.toContain(TOKEN);
+      expect(text).not.toContain(SIGNATURE);
+    }
+  };
+
+  it("keeps a CDN refusal as the channel's error, with no token and no signed address, and sends no message", async () => {
+    const { t, channel, send, flow } = await direct();
+    t.gw.fail.set("upload", () => new Response("no", { status: 403 }));
+    const outcome = await send("the report");
+    expect(outcome).toMatchObject({ sent: false, failed: true });
+    expect(flow()).toEqual(["getuploadurl", "upload"]);
+    const view = t.view(channel.id);
+    expect(view.status).toBe("connected");
+    expect(view.lastError).toMatch(
+      /File not sent.*CDN refused the upload \(HTTP 403\)/,
+    );
+    clean([view.lastError!, JSON.stringify(outcome), t.warnings.join("\n")]);
+  });
+
+  it("tries a failing CDN three times, and an address in the error is not repeated", async () => {
+    const { t, channel, send } = await direct();
+    t.gw.fail.set(
+      "upload",
+      () => new Error(`connect ECONNRESET ${CDN}/upload?x=${SIGNATURE}`),
+    );
+    const outcome = await send();
+    expect(t.gw.of("upload")).toHaveLength(3);
+    expect(t.view(channel.id).lastError).toMatch(/failed after 3 tries/);
+    clean([
+      t.view(channel.id).lastError!,
+      JSON.stringify(outcome),
+      t.warnings.join("\n"),
+    ]);
+  });
+
+  it("tries a CDN that answers 500 three times, then reports it", async () => {
+    const { t, channel, send, flow } = await direct();
+    t.gw.fail.set("upload", () => new Response("", { status: 500 }));
+    await send();
+    expect(t.gw.of("upload")).toHaveLength(3);
+    expect(flow()).toEqual(["getuploadurl", "upload", "upload", "upload"]);
+    expect(t.view(channel.id).lastError).toMatch(
+      /failed after 3 tries: HTTP 500/,
+    );
+  });
+
+  it("does not upload to an address that is not https under weixin.qq.com, and does not repeat it", async () => {
+    const gw = gateway();
+    gw.state.uploadUrl = `https://evil.example.com/upload?sig=${SIGNATURE}`;
+    const { t, channel, send } = await direct(gw);
+    const outcome = await send();
+    expect(t.gw.of("upload")).toEqual([]);
+    const error = t.view(channel.id).lastError!;
+    expect(error).toMatch(/not https under weixin\.qq\.com/);
+    expect(error).not.toContain("evil.example.com");
+    clean([error, JSON.stringify(outcome), t.warnings.join("\n")]);
+  });
+
+  it("keeps a refusal of getuploadurl as the channel's error and uploads nothing", async () => {
+    const { t, channel, send } = await direct();
+    t.gw.fail.set("getuploadurl", () =>
+      json({ ret: 1, errmsg: `quota used up for ${TOKEN}` }),
+    );
+    const outcome = await send();
+    expect(outcome).toMatchObject({ sent: false, failed: true });
+    expect(t.gw.of("upload")).toEqual([]);
+    expect(t.view(channel.id).lastError).toMatch(/getuploadurl failed/);
+    expect(t.view(channel.id).lastError).not.toContain(TOKEN);
+    expect(JSON.stringify(outcome)).not.toContain(TOKEN);
+  });
+
+  it("sends nothing to WeChat for a turn the user started in eta: the file is only in the conversation", async () => {
+    const { t, results, group } = await turn({ "chart.png": PNG }, [
+      { path: "chart.png" },
+    ]);
+    const typed = await t.w.send(group.id, "typed in eta");
+    await t.w.settled(group.id, typed.replies[0]!.id);
+    await until(
+      () =>
+        t.w
+          .rows(group.id)
+          .filter((row) => row.author === "agent" && row.data.attachments)
+          .length === 1,
+    );
+    expect(results[0]).toContain("Not sent to a chat app");
+    expect(t.gw.flow()).toEqual([]);
   });
 });
 

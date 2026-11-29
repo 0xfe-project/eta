@@ -131,6 +131,8 @@ interface ChannelHttpResponse {
   text: string;
   /** The body as it came. */
   bytes: Uint8Array;
+  /** The response headers. */
+  headers: Headers;
 }
 
 /** The request function an adapter gets: the user's proxy and private-network setting, a deadline, and stop. */

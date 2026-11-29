@@ -3144,6 +3144,7 @@ describe("sending a file", () => {
             result: { id: BOT_ID, is_bot: true },
           }),
           bytes: new Uint8Array(),
+          headers: new Headers(),
         };
       },
     });

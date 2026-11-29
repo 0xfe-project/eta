@@ -19,6 +19,13 @@
  *   eta started cannot be answered, and the send says so.
  * - WeChat has no buttons and no command menu, and shows no Markdown: text goes out as it is, in pieces of at
  *   most `textChunkLimit` (4000).
+ * - A file goes the way the official client sends one: `getuploadurl` with the sizes, the md5 and a random key, the
+ *   file encrypted with AES-128-ECB and posted to the CDN address that gives (`upload_full_url`, else the default
+ *   CDN with `upload_param`), whose `x-encrypted-param` header is the download reference; then one `sendmessage`
+ *   with the caption as text (when there is one) and one with an `image_item` or a `file_item`. The `aes_key` of
+ *   an item is the base64 of the key's *hex text*. The source has no limit for sending; the 100 MB here is the
+ *   one size it names (for receiving). The CDN address is the gateway's to give, so it must pass the same test as
+ *   the gateway address, and it is never put in an error: it is signed.
  * - "Typing" is `sendtyping` with a `typing_ticket` that `getconfig` gives for the sender (the official client
  *   keeps one per sender and asks again within a day; no ticket, no mark). Status 1 shows it, 2 takes it away.
  * - `notifystart` and `notifystop` are not called: nothing in the official source makes `getupdates` depend on
@@ -27,11 +34,17 @@
 import type {
   ChannelAdapter,
   ChannelEvent,
+  ChannelFile,
   ChannelHttp,
   ChannelMessage,
 } from "./adapter";
 import { Buffer } from "node:buffer";
-import { randomBytes, randomUUID } from "node:crypto";
+import {
+  createCipheriv,
+  createHash,
+  randomBytes,
+  randomUUID,
+} from "node:crypto";
 import { ChannelAuthError, ChannelTimeoutError } from "./adapter";
 
 export const DEFAULT_BASE_URL = "https://ilinkai.weixin.qq.com";
@@ -64,6 +77,27 @@ const MESSAGE_FROM_BOT = 2;
 const STATE_FINISH = 2;
 const ITEM_TEXT = 1;
 const ITEM_VOICE = 3;
+const ITEM_IMAGE = 2;
+const ITEM_FILE = 4;
+/** `UploadMediaType` of `getuploadurl`. */
+const UPLOAD_IMAGE = 1;
+const UPLOAD_FILE = 3;
+/** Where the official client uploads when `getuploadurl` gives only an `upload_param`. */
+const DEFAULT_CDN_URL = "https://novac2c.cdn.weixin.qq.com/c2c";
+/** What the official client's table of extensions calls a picture. */
+const IMAGE_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/bmp",
+]);
+/** The one size the official source names (for receiving); it has no limit for sending. */
+const MAX_FILE_BYTES = 100 * 1024 * 1024;
+/** An upload of tens of MB takes longer than the usual request. */
+const UPLOAD_TIMEOUT_MS = 5 * 60_000;
+/** The official client tries a CDN upload up to this many times, and stops at once on a 4xx. */
+const UPLOAD_TRIES = 3;
 /** Visible ASCII: a token goes into a header, so nothing that could end it or start another. */
 const TOKEN_FORMAT = /^[\x21-\x7E]+$/;
 const SENDER_FORMAT = /^[\w.=-]+@im\.wechat$/;
@@ -102,6 +136,15 @@ interface WeixinReply {
   longpolling_timeout_ms?: number;
   /** From `getconfig`. */
   typing_ticket?: string;
+  /** From `getuploadurl`. */
+  upload_param?: string;
+  upload_full_url?: string;
+}
+
+interface WeixinMedia {
+  encrypt_query_param: string;
+  aes_key: string;
+  encrypt_type: 1;
 }
 
 /** A gateway address the token may be sent to: https, under weixin.qq.com, without credentials. A missing one is the default. */
@@ -223,6 +266,39 @@ export function createWeixinAdapter(
           TYPING_TIMEOUT_MS,
         );
       };
+      /** The `context_token` a sender can be answered with; there is none until they write. */
+      const contextOf = (to: string): string => {
+        const contextToken = tokens.get(to);
+        if (contextToken === undefined)
+          throw new Error(
+            "WeChat can only be answered after the sender has written to the bot since eta started: no context_token for them yet",
+          );
+        return contextToken;
+      };
+      const sendItem = async (
+        to: string,
+        contextToken: string,
+        item: Record<string, unknown>,
+      ) => {
+        await post(
+          http,
+          base,
+          token,
+          "sendmessage",
+          {
+            msg: {
+              from_user_id: "",
+              to_user_id: to,
+              client_id: `eta-weixin-${randomUUID()}`,
+              message_type: MESSAGE_FROM_BOT,
+              message_state: STATE_FINISH,
+              item_list: [item],
+              context_token: contextToken,
+            },
+          },
+          SEND_TIMEOUT_MS,
+        );
+      };
       let nextTimeoutMs = initialLongPollMs;
       const getUpdates = async (cursor: string, timeoutMs: number) => {
         const reply = await post(
@@ -296,34 +372,152 @@ export function createWeixinAdapter(
         // Only a ticket already asked for: a mark that was never shown has nothing to take away.
         stopTyping: async (to) =>
           typing(to, TYPING_CANCEL, tickets.get(to)?.ticket ?? ""),
-        send: async (to, text) => {
-          const contextToken = tokens.get(to);
-          if (contextToken === undefined)
+        send: async (to, text) =>
+          sendItem(to, contextOf(to), {
+            type: ITEM_TEXT,
+            text_item: { text },
+          }),
+        sendFile: async (to, file, caption) => {
+          // Nothing is asked of the gateway for a sender who cannot be answered or a file that is too big.
+          const contextToken = contextOf(to);
+          if (file.bytes.byteLength > MAX_FILE_BYTES)
             throw new Error(
-              "WeChat can only be answered after the sender has written to the bot since eta started: no context_token for them yet",
+              `${Math.ceil(file.bytes.byteLength / (1024 * 1024))} MB is over the ${MAX_FILE_BYTES / (1024 * 1024)} MB eta sends to WeChat`,
             );
-          await post(
-            http,
-            base,
-            token,
-            "sendmessage",
-            {
-              msg: {
-                from_user_id: "",
-                to_user_id: to,
-                client_id: `eta-weixin-${randomUUID()}`,
-                message_type: MESSAGE_FROM_BOT,
-                message_state: STATE_FINISH,
-                item_list: [{ type: ITEM_TEXT, text_item: { text } }],
-                context_token: contextToken,
-              },
-            },
-            SEND_TIMEOUT_MS,
+          const image = IMAGE_TYPES.has(file.contentType);
+          const media = await upload(http, base, token, to, file, image);
+          if (caption !== "")
+            await sendItem(to, contextToken, {
+              type: ITEM_TEXT,
+              text_item: { text: caption },
+            });
+          await sendItem(
+            to,
+            contextToken,
+            image
+              ? {
+                  type: ITEM_IMAGE,
+                  image_item: { media: media.ref, mid_size: media.cipherSize },
+                }
+              : {
+                  type: ITEM_FILE,
+                  file_item: {
+                    media: media.ref,
+                    file_name: file.name,
+                    len: String(file.bytes.byteLength),
+                  },
+                },
           );
         },
       };
     },
   };
+}
+
+/** An address the gateway gave for a CDN upload: https, under weixin.qq.com, without credentials. It is signed, so it is never quoted. */
+function cdnUrlOf(raw: string): string {
+  const refused = new Error(
+    "WeChat gave an upload address that is not https under weixin.qq.com, so the file was not uploaded",
+  );
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw refused;
+  }
+  if (
+    url.protocol !== "https:" ||
+    (url.hostname !== "weixin.qq.com" &&
+      !url.hostname.endsWith(".weixin.qq.com")) ||
+    url.username !== "" ||
+    url.password !== ""
+  )
+    throw refused;
+  return url.href;
+}
+
+/**
+ * Put a file on WeChat's CDN, encrypted: what `getuploadurl` is asked, the AES-128-ECB ciphertext posted, and the
+ * reference to put in the message. The CDN gets no token. Nothing thrown holds the CDN address.
+ */
+async function upload(
+  http: ChannelHttp,
+  base: string,
+  token: string,
+  to: string,
+  file: ChannelFile,
+  image: boolean,
+): Promise<{ ref: WeixinMedia; cipherSize: number }> {
+  const key = randomBytes(16);
+  const cipher = createCipheriv("aes-128-ecb", key, null);
+  const ciphertext = Buffer.concat([cipher.update(file.bytes), cipher.final()]);
+  const filekey = randomBytes(16).toString("hex");
+  const reply = await post(
+    http,
+    base,
+    token,
+    "getuploadurl",
+    {
+      filekey,
+      media_type: image ? UPLOAD_IMAGE : UPLOAD_FILE,
+      to_user_id: to,
+      rawsize: file.bytes.byteLength,
+      rawfilemd5: createHash("md5").update(file.bytes).digest("hex"),
+      filesize: ciphertext.length,
+      no_need_thumb: true,
+      aeskey: key.toString("hex"),
+    },
+    SEND_TIMEOUT_MS,
+  );
+  const full = reply.upload_full_url?.trim() ?? "";
+  const param = reply.upload_param ?? "";
+  if (full === "" && param === "")
+    throw new Error("WeChat getuploadurl gave no upload address");
+  const target = cdnUrlOf(
+    full !== ""
+      ? full
+      : `${DEFAULT_CDN_URL}/upload?encrypted_query_param=${encodeURIComponent(param)}&filekey=${encodeURIComponent(filekey)}`,
+  );
+  let failure = "no answer";
+  for (let attempt = 1; attempt <= UPLOAD_TRIES; attempt += 1) {
+    let response;
+    try {
+      response = await http(target, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: ciphertext,
+        timeoutMs: UPLOAD_TIMEOUT_MS,
+      });
+    } catch (error) {
+      // What the network layer says may quote the address, which is signed.
+      failure =
+        error instanceof ChannelTimeoutError
+          ? error.message
+          : "the request failed";
+      continue;
+    }
+    if (response.status >= 400 && response.status < 500)
+      throw new Error(
+        `WeChat CDN refused the upload (HTTP ${response.status}): ${response.headers.get("x-error-message")?.slice(0, 200) ?? "no message"}`,
+      );
+    const encrypted = response.headers.get("x-encrypted-param");
+    if (response.status === 200 && encrypted !== null && encrypted !== "")
+      return {
+        ref: {
+          encrypt_query_param: encrypted,
+          aes_key: Buffer.from(key.toString("hex")).toString("base64"),
+          encrypt_type: 1,
+        },
+        cipherSize: ciphertext.length,
+      };
+    failure =
+      response.status === 200
+        ? "the answer had no x-encrypted-param"
+        : `HTTP ${response.status}`;
+  }
+  throw new Error(
+    `WeChat CDN upload failed after ${UPLOAD_TRIES} tries: ${failure}`,
+  );
 }
 
 /**
