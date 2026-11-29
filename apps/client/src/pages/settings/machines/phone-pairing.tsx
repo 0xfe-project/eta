@@ -157,7 +157,7 @@ export function PhonePairing(props: {
     if (!tailscaleUp())
       return {
         kind: "tailscale-missing",
-        installed: ts()?.installed ?? discovery() !== undefined,
+        installed: ts()?.installed ?? false,
       };
     return {
       kind: "local-only",
