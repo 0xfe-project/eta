@@ -1,4 +1,8 @@
-import type { ChannelView, WeixinLoginView } from "@eta/client-contracts";
+import type {
+  ChannelView,
+  ConversationSummary,
+  WeixinLoginView,
+} from "@eta/client-contracts";
 import { mount, signal, Text, UrlScheme, View, windowSize } from "nsh";
 import { ChannelForm } from "../../src/pages/settings/channels/channel-form";
 import { createHost, Host } from "../../src/services/host";
@@ -31,6 +35,24 @@ const saved: ChannelView = {
   updatedAt: 0,
 };
 
+// The one group the target menu can offer: "Launch".
+const launch: ConversationSummary = {
+  id: "g1",
+  projectId: "p1",
+  kind: "group",
+  name: "Launch",
+  archived: false,
+  stewardId: null,
+  participants: [],
+  lastSeq: 0,
+  readSeq: 0,
+  unread: 0,
+  preview: "",
+  lastMessageAt: null,
+  createdAt: 0,
+  updatedAt: 0,
+};
+
 function Fixture() {
   const host = createHost();
   const calls = signal<string[]>([]);
@@ -45,7 +67,18 @@ function Fixture() {
   };
   const pause = (ms: number) =>
     new Promise((resolve) => setTimeout(resolve, ms));
-  host.state.update((prev) => ({ ...prev, status: "open" }));
+  host.state.update((prev) => ({
+    ...prev,
+    status: "open",
+    targets: {
+      ...prev.targets,
+      conversations: {
+        sections: { list: [launch] },
+        revisions: {},
+        version: 0,
+      },
+    },
+  }));
   const stub = Object.assign(host, {
     call: async (
       _target: string,

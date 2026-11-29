@@ -20,6 +20,12 @@ async function chooseLanguage(app: App, language: string) {
   await app.press(`label:${language}`);
 }
 
+async function chooseTarget(app: App, target: string) {
+  await app.press("label:Target");
+  await app.waitFor(`label:${target}`);
+  await app.press(`label:${target}`);
+}
+
 async function form(scenario = "happy") {
   return await open(fixture, {
     ...SIZE,
@@ -155,4 +161,52 @@ test("a saved channel shows its own language and keeps its platform fixed", asyn
   expect(app.shows("label:Platform")).toBe(false);
   await chooseLanguage(app, "English");
   expect(app.shows("text:English")).toBe(true);
+});
+
+test("a new channel offers all three targets and starts on a new group", async () => {
+  const app = await form();
+  expect(app.shows("text:Create a new group")).toBe(true);
+  expect(app.shows("label:Target")).toBe(true);
+  await app.press("label:Target");
+  await app.waitFor("label:An existing group");
+  expect(app.shows("label:Create a new group")).toBe(true);
+  expect(app.shows("label:Captain's conversation")).toBe(true);
+  expect(app.shows("label:Choose a group")).toBe(false);
+});
+
+test("choosing an existing group brings its menu, and the group chosen is the target added", async () => {
+  const app = await form();
+  await chooseTarget(app, "An existing group");
+  await app.waitFor("label:Choose a group");
+  await app.press("label:Choose a group");
+  await app.waitFor("label:Launch");
+  await app.press("label:Launch");
+  expect(app.shows("text:Launch")).toBe(true);
+  await app.type("label:Name", "Ops");
+  await app.type("label:Bot token", "tg-token");
+  await app.press("label:Add channel");
+  await app.waitUntil(() => called(app, "add").length === 1);
+  expect(called(app, "add")[0]).toContain(
+    '"target":{"kind":"group","id":"g1"}',
+  );
+});
+
+test("choosing Captain's conversation shows the warning, and going back to a new group takes it away", async () => {
+  const app = await form();
+  const warning =
+    "text:External messages will appear in your own conversation with Captain";
+  expect(app.shows(warning)).toBe(false);
+  await chooseTarget(app, "Captain's conversation");
+  expect(app.shows(warning)).toBe(true);
+  await chooseTarget(app, "Create a new group");
+  expect(app.shows(warning)).toBe(false);
+});
+
+test("a saved channel's target menu has no new group in it", async () => {
+  const app = await form("edit");
+  expect(app.shows("text:Captain's conversation")).toBe(true);
+  await app.press("label:Target");
+  await app.waitFor("label:An existing group");
+  expect(app.shows("label:Create a new group")).toBe(false);
+  expect(app.shows("label:Captain's conversation")).toBe(true);
 });

@@ -17,9 +17,8 @@ import {
   row,
   SmoothScroll,
 } from "../../../components";
-import { CheckControl } from "../../../components/check-control";
 import { ToggleSwitch } from "../../../components/toggle-switch";
-import { control, icon, space, weight } from "../../../components/tokens";
+import { control, space, weight } from "../../../components/tokens";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { Callout, FormField } from "../../../ui";
@@ -48,7 +47,6 @@ import { WeixinConnect } from "./weixin-connect";
 
 /** The form scrolls inside the dialog when the window is shorter than it. */
 const bodyMaxHeight = 480;
-const optionRow = 40;
 
 type Kind = TargetChoice["kind"];
 
@@ -350,33 +348,27 @@ export function ChannelForm(props: {
               />
             </View>
           </FormField>
-          <View
-            role="radiogroup"
-            accessibilityLabel={uiText("channelTarget")}
-            style={{ gap: space[4] }}
-          >
+          <View style={{ gap: space[4] }}>
             <Label variant="small" weight={weight.strong}>
               {uiText("channelTarget")}
             </Label>
-            <Each of={kinds()} key={(kind) => kind}>
-              {(kind) => (
-                <CheckControl
-                  role="radio"
-                  label={uiText(kindLabel[kind()])}
-                  checked={target().kind === kind()}
-                  onChange={() => pick(kind())}
-                  size={icon.md}
-                  style={{
-                    ...row,
-                    minHeight: optionRow,
-                    gap: space[12],
-                    cursor: "pointer",
-                  }}
-                >
-                  <Label>{uiText(kindLabel[kind()])}</Label>
-                </CheckControl>
-              )}
-            </Each>
+            <ActionMenu
+              label={uiText("channelTarget")}
+              value={uiText(kindLabel[target().kind])}
+              triggerStyle={{
+                height: props.phone ? control.touch : control.md,
+              }}
+            >
+              <Each of={kinds()} key={(kind) => kind}>
+                {(kind) => (
+                  <ActionItem
+                    label={uiText(kindLabel[kind()])}
+                    checked={target().kind === kind()}
+                    onSelect={() => pick(kind())}
+                  />
+                )}
+              </Each>
+            </ActionMenu>
             <If when={target().kind === "new"}>
               <Label variant="small" tone="muted">
                 {uiText("channelTargetNewHint", {
