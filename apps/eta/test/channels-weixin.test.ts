@@ -22,6 +22,9 @@
  *   of the same conversation reach a WeChat sender under a line that says who wrote it, and what a WeChat sender
  *   writes reaches the other channel's senders and not the WeChat sender's own channel (Telegram is a small fake
  *   of the Bot API here, so no real bot or WeChat account has been used).
+ * - The `context_token` of a sender is kept sealed by the host for a sender on the list, so a restart of eta (a new
+ *   host on the same data) still answers them; a refusal of a restored token drops it and the sender is as one who
+ *   has not written; the tokens go with a sender who leaves the list, another account, or the channel.
  * - Deciding a draft: `/accept <code>` and `/discard <code>` do what the buttons do elsewhere, for the draft the
  *   code names and no other; with no code, the one draft that waits; several are listed and left alone; a code that
  *   names nothing says so; a sender who is not listed changes nothing.
@@ -2728,5 +2731,194 @@ describe("a WeChat sender eta cannot send to yet", () => {
       expect(t.gw.sent().at(-1)!.to).toBe(ANN);
       expect(t.gw.sent().at(-1)!.text).toContain("for Ann");
     });
+  });
+});
+
+describe("a WeChat sender's context_token across a restart of eta", () => {
+  type Rig = Awaited<ReturnType<typeof setup>>;
+  const stored = (t: Rig) =>
+    t.w.host.db
+      .query<{ sender_id: string; secret: Uint8Array }, []>(
+        "SELECT kind AS sender_id, value AS secret FROM credential WHERE integration = 'weixin' ORDER BY kind",
+      )
+      .all();
+  const answering = () => scriptedModels(() => say("on it")).models;
+  /** Ann writes once and is answered; Bo is on the list and has not written. */
+  async function wrote() {
+    const gw = gateway();
+    const t = await setup(gw, {}, { models: answering() });
+    const channel = await t.add({ allowedSenders: [ANN, BO] });
+    await t.channels.tick();
+    gw.push(dm(1, ANN, "hello"));
+    await t.channels.tick();
+    await until(() => gw.sent().length === 1);
+    return { gw, t, channel };
+  }
+  /** eta stops and starts again on the same data: a new host, so a new adapter with nothing in memory. */
+  async function restarted(gw: Gateway, first: Rig) {
+    await first.w.host.close();
+    const t = await setup(
+      gw,
+      {},
+      { models: answering(), dataDir: first.w.host.dataDir },
+    );
+    await t.channels.tick();
+    return t;
+  }
+
+  it("keeps the token of a sender who wrote, sealed, and shows it in no view", async () => {
+    const { t, channel } = await wrote();
+    const rows = stored(t);
+    expect(rows.map((row) => row.sender_id)).toEqual([ANN]);
+    expect(Buffer.from(rows[0]!.secret).toString("latin1")).not.toContain(
+      "ctx-1",
+    );
+    expect(JSON.stringify(t.channels.list())).not.toContain("ctx-1");
+    expect(t.warnings.join("\n")).not.toContain("ctx-1");
+    expect(t.view(channel.id)).toMatchObject({ unreachableSenders: [BO] });
+    // A newer message replaces it, in one row.
+    t.gw.push(dm(2, ANN, "again"));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 2);
+    expect(stored(t)).toHaveLength(1);
+  });
+
+  it("does not keep the token of a sender who is not on the list", async () => {
+    const t = await setup(gateway(), {}, { models: answering() });
+    await t.add();
+    await t.channels.tick();
+    t.gw.push(dm(1, BO, "let me in"));
+    await t.channels.tick();
+    await until(() => t.view(t.channels.list()[0]!.id).droppedCount === 1);
+    expect(stored(t)).toEqual([]);
+  });
+
+  it("answers a sender who has not written since eta restarted, with the token it kept", async () => {
+    const { gw, t, channel } = await wrote();
+    const second = await restarted(gw, t);
+    expect(second.view(channel.id)).toMatchObject({
+      status: "connected",
+      lastError: null,
+      unreachableSenders: [BO],
+    });
+    const before = gw.sent().length;
+    const told = await second.channels.sendFile(
+      { kind: "captain" },
+      { channelId: channel.id, senderId: ANN },
+      { name: "a.txt", contentType: "text/plain", bytes: new Uint8Array(3) },
+      "",
+    );
+    expect(told).toMatchObject({ sent: true });
+    expect(gw.sent().slice(before).at(-1)).toMatchObject({
+      to: ANN,
+      context: "ctx-1",
+    });
+  });
+
+  it("drops a token the gateway refuses after a restart, and the sender is as one who has not written", async () => {
+    const { gw, t, channel } = await wrote();
+    const second = await restarted(gw, t);
+    // The gateway no longer knows the token it issued.
+    gw.fail.set("sendmessage", () =>
+      json({ ret: 1, errmsg: "context expired" }),
+    );
+    const before = gw.calls.length;
+    const told = await second.channels.sendFile(
+      { kind: "captain" },
+      { channelId: channel.id, senderId: ANN },
+      { name: "a.txt", contentType: "text/plain", bytes: new Uint8Array(3) },
+      "",
+    );
+    expect(told).toMatchObject({ sent: false });
+    expect(stored(second)).toEqual([]);
+    expect(second.view(channel.id).unreachableSenders).toEqual([ANN, BO]);
+    // What was asked for says why it did not go, and no token is in it.
+    expect(second.view(channel.id).lastError).toMatch(/refused the saved/);
+    expect(second.view(channel.id).lastError).not.toContain("ctx-1");
+    gw.fail.delete("sendmessage");
+    // Nothing is tried again by itself, and her next message makes her reachable again.
+    expect(gw.calls.length).toBeGreaterThan(before);
+    const sent = gw.sent().length;
+    await second.channels.tick();
+    expect(gw.sent()).toHaveLength(sent);
+    gw.push(dm(2, ANN, "I am back"));
+    await second.channels.tick();
+    await until(() => gw.sent().length === sent + 1);
+    expect(gw.sent().at(-1)).toMatchObject({ to: ANN, context: "ctx-2" });
+    expect(stored(second).map((row) => row.sender_id)).toEqual([ANN]);
+    expect(second.view(channel.id).unreachableSenders).toEqual([BO]);
+  });
+
+  it("does not drop a token for a refusal when the token came from a message of this run", async () => {
+    const { gw, t, channel } = await wrote();
+    gw.fail.set("sendmessage", () => json({ ret: 1, errmsg: "busy" }));
+    const told = await t.channels.sendFile(
+      { kind: "captain" },
+      { channelId: channel.id, senderId: ANN },
+      { name: "a.txt", contentType: "text/plain", bytes: new Uint8Array(3) },
+      "",
+    );
+    expect(told).toMatchObject({ sent: false, failed: true });
+    expect(stored(t).map((row) => row.sender_id)).toEqual([ANN]);
+    expect(t.view(channel.id).unreachableSenders).toEqual([BO]);
+  });
+
+  it("forgets the tokens of a sender who leaves the list, and of a channel that gets another account", async () => {
+    const { t, channel } = await wrote();
+    t.gw.push(dm(2, BO, "me too"));
+    await t.channels.tick();
+    await until(() => stored(t).length === 2);
+
+    await t.call("update", { channelId: channel.id, allowedSenders: [BO] });
+    expect(stored(t).map((row) => row.sender_id)).toEqual([BO]);
+
+    await t.call("update", { channelId: channel.id, baseUrl: DEFAULT_BASE });
+    expect(stored(t)).toEqual([]);
+  });
+
+  it("forgets the tokens of a channel that gets another token", async () => {
+    const { t, channel } = await wrote();
+    expect(stored(t)).toHaveLength(1);
+    await t.call("update", { channelId: channel.id, token: `${TOKEN}-2` });
+    expect(stored(t)).toEqual([]);
+  });
+
+  it("forgets the tokens of a channel that is removed, though `credential` has no foreign key to `channel`", async () => {
+    const { t, channel } = await wrote();
+    t.gw.push(dm(2, BO, "me too"));
+    await t.channels.tick();
+    await until(() => stored(t).length === 2);
+
+    await t.call("remove", { channelId: channel.id });
+    expect(stored(t)).toEqual([]);
+  });
+
+  it("leaves the credentials of other integrations and of other channels alone", async () => {
+    const { t, channel } = await wrote();
+    const other = await t.add({ name: "Other", allowedSenders: [ANN] });
+    const db = t.w.host.db;
+    const row = (integration: string, key: string, kind: string) =>
+      db
+        .query(
+          "INSERT INTO credential (id, integration, key, kind, value, created_at, updated_at) VALUES (?, ?, ?, ?, x'01', 1, 1)",
+        )
+        .run(`${integration}-${key}-${kind}`, integration, key, kind);
+    row("mcp", channel.id, ANN);
+    row("weixin", other.id, ANN);
+    const rows = () =>
+      db
+        .query<{ integration: string; key: string }, []>(
+          "SELECT integration, key FROM credential ORDER BY integration, key, kind",
+        )
+        .all();
+    expect(rows()).toHaveLength(3);
+
+    await t.call("update", { channelId: channel.id, allowedSenders: [BO] });
+    await t.call("update", { channelId: channel.id, baseUrl: DEFAULT_BASE });
+    await t.call("remove", { channelId: channel.id });
+    expect(rows()).toEqual([
+      { integration: "mcp", key: channel.id },
+      { integration: "weixin", key: other.id },
+    ]);
   });
 });

@@ -156,6 +156,13 @@ export type ChannelHttp = (
   },
 ) => Promise<ChannelHttpResponse>;
 
+/** The per-sender tokens a platform issues, as the host keeps them. Saving and forgetting never throw. */
+export interface ChannelContextTokens {
+  saved: readonly (readonly [senderId: string, token: string])[];
+  save: (senderId: string, token: string) => void;
+  forget: (senderId: string) => void;
+}
+
 export interface ChannelAdapter {
   /** The platform id in `ChannelView.platform`. */
   readonly platform: string;
@@ -219,6 +226,12 @@ export interface ChannelAdapter {
     /** The saved read position; null when there is none, so the backlog is still to be dropped. */
     cursor?: string | null | undefined;
     http: ChannelHttp;
+    /**
+     * For a platform that asks a message to a sender to carry a token issued with their last message
+     * (WeChat): the tokens the host kept (the one written to longest ago first), and how to keep or
+     * drop one, so a restart does not lose them. A platform without such a token ignores it.
+     */
+    contextTokens?: ChannelContextTokens | undefined;
     /** Say something went wrong without stopping: a line for the host's log, which never holds the token. */
     warn: (message: string) => void;
   }) => Promise<ChannelSession>;

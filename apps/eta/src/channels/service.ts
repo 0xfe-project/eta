@@ -61,6 +61,7 @@ import type {
   ChannelAdapter,
   ChannelCallback,
   ChannelCommand,
+  ChannelContextTokens,
   ChannelFile,
   ChannelHttp,
   ChannelMessage,
@@ -569,6 +570,34 @@ export class ChannelService {
     return adapter;
   }
 
+  /**
+   * What the adapter keeps a platform's per-sender tokens with (WeChat's `context_token`): the sealed
+   * ones saved, and a way to save or drop one. Only a sender on the list is answered, so only theirs are
+   * kept. A write that fails is warned about (the token cut out) and does not stop the reader: the token
+   * still serves from memory.
+   */
+  #contextTokens(id: string, token: string): ChannelContextTokens {
+    const guarded = (what: string, work: () => void) => {
+      try {
+        work();
+      } catch (error) {
+        this.#options.warn(
+          `[eta] channel ${id}: a context token was not ${what}: ${scrub(error instanceof Error ? error.message : String(error), token)}`,
+        );
+      }
+    };
+    return {
+      saved: this.#store.contextTokens(id),
+      save: (senderId, contextToken) =>
+        guarded("saved", () => {
+          if (this.#store.get(id)?.allowedSenders.includes(senderId))
+            this.#store.saveContextToken(id, senderId, contextToken);
+        }),
+      forget: (senderId) =>
+        guarded("dropped", () => this.#store.forgetContextToken(id, senderId)),
+    };
+  }
+
   /** `baseUrl` from untrusted JSON: the address as the platform wants it; a platform with no address refuses one. */
   #baseUrl(
     adapter: ChannelAdapter,
@@ -835,6 +864,7 @@ export class ChannelService {
           token,
           baseUrl: record.baseUrl ?? undefined,
           cursor: record.cursor,
+          contextTokens: this.#contextTokens(reader.id, token),
           http: this.#httpFor(reader),
           warn: (message) =>
             this.#options.warn(
