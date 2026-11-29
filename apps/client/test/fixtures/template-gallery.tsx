@@ -213,6 +213,11 @@ function Fixture(props: {
       return { runtimes: props.external ? externalRuntimes : [] };
     sent.set([...sent(), `${target}.${action} ${JSON.stringify(args)}`]);
     if (target === "agents" && action === "create") {
+      const avatarSeed = (args as { avatarSeed?: string | undefined })
+        .avatarSeed;
+      // The same boundary rule as apps/eta/src/agents/create.ts.
+      if (avatarSeed !== undefined && !/^[\w-]{1,64}$/.test(avatarSeed))
+        throw new Error("avatarSeed must be 1 to 64 letters, digits, - or _");
       if (props.fail) throw new Error("name taken");
       const name =
         typeof (args as { name?: unknown })?.name === "string"
