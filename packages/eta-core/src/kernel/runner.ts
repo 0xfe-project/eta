@@ -184,6 +184,40 @@ export interface RunResult {
 
 const charsToTokens = (text: string): number => Math.ceil(text.length / 4);
 
+/** How many tokens a number of characters is worth, on the same chars/4 rule. */
+const tokenCount = (chars: number): number => Math.ceil(chars / 4);
+
+/**
+ * The size of a message's content, in characters of its JSON form, kept per
+ * content array.
+ *
+ * A turn's estimate walks the whole transcript to say what the context
+ * costs, and a session that carries pictures carries megabytes of base64 in
+ * them: measuring the conversation meant building a JSON copy of all of it,
+ * every turn, only to throw it away right after. The content of a message
+ * does not change once the message is in the transcript, so it is measured
+ * once and the number kept.
+ */
+const contentChars = new WeakMap<object, { parts: number; chars: number }>();
+
+/**
+ * How many characters a message's content takes in JSON.
+ *
+ * The number is the one `JSON.stringify` would give, measured once per
+ * content array. A content that grew since it was measured is measured
+ * again: the length is what the array holds, not what it held.
+ */
+function jsonChars(content: unknown): number {
+  if (typeof content !== "object" || content === null)
+    return JSON.stringify(content)?.length ?? 0;
+  const parts = Array.isArray(content) ? content.length : -1;
+  const known = contentChars.get(content);
+  if (known !== undefined && known.parts === parts) return known.chars;
+  const chars = JSON.stringify(content)?.length ?? 0;
+  contentChars.set(content, { parts, chars });
+  return chars;
+}
+
 export class Runner {
   private readonly kernel: Kernel;
   private readonly tools: ToolService;
@@ -1098,9 +1132,9 @@ export class Runner {
     let user = 0;
     let assistant = 0;
     for (const m of context.messages) {
-      const text = JSON.stringify(m.content);
-      if (m.role === "user") user += charsToTokens(text);
-      else assistant += charsToTokens(text);
+      const chars = jsonChars(m.content);
+      if (m.role === "user") user += tokenCount(chars);
+      else assistant += tokenCount(chars);
     }
     const toolDefs = charsToTokens(JSON.stringify(context.tools ?? []));
     // `system` is the composed prompt as a whole; the prompt layer reports its own
