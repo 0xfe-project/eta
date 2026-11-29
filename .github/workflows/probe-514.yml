@@ -1,0 +1,63 @@
+# PROBE ONLY (task #514): the Windows-slow tests with the fix and with it reverted, idle and under stress.
+name: probe-514
+on:
+  push:
+    branches: [eta/task-514-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: ${{ matrix.variant }} ${{ matrix.load }} ${{ matrix.n }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [fixed, reverted]
+        load: [idle, stress]
+        n: [1, 2]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Use long temp path on Windows
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP "turbo-tmp"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          "TEMP=$tmp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "TMP=$tmp" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Revert the fix (main's files)
+        if: matrix.variant == 'reverted'
+        run: git checkout b678c5f80 -- apps/daemon/src/swap.ts apps/daemon/test/swap.test.ts apps/eta/test/captain.test.ts packages/eta-server/test/skill-file-limits.test.ts && git status --short
+      - name: Slow client for the captain test
+        run: python probe/delay-captain.py
+      - name: Stress
+        if: matrix.load == 'stress'
+        run: |
+          nproc || true
+          for i in 1 2 3; do bun probe/stress.ts cpu & done
+          for i in 1 2; do bun probe/stress.ts disk & done
+          sleep 5
+      - name: Probe
+        env:
+          CI: "1"
+        run: |
+          for i in 1 2 3 4 5; do
+            echo "ROUND $i"
+            (cd packages/eta-server && bun --bun vitest --run --reporter=verbose test/skill-file-limits.test.ts 2>&1 | grep -E "✓|×|Tests ") || true
+            (cd apps/daemon && bun --bun vitest --run --reporter=verbose test/swap.test.ts 2>&1 | grep -E "✓|×|Tests ") || true
+          done
+          (cd apps/eta && bun --bun vitest --run --reporter=verbose test/captain.test.ts -t "silent" 2>&1 | grep -E "✓|×|Tests |Assertion") || true
