@@ -1,4 +1,5 @@
 import { expect, open, test } from "nsh/test";
+import { avatarSeedFor } from "../src/pages/templates/gallery";
 
 // The template gallery: search and categories narrow the list, a template opens to what it does and
 // the instructions it gives, and Import makes the agent with its name in place of {NAME}, the
@@ -280,6 +281,21 @@ test("importing a local file via file picker loads frontmatter Markdown and impo
   );
 });
 
+test("imported template avatar seeds stay within the host's rules", () => {
+  expect(avatarSeedFor("pr-reviewer")).toBe("pr-reviewer");
+  expect(avatarSeedFor("plugin:@composio/github:pr-guard")).toMatch(
+    /^plugin--composio-github-pr-guard-[a-z0-9]+$/,
+  );
+  expect(avatarSeedFor("plugin:a.b:bot")).not.toBe(
+    avatarSeedFor("plugin:a-b:bot"),
+  );
+  const prefix = `plugin:${"p".repeat(56)}:`;
+  expect(avatarSeedFor(`${prefix}one`)).not.toBe(avatarSeedFor(`${prefix}two`));
+  const long = avatarSeedFor(`local-${"x".repeat(100)}`);
+  expect(long).toHaveLength(64);
+  expect(long).toMatch(/^[\w-]{1,64}$/);
+});
+
 test("plugin-bundled agents appear under From plugins, auto-select ready parent plugin, and offer Configure when needs_config", async () => {
   const app = await gallery({ plugins: true });
   await app.waitFor("label:From plugins");
@@ -305,7 +321,9 @@ test("plugin-bundled agents appear under From plugins, auto-select ready parent 
   await app.waitFor("text:Count: 2");
   const secondSent = screen(app);
   expect(secondSent).toContain('"name":"PR Guard"');
-  expect(secondSent).toContain('"avatarSeed":"plugin:github-tools:pr-guard"');
+  expect(secondSent).toMatch(
+    /"avatarSeed":"plugin-github-tools-pr-guard-[a-z0-9]+"/,
+  );
   expect(secondSent).not.toContain('"plugins":["github-tools"]');
 });
 
