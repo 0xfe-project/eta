@@ -771,20 +771,44 @@ describe("a session on an external runtime", () => {
   });
 
   it("keeps steers in the order they came, once one has come back", async () => {
-    const { manager, turns } = setup(
+    // Held by events, not by a 60 ms turn: Windows timers are coarse (~15.6 ms), and under load
+    // the second steer used to land after the first turn had already ended.
+    const started = Promise.withResolvers<void>();
+    const end = Promise.withResolvers<void>();
+    const steers: string[] = [];
+    const { manager, turns, warnings } = setup(
       async (turn) => {
-        if (turns.length === 1) await tick(60);
+        if (turns.length === 1) {
+          started.resolve();
+          await end.promise;
+        }
         turn.say("heard");
       },
-      { patch: () => ({ steer: async () => rejection("no") }) },
+      {
+        patch: () => ({
+          steer: async (input) => {
+            steers.push(input);
+            return rejection("no");
+          },
+        }),
+      },
     );
+    const kept = async (count: number) => {
+      const landed = () =>
+        warnings.filter((warning) => warning.includes("did not land")).length;
+      while (landed() < count) await tick(1);
+    };
     const managed = await manager.create({ cwd: "/work", runtime: "claude" });
     const running = run(managed, "start");
-    await tick(20);
+    await started.promise;
     managed.session.kernel.steer("first");
-    await tick(5);
+    await kept(1);
     managed.session.kernel.steer("second");
+    await kept(2);
+    end.resolve();
     expect((await running).status).toBe("completed");
+    // The second stays behind the first without being offered to the runtime.
+    expect(steers).toEqual(["first"]);
     expect(turns[1]!.input).toBe("first\n\nsecond");
     await manager.closeAll();
   });

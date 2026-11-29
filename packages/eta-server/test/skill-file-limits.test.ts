@@ -11,8 +11,23 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SkillFiles } from "../src/skill-files";
+
+/**
+ * The page and entry caps, smaller: the same bounds, without the 2000-file fixture. Planning the
+ * delete of 2000 files walked and rechecked each one twice over, 5-9 s on an idle Windows runner
+ * and past the 20 s timeout beside the rest of CI. That the real caps are 200 and 2000 is checked
+ * below, against the module itself.
+ */
+const SMALL = vi.hoisted(() => ({ batch: 5, entries: 12 }));
+vi.mock("@eta/client-contracts", async (original) => {
+  const real = await original<typeof import("@eta/client-contracts")>();
+  return {
+    ...real,
+    SKILL_FILE_LIMITS: { ...real.SKILL_FILE_LIMITS, ...SMALL },
+  };
+});
 let home: string, files: SkillFiles;
 const text = "---\ndescription: fixture\n---\n";
 async function call<A extends keyof SkillFileArgs>(
@@ -112,36 +127,54 @@ it("checks signature, exact 3MiB/20M pixels, +1 and aggregate detail budget", as
     await call("read", { detail: fresh.detail, path: "fake.png" }),
   ).toMatchObject({ kind: "text" });
 });
-// Each of the 2000 entries is checked with realpath and lstat on every path part, about 1ms per
-// entry on Windows, and planDelete walks them twice: 5s on an idle machine, over 20s on CI.
-it("paginates 200, enforces cumulative 2000 and complete delete manifest bounds", async () => {
+it("caps are a page of 200 and 2000 entries in all", async () => {
+  const real = await vi.importActual<typeof import("@eta/client-contracts")>(
+    "@eta/client-contracts",
+  );
+  expect(real.SKILL_FILE_LIMITS).toMatchObject({ batch: 200, entries: 2000 });
+});
+it("paginates by the page cap, enforces the cumulative entry cap and complete delete manifest bounds", async () => {
   const { detail } = await setup();
   const skill = join(home, ".agents/skills/demo");
+  // With SKILL.md, exactly the cap, in more than one page and a short last one.
   await Promise.all(
-    Array.from({ length: 1999 }, (_, i) => writeFile(join(skill, `f${i}`), "")),
+    Array.from({ length: SMALL.entries - 1 }, (_, i) =>
+      writeFile(join(skill, `f${i}`), ""),
+    ),
   );
   let offset: number | null = 0;
   let total = 0;
+  let pages = 0;
   do {
     const p: SkillFileResults["directory"] = await call("directory", {
       detail,
       path: "",
       offset,
     });
-    expect(p.entries.length).toBeLessThanOrEqual(200);
+    expect(p.entries.length).toBeLessThanOrEqual(SMALL.batch);
     total += p.entries.length;
+    pages += 1;
     offset = p.next;
   } while (offset !== null);
-  expect(total).toBe(2000);
-  expect((await call("planDelete", { skill: "demo" })).count).toBe(2000);
+  expect(total).toBe(SMALL.entries);
+  expect(pages).toBe(Math.ceil(SMALL.entries / SMALL.batch));
+  expect((await call("planDelete", { skill: "demo" })).count).toBe(
+    SMALL.entries,
+  );
   await writeFile(join(skill, "one-more"), "");
   await expect(call("planDelete", { skill: "demo" })).rejects.toThrow(
     "delete_budget",
   );
   await expect(
-    call("directory", { detail, path: "", offset: 2000 }),
+    call("directory", { detail, path: "", offset: SMALL.entries }),
   ).rejects.toThrow("entry_limit");
-}, 60_000);
+  // Cumulative: one more entry seen anywhere in this detail goes over.
+  await mkdir(join(skill, "sub"));
+  await writeFile(join(skill, "sub/x"), "");
+  await expect(call("directory", { detail, path: "sub" })).rejects.toThrow(
+    "entry_limit",
+  );
+});
 it("permits path depth8 but not expansion below8 or delete members at9", async () => {
   const { detail } = await setup();
   const skill = join(home, ".agents/skills/demo");

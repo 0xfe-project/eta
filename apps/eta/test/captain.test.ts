@@ -1867,6 +1867,15 @@ describe("captain controls", () => {
     const project = await w.project();
     const group = await w.group(project.id, [ada.id], "silent");
     await w.watch(group.id);
+    // This test ticks the supervisor itself. A change asks for a tick 150 ms later, and when one
+    // lands after Ada's reply ends but before the client has seen it settle (a slow runner: seen on
+    // Windows CI), it files the reply as an `assignment_settled` review. That review covers the
+    // very sequence the test rewinds to below, so the stall is never raised. Hold those ticks, and
+    // tick once now to drop one the setup already asked for.
+    vi.spyOn(w.host.product.captainSupervisor, "requestTick").mockReturnValue(
+      undefined,
+    );
+    w.host.product.captainSupervisor.tick();
     const assigned = await w.host.product.captain.assign({
       conversationId: group.id,
       text: "Ada, work quietly.",
