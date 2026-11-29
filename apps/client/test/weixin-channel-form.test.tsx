@@ -182,9 +182,10 @@ test("a saved channel shows its own language and keeps its platform fixed", asyn
   expect(app.shows("text:English")).toBe(true);
 });
 
-test("a new channel offers all three targets and starts on a new group", async () => {
+test("a new channel offers all three targets and starts on Captain's conversation", async () => {
   const app = await form();
-  expect(app.shows("text:Create a new group")).toBe(true);
+  expect(app.shows("text:Captain's conversation")).toBe(true);
+  expect(app.shows("text:Create a new group")).toBe(false);
   expect(app.shows("label:Target")).toBe(true);
   await app.press("label:Target");
   await app.waitFor("label:An existing group");
@@ -210,15 +211,34 @@ test("choosing an existing group brings its menu, and the group chosen is the ta
   );
 });
 
-test("choosing Captain's conversation shows the warning, and going back to a new group takes it away", async () => {
+test("a new channel starts with Captain's warning shown, and choosing a new group takes it away", async () => {
   const app = await form();
   const warning =
     "text:External messages will appear in your own conversation with Captain";
-  expect(app.shows(warning)).toBe(false);
-  await chooseTarget(app, "Captain's conversation");
   expect(app.shows(warning)).toBe(true);
   await chooseTarget(app, "Create a new group");
   expect(app.shows(warning)).toBe(false);
+  await chooseTarget(app, "Captain's conversation");
+  expect(app.shows(warning)).toBe(true);
+});
+
+test("adding a channel without touching the target writes into Captain's conversation, with no problem shown", async () => {
+  const app = await form();
+  await app.type("label:Name", "Ops");
+  await app.type("label:Bot token", "tg-token");
+  await app.press("label:Add channel");
+  await app.waitUntil(() => called(app, "add").length === 1);
+  expect(called(app, "add")[0]).toContain('"target":{"kind":"captain"}');
+});
+
+test("choosing a new group by hand adds the channel with no target, as before", async () => {
+  const app = await form();
+  await chooseTarget(app, "Create a new group");
+  await app.type("label:Name", "Ops");
+  await app.type("label:Bot token", "tg-token");
+  await app.press("label:Add channel");
+  await app.waitUntil(() => called(app, "add").length === 1);
+  expect(called(app, "add")[0]).not.toContain('"target"');
 });
 
 test("each sender on a saved channel has a name box with the name the user gave in it, and saving a new one sends the names", async () => {

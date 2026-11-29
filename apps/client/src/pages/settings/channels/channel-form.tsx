@@ -79,7 +79,7 @@ export function ChannelForm(props: {
     undefined,
   );
   const target = signal<TargetChoice>(
-    channel ? choiceOf(channel.target) : { kind: "new" },
+    channel ? choiceOf(channel.target) : { kind: "captain" },
   );
   const language = signal<ChannelLanguage>(
     channel?.language ?? startLanguage(formatLocale()),
