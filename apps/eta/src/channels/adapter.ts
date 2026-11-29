@@ -35,6 +35,12 @@ export interface ChannelFile {
   bytes: Uint8Array;
 }
 
+/** A person's picture on the platform, as the bytes of one image. */
+interface ChannelAvatar {
+  contentType: string;
+  bytes: Uint8Array;
+}
+
 /** A picture on the platform, fetched by `download` and only then. */
 export interface ChannelImage {
   /** A file name for the picture; the sender chooses it, and the store cleans it. */
@@ -156,6 +162,18 @@ export interface ChannelAdapter {
   parseToken: (raw: string) => string;
   /** A sender id as the platform writes it; throws saying what is wrong. */
   parseSender: (raw: string) => string;
+  /**
+   * The picture a sender has on the platform, at most `maxBytes`; undefined when there is none or
+   * they keep it hidden. Throws when the platform fails. A platform that cannot give one leaves it out.
+   */
+  readonly avatar?:
+    | ((input: {
+        token: string;
+        http: ChannelHttp;
+        senderId: string;
+        maxBytes: number;
+      }) => Promise<ChannelAvatar | undefined>)
+    | undefined;
   /** Connects and verifies the token; throws `ChannelAuthError` when the platform refuses it. */
   open: (input: {
     token: string;

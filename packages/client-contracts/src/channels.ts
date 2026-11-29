@@ -149,6 +149,7 @@ export const CHANNEL_ACTIONS = [
   "weixinLoginStart",
   "weixinLoginStatus",
   "weixinLoginCancel",
+  "senderAvatar",
 ] as const;
 export type ChannelAction = (typeof CHANNEL_ACTIONS)[number];
 
@@ -197,6 +198,8 @@ export interface ChannelArgs {
   weixinLoginStatus: { sessionId: string; verifyCode?: string };
   /** Ends a login: the host asks the gateway nothing more for it. */
   weixinLoginCancel: { sessionId: string };
+  /** The picture one of a channel's `allowedSenders` has on the platform. The host asks the platform and keeps the answer for a while; the token and the platform's file address never leave it. */
+  senderAvatar: { channelId: string; senderId: string };
 }
 export interface ChannelResults {
   add: { channel: ChannelView };
@@ -206,6 +209,8 @@ export interface ChannelResults {
   weixinLoginStart: WeixinLoginView;
   weixinLoginStatus: WeixinLoginView;
   weixinLoginCancel: Record<string, never>;
+  /** A data URL of the picture; null when there is none (or it is hidden, the platform has none to give, or the ask failed). */
+  senderAvatar: { image: string | null };
 }
 export type ChannelCall = {
   [A in ChannelAction]: Omit<CallFrame, "target" | "action" | "args"> & {

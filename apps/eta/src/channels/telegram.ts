@@ -114,6 +114,11 @@ interface TelegramFile {
   file_size?: number;
 }
 
+/** `getUserProfilePhotos`: the person's pictures, newest first, each in several sizes. */
+interface TelegramProfilePhotos {
+  photos: { file_id: string; file_size?: number }[][];
+}
+
 interface TelegramReply {
   ok: boolean;
   result?: unknown;
@@ -150,6 +155,24 @@ export function createTelegramAdapter(
           `Sender "${id}" is not a Telegram user id (digits only)`,
         );
       return id;
+    },
+    // Telegram lists a person's profile pictures, each in several sizes, smallest first. The
+    // smallest is what a small face needs; profile pictures are JPEG.
+    avatar: async ({ token, http, senderId, maxBytes }) => {
+      const { photos } = await call<TelegramProfilePhotos>(
+        http,
+        api,
+        token,
+        "getUserProfilePhotos",
+        { user_id: Number(senderId), limit: 1 },
+      );
+      const smallest = photos[0]?.[0];
+      if (smallest === undefined) return undefined;
+      const bytes = await download(http, api, token, {
+        fileId: smallest.file_id,
+        size: smallest.file_size,
+      })(maxBytes);
+      return { contentType: "image/jpeg", bytes };
     },
     open: async ({ token, http, warn }) => {
       const me = await call<TelegramUser>(http, api, token, "getMe", {});

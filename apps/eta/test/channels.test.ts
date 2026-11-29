@@ -131,6 +131,8 @@ const buttonsOf = (params: Record<string, unknown>) =>
 function telegram(token = TOKEN) {
   const updates: Update[] = [];
   const files = new Map<string, HeldFile>();
+  /** The profile pictures of a person (by user id): file ids, newest first. Each is listed small size first. */
+  const profiles = new Map<string, string[]>();
   const calls: {
     method: string;
     token: string;
@@ -141,6 +143,7 @@ function telegram(token = TOKEN) {
   const bot = {
     updates,
     files,
+    profiles,
     calls,
     fail,
     fetch: (async (url, init) => {
@@ -176,6 +179,19 @@ function telegram(token = TOKEN) {
         );
       if (method === "getMe")
         return json({ ok: true, result: { id: BOT_ID, is_bot: true } });
+      if (method === "getUserProfilePhotos") {
+        const ids = profiles.get(String(params.user_id)) ?? [];
+        return json({
+          ok: true,
+          result: {
+            total_count: ids.length,
+            photos: ids.slice(0, Number(params.limit ?? 100)).map((id) => [
+              { file_id: `${id}-small`, width: 160, height: 160 },
+              { file_id: id, width: 640, height: 640 },
+            ]),
+          },
+        });
+      }
       if (method === "getFile") {
         const held = files.get(String(params.file_id));
         if (held === undefined || held.tooBig === true)
@@ -2895,5 +2911,142 @@ describe("web.privateNetwork", () => {
     } finally {
       await server.stop(true);
     }
+  });
+});
+
+describe("a sender's picture", () => {
+  const FACE = bytesOf(0xff, 0xd8, 0xff, 0xe0, 7, 8, 9, 0xff, 0xd9);
+  const HOUR = 60 * 60_000;
+
+  /** A bot whose user 42 has one profile picture; its small size is `FACE`. */
+  const withFace = () => {
+    const bot = telegram();
+    bot.profiles.set("42", ["face"]);
+    bot.files.set("face-small", { path: "photos/face_small.jpg", bytes: FACE });
+    return bot;
+  };
+  const faceOf = (bytes: Uint8Array) =>
+    `data:image/jpeg;base64,${Buffer.from(bytes).toString("base64")}`;
+
+  it("is the smallest size of the newest profile picture, as a data URL with no token in it", async () => {
+    const t = await setup(withFace());
+    const channel = await t.add({ enabled: false });
+    const { image } = await t.call("senderAvatar", {
+      channelId: channel.id,
+      senderId: "42",
+    });
+    expect(image).toBe(faceOf(FACE));
+    expect(t.bot.of("getUserProfilePhotos")).toEqual([
+      { user_id: 42, limit: 1 },
+    ]);
+    expect(t.bot.of("getFile")).toEqual([{ file_id: "face-small" }]);
+    expect(image).not.toContain(TOKEN);
+  });
+
+  it("is null for a sender with no picture, or who keeps it hidden", async () => {
+    const t = await setup();
+    const channel = await t.add({ enabled: false, allowedSenders: ["42"] });
+    const { image } = await t.call("senderAvatar", {
+      channelId: channel.id,
+      senderId: "42",
+    });
+    expect(image).toBeNull();
+    expect(t.bot.of("getFile")).toEqual([]);
+    expect(t.warnings).toEqual([]);
+  });
+
+  it("is not asked for again while it is kept, and is asked for again after an hour", async () => {
+    const bot = withFace();
+    const t = await setup(bot);
+    const channel = await t.add({ enabled: false });
+    const ask = async () =>
+      (await t.call("senderAvatar", { channelId: channel.id, senderId: "42" }))
+        .image;
+    expect(await ask()).toBe(faceOf(FACE));
+    t.clock.now += HOUR - 1;
+    expect(await ask()).toBe(faceOf(FACE));
+    expect(bot.of("getUserProfilePhotos")).toHaveLength(1);
+    // The picture changed on Telegram meanwhile.
+    const NEW = bytesOf(0xff, 0xd8, 1, 2, 0xff, 0xd9);
+    bot.files.set("face-small", { path: "photos/face_small.jpg", bytes: NEW });
+    t.clock.now += 1;
+    expect(await ask()).toBe(faceOf(NEW));
+    expect(bot.of("getUserProfilePhotos")).toHaveLength(2);
+  });
+
+  it("is null when Telegram fails, says so in the log without the token, and is asked for again after a minute", async () => {
+    const bot = withFace();
+    bot.fail.set("getUserProfilePhotos", () =>
+      json(
+        {
+          ok: false,
+          error_code: 400,
+          description: "Bad Request: no such user",
+        },
+        400,
+      ),
+    );
+    const t = await setup(bot);
+    const channel = await t.add({ enabled: false });
+    const ask = async () =>
+      (await t.call("senderAvatar", { channelId: channel.id, senderId: "42" }))
+        .image;
+    expect(await ask()).toBeNull();
+    expect(t.warnings).toHaveLength(1);
+    expect(t.warnings[0]).toContain("no such user");
+    expect(JSON.stringify(t.warnings)).not.toContain(TOKEN);
+    // Within the minute the failure is what is remembered.
+    t.clock.now += 59_000;
+    expect(await ask()).toBeNull();
+    expect(bot.of("getUserProfilePhotos")).toHaveLength(1);
+    bot.fail.clear();
+    t.clock.now += 1_000;
+    expect(await ask()).toBe(faceOf(FACE));
+    expect(bot.of("getUserProfilePhotos")).toHaveLength(2);
+  });
+
+  it("is null when the file cannot be had or is over the size a face may be", async () => {
+    const bot = withFace();
+    bot.files.set("face-small", {
+      path: "photos/face_small.jpg",
+      bytes: new Uint8Array(600 * 1024),
+    });
+    const t = await setup(bot);
+    const channel = await t.add({ enabled: false });
+    const { image } = await t.call("senderAvatar", {
+      channelId: channel.id,
+      senderId: "42",
+    });
+    expect(image).toBeNull();
+    expect(t.warnings).toHaveLength(1);
+    expect(t.warnings[0]).toMatch(/over the/);
+    expect(JSON.stringify(t.warnings)).not.toContain(TOKEN);
+  });
+
+  it("is only given for a sender on the channel's list, and asks Telegram nothing for any other", async () => {
+    const t = await setup(withFace());
+    const channel = await t.add({ enabled: false });
+    await expect(
+      t.call("senderAvatar", { channelId: channel.id, senderId: "43" }),
+    ).rejects.toThrow(/not a sender/);
+    await expect(
+      t.call("senderAvatar", { channelId: "nope", senderId: "42" }),
+    ).rejects.toThrow(/no such channel/);
+    expect(t.bot.of("getUserProfilePhotos")).toEqual([]);
+  });
+
+  it("is asked for again after the token is replaced, and not kept for a channel that is removed", async () => {
+    const bot = withFace();
+    const t = await setup(bot);
+    const channel = await t.add({ enabled: false });
+    const ask = async () =>
+      (await t.call("senderAvatar", { channelId: channel.id, senderId: "42" }))
+        .image;
+    expect(await ask()).toBe(faceOf(FACE));
+    await t.call("update", { channelId: channel.id, token: TOKEN });
+    expect(await ask()).toBe(faceOf(FACE));
+    expect(bot.of("getUserProfilePhotos")).toHaveLength(2);
+    await t.call("remove", { channelId: channel.id });
+    await expect(ask()).rejects.toThrow(/no such channel/);
   });
 });

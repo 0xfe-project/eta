@@ -1,0 +1,159 @@
+import type {
+  AgentView,
+  ChannelView,
+  ConversationInfo,
+  MemberView,
+  MessageView,
+} from "@eta/client-contracts";
+import { mount, signal, Text, UrlScheme, View } from "nsh";
+import { ConversationMembers } from "../../src/pages/chat/member-list";
+import { createHost, Host } from "../../src/services/host";
+
+// The member list of a group with chat-platform channels bound to it, over a scripted host. The
+// fixture's address ends in the scenario: `bound` (a Telegram channel with senders 42 and 43, a
+// WeChat channel with one, and a channel of another group that must not show), `none` (only that
+// other group's channel), `fail` (the host cannot get 42's picture). Sender 42 has a picture and
+// has written once, as "Ann Lee"; 43 has neither. Every `senderAvatar` call is listed under the
+// list as `channels.senderAvatar <args>`.
+
+const PICTURE =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
+
+const channel = (
+  id: string,
+  platform: ChannelView["platform"],
+  group: string,
+  allowedSenders: string[],
+): ChannelView => ({
+  id,
+  platform,
+  name: id,
+  target: { kind: "group", id: group, name: group },
+  language: "en",
+  allowedSenders,
+  enabled: true,
+  tokenSet: true,
+  status: "connected",
+  lastMessageAt: null,
+  lastError: null,
+  retryAt: null,
+  droppedCount: 0,
+  createdAt: 0,
+  updatedAt: 0,
+});
+
+const info: ConversationInfo = {
+  id: "group",
+  projectId: "project",
+  kind: "group",
+  name: "Website redesign",
+  goal: "",
+  decided: "",
+  archived: false,
+  stewardId: "ada",
+  readSeq: 0,
+  lastSeq: 1,
+  createdAt: 0,
+  updatedAt: 0,
+};
+
+const members: MemberView[] = [
+  { agentId: "ada", sessionId: null, lastSeq: 0, status: "idle" },
+];
+
+// What the host writes for a message a channel brought in.
+const written: MessageView = {
+  id: "row-1",
+  conversationId: "group",
+  seq: 1,
+  kind: "system",
+  author: "system",
+  status: "done",
+  revision: 1,
+  agentId: null,
+  text: '> telegram · account c1 · from "Ann Lee" (id 42)\n\nhello',
+  thinking: "",
+  rootMessageId: null,
+  replyToId: null,
+  mentions: [],
+  createdAt: 1,
+  updatedAt: 1,
+  data: {
+    channel: {
+      channelId: "c1",
+      platform: "telegram",
+      senderId: "42",
+      senderName: "Ann Lee",
+    },
+  },
+};
+
+function Fixture() {
+  const host = createHost();
+  const scenario = UrlScheme.url()?.split("/").at(-1) ?? "bound";
+  const calls = signal<string[]>([]);
+  const list = <T,>(items: T[]) => ({
+    sections: { list: items },
+    revisions: {},
+    version: 0,
+  });
+  const elsewhere = channel("c9", "telegram", "other", ["99"]);
+  host.state.update((s) => ({
+    ...s,
+    status: "open",
+    targets: {
+      ...s.targets,
+      agents: list([{ id: "ada", name: "Ada" } as AgentView]),
+      channels: list(
+        scenario === "none"
+          ? [elsewhere]
+          : [
+              channel("c1", "telegram", "group", ["42", "43"]),
+              channel("c2", "weixin", "group", ["ann@im.wechat"]),
+              elsewhere,
+            ],
+      ),
+      "conversations.group": {
+        sections: {
+          timeline: { messages: [written], hasMore: false, held: [] },
+        },
+        revisions: {},
+        version: 0,
+      },
+    },
+  }));
+  host.address.set({ origin: "http://example.invalid" });
+  host.call = (async (_target: string, action: string, args: unknown) => {
+    calls.update((all) => [
+      ...all,
+      `channels.${action} ${JSON.stringify(args)}`,
+    ]);
+    const { senderId } = args as { senderId: string };
+    if (scenario === "fail" && senderId === "42")
+      throw new Error("host unavailable");
+    return { image: senderId === "42" ? PICTURE : null };
+  }) as typeof host.call;
+  const noop = () => {};
+  return (
+    <Host.Provider value={host}>
+      <View style={{ width: 360 }}>
+        <ConversationMembers
+          members={members}
+          group
+          info={info}
+          expandedSession=""
+          onToggleSteps={noop}
+          onInspect={noop}
+          onInvite={noop}
+          onRemove={noop}
+        />
+        <View>
+          <Each of={calls()} key={(_, index) => index}>
+            {(call) => <Text>{call()}</Text>}
+          </Each>
+        </View>
+      </View>
+    </Host.Provider>
+  );
+}
+mount(Fixture);

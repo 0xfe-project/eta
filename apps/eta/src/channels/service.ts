@@ -70,6 +70,7 @@ import type {
 import type { ChannelDecisions, Prompt, PromptIn } from "./decisions";
 import type { GroupMember } from "./members";
 import type { ChannelRecord, ChannelStore, StoredTarget } from "./store";
+import { Buffer } from "node:buffer";
 import { AppError, safeFetch } from "@searxng-js/sex-egress";
 import { blockedHere, privateNetworkAccessOf, proxyFor } from "../web/service";
 import {
@@ -87,6 +88,12 @@ const DEFAULT_TIMEOUT_MS = 45_000;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 /** The largest picture kept: the most the transcript will show of one (Telegram itself gives up to 20 MB). */
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+/** The most bytes of a sender's picture the host takes: a small face, not a photo. */
+const MAX_AVATAR_BYTES = 512 * 1024;
+/** How long a sender's picture, or the lack of one, is kept before the platform is asked again. */
+const AVATAR_TTL_MS = 60 * 60_000;
+/** How long a failed ask is remembered, so a platform that is down is not asked for every open of a list. */
+const AVATAR_FAILED_TTL_MS = 60_000;
 /** The least a reader waits between two polls, so an answer that comes at once is not asked for again at once. */
 const POLL_GAP_MS = 500;
 const DEFAULT_BACKOFF_BASE_MS = 2_000;
@@ -211,6 +218,11 @@ export class ChannelService {
   readonly #now: () => number;
   readonly #timed: boolean;
   readonly #readers = new Map<string, Reader>();
+  /** The pictures of senders as data URLs (null: none, or the ask failed), by channel and sender. In memory only. */
+  readonly #avatars = new Map<
+    string,
+    { until: number; image: string | null }
+  >();
   /** The WeChat QR logins: in memory only, and over the same network rules as a reader. */
   readonly weixinLogin: WeixinLogin;
 
@@ -378,7 +390,10 @@ export class ChannelService {
       ...(baseUrl === undefined ? {} : { baseUrl }),
     })!;
     // A new token or gateway is another account: its reader starts over.
-    if (token !== undefined || baseUrl !== undefined) this.#drop(id);
+    if (token !== undefined || baseUrl !== undefined) {
+      this.#drop(id);
+      this.#forgetAvatars(id);
+    }
     // A new target has other members and a new language other words: the reader connects again,
     // which sets the command menu again.
     else if (
@@ -408,8 +423,61 @@ export class ChannelService {
   remove(id: string): void {
     this.#existing(id);
     this.#drop(id);
+    this.#forgetAvatars(id);
     this.#store.delete(id);
     this.#options.changed();
+  }
+
+  /**
+   * The picture a sender of a channel has on the platform, as a data URL; null when there is none,
+   * the platform keeps it hidden, the platform cannot give one (WeChat) or the ask failed. A failure
+   * is logged and not thrown: the client draws the platform's logo. The picture is kept in memory,
+   * and a failed ask for a minute, so opening a member list does not ask the platform each time.
+   */
+  async senderAvatar(
+    channelId: string,
+    senderId: string,
+  ): Promise<string | null> {
+    const record = this.#existing(channelId);
+    if (!record.allowedSenders.includes(senderId))
+      throw new Error(`not a sender of this channel: ${senderId}`);
+    const adapter = this.#adapter(record.platform);
+    if (adapter.avatar === undefined) return null;
+    const key = `${channelId}\n${senderId}`;
+    const now = this.#now();
+    const kept = this.#avatars.get(key);
+    if (kept !== undefined && kept.until > now) return kept.image;
+    const token = this.#store.token(channelId);
+    let image: string | null = null;
+    let ttl = AVATAR_FAILED_TTL_MS;
+    try {
+      if (token === undefined)
+        throw new Error("The saved token cannot be read on this host");
+      const found = await adapter.avatar({
+        token,
+        http: this.#http(undefined),
+        senderId,
+        maxBytes: MAX_AVATAR_BYTES,
+      });
+      image =
+        found === undefined
+          ? null
+          : `data:${found.contentType};base64,${Buffer.from(found.bytes).toString("base64")}`;
+      ttl = AVATAR_TTL_MS;
+    } catch (error) {
+      this.#options.warn(
+        `[eta] channel ${channelId}: no picture for a sender: ${scrub(error instanceof Error ? error.message : String(error), token)}`,
+      );
+    }
+    for (const [other, entry] of this.#avatars)
+      if (entry.until <= now) this.#avatars.delete(other);
+    this.#avatars.set(key, { until: now + ttl, image });
+    return image;
+  }
+
+  #forgetAvatars(channelId: string): void {
+    for (const key of this.#avatars.keys())
+      if (key.startsWith(`${channelId}\n`)) this.#avatars.delete(key);
   }
 
   #adapter(platform: string): ChannelAdapter {

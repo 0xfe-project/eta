@@ -130,6 +130,24 @@ export function channelsPlugin(deps: ChannelsDeps, applied: () => void) {
           { unordered: true },
         ),
 
+        // The platform is asked for the picture, so a slow answer does not hold the ordered calls back.
+        wire.handle(
+          "channels",
+          "senderAvatar",
+          async (call) => {
+            const args = new Args(call);
+            return {
+              result: {
+                image: await service.senderAvatar(
+                  args.string("channelId"),
+                  args.string("senderId"),
+                ),
+              },
+            };
+          },
+          { unordered: true },
+        ),
+
         wire.handle("channels", "weixinLoginCancel", (call) => {
           service.weixinLogin.cancel(new Args(call).string("sessionId"));
           return { result: {} };
