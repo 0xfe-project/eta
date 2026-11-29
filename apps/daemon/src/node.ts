@@ -76,7 +76,7 @@ import {
   withSessionServers,
 } from "./plugin-launch";
 import { loadPlugin } from "./plugin-package";
-import { serveProjectFiles } from "./project-files";
+import { projectDirectory, projectFile } from "./project-files";
 import { Reports } from "./reports";
 import { lastSeq, runAndWait } from "./run";
 import { proxyTools } from "./tools";
@@ -456,8 +456,11 @@ export class DaemonNode {
       this.#skillFiles.execute(raw as DaemonServiceParams["skillFiles"]),
     );
     // The file browser's directories and previews, read here with Node's filesystem: no shell.
-    peer.handle("projectFiles", (raw) =>
-      serveProjectFiles(raw as DaemonServiceParams["projectFiles"]),
+    peer.handle("projectDirectory", (raw) =>
+      projectDirectory(raw as DaemonServiceParams["projectDirectory"]),
+    );
+    peer.handle("projectFile", (raw) =>
+      projectFile(raw as DaemonServiceParams["projectFile"]),
     );
     peer.handle("acpList", async (raw) => {
       const { settled } = (raw ?? {}) as DaemonServiceParams["acpList"];

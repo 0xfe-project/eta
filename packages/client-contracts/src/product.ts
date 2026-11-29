@@ -843,13 +843,12 @@ export type ProjectFileContent =
       reason: "binary";
     };
 
-/**
- * What the primary asks a project's machine for the file browser (the daemon's `projectFiles`
- * call): `root` is the project's absolute path there, `path` relative POSIX inside it.
- */
-export type ProjectFileRequest =
-  | { action: "directory"; root: string; path?: string; limit?: number }
-  | { action: "readFile"; root: string; path: string };
+/** The file browser's bounds: entries per directory (by default, at most), bytes per preview. */
+export const PROJECT_FILE_LIMITS = {
+  directoryEntries: 500,
+  maxDirectoryEntries: 2_000,
+  previewBytes: 256 * 1024,
+} as const;
 
 export const PROJECT_ACTIONS = [
   "create",

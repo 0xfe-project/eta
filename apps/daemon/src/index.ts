@@ -65,11 +65,7 @@ export {
   type PluginPackage,
   type PluginServer,
 } from "./plugin-package";
-export {
-  DEFAULT_DIRECTORY_LIMIT,
-  MAX_PREVIEW_BYTES,
-  serveProjectFiles,
-} from "./project-files";
+export { projectDirectory, projectFile } from "./project-files";
 export { lastSeq, listen, runAndWait } from "./run";
 export {
   type DetachedRunner,

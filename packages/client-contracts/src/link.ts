@@ -192,8 +192,12 @@ export interface MachineActionResults {
 /** What the primary asks of the daemon that may take a while (`svc` calls). */
 export interface DaemonServiceParams {
   skillFiles: import("./skill-files").SkillFileRequest;
-  /** One directory or the leading window of one file inside a project, read with Node's filesystem. */
-  projectFiles: import("./product").ProjectFileRequest;
+  /**
+   * The file browser, read on this machine with Node's filesystem: one directory's children, or the
+   * leading window of one file. `root` is the project's absolute path here, `path` relative to it.
+   */
+  projectDirectory: { root: string; path?: string; limit?: number };
+  projectFile: { root: string; path: string };
   /** Give the session some words as its next run and wait until it is quiet. */
   run: {
     session: string;
@@ -243,9 +247,8 @@ export interface DaemonRunEvent {
 
 export interface DaemonServiceResults {
   skillFiles: import("./skill-files").SkillFileResult;
-  projectFiles:
-    | import("./product").ProjectDirectoryListing
-    | import("./product").ProjectFileContent;
+  projectDirectory: import("./product").ProjectDirectoryListing;
+  projectFile: import("./product").ProjectFileContent;
   run: RunOutcome;
   upgrade: { ok: true } | { ok: false; reason: string };
   runtimes: { runtimes: AgentRuntimeInfo[] };
