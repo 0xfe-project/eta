@@ -1224,6 +1224,17 @@ export class CaptainService {
     return operation;
   }
 
+  /** The proposals that wait for the user's decision and were made in a conversation, oldest first. */
+  pendingProposals(conversationId: string): CaptainOperationView[] {
+    return this.#deps.store
+      .pendingOperations()
+      .filter(
+        (operation) =>
+          this.proposals.handles(operation) &&
+          operation.payload.originConversationId === conversationId,
+      );
+  }
+
   async decideOperation(
     operationId: string,
     decision: "approve" | "reject",

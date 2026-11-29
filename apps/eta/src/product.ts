@@ -1185,6 +1185,12 @@ export function createProduct(options: {
     board,
     timeline,
     inbox,
+    proposals: {
+      pending: (conversationId) => captain.pendingProposals(conversationId),
+      decide: async (operationId, decision) =>
+        await captain.decideOperation(operationId, decision),
+    },
+    agentName: (agentId) => agents.get(agentId)?.name,
     answer: async (interactionId, response) =>
       await answerCaptainInbox(interactionId, response),
   });
@@ -1428,6 +1434,13 @@ export function createProduct(options: {
     announceToChannels(
       interaction.conversationId,
       channelDecisions.questionPrompt(interaction),
+    ),
+  );
+  // What Captain proposes waits on the person too: it goes where the conversation it came from is bound.
+  captain.proposals.onProposed((proposed) =>
+    announceToChannels(
+      proposed.originConversationId,
+      channelDecisions.proposalPrompt(proposed.operation),
     ),
   );
 

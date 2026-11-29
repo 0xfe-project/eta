@@ -47,6 +47,7 @@ import type {
 import type { ChannelFetch } from "../src/channels/service";
 import type { ChannelsTuning } from "../src/product";
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -5030,5 +5031,246 @@ describe("mirroring a conversation to its channel's senders", () => {
       await until(() => wordsTo(t, 43).length === 1);
       expect(String(wordsTo(t, 43)[0])).toMatch(/PR 4 changed$/);
     });
+  });
+});
+
+describe("what Captain proposes, offered to the senders of the channel", () => {
+  const pause = (ms = 150) => new Promise((done) => setTimeout(done, ms));
+  const captain = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.w.host.product.captain;
+  const routineIn = (
+    t: Awaited<ReturnType<typeof setup>>,
+    conversationId: string,
+    name = "Monday digest",
+  ) =>
+    captain(t).proposals.propose(
+      captain(t).propose.routine,
+      {
+        name,
+        brief: "Read the weekly tasks and report what moved.",
+        schedule: { kind: "weekly", days: [1], time: "09:00" },
+        timezone: "Asia/Shanghai",
+      },
+      conversationId,
+    );
+  const agentIn = (
+    t: Awaited<ReturnType<typeof setup>>,
+    conversationId: string,
+    name = "Scout",
+  ) =>
+    captain(t).proposals.propose(
+      captain(t).propose.agent,
+      {
+        name,
+        purpose: "Watch the repository and say what changed.",
+        instructions: "Watch the repository and report what changed each day.",
+        persona: "Executor",
+        model: "openai:gpt-5",
+      },
+      conversationId,
+    );
+  const groupIn = async (
+    t: Awaited<ReturnType<typeof setup>>,
+    conversationId: string,
+    memberIds: string[],
+    name = "Clone",
+  ) =>
+    captain(t).proposals.propose(
+      captain(t).propose.group,
+      { name, path: await tempDir(), memberIds, goal: "Make the clone work" },
+      conversationId,
+    );
+  const routines = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.w.host.product.routines.store.list();
+  const statusOf = (t: Awaited<ReturnType<typeof setup>>, id: string) =>
+    t.w.host.db
+      .query<{ status: string; error: string | null }, [string]>(
+        "SELECT status, error FROM captain_operation WHERE id = ?",
+      )
+      .get(id)!;
+  const hashOf = (id: string) =>
+    createHash("sha256").update(id).digest("hex").slice(0, 16);
+
+  it("offers a routine, an agent and a group with their type, name and main facts, and two buttons", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    const ada = await t.w.agent("Ada");
+    const routine = await routineIn(t, t.conversationId);
+    await until(() => t.bot.sent().length === 1);
+    const agent = await agentIn(t, t.conversationId);
+    await until(() => t.bot.sent().length === 2);
+    const group = await groupIn(t, t.conversationId, [ada.id]);
+    await until(() => t.bot.sent().length === 3);
+    const [first, second, third] = t.bot.sent();
+    expect(first).toMatchObject({ chat_id: 42 });
+    for (const [offered, operation] of [
+      [first, routine.operation],
+      [second, agent.operation],
+      [third, group.operation],
+    ] as const) {
+      expect(buttonsOf(offered!)).toEqual([
+        { text: "Create", callback_data: `o:${hashOf(operation.id)}:y` },
+        { text: "Reject", callback_data: `o:${hashOf(operation.id)}:n` },
+      ]);
+      for (const button of buttonsOf(offered!))
+        expect(Buffer.byteLength(button.callback_data)).toBeLessThanOrEqual(64);
+    }
+    const said = [first, second, third].map((sent) => String(sent!.text));
+    expect(said[0]).toContain("Captain proposes: a new routine.");
+    expect(said[0]).toContain("Monday digest");
+    expect(said[0]).toContain("When: every Mon at 09:00");
+    expect(said[0]).toContain("Time zone: Asia/Shanghai");
+    expect(said[0]).toContain(
+      "Brief: Read the weekly tasks and report what moved.",
+    );
+    expect(said[1]).toContain("Captain proposes: a new agent.");
+    expect(said[1]).toContain("Scout");
+    expect(said[1]).toContain("Runtime: eta");
+    expect(said[1]).toContain("Model: openai:gpt-5");
+    expect(said[2]).toContain("Captain proposes: a new group.");
+    expect(said[2]).toContain("Clone");
+    expect(said[2]).toContain("Members: Ada");
+    expect(said[2]).toContain("Goal: Make the clone work");
+    // Nothing was made by offering.
+    expect(routines(t)).toEqual([]);
+  });
+
+  it("makes it when a listed sender presses Create, and says what was made", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    const { operation } = await routineIn(t, t.conversationId);
+    await until(() => t.bot.sent().length === 1);
+    t.bot.updates.push(
+      press(1, 42, `o:${hashOf(operation.id)}:y`, 55, "cb-create"),
+    );
+    await t.channels.tick();
+    expect(t.bot.of("answerCallbackQuery")).toEqual([
+      {
+        callback_query_id: "cb-create",
+        text: "Created a new routine: Monday digest",
+      },
+    ]);
+    expect(t.bot.of("editMessageReplyMarkup")).toEqual([
+      { chat_id: 42, message_id: 55, reply_markup: { inline_keyboard: [] } },
+    ]);
+    expect(routines(t).map((routine) => routine.name)).toEqual([
+      "Monday digest",
+    ]);
+    expect(statusOf(t, operation.id).status).toBe("applied");
+  });
+
+  it("rejects it when a listed sender presses Reject, and makes nothing", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    const { operation } = await routineIn(t, t.conversationId);
+    await until(() => t.bot.sent().length === 1);
+    t.bot.updates.push(press(1, 42, `o:${hashOf(operation.id)}:n`));
+    await t.channels.tick();
+    expect(t.bot.of("answerCallbackQuery")).toEqual([
+      { callback_query_id: "cb-1", text: "Rejected, nothing was created" },
+    ]);
+    expect(routines(t)).toEqual([]);
+    expect(statusOf(t, operation.id).status).toBe("rejected");
+  });
+
+  it("refuses a press for a proposal of another conversation, and decides nothing", async () => {
+    const t = await setup();
+    const ada = await t.w.agent("Ada");
+    const project = await t.w.project();
+    const group = await t.w.group(project.id, [ada.id], "login");
+    await t.add();
+    await t.channels.tick();
+    // Proposed in a group this channel does not write into: not offered, and not decidable from it.
+    const { operation } = await routineIn(t, group.id);
+    await pause();
+    expect(t.bot.sent()).toEqual([]);
+    t.bot.updates.push(press(1, 42, `o:${hashOf(operation.id)}:y`));
+    await t.channels.tick();
+    expect(t.bot.of("answerCallbackQuery")).toEqual([
+      {
+        callback_query_id: "cb-1",
+        text: "That proposal is not waiting for a decision any more",
+      },
+    ]);
+    expect(routines(t)).toEqual([]);
+    expect(statusOf(t, operation.id).status).toBe("pending");
+  });
+
+  it("says it is not waiting any more when it was decided in eta first, and decides nothing twice", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    const { operation } = await routineIn(t, t.conversationId);
+    await until(() => t.bot.sent().length === 1);
+    await t.w.client.call("captain", "decideOperation", {
+      operationId: operation.id,
+      decision: "approve",
+    });
+    expect(routines(t)).toHaveLength(1);
+    t.bot.updates.push(press(1, 42, `o:${hashOf(operation.id)}:y`));
+    await t.channels.tick();
+    expect(t.bot.of("answerCallbackQuery")).toEqual([
+      {
+        callback_query_id: "cb-1",
+        text: "That proposal is not waiting for a decision any more",
+      },
+    ]);
+    expect(routines(t)).toHaveLength(1);
+  });
+
+  it("offers a proposal only to the channels bound to the conversation it was made in", async () => {
+    const t = await setup();
+    const ada = await t.w.agent("Ada");
+    const project = await t.w.project();
+    const group = await t.w.group(project.id, [ada.id], "login");
+    await t.w.watch(group.id);
+    await t.add({ allowedSenders: ["42"] });
+    await t.add({
+      target: { kind: "group", id: group.id },
+      allowedSenders: ["43"],
+    });
+    await t.channels.tick();
+    await routineIn(t, t.conversationId, "For Captain's chat");
+    await until(() => t.bot.sent().length === 1);
+    await routineIn(t, group.id, "For the group");
+    await until(() => t.bot.sent().length === 2);
+    await pause();
+    expect(t.bot.sent().map((sent) => sent.chat_id)).toEqual([42, 43]);
+    expect(String(t.bot.sent()[0]!.text)).toContain("For Captain");
+    expect(String(t.bot.sent()[1]!.text)).toContain("For the group");
+  });
+
+  it("gives the reason, as the host has it, when it was confirmed but could not be made", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    const { operation } = await agentIn(t, t.conversationId, "Scout");
+    await until(() => t.bot.sent().length === 1);
+    // Another agent took the name before the sender answered.
+    await t.w.agent("Scout");
+    t.bot.updates.push(press(1, 42, `o:${hashOf(operation.id)}:y`));
+    await t.channels.tick();
+    const failed = statusOf(t, operation.id);
+    expect(failed.status).toBe("failed");
+    const [answer] = t.bot.of("answerCallbackQuery");
+    expect(String(answer!.text)).toMatch(
+      /^Confirmed, but it could not be created: /,
+    );
+    expect(String(answer!.text)).toContain(failed.error!.slice(0, 30));
+  });
+
+  it("lists a proposal that waits in /pending", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    await routineIn(t, t.conversationId);
+    await until(() => t.bot.sent().length === 1);
+    t.bot.updates.push(dm(1, 42, "/pending"));
+    await t.channels.tick();
+    await until(() => t.bot.sent().length === 2);
+    expect(t.bot.sent()[1]).toEqual(t.bot.sent()[0]);
   });
 });

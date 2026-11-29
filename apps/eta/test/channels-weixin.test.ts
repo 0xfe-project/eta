@@ -1309,6 +1309,11 @@ describe("deciding a task draft by command", () => {
         pendingDraftsBefore: () => rows,
       },
       inbox: { list: () => [] },
+      proposals: {
+        pending: () => [],
+        decide: () => Promise.reject(new Error("no proposals")),
+      },
+      agentName: () => undefined,
       answer: () => Promise.resolve({ answered: true }),
     });
     const codes = rows.map(
@@ -1373,6 +1378,11 @@ describe("answering an agent's question by command", () => {
       },
       timeline: { get: () => undefined, pendingDraftsBefore: () => [] },
       inbox: { list: () => questions },
+      proposals: {
+        pending: () => [],
+        decide: () => Promise.reject(new Error("no proposals")),
+      },
+      agentName: () => undefined,
       answer: (id, response) => {
         given.push({ id, response });
         return Promise.resolve({ answered });
@@ -2119,5 +2129,263 @@ describe("talking back", () => {
     t.gw.push(dm(1, ANN, "/help"));
     await t.channels.tick();
     expect(t.gw.sent()[0]!.text).toMatch(/\/to_forge - Send to Forge/);
+  });
+});
+
+describe("deciding what Captain proposes by command", () => {
+  const captain = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.w.host.product.captain;
+  const routineIn = (
+    t: Awaited<ReturnType<typeof setup>>,
+    conversationId: string,
+    name = "Monday digest",
+  ) =>
+    captain(t).proposals.propose(
+      captain(t).propose.routine,
+      {
+        name,
+        brief: "Read the weekly tasks and report what moved.",
+        schedule: { kind: "weekly", days: [1], time: "09:00" },
+        timezone: "Asia/Shanghai",
+      },
+      conversationId,
+    );
+  const agentIn = (
+    t: Awaited<ReturnType<typeof setup>>,
+    conversationId: string,
+    name = "Scout",
+  ) =>
+    captain(t).proposals.propose(
+      captain(t).propose.agent,
+      {
+        name,
+        purpose: "Watch the repository and say what changed.",
+        instructions: "Watch the repository and report what changed each day.",
+        persona: "Executor",
+        model: "openai:gpt-5",
+      },
+      conversationId,
+    );
+  const groupIn = async (
+    t: Awaited<ReturnType<typeof setup>>,
+    conversationId: string,
+    memberIds: string[],
+    name = "Clone",
+  ) =>
+    captain(t).proposals.propose(
+      captain(t).propose.group,
+      { name, path: await tempDir(), memberIds, goal: "Make the clone work" },
+      conversationId,
+    );
+  const routines = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.w.host.product.routines.store.list();
+  const statusOf = (t: Awaited<ReturnType<typeof setup>>, id: string) =>
+    t.w.host.db
+      .query<{ status: string; error: string | null }, [string]>(
+        "SELECT status, error FROM captain_operation WHERE id = ?",
+      )
+      .get(id)!;
+
+  const taskCount = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.w.host.db
+      .query<{ n: number }, []>("SELECT COUNT(*) AS n FROM task")
+      .get()!.n;
+  /** A token for ANN (she wrote once), and a way to say a line as her and read what came back. */
+  async function talking(t: Awaited<ReturnType<typeof setup>>) {
+    let next = 1;
+    const say = async (text: string) => {
+      const before = t.gw.sent().length;
+      t.gw.push(dm(next++, ANN, text));
+      await t.channels.tick();
+      await until(() => t.gw.sent().length === before + 1);
+      return t.gw.sent().at(-1)!.text;
+    };
+    await say("/pending");
+    const heard = async (count: number) =>
+      await until(() => t.gw.sent().length === count);
+    return { say, heard };
+  }
+  const codeIn = (text: string) =>
+    /\/accept ([0-9a-f]+) to create it/.exec(text)![1]!;
+
+  it("offers a proposal as words with its code and the two commands, and makes nothing", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    const { heard } = await talking(t);
+    const ada = await t.w.agent("Ada");
+    await routineIn(t, t.conversationId);
+    await heard(2);
+    await agentIn(t, t.conversationId);
+    await heard(3);
+    await groupIn(t, t.conversationId, [ada.id]);
+    await heard(4);
+    const [, routine, agent, group] = t.gw.sent().map((sent) => sent.text);
+    expect(routine).toContain("Captain proposes: a new routine.");
+    expect(routine).toContain("Monday digest");
+    expect(routine).toContain("When: every Mon at 09:00");
+    expect(agent).toContain("Captain proposes: a new agent.");
+    expect(agent).toContain("Model: openai:gpt-5");
+    expect(group).toContain("Captain proposes: a new group.");
+    expect(group).toContain("Members: Ada");
+    for (const text of [routine!, agent!, group!]) {
+      const code = codeIn(text);
+      expect(text).toContain(
+        `Reply /accept ${code} to create it or /discard ${code} to reject it. To see all of it first, open it in eta.`,
+      );
+    }
+    expect(routines(t)).toEqual([]);
+  });
+
+  it("makes the one proposal that waits when /accept has no code, once", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    const { say, heard } = await talking(t);
+    const { operation } = await routineIn(t, t.conversationId);
+    await heard(2);
+    expect(await say("/accept")).toBe("Created a new routine: Monday digest");
+    expect(routines(t).map((routine) => routine.name)).toEqual([
+      "Monday digest",
+    ]);
+    expect(statusOf(t, operation.id).status).toBe("applied");
+    expect(await say("/accept")).toBe("Nothing is waiting for you.");
+    expect(routines(t)).toHaveLength(1);
+  });
+
+  it("rejects it on /discard, and a code names it", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    const { say, heard } = await talking(t);
+    const { operation } = await routineIn(t, t.conversationId);
+    await heard(2);
+    const code = codeIn(t.gw.sent().at(-1)!.text);
+    expect(await say(`/discard ${code}`)).toBe("Rejected, nothing was created");
+    expect(statusOf(t, operation.id).status).toBe("rejected");
+    expect(routines(t)).toEqual([]);
+  });
+
+  it("does not choose between a draft and a proposal: it lists them with their types and codes, and a code decides only its own", async () => {
+    const t = await setup();
+    const { agents, group } = await t.withMembers(["Ada"]);
+    const { say, heard } = await talking(t);
+    t.w.host.product.board.draft({
+      conversationId: group.id,
+      agentId: agents[0]!.id,
+      draft: {
+        title: "Fix login",
+        goal: "g",
+        acceptance: "a",
+        workspace: "local",
+      },
+    });
+    await heard(2);
+    const { operation } = await routineIn(t, group.id);
+    await heard(3);
+    const asked = await say("/accept");
+    expect(asked).toContain(
+      "Several things are waiting. Say which one, with its code:",
+    );
+    const draftCode = /\/accept ([0-9a-f]+) - Fix login/.exec(asked)![1]!;
+    const proposalCode =
+      /\/accept ([0-9a-f]+) - a new routine: Monday digest/.exec(asked)![1]!;
+    expect(draftCode).not.toBe(proposalCode);
+    expect(routines(t)).toEqual([]);
+    expect(taskCount(t)).toBe(0);
+
+    expect(await say(`/accept ${proposalCode}`)).toBe(
+      "Created a new routine: Monday digest",
+    );
+    expect(statusOf(t, operation.id).status).toBe("applied");
+    expect(taskCount(t)).toBe(0);
+    // The draft still waits, and what is left is the one, so no code is needed.
+    expect(await say("/discard")).toBe("Discarded, no task was made");
+    expect(routines(t)).toHaveLength(1);
+  });
+
+  it("names a code of fewer than four characters as nothing", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    const { say, heard } = await talking(t);
+    const { operation } = await routineIn(t, t.conversationId);
+    await heard(2);
+    const code = codeIn(t.gw.sent().at(-1)!.text);
+    expect(await say(`/accept ${code.slice(0, 2)}`)).toBe(
+      "That draft is not here any more",
+    );
+    expect(statusOf(t, operation.id).status).toBe("pending");
+  });
+
+  it("tells the reason, as the host has it, when it was confirmed but could not be made", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    const { say, heard } = await talking(t);
+    const { operation } = await agentIn(t, t.conversationId, "Scout");
+    await heard(2);
+    await t.w.agent("Scout");
+    const told = await say("/accept");
+    const failed = statusOf(t, operation.id);
+    expect(failed.status).toBe("failed");
+    expect(told).toBe(
+      `Confirmed, but it could not be created: ${failed.error}`,
+    );
+  });
+
+  it("lists what waits in /pending, with the same code", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    const { say, heard } = await talking(t);
+    await routineIn(t, t.conversationId);
+    await heard(2);
+    const offered = t.gw.sent().at(-1)!.text;
+    expect(await say("/pending")).toBe(offered);
+  });
+
+  it("says it is not waiting any more when it was decided in eta first", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    const { say, heard } = await talking(t);
+    const { operation } = await routineIn(t, t.conversationId);
+    await heard(2);
+    const code = codeIn(t.gw.sent().at(-1)!.text);
+    await t.w.client.call("captain", "decideOperation", {
+      operationId: operation.id,
+      decision: "approve",
+    });
+    expect(await say(`/accept ${code}`)).toBe(
+      "That draft is not here any more",
+    );
+    expect(await say("/accept")).toBe("Nothing is waiting for you.");
+    expect(routines(t)).toHaveLength(1);
+  });
+
+  it("speaks the channel's language, and /help says /accept and /discard cover proposals", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    const { say, heard } = await talking(t);
+    const help = await say("/help");
+    expect(help).toMatch(
+      /\/accept - Accept a task draft or a Captain proposal/,
+    );
+    expect(help).toMatch(
+      /\/discard - Discard a task draft or reject a Captain proposal/,
+    );
+    await t.call("update", {
+      channelId: t.channels.list()[0]!.id,
+      language: "zh",
+    });
+    await t.channels.tick();
+    await routineIn(t, t.conversationId);
+    await heard(3);
+    expect(t.gw.sent().at(-1)!.text).toContain(
+      "Captain 提议:新建定时任务,等你决定",
+    );
+    expect(await say("/accept")).toBe("已创建:新建定时任务 Monday digest");
   });
 });

@@ -10,21 +10,30 @@
  *   `inbox.answer`, and so does the button (`answer`). Only a single choice among a few options
  *   fits buttons; any other question is shown, with the words to answer it in eta.
  *
+ * - A **Captain proposal** (a routine, a group or an agent) is a pending Captain operation made in a
+ *   conversation; the card confirms or rejects it with `captain.decideOperation`, and so does the
+ *   button (`proposals`).
+ *
  * A button carries what finds its row again, so a press needs no state kept here and still works
- * after a restart: `d:<draft id>:y|n`, `q:<hash of the interaction id>:<option number>|x`
- * (Telegram allows 64 bytes). A press is only taken for the conversation its channel writes into.
- * Where there are no buttons, a task draft is decided by typing `/accept <code>` or `/discard <code>`;
- * the code is the start of the hash of the draft's id, so it names that draft and no other. A
+ * after a restart: `d:<draft id>:y|n`, `o:<hash of the operation id>:y|n`,
+ * `q:<hash of the interaction id>:<option number>|x` (Telegram allows 64 bytes). A press is only
+ * taken for the conversation its channel writes into.
+ * Where there are no buttons, a task draft or a proposal is decided by typing `/accept <code>` or
+ * `/discard <code>`; the code is the start of the hash of its id, short enough to type and as long as
+ * it takes to differ from every other waiting draft and proposal of the conversation, so it names that
+ * one and no other. A
  * question is answered there by `/answer [code] <answer>`, with a code made the same way from the
  * hash of the question's id; both ways end in the same `answer`.
  */
 import type {
+  CaptainOperationView,
   ChannelLanguage,
   InboxResponse,
   InteractionView,
   MessageView,
 } from "@eta/client-contracts";
 import type { ChannelButton } from "./adapter";
+import type { PhraseKey } from "./phrases";
 import { createHash } from "node:crypto";
 import { phrase } from "./phrases";
 
@@ -48,14 +57,16 @@ export type PromptIn = (
 
 export interface ChannelDecisions {
   draftPrompt: (draft: MessageView) => PromptIn;
+  /** What Captain proposed: its type, its name and the main facts, offered for a decision. */
+  proposalPrompt: (operation: CaptainOperationView) => PromptIn;
   questionPrompt: (question: InteractionView) => PromptIn;
   /** What is waiting for a decision in a conversation, oldest first. */
   pending: (conversationId: string) => PromptIn[];
   /**
    * `/accept` or `/discard` typed in the channel of `conversationId`, for a platform with no buttons:
-   * what to tell the person. `code` starts a waiting draft's code; with none, the one draft that
-   * waits is meant, and several are listed with their codes and left alone, as is a code more than
-   * one draft starts with. An error says why not, as for a press.
+   * what to tell the person. `code` starts the code of a waiting draft or Captain proposal; with
+   * none, the one that waits is meant, and several are listed with their codes and left alone, as is
+   * a code more than one starts. An error says why not, as for a press.
    */
   decideByCode: (
     action: "accept" | "discard",
@@ -99,6 +110,17 @@ export interface ChannelDecisionDeps {
     pendingDraftsBefore: (cutoff: number) => MessageView[];
   };
   inbox: { list: () => InteractionView[] };
+  /** Captain's proposals, and the decision the card makes. */
+  proposals: {
+    /** The ones made in a conversation that wait for a decision, oldest first. */
+    pending: (conversationId: string) => CaptainOperationView[];
+    decide: (
+      operationId: string,
+      decision: "approve" | "reject",
+    ) => Promise<CaptainOperationView>;
+  };
+  /** An agent's name, for the members of a proposed group. */
+  agentName: (agentId: string) => string | undefined;
   /** The inbox's own answer, as the client calls it. */
   answer: (
     interactionId: string,
@@ -110,6 +132,8 @@ export interface ChannelDecisionDeps {
 const MAX_DESCRIPTION = 2_500;
 const MAX_QUESTION = 2_500;
 const MAX_LABEL = 60;
+/** A proposal's brief or goal on the card: the start of it, not a page. */
+const MAX_DETAIL = 300;
 /** An option as a line of words: nothing here is a button, so more room than a label has. */
 const MAX_OPTION_LINE = 120;
 /** More options than this are not buttons: a wall of them is no easier than the app. */
@@ -123,6 +147,18 @@ const hashOf = (interactionId: string): string =>
 
 /** The fewest characters of a draft's code: short enough to type, long enough that a slip rarely names another draft. */
 const MIN_CODE = 4;
+
+/** A draft or a proposal that waits for a decision, as `/accept` and `/discard` see them. */
+type Waiting =
+  | { kind: "draft"; id: string; draft: MessageView }
+  | { kind: "proposal"; id: string; operation: CaptainOperationView };
+
+/** What a proposal's operation kind is called to a person. */
+const PROPOSAL_KINDS: Record<string, PhraseKey> = {
+  create_routine: "proposalKindRoutine",
+  create_group: "proposalKindGroup",
+  create_agent: "proposalKindAgent",
+};
 
 export function createDecisions(deps: ChannelDecisionDeps): ChannelDecisions {
   const waitingDrafts = (conversationId: string): MessageView[] =>
@@ -141,18 +177,96 @@ export function createDecisions(deps: ChannelDecisionDeps): ChannelDecisions {
     return hash.slice(0, length);
   };
 
+  /** What waits for a decision in a conversation: its task drafts, then what Captain proposed there. */
+  const waiting = (conversationId: string): Waiting[] => [
+    ...waitingDrafts(conversationId).map(
+      (draft): Waiting => ({ kind: "draft", id: draft.id, draft }),
+    ),
+    ...deps.proposals.pending(conversationId).map(
+      (operation): Waiting => ({
+        kind: "proposal",
+        id: operation.id,
+        operation,
+      }),
+    ),
+  ];
+
   /**
-   * What a person types to name a draft where there are no buttons: the start of the hash of its id,
-   * as short as no other waiting draft of its conversation starts the same. It is the draft's own, not
-   * its place in a list, so what was said about it earlier still names it after another is decided.
+   * What a person types to name a draft or a proposal where there are no buttons: the start of the
+   * hash of its id, as short as no other waiting draft or proposal of its conversation starts the
+   * same. It is its own, not its place in a list, so what was said about it earlier still names it
+   * after another is decided.
    */
-  const codeOf = (draft: MessageView): string =>
+  const codeOf = (id: string, conversationId: string): string =>
     shortest(
-      hashOf(draft.id),
-      waitingDrafts(draft.conversationId)
-        .filter((other) => other.id !== draft.id)
+      hashOf(id),
+      waiting(conversationId)
+        .filter((other) => other.id !== id)
         .map((other) => hashOf(other.id)),
     );
+
+  /** What a kind of proposal is, in a few words. */
+  const kindOf = (language: ChannelLanguage, operation: CaptainOperationView) =>
+    phrase(language, PROPOSAL_KINDS[operation.kind] ?? "proposalKindOther");
+
+  /** The facts of a proposal worth a decision, from what is stored; one that is missing is left out. */
+  const detailsOf = (
+    language: ChannelLanguage,
+    operation: CaptainOperationView,
+  ): string[] => {
+    const stored = operation.payload;
+    const text = (value: unknown, max = Infinity): string | undefined =>
+      typeof value === "string" && value.trim() !== ""
+        ? clip(value.trim(), max)
+        : undefined;
+    const line = (key: PhraseKey, value: string | undefined): string[] =>
+      value === undefined ? [] : [phrase(language, key, { value })];
+    switch (operation.kind) {
+      case "create_routine":
+        return [
+          ...line("detailSchedule", text(stored.scheduleText)),
+          ...line("detailTimezone", text(stored.timezone)),
+          ...line("detailBrief", text(stored.brief, MAX_DETAIL)),
+        ];
+      case "create_group": {
+        const members = Array.isArray(stored.memberIds)
+          ? stored.memberIds
+              .filter((id): id is string => typeof id === "string")
+              .map((id) => deps.agentName(id) ?? id)
+          : [];
+        return [
+          ...line("detailMembers", members.join(", ") || undefined),
+          ...line("detailGoal", text(stored.goal, MAX_DETAIL)),
+          ...line("detailProject", text(stored.projectName)),
+        ];
+      }
+      case "create_agent":
+        return [
+          ...line("detailRuntime", text(stored.runtime)),
+          ...line("detailModel", text(stored.model)),
+        ];
+      default:
+        return [];
+    }
+  };
+
+  /** What a person is told when a proposal was decided: what was made, the reason it was not, or that it was turned down. */
+  const settled = (
+    language: ChannelLanguage,
+    operation: CaptainOperationView,
+  ): string => {
+    const name = String(operation.payload.name ?? "");
+    if (operation.status === "applied")
+      return phrase(language, "proposalCreated", {
+        kind: kindOf(language, operation),
+        name,
+      });
+    if (operation.status === "rejected")
+      return phrase(language, "proposalRejected");
+    return phrase(language, "proposalFailed", {
+      error: operation.error ?? "unknown error",
+    });
+  };
 
   const pendingQuestions = (): InteractionView[] =>
     deps.inbox.list().filter((question) => question.status === "pending");
@@ -210,7 +324,9 @@ export function createDecisions(deps: ChannelDecisionDeps): ChannelDecisions {
         "",
         buttons
           ? phrase(language, "draftOpen")
-          : phrase(language, "draftDecideByCommand", { code: codeOf(draft) }),
+          : phrase(language, "draftDecideByCommand", {
+              code: codeOf(draft.id, draft.conversationId),
+            }),
       ].join("\n"),
       buttons: buttons
         ? [
@@ -219,6 +335,42 @@ export function createDecisions(deps: ChannelDecisionDeps): ChannelDecisions {
               {
                 label: phrase(language, "discard"),
                 data: `d:${draft.id}:n`,
+              },
+            ],
+          ]
+        : [],
+    });
+
+  const proposalPrompt =
+    (operation: CaptainOperationView): PromptIn =>
+    (language, buttons = true) => ({
+      text: [
+        phrase(language, "proposalHeading", {
+          kind: kindOf(language, operation),
+        }),
+        "",
+        clip(String(operation.payload.name ?? ""), MAX_LABEL * 2),
+        ...detailsOf(language, operation),
+        "",
+        buttons
+          ? phrase(language, "proposalOpen")
+          : phrase(language, "proposalDecideByCommand", {
+              code: codeOf(
+                operation.id,
+                String(operation.payload.originConversationId ?? ""),
+              ),
+            }),
+      ].join("\n"),
+      buttons: buttons
+        ? [
+            [
+              {
+                label: phrase(language, "proposalCreate"),
+                data: `o:${hashOf(operation.id)}:y`,
+              },
+              {
+                label: phrase(language, "proposalReject"),
+                data: `o:${hashOf(operation.id)}:n`,
               },
             ],
           ]
@@ -376,6 +528,21 @@ export function createDecisions(deps: ChannelDecisionDeps): ChannelDecisions {
         return phrase(language, "discarded");
       }
     }
+    if (kind === "o" && key !== undefined) {
+      const operation = deps.proposals
+        .pending(conversationId)
+        .find((candidate) => hashOf(candidate.id) === key);
+      if (operation === undefined)
+        throw new Error(phrase(language, "proposalGone"));
+      if (action === "y" || action === "n")
+        return settled(
+          language,
+          await deps.proposals.decide(
+            operation.id,
+            action === "y" ? "approve" : "reject",
+          ),
+        );
+    }
     if (kind === "q" && key !== undefined) {
       const question = pendingQuestions().find(
         (candidate) =>
@@ -399,30 +566,44 @@ export function createDecisions(deps: ChannelDecisionDeps): ChannelDecisions {
 
   return {
     draftPrompt,
+    proposalPrompt,
     questionPrompt,
     decide,
     decideByCode: async (action, code, conversationId, language) => {
-      const waiting = waitingDrafts(conversationId);
+      const items = waiting(conversationId);
       const wanted = code.toLowerCase();
       // Less than the shortest code names nothing: one letter would take whichever draft starts with it.
       if (wanted !== "" && wanted.length < MIN_CODE)
         return phrase(language, "draftGone");
       const named =
         wanted === ""
-          ? waiting
-          : waiting.filter((draft) => hashOf(draft.id).startsWith(wanted));
+          ? items
+          : items.filter((item) => hashOf(item.id).startsWith(wanted));
       if (named.length === 0)
         return phrase(language, wanted === "" ? "nothingWaiting" : "draftGone");
       if (named.length > 1)
         return [
-          phrase(language, "draftWhich"),
+          phrase(
+            language,
+            named.every((item) => item.kind === "draft")
+              ? "draftWhich"
+              : "waitingWhich",
+          ),
           ...named.map(
-            (draft) =>
-              `/${action} ${codeOf(draft)} - ${clip(String(draft.data.title ?? ""), MAX_LABEL)}`,
+            (item) =>
+              `/${action} ${codeOf(item.id, conversationId)} - ${
+                item.kind === "draft"
+                  ? clip(String(item.draft.data.title ?? ""), MAX_LABEL)
+                  : `${kindOf(language, item.operation)}: ${clip(String(item.operation.payload.name ?? ""), MAX_LABEL)}`
+              }`,
           ),
         ].join("\n");
+      const only = named[0]!;
+      const choice = action === "accept" ? "y" : "n";
       return decide(
-        `d:${named[0]!.id}:${action === "accept" ? "y" : "n"}`,
+        only.kind === "draft"
+          ? `d:${only.id}:${choice}`
+          : `o:${hashOf(only.id)}:${choice}`,
         conversationId,
         language,
       );
@@ -464,6 +645,7 @@ export function createDecisions(deps: ChannelDecisionDeps): ChannelDecisions {
     },
     pending: (conversationId) => [
       ...waitingDrafts(conversationId).map(draftPrompt),
+      ...deps.proposals.pending(conversationId).map(proposalPrompt),
       ...pendingQuestions()
         .filter((question) => question.conversationId === conversationId)
         .map(questionPrompt),
