@@ -107,10 +107,12 @@ test("a channel message has a name row, a marker row with the rule, and a body w
     height: 1400,
     locale: "en-US",
   });
-  // Five rows (three Telegram from "Ada L", two WeChat named by their id): each has its own name row.
+  // Five rows (three Telegram from "Ada L", two WeChat that gave only an id): each has its own name
+  // row. A WeChat sender with no name is the platform and "account", not the id.
   expect(app.count("id:channel-message-sender")).toBe(5);
   expect(app.count("text:Ada L")).toBe(3);
-  expect(app.count("text:ann@im.wechat")).toBe(2);
+  expect(app.count("text:WeChat account")).toBe(2);
+  expect(app.shows("text:ann@im.wechat")).toBe(false);
   // The marker row keeps its text, and is another element than the name row.
   expect(app.count("id:channel-message-marker")).toBe(5);
   expect(app.shows('text:telegram · account Home bot · from "Ada L"')).toBe(

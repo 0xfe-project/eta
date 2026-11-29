@@ -1,7 +1,9 @@
 import type { ChannelPlatform, ChannelResults } from "@eta/client-contracts";
 import { Image, signal, untracked, View } from "nsh";
 import { PlatformLogo } from "../../components/platform-logo";
+import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { platformLabel } from "../settings/channels/model";
 
 type Profile = ChannelResults["senderAvatar"];
 type Host = ReturnType<typeof useHost>;
@@ -63,6 +65,13 @@ export function senderName(
 ): string {
   const name = senderProfile(host, channelId, platform, senderId)()?.name;
   return given ?? name ?? written ?? fallback;
+}
+
+/** What a sender with no name at all is called: the platform's name and "account", never the id. */
+export function accountName(platform: ChannelPlatform): string {
+  return uiText("socialAccountName", {
+    platform: uiText(platformLabel[platform]),
+  });
 }
 
 /**

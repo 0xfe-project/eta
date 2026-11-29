@@ -4,9 +4,8 @@ import { colors, Label, row } from "../../components";
 import { avatar, sizes, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
-import { platformLabel } from "../settings/channels/model";
 import { channelMarkOf } from "./channel-message";
-import { senderName, SocialFace } from "./social-face";
+import { accountName, senderName, SocialFace } from "./social-face";
 
 /** One white-listed account of a channel bound to the conversation. */
 interface Account {
@@ -105,9 +104,7 @@ export function SocialAccounts(props: {
                 item().senderId,
                 names().get(`${item().channel.id}\n${item().senderId}`),
                 item().channel.senderNames[item().senderId],
-                uiText("socialAccountName", {
-                  platform: uiText(platformLabel[item().channel.platform]),
-                }),
+                accountName(item().channel.platform),
               )}
             </Label>
           </View>

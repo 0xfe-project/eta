@@ -1,14 +1,16 @@
 import type {
   AttachmentView,
   ChannelMessageMark,
+  ChannelView,
   MessageView,
 } from "@eta/client-contracts";
 import { View } from "nsh";
 import { colors, Label, row } from "../../components";
 import { chatText, shownFiles } from "../../components/eta-editor";
 import { avatar, border, space, weight } from "../../components/tokens";
+import { useHost } from "../../services/host";
 import { replyBlockGap } from "./message";
-import { SocialFace } from "./social-face";
+import { accountName, senderName, SocialFace } from "./social-face";
 
 /**
  * What a channel wrote: a row the host authored (`author` is "system"; its `kind` is "message" as
@@ -62,7 +64,9 @@ function withoutId(source: string, mark: ChannelMessageMark): string {
  * reply is: the sender's picture (their platform's logo when there is none) and name, then the
  * source line, muted and strong, behind a rule so it does not read as a system notice, then the
  * sender's words as they were written, line breaks kept, and their files. Only the source line
- * has the rule and its indent.
+ * has the rule and its indent. The name is the one the social-accounts list shows: the user's own name
+ * for the sender, else the platform's, else the one in the message, else the platform and "account".
+ * The id is not shown, and a name that is the id (what WeChat gives) is not taken as a name.
  */
 export function ChannelMessage(props: {
   item: MessageView;
@@ -70,7 +74,22 @@ export function ChannelMessage(props: {
   phone: boolean;
 }) {
   const c = colors();
+  const host = useHost();
   const parts = () => partsOf(props.item.text, props.mark);
+  const name = () => {
+    const { channelId, platform, senderId } = props.mark;
+    const written = props.mark.senderName;
+    return senderName(
+      host,
+      channelId,
+      platform,
+      senderId,
+      written === "" || written === senderId ? undefined : written,
+      host.list<ChannelView>("channels").find((item) => item.id === channelId)
+        ?.senderNames[senderId],
+      accountName(platform),
+    );
+  };
   /** The pictures and files the sender sent with the text, kept in `data.attachments`. */
   const files = () =>
     Array.isArray(props.item.data.attachments)
@@ -106,7 +125,7 @@ export function ChannelMessage(props: {
             size={avatar.sm}
           />
           <Label variant="small" weight={weight.strong}>
-            {props.mark.senderName}
+            {name()}
           </Label>
         </View>
         <View
