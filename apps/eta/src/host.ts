@@ -20,11 +20,16 @@ import type { LlmOptions, LlmRuntime } from "./llm/runtime";
 import type { SshRunner } from "./machines/install";
 import type { TailscaleProbe } from "./machines/remote-access";
 import type {
+  ComposioTuning,
+  FileWatchTuning,
   McpTuning,
   Product,
   RepliesOptions,
   RoutinesOptions,
+  RssTuning,
   TasksOptions,
+  WebhookTuning,
+  WebMonitorTuning,
 } from "./product";
 import type { UpgradePluginOptions } from "./upgrade/plugin";
 import type { WebOptions } from "./web/service";
@@ -68,11 +73,6 @@ export interface HostOptions {
   /** Other origins that may open the socket, for a page served elsewhere (the dev server). */
   allowOrigins?: readonly string[];
   /**
-   * The memory sidecar's address. Without one the host has no memory: no `memory` target, no
-   * memory tools, and nothing is ever sent to a sidecar.
-   */
-  memoryUrl?: string;
-  /**
    * Whether to load the LLM gateway: subscription accounts (Codex, Grok) and Gemini API keys,
    * served as the `llm` provider, by CLIProxyAPI in a child process. Off by default so a host
    * made for a test does not start one; `main.ts` turns it on. A host whose CPA does not start
@@ -92,6 +92,16 @@ export interface HostOptions {
    * timers).
    */
   mcp?: McpTuning;
+  /** Test tuning for Composio trigger REST/WebSocket endpoints. */
+  composio?: ComposioTuning;
+  /** Test tuning for built-in RSS / Atom / JSON Feed polling triggers. */
+  rss?: RssTuning;
+  /** Test tuning for built-in inbound webhook triggers. */
+  webhook?: WebhookTuning;
+  /** Test tuning for built-in webpage / JSON API change-monitoring triggers. */
+  webMonitor?: WebMonitorTuning;
+  /** Test tuning for built-in local file & directory change-monitoring triggers. */
+  fileWatch?: FileWatchTuning;
   /** What a published site may hold; the defaults are for real use, a test makes them small. */
   artifactLimits?: Partial<SiteLimits> | undefined;
   /**
@@ -260,7 +270,6 @@ export async function startHost(options: HostOptions): Promise<Host> {
       ...(options.replies === undefined ? {} : { replies: options.replies }),
       ...(options.captain === undefined ? {} : { captain: options.captain }),
       artifactLimits: options.artifactLimits,
-      memoryUrl: options.memoryUrl,
       publicUrl: options.publicUrl,
       access,
       tailscaleServe: {
@@ -300,6 +309,15 @@ export async function startHost(options: HostOptions): Promise<Host> {
       ...(options.ssh === undefined ? {} : { ssh: options.ssh }),
       ...(options.upgrade === undefined ? {} : { upgrade: options.upgrade }),
       ...(options.mcp === undefined ? {} : { mcp: options.mcp }),
+      ...(options.composio === undefined ? {} : { composio: options.composio }),
+      ...(options.rss === undefined ? {} : { rss: options.rss }),
+      ...(options.webhook === undefined ? {} : { webhook: options.webhook }),
+      ...(options.webMonitor === undefined
+        ? {}
+        : { webMonitor: options.webMonitor }),
+      ...(options.fileWatch === undefined
+        ? {}
+        : { fileWatch: options.fileWatch }),
     });
     const web = createWebRoutes(options.webDir);
     server = await assembleServer({

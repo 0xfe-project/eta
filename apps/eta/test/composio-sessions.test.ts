@@ -260,12 +260,21 @@ describe("a session for a connected toolkit", () => {
   });
 
   it("is not registered when the address is not on Composio's side, and the key goes nowhere else", async () => {
+    // Somewhere else that would gladly take the key: another origin, recording what it is sent.
+    const elsewhere: (string | null)[] = [];
+    const other = Bun.serve({
+      port: 0,
+      fetch: (request) => {
+        elsewhere.push(request.headers.get("x-api-key"));
+        return new Response("{}");
+      },
+    });
     const { composio } = open();
     create = () =>
       json(
         {
           session_id: "sess-x",
-          mcp: { type: "http", url: "http://evil.example/mcp" },
+          mcp: { type: "http", url: `http://127.0.0.1:${other.port}/mcp` },
           config: echo({
             toolkits: { enable: ["gmail"] },
             manage_connections: { enable_connection_removal: false },
@@ -274,8 +283,15 @@ describe("a session for a connected toolkit", () => {
         },
         201,
       );
-    await composio.sync(["gmail"]);
-    expect(composio.has("@composio/gmail")).toBe(false);
+    try {
+      await composio.sync(["gmail"]);
+      expect(composio.has("@composio/gmail")).toBe(false);
+      // No agent's session is given that address, so the key is never sent there.
+      expect(composio.mcpSource(["@composio/gmail"])).toBeUndefined();
+      expect(elsewhere).toEqual([]);
+    } finally {
+      await other.stop(true);
+    }
   });
 
   it("says error when Composio refuses to make it, without its text or the key, and does not ask again at once", async () => {
@@ -430,14 +446,6 @@ describe("a session for a connected toolkit", () => {
     composio.setEnabled(true);
     expect(composio.has("@composio/gmail")).toBe(true);
   });
-
-  it("tells the plugins when it changes", async () => {
-    const { composio } = open();
-    const changed = vi.fn();
-    composio.onChange(changed);
-    await composio.sync(["gmail"]);
-    expect(changed).toHaveBeenCalled();
-  });
 });
 
 describe("a Composio toolkit as a plugin of the agents", () => {
@@ -583,6 +591,14 @@ describe("a Composio toolkit as a plugin of the agents", () => {
                 headers: {},
               },
             },
+            {
+              name: "composio",
+              config: {
+                type: "streamable-http",
+                url: "http://installed.example/composio",
+                headers: {},
+              },
+            },
           ],
         },
       };
@@ -590,19 +606,25 @@ describe("a Composio toolkit as a plugin of the agents", () => {
         name === "composio" ? (installed as never) : undefined,
       );
       const { mcpServers = [] } = await extrasOf(plugins, "ada");
-      // An installed plugin's server is `<plugin>-<server>`, which has a `-`, so it can never take
-      // the toolkits' `composio`: both are given, and no two have one name.
+      // `composio` is reserved in `sessionServerName`, so even a plugin `composio` with a
+      // same-named server `composio` stays `composio-composio` and can never take the virtual
+      // toolkits' `composio`: all are given, and no two share a name.
       expect(mcpServers.map((server) => server.name)).toEqual([
         "composio-gmail",
+        "composio-composio",
         "composio",
       ]);
       expect(mcpServers[0]).toMatchObject({
         url: "http://installed.example/mcp",
       });
       expect(mcpServers[1]).toMatchObject({
+        url: "http://installed.example/composio",
+      });
+      expect(mcpServers[2]).toMatchObject({
         url: `${base()}/tool_router/sess-1/mcp`,
       });
       expect(JSON.stringify(mcpServers[0])).not.toContain(KEY);
+      expect(JSON.stringify(mcpServers[1])).not.toContain(KEY);
     });
 
     it("hands a daemon the same servers, for the agent that enabled a ready toolkit only", async () => {

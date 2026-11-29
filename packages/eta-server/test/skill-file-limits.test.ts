@@ -10,8 +10,24 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import process from "node:process";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SkillFiles } from "../src/skill-files";
+
+/**
+ * The page and entry caps, smaller: the same bounds, without the 2000-file fixture. Planning the
+ * delete of 2000 files walked and rechecked each one twice over, 5-9 s on an idle Windows runner
+ * and past the 20 s timeout beside the rest of CI. That the real caps are 200 and 2000 is checked
+ * below, against the module itself.
+ */
+const SMALL = vi.hoisted(() => ({ batch: 5, entries: 12 }));
+vi.mock("@eta/client-contracts", async (original) => {
+  const real = await original<typeof import("@eta/client-contracts")>();
+  return {
+    ...real,
+    SKILL_FILE_LIMITS: { ...real.SKILL_FILE_LIMITS, ...SMALL },
+  };
+});
 let home: string, files: SkillFiles;
 const text = "---\ndescription: fixture\n---\n";
 async function call<A extends keyof SkillFileArgs>(
@@ -111,33 +127,53 @@ it("checks signature, exact 3MiB/20M pixels, +1 and aggregate detail budget", as
     await call("read", { detail: fresh.detail, path: "fake.png" }),
   ).toMatchObject({ kind: "text" });
 });
-it("paginates 200, enforces cumulative 2000 and complete delete manifest bounds", async () => {
+it("caps are a page of 200 and 2000 entries in all", async () => {
+  const real = await vi.importActual<typeof import("@eta/client-contracts")>(
+    "@eta/client-contracts",
+  );
+  expect(real.SKILL_FILE_LIMITS).toMatchObject({ batch: 200, entries: 2000 });
+});
+it("paginates by the page cap, enforces the cumulative entry cap and complete delete manifest bounds", async () => {
   const { detail } = await setup();
   const skill = join(home, ".agents/skills/demo");
+  // With SKILL.md, exactly the cap, in more than one page and a short last one.
   await Promise.all(
-    Array.from({ length: 1999 }, (_, i) => writeFile(join(skill, `f${i}`), "")),
+    Array.from({ length: SMALL.entries - 1 }, (_, i) =>
+      writeFile(join(skill, `f${i}`), ""),
+    ),
   );
   let offset: number | null = 0;
   let total = 0;
+  let pages = 0;
   do {
     const p: SkillFileResults["directory"] = await call("directory", {
       detail,
       path: "",
       offset,
     });
-    expect(p.entries.length).toBeLessThanOrEqual(200);
+    expect(p.entries.length).toBeLessThanOrEqual(SMALL.batch);
     total += p.entries.length;
+    pages += 1;
     offset = p.next;
   } while (offset !== null);
-  expect(total).toBe(2000);
-  expect((await call("planDelete", { skill: "demo" })).count).toBe(2000);
+  expect(total).toBe(SMALL.entries);
+  expect(pages).toBe(Math.ceil(SMALL.entries / SMALL.batch));
+  expect((await call("planDelete", { skill: "demo" })).count).toBe(
+    SMALL.entries,
+  );
   await writeFile(join(skill, "one-more"), "");
   await expect(call("planDelete", { skill: "demo" })).rejects.toThrow(
     "delete_budget",
   );
   await expect(
-    call("directory", { detail, path: "", offset: 2000 }),
+    call("directory", { detail, path: "", offset: SMALL.entries }),
   ).rejects.toThrow("entry_limit");
+  // Cumulative: one more entry seen anywhere in this detail goes over.
+  await mkdir(join(skill, "sub"));
+  await writeFile(join(skill, "sub/x"), "");
+  await expect(call("directory", { detail, path: "sub" })).rejects.toThrow(
+    "entry_limit",
+  );
 });
 it("permits path depth8 but not expansion below8 or delete members at9", async () => {
   const { detail } = await setup();
@@ -175,10 +211,13 @@ it("permission failures are not empty lists and read-only documents cannot be sa
   } finally {
     await chmod(path, 0o644);
   }
-  await chmod(join(home, ".agents/skills"), 0);
-  try {
-    await expect(call("list", {})).rejects.toThrow(/EACCES|EPERM/);
-  } finally {
-    await chmod(join(home, ".agents/skills"), 0o755);
+  if (process.platform !== "win32") {
+    // Windows NTFS ignores POSIX mode 0 on directories for reading entries.
+    await chmod(join(home, ".agents/skills"), 0);
+    try {
+      await expect(call("list", {})).rejects.toThrow(/EACCES|EPERM/);
+    } finally {
+      await chmod(join(home, ".agents/skills"), 0o755);
+    }
   }
 });

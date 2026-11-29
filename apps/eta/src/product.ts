@@ -32,7 +32,11 @@ import type { SshRunner } from "./machines/install";
 import type { TailscaleProbe } from "./machines/remote-access";
 import type { MachineRecord } from "./machines/store";
 import type { Tailscale } from "./machines/tailscale";
+import type { FileWatchFn, FileWatchFs } from "./routines/file-watch-triggers";
+import type { RssFetch } from "./routines/rss-triggers";
+import type { WebMonitorFetch } from "./routines/web-monitor-triggers";
 import type { SessionHooks } from "./session-hooks";
+import type { TaskRecord } from "./tasks/store";
 import type { UpgradePluginOptions } from "./upgrade/plugin";
 import type { WebOptions } from "./web/service";
 import { homedir, hostname, platform } from "node:os";
@@ -58,6 +62,7 @@ import { CaptainAudit } from "./captain/audit";
 import { CaptainMemory } from "./captain/memory";
 import { repairCaptainToolPin } from "./captain/pin";
 import { captainPlugin } from "./captain/plugin";
+import { CAPTAIN_KIND } from "./captain/policy";
 import { redactToolResult } from "./captain/redact";
 import { CaptainService } from "./captain/service";
 import { CaptainStore } from "./captain/store";
@@ -95,34 +100,39 @@ import { transportOn } from "./machines/shell";
 import { MachineStore } from "./machines/store";
 import { mcpPlugin } from "./mcp/plugin";
 import { McpService } from "./mcp/service";
-import { MemoryClient } from "./memory/client";
-import { memoryRunHooks, memoryTools } from "./memory/hooks";
-import { memoryPlugin } from "./memory/plugin";
 import { MachinePlaces, wireFailure } from "./places/on-machine";
 import { placesPlugin } from "./places/plugin";
 import { PlaceStore } from "./places/store";
 import { Composio } from "./plugins/composio";
+import { ComposioTriggerProvider } from "./plugins/composio-triggers";
+import { githubProxy } from "./plugins/git";
 import { IconCache } from "./plugins/icon-cache";
-import { Market } from "./plugins/market";
+import { Market, PROXY_KEY } from "./plugins/market";
 import { CatalogCache } from "./plugins/market-cache";
 import { pluginsPlugin } from "./plugins/plugin";
 import { Plugins } from "./plugins/service";
 import { pluginSessionTools } from "./plugins/tools";
 import { projectsPlugin } from "./projects/plugin";
 import { ProjectStore } from "./projects/store";
+import {
+  EtaEventBus,
+  EtaEventsTriggerProvider,
+  TASK_RUN_FINISHED_TRIGGER,
+  TASK_STATUS_CHANGED_TRIGGER,
+} from "./routines/eta-events-triggers";
+import { FileWatchTriggerProvider } from "./routines/file-watch-triggers";
 import { routinesPlugin } from "./routines/plugin";
+import { RssTriggerProvider } from "./routines/rss-triggers";
 import { INTERRUPTED, RoutineRunner } from "./routines/runner";
 import { Scheduler } from "./routines/scheduler";
 import { RoutineService } from "./routines/service";
 import { RoutineStore } from "./routines/store";
+import { TriggerHub } from "./routines/triggers";
+import { WebMonitorTriggerProvider } from "./routines/web-monitor-triggers";
+import { WebhookTriggerProvider } from "./routines/webhook-triggers";
 import { loadSecretKey } from "./secret";
 import { combineSessionHooks } from "./session-hooks";
-import {
-  conversationOf,
-  ownerOf,
-  sessionKeyOf,
-  taskKey,
-} from "./session-owner";
+import { conversationOf, ownerOf, sessionKeyOf } from "./session-owner";
 import { SettingStore } from "./settings/store";
 import { skillFilesPlugin } from "./skills/plugin";
 import { SkillFileService } from "./skills/service";
@@ -158,6 +168,75 @@ export interface RoutinesOptions {
   reviseTimeoutMs?: number;
   /** False leaves the timer off, and the scheduler looks at the clock only when told to. */
   timer?: boolean;
+  /** Coalescing delay in milliseconds before draining new trigger events. */
+  coalesceMs?: number;
+  /** Retention window for buffered trigger events while Captain or the routine slot is busy. */
+  eventTtlMs?: number;
+  /** Per-routine backlog limit for pending trigger events. */
+  maxPendingPerRoutine?: number;
+  /** Maximum events merged into a single routine run prompt. */
+  maxBatch?: number;
+}
+
+/** Test-only overrides for `Composio` REST/WebSocket trigger integration. */
+export interface ComposioTuning {
+  baseUrl?: string | undefined;
+  pusherUrl?: string | undefined;
+  timeoutMs?: number | undefined;
+  maxBytes?: number | undefined;
+  now?: (() => number) | undefined;
+  catalogTtlMs?: number | undefined;
+  activityTimeoutMs?: number | undefined;
+  pongTimeoutMs?: number | undefined;
+  chunkTimeoutMs?: number | undefined;
+  reconnectBaseMs?: number | undefined;
+  reconnectMaxMs?: number | undefined;
+  webSocket?: typeof WebSocket | undefined;
+}
+
+/** Test-only overrides for `RssTriggerProvider` polling and HTTP transport. */
+export interface RssTuning {
+  fetch?: RssFetch | undefined;
+  allowPrivateNetwork?: boolean | undefined;
+  timeoutMs?: number | undefined;
+  maxBytes?: number | undefined;
+  now?: (() => number) | undefined;
+  timer?: boolean | undefined;
+  backoffBaseMs?: number | undefined;
+  backoffMaxMs?: number | undefined;
+}
+
+/** Test-only overrides for `WebhookTriggerProvider` inbound limits and clock. */
+export interface WebhookTuning {
+  now?: (() => number) | undefined;
+  maxBodyBytes?: number | undefined;
+  rateLimitMax?: number | undefined;
+  rateLimitWindowMs?: number | undefined;
+}
+
+/** Test-only overrides for `WebMonitorTriggerProvider` polling and HTTP transport. */
+export interface WebMonitorTuning {
+  fetch?: WebMonitorFetch | undefined;
+  allowPrivateNetwork?: boolean | undefined;
+  timeoutMs?: number | undefined;
+  maxBytes?: number | undefined;
+  now?: (() => number) | undefined;
+  timer?: boolean | undefined;
+  backoffBaseMs?: number | undefined;
+  backoffMaxMs?: number | undefined;
+}
+
+/** Test-only overrides for `FileWatchTriggerProvider` filesystem watching and fallback polling. */
+export interface FileWatchTuning {
+  now?: (() => number) | undefined;
+  timer?: boolean | undefined;
+  home?: string | undefined;
+  platform?: NodeJS.Platform | undefined;
+  maxFiles?: number | undefined;
+  watch?: FileWatchFn | false | undefined;
+  fs?: FileWatchFs | undefined;
+  backoffBaseMs?: number | undefined;
+  backoffMaxMs?: number | undefined;
 }
 
 /** What a test sets to move a reply's stop along; a real host leaves it alone. */
@@ -190,11 +269,12 @@ export interface Product {
   readonly captainSupervisor: CaptainSupervisor;
   /** The routines' clock; `tick()` makes it look. */
   readonly scheduler: Scheduler;
-  /** The routines: their rows and rules (`service.store`), and the runs Captain does. */
+  /** The routines: their rows and rules (`service.store`), trigger hub, and the runs Captain does. */
   readonly routines: {
     readonly store: RoutineStore;
     readonly runner: RoutineRunner;
     readonly service: RoutineService;
+    readonly triggers: TriggerHub;
   };
   /** Every feature's per-session hooks, combined into the one set the session manager takes. */
   readonly sessionHooks: Required<SessionHooks>;
@@ -239,8 +319,6 @@ const MOUNT_TIMEOUT_MS = 10_000;
 export function createProduct(options: {
   db: Database;
   dataDir: string;
-  /** The memory sidecar's address. Without one there is no memory: no plugin, no tools, no calls. */
-  memoryUrl?: string | undefined;
   warn: (message: string) => void;
   /** The interface the host listens on, for the address a new machine is told to dial. */
   hostname?: string | undefined;
@@ -300,13 +378,19 @@ export function createProduct(options: {
    * (the library's fetch, pointed at a fake authorization server, and its manager).
    */
   mcp?: McpTuning | undefined;
+  /** Test tuning for Composio REST/WebSocket endpoints. */
+  composio?: ComposioTuning | undefined;
+  /** Test tuning for built-in RSS / Atom / JSON Feed polling triggers. */
+  rss?: RssTuning | undefined;
+  /** Test tuning for built-in inbound webhook triggers. */
+  webhook?: WebhookTuning | undefined;
+  /** Test tuning for built-in webpage / JSON API change-monitoring triggers. */
+  webMonitor?: WebMonitorTuning | undefined;
+  /** Test tuning for built-in local file & directory change-monitoring triggers. */
+  fileWatch?: FileWatchTuning | undefined;
 }): Product {
   const { db, dataDir, warn } = options;
   const captainOn = options.captain !== false;
-  const memory =
-    options.memoryUrl === undefined || options.memoryUrl === ""
-      ? undefined
-      : new MemoryClient(options.memoryUrl);
   const agents = new AgentStore(db);
   const machines = new MachineStore(db);
   const projects = new ProjectStore(db);
@@ -368,8 +452,8 @@ export function createProduct(options: {
   // The routines: their rows, the runs that carry them out and the clock that starts the runs.
   const now = options.routines?.now ?? Date.now;
   const routines = new RoutineStore(db, now);
-  // A run the last process left going is not going now.
-  routines.recover(INTERRUPTED);
+  // A run the last process left going is not going now; reclaim non-expired trigger events back to pending.
+  routines.recover(INTERRUPTED, options.routines?.eventTtlMs);
   const routinesChanged = (routineId: string): void => {
     wire?.pushNow("routines");
     wire?.pushNow(`routines.${routineId}`);
@@ -393,6 +477,9 @@ export function createProduct(options: {
     now,
     timeoutMs: options.routines?.timeoutMs,
     reviseTimeoutMs: options.routines?.reviseTimeoutMs,
+    ...(options.routines?.eventTtlMs === undefined
+      ? {}
+      : { eventTtlMs: options.routines.eventTtlMs }),
     changed: routinesChanged,
     warn,
     captain: {
@@ -485,9 +572,134 @@ export function createProduct(options: {
     timer: options.routines?.timer ?? true,
     warn,
   });
+  const triggerHub = new TriggerHub({
+    store: routines,
+    runner,
+    captainStatus: routineStatus,
+    now,
+    changed: routinesChanged,
+    warn,
+    ...(options.routines?.coalesceMs === undefined
+      ? {}
+      : { coalesceMs: options.routines.coalesceMs }),
+    ...(options.routines?.eventTtlMs === undefined
+      ? {}
+      : { eventTtlMs: options.routines.eventTtlMs }),
+    ...(options.routines?.maxPendingPerRoutine === undefined
+      ? {}
+      : { maxPendingPerRoutine: options.routines.maxPendingPerRoutine }),
+    ...(options.routines?.maxBatch === undefined
+      ? {}
+      : { maxBatch: options.routines.maxBatch }),
+  });
+  const secretKey = loadSecretKey(dataDir);
+  const rssTriggers = new RssTriggerProvider({
+    settings: new SettingStore(db),
+    now: options.rss?.now ?? now,
+    timer: options.rss?.timer ?? options.routines?.timer ?? true,
+    warn,
+    ...(options.rss?.fetch === undefined ? {} : { fetch: options.rss.fetch }),
+    ...(options.rss?.allowPrivateNetwork === undefined
+      ? {}
+      : { allowPrivateNetwork: options.rss.allowPrivateNetwork }),
+    ...(options.rss?.timeoutMs === undefined
+      ? {}
+      : { timeoutMs: options.rss.timeoutMs }),
+    ...(options.rss?.maxBytes === undefined
+      ? {}
+      : { maxBytes: options.rss.maxBytes }),
+    ...(options.rss?.backoffBaseMs === undefined
+      ? {}
+      : { backoffBaseMs: options.rss.backoffBaseMs }),
+    ...(options.rss?.backoffMaxMs === undefined
+      ? {}
+      : { backoffMaxMs: options.rss.backoffMaxMs }),
+  });
+  const webhookTriggers = new WebhookTriggerProvider({
+    settings: new SettingStore(db),
+    secretKey,
+    publicUrl: options.publicUrl,
+    now: options.webhook?.now ?? now,
+    warn,
+    ...(options.webhook?.maxBodyBytes === undefined
+      ? {}
+      : { maxBodyBytes: options.webhook.maxBodyBytes }),
+    ...(options.webhook?.rateLimitMax === undefined
+      ? {}
+      : { rateLimitMax: options.webhook.rateLimitMax }),
+    ...(options.webhook?.rateLimitWindowMs === undefined
+      ? {}
+      : { rateLimitWindowMs: options.webhook.rateLimitWindowMs }),
+  });
+  const webMonitorTriggers = new WebMonitorTriggerProvider({
+    settings: new SettingStore(db),
+    now: options.webMonitor?.now ?? now,
+    timer: options.webMonitor?.timer ?? options.routines?.timer ?? true,
+    warn,
+    ...(options.webMonitor?.fetch === undefined
+      ? {}
+      : { fetch: options.webMonitor.fetch }),
+    ...(options.webMonitor?.allowPrivateNetwork === undefined
+      ? {}
+      : { allowPrivateNetwork: options.webMonitor.allowPrivateNetwork }),
+    ...(options.webMonitor?.timeoutMs === undefined
+      ? {}
+      : { timeoutMs: options.webMonitor.timeoutMs }),
+    ...(options.webMonitor?.maxBytes === undefined
+      ? {}
+      : { maxBytes: options.webMonitor.maxBytes }),
+    ...(options.webMonitor?.backoffBaseMs === undefined
+      ? {}
+      : { backoffBaseMs: options.webMonitor.backoffBaseMs }),
+    ...(options.webMonitor?.backoffMaxMs === undefined
+      ? {}
+      : { backoffMaxMs: options.webMonitor.backoffMaxMs }),
+  });
+  const fileWatchTriggers = new FileWatchTriggerProvider({
+    settings: new SettingStore(db),
+    now: options.fileWatch?.now ?? now,
+    timer: options.fileWatch?.timer ?? options.routines?.timer ?? true,
+    home: options.fileWatch?.home ?? options.home,
+    warn,
+    ...(options.fileWatch?.platform === undefined
+      ? {}
+      : { platform: options.fileWatch.platform }),
+    ...(options.fileWatch?.maxFiles === undefined
+      ? {}
+      : { maxFiles: options.fileWatch.maxFiles }),
+    ...(options.fileWatch?.watch === undefined
+      ? {}
+      : { watch: options.fileWatch.watch }),
+    ...(options.fileWatch?.fs === undefined
+      ? {}
+      : { fs: options.fileWatch.fs }),
+    ...(options.fileWatch?.backoffBaseMs === undefined
+      ? {}
+      : { backoffBaseMs: options.fileWatch.backoffBaseMs }),
+    ...(options.fileWatch?.backoffMaxMs === undefined
+      ? {}
+      : { backoffMaxMs: options.fileWatch.backoffMaxMs }),
+  });
+  const etaEventBus = new EtaEventBus({ warn });
+  const etaEventsTriggers = new EtaEventsTriggerProvider({
+    bus: etaEventBus,
+    conversations,
+    agents,
+    now,
+    warn,
+  });
+  triggerHub.register(rssTriggers);
+  triggerHub.register(webhookTriggers);
+  triggerHub.register(webMonitorTriggers);
+  triggerHub.register(fileWatchTriggers);
+  triggerHub.register(etaEventsTriggers);
+  runner.setRunFinishedListener((routineId) =>
+    triggerHub.onRunFinished(routineId),
+  );
   const routineService = new RoutineService({
     store: routines,
     scheduler,
+    triggers: triggerHub,
     now,
     changed: routinesChanged,
   });
@@ -582,7 +794,6 @@ export function createProduct(options: {
     ...(options.places === undefined ? {} : { local: options.places }),
   });
   const mirrors = new SessionMirrors(hub, (id) => machines.get(id)?.name);
-  const secretKey = loadSecretKey(dataDir);
   const mcp = new McpService({
     db,
     key: secretKey,
@@ -667,6 +878,7 @@ export function createProduct(options: {
     agents,
     artifactsOf,
     changed,
+    warn,
   });
   const inbox = new Inbox({
     interactions,
@@ -686,24 +898,11 @@ export function createProduct(options: {
     agents,
     projects,
     conversations,
-    client: memory,
   });
   // Reading the web: pages and searches, for every session that has the tools.
   const web =
     options.web === undefined ? undefined : new Web({ ...options.web, warn });
   const runHooks = combineRunHooks([
-    ...(memory === undefined
-      ? []
-      : [
-          memoryRunHooks(memory, (run) => {
-            // A task's run is said in the conversation the task came from, but is the task's.
-            const taskRun = runRows.get(run.replyId);
-            const key = taskRun ? taskKey(taskRun.taskId) : run.conversationId;
-            return (
-              made.captain?.memoryEnabled({ conversationId: key }) !== false
-            );
-          }),
-        ]),
     {
       afterRun: (run) => {
         if (run.status === "done") made.captain?.replyEnded(run.replyId);
@@ -825,11 +1024,92 @@ export function createProduct(options: {
     changed: () => wire?.pushNow("captain"),
   });
   later.captainSupervisor = captainSupervisor;
-  captainChangeObserver = () => captainSupervisor.requestTick();
+  captainChangeObserver = () => {
+    captainSupervisor.requestTick();
+    triggerHub.captainChanged();
+  };
   board.onChange(() => {
     captain.refreshAssignments();
     captainSupervisor.requestTick();
     wire?.pushNow("captain");
+  });
+  // Where a task was proposed and who made it, for the events the routines filter on.
+  const taskOriginOf = (task: TaskRecord | undefined) => {
+    const originId = task?.originConversationId ?? null;
+    const group = originId === null ? undefined : conversations.get(originId);
+    const creator = task?.createdBy.agentId ?? null;
+    return {
+      groupId: group?.id ?? null,
+      groupName: group?.name ?? null,
+      groupKind:
+        group === undefined
+          ? null
+          : group.kind === CAPTAIN_KIND
+            ? ("captain" as const)
+            : ("group" as const),
+      creator,
+      creatorName:
+        creator === null ? null : (agents.get(creator)?.name ?? null),
+    };
+  };
+  board.onStatusChange((change) => {
+    const assigneeId = executorOf(change.task);
+    const assigneeName =
+      assigneeId === null ? null : (agents.get(assigneeId)?.name ?? null);
+    const occurredAt = now();
+    etaEventBus.emit({
+      type: TASK_STATUS_CHANGED_TRIGGER,
+      eventId: `task-status:${change.task.id}:${crypto.randomUUID()}`,
+      occurredAt,
+      payload: {
+        taskId: change.task.id,
+        number: change.task.number,
+        title: change.task.title,
+        from: change.from,
+        to: change.to,
+        assignee: assigneeId,
+        assigneeName,
+        ...taskOriginOf(change.task),
+        actor: change.actor,
+        reason: change.reason,
+        occurredAt,
+      },
+    });
+  });
+  taskRunner.onRunFinished(({ run, task }) => {
+    if (
+      run.status !== "completed" &&
+      run.status !== "failed" &&
+      run.status !== "interrupted"
+    ) {
+      return;
+    }
+    const assigneeId =
+      run.agentId ?? (task === undefined ? null : executorOf(task));
+    const assigneeName =
+      assigneeId === null ? null : (agents.get(assigneeId)?.name ?? null);
+    const occurredAt = run.finishedAt ?? now();
+    etaEventBus.emit({
+      type: TASK_RUN_FINISHED_TRIGGER,
+      eventId: `task-run:${run.id}:finished`,
+      occurredAt,
+      payload: {
+        taskId: run.taskId,
+        number: task?.number ?? 0,
+        title: task?.title ?? "",
+        runId: run.id,
+        status: run.status,
+        reason: run.error,
+        errorCode: run.errorCode,
+        agentId: run.agentId,
+        assignee: assigneeId,
+        assigneeName,
+        ...taskOriginOf(task),
+        startedAt: run.startedAt,
+        finishedAt: run.finishedAt,
+        occurredAt,
+      },
+    });
   });
   // Nothing is running yet, so the runs the last process left going cannot be.
   taskRunner.recover();
@@ -1022,18 +1302,6 @@ export function createProduct(options: {
     {
       askObserve: (meta: SessionMeta) => inbox.askObserve(originOf(meta)),
     },
-    ...(memory === undefined
-      ? []
-      : [
-          {
-            sessionTools: (input: Parameters<typeof memoryTools>[1]) =>
-              memoryTools(
-                memory,
-                { ...input, meta: originOf(input.meta) },
-                () => captain.memoryEnabled(input.meta),
-              ),
-          },
-        ]),
     ...(web === undefined ? [] : [{ sessionTools: webSessionTools(web) }]),
     { sessionTools: widgetSessionTools() },
   ];
@@ -1052,7 +1320,12 @@ export function createProduct(options: {
     captain,
     captainSupervisor,
     scheduler,
-    routines: { store: routines, runner, service: routineService },
+    routines: {
+      store: routines,
+      runner,
+      service: routineService,
+      triggers: triggerHub,
+    },
     sessionHooks,
     memoryEnabledFor: (meta) => captain.memoryEnabled(meta),
     baseSystemPromptFor: () => captain.basePrompt(),
@@ -1084,24 +1357,30 @@ export function createProduct(options: {
         (await mcp.route(request)) ??
         (await artifactRoutes(request)) ??
         (await attachmentRoutes(request)) ??
+        (await webhookTriggers.route(request)) ??
         upgradeRoutes(request, dataDir)
       );
     },
     remote: router,
     endpoints: [hub.endpoint],
-    setPrivateNetwork: (privateNetwork) =>
-      web?.setPrivateNetwork(privateNetwork),
+    setPrivateNetwork: (privateNetwork) => {
+      web?.setPrivateNetwork(privateNetwork);
+      rssTriggers.setPrivateNetwork(privateNetwork);
+      webMonitorTriggers.setPrivateNetwork(privateNetwork);
+    },
     close: async () => {
       // The runs stop first: they work through the links and the session host.
       archiver.stop();
       draftExpirer.stop();
       captainSupervisor.stop();
+      await triggerHub.stop();
       taskSteps.stop();
       await taskRunner.detach();
       hub.close();
       mirrors.detach();
       plugins.close();
       await mcp.close();
+      await captainAudit.close();
       await web?.close();
     },
     async mount(server) {
@@ -1137,7 +1416,6 @@ export function createProduct(options: {
         "mcp",
         "skills",
         ...(options.acp === undefined ? [] : ["acp"]),
-        ...(memory === undefined ? [] : ["memory"]),
       ]);
       let ready!: () => void;
       const everyone = new Promise<void>((resolve) => {
@@ -1148,17 +1426,67 @@ export function createProduct(options: {
         if (pending.size === 0) ready();
       };
       const shared = { agents, machines, projects, conversations, timeline };
+      const savedProxy = new SettingStore(db).get(PROXY_KEY);
+      githubProxy.prefix = typeof savedProxy === "string" ? savedProxy : "";
       await plugins.start();
-      const catalogCache = new CatalogCache(db, { maxRowBytes: 1024 * 1024 });
+      const catalogCache = new CatalogCache(db, {
+        maxRowBytes: 8 * 1024 * 1024,
+        maxTotalBytes: 16 * 1024 * 1024,
+      });
       const composio = new Composio({
         db,
         key: secretKey,
         settings: new SettingStore(db),
         cache: catalogCache,
+        ...(options.composio?.baseUrl === undefined
+          ? {}
+          : { baseUrl: options.composio.baseUrl }),
+        ...(options.composio?.timeoutMs === undefined
+          ? {}
+          : { timeoutMs: options.composio.timeoutMs }),
+        ...(options.composio?.maxBytes === undefined
+          ? {}
+          : { maxBytes: options.composio.maxBytes }),
+        ...(options.composio?.now === undefined
+          ? {}
+          : { now: options.composio.now }),
       });
       // A connected toolkit is a plugin of the agents; the sessions behind them are made from what
       // Composio says is connected, without holding up the start.
       plugins.setVirtual(composio);
+      triggerHub.register(
+        new ComposioTriggerProvider({
+          composio,
+          ...(options.composio?.pusherUrl === undefined
+            ? {}
+            : { pusherUrl: options.composio.pusherUrl }),
+          ...(options.composio?.webSocket === undefined
+            ? {}
+            : { webSocket: options.composio.webSocket }),
+          ...(options.composio?.now === undefined
+            ? {}
+            : { now: options.composio.now }),
+          ...(options.composio?.catalogTtlMs === undefined
+            ? {}
+            : { catalogTtlMs: options.composio.catalogTtlMs }),
+          ...(options.composio?.activityTimeoutMs === undefined
+            ? {}
+            : { activityTimeoutMs: options.composio.activityTimeoutMs }),
+          ...(options.composio?.pongTimeoutMs === undefined
+            ? {}
+            : { pongTimeoutMs: options.composio.pongTimeoutMs }),
+          ...(options.composio?.chunkTimeoutMs === undefined
+            ? {}
+            : { chunkTimeoutMs: options.composio.chunkTimeoutMs }),
+          ...(options.composio?.reconnectBaseMs === undefined
+            ? {}
+            : { reconnectBaseMs: options.composio.reconnectBaseMs }),
+          ...(options.composio?.reconnectMaxMs === undefined
+            ? {}
+            : { reconnectMaxMs: options.composio.reconnectMaxMs }),
+          warn,
+        }),
+      );
       void composio.follow().catch(() => undefined);
       server.mount(
         "plugins",
@@ -1394,6 +1722,8 @@ export function createProduct(options: {
             service: routineService,
             runner,
             scheduler,
+            triggers: triggerHub,
+            webhook: webhookTriggers,
             now,
             changed: routinesChanged,
           },
@@ -1459,11 +1789,6 @@ export function createProduct(options: {
       server.mount("mcp", mcpPlugin({ service: mcp }, applied("mcp")));
       if (acpService !== undefined)
         server.mount("acp", acpPlugin({ service: acpService }, applied("acp")));
-      if (memory !== undefined)
-        server.mount(
-          "memory",
-          memoryPlugin({ client: memory }, applied("memory")),
-        );
       let timer: ReturnType<typeof setTimeout> | undefined;
       const late = new Promise<never>((_, reject) => {
         timer = setTimeout(

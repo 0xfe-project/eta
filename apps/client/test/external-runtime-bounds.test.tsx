@@ -23,22 +23,29 @@ test("agent creator auto-pins primary, hides Follow the project and Persona on e
   await app.waitFor("label:Claude Code");
   await app.press("label:Claude Code");
 
-  // Follow the project is omitted; primary machine is auto-selected; Persona stays hidden in both steps.
+  // Follow the project is omitted; primary machine is auto-selected; Persona stays hidden in every step.
   expect(app.shows("label:Runs on")).toBe(true);
   expect(app.texts()).not.toContain("Follow the project");
   expect(app.texts()).toContain("studio");
   expect(app.shows("label:Persona")).toBe(false);
   await app.press("label:Next");
+  await app.waitUntil(() => app.texts().includes("2/3"));
+  expect(app.shows("label:Persona")).toBe(false);
+  // The creator's last step is Plugins, after Instructions.
+  await app.press("label:Next");
   await app.waitFor("label:Create");
   expect(app.shows("label:Persona")).toBe(false);
 
   await app.press("label:Create");
-  await app.waitUntil(() =>
-    app.texts().some((line) => line.startsWith("agents.create ")),
-  );
-  const callLine = app
-    .texts()
-    .find((line) => line.startsWith("agents.create "))!;
+  // The fixture logs its calls one per line in a single text, and the Plugins step makes
+  // its own calls before this one.
+  const createCall = () =>
+    app
+      .texts()
+      .flatMap((text) => text.split("\n"))
+      .find((line) => line.startsWith("agents.create "));
+  await app.waitUntil(() => createCall() !== undefined);
+  const callLine = createCall()!;
   const args = JSON.parse(callLine.slice("agents.create ".length));
   expect(args).toMatchObject({
     name: "NewCody",
@@ -161,6 +168,23 @@ test("NewConversation drops incompatible selections when switching directory mac
   expect(app.texts()).toContain("Only on studio");
   // Previously selected PrimaryClaude is incompatible on gpu-box and was dropped, so Start is disabled.
   expect(app.enabled("label:Start")).toBe(false);
+});
+
+test("NewConversation can go back and close via the header from directory creation", async () => {
+  const app = await openPage("new-conv");
+  await app.waitFor("text:studio");
+  await app.press("text:studio");
+  await app.waitUntil(() => app.enabled("label:New directory"));
+  await app.press("label:New directory");
+  await app.waitFor("label:New directory");
+  expect(app.shows("text:How do you want to add it?")).toBe(false);
+
+  await app.press("label:Close");
+  await app.waitFor("text:How do you want to add it?");
+  await app.press("label:Close");
+  await app.waitFor("text:gpu-box");
+  await app.press("label:Close");
+  await app.waitUntil(() => !app.shows("label:Close"));
 });
 
 test("InviteAgents disables cross-machine external agents with Only on <machine>", async () => {

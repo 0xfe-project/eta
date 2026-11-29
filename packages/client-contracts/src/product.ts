@@ -133,37 +133,10 @@ export interface ProjectView {
  * `group`, or `captain` for Captain's own conversation, which is not a row of `conversations.list`
  * and is reached through `captain.direct`.
  *
- * A private chat is a group of one (`agentOnlyChat`), not a kind of its own: the table's CHECK has
+ * A private chat is a group of one, not a kind of its own: the table's CHECK has
  * allowed only `group` and `captain` since migration 0061 rewrote every `direct` row.
  */
 export type ConversationKind = "group" | "captain";
-
-/**
- * Whether a conversation is one agent's own chat: a group whose only member is that agent.
- *
- * This is what "talk to this agent" means: a private chat is a group of one. Three things are
- * deliberately left to the caller:
- *
- * - `archived`: an agent's own row hides a chat that is put away, the archive shows it. The
- *   predicate says what the conversation *is*, not whether it should be drawn here.
- * - the project: a caller that claims a conversation for an agent's row also checks it is in that
- *   agent's home project (`AgentView.homeProjectId`), which is where the client makes it. A group
- *   of one in someone else's project is still that project's row.
- * - Captain's own conversation, which is `captain` and not a group of anything.
- */
-export function agentOnlyChat(
-  conversation: Pick<ConversationSummary, "kind" | "participants"> | undefined,
-  agentId: string | null | undefined,
-): boolean {
-  // Everything a page reads is optional while it loads, so nothing to look at is simply "no".
-  if (conversation === undefined || agentId === null || agentId === undefined)
-    return false;
-  return (
-    conversation.kind === "group" &&
-    conversation.participants.length === 1 &&
-    conversation.participants[0]?.agentId === agentId
-  );
-}
 
 /** `idle` unless one of the member's replies in the conversation is in flight. */
 export type MemberStatus =
@@ -503,7 +476,7 @@ export interface AgentFields {
 /** Valid requests from a client. The server still validates untrusted JSON at runtime. */
 export interface AgentArgs {
   /** Makes the agent, its workspace directory and its home project. */
-  create: AgentFields;
+  create: AgentFields & { avatarSeed?: string };
   /** `avatarSeed` draws its avatar from that seed and puts it at the front of `avatarSeeds`. */
   update: { agentId: string; avatarSeed?: string } & Partial<AgentFields>;
   /** Clears it as steward, archives the chats it was alone in, and leaves its directory on disk. */
@@ -905,7 +878,50 @@ export interface UpgradeResults {
 
 /* ------------------------------------------------------------------ projects */
 
-export const PROJECT_ACTIONS = ["create", "update", "files"] as const;
+/** One entry in a project directory listing (`projects.directory`). */
+export interface ProjectFileEntry {
+  /** Base name of the entry within the listed directory. */
+  name: string;
+  /** POSIX-style path relative to the project root (`src/app.ts`). */
+  path: string;
+  kind: "file" | "directory";
+  /** True for dot-prefixed entries. */
+  hidden?: boolean;
+}
+
+/** One directory's immediate children inside a project (`projects.directory`). */
+export interface ProjectDirectoryListing {
+  /** Relative POSIX path of the listed directory (`""` for the project root). */
+  path: string;
+  entries: ProjectFileEntry[];
+  /** More entries exist than were returned. */
+  truncated: boolean;
+}
+
+/** Read-only preview of one file inside a project (`projects.readFile`). */
+export type ProjectFileContent =
+  | {
+      kind: "text";
+      path: string;
+      text: string;
+      size: number;
+      /** True when only the leading window of a large text file was read. */
+      truncated: boolean;
+    }
+  | {
+      kind: "binary";
+      path: string;
+      size: number;
+      reason: "binary";
+    };
+
+export const PROJECT_ACTIONS = [
+  "create",
+  "update",
+  "files",
+  "directory",
+  "readFile",
+] as const;
 export type ProjectAction = (typeof PROJECT_ACTIONS)[number];
 
 export interface ProjectArgs {
@@ -924,6 +940,14 @@ export interface ProjectArgs {
    * files come first; `limit` (default 2000, at most 5000) caps the list.
    */
   files: { projectId: string; limit?: number };
+  /**
+   * Immediate children of one directory inside the project (`""` or omitted for the project root).
+   * Directories come before files, each sorted by name; `limit` (default 500, at most 2000) caps
+   * the list.
+   */
+  directory: { projectId: string; path?: string; limit?: number };
+  /** Read-only preview of one file inside the project, named by a relative POSIX path. */
+  readFile: { projectId: string; path: string };
 }
 export interface ProjectResults {
   /** `existed` when the machine already had a project at that path: that one is returned. */
@@ -931,6 +955,8 @@ export interface ProjectResults {
   update: { project: ProjectView };
   /** `truncated` when more files exist than were returned. */
   files: { files: string[]; truncated: boolean };
+  directory: ProjectDirectoryListing;
+  readFile: ProjectFileContent;
 }
 export type ProjectCall = {
   [A in ProjectAction]: Omit<CallFrame, "target" | "action" | "args"> & {

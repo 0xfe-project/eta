@@ -13,7 +13,6 @@ export const RUN_OPTIONS = {
   "web-dir": { type: "string" },
   "token-file": { type: "string" },
   "allow-origin": { type: "string", multiple: true },
-  "memory-url": { type: "string" },
   "public-url": { type: "string" },
   "tailscale-serve": { type: "boolean", default: false },
   "tailscale-serve-port": { type: "string" },
@@ -52,7 +51,6 @@ Flags:
   --tailscale-serve       publish this host over Tailscale HTTPS (turns the token gate on)
   --tailscale-serve-port <n>
                           HTTPS port for Tailscale Serve, default 443
-  --memory-url <url>      the memory sidecar
   --no-llm                do not load the LLM gateway
   --no-web                do not give agents web_fetch and web_search
   --searxng-url <url>     the SearXNG web_search asks

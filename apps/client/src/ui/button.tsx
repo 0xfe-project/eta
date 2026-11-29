@@ -23,6 +23,7 @@ export function Button(props: {
   end?: IconName;
   iconOnly?: boolean;
   iconSize?: number;
+  iconTestID?: string;
   tone?: "primary" | "plain" | "ghost" | "danger";
   selected?: boolean;
   disabled?: boolean;
@@ -53,6 +54,8 @@ export function Button(props: {
   focusRingKind?: "ring" | "inset";
   style?: ViewStyle;
   onPress: () => void;
+  onPressDown?: () => void;
+  onPressUp?: () => void;
 }) {
   const color = colors();
   const density = densityDefaults();
@@ -69,6 +72,8 @@ export function Button(props: {
     focusRingKind: props.focusRingKind,
     hoverBackground: () => (primary() ? color().ink : color().selected),
     onPress: () => props.onPress(),
+    onPressDown: () => props.onPressDown?.(),
+    onPressUp: () => props.onPressUp?.(),
   });
   const waiting = shownWhile(() => !!props.busy && !props.spinIcon);
   const iconSize = () => props.iconSize ?? density().buttonIcon;
@@ -94,6 +99,8 @@ export function Button(props: {
       onMouseEnter={press.onMouseEnter}
       onMouseLeave={press.onMouseLeave}
       onPress={press.press}
+      onPressDown={props.onPressDown ? press.pressDown : undefined}
+      onPressUp={props.onPressUp ? press.pressUp : undefined}
       hoverStyle={press.hoverStyle()}
       focusVisibleStyle={press.focusVisibleStyle()}
       style={{
@@ -131,7 +138,12 @@ export function Button(props: {
             <If
               when={waiting()}
               else={
-                <Icon name={props.icon!} tone={textTone()} size={iconSize()} />
+                <Icon
+                  name={props.icon!}
+                  tone={textTone()}
+                  size={iconSize()}
+                  testID={props.iconTestID}
+                />
               }
             >
               <Spinner tone={textTone()} size={iconSize()} />

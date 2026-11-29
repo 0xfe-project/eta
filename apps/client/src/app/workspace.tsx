@@ -1,6 +1,7 @@
 import type {
   AgentView,
   CaptainResults,
+  PluginBundledAgentView,
   ProvidersView,
 } from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
@@ -8,8 +9,11 @@ import type { Layout } from "../components";
 import type { MotionFrom } from "../components/motion";
 import type { Flavor, PaletteId } from "../components/palettes";
 import type { Page } from "../navigation/routes";
+import type { PluginsTab } from "../pages/plugins/plugins";
 import type { ChatWidth, Theme } from "../pages/settings/appearance";
 import type { SettingsSection } from "../pages/settings/overview";
+import type { ImportedBotDraft } from "../pages/templates/local-import";
+import type { HostAddress } from "../services/host";
 import {
   cleanup,
   effect,
@@ -44,11 +48,15 @@ import { NewTask } from "../pages/tasks/new-task";
 import { TaskDetail } from "../pages/tasks/task-detail";
 import { TaskWorkspace } from "../pages/tasks/task-workspace";
 import { openAgentChat } from "../pages/templates/agent-chat";
-import { TemplateGallery } from "../pages/templates/gallery";
+import {
+  pluginBundledAgentDraft,
+  TemplateGallery,
+} from "../pages/templates/gallery";
 import { requestedTemplate } from "../pages/templates/link";
 import { follow, useHost } from "../services/host";
 import { dismissTop, topDismissable } from "../ui/behaviors";
 import { backAction } from "./back";
+import { showsPhoneHostSetup } from "./workspace-gate";
 
 /** The conversation list on a tablet narrower than 960. */
 const narrowListWidth = 280;
@@ -69,6 +77,10 @@ export function Workspace(props: {
   onChatRail: (on: boolean) => void;
   onFonts: (fonts: { interface: string; mono: string }) => void;
   onConnect: () => void;
+  onSwitchHost?: (address: HostAddress) => void;
+  /** Host origin whose phone setup gate was dismissed by the parent app (survives Connection round-trips). */
+  phoneSetupDismissedFor?: string;
+  onDismissPhoneSetup?: (origin: string) => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -169,8 +181,22 @@ export function Workspace(props: {
     mobileOpen.set(shown);
   }
   const newGroup = signal(false);
+  /** Where the Plugins page should open (tab and/or specific plugin). */
+  const pluginsIntent = signal<
+    { tab?: PluginsTab; plugin?: string } | undefined
+  >(undefined);
   /** The template gallery, open on a template id ("" for none in particular). */
   const templateGallery = signal<string | undefined>(undefined);
+  /** A pre-loaded draft (e.g. a plugin-bundled agent) to open the template gallery on. */
+  const templateDraft = signal<ImportedBotDraft | undefined>(undefined);
+  function closeTemplateGallery() {
+    templateGallery.set(undefined);
+    templateDraft.set(undefined);
+  }
+  function openPluginAgent(pluginName: string, agent: PluginBundledAgentView) {
+    templateDraft.set(pluginBundledAgentDraft(pluginName, agent));
+    templateGallery.set("");
+  }
   // A template link (`eta://template?id=…`, `?template=…`) opens the gallery on it.
   effect(() => {
     const id = requestedTemplate();
@@ -179,6 +205,7 @@ export function Workspace(props: {
     // An agent is made in Settings › Agents now: a link gets out of Settings first.
     const section = settings();
     if (section) closeSettings(section);
+    templateDraft.set(undefined);
     templateGallery.set(id);
   });
   const newTask = signal(false);
@@ -186,14 +213,33 @@ export function Workspace(props: {
   let checkedSetup = false;
   const models = useModels();
   const phoneTabs = () => phone() && !keyboardShown();
+  const localDismissedPhoneSetup = signal<string | undefined>(undefined);
+  effect(() => {
+    if (props.onDismissPhoneSetup) return;
+    const origin = host.address()?.origin ?? "";
+    const dismissed = untracked(localDismissedPhoneSetup);
+    if (dismissed !== undefined && dismissed !== origin) {
+      localDismissedPhoneSetup.set(undefined);
+    }
+  });
+  const dismissedPhoneSetupFor = () =>
+    props.onDismissPhoneSetup
+      ? props.phoneSetupDismissedFor
+      : localDismissedPhoneSetup();
   const waitingForHost = () =>
-    phone() &&
-    start.page === "chat" &&
-    host.state().status === "open" &&
-    Boolean(host.section("providers", "config")) &&
-    Boolean(host.state().targets.agents) &&
-    !host.people().length &&
-    !host.conversations().some((item) => item.kind === "group");
+    showsPhoneHostSetup({
+      phone: phone(),
+      startPage: start.page,
+      hostOpen: host.state().status === "open",
+      providersLoaded: Boolean(host.section("providers", "config")),
+      agentsLoaded: Boolean(host.state().targets.agents),
+      agentCount: host.people().length,
+      hasGroupConversation: host
+        .conversations()
+        .some((item) => item.kind === "group"),
+      hostOrigin: host.address()?.origin,
+      dismissedForOrigin: dismissedPhoneSetupFor(),
+    });
   follow(() => "agents");
   follow(() => "conversations");
   follow(() => "projects");
@@ -294,6 +340,10 @@ export function Workspace(props: {
     const id = await openAgentChat(host, agent);
     if (id) open(id);
   }
+  function openPlugins(intent?: { tab?: PluginsTab; plugin?: string }) {
+    navigate("plugins");
+    pluginsIntent.set(intent);
+  }
   let openingCaptain = false;
   /** Why Captain's conversation did not open: shown in its pane, with Retry. */
   const captainProblem = signal<unknown>(undefined);
@@ -320,6 +370,7 @@ export function Workspace(props: {
       showSettings();
       return;
     }
+    pluginsIntent.set(undefined);
     settings.set(undefined);
     settingsPush.settle();
     chatPush.settle();
@@ -603,6 +654,8 @@ export function Workspace(props: {
           <If when={page() === "routines"}>
             <Routines
               onCaptain={() => navigate("captain")}
+              onPlugins={() => navigate("plugins")}
+              onPluginSettings={() => showSettings("Plugins")}
               initialId={routineId()}
               layout={props.layout}
               onBack={
@@ -618,6 +671,10 @@ export function Workspace(props: {
           <If when={page() === "plugins"}>
             <Plugins
               layout={props.layout}
+              initialTab={pluginsIntent()?.tab}
+              initialPlugin={pluginsIntent()?.plugin}
+              onSettings={() => showSettings("Plugins")}
+              onImportAgent={openPluginAgent}
               onBack={
                 phone()
                   ? () => {
@@ -644,6 +701,7 @@ export function Workspace(props: {
                 step("end");
               }}
               onSettings={() => showSettings()}
+              onHosts={() => showSettings("Hosts")}
             />
           </If>
         </View>
@@ -701,10 +759,20 @@ export function Workspace(props: {
                   openTask(id);
                 }}
                 onConnect={props.onConnect}
+                onSwitchHost={props.onSwitchHost}
                 onClose={() => closeSettings(section())}
                 onTemplates={() => {
                   closeSettings(section());
+                  templateDraft.set(undefined);
                   templateGallery.set("");
+                }}
+                onOpenMarket={() => {
+                  closeSettings(section());
+                  openPlugins({ tab: "Market" });
+                }}
+                onOpenPlugins={(plugin) => {
+                  closeSettings(section());
+                  openPlugins({ tab: "Plugins", plugin });
                 }}
               />
             </View>
@@ -721,15 +789,25 @@ export function Workspace(props: {
       <If when={templateGallery() !== undefined}>
         <TemplateGallery
           phone={phone()}
+          tablet={props.layout === "tablet"}
           initialId={templateGallery() || undefined}
-          onClose={() => templateGallery.set(undefined)}
+          initialDraft={templateDraft()}
+          onClose={closeTemplateGallery}
           onCreated={(agent) => {
-            templateGallery.set(undefined);
+            closeTemplateGallery();
             void chatWith(agent);
           }}
           onModelServices={() => {
-            templateGallery.set(undefined);
+            closeTemplateGallery();
             showSettings("Model services");
+          }}
+          onOpenMarket={() => {
+            closeTemplateGallery();
+            openPlugins({ tab: "Market" });
+          }}
+          onOpenPlugins={(plugin) => {
+            closeTemplateGallery();
+            openPlugins({ tab: "Plugins", plugin });
           }}
         />
       </If>
@@ -779,6 +857,13 @@ export function Workspace(props: {
       <PhoneHostSetup
         noModel={!models().length}
         hostName={host.address()?.origin}
+        onContinue={() => {
+          const origin = host.address()?.origin ?? "";
+          if (props.onDismissPhoneSetup) props.onDismissPhoneSetup(origin);
+          else localDismissedPhoneSetup.set(origin);
+          showSettings();
+        }}
+        onConnect={props.onConnect}
       />
     </If>
   );

@@ -91,11 +91,13 @@ async function checked(
   base: string,
   path: string,
   missing = false,
+  cachedBase?: string,
 ): Promise<boolean> {
   if (!inside(base, path)) fail("outside_root", path);
-  const realBase = await realpath(base);
+  const parts = relative(base, path).split(sep).filter(Boolean);
+  const realBase = cachedBase ?? (await realpath(base));
   let current = base;
-  for (const part of relative(base, path).split(sep).filter(Boolean)) {
+  for (const [index, part] of parts.entries()) {
     current = join(current, part);
     let info: Stats;
     try {
@@ -105,7 +107,12 @@ async function checked(
       throw error;
     }
     if (info.isSymbolicLink()) fail("link_refused", current);
-    if (!inside(realBase, await realpath(current)))
+    // Missing paths require checking each existing ancestor before returning.
+    // Otherwise the final resolved path proves containment for the whole path.
+    if (
+      (!cachedBase || missing || index === parts.length - 1) &&
+      !inside(realBase, await realpath(current))
+    )
       fail("outside_root", current);
   }
   return true;
@@ -292,7 +299,7 @@ export class SkillFiles {
           fail("depth_limit", path);
         const page = await this.#directory(path, args.offset ?? 0);
         const keys = page.entries.map((e) =>
-          relative(detail.skill, join(path, e.path)),
+          relative(detail.skill, join(path, e.path)).split(sep).join("/"),
         );
         const additional = keys.filter((k) => !detail.entries.has(k));
         if (detail.entries.size + additional.length > LIMIT.entries)
@@ -315,10 +322,11 @@ export class SkillFiles {
     if (action === "planDelete") return plan;
     if (plan.version !== args.version) fail("conflict_reconfirm", skill);
     // Recheck immediately before removal. Never follow links and never remove a container/root.
-    await checked(base, skill);
+    const realBase = await realpath(base);
+    await checked(base, skill, false, realBase);
     for (const entry of [...plan.entries].reverse()) {
       const path = filePath(skill, entry.path);
-      await checked(base, path);
+      await checked(base, path, false, realBase);
       if (entry.kind === "directory") await rmdir(path);
       else await unlink(path);
     }
@@ -558,17 +566,18 @@ export class SkillFiles {
         JSON.stringify(identity(await lstat(skill))),
     );
     const deadline = Date.now() + 25_000;
+    const realBase = await realpath(base);
     const walk = async (dir: string, depth: number): Promise<void> => {
       for await (const entry of await opendir(dir)) {
         if (entries.length >= LIMIT.entries || depth > LIMIT.depth)
           fail("delete_budget", skill);
         const path = join(dir, entry.name);
-        await checked(base, path);
+        await checked(base, path, false, realBase);
         const info = await lstat(path);
         if (!info.isDirectory() && !info.isFile())
           fail("link_or_special_file", path);
         const item: SkillFileEntry = {
-          path: relative(skill, path),
+          path: relative(skill, path).split(sep).join("/"),
           kind: info.isDirectory() ? "directory" : "file",
           size: info.size,
         };

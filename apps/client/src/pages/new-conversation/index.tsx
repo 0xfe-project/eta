@@ -94,20 +94,21 @@ export function NewConversation(props: {
   };
   const saving = signal(false);
 
-  function previous() {
+  function handleBack(): boolean {
     if (clone()) {
       void cancelClone();
-      return;
+      return true;
     }
-    if (busy() || saving()) return;
+    if (busy() || saving()) return true;
     error.set(undefined);
     if (directory()) {
       directory.set(undefined);
-      return;
+      return true;
     }
     const earlier = back(flow());
-    if (earlier) flow.set(earlier);
-    else props.onClose();
+    if (!earlier) return false;
+    flow.set(earlier);
+    return true;
   }
 
   async function start() {
@@ -186,7 +187,8 @@ export function NewConversation(props: {
       modalFocus
       stepHeader
       blurBackdrop={props.layout === "desktop"}
-      onClose={previous}
+      onBeforeClose={() => !handleBack()}
+      onClose={props.onClose}
       width={dialogWidth.lg}
       height={
         phone()
@@ -321,7 +323,9 @@ export function NewConversation(props: {
           tone="ghost"
           size={control.sm}
           disabled={busy() || saving() || cancelling()}
-          onPress={previous}
+          onPress={() => {
+            if (!handleBack()) props.onClose();
+          }}
         />
         <If when={directory()}>
           <Button

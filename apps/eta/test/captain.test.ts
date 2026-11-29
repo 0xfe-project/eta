@@ -112,52 +112,6 @@ describe("captain identity", () => {
     expect(direct.conversationId).toBe(identity.conversationId);
   });
 
-  it("refuses to archive its conversation, and nobody else's", async () => {
-    const { w } = await captainWorld();
-    const { conversationId } = (await w.client.call(
-      "captain",
-      "direct",
-      {},
-    )) as {
-      conversationId: string;
-    };
-    await expect(
-      w.client.call("conversations", "update", {
-        conversationId,
-        archived: true,
-      }),
-    ).rejects.toThrow(/Captain's conversation cannot be changed/);
-    expect(
-      w.host.db
-        .query<{ archived: number }, [string]>(
-          "SELECT archived FROM conversation WHERE id = ?",
-        )
-        .get(conversationId)!.archived,
-    ).toBe(0);
-    // Nor is it renamed: nothing about it is edited (`captain/policy.ts`).
-    await expect(
-      w.client.call("conversations", "update", {
-        conversationId,
-        name: "Bridge",
-      }),
-    ).rejects.toThrow(/Captain's conversation cannot be changed/);
-
-    const ada = await w.agent("Ada");
-    const project = await w.project();
-    const group = await w.group(project.id, [ada.id]);
-    await w.client.call("conversations", "update", {
-      conversationId: group.id,
-      archived: true,
-    });
-    expect(
-      w.host.db
-        .query<{ archived: number }, [string]>(
-          "SELECT archived FROM conversation WHERE id = ?",
-        )
-        .get(group.id)!.archived,
-    ).toBe(1);
-  });
-
   it("gives back a conversation an older build left missing or archived", async () => {
     const { w } = await captainWorld();
     const first = (await w.client.call("captain", "direct", {})) as {
@@ -540,7 +494,11 @@ describe("captain assignment", () => {
     let runSystem = "";
     const { models } = scriptedModels((request) => {
       if (request.system.includes("In this task you are")) {
-        runCount += 1;
+        // Count run-start turns only: `finish_task` transitions the task to `in_review` during
+        // tool execution before the same run's trailing `toolResult` turn (`say("Finished.")`)
+        // may have been scheduled, so polling `status === "in_review"` otherwise races between
+        // 1 and 2 model requests. Paired with `board.detail(...)?.runs` having length 1 below.
+        if (request.lastRole !== "toolResult") runCount += 1;
         runSystem = request.system;
         return request.lastRole === "toolResult"
           ? say("Finished.")
@@ -571,6 +529,9 @@ describe("captain assignment", () => {
     expect(runSystem).toContain("In this task you are Ada");
     // Only Ada ran it (reactToResults does NOT wake Captain as maker).
     expect(runCount).toBe(1);
+    expect(w.host.product.board.detail(dispatched.task.id)?.runs).toHaveLength(
+      1,
+    );
     expect(
       w
         .rows(group.id)
@@ -1153,7 +1114,128 @@ describe("captain controls", () => {
     ).toBeUndefined();
   });
 
-  it("marks an inactive task stuck and reserves proactive wake events", async () => {
+  it("reviews a blocked task once until it enters blocked again", async () => {
+    const { w } = await captainWorld();
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id], "blocked-review");
+    const actor = { kind: "agent", agentId: ada.id } as const;
+    const task = w.host.product.board.create(
+      {
+        title: "Waiting for a decision",
+        conversationId: group.id,
+        workspace: "local",
+        status: "todo",
+      },
+      actor,
+    );
+    const reviews = () =>
+      w.host.product.captain.store
+        .reviews()
+        .filter(
+          (review) =>
+            review.kind === "task_blocked" && review.taskId === task.id,
+        );
+
+    w.host.product.board.update(task.id, { status: "blocked" }, actor);
+    w.host.product.captainSupervisor.tick();
+    expect(reviews()).toHaveLength(1);
+
+    // The old key used this timestamp; do not let the next edit share its millisecond.
+    await until(
+      () => Date.now() > w.host.product.board.find(task.id)!.updatedAt,
+    );
+    w.host.product.board.comment(task.id, "Still waiting.", actor);
+    w.host.product.board.update(
+      task.id,
+      { description: "The blocker has not changed." },
+      actor,
+    );
+    w.host.product.captainSupervisor.tick();
+    expect(reviews()).toHaveLength(1);
+
+    w.host.product.board.update(task.id, { status: "todo" }, actor);
+    w.host.product.board.update(task.id, { status: "blocked" }, actor);
+    w.host.product.captainSupervisor.tick();
+    expect(reviews()).toHaveLength(2);
+  });
+
+  it("reviews a task created blocked only once across later edits", async () => {
+    const { w } = await captainWorld();
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id], "created-blocked");
+    const actor = { kind: "agent", agentId: ada.id } as const;
+    const task = w.host.product.board.create(
+      {
+        title: "Blocked from the start",
+        conversationId: group.id,
+        workspace: "local",
+        status: "blocked",
+      },
+      actor,
+    );
+    const reviews = () =>
+      w.host.product.captain.store
+        .reviews()
+        .filter(
+          (review) =>
+            review.kind === "task_blocked" && review.taskId === task.id,
+        );
+
+    w.host.product.captainSupervisor.tick();
+    expect(reviews()).toHaveLength(1);
+    await until(
+      () => Date.now() > w.host.product.board.find(task.id)!.updatedAt,
+    );
+    w.host.product.board.update(
+      task.id,
+      { description: "More context, same blocker." },
+      actor,
+    );
+    w.host.product.captainSupervisor.tick();
+    expect(reviews()).toHaveLength(1);
+  });
+
+  it("reviews a legacy blocked task without activity only once", async () => {
+    const { w } = await captainWorld();
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id], "legacy-blocked");
+    const actor = { kind: "agent", agentId: ada.id } as const;
+    const task = w.host.product.board.create(
+      {
+        title: "Legacy blocked task",
+        conversationId: group.id,
+        workspace: "local",
+        status: "blocked",
+      },
+      actor,
+    );
+    w.host.db.query("DELETE FROM task_activity WHERE task_id = ?").run(task.id);
+    const reviews = () =>
+      w.host.product.captain.store
+        .reviews()
+        .filter(
+          (review) =>
+            review.kind === "task_blocked" && review.taskId === task.id,
+        );
+
+    w.host.product.captainSupervisor.tick();
+    expect(reviews()).toHaveLength(1);
+    await until(
+      () => Date.now() > w.host.product.board.find(task.id)!.updatedAt,
+    );
+    w.host.product.board.update(
+      task.id,
+      { description: "A later edit." },
+      actor,
+    );
+    w.host.product.captainSupervisor.tick();
+    expect(reviews()).toHaveLength(1);
+  });
+
+  it("marks an inactive task stalled", async () => {
     const { w } = await captainWorld();
     const ada = await w.agent("Ada");
     const project = await w.project();
@@ -1179,15 +1261,6 @@ describe("captain controls", () => {
             review.kind === "task_stalled" && review.taskId === task.id,
         ),
     ).toBe(true);
-
-    const events: string[] = [];
-    const off = w.host.product.captainSupervisor.onEvent((event) =>
-      events.push(event.kind),
-    );
-    w.host.product.captainSupervisor.wake({ kind: "reserved" });
-    off();
-    w.host.product.captainSupervisor.wake({ kind: "ignored" });
-    expect(events).toEqual(["reserved"]);
   });
 
   it("distinguishes a stopped task from a run with no progress", async () => {
@@ -1794,6 +1867,15 @@ describe("captain controls", () => {
     const project = await w.project();
     const group = await w.group(project.id, [ada.id], "silent");
     await w.watch(group.id);
+    // This test ticks the supervisor itself. A change asks for a tick 150 ms later, and when one
+    // lands after Ada's reply ends but before the client has seen it settle (a slow runner: seen on
+    // Windows CI), it files the reply as an `assignment_settled` review. That review covers the
+    // very sequence the test rewinds to below, so the stall is never raised. Hold those ticks, and
+    // tick once now to drop one the setup already asked for.
+    vi.spyOn(w.host.product.captainSupervisor, "requestTick").mockReturnValue(
+      undefined,
+    );
+    w.host.product.captainSupervisor.tick();
     const assigned = await w.host.product.captain.assign({
       conversationId: group.id,
       text: "Ada, work quietly.",

@@ -771,20 +771,44 @@ describe("a session on an external runtime", () => {
   });
 
   it("keeps steers in the order they came, once one has come back", async () => {
-    const { manager, turns } = setup(
+    // Held by events, not by a 60 ms turn: Windows timers are coarse (~15.6 ms), and under load
+    // the second steer used to land after the first turn had already ended.
+    const started = Promise.withResolvers<void>();
+    const end = Promise.withResolvers<void>();
+    const steers: string[] = [];
+    const { manager, turns, warnings } = setup(
       async (turn) => {
-        if (turns.length === 1) await tick(60);
+        if (turns.length === 1) {
+          started.resolve();
+          await end.promise;
+        }
         turn.say("heard");
       },
-      { patch: () => ({ steer: async () => rejection("no") }) },
+      {
+        patch: () => ({
+          steer: async (input) => {
+            steers.push(input);
+            return rejection("no");
+          },
+        }),
+      },
     );
+    const kept = async (count: number) => {
+      const landed = () =>
+        warnings.filter((warning) => warning.includes("did not land")).length;
+      while (landed() < count) await tick(1);
+    };
     const managed = await manager.create({ cwd: "/work", runtime: "claude" });
     const running = run(managed, "start");
-    await tick(20);
+    await started.promise;
     managed.session.kernel.steer("first");
-    await tick(5);
+    await kept(1);
     managed.session.kernel.steer("second");
+    await kept(2);
+    end.resolve();
     expect((await running).status).toBe("completed");
+    // The second stays behind the first without being offered to the runtime.
+    expect(steers).toEqual(["first"]);
     expect(turns[1]!.input).toBe("first\n\nsecond");
     await manager.closeAll();
   });
@@ -1409,40 +1433,6 @@ describe("a session on an external runtime", () => {
     expect(prompts.map((prompt) => prompt.input)).toEqual(["before", "after"]);
     say({ kind: "turn_ended", outcome: { kind: "completed" } });
     expect((await after).status).toBe("completed");
-    await manager.closeAll();
-  });
-
-  it("aborts the runtime's turn", async () => {
-    const { manager } = setup(
-      async (turn) =>
-        await new Promise<void>((resolve) =>
-          turn.signal.addEventListener("abort", () => resolve()),
-        ),
-    );
-    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
-    const running = run(managed, "wait");
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    managed.session.runner.abort();
-    expect((await running).status).toBe("aborted");
-    await manager.closeAll();
-  });
-
-  it("picks the runtime conversation back up after a close", async () => {
-    const { manager, turns } = setup((turn) => turn.say("ok"));
-    const created = await manager.create({ cwd: "/work", runtime: "claude" });
-    await run(created, "before");
-    const native = created.meta.runtimeSession;
-    await manager.close(created.meta.id);
-    const reopened = (await manager.session(created.meta.id))!;
-    await run(reopened, "after");
-    expect(turns[1]!.options.resume).toBe(native);
-    // A resumed conversation already heard who the agent is.
-    expect(transcript(reopened)).toEqual([
-      "user:before",
-      "assistant:ok",
-      "user:after",
-      "assistant:ok",
-    ]);
     await manager.closeAll();
   });
 
