@@ -1,0 +1,8 @@
+app.setViewport(1024, 768);
+await app.waitFor("text:Pull back to edit");
+await app.wait(300);
+await app.screenshot("/tmp/head-queue.png");
+await app.press("label:Pull back into the box: 嗯 · attached: shot.png, notes.pdf");
+await app.waitFor("text:notes.pdf");
+await app.wait(400);
+await app.screenshot("/tmp/head-pulled.png");
