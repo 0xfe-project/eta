@@ -130,8 +130,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # 24.04, not ubuntu-latest. nsh-directories is compiled into this shell, so the
+          # binary takes the runner's glibc. ubuntu-latest's is 2.43, which
+          # org.gnome.Platform//49 does not have; 24.04's is old enough for that runtime.
           - target: linux
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
             desktop: eta-desktop-linux-x64.tar.gz
           - target: macos
             runner: macos-latest
@@ -190,7 +193,9 @@ jobs:
         if: matrix.target == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder xvfb dbus
+          # The native module rebuilds the Linux runner here. GTK 4 and WebKitGTK 6.0
+          # are compile dependencies; the image ships neither set of dev files.
+          sudo apt-get install -y flatpak flatpak-builder xvfb dbus pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libjavascriptcoregtk-6.0-dev
 
       - name: Cache Flatpak GNOME 49 runtime
         if: matrix.target == 'linux'
@@ -209,6 +214,16 @@ jobs:
           if [[ "$CACHE_HIT" != "true" ]]; then
             flatpak install --user --noninteractive -y flathub org.gnome.Platform//49 org.gnome.Sdk//49
           fi
+
+      # The host rustup has no cross targets. nsh-directories is compiled into the
+      # device binaries, and rustc stops before the linker without these.
+      - name: Rust targets for native modules
+        if: matrix.target == 'android' || matrix.target == 'ios'
+        run: |
+          case "$ETA_DESKTOP_TARGET" in
+            android) rustup target add aarch64-linux-android armv7-linux-androideabi ;;
+            ios) rustup target add aarch64-apple-ios ;;
+          esac
 
       # A release key when the repository has one; nsh's debug key otherwise, which the notes say.
       - name: Android signing
@@ -321,7 +336,14 @@ jobs:
         run: |
           out="$RUNNER_TEMP/eta-desktop"
           mkdir -p "$out" "$RUNNER_TEMP/try"
-          args=(--target "$ETA_DESKTOP_TARGET" --app-version "$ETA_DESKTOP_VERSION" --out "$out")
+          # A prerelease tag is `0.1.1-rc.2`. App Store Connect rejects that in
+          # CFBundleShortVersionString, so the IPA's short version is `0.1.1`.
+          # The run number is the build, which is how TestFlight tells them apart.
+          version="$ETA_DESKTOP_VERSION"
+          if [[ $ETA_DESKTOP_TARGET == ios ]]; then
+            version="${ETA_DESKTOP_VERSION%%-*}"
+          fi
+          args=(--target "$ETA_DESKTOP_TARGET" --app-version "$version" --out "$out")
           case "$ETA_DESKTOP_TARGET" in
             android)
               args+=(--build "$ETA_CLIENT_BUILD")

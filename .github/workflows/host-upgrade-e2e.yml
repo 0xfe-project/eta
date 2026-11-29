@@ -129,6 +129,21 @@ jobs:
       - uses: ./.github/actions/setup-nsh
         if: steps.builds.outputs.cache-hit != 'true'
 
+      # nsh-directories is compiled to wasm for the page. zstd-sys under it compiles C for wasm,
+      # which takes LLVM's clang and llvm-ar: Apple's clang has no wasm backend, and Ubuntu 24.04
+      # names llvm-ar by version.
+      - name: Rust target for native modules
+        if: steps.builds.outputs.cache-hit != 'true'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          case "$RUNNER_OS" in
+            Linux) echo "AR_wasm32_unknown_unknown=llvm-ar-18" >> "$GITHUB_ENV" ;;
+            macOS)
+              echo "CC_wasm32_unknown_unknown=/opt/homebrew/opt/llvm@20/bin/clang" >> "$GITHUB_ENV"
+              echo "AR_wasm32_unknown_unknown=/opt/homebrew/opt/llvm@20/bin/llvm-ar" >> "$GITHUB_ENV"
+              ;;
+          esac
+
       - name: Build the hosts
         if: steps.builds.outputs.cache-hit != 'true'
         run: |
