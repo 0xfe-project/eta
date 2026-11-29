@@ -23,6 +23,8 @@ export interface ChannelRecord {
   target: StoredTarget;
   language: ChannelLanguage;
   allowedSenders: string[];
+  /** The gateway address the token goes with (WeChat); null for a platform with one address. */
+  baseUrl: string | null;
   enabled: boolean;
   /** The platform's read position; null until enabling has dropped the backlog. */
   cursor: string | null;
@@ -40,6 +42,7 @@ interface Row {
   target_group_id: string | null;
   language: string;
   allowed_senders: string;
+  base_url: string | null;
   enabled: number;
   cursor: string | null;
   last_message_at: number | null;
@@ -48,7 +51,7 @@ interface Row {
   updated_at: number;
 }
 
-const COLUMNS = `id, platform, name, target_kind, target_group_id, language, allowed_senders, enabled, cursor,
+const COLUMNS = `id, platform, name, target_kind, target_group_id, language, allowed_senders, base_url, enabled, cursor,
   last_message_at, dropped_count, created_at, updated_at`;
 
 const recordOf = (row: Row): ChannelRecord => ({
@@ -61,6 +64,7 @@ const recordOf = (row: Row): ChannelRecord => ({
       : { kind: "captain" },
   language: row.language as ChannelLanguage,
   allowedSenders: JSON.parse(row.allowed_senders) as string[],
+  baseUrl: row.base_url,
   enabled: row.enabled === 1,
   cursor: row.cursor,
   lastMessageAt: row.last_message_at,
@@ -102,14 +106,15 @@ export class ChannelStore {
     allowedSenders: readonly string[];
     target: StoredTarget;
     language: ChannelLanguage;
+    baseUrl?: string | undefined;
     enabled: boolean;
   }): ChannelRecord {
     const id = randomUUID();
     const now = this.#now();
     this.#db
       .query(
-        `INSERT INTO channel (id, platform, name, target_kind, target_group_id, language, allowed_senders, enabled, secret, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO channel (id, platform, name, target_kind, target_group_id, language, allowed_senders, base_url, enabled, secret, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -119,6 +124,7 @@ export class ChannelStore {
         input.target.kind === "group" ? input.target.id : null,
         input.language,
         JSON.stringify(input.allowedSenders),
+        input.baseUrl ?? null,
         input.enabled ? 1 : 0,
         seal(this.#key, input.token),
         now,
@@ -127,7 +133,7 @@ export class ChannelStore {
     return this.get(id)!;
   }
 
-  /** What changed in `patch` is written; a new `token` or an enabling also forgets the read position. */
+  /** What changed in `patch` is written; a new `token` or `baseUrl`, or an enabling, also forgets the read position. */
   update(
     id: string,
     patch: {
@@ -136,16 +142,20 @@ export class ChannelStore {
       allowedSenders?: readonly string[] | undefined;
       target?: StoredTarget | undefined;
       language?: ChannelLanguage | undefined;
+      baseUrl?: string | undefined;
       enabled?: boolean | undefined;
     },
   ): ChannelRecord | undefined {
     const current = this.get(id);
     if (current === undefined) return undefined;
-    const forget = patch.token !== undefined || patch.enabled === true;
+    const forget =
+      patch.token !== undefined ||
+      patch.baseUrl !== undefined ||
+      patch.enabled === true;
     const target = patch.target ?? current.target;
     this.#db
       .query(
-        `UPDATE channel SET name = ?, allowed_senders = ?, target_kind = ?, target_group_id = ?, language = ?, enabled = ?, cursor = ?, updated_at = ?
+        `UPDATE channel SET name = ?, allowed_senders = ?, target_kind = ?, target_group_id = ?, language = ?, base_url = ?, enabled = ?, cursor = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -154,6 +164,7 @@ export class ChannelStore {
         target.kind,
         target.kind === "group" ? target.id : null,
         patch.language ?? current.language,
+        patch.baseUrl ?? current.baseUrl,
         (patch.enabled ?? current.enabled) ? 1 : 0,
         forget ? null : current.cursor,
         this.#now(),

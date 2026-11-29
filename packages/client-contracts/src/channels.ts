@@ -1,5 +1,5 @@
 /**
- * Channels: a chat-platform account (a Telegram bot) whose direct messages are written into a
+ * Channels: a chat-platform account (a Telegram bot, a WeChat ClawBot) whose direct messages are written into a
  * group, or into Captain's own conversation, where they are read.
  *
  * `channels` is eager and publishes the `list` section. A channel is one platform account, one
@@ -20,7 +20,7 @@ import type { CallFrame } from "@eta/client-wire-proto";
 
 /* ------------------------------------------------------------------ views */
 
-export const CHANNEL_PLATFORMS = ["telegram"] as const;
+export const CHANNEL_PLATFORMS = ["telegram", "weixin"] as const;
 export type ChannelPlatform = (typeof CHANNEL_PLATFORMS)[number];
 
 /**
@@ -80,8 +80,10 @@ export interface ChannelView {
   target: ChannelTarget;
   /** What eta's own words to this channel's senders are in; the words of people and agents are as written. */
   language: ChannelLanguage;
-  /** The platform ids of the senders heard (Telegram: numeric user ids). Never empty while enabled. */
+  /** The platform ids of the senders heard (Telegram: numeric user ids; WeChat: `...@im.wechat`). Never empty while enabled. */
   allowedSenders: string[];
+  /** The gateway address the token goes with, for a platform that has one (WeChat); absent for the others. Not a secret. */
+  baseUrl?: string;
   enabled: boolean;
   /** A token is saved. Its value is never in a view. */
   tokenSet: boolean;
@@ -104,6 +106,39 @@ export interface ChannelsSections {
   list: ChannelView[];
 }
 
+/* ------------------------------------------------------------------ WeChat login */
+
+/** Why a WeChat QR login ended without credentials. */
+export type WeixinLoginFailure =
+  | "binded"
+  | "expired"
+  | "blocked"
+  | "timeout"
+  | "host_rejected"
+  | "incomplete"
+  | "cancelled"
+  | "error";
+
+/**
+ * Where a WeChat QR login stands. `qrUrl` is the text of the QR code to draw (a URL, not an image).
+ * The credentials come only with `confirmed`, once; a login that ends has no session left.
+ */
+export interface WeixinLoginView {
+  sessionId: string;
+  state: "wait" | "scanned" | "verify" | "confirmed" | "failed";
+  qrUrl?: string;
+  /** The QR code was replaced by a new one for this reason. */
+  renewed?: "expired" | "blocked";
+  /** A verification code was sent and the gateway did not take it. */
+  wrongCode?: boolean;
+  botToken?: string;
+  baseUrl?: string;
+  /** The WeChat id of the person who scanned, to put on the list of senders. */
+  userId?: string;
+  reason?: WeixinLoginFailure;
+  message?: string;
+}
+
 /* ------------------------------------------------------------------ actions */
 
 export const CHANNEL_ACTIONS = [
@@ -111,6 +146,9 @@ export const CHANNEL_ACTIONS = [
   "update",
   "remove",
   "setEnabled",
+  "weixinLoginStart",
+  "weixinLoginStatus",
+  "weixinLoginCancel",
 ] as const;
 export type ChannelAction = (typeof CHANNEL_ACTIONS)[number];
 
@@ -130,6 +168,8 @@ export interface ChannelArgs {
     target?: ChannelTargetInput;
     /** Absent is `en`. */
     language?: ChannelLanguage;
+    /** WeChat only: the gateway address the token goes with (https, under weixin.qq.com); absent is `https://ilinkai.weixin.qq.com`. */
+    baseUrl?: string;
     enabled?: boolean;
   };
   /**
@@ -144,17 +184,28 @@ export interface ChannelArgs {
     allowedSenders?: string[];
     target?: ChannelTargetInput;
     language?: ChannelLanguage;
+    /** WeChat only. Another address is another gateway: the read position starts over. */
+    baseUrl?: string;
   };
   /** Unbinds the channel; the group it wrote into, and Captain's conversation, stay as they are. */
   remove: { channelId: string };
   /** Enabling needs a non-empty `allowedSenders` and drops what waited on the platform meanwhile. */
   setEnabled: { channelId: string; enabled: boolean };
+  /** Gets a WeChat bot token and gateway address by scanning a QR code. The login lives in the host's memory only, at most four at once. */
+  weixinLoginStart: Record<string, never>;
+  /** One request to the gateway for a login (it waits up to 35 s), with the verification number the user entered, if any. */
+  weixinLoginStatus: { sessionId: string; verifyCode?: string };
+  /** Ends a login: the host asks the gateway nothing more for it. */
+  weixinLoginCancel: { sessionId: string };
 }
 export interface ChannelResults {
   add: { channel: ChannelView };
   update: { channel: ChannelView };
   remove: { channelId: string };
   setEnabled: { channel: ChannelView };
+  weixinLoginStart: WeixinLoginView;
+  weixinLoginStatus: WeixinLoginView;
+  weixinLoginCancel: Record<string, never>;
 }
 export type ChannelCall = {
   [A in ChannelAction]: Omit<CallFrame, "target" | "action" | "args"> & {

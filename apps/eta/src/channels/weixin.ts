@@ -1,0 +1,360 @@
+/**
+ * Personal WeChat adapter (ClawBot / iLink): reads the private text messages sent to a bot with the
+ * gateway's `getupdates` long poll, so no public address is needed, and answers with `sendmessage`.
+ *
+ * Protocol source: `@tencent-weixin/openclaw-weixin` 2.4.6 (`src/api`, `src/monitor`, `src/messaging`).
+ * Nothing here has run against the real gateway: only a fake one.
+ * - Requests go to the `baseurl` the QR login returned, never to a hard-coded host. The bot token is a
+ *   bearer credential, so the address must be https, under `weixin.qq.com`, with no credentials in it.
+ * - A response succeeds only when HTTP is 2xx, the body is JSON (the content type is not trusted) and both
+ *   `ret` and `errcode` are 0 or absent. `-14` in either is a stale token: `ChannelAuthError`.
+ * - The read position (`get_updates_buf`) moves only on success and when non-empty. A long poll the client
+ *   deadline ends is an empty answer, not a failure; the next deadline is the server's
+ *   `longpolling_timeout_ms` when positive. Every message of a batch carries the position the batch was
+ *   asked from, so a crash in the middle of it reads the batch again (the message ids make a repeat harmless).
+ * - Only `message_type` 1 (from a person) without a `group_id` is read. Text, and voice WeChat already
+ *   transcribed (`voice_item.text`), become messages; pictures, files, video and the rest are left out.
+ * - A reply needs the `context_token` of the sender's latest message. They are kept in memory, per sender, for
+ *   the life of the process (not saved: the source has no expiry for them). A sender who has not written since
+ *   eta started cannot be answered, and the send says so.
+ * - WeChat has no buttons and no command menu, and shows no Markdown: text goes out as it is, in pieces of at
+ *   most `textChunkLimit` (4000).
+ * - `notifystart`, `notifystop`, `getconfig` and `sendtyping` are not called: nothing in the official source
+ *   makes `getupdates` depend on them. Whether the gateway does is not verified without a live token.
+ */
+import type {
+  ChannelAdapter,
+  ChannelEvent,
+  ChannelHttp,
+  ChannelMessage,
+} from "./adapter";
+import { Buffer } from "node:buffer";
+import { randomBytes, randomUUID } from "node:crypto";
+import { ChannelAuthError, ChannelTimeoutError } from "./adapter";
+
+export const DEFAULT_BASE_URL = "https://ilinkai.weixin.qq.com";
+const CHANNEL_VERSION = "2.4.6";
+/** `(major << 16) | (minor << 8) | patch` of `CHANNEL_VERSION`. */
+const CLIENT_VERSION = "132102";
+/** Sent with every request of the gateway, the QR login included. */
+export const WEIXIN_APP_HEADERS = {
+  "iLink-App-Id": "bot",
+  "iLink-App-ClientVersion": CLIENT_VERSION,
+};
+const STALE_TOKEN_CODE = -14;
+const DEFAULT_LONG_POLL_MS = 35_000;
+const DEFAULT_PROBE_MS = 5_000;
+const SEND_TIMEOUT_MS = 15_000;
+/** The official channel's `textChunkLimit`. */
+const MAX_TEXT = 4_000;
+/** The most senders whose `context_token` is kept; the one written to longest ago goes first. */
+const MAX_CONTEXT_TOKENS = 200;
+const MESSAGE_FROM_USER = 1;
+const MESSAGE_FROM_BOT = 2;
+const STATE_FINISH = 2;
+const ITEM_TEXT = 1;
+const ITEM_VOICE = 3;
+/** Visible ASCII: a token goes into a header, so nothing that could end it or start another. */
+const TOKEN_FORMAT = /^[\x21-\x7E]+$/;
+const SENDER_FORMAT = /^[\w.=-]+@im\.wechat$/;
+/** `/name` and `/name args`; WeChat has no `@bot` suffix. */
+const COMMAND_FORMAT = /^\/(\w{1,32})(?:\s([\s\S]*))?$/;
+
+export interface WeixinOptions {
+  /** Client deadline of the first long poll, before the server has suggested one. */
+  longPollMs?: number | undefined;
+  /** How long the first check of a token waits for the gateway to answer; no answer by then is taken as accepted. */
+  probeMs?: number | undefined;
+}
+
+interface WeixinItem {
+  type?: number;
+  text_item?: { text?: string };
+  voice_item?: { text?: string };
+}
+
+interface WeixinMessage {
+  seq?: number;
+  message_id?: number;
+  from_user_id?: string;
+  group_id?: string;
+  message_type?: number;
+  item_list?: WeixinItem[];
+  context_token?: string;
+}
+
+interface WeixinReply {
+  ret?: number;
+  errcode?: number;
+  errmsg?: string;
+  msgs?: WeixinMessage[];
+  get_updates_buf?: string;
+  longpolling_timeout_ms?: number;
+}
+
+/** A gateway address the token may be sent to: https, under weixin.qq.com, without credentials. A missing one is the default. */
+export function parseWeixinBaseUrl(raw: string | undefined): string {
+  const text = raw?.trim() ?? "";
+  if (text === "") return DEFAULT_BASE_URL;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new Error("The gateway address is not a valid URL");
+  }
+  if (url.protocol !== "https:")
+    throw new Error("The gateway address must use https");
+  // The token is sent to this host as a bearer credential.
+  if (
+    url.hostname !== "weixin.qq.com" &&
+    !url.hostname.endsWith(".weixin.qq.com")
+  )
+    throw new Error("The gateway address must be under weixin.qq.com");
+  if (url.username !== "" || url.password !== "")
+    throw new Error("The gateway address must not contain credentials");
+  return url.origin + url.pathname.replace(/\/$/, "");
+}
+
+/** The headers of a gateway request; `token` is the bearer credential, left out for the QR login. */
+export function weixinHeaders(token?: string): Record<string, string> {
+  return {
+    "Content-Type": "application/json",
+    AuthorizationType: "ilink_bot_token",
+    // A random uint32 as a decimal string in base64, new for every request.
+    "X-WECHAT-UIN": Buffer.from(
+      String(randomBytes(4).readUInt32BE(0)),
+    ).toString("base64"),
+    ...WEIXIN_APP_HEADERS,
+    ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }),
+  };
+}
+
+export function createWeixinAdapter(
+  options: WeixinOptions = {},
+): ChannelAdapter {
+  const initialLongPollMs = options.longPollMs ?? DEFAULT_LONG_POLL_MS;
+  const probeMs = options.probeMs ?? DEFAULT_PROBE_MS;
+  /**
+   * The `context_token`s, per account (gateway and token). They outlive a session, which is opened
+   * again after every failure, so an error does not make the senders unanswerable.
+   */
+  const contextTokens = new Map<string, Map<string, string>>();
+  return {
+    platform: "weixin",
+    name: "WeChat",
+    maxText: MAX_TEXT,
+    // There is no menu to fill; the number only has to be larger than the commands there are.
+    maxCommands: 100,
+    buttons: false,
+    commandMenu: false,
+    parseBaseUrl: parseWeixinBaseUrl,
+    parseToken: (raw) => {
+      const token = raw.trim();
+      // The message never repeats the token.
+      if (!TOKEN_FORMAT.test(token))
+        throw new Error(
+          "The token is not a WeChat bot token (visible characters, no spaces)",
+        );
+      return token;
+    },
+    parseSender: (raw) => {
+      const id = raw.trim();
+      if (!SENDER_FORMAT.test(id))
+        throw new Error(
+          `Sender "${id}" is not a WeChat user id (like abc123@im.wechat)`,
+        );
+      return id;
+    },
+    open: async ({ token, baseUrl: raw, cursor: saved, http }) => {
+      const base = parseWeixinBaseUrl(raw);
+      const accountKey = `${base} ${token}`;
+      const tokens = contextTokens.get(accountKey) ?? new Map<string, string>();
+      contextTokens.set(accountKey, tokens);
+      let nextTimeoutMs = initialLongPollMs;
+      const getUpdates = async (cursor: string, timeoutMs: number) => {
+        const reply = await post(
+          http,
+          base,
+          token,
+          "getupdates",
+          {
+            get_updates_buf: cursor,
+          },
+          timeoutMs,
+        );
+        if (
+          typeof reply.longpolling_timeout_ms === "number" &&
+          reply.longpolling_timeout_ms > 0
+        )
+          nextTimeoutMs = reply.longpolling_timeout_ms;
+        return reply;
+      };
+      // Asking with an empty cursor shows whether the token works (a rejected one is answered at once) and
+      // where the backlog ends. When the gateway holds the request instead, nothing is waiting and the first
+      // position is empty. An account that has a position is not asked: the answer would be dropped and could
+      // move it, and its first poll shows a rejected token.
+      const probe = async (): Promise<string> => {
+        try {
+          return (await getUpdates("", probeMs)).get_updates_buf ?? "";
+        } catch (error) {
+          if (error instanceof ChannelTimeoutError) return "";
+          throw error;
+        }
+      };
+      let probed: { cursor: string } | undefined =
+        saved === null || saved === undefined
+          ? { cursor: await probe() }
+          : undefined;
+      return {
+        kind: "poll",
+        baseline: async () => {
+          const first = probed ?? { cursor: await probe() };
+          probed = undefined;
+          return first.cursor;
+        },
+        poll: async (cursor) => {
+          let reply: WeixinReply;
+          try {
+            reply = await getUpdates(cursor, nextTimeoutMs);
+          } catch (error) {
+            if (error instanceof ChannelTimeoutError)
+              return { events: [], cursor };
+            throw error;
+          }
+          const events: ChannelEvent[] = [];
+          for (const message of reply.msgs ?? []) {
+            const event = messageOf(message, cursor, tokens);
+            if (event !== undefined) events.push(event);
+          }
+          return {
+            events,
+            cursor:
+              reply.get_updates_buf === undefined ||
+              reply.get_updates_buf === ""
+                ? cursor
+                : reply.get_updates_buf,
+          };
+        },
+        // WeChat has no command menu and no buttons.
+        setCommands: async () => {},
+        answer: async () => {},
+        clearButtons: async () => {},
+        send: async (to, text) => {
+          const contextToken = tokens.get(to);
+          if (contextToken === undefined)
+            throw new Error(
+              "WeChat can only be answered after the sender has written to the bot since eta started: no context_token for them yet",
+            );
+          await post(
+            http,
+            base,
+            token,
+            "sendmessage",
+            {
+              msg: {
+                from_user_id: "",
+                to_user_id: to,
+                client_id: `eta-weixin-${randomUUID()}`,
+                message_type: MESSAGE_FROM_BOT,
+                message_state: STATE_FINISH,
+                item_list: [{ type: ITEM_TEXT, text_item: { text } }],
+                context_token: contextToken,
+              },
+            },
+            SEND_TIMEOUT_MS,
+          );
+        },
+      };
+    },
+  };
+}
+
+/**
+ * The message a person sent, or undefined when it is not a private text (or transcribed voice) message.
+ * The sender's `context_token` is kept, whatever the message holds, for the reply.
+ */
+function messageOf(
+  message: WeixinMessage,
+  cursor: string,
+  tokens: Map<string, string>,
+): ChannelMessage | undefined {
+  if (message.message_type !== MESSAGE_FROM_USER) return undefined;
+  if (message.group_id !== undefined && message.group_id !== "")
+    return undefined;
+  const sender = message.from_user_id;
+  if (sender === undefined || sender === "") return undefined;
+  if (message.context_token !== undefined && message.context_token !== "") {
+    // Written last is the newest: the sender moves to the end of the order.
+    tokens.delete(sender);
+    tokens.set(sender, message.context_token);
+    const oldest =
+      tokens.size > MAX_CONTEXT_TOKENS ? tokens.keys().next() : undefined;
+    if (oldest?.value !== undefined) tokens.delete(oldest.value);
+  }
+  // The id is what keeps a message from being written twice, so one without it cannot be read.
+  const id = message.message_id ?? message.seq;
+  if (id === undefined) return undefined;
+  for (const item of message.item_list ?? []) {
+    const typed = item.type === ITEM_TEXT ? item.text_item?.text : undefined;
+    const text =
+      typed ?? (item.type === ITEM_VOICE ? item.voice_item?.text : undefined);
+    if (text === undefined || text === "") continue;
+    const command = typed === undefined ? null : COMMAND_FORMAT.exec(typed);
+    return {
+      kind: "message",
+      id: String(id),
+      cursor,
+      senderId: sender,
+      senderName: sender,
+      text,
+      ...(command === null
+        ? {}
+        : {
+            command: {
+              name: command[1]!.toLowerCase(),
+              args: (command[2] ?? "").trim(),
+            },
+          }),
+    };
+  }
+  return undefined;
+}
+
+/** One gateway call. Errors never carry the request headers, which hold the token. */
+async function post(
+  http: ChannelHttp,
+  base: string,
+  token: string,
+  endpoint: string,
+  body: Record<string, unknown>,
+  timeoutMs: number,
+): Promise<WeixinReply> {
+  const response = await http(`${base}/ilink/bot/${endpoint}`, {
+    method: "POST",
+    headers: weixinHeaders(token),
+    body: JSON.stringify({
+      ...body,
+      base_info: { channel_version: CHANNEL_VERSION },
+    }),
+    timeoutMs,
+  });
+  if (response.status < 200 || response.status >= 300)
+    throw new Error(`WeChat ${endpoint} failed (HTTP ${response.status})`);
+  let reply: WeixinReply;
+  try {
+    reply = JSON.parse(response.text) as WeixinReply;
+  } catch {
+    throw new Error(
+      `WeChat ${endpoint} returned an unreadable response (HTTP ${response.status})`,
+    );
+  }
+  if (reply.ret === STALE_TOKEN_CODE || reply.errcode === STALE_TOKEN_CODE)
+    throw new ChannelAuthError(
+      "WeChat rejected the bot token (-14: it is stale); log in again or enter a new token",
+    );
+  if ((reply.ret ?? 0) !== 0 || (reply.errcode ?? 0) !== 0)
+    throw new Error(
+      `WeChat ${endpoint} failed (ret=${reply.ret ?? 0}, errcode=${reply.errcode ?? 0}): ${reply.errmsg ?? "no message"}`,
+    );
+  return reply;
+}

@@ -62,6 +62,7 @@ export function channelsPlugin(deps: ChannelsDeps, applied: () => void) {
                 allowedSenders: args.strings("allowedSenders"),
                 target: targetOf(call),
                 language: args.optionalString("language"),
+                baseUrl: args.optionalString("baseUrl"),
                 enabled: args.optionalBoolean("enabled") ?? false,
               }),
             },
@@ -81,6 +82,7 @@ export function channelsPlugin(deps: ChannelsDeps, applied: () => void) {
                 allowedSenders,
                 target: targetOf(call),
                 language: args.optionalString("language"),
+                baseUrl: args.optionalString("baseUrl"),
               }),
             },
           };
@@ -105,6 +107,32 @@ export function channelsPlugin(deps: ChannelsDeps, applied: () => void) {
               ),
             },
           };
+        }),
+
+        // The QR login of a WeChat channel: the form follows it one status call at a time. A status
+        // call waits on the gateway for up to 35 s, so it does not hold the ordered calls back.
+        wire.handle("channels", "weixinLoginStart", async () => ({
+          result: await service.weixinLogin.start(),
+        })),
+
+        wire.handle(
+          "channels",
+          "weixinLoginStatus",
+          async (call) => {
+            const args = new Args(call);
+            return {
+              result: await service.weixinLogin.status(
+                args.string("sessionId"),
+                args.optionalString("verifyCode"),
+              ),
+            };
+          },
+          { unordered: true },
+        ),
+
+        wire.handle("channels", "weixinLoginCancel", (call) => {
+          service.weixinLogin.cancel(new Args(call).string("sessionId"));
+          return { result: {} };
         }),
       ];
       return async () => {

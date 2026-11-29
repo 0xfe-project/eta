@@ -142,6 +142,16 @@ export interface ChannelAdapter {
     | undefined;
   /** The most entries the bot's command menu holds. */
   readonly maxCommands: number;
+  /** False when the platform has no buttons under a message: prompts are text that says where to decide. Absent is true. */
+  readonly buttons?: boolean | undefined;
+  /** False when the platform has no command menu: `/help` says to type the commands. Absent is true. */
+  readonly commandMenu?: boolean | undefined;
+  /**
+   * For a platform whose token only works at one gateway address: the address as the platform
+   * wants it (a missing one is the default); throws saying what is wrong. A platform without it
+   * has no address, and the service refuses one.
+   */
+  readonly parseBaseUrl?: ((raw: string | undefined) => string) | undefined;
   /** The token as the platform wants it; throws saying what is wrong, never repeating the token. */
   parseToken: (raw: string) => string;
   /** A sender id as the platform writes it; throws saying what is wrong. */
@@ -149,6 +159,10 @@ export interface ChannelAdapter {
   /** Connects and verifies the token; throws `ChannelAuthError` when the platform refuses it. */
   open: (input: {
     token: string;
+    /** The channel's gateway address, for a platform that has one. */
+    baseUrl?: string | undefined;
+    /** The saved read position; null when there is none, so the backlog is still to be dropped. */
+    cursor?: string | null | undefined;
     http: ChannelHttp;
     /** Say something went wrong without stopping: a line for the host's log, which never holds the token. */
     warn: (message: string) => void;
@@ -180,6 +194,14 @@ export class ChannelConflictError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ChannelConflictError";
+  }
+}
+
+/** A request ran past its deadline. A long poll that gets no answer in time is not a failure. */
+export class ChannelTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ChannelTimeoutError";
   }
 }
 

@@ -77,9 +77,11 @@ import {
   ChannelConflictError,
   ChannelFileUnavailableError,
   ChannelRateLimitedError,
+  ChannelTimeoutError,
 } from "./adapter";
 import { memberCommands } from "./members";
 import { phrase } from "./phrases";
+import { WeixinLogin } from "./weixin-login";
 
 const DEFAULT_TIMEOUT_MS = 45_000;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -163,6 +165,8 @@ export interface ChannelServiceOptions {
   timer?: boolean | undefined;
   backoffBaseMs?: number | undefined;
   backoffMaxMs?: number | undefined;
+  /** Test only: the deadline of one request of a WeChat QR login. */
+  weixinLoginPollMs?: number | undefined;
 }
 
 type Standing =
@@ -207,6 +211,8 @@ export class ChannelService {
   readonly #now: () => number;
   readonly #timed: boolean;
   readonly #readers = new Map<string, Reader>();
+  /** The WeChat QR logins: in memory only, and over the same network rules as a reader. */
+  readonly weixinLogin: WeixinLogin;
 
   #started = false;
   #stop = new AbortController();
@@ -221,6 +227,11 @@ export class ChannelService {
     );
     this.#now = options.now ?? Date.now;
     this.#timed = options.timer ?? true;
+    this.weixinLogin = new WeixinLogin({
+      http: this.#http(undefined),
+      now: this.#now,
+      pollMs: options.weixinLoginPollMs,
+    });
   }
 
   /* ---------------------------------------------------------------- views */
@@ -250,6 +261,7 @@ export class ChannelService {
           : { kind: "captain" },
       language: record.language,
       allowedSenders: record.allowedSenders,
+      ...(record.baseUrl === null ? {} : { baseUrl: record.baseUrl }),
       enabled: record.enabled,
       tokenSet: true,
       status: !record.enabled ? "disabled" : (reader?.standing ?? "connecting"),
@@ -286,6 +298,7 @@ export class ChannelService {
     allowedSenders: readonly string[];
     target: ChannelTargetInput | undefined;
     language?: string | undefined;
+    baseUrl?: string | undefined;
     enabled: boolean;
   }): Promise<ChannelView> {
     const adapter = this.#adapter(input.platform);
@@ -294,6 +307,7 @@ export class ChannelService {
       throw new Error("Add at least one sender before enabling the channel");
     const name = this.#name(input.name);
     const token = adapter.parseToken(input.token);
+    const baseUrl = this.#baseUrl(adapter, input.baseUrl);
     const given =
       input.target === undefined
         ? undefined
@@ -313,6 +327,7 @@ export class ChannelService {
       allowedSenders,
       target,
       language: this.#language(input.language) ?? "en",
+      baseUrl,
       enabled: input.enabled,
     });
     this.#sync();
@@ -328,6 +343,7 @@ export class ChannelService {
       allowedSenders?: readonly string[] | undefined;
       target?: ChannelTargetInput | undefined;
       language?: string | undefined;
+      baseUrl?: string | undefined;
     },
   ): Promise<ChannelView> {
     const current = this.#existing(id);
@@ -347,15 +363,22 @@ export class ChannelService {
         ? undefined
         : await this.#checked(patch.target);
     const language = this.#language(patch.language);
+    const given =
+      patch.baseUrl === undefined
+        ? undefined
+        : this.#baseUrl(adapter, patch.baseUrl);
+    // An address it already has is not a change, so it does not start the reader over.
+    const baseUrl = given === current.baseUrl ? undefined : given;
     const record = this.#store.update(id, {
       ...(patch.name === undefined ? {} : { name: this.#name(patch.name) }),
       ...(token === undefined ? {} : { token }),
       ...(allowedSenders === undefined ? {} : { allowedSenders }),
       ...(target === undefined ? {} : { target }),
       ...(language === undefined ? {} : { language }),
+      ...(baseUrl === undefined ? {} : { baseUrl }),
     })!;
-    // A new token is another account: its reader starts over.
-    if (token !== undefined) this.#drop(id);
+    // A new token or gateway is another account: its reader starts over.
+    if (token !== undefined || baseUrl !== undefined) this.#drop(id);
     // A new target has other members and a new language other words: the reader connects again,
     // which sets the command menu again.
     else if (
@@ -393,6 +416,19 @@ export class ChannelService {
     const adapter = this.#adapters.get(platform);
     if (adapter === undefined) throw new Error(`unknown platform: ${platform}`);
     return adapter;
+  }
+
+  /** `baseUrl` from untrusted JSON: the address as the platform wants it; a platform with no address refuses one. */
+  #baseUrl(
+    adapter: ChannelAdapter,
+    raw: string | undefined,
+  ): string | undefined {
+    if (adapter.parseBaseUrl === undefined) {
+      if (raw !== undefined)
+        throw new Error(`${adapter.name} has no gateway address to set`);
+      return undefined;
+    }
+    return adapter.parseBaseUrl(raw);
   }
 
   #name(raw: string): string {
@@ -460,13 +496,18 @@ export class ChannelService {
 
   /** The request function of one reader: it stops with the reader and with the service. */
   #httpFor(reader: Reader): ChannelHttp {
+    return this.#http(reader.abort.signal);
+  }
+
+  /** The request function: it stops with `owner` (when there is one) and with the service. */
+  #http(owner: AbortSignal | undefined): ChannelHttp {
     return async (url, init = {}) => {
       const timeoutMs =
         init.timeoutMs ?? this.#options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
       const timeout = AbortSignal.timeout(timeoutMs);
       const signal = AbortSignal.any([
         timeout,
-        reader.abort.signal,
+        ...(owner === undefined ? [] : [owner]),
         this.#stop.signal,
       ]);
       const method = init.method ?? "GET";
@@ -499,8 +540,10 @@ export class ChannelService {
         });
         return httpResponse(response.status, response.body);
       } catch (error) {
-        if (timeout.aborted && !reader.abort.signal.aborted)
-          throw new Error(`Request timed out after ${timeoutMs} ms`);
+        if (timeout.aborted && owner?.aborted !== true)
+          throw new ChannelTimeoutError(
+            `Request timed out after ${timeoutMs} ms`,
+          );
         // A file past the size the caller asked for: a fixed message, as the library's holds no URL either.
         if (
           init.maxBytes !== undefined &&
@@ -531,6 +574,7 @@ export class ChannelService {
     );
     for (const reader of this.#readers.values()) reader.abort.abort();
     this.#readers.clear();
+    this.weixinLogin.close();
     await Promise.allSettled(loops);
   }
 
@@ -609,6 +653,8 @@ export class ChannelService {
       if (reader.session === undefined) {
         const session = await this.#adapter(record.platform).open({
           token,
+          baseUrl: record.baseUrl ?? undefined,
+          cursor: record.cursor,
           http: this.#httpFor(reader),
           warn: (message) =>
             this.#options.warn(
@@ -827,6 +873,7 @@ export class ChannelService {
       const prompts = this.#options.decisions.pending(
         await this.#conversationOf(record.target),
       );
+      const buttons = this.#adapter(record.platform).buttons !== false;
       if (prompts.length === 0)
         await this.#say(
           reader,
@@ -834,14 +881,16 @@ export class ChannelService {
           message.senderId,
           phrase(record.language, "nothingWaiting"),
         );
-      for (const prompt of prompts)
+      for (const prompt of prompts) {
+        const said = prompt(record.language, buttons);
         await this.#say(
           reader,
           session,
           message.senderId,
-          prompt(record.language).text,
-          prompt(record.language).buttons,
+          said.text,
+          said.buttons,
         );
+      }
       return;
     }
     const known = name === "help" || name === "start";
@@ -853,6 +902,9 @@ export class ChannelService {
         ...(known
           ? []
           : [phrase(record.language, "noCommand", { name: name ?? "" }), ""]),
+        ...(this.#adapter(record.platform).commandMenu === false
+          ? [phrase(record.language, "noMenu"), ""]
+          : []),
         phrase(record.language, "commands"),
         ...[
           ...commandsIn(record.language),
@@ -918,7 +970,10 @@ export class ChannelService {
       if (record === undefined || !record.enabled || session === undefined)
         continue;
       if (!sameTarget(record.target, target)) continue;
-      const said = prompt(record.language);
+      const said = prompt(
+        record.language,
+        this.#adapter(record.platform).buttons !== false,
+      );
       for (const sender of record.allowedSenders)
         await this.#say(reader, session, sender, said.text, said.buttons);
     }

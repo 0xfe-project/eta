@@ -1,4 +1,5 @@
 /**
+ * 0071: a channel has a gateway address, empty for the channels that exist.
  * 0069: the `channel` table is added. On an empty database it is made and starts empty; on a
  * database that already holds data (a conversation, a setting) nothing that was there changes, and
  * a channel row can be written and read back with its defaults.
@@ -21,6 +22,11 @@ const BEFORE = ALL.filter((migration) => migration.id < NEWEST);
 const LANGUAGE = "0070-channel-language";
 const WITH_LANGUAGE = loadMigrations().filter(
   (migration) => migration.id <= LANGUAGE,
+);
+
+const BASE_URL = "0071-channel-base-url";
+const WITH_BASE_URL = loadMigrations().filter(
+  (migration) => migration.id <= BASE_URL,
 );
 
 const open: Database[] = [];
@@ -140,5 +146,53 @@ describe("0070 channel language", () => {
     const db = await database();
     applyMigrations(db, WITH_LANGUAGE);
     expect(applyMigrations(db, WITH_LANGUAGE)).toEqual([]);
+  });
+});
+
+describe("0071 channel base url", () => {
+  const insert = (db: Database, id: string, baseUrl?: string) => {
+    const now = Date.now();
+    return baseUrl === undefined
+      ? db
+          .query(
+            "INSERT INTO channel (id, platform, name, target_kind, allowed_senders, secret, created_at, updated_at) VALUES (?, 'telegram', 'Bot', 'captain', '[]', x'00', ?, ?)",
+          )
+          .run(id, now, now)
+      : db
+          .query(
+            "INSERT INTO channel (id, platform, name, target_kind, allowed_senders, base_url, secret, created_at, updated_at) VALUES (?, 'weixin', 'Bot', 'captain', '[]', ?, x'00', ?, ?)",
+          )
+          .run(id, baseUrl, now, now);
+  };
+
+  it("leaves the channels that exist without an address, and a channel written with none without one", async () => {
+    const db = await database();
+    applyMigrations(db, WITH_LANGUAGE);
+    insert(db, "before");
+    expect(applyMigrations(db, WITH_BASE_URL)).toEqual([BASE_URL]);
+    insert(db, "after");
+    expect(
+      db.query("SELECT id, base_url FROM channel ORDER BY id").all(),
+    ).toEqual([
+      { id: "after", base_url: null },
+      { id: "before", base_url: null },
+    ]);
+  });
+
+  it("keeps the address of a channel, as it was written", async () => {
+    const db = await database();
+    applyMigrations(db, WITH_BASE_URL);
+    insert(db, "wx", "https://ilinkai.weixin.qq.com");
+    expect(
+      db.query("SELECT base_url FROM channel WHERE id = 'wx'").get(),
+    ).toEqual({
+      base_url: "https://ilinkai.weixin.qq.com",
+    });
+  });
+
+  it("is not applied twice", async () => {
+    const db = await database();
+    applyMigrations(db, WITH_BASE_URL);
+    expect(applyMigrations(db, WITH_BASE_URL)).toEqual([]);
   });
 });

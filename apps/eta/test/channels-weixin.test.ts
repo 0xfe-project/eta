@@ -1,0 +1,1039 @@
+/**
+ * The WeChat (ClawBot / iLink) channel. Everything runs against a fake gateway (a `fetch` that answers
+ * `getupdates` and `sendmessage` the way the official client's source says the real one does), so no real
+ * WeChat token has been used.
+ *
+ * - Adding: the gateway address is checked (https, under weixin.qq.com, no credentials) because the token goes
+ *   there; the token is in no view and not in the clear in the database.
+ * - Reading: the first connect drops the backlog; text and transcribed voice are written, everything else
+ *   (other items, bot messages, groups, senders off the list) is not; the read position survives a restart;
+ *   `ret` or `errcode` not 0 is an error, `-14` in either stops the reader until the token is replaced, and
+ *   a long poll that gets no answer in time is not a failure.
+ * - Answering back: a reply carries the sender's latest `context_token`; with none it is the channel's
+ *   `lastError` and nothing is sent; a long text goes out in order in pieces of at most 4000 characters.
+ * - Talking back: `/help`, `/pending` and `/to_<name>` work as typed commands; a draft and a question are
+ *   words only, pointing at eta.
+ */
+import type {
+  ChannelArgs,
+  ChannelResults,
+  ChannelView,
+  MessageView,
+} from "@eta/client-contracts";
+import type { ChannelFetch } from "../src/channels/service";
+import type { ChannelsTuning } from "../src/product";
+import { Buffer } from "node:buffer";
+import { describe, expect, it } from "vitest";
+import { until } from "./support/client";
+import { call, say, scriptedModels } from "./support/models";
+import { world } from "./support/world";
+
+const TOKEN = "wx-bot-token-SECRET-0123456789abcdef";
+const BASE = "https://ilinkbot.weixin.qq.com";
+const DEFAULT_BASE = "https://ilinkai.weixin.qq.com";
+const ANN = "ann@im.wechat";
+const BO = "bo@im.wechat";
+
+interface WxItem {
+  type?: number;
+  text_item?: { text?: string };
+  voice_item?: { text?: string };
+}
+
+interface WxMessage {
+  message_id?: number;
+  seq?: number;
+  from_user_id?: string;
+  group_id?: string;
+  message_type?: number;
+  item_list?: WxItem[];
+  context_token?: string;
+}
+
+interface Call {
+  endpoint: string;
+  url: string;
+  headers: Record<string, string>;
+  body: Record<string, any>;
+}
+
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), { status });
+
+/** A text message from a person, with the `context_token` the gateway gives it. */
+const dm = (
+  id: number,
+  from: string,
+  text: string,
+  extra: Partial<WxMessage> = {},
+): WxMessage => ({
+  message_id: id,
+  from_user_id: from,
+  message_type: 1,
+  item_list: [{ type: 1, text_item: { text } }],
+  context_token: `ctx-${id}`,
+  ...extra,
+});
+
+/** The gateway, the part channels use: `getupdates` with its cursor, and `sendmessage` with its `context_token`. */
+function gateway(token = TOKEN) {
+  const inbox: { pos: number; message: WxMessage }[] = [];
+  const calls: Call[] = [];
+  /** Every call of this endpoint fails with this. */
+  const fail = new Map<string, () => Response | Error | undefined>();
+  /** The `context_token` the gateway accepts for each sender: the latest it issued. */
+  const contexts = new Map<string, string>();
+  /** An empty `getupdates` is held until the client gives up, as the real one is held up to 35 s. */
+  const state = { hold: false };
+  const gw = {
+    inbox,
+    calls,
+    fail,
+    state,
+    push(...messages: WxMessage[]) {
+      for (const message of messages) {
+        inbox.push({ pos: inbox.length + 1, message });
+        if (
+          message.from_user_id !== undefined &&
+          message.context_token !== undefined
+        )
+          contexts.set(message.from_user_id, message.context_token);
+      }
+    },
+    fetch: (async (url, init) => {
+      const endpoint = new URL(url).pathname.split("/").at(-1)!;
+      const body = JSON.parse(init.body ?? "{}") as Record<string, any>;
+      calls.push({ endpoint, url, headers: init.headers, body });
+      const failure = fail.get(endpoint)?.();
+      if (failure instanceof Error) throw failure;
+      if (failure !== undefined) return failure;
+      if (init.headers.Authorization !== `Bearer ${token}`)
+        return json({ ret: -14, errcode: -14, errmsg: "session timeout" });
+      if (endpoint === "sendmessage") {
+        const msg = body.msg as { to_user_id: string; context_token?: string };
+        return msg.context_token === contexts.get(msg.to_user_id)
+          ? json({ ret: 0 })
+          : json({ ret: 1, errmsg: "bad context_token" });
+      }
+      const cursor = String(body.get_updates_buf ?? "");
+      const from = cursor === "" ? 0 : Number(cursor.slice("buf-".length));
+      const batch = inbox.filter((item) => item.pos > from);
+      if (batch.length === 0) {
+        if (state.hold)
+          await new Promise<never>((_, reject) =>
+            init.signal.addEventListener(
+              "abort",
+              () => reject(init.signal.reason),
+              { once: true },
+            ),
+          );
+        return json({ ret: 0, msgs: [], get_updates_buf: cursor });
+      }
+      return json({
+        ret: 0,
+        msgs: batch.map((item) => item.message),
+        get_updates_buf: `buf-${batch.at(-1)!.pos}`,
+      });
+    }) as ChannelFetch,
+    of: (endpoint: string): Call[] =>
+      calls.filter((sent) => sent.endpoint === endpoint),
+    /** What the bot said: the text of each `sendmessage`, with who it went to. */
+    sent: (): { to: string; text: string; context: string | undefined }[] =>
+      calls
+        .filter((sent) => sent.endpoint === "sendmessage")
+        .map((sent) => ({
+          to: sent.body.msg.to_user_id,
+          text: sent.body.msg.item_list[0].text_item.text,
+          context: sent.body.msg.context_token,
+        })),
+  };
+  return gw;
+}
+
+type Gateway = ReturnType<typeof gateway>;
+
+async function setup(
+  gw: Gateway = gateway(),
+  tuning: Partial<ChannelsTuning> = {},
+  extra: NonNullable<Parameters<typeof world>[0]> = {},
+) {
+  const clock = { now: 1_000_000 };
+  const warnings: string[] = [];
+  const w = await world({
+    ...extra,
+    captain: true,
+    tasks: { runs: false },
+    warn: (message) => warnings.push(message),
+    channels: {
+      fetch: gw.fetch,
+      timer: false,
+      now: () => clock.now,
+      backoffBaseMs: 1_000,
+      backoffMaxMs: 60_000,
+      weixin: { longPollMs: 50, probeMs: 50 },
+      weixinLoginPollMs: 50,
+      ...tuning,
+    },
+  });
+  const { conversationId } = (await w.client.call("captain", "direct", {})) as {
+    conversationId: string;
+  };
+  await w.watch(conversationId);
+  const channels = w.host.product.channels;
+  const call = async <A extends keyof ChannelArgs>(
+    action: A,
+    args: ChannelArgs[A],
+  ) => (await w.client.call("channels", action, args)) as ChannelResults[A];
+  /** Bound to Captain's conversation unless the fields say otherwise. */
+  const add = async (
+    fields: Partial<ChannelArgs["add"]> = {},
+  ): Promise<ChannelView> =>
+    (
+      await call("add", {
+        platform: "weixin",
+        name: "My WeChat",
+        token: TOKEN,
+        baseUrl: BASE,
+        allowedSenders: [ANN],
+        target: { kind: "captain" },
+        enabled: true,
+        ...fields,
+      })
+    ).channel;
+  const view = (id: string): ChannelView =>
+    channels.list().find((channel) => channel.id === id)!;
+  /** The rows channels wrote, in order. */
+  const external = (id = conversationId): MessageView[] =>
+    w.rows(id).filter((row) => row.data.channel !== undefined);
+  const cursorOf = (id: string) =>
+    w.host.db
+      .query<{ cursor: string | null }, [string]>(
+        "SELECT cursor FROM channel WHERE id = ?",
+      )
+      .get(id)!.cursor;
+  /** A group of the named agents (the first is its steward) and a channel that writes there. */
+  async function withMembers(
+    names: string[],
+    fields: Partial<ChannelArgs["add"]> = {},
+  ) {
+    const project = await w.project();
+    const agents = [];
+    for (const name of names) agents.push(await w.agent(name));
+    const group = await w.group(
+      project.id,
+      agents.map((agent) => agent.id),
+      "login",
+    );
+    await w.watch(group.id);
+    const channel = await add({
+      target: { kind: "group", id: group.id },
+      ...fields,
+    });
+    await channels.tick();
+    return { agents, group, channel, project };
+  }
+  return {
+    w,
+    gw,
+    clock,
+    warnings,
+    conversationId,
+    channels,
+    call,
+    add,
+    view,
+    external,
+    cursorOf,
+    withMembers,
+  };
+}
+
+const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
+const lastLine = (row: MessageView) => row.text.split("\n").at(-1);
+
+describe("adding a WeChat channel", () => {
+  it("keeps the gateway address in the view, the default when none is given, and the token in no view", async () => {
+    const t = await setup();
+    const given = await t.add();
+    expect(given).toMatchObject({
+      platform: "weixin",
+      baseUrl: BASE,
+      tokenSet: true,
+      allowedSenders: [ANN],
+    });
+    const plain = await t.add({ name: "Plain", baseUrl: undefined });
+    expect(plain.baseUrl).toBe(DEFAULT_BASE);
+    expect(JSON.stringify(t.channels.list())).not.toContain(TOKEN);
+    const row = t.w.host.db
+      .query<{ base_url: string; secret: Uint8Array }, [string]>(
+        "SELECT base_url, secret FROM channel WHERE id = ?",
+      )
+      .get(given.id)!;
+    expect(row.base_url).toBe(BASE);
+    expect(Buffer.from(row.secret).toString("latin1")).not.toContain(TOKEN);
+  });
+
+  it("refuses a gateway address the token must not be sent to, without repeating the token", async () => {
+    const t = await setup();
+    for (const [baseUrl, why] of [
+      ["http://ilinkai.weixin.qq.com", /https/],
+      ["https://example.com", /under weixin\.qq\.com/],
+      ["https://weixin.qq.com.evil.example", /under weixin\.qq\.com/],
+      ["https://evilweixin.qq.com", /under weixin\.qq\.com/],
+      ["https://user:pw@ilinkai.weixin.qq.com", /credentials/],
+      ["not a url", /not a valid URL/],
+    ] as const) {
+      const error = await t.add({ baseUrl }).then(
+        () => undefined,
+        (failure: unknown) => failure as Error,
+      );
+      expect(error?.message, baseUrl).toMatch(why);
+      expect(error?.message).not.toContain(TOKEN);
+    }
+    expect(t.channels.list()).toEqual([]);
+    expect(t.gw.calls).toEqual([]);
+  });
+
+  it("refuses a token that is not a token and a sender that is not a WeChat id, without repeating the token", async () => {
+    const t = await setup();
+    await expect(t.add({ token: "has a space SECRET" })).rejects.not.toThrow(
+      /SECRET/,
+    );
+    await expect(t.add({ token: "has a space SECRET" })).rejects.toThrow(
+      /not a WeChat bot token/,
+    );
+    await expect(t.add({ token: "   " })).rejects.toThrow(/needs token/);
+    await expect(t.add({ allowedSenders: ["12345"] })).rejects.toThrow(
+      /not a WeChat user id/,
+    );
+    await expect(
+      t.add({ allowedSenders: ["ann@example.com"] }),
+    ).rejects.toThrow(/not a WeChat user id/);
+  });
+
+  it("refuses a gateway address on a platform that has none", async () => {
+    const t = await setup();
+    await expect(
+      t.add({
+        platform: "telegram",
+        token: "123456:ABC",
+        baseUrl: BASE,
+        allowedSenders: ["42"],
+      }),
+    ).rejects.toThrow(/Telegram has no gateway address/);
+  });
+
+  it("starts the reader over for another gateway address, and not for the one it has", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    t.gw.push(dm(1, ANN, "hello"));
+    await t.channels.tick();
+    await until(() => t.external().length === 1);
+    expect(t.cursorOf(channel.id)).toBe("buf-1");
+
+    await t.call("update", { channelId: channel.id, baseUrl: BASE });
+    expect(t.cursorOf(channel.id)).toBe("buf-1");
+
+    await expect(
+      t.call("update", {
+        channelId: channel.id,
+        baseUrl: "http://x.weixin.qq.com",
+      }),
+    ).rejects.toThrow(/https/);
+    await t.call("update", {
+      channelId: channel.id,
+      baseUrl: "https://ilink2.weixin.qq.com",
+    });
+    expect(t.view(channel.id).baseUrl).toBe("https://ilink2.weixin.qq.com");
+    expect(t.cursorOf(channel.id)).toBeNull();
+  });
+});
+
+describe("reading", () => {
+  it("checks the token against the configured gateway with every header, and drops the backlog", async () => {
+    const t = await setup();
+    t.gw.push(dm(1, ANN, "old"), dm(2, ANN, "older still"));
+    const channel = await t.add();
+    expect(t.view(channel.id).status).toBe("connecting");
+    await t.channels.tick();
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      lastError: null,
+    });
+    expect(t.w.rows(t.conversationId)).toEqual([]);
+    // The probe asks with an empty cursor and learns where the backlog ends; the read starts there.
+    expect(
+      t.gw.calls.map((sent) => [sent.endpoint, sent.body.get_updates_buf]),
+    ).toEqual([
+      ["getupdates", ""],
+      ["getupdates", "buf-2"],
+    ]);
+    expect(t.cursorOf(channel.id)).toBe("buf-2");
+
+    const [first, second] = t.gw.calls;
+    expect(first!.url).toBe(`${BASE}/ilink/bot/getupdates`);
+    for (const sent of t.gw.calls) {
+      expect(sent.headers).toMatchObject({
+        "Content-Type": "application/json",
+        AuthorizationType: "ilink_bot_token",
+        "iLink-App-Id": "bot",
+        "iLink-App-ClientVersion": "132102",
+        Authorization: `Bearer ${TOKEN}`,
+      });
+      expect(sent.body.base_info).toEqual({ channel_version: "2.4.6" });
+      // X-WECHAT-UIN: a decimal uint32, in base64.
+      const uin = Buffer.from(
+        sent.headers["X-WECHAT-UIN"]!,
+        "base64",
+      ).toString();
+      expect(uin).toMatch(/^\d{1,10}$/);
+      expect(Number(uin)).toBeLessThanOrEqual(0xffffffff);
+    }
+    // A new one for every request.
+    const uins = new Set(
+      t.gw.calls.map((sent) => sent.headers["X-WECHAT-UIN"]),
+    );
+    expect(uins.size).toBeGreaterThan(1);
+    expect(second!.headers["X-WECHAT-UIN"]).not.toBe(
+      first!.headers["X-WECHAT-UIN"],
+    );
+
+    t.gw.push(dm(3, ANN, "new"));
+    await t.channels.tick();
+    await until(() => t.external().length === 1);
+    expect(lastLine(t.external()[0]!)).toBe("new");
+  });
+
+  it("takes a gateway that holds the first request as nothing waiting, and reads what comes", async () => {
+    const t = await setup();
+    t.gw.state.hold = true;
+    const channel = await t.add();
+    await t.channels.tick();
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      lastError: null,
+    });
+    // The empty cursor was asked for once; the long poll that timed out kept the cursor.
+    expect(t.cursorOf(channel.id)).toBe("");
+    expect(t.gw.of("getupdates")).toHaveLength(2);
+    t.gw.state.hold = false;
+    t.gw.push(dm(1, ANN, "first"));
+    await t.channels.tick();
+    await until(() => t.external().length === 1);
+    expect(lastLine(t.external()[0]!)).toBe("first");
+  });
+
+  it("writes a private text and a transcribed voice message, with the header the host writes", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    t.gw.push(
+      dm(1, ANN, "plain text"),
+      dm(2, ANN, "", {
+        item_list: [{ type: 3, voice_item: { text: "spoken words" } }],
+      }),
+    );
+    await t.channels.tick();
+    await until(() => t.external().length === 2);
+    const [text, voice] = t.external();
+    expect(text!.author).toBe("system");
+    expect(text!.text).toBe(
+      [
+        '> weixin · account My WeChat · from "ann@im.wechat" (id ann@im.wechat)',
+        "",
+        "plain text",
+      ].join("\n"),
+    );
+    expect(lastLine(voice!)).toBe("spoken words");
+    expect(text!.data.channel).toMatchObject({
+      channelId: channel.id,
+      platform: "weixin",
+      senderId: ANN,
+      senderName: ANN,
+    });
+    expect(t.view(channel.id).lastMessageAt).not.toBeNull();
+  });
+
+  it("leaves out what is not a private text: other items, bot messages, groups, a message with no id", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    t.gw.push(
+      // Voice with no transcript, an image, a file, a video, an unknown type.
+      dm(1, ANN, "", { item_list: [{ type: 3, voice_item: {} }] }),
+      dm(2, ANN, "", { item_list: [{ type: 2 }] }),
+      dm(3, ANN, "", { item_list: [{ type: 4 }] }),
+      dm(4, ANN, "", { item_list: [{ type: 5 }] }),
+      dm(5, ANN, "", { item_list: [{ type: 99 }] }),
+      // What the bot itself said, a group message, a message nobody can tell from another.
+      dm(6, ANN, "from the bot", { message_type: 2 }),
+      dm(7, ANN, "in a group", { group_id: "g1@chatroom" }),
+      dm(8, ANN, "no id", { message_id: undefined }),
+      dm(9, ANN, "no sender", { from_user_id: undefined }),
+      dm(10, ANN, "kept"),
+    );
+    await t.channels.tick();
+    await until(() => t.external().length === 1);
+    await pause();
+    expect(t.external().map(lastLine)).toEqual(["kept"]);
+    expect(t.view(channel.id).droppedCount).toBe(0);
+    expect(t.cursorOf(channel.id)).toBe("buf-10");
+  });
+
+  it("falls back to seq for the id of a message", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    t.gw.push(dm(1, ANN, "by seq", { message_id: undefined, seq: 5 }));
+    await t.channels.tick();
+    await until(() => t.external().length === 1);
+    expect(lastLine(t.external()[0]!)).toBe("by seq");
+  });
+
+  it("drops a sender who is not on the list, and counts it", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    t.gw.push(dm(1, BO, "let me in"), dm(2, BO, "again"));
+    await t.channels.tick();
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      droppedCount: 2,
+      lastMessageAt: null,
+    });
+    expect(t.w.rows(t.conversationId)).toEqual([]);
+    expect(t.gw.sent()).toEqual([]);
+  });
+
+  it("does not replay after a restart, and a crash before the position was saved writes nothing twice", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    t.gw.push(dm(1, ANN, "one"), dm(2, ANN, "two"));
+    await t.channels.tick();
+    await until(() => t.external().length === 2);
+
+    // Restart: the reader is made again, from the saved position, and asks with it.
+    await t.channels.stop();
+    t.channels.start();
+    const before = t.gw.calls.length;
+    t.gw.push(dm(3, ANN, "three"));
+    await t.channels.tick();
+    await until(() => t.external().length === 3);
+    expect(
+      t.gw.calls.slice(before).map((sent) => sent.body.get_updates_buf),
+    ).toEqual(["buf-2"]);
+
+    // A crash between writing a message and saving the position: the batch is read again, and
+    // every message of it is the same message as before.
+    t.w.host.db
+      .query("UPDATE channel SET cursor = 'buf-1' WHERE id = ?")
+      .run(channel.id);
+    await t.channels.stop();
+    t.channels.start();
+    await t.channels.tick();
+    await pause();
+    expect(t.external().map(lastLine)).toEqual(["one", "two", "three"]);
+  });
+
+  it("turns on again with the backlog dropped", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    await t.call("setEnabled", { channelId: channel.id, enabled: false });
+    t.gw.push(dm(1, ANN, "while you were away"));
+    await t.call("setEnabled", { channelId: channel.id, enabled: true });
+    await t.channels.tick();
+    t.gw.push(dm(2, ANN, "back"));
+    await t.channels.tick();
+    await until(() => t.external().length === 1);
+    expect(lastLine(t.external()[0]!)).toBe("back");
+  });
+
+  it("is an error when ret or errcode is not 0, keeps the position, and retries with backoff", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    t.gw.push(dm(1, ANN, "one"));
+    await t.channels.tick();
+    await until(() => t.external().length === 1);
+
+    t.gw.fail.set("getupdates", () => json({ ret: 5, errmsg: "busy" }));
+    await t.channels.tick();
+    expect(t.view(channel.id)).toMatchObject({
+      status: "error",
+      lastError: expect.stringMatching(/ret=5, errcode=0.*busy/),
+      retryAt: t.clock.now + 1_000,
+    });
+    t.clock.now += 1_000;
+    t.gw.fail.set("getupdates", () =>
+      json({ ret: 0, errcode: 7, errmsg: "odd" }),
+    );
+    await t.channels.tick();
+    expect(t.view(channel.id)).toMatchObject({
+      status: "error",
+      lastError: expect.stringMatching(/ret=0, errcode=7/),
+      retryAt: t.clock.now + 2_000,
+    });
+    expect(t.cursorOf(channel.id)).toBe("buf-1");
+
+    t.gw.fail.clear();
+    t.clock.now += 2_000;
+    t.gw.push(dm(2, ANN, "two"));
+    await t.channels.tick();
+    await until(() => t.external().length === 2);
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      retryAt: null,
+    });
+  });
+
+  it("shows an HTTP error and a body that is not JSON, and recovers", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    t.gw.fail.set(
+      "getupdates",
+      () => new Response("bad gateway", { status: 502 }),
+    );
+    await t.channels.tick();
+    expect(t.view(channel.id).lastError).toBe(
+      "WeChat getupdates failed (HTTP 502)",
+    );
+    t.clock.now += 1_000;
+    t.gw.fail.set("getupdates", () => new Response("<html>", { status: 200 }));
+    await t.channels.tick();
+    expect(t.view(channel.id).lastError).toMatch(/unreadable response/);
+    t.gw.fail.clear();
+    t.clock.now += 2_000;
+    await t.channels.tick();
+    expect(t.view(channel.id).status).toBe("connected");
+  });
+
+  it("stops on -14 in ret or in errcode until the token is replaced", async () => {
+    for (const stale of [{ ret: -14 }, { errcode: -14 }]) {
+      const t = await setup();
+      const channel = await t.add();
+      await t.channels.tick();
+      t.gw.fail.set("getupdates", () =>
+        json({ ...stale, errmsg: "session timeout" }),
+      );
+      await t.channels.tick();
+      expect(t.view(channel.id)).toMatchObject({
+        status: "needs_reauth",
+        retryAt: null,
+        lastError: expect.stringMatching(/stale.*log in again/),
+      });
+      expect(t.view(channel.id).lastError).not.toContain(TOKEN);
+      const calls = t.gw.calls.length;
+      t.clock.now += 3_600_000;
+      await t.channels.tick();
+      expect(t.gw.calls.length).toBe(calls);
+
+      t.gw.fail.clear();
+      await t.call("update", { channelId: channel.id, token: TOKEN });
+      await t.channels.tick();
+      expect(t.view(channel.id)).toMatchObject({
+        status: "connected",
+        lastError: null,
+      });
+    }
+  });
+
+  it("says the token is refused when the first check is answered with -14", async () => {
+    const t = await setup(gateway("another-token"));
+    const channel = await t.add();
+    await t.channels.tick();
+    expect(t.view(channel.id)).toMatchObject({
+      status: "needs_reauth",
+      lastError: expect.stringMatching(/rejected the bot token/),
+    });
+    expect(t.view(channel.id).lastError).not.toContain(TOKEN);
+    expect(JSON.stringify(t.warnings)).not.toContain(TOKEN);
+    expect(t.gw.calls).toHaveLength(1);
+  });
+
+  it("does not count a long poll that gets no answer in time as a failure", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    t.gw.state.hold = true;
+    for (let round = 0; round < 3; round++) await t.channels.tick();
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      lastError: null,
+      retryAt: null,
+    });
+    expect(t.cursorOf(channel.id)).toBe("");
+    t.gw.state.hold = false;
+    t.gw.push(dm(1, ANN, "after the wait"));
+    await t.channels.tick();
+    await until(() => t.external().length === 1);
+  });
+
+  it("uses the timeout the gateway suggests for the next long poll", async () => {
+    const t = await setup(gateway(), {
+      weixin: { longPollMs: 10_000, probeMs: 50 },
+    });
+    const channel = await t.add();
+    const seen: number[] = [];
+    const inner = t.gw.fetch;
+    // A reply that suggests 30 ms: a held poll must then end in about that time, not in 10 s.
+    t.gw.fail.set("getupdates", () =>
+      json({
+        ret: 0,
+        msgs: [],
+        get_updates_buf: "",
+        longpolling_timeout_ms: 30,
+      }),
+    );
+    await t.channels.tick();
+    t.gw.fail.clear();
+    t.gw.state.hold = true;
+    const started = Date.now();
+    await t.channels.tick();
+    seen.push(Date.now() - started);
+    expect(seen[0]).toBeLessThan(2_000);
+    expect(t.view(channel.id).status).toBe("connected");
+    expect(inner).toBe(t.gw.fetch);
+  });
+
+  it("shows a network error and retries with growing backoff", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    t.gw.fail.set("getupdates", () => new Error("connect ECONNREFUSED"));
+    await t.channels.tick();
+    expect(t.view(channel.id)).toMatchObject({
+      status: "error",
+      lastError: "connect ECONNREFUSED",
+      retryAt: t.clock.now + 1_000,
+    });
+    t.clock.now += 1_000;
+    await t.channels.tick();
+    expect(t.view(channel.id).retryAt).toBe(t.clock.now + 2_000);
+    t.gw.fail.clear();
+    t.clock.now += 2_000;
+    await t.channels.tick();
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      retryAt: null,
+    });
+  });
+});
+
+describe("answering back", () => {
+  it("sends the agent's reply to the sender, with the latest context_token of that sender", async () => {
+    const { models } = scriptedModels(() => say("Nothing urgent today."));
+    const t = await setup(gateway(), {}, { models });
+    await t.add();
+    await t.channels.tick();
+    t.gw.push(dm(1, ANN, "what is on my plate today?"));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 1);
+    expect(t.gw.sent()).toEqual([
+      { to: ANN, text: "Nothing urgent today.", context: "ctx-1" },
+    ]);
+    const sent = t.gw.of("sendmessage")[0]!;
+    expect(sent.url).toBe(`${BASE}/ilink/bot/sendmessage`);
+    expect(sent.headers.Authorization).toBe(`Bearer ${TOKEN}`);
+    expect(sent.body.msg).toMatchObject({
+      from_user_id: "",
+      message_type: 2,
+      message_state: 2,
+      item_list: [{ type: 1, text_item: { text: "Nothing urgent today." } }],
+    });
+    expect(sent.body.msg.client_id).toMatch(/^eta-weixin-/);
+    expect(sent.body.base_info).toEqual({ channel_version: "2.4.6" });
+    // The message itself is not echoed back.
+    await pause();
+    expect(t.gw.sent()).toHaveLength(1);
+
+    // The next message brings a new token, and the reply uses it.
+    t.gw.push(dm(2, ANN, "and tomorrow?"));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 2);
+    expect(t.gw.sent()[1]!.context).toBe("ctx-2");
+  });
+
+  it("keeps two senders apart: each reply goes to the one it answers, with that one's token", async () => {
+    const { models } = scriptedModels((request) => {
+      const ids = [...request.last.matchAll(/\(id (\S+@im\.wechat)\)/g)];
+      return say(`reply-to-${ids.at(-1)?.[1]}`);
+    });
+    const t = await setup(gateway(), {}, { models });
+    await t.add({ allowedSenders: [ANN, BO] });
+    await t.channels.tick();
+    t.gw.push(dm(1, ANN, "first"), dm(2, BO, "second"));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 2);
+    await pause();
+    expect(t.gw.sent().sort((a, b) => a.to.localeCompare(b.to))).toEqual([
+      { to: ANN, text: `reply-to-${ANN}`, context: "ctx-1" },
+      { to: BO, text: `reply-to-${BO}`, context: "ctx-2" },
+    ]);
+  });
+
+  it("says in lastError why a reply was not sent when there is no context_token, sends nothing, and keeps reading", async () => {
+    const { models } = scriptedModels(() => say("ok"));
+    const t = await setup(gateway(), {}, { models });
+    const channel = await t.add();
+    await t.channels.tick();
+    t.gw.push(
+      dm(1, ANN, "no token with this one", { context_token: undefined }),
+    );
+    await t.channels.tick();
+    await until(() => t.view(channel.id).lastError !== null);
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      lastError: expect.stringMatching(/Reply not sent.*context_token/),
+    });
+    expect(t.gw.of("sendmessage")).toEqual([]);
+    expect(
+      t.warnings.some((line) => line.includes("sending a reply failed")),
+    ).toBe(true);
+    expect(t.warnings.join("\n")).not.toContain(TOKEN);
+
+    // A message with a token is answered, and the error goes.
+    t.gw.push(dm(2, ANN, "with one"));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 1);
+    await until(() => t.view(channel.id).lastError === null);
+  });
+
+  it("keeps a send the gateway refuses as the channel's error, without the token, and does not try again", async () => {
+    const { models } = scriptedModels(() => say("ok"));
+    const t = await setup(gateway(), {}, { models });
+    const channel = await t.add();
+    await t.channels.tick();
+    t.gw.fail.set("sendmessage", () =>
+      json({ ret: 1, errmsg: "context expired" }),
+    );
+    t.gw.push(dm(1, ANN, "one"));
+    await t.channels.tick();
+    await until(() => t.view(channel.id).lastError !== null);
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      lastError: expect.stringMatching(/Reply not sent.*context expired/),
+    });
+    expect(t.view(channel.id).lastError).not.toContain(TOKEN);
+    await pause();
+    expect(t.gw.of("sendmessage")).toHaveLength(1);
+  });
+
+  it("splits a text over 4000 characters into pieces in order, and cuts nothing", async () => {
+    const lines = Array.from({ length: 1000 }, (_, i) => `line ${i}`).join(
+      "\n",
+    );
+    const flat = "a".repeat(4000) + "b".repeat(100);
+    const { models } = scriptedModels((request) =>
+      say(request.last.includes("as lines") ? lines : flat),
+    );
+    const t = await setup(gateway(), {}, { models });
+    await t.add();
+    await t.channels.tick();
+    t.gw.push(dm(1, ANN, "one long block"));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 2);
+    expect(t.gw.sent().map((sent) => sent.text.length)).toEqual([4000, 100]);
+    expect(
+      t.gw
+        .sent()
+        .map((sent) => sent.text)
+        .join(""),
+    ).toBe(flat);
+    // Every piece of one reply carries the same token.
+    expect(new Set(t.gw.sent().map((sent) => sent.context)).size).toBe(1);
+
+    t.gw.push(dm(2, ANN, "give it as lines"));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length > 2);
+    await pause();
+    const texts = t.gw
+      .sent()
+      .slice(2)
+      .map((sent) => sent.text);
+    expect(texts.length).toBeGreaterThan(1);
+    expect(texts.every((text) => text.length <= 4000)).toBe(true);
+    expect(texts.join("\n")).toBe(lines);
+  });
+
+  it("puts the speaker's name before each reply in a group of two agents, and not in a group of one", async () => {
+    const { models } = scriptedModels(() => say("on it"));
+    const t = await setup(gateway(), {}, { models });
+    await t.withMembers(["Ada", "Forge"]);
+    t.gw.push(dm(1, ANN, "anyone?"), dm(2, ANN, "/to_forge you then"));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 2);
+    expect(
+      t.gw
+        .sent()
+        .map((sent) => sent.text)
+        .sort(),
+    ).toEqual(["Ada：\non it", "Forge：\non it"]);
+
+    const alone = await setup(gateway(), {}, { models });
+    await alone.withMembers(["Ada"]);
+    alone.gw.push(dm(1, ANN, "hello"));
+    await alone.channels.tick();
+    await until(() => alone.gw.sent().length === 1);
+    expect(alone.gw.sent()[0]!.text).toBe("on it");
+  });
+
+  it("sends nothing for a turn the user started in eta", async () => {
+    const { models } = scriptedModels(() => say("noted"));
+    const t = await setup(gateway(), {}, { models });
+    await t.add();
+    await t.channels.tick();
+    const typed = await t.w.send(t.conversationId, "typed in eta");
+    await t.w.settled(t.conversationId, typed.replies[0]!.id);
+    await pause();
+    expect(t.gw.sent()).toEqual([]);
+  });
+});
+
+describe("talking back", () => {
+  it("answers /help as text that says to type the commands, in the channel's language, and writes nothing", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    t.gw.push(
+      dm(1, ANN, "/help"),
+      dm(2, ANN, "/start"),
+      dm(3, ANN, "/nope now"),
+    );
+    await t.channels.tick();
+    const sent = t.gw.sent();
+    expect(sent).toHaveLength(3);
+    for (const message of sent) {
+      expect(message.to).toBe(ANN);
+      expect(message.text).toContain("no command menu");
+      expect(message.text).toContain("/help - ");
+      expect(message.text).toContain("/pending - ");
+    }
+    expect(sent[2]!.text).toContain("There is no command /nope.");
+    expect(t.w.rows(t.conversationId)).toEqual([]);
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      lastMessageAt: null,
+    });
+    // No command menu to set: WeChat has none.
+    expect(t.gw.calls.map((c) => c.endpoint)).not.toContain("setcommands");
+
+    await t.call("update", { channelId: channel.id, language: "zh" });
+    await t.channels.tick();
+    t.gw.push(dm(4, ANN, "/help"));
+    await t.channels.tick();
+    expect(t.gw.sent().at(-1)!.text).toContain("没有命令菜单");
+  });
+
+  it("drops /help from a sender who is not listed: no reply, counted", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    t.gw.push(dm(1, BO, "/help"));
+    await t.channels.tick();
+    expect(t.gw.sent()).toEqual([]);
+    expect(t.view(channel.id).droppedCount).toBe(1);
+  });
+
+  it("offers a task draft as words that point at eta, with no buttons, and /pending offers it again", async () => {
+    const t = await setup();
+    const { agents, group } = await t.withMembers(["Ada"]);
+    t.gw.push(dm(1, ANN, "/pending"));
+    await t.channels.tick();
+    expect(t.gw.sent().map((sent) => sent.text)).toEqual([
+      "Nothing is waiting for you.",
+    ]);
+
+    const row = t.w.host.product.board.draft({
+      conversationId: group.id,
+      agentId: agents[0]!.id,
+      draft: {
+        title: "Fix login",
+        goal: "Users can sign in again",
+        acceptance: "The sign-in test passes",
+        workspace: "local",
+      },
+    });
+    await until(() => t.gw.sent().length === 2);
+    const offered = t.gw.sent()[1]!;
+    expect(offered.to).toBe(ANN);
+    expect(offered.text).toContain("Fix login");
+    expect(offered.text).toContain("Accept, change or discard it in eta.");
+    expect(offered.text).not.toMatch(/button|press|tap/i);
+    // The body of the request has no buttons: WeChat takes text only.
+    expect(JSON.stringify(t.gw.of("sendmessage")[1]!.body)).not.toContain(
+      row.id,
+    );
+
+    t.gw.push(dm(2, ANN, "/pending"));
+    await t.channels.tick();
+    expect(t.gw.sent()[2]!.text).toBe(offered.text);
+  });
+
+  it("offers an agent's question as words that point at eta, with its options not as buttons", async () => {
+    const { models } = scriptedModels((request) =>
+      request.lastRole === "toolResult"
+        ? say("done")
+        : call(
+            "ask_user",
+            {
+              question: "Which colour?",
+              options: [{ title: "red" }, { title: "blue" }],
+            },
+            "q-1",
+          ),
+    );
+    const t = await setup(gateway(), {}, { models });
+    await t.withMembers(["Ada"]);
+    // WeChat can only be answered after the sender wrote: the question goes to the one who did.
+    t.gw.push(dm(1, ANN, "paint it"));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 1);
+    expect(t.gw.sent()[0]!.to).toBe(ANN);
+    expect(t.gw.sent()[0]!.text).toContain("Which colour?");
+    expect(t.gw.sent()[0]!.text).toContain("Answer it in eta.");
+  });
+
+  it("writes /to_<name> words into the group for that member, who answers, and the steward does not", async () => {
+    const { models, requests } = scriptedModels((request) =>
+      say(`${request.agent} here`),
+    );
+    const t = await setup(gateway(), {}, { models });
+    const { agents, group } = await t.withMembers(["Ada", "Forge"]);
+    t.gw.push(dm(1, ANN, "/to_forge fix the login"));
+    await t.channels.tick();
+    await until(() => t.external(group.id).length === 1);
+    const [row] = t.external(group.id);
+    expect(row!.text).toBe(
+      [
+        `> weixin · account My WeChat · from "${ANN}" (id ${ANN})`,
+        "",
+        "fix the login",
+      ].join("\n"),
+    );
+    expect(row!.mentions).toEqual([agents[1]!.id]);
+    await until(() => t.gw.sent().length === 1);
+    expect(t.gw.sent()[0]!.text).toBe("Forge：\nForge here");
+    await pause();
+    expect(new Set(requests.map((request) => request.agent))).toEqual(
+      new Set(["Forge"]),
+    );
+
+    // Said without a name, a member that is not there, and no words.
+    t.gw.push(dm(2, ANN, "/to_nobody hi"), dm(3, ANN, "/to_forge"));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 3);
+    expect(t.gw.sent()[1]!.text).toContain("no longer in the group");
+    expect(t.gw.sent()[2]!.text).toContain("Usage: /to_forge");
+  });
+
+  it("lists the member commands in /help", async () => {
+    const t = await setup();
+    await t.withMembers(["Ada", "Forge"]);
+    t.gw.push(dm(1, ANN, "/help"));
+    await t.channels.tick();
+    expect(t.gw.sent()[0]!.text).toMatch(/\/to_forge - Send to Forge/);
+  });
+});

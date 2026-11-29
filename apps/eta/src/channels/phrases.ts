@@ -28,6 +28,10 @@ const PHRASES = {
     zh: "没有 /{name} 这个命令。",
   },
   commands: { en: "Commands:", zh: "命令:" },
+  noMenu: {
+    en: "This chat has no command menu: type a command, like /pending, as a message.",
+    zh: "这个聊天没有命令菜单:把命令当作消息直接输入,例如 /pending。",
+  },
   anythingElse: {
     en: "Anything else you write here goes to {name} in eta, for its agent to read.",
     zh: "你在这里写的其他内容会写进 eta 的 {name},供 agent 阅读。",
@@ -43,6 +47,10 @@ const PHRASES = {
   draftOpen: {
     en: "To change it before accepting, open it in eta.",
     zh: "要先修改再接受,请在 eta 里打开。",
+  },
+  draftDecideInEta: {
+    en: "Accept, change or discard it in eta.",
+    zh: "请在 eta 里接受、修改或丢弃。",
   },
   accept: { en: "Accept", zh: "接受" },
   discard: { en: "Discard", zh: "丢弃" },

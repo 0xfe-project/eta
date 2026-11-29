@@ -74,6 +74,7 @@ import { channelsPlugin } from "./channels/plugin";
 import { ChannelService } from "./channels/service";
 import { ChannelStore } from "./channels/store";
 import { createTelegramAdapter } from "./channels/telegram";
+import { createWeixinAdapter } from "./channels/weixin";
 import {
   AttachmentStore,
   createAttachmentRoutes,
@@ -217,6 +218,10 @@ export interface ChannelsTuning {
   fetch?: ChannelFetch | undefined;
   /** Another server in place of Telegram's. */
   apiBase?: string | undefined;
+  /** Deadlines of the WeChat reader: its long poll, and the first check of a token. */
+  weixin?: { longPollMs?: number | undefined; probeMs?: number | undefined };
+  /** The deadline of one request of a WeChat QR login. */
+  weixinLoginPollMs?: number | undefined;
   allowPrivateNetwork?: boolean | undefined;
   timeoutMs?: number | undefined;
   now?: (() => number) | undefined;
@@ -1106,6 +1111,7 @@ export function createProduct(options: {
         longPollSeconds: options.channels?.longPollSeconds,
         apiBase: options.channels?.apiBase,
       }),
+      createWeixinAdapter(options.channels?.weixin),
     ],
     group: (id) => {
       const conversation = conversations.get(id);
@@ -1173,6 +1179,7 @@ export function createProduct(options: {
     timeoutMs: options.channels?.timeoutMs,
     backoffBaseMs: options.channels?.backoffBaseMs,
     backoffMaxMs: options.channels?.backoffMaxMs,
+    weixinLoginPollMs: options.channels?.weixinLoginPollMs,
   });
   made.channels = channels;
   captainChangeObserver = () => {

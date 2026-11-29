@@ -30,8 +30,11 @@ export interface Prompt {
   buttons: ChannelButton[][];
 }
 
-/** A prompt not yet in a language: each channel it is offered to says it in its own. */
-export type PromptIn = (language: ChannelLanguage) => Prompt;
+/**
+ * A prompt not yet in a language: each channel it is offered to says it in its own. `buttons`
+ * false (a platform with none) gives words only, ending with where to decide it.
+ */
+export type PromptIn = (language: ChannelLanguage, buttons?: boolean) => Prompt;
 
 export interface ChannelDecisions {
   draftPrompt: (draft: MessageView) => PromptIn;
@@ -85,7 +88,7 @@ const hashOf = (interactionId: string): string =>
 export function createDecisions(deps: ChannelDecisionDeps): ChannelDecisions {
   const draftPrompt =
     (draft: MessageView): PromptIn =>
-    (language) => ({
+    (language, buttons = true) => ({
       text: [
         phrase(language, "draftHeading"),
         "",
@@ -93,20 +96,26 @@ export function createDecisions(deps: ChannelDecisionDeps): ChannelDecisions {
         "",
         clip(String(draft.data.description ?? ""), MAX_DESCRIPTION),
         "",
-        phrase(language, "draftOpen"),
+        phrase(language, buttons ? "draftOpen" : "draftDecideInEta"),
       ].join("\n"),
-      buttons: [
-        [
-          { label: phrase(language, "accept"), data: `d:${draft.id}:y` },
-          { label: phrase(language, "discard"), data: `d:${draft.id}:n` },
-        ],
-      ],
+      buttons: buttons
+        ? [
+            [
+              { label: phrase(language, "accept"), data: `d:${draft.id}:y` },
+              {
+                label: phrase(language, "discard"),
+                data: `d:${draft.id}:n`,
+              },
+            ],
+          ]
+        : [],
     });
 
   const questionPrompt =
     (question: InteractionView): PromptIn =>
-    (language) => {
+    (language, withButtons = true) => {
       const buttons =
+        withButtons &&
         !question.multi &&
         question.options.length > 0 &&
         question.options.length <= MAX_OPTIONS;
