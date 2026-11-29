@@ -160,7 +160,7 @@ import { taskSessionTools } from "./tasks/tools";
 import { TaskUsageStore } from "./tasks/usage";
 import { workspaceChooser } from "./tasks/workspace";
 import { busyAgents } from "./upgrade/database";
-import { upgradePlugin, upgradeRoutes } from "./upgrade/plugin";
+import { upgradePlugin, upgradeRoutes, upstreamOf } from "./upgrade/plugin";
 import { usagePlugin } from "./usage/plugin";
 import { entryOf } from "./usage/recorder";
 import { UsageStore } from "./usage/store";
@@ -738,6 +738,9 @@ export function createProduct(options: {
     mcp?: McpService;
   } = {};
   const placeStore = new PlaceStore(db);
+  // A released host sends machines to its release for the daemon: the one the settings name.
+  const upgradeSettings = new SettingStore(db);
+  options.daemonBuilds?.follow(() => upstreamOf(upgradeSettings));
   const hub = new MachineHub({
     machines,
     changed: () => {

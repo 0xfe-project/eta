@@ -62,29 +62,19 @@ describe("the generated table", () => {
     expect(digestOf([a, b])).not.toBe(digest);
   });
 
-  it("compresses the daemons and keeps the manifest as it was", async () => {
+  it("embeds the daemons' manifest and none of the builds", async () => {
     const out = join(await tempDir(), "embed");
     const daemons = await tempDir("eta-builds-");
-    const build = "daemon ".repeat(1000);
-    writeFileSync(join(daemons, "eta-daemon-linux-x64"), build);
-    const manifest = JSON.stringify({
-      version: "v1",
-      builds: {
-        "linux-x64": {
-          file: "eta-daemon-linux-x64",
-          sha256: createHash("sha256").update(build).digest("hex"),
-          size: build.length,
-        },
-      },
-    });
-    writeFileSync(join(daemons, "manifest.json"), manifest);
+    writeFileSync(join(daemons, "eta-daemon-linux-x64"), "daemon");
+    writeFileSync(join(daemons, "eta-daemon-linux-x64.gz"), "packed");
+    writeFileSync(join(daemons, "manifest.json"), '{"version":"v1"}');
     const cpa = join(await tempDir(), "cli-proxy-api");
     writeFileSync(cpa, "cpa");
 
     const [entry, ...workers] = await writeEmbedded({
       out,
       web: await web(),
-      daemons,
+      daemonManifest: join(daemons, "manifest.json"),
       cpa: [cpa],
     });
 
@@ -92,18 +82,10 @@ describe("the generated table", () => {
     expect(text).toContain('"migrations/0001-agents.sql"');
     expect(text).toContain('"web/index.html"');
     expect(text).toContain('"cpa/cli-proxy-api"');
-    expect(text).toContain('"daemon/eta-daemon-linux-x64.zst"');
-    expect(text).not.toContain('"daemon/eta-daemon-linux-x64"');
+    expect(text).toContain('"daemon/manifest.json"');
+    expect(text).not.toContain("eta-daemon-linux-x64");
     expect(text).not.toContain("/.env");
     expect(text).not.toContain("/.cache/token");
-    expect(readFileSync(join(out, "daemon", "manifest.json"), "utf8")).toBe(
-      manifest,
-    );
-    const packed = readFileSync(
-      join(out, "daemon", "eta-daemon-linux-x64.zst"),
-    );
-    expect(packed.length).toBeLessThan(build.length);
-    expect(Bun.zstdDecompressSync(packed).toString()).toBe(build);
 
     // Each worker an entry beside the host's, which the table finds relative to the host.
     expect(workers.map((path) => path.split(/[\\/]/).at(-1))).toEqual([

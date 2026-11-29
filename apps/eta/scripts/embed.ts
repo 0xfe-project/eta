@@ -20,7 +20,6 @@
  */
 import { createHash } from "node:crypto";
 import {
-  copyFileSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -29,11 +28,8 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
-/** Past 9 the daemons shrink by a tenth at thirty times the time, for every `host:install`. */
-const ZSTD_LEVEL = 9;
-
 /** The directories whose files are unpacked; `resources.ts` names their directories by digest. */
-const UNPACKED = ["cpa", "daemon"];
+const UNPACKED = ["cpa"];
 
 /** One embedded file: its name in the table, and the file to read at build time. */
 export interface EmbeddedFile {
@@ -125,39 +121,16 @@ export function embeddedModule(
   return lines.join("\n");
 }
 
-/** Each daemon build compressed into `out`, with the manifest as it was: it describes the builds. */
-async function compressDaemons(
-  daemons: string,
-  out: string,
-): Promise<EmbeddedFile[]> {
-  mkdirSync(out, { recursive: true });
-  const manifest = JSON.parse(
-    readFileSync(join(daemons, "manifest.json"), "utf8"),
-  ) as { builds: Record<string, { file: string }> };
-  const copied = join(out, "manifest.json");
-  copyFileSync(join(daemons, "manifest.json"), copied);
-  const builds = await Promise.all(
-    Object.values(manifest.builds).map(async ({ file }) => {
-      const path = join(out, `${file}.zst`);
-      writeFileSync(
-        path,
-        await Bun.zstdCompress(readFileSync(join(daemons, file)), {
-          level: ZSTD_LEVEL,
-        }),
-      );
-      return { name: `daemon/${file}.zst`, path };
-    }),
-  );
-  return [{ name: "daemon/manifest.json", path: copied }, ...builds];
-}
-
 /** Write the modules to `out`; returns the entries to compile, the host's first. */
 export async function writeEmbedded(options: {
   out: string;
   /** The directory of the built frontend. */
   web: string;
-  /** The daemon builds and their manifest, `apps/daemon/out/dist`. */
-  daemons: string;
+  /**
+   * The manifest of the daemon builds made with this host. The builds are not embedded: a machine
+   * downloads its own (`apps/eta/src/machines/builds.ts`).
+   */
+  daemonManifest: string;
   /** CLIProxyAPI for this platform, and `cpa-launcher` where there is one. */
   cpa: readonly string[];
 }): Promise<string[]> {
@@ -170,12 +143,11 @@ export async function writeEmbedded(options: {
     name: `cpa/${path.split(sep).at(-1) ?? path}`,
     path,
   }));
-  const daemons = await compressDaemons(options.daemons, join(out, "daemon"));
   const files = [
     ...filesIn(join(eta, "src", "migrations"), "migrations"),
     ...filesIn(options.web, "web"),
     ...cpa,
-    ...daemons,
+    { name: "daemon/manifest.json", path: options.daemonManifest },
   ];
   const digests = Object.fromEntries(
     UNPACKED.map((dir) => [

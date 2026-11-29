@@ -17,6 +17,7 @@ import type {
 import type { Database } from "bun:sqlite";
 import type { SiteLimits } from "./artifacts/files";
 import type { LlmOptions, LlmRuntime } from "./llm/runtime";
+import type { DaemonBuilds } from "./machines/builds";
 import type { SshRunner } from "./machines/install";
 import type {
   ChannelsTuning,
@@ -145,12 +146,12 @@ export interface HostOptions {
    */
   tailscale?: boolean | Tailscale;
   /**
-   * The daemon builds this primary carries (`apps/daemon/scripts/build.ts`): `true` looks where
-   * they are kept (the checkout's `apps/daemon/out/dist`, or inside a compiled host), a string is
-   * a directory of them. Off by default, so a host made for a test leaves daemons at whatever
+   * This primary's daemon builds (`apps/daemon/scripts/build.ts`): `true` looks where they are
+   * (the checkout's `apps/daemon/out/dist`, beside a compiled host, or in its release), a string
+   * is a directory of them. Off by default, so a host made for a test leaves daemons at whatever
    * build they are; `main.ts` turns it on.
    */
-  daemonBuilds?: boolean | string;
+  daemonBuilds?: boolean | string | DaemonBuilds;
   /** How a daemon is put on another computer; the user's `ssh` by default (a test fakes it). */
   ssh?: SshRunner;
   /** What the update button works with, for a test. */
@@ -271,7 +272,9 @@ export async function startHost(options: HostOptions): Promise<Host> {
             daemonBuilds:
               options.daemonBuilds === true
                 ? defaultBuilds(options.dataDir)
-                : buildsIn(options.daemonBuilds),
+                : typeof options.daemonBuilds === "string"
+                  ? buildsIn(options.daemonBuilds)
+                  : options.daemonBuilds,
           }),
       ...(options.ssh === undefined ? {} : { ssh: options.ssh }),
       ...(options.upgrade === undefined ? {} : { upgrade: options.upgrade }),
