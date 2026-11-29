@@ -4,8 +4,9 @@
  */
 import type { PlaceFailure } from "@eta/client-contracts";
 import type { Dirent } from "node:fs";
+import { Buffer } from "node:buffer";
 import * as nodeFsModule from "node:fs";
-import { mkdir, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, open, readdir, realpath, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { execa } from "execa";
 
@@ -25,6 +26,17 @@ export interface PlaceFs {
   mkdir: (path: string) => Promise<void>;
   /** Remove a directory and what is in it, as a clone that stopped halfway leaves it. */
   remove: (path: string) => Promise<void>;
+  /**
+   * `length` bytes of a file from `offset`, and the file's size. Links are followed. Throws a
+   * `PlaceError` (`not_found`, `denied`, `invalid` for a directory).
+   */
+  read: (
+    path: string,
+    offset: number,
+    length: number,
+  ) => Promise<{ size: number; bytes: Uint8Array }>;
+  /** The path with links followed. Throws a `PlaceError` when it is not there. */
+  realpath: (path: string) => Promise<string>;
   /** What `fdir` walks a home with for a search: `node:fs`, or a stand-in in a test. */
   walker: FSLike;
 }
@@ -119,6 +131,38 @@ export const nodeFs: PlaceFs = {
   },
   async remove(path) {
     await rm(path, { recursive: true, force: true });
+  },
+  async read(path, offset, length) {
+    let handle: Awaited<ReturnType<typeof open>>;
+    try {
+      handle = await open(path, "r");
+    } catch (error) {
+      throw (error as { code?: unknown }).code === "EISDIR"
+        ? new PlaceError("invalid")
+        : fsFailure(error);
+    }
+    try {
+      const info = await handle.stat();
+      if (info.isDirectory()) throw new PlaceError("invalid");
+      const size = info.size;
+      if (offset >= size || length === 0)
+        return { size, bytes: new Uint8Array() };
+      const take = Math.min(length, size - offset);
+      const buf = Buffer.alloc(take);
+      const { bytesRead } = await handle.read(buf, 0, take, offset);
+      return { size, bytes: buf.subarray(0, bytesRead) };
+    } catch (error) {
+      throw error instanceof PlaceError ? error : fsFailure(error);
+    } finally {
+      await handle.close();
+    }
+  },
+  async realpath(path) {
+    try {
+      return await realpath(path);
+    } catch (error) {
+      throw fsFailure(error);
+    }
   },
   walker: nodeFsModule,
 };

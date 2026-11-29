@@ -196,7 +196,12 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
           const capabilities = await onMachine.ask(machine, {
             op: "capabilities",
           });
-          return { ...capabilities, cloneParent: await cloneParent(machine) };
+          return {
+            ...capabilities,
+            // Absent on a daemon from before this op, as `mkdir` is: the client can grey it out.
+            read: capabilities.read === true,
+            cloneParent: await cloneParent(machine),
+          };
         }),
 
         handle(
@@ -207,6 +212,17 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
               path: args.string("path"),
             }),
         ),
+
+        handle("read", async (args) => {
+          const offset = args.optionalInteger("offset");
+          const limit = args.optionalInteger("limit");
+          return await onMachine.ask(machineOf(args), {
+            op: "read",
+            path: args.string("path"),
+            ...(offset === undefined ? {} : { offset }),
+            ...(limit === undefined ? {} : { limit }),
+          });
+        }),
 
         handle("list", async (args) => {
           const machine = machineOf(args);

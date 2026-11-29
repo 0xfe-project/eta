@@ -119,3 +119,15 @@ describe("a Windows machine's paths", () => {
     expect(win.validName("console")).toBe(true);
   });
 });
+
+describe("inside", () => {
+  it("is strict, and on Windows it ignores case", () => {
+    expect(posix.inside("/home/ada", "/home/ada/code")).toBe(true);
+    expect(posix.inside("/home/ada", "/home/ada")).toBe(false);
+    expect(posix.inside("/home/ada", "/home/adam")).toBe(false);
+    expect(posix.inside("/home/ada", "/etc/passwd")).toBe(false);
+    expect(win.inside("C:\\Users\\Ada", "c:\\users\\ada\\code")).toBe(true);
+    expect(win.inside("C:\\Users\\Ada", "C:\\Users\\Adam")).toBe(false);
+    expect(win.inside("C:\\Users\\Ada", "D:\\work")).toBe(false);
+  });
+});

@@ -81,6 +81,16 @@ export function fakeFs(
         if (dir === norm(path) || dir.startsWith(norm(path) + sep))
           dirs.delete(dir);
     },
+    async read() {
+      throw new PlaceError("not_found");
+    },
+    async realpath(path) {
+      if (denied.has(norm(path))) throw new PlaceError("denied");
+      for (const [link, target] of Object.entries(links))
+        if (norm(link) === norm(path)) return target;
+      if (!dirs.has(norm(path))) throw new PlaceError("not_found");
+      return display.get(norm(path)) ?? path;
+    },
   };
 }
 

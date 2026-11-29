@@ -108,6 +108,20 @@ export class PathRules {
     return this.#p.join(parent, name);
   }
 
+  /**
+   * Whether `path` is strictly inside `root` by this machine's rules (Windows without case): not
+   * the root itself, and not reached by climbing out of it.
+   */
+  inside(root: string, path: string): boolean {
+    const rel = this.#p.relative(root, path);
+    return (
+      rel !== "" &&
+      rel !== ".." &&
+      !rel.startsWith(`..${this.#p.sep}`) &&
+      !this.#p.isAbsolute(rel)
+    );
+  }
+
   /** The last part of a path: its own name, or the root itself. */
   name(path: string): string {
     return this.#p.basename(path) || path;

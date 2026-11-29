@@ -17,6 +17,7 @@ import type {
   MachinePlaceResults,
   PathFlavor,
   PlaceEntry,
+  PlaceFile,
   PlaceListing,
   PlaceMatch,
   PlaceRef,
@@ -35,6 +36,7 @@ import {
 import { fdir as Fdir } from "fdir";
 import { LRUCache } from "lru-cache";
 import { clone } from "./clone";
+import { readPlaceFile } from "./read";
 import { pathModule, PathRules } from "./rules";
 import {
   classifyNetwork,
@@ -198,6 +200,7 @@ export class Places {
       git: git.code === 0,
       gh,
       mkdir: true,
+      read: true,
     };
   }
 
@@ -464,6 +467,23 @@ export class Places {
     return { query, matches, truncated: truncated || ranked.length > max };
   }
 
+  /* ---------------------------------------------------------------- read */
+
+  /** A file's bytes, or its metadata when it is not text. See `read.ts`. */
+  async read(raw: string, offset?: number, limit?: number): Promise<PlaceFile> {
+    return await readPlaceFile(
+      {
+        flavor: this.flavor,
+        resolve: (path) => this.#resolve(path),
+        inside: (root, path) => this.rules.inside(root, path),
+        fs: this.#fs,
+      },
+      raw,
+      offset,
+      limit,
+    );
+  }
+
   /* ---------------------------------------------------------------- mkdir */
 
   async mkdir(parentRaw: string, rawName: string): Promise<PlaceRef> {
@@ -621,6 +641,8 @@ export class Places {
         return await this.resolve(op.path);
       case "list":
         return await this.list(op.path);
+      case "read":
+        return await this.read(op.path, op.offset, op.limit);
       case "search":
         return await this.search(op.query, op.limit);
       case "mkdir":
