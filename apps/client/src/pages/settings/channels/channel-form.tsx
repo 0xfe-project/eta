@@ -209,11 +209,7 @@ export function ChannelForm(props: {
         style={props.phone ? undefined : { maxHeight: bodyMaxHeight }}
       >
         <View style={{ padding: space[16], gap: space[16] }}>
-          <View
-            role="radiogroup"
-            accessibilityLabel={uiText("channelPlatform")}
-            style={{ gap: space[4] }}
-          >
+          <View style={{ gap: space[4] }}>
             <Label variant="small" weight={weight.strong}>
               {uiText("channelPlatform")}
             </Label>
@@ -221,25 +217,23 @@ export function ChannelForm(props: {
               when={!channel}
               else={<Label>{uiText(platformLabel[platform()])}</Label>}
             >
-              <Each of={platforms} key={(item) => item}>
-                {(item) => (
-                  <CheckControl
-                    role="radio"
-                    label={uiText(platformLabel[item()])}
-                    checked={platform() === item()}
-                    onChange={() => pickPlatform(item())}
-                    size={icon.md}
-                    style={{
-                      ...row,
-                      minHeight: optionRow,
-                      gap: space[12],
-                      cursor: "pointer",
-                    }}
-                  >
-                    <Label>{uiText(platformLabel[item()])}</Label>
-                  </CheckControl>
-                )}
-              </Each>
+              <ActionMenu
+                label={uiText("channelPlatform")}
+                value={uiText(platformLabel[platform()])}
+                triggerStyle={{
+                  height: props.phone ? control.touch : control.md,
+                }}
+              >
+                <Each of={platforms} key={(item) => item}>
+                  {(item) => (
+                    <ActionItem
+                      label={uiText(platformLabel[item()])}
+                      checked={platform() === item()}
+                      onSelect={() => pickPlatform(item())}
+                    />
+                  )}
+                </Each>
+              </ActionMenu>
             </If>
           </View>
           <If when={platform() === "weixin"}>
@@ -433,33 +427,27 @@ export function ChannelForm(props: {
               />
             </If>
           </View>
-          <View
-            role="radiogroup"
-            accessibilityLabel={uiText("channelLanguage")}
-            style={{ gap: space[4] }}
-          >
+          <View style={{ gap: space[4] }}>
             <Label variant="small" weight={weight.strong}>
               {uiText("channelLanguage")}
             </Label>
-            <Each of={languages} key={(item) => item}>
-              {(item) => (
-                <CheckControl
-                  role="radio"
-                  label={uiText(languageLabel[item()])}
-                  checked={language() === item()}
-                  onChange={() => language.set(item())}
-                  size={icon.md}
-                  style={{
-                    ...row,
-                    minHeight: optionRow,
-                    gap: space[12],
-                    cursor: "pointer",
-                  }}
-                >
-                  <Label>{uiText(languageLabel[item()])}</Label>
-                </CheckControl>
-              )}
-            </Each>
+            <ActionMenu
+              label={uiText("channelLanguage")}
+              value={uiText(languageLabel[language()])}
+              triggerStyle={{
+                height: props.phone ? control.touch : control.md,
+              }}
+            >
+              <Each of={languages} key={(item) => item}>
+                {(item) => (
+                  <ActionItem
+                    label={uiText(languageLabel[item()])}
+                    checked={language() === item()}
+                    onSelect={() => language.set(item())}
+                  />
+                )}
+              </Each>
+            </ActionMenu>
             <Label variant="small" tone="muted">
               {uiText("channelLanguageHint")}
             </Label>

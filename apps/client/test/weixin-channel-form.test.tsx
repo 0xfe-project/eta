@@ -8,6 +8,18 @@ import { expect, open, test } from "nsh/test";
 const fixture = "./fixtures/weixin-channel-form.tsx";
 const SIZE = { width: 900, height: 900, locale: "en-US" } as const;
 
+async function choose(app: App, platform: string) {
+  await app.press("label:Platform");
+  await app.waitFor(`label:${platform}`);
+  await app.press(`label:${platform}`);
+}
+
+async function chooseLanguage(app: App, language: string) {
+  await app.press("label:Language");
+  await app.waitFor(`label:${language}`);
+  await app.press(`label:${language}`);
+}
+
 async function form(scenario = "happy") {
   return await open(fixture, {
     ...SIZE,
@@ -22,27 +34,28 @@ const called = (app: App, action: string) =>
 
 test("Telegram is the platform at first, with no scan and no gateway address", async () => {
   const app = await form();
-  expect(app.accessibility("label:Telegram")?.checked).toBe("true");
+  expect(app.shows("text:Telegram")).toBe(true);
+  expect(app.shows("text:WeChat")).toBe(false);
   expect(app.shows("label:Scan to connect")).toBe(false);
   expect(app.shows("label:Gateway address")).toBe(false);
 });
 
 test("choosing WeChat offers the scan and the gateway address, and going back takes them away", async () => {
   const app = await form();
-  await app.press("label:WeChat");
+  await choose(app, "WeChat");
   expect(app.shows("label:Scan to connect")).toBe(true);
   expect(app.shows("label:Gateway address")).toBe(true);
   expect(app.shows("label:WeChat user id, for example abc123@im.wechat")).toBe(
     false,
   );
-  await app.press("label:Telegram");
+  await choose(app, "Telegram");
   expect(app.shows("label:Scan to connect")).toBe(false);
   expect(app.shows("label:Gateway address")).toBe(false);
 });
 
 test("a WeChat sender that is not an id ending in @im.wechat is refused", async () => {
   const app = await form();
-  await app.press("label:WeChat");
+  await choose(app, "WeChat");
   await app.type("label:Allowed senders", "12345");
   await app.press("label:Add");
   expect(app.shows("A WeChat user id ends in @im.wechat.")).toBe(true);
@@ -50,7 +63,7 @@ test("a WeChat sender that is not an id ending in @im.wechat is refused", async 
 
 test("scanning shows the QR code, then the scan, the code, and fills the form in", async () => {
   const app = await form();
-  await app.press("label:WeChat");
+  await choose(app, "WeChat");
   await app.press("label:Scan to connect");
   await app.waitFor("label:WeChat login QR code");
   await app.waitFor("text:Scanned. Confirm on your phone.");
@@ -81,7 +94,7 @@ test("scanning shows the QR code, then the scan, the code, and fills the form in
 
 test("an account that is bound already says so and offers to try again", async () => {
   const app = await form("binded");
-  await app.press("label:WeChat");
+  await choose(app, "WeChat");
   await app.press("label:Scan to connect");
   await app.waitFor(
     "text:This WeChat account is already bound, so no new token was issued. If you still have the earlier token, paste it below.",
@@ -92,7 +105,7 @@ test("an account that is bound already says so and offers to try again", async (
 
 test("cancelling the scan tells the host and takes the code away", async () => {
   const app = await form("hold");
-  await app.press("label:WeChat");
+  await choose(app, "WeChat");
   await app.press("label:Scan to connect");
   await app.waitFor("label:WeChat login QR code");
   await app.press("label:Cancel scan");
@@ -100,4 +113,46 @@ test("cancelling the scan tells the host and takes the code away", async () => {
   expect(app.shows("label:WeChat login QR code")).toBe(false);
   expect(app.shows("label:Scan to connect")).toBe(true);
   expect(called(app, "weixinLoginCancel")[0]).toContain("s1");
+});
+
+test("going back to Telegram empties the token and the gateway address", async () => {
+  const app = await form();
+  await choose(app, "WeChat");
+  await app.type("label:Bot token", "wx-token");
+  await app.type("label:Gateway address", "https://ilinkbot.weixin.qq.com");
+  await choose(app, "Telegram");
+  expect(app.value("label:Bot token")).toBe("");
+  await choose(app, "WeChat");
+  expect(app.value("label:Bot token")).toBe("");
+  expect(app.value("label:Gateway address")).toBe("");
+});
+
+test("the language is the interface's at first, and the one chosen is what is added", async () => {
+  const app = await form();
+  expect(app.shows("text:English")).toBe(true);
+  await app.type("label:Name", "Ops");
+  await app.type("label:Bot token", "tg-token");
+  await app.press("label:Add channel");
+  await app.waitUntil(() => called(app, "add").length === 1);
+  expect(called(app, "add")[0]).toContain('"language":"en"');
+});
+
+test("choosing the other language from the menu is what is added", async () => {
+  const app = await form();
+  await chooseLanguage(app, "中文");
+  expect(app.shows("text:中文")).toBe(true);
+  await app.type("label:Name", "Ops");
+  await app.type("label:Bot token", "tg-token");
+  await app.press("label:Add channel");
+  await app.waitUntil(() => called(app, "add").length === 1);
+  expect(called(app, "add")[0]).toContain('"language":"zh"');
+});
+
+test("a saved channel shows its own language and keeps its platform fixed", async () => {
+  const app = await form("edit");
+  expect(app.shows("text:中文")).toBe(true);
+  expect(app.shows("text:Telegram")).toBe(true);
+  expect(app.shows("label:Platform")).toBe(false);
+  await chooseLanguage(app, "English");
+  expect(app.shows("text:English")).toBe(true);
 });

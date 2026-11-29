@@ -1,4 +1,4 @@
-import type { WeixinLoginView } from "@eta/client-contracts";
+import type { ChannelView, WeixinLoginView } from "@eta/client-contracts";
 import { mount, signal, Text, UrlScheme, View, windowSize } from "nsh";
 import { ChannelForm } from "../../src/pages/settings/channels/channel-form";
 import { createHost, Host } from "../../src/services/host";
@@ -7,10 +7,29 @@ import { createHost, Host } from "../../src/services/host";
 // does: `happy` (scanned, asks for a code, then confirms: `123456` is the code that is taken, any
 // other is turned back), `binded` (WeChat says the account is bound already), `hold` (the first
 // status request never answers, so the login stays at the QR code).
+// `edit` opens a saved Chinese-language Telegram channel instead of the add form.
 // Every channels call is listed under the form as `channels.action args`, newest last. The token is
 // never listed.
 
 const CODE = "123456";
+
+const saved: ChannelView = {
+  id: "c1",
+  platform: "telegram",
+  name: "Ops bot",
+  target: { kind: "captain" },
+  language: "zh",
+  allowedSenders: ["42"],
+  enabled: false,
+  tokenSet: true,
+  status: "disabled",
+  lastMessageAt: null,
+  lastError: null,
+  retryAt: null,
+  droppedCount: 0,
+  createdAt: 0,
+  updatedAt: 0,
+};
 
 function Fixture() {
   const host = createHost();
@@ -84,7 +103,11 @@ function Fixture() {
   return (
     <Host.Provider value={stub}>
       <View style={{ width: windowSize().width, height: windowSize().height }}>
-        <ChannelForm phone={false} onClose={() => {}} />
+        <ChannelForm
+          phone={false}
+          channel={scenario === "edit" ? saved : undefined}
+          onClose={() => {}}
+        />
         <View>
           <Each of={calls()} key={(_, index) => index}>
             {(call) => <Text>{call()}</Text>}
