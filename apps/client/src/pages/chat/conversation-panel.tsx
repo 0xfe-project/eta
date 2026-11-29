@@ -32,6 +32,7 @@ import { taskNeedsAttention } from "../tasks/status";
 import { Proposal } from "./approvals";
 import { ConversationArtifacts } from "./artifacts/conversation-artifacts";
 import { ConversationFiles } from "./files/conversation-files";
+import { ProjectRunPanel } from "./files/run-panel";
 import { ConversationMembers } from "./member-list";
 import { PanelTask } from "./panel-task";
 import { ContextTasks, TasksTab } from "./panel-tasks";
@@ -374,12 +375,28 @@ export function ConversationPanel(props: {
                   }
                 >
                   {(project) => (
-                    <ConversationFiles
-                      project={project()}
-                      machineName={remoteMachineName()}
-                      phone={phone()}
-                      onOpenFile={(path) => props.onOpenFile?.(path)}
-                    />
+                    // The directory browser stays. A one-shot command sits under it,
+                    // in the same Files tab, and does not replace the listing.
+                    <View style={grow}>
+                      <View style={{ ...grow, minHeight: 0 }}>
+                        <ConversationFiles
+                          project={project()}
+                          machineName={remoteMachineName()}
+                          phone={phone()}
+                          onOpenFile={(path) => props.onOpenFile?.(path)}
+                        />
+                      </View>
+                      <View
+                        style={{
+                          ...grow,
+                          minHeight: 0,
+                          borderTopWidth: 1,
+                          borderColor: c().border,
+                        }}
+                      >
+                        <ProjectRunPanel project={project()} phone={phone()} />
+                      </View>
+                    </View>
                   )}
                 </If>
               </If>
