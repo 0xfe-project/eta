@@ -293,7 +293,13 @@ function Fixture() {
   return (
     <Host.Provider value={stub}>
       <View style={{ flex: 1 }}>
-        <Plugins onSettings={() => {}} layout="desktop" />
+        <Plugins
+          onSettings={() => {}}
+          layout={
+            (globalThis as { __pluginLayout?: "desktop" | "phone" })
+              .__pluginLayout ?? "desktop"
+          }
+        />
       </View>
     </Host.Provider>
   );
