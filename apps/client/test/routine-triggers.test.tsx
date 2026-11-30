@@ -994,6 +994,9 @@ test("eta-events fields show in Chinese while group, creator and assignee option
   await app.waitFor("label:Forge");
   expect(app.shows("label:Ada")).toBe(true);
   await app.press("label:Ada");
+  // A closed menu stays on screen through its exit (in real time), and the creator menu's Forge
+  // would answer the assignee menu's wait and make its press ambiguous: wait until it is gone.
+  await app.waitUntil(() => !app.shows("label:Forge"));
 
   await app.press("label:执行者");
   await app.waitFor("label:Forge");
