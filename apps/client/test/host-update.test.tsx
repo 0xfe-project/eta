@@ -81,6 +81,56 @@ test("before the first answer both rows are there, the Host's without a version 
   expect(app.texts()).toContain("Desktop app · this computer");
 });
 
+test("opening the page checks this app as well as the Host, once per visit", async () => {
+  const app = await settings("update", "", {
+    ...desktopApp,
+    fresh: true,
+    checks: true,
+    ready: "text:Desktop app · this computer",
+  });
+  expect(app.texts()).toContain("App checks: 1");
+  await app.press("label:Answer");
+  await app.waitFor("text:0.9.0");
+  expect(app.texts()).toContain("App checks: 1");
+
+  await app.press("label:Leave");
+  await app.press("label:Enter");
+  await app.waitFor("text:App checks: 2");
+  await app.press("label:Answer");
+  expect(app.texts()).toContain("App checks: 2");
+});
+
+test("before the first answer the source row is there, and open it says the check is under way", async () => {
+  const app = await settings("update", "", {
+    ...desktopApp,
+    fresh: true,
+    checks: true,
+    ready: "text:Desktop app · this computer",
+  });
+  await app.press("label:Where updates come from");
+  expect(app.texts()).toContain("Updates from");
+  expect(app.texts().filter((text) => text === "Checking…")).toHaveLength(3);
+
+  await app.press("label:Answer");
+  await app.waitFor("text:0xfe-project/eta · Default");
+});
+
+test("a first check that fails leaves the source row, and open it says why", async () => {
+  const app = await settings("update", "", {
+    ...desktopApp,
+    fresh: true,
+    checks: true,
+    checkFailure: true,
+    ready: "text:Desktop app · this computer",
+  });
+  await app.press("label:Answer");
+  await app.waitFor("text:Couldn't check for updates");
+  const told = app.count("text:GitHub did not answer");
+  await app.press("label:Where updates come from");
+  expect(app.texts()).toContain("Updates from");
+  expect(app.count("text:GitHub did not answer")).toBe(told + 1);
+});
+
 test("checking again keeps both rows, both say they are checking, and the Host's channel stays open", async () => {
   const app = await settings("update", "", {
     ...desktopApp,
