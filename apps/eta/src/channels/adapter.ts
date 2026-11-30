@@ -2,8 +2,11 @@
  * What a chat platform is to a channel: it checks what the user typed, connects, and turns the
  * platform's messages into `ChannelMessage`s. Nothing else in `channels/` knows Telegram.
  *
- * A session today reads by polling (the service asks for the events after a cursor). A platform
- * that pushes adds another `kind` to `ChannelSession`. A new thing a person can send (an image,
+ * A session reads by polling (the service asks for the events after a cursor). A platform that
+ * pushes (Discord's Gateway is a WebSocket) keeps its connection inside the session and queues what
+ * arrives: `poll` waits for the queue like a long poll, so the service's one reader loop, its backoff
+ * and its read position serve a pushing platform unchanged. Another `kind` would need a second loop.
+ * A new thing a person can send (an image,
  * say) is one more member of `ChannelEvent`, with the same `id`, `cursor` and `senderId`, so the
  * service's rules about who is heard and where the read position moves apply to it unchanged.
  * Talking back is on the session: commands, text with buttons, answering a button press.
@@ -26,6 +29,17 @@ export interface ChannelMessage {
   images?: ChannelImage[] | undefined;
   /** Set when the text is a `/command`: its name (no slash, no bot suffix) and what follows it. */
   command?: { name: string; args: string } | undefined;
+  /**
+   * Set when the platform made this message of a menu command it wants answered (Discord's slash
+   * command): the service gives it to `answer` once the sender is let in, as it does a button's.
+   */
+  callbackId?: string | undefined;
+  /**
+   * Set only when the message came from a server channel (Discord with `guilds` on): the platform's
+   * id of that channel. What is said back to this message goes there; the sender's direct chat is
+   * for a message without it.
+   */
+  chat?: string | undefined;
 }
 
 /** A file's bytes: a picture a sender sent, as the service hands it to the conversation, or a file an agent sends to a sender. */
@@ -93,13 +107,16 @@ interface ChannelPollSession {
   baseline: () => Promise<string>;
   /** The events after `cursor` (waits for some when there are none, if the platform can). */
   poll: (cursor: string) => Promise<ChannelPoll>;
+  /** Let go of what the session holds open (a connection): the service calls it once, whenever it drops the session. */
+  close?: (() => void) | undefined;
   /** Replace the bot's command menu. */
   setCommands: (commands: readonly ChannelCommand[]) => Promise<void>;
-  /** Text to a sender's direct chat, with rows of buttons under it. */
+  /** Text to a sender's direct chat, with rows of buttons under it; to the server channel `chat` when one is given. */
   send: (
     to: string,
     text: string,
     buttons?: readonly (readonly ChannelButton[])[],
+    chat?: string | undefined,
   ) => Promise<void>;
   /** Acknowledge a button press; `text` is shown to the person who pressed it. */
   answer: (callbackId: string, text?: string) => Promise<void>;
@@ -109,17 +126,27 @@ interface ChannelPollSession {
    * Show "typing" in a sender's direct chat for a few seconds; the service sends it again while an
    * agent works. A platform that has no such mark leaves it out.
    */
-  typing?: ((to: string) => Promise<void>) | undefined;
+  typing?:
+    | ((to: string, chat?: string | undefined) => Promise<void>)
+    | undefined;
   /** Take the "typing" mark away, for a platform whose mark does not fade by itself. */
-  stopTyping?: ((to: string) => Promise<void>) | undefined;
+  stopTyping?:
+    | ((to: string, chat?: string | undefined) => Promise<void>)
+    | undefined;
   /**
-   * A file to a sender's direct chat, with a plain-text `caption` (empty for none): a picture shown
-   * as one when the platform can, otherwise a file. Throws, saying why and never repeating the
-   * token, when the platform refuses it or it is over the platform's size. A platform that cannot
-   * send files leaves it out.
+   * A file to a sender's direct chat, or to `chat`, the server channel their message came from, when
+   * the platform has one and the message carries it. It has a plain-text `caption` (empty for none):
+   * a picture shown as one when the platform can, otherwise a file. Throws, saying why and never
+   * repeating the token, when the platform refuses it or it is over the platform's size. A platform
+   * that cannot send files leaves it out.
    */
   sendFile?:
-    | ((to: string, file: ChannelFile, caption: string) => Promise<void>)
+    | ((
+        to: string,
+        file: ChannelFile,
+        caption: string,
+        chat?: string | undefined,
+      ) => Promise<void>)
     | undefined;
 }
 
@@ -139,7 +166,7 @@ interface ChannelHttpResponse {
 export type ChannelHttp = (
   url: string,
   init?: {
-    method?: "GET" | "POST";
+    method?: "GET" | "POST" | "PUT";
     headers?: Record<string, string>;
     /** Text, or the bytes of a file upload (the caller's `content-type` says what they are). */
     body?: string | Uint8Array;
@@ -177,6 +204,8 @@ export interface ChannelAdapter {
    * has no address, and the service refuses one.
    */
   readonly parseBaseUrl?: ((raw: string | undefined) => string) | undefined;
+  /** True when the platform has server channels the bot can answer in: `guilds` may be turned on. Absent is false. */
+  readonly guilds?: boolean | undefined;
   /** The token as the platform wants it; throws saying what is wrong, never repeating the token. */
   parseToken: (raw: string) => string;
   /** A sender id as the platform writes it; throws saying what is wrong. */
@@ -210,6 +239,8 @@ export interface ChannelAdapter {
     token: string;
     /** The channel's gateway address, for a platform that has one. */
     baseUrl?: string | undefined;
+    /** The channel's `guilds` switch: also read the server channels where the bot is mentioned. */
+    guilds?: boolean | undefined;
     /** The saved read position; null when there is none, so the backlog is still to be dropped. */
     cursor?: string | null | undefined;
     http: ChannelHttp;

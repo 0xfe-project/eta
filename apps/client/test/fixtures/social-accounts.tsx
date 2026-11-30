@@ -40,6 +40,7 @@ const channel = (
   allowedSenders,
   senderNames: names,
   mirror: false,
+  guilds: false,
   enabled: true,
   tokenSet: true,
   status: "connected",

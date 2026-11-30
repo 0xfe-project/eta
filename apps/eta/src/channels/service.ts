@@ -148,7 +148,7 @@ const memberEntry = (
 export type ChannelFetch = (
   url: string,
   init: {
-    method: "GET" | "POST";
+    method: "GET" | "POST" | "PUT";
     headers: Record<string, string>;
     body: string | Uint8Array | undefined;
     signal: AbortSignal;
@@ -306,6 +306,7 @@ export class ChannelService {
       senderNames: record.senderNames,
       ...(record.baseUrl === null ? {} : { baseUrl: record.baseUrl }),
       mirror: record.mirror,
+      guilds: record.guilds,
       enabled: record.enabled,
       tokenSet: true,
       status: !record.enabled ? "disabled" : (reader?.standing ?? "connecting"),
@@ -345,6 +346,7 @@ export class ChannelService {
     language?: string | undefined;
     baseUrl?: string | undefined;
     mirror?: boolean | undefined;
+    guilds?: boolean | undefined;
     enabled: boolean;
   }): Promise<ChannelView> {
     const adapter = this.#adapter(input.platform);
@@ -355,6 +357,7 @@ export class ChannelService {
     const name = this.#name(input.name);
     const token = adapter.parseToken(input.token);
     const baseUrl = this.#baseUrl(adapter, input.baseUrl);
+    const guilds = this.#guilds(adapter, input.guilds);
     const given =
       input.target === undefined
         ? undefined
@@ -377,6 +380,7 @@ export class ChannelService {
       language: this.#language(input.language) ?? "en",
       baseUrl,
       mirror: input.mirror ?? false,
+      guilds: guilds ?? false,
       enabled: input.enabled,
     });
     this.#sync();
@@ -395,6 +399,7 @@ export class ChannelService {
       language?: string | undefined;
       baseUrl?: string | undefined;
       mirror?: boolean | undefined;
+      guilds?: boolean | undefined;
     },
   ): Promise<ChannelView> {
     const current = this.#existing(id);
@@ -428,6 +433,7 @@ export class ChannelService {
         : this.#baseUrl(adapter, patch.baseUrl);
     // An address it already has is not a change, so it does not start the reader over.
     const baseUrl = given === current.baseUrl ? undefined : given;
+    const guilds = this.#guilds(adapter, patch.guilds);
     const record = this.#store.update(id, {
       ...(patch.name === undefined ? {} : { name: this.#name(patch.name) }),
       ...(token === undefined ? {} : { token }),
@@ -437,20 +443,22 @@ export class ChannelService {
       ...(language === undefined ? {} : { language }),
       ...(baseUrl === undefined ? {} : { baseUrl }),
       ...(patch.mirror === undefined ? {} : { mirror: patch.mirror }),
+      ...(guilds === undefined ? {} : { guilds }),
     })!;
     // A new token or gateway is another account: its reader starts over.
     if (token !== undefined || baseUrl !== undefined) {
       this.#drop(id);
       this.#forgetAvatars(id);
     }
-    // A new target has other members and a new language other words: the reader connects again,
-    // which sets the command menu again.
+    // A new target has other members, a new language other words, and the server channels are asked
+    // for (the intents, the command contexts) when the reader connects: it connects again.
     else if (
       target !== undefined ||
-      (language !== undefined && language !== current.language)
+      (language !== undefined && language !== current.language) ||
+      (guilds !== undefined && guilds !== current.guilds)
     ) {
       const reader = this.#readers.get(id);
-      if (reader !== undefined) reader.session = undefined;
+      if (reader !== undefined) this.#release(reader);
     }
     this.#sync();
     this.#options.changed();
@@ -575,6 +583,16 @@ export class ChannelService {
     return adapter.parseBaseUrl(raw);
   }
 
+  /** `guilds` from untrusted JSON: a platform that has no server channels refuses it being turned on. */
+  #guilds(
+    adapter: ChannelAdapter,
+    raw: boolean | undefined,
+  ): boolean | undefined {
+    if (raw === true && adapter.guilds !== true)
+      throw new Error(`${adapter.name} has no server channels to answer in`);
+    return raw;
+  }
+
   #name(raw: string): string {
     const name = raw.trim();
     if (name === "") throw new Error("A channel needs a name");
@@ -695,7 +713,8 @@ export class ChannelService {
           );
         }
         const response = await safeFetch(url, {
-          method,
+          // `safeFetch` types its method as GET, POST or HEAD but hands it to `fetch` as it is, so PUT goes through.
+          method: method as "POST",
           headers,
           // `safeFetch` hands the body to `fetch` as it is, so the bytes of an upload go through
           // unchanged; its type only says string.
@@ -743,7 +762,10 @@ export class ChannelService {
     const loops = [...this.#readers.values()].flatMap((reader) =>
       reader.loop === undefined ? [] : [reader.loop],
     );
-    for (const reader of this.#readers.values()) reader.abort.abort();
+    for (const reader of this.#readers.values()) {
+      reader.abort.abort();
+      this.#release(reader);
+    }
     this.#readers.clear();
     this.weixinLogin.close();
     for (const entry of this.#typing.values()) clearInterval(entry.timer);
@@ -787,8 +809,18 @@ export class ChannelService {
   }
 
   #drop(id: string): void {
-    this.#readers.get(id)?.abort.abort();
+    const reader = this.#readers.get(id);
+    if (reader !== undefined) {
+      reader.abort.abort();
+      this.#release(reader);
+    }
     this.#readers.delete(id);
+  }
+
+  /** Forget a reader's session, and let go of what it holds open: the next step connects again. */
+  #release(reader: Reader): void {
+    reader.session?.close?.();
+    reader.session = undefined;
   }
 
   async #run(reader: Reader): Promise<void> {
@@ -827,6 +859,7 @@ export class ChannelService {
         const session = await this.#adapter(record.platform).open({
           token,
           baseUrl: record.baseUrl ?? undefined,
+          guilds: record.guilds,
           cursor: record.cursor,
           http: this.#httpFor(reader),
           warn: (message) =>
@@ -836,7 +869,13 @@ export class ChannelService {
         });
         const adapter = this.#adapter(record.platform);
         const { commands, left } = this.#menuOf(record, adapter.maxCommands);
-        await session.setCommands(commands);
+        try {
+          await session.setCommands(commands);
+        } catch (error) {
+          // The session is not kept, so what it holds open (a connection) is let go now.
+          session.close?.();
+          throw error;
+        }
         reader.menuNote =
           left === 0
             ? null
@@ -910,6 +949,12 @@ export class ChannelService {
         this.#store.setCursor(reader.id, message.cursor);
         continue;
       }
+      // A menu command the platform wants answered: only a sender let in is, in the channel's language.
+      const commandId = message.callbackId;
+      if (commandId !== undefined)
+        await this.#safely(reader, "acknowledging a command", () =>
+          session.answer(commandId, phrase(record.language, "commandSeen")),
+        );
       if (message.command !== undefined) {
         await this.#command(reader, session, record, message);
         this.#store.setCursor(reader.id, message.cursor);
@@ -951,6 +996,7 @@ export class ChannelService {
         message.senderId,
         senderName,
         input.text,
+        message.chat !== undefined,
       ),
       data: {
         channel: {
@@ -958,6 +1004,7 @@ export class ChannelService {
           platform: record.platform,
           senderId: message.senderId,
           senderName: nameOf(senderName),
+          ...(message.chat === undefined ? {} : { chat: message.chat }),
         },
       },
     });
@@ -1013,6 +1060,8 @@ export class ChannelService {
         session,
         message.senderId,
         phrase(record.language, "memberGone"),
+        undefined,
+        message.chat,
       );
       return;
     }
@@ -1022,6 +1071,8 @@ export class ChannelService {
         session,
         message.senderId,
         phrase(record.language, "memberUsage", { alias: named.alias }),
+        undefined,
+        message.chat,
       );
       return;
     }
@@ -1059,6 +1110,8 @@ export class ChannelService {
           session,
           message.senderId,
           phrase(record.language, "nothingWaiting"),
+          undefined,
+          message.chat,
         );
       for (const prompt of prompts) {
         const said = prompt(record.language, buttons, !buttons);
@@ -1068,6 +1121,7 @@ export class ChannelService {
           message.senderId,
           said.text,
           said.buttons,
+          message.chat,
         );
       }
       return;
@@ -1084,7 +1138,14 @@ export class ChannelService {
       } catch (error) {
         told = error instanceof Error ? error.message : String(error);
       }
-      await this.#say(reader, session, message.senderId, told);
+      await this.#say(
+        reader,
+        session,
+        message.senderId,
+        told,
+        undefined,
+        message.chat,
+      );
       return;
     }
     if (!buttons && name === "answer") {
@@ -1098,7 +1159,14 @@ export class ChannelService {
       } catch (error) {
         told = error instanceof Error ? error.message : String(error);
       }
-      await this.#say(reader, session, message.senderId, told);
+      await this.#say(
+        reader,
+        session,
+        message.senderId,
+        told,
+        undefined,
+        message.chat,
+      );
       return;
     }
     const known = name === "help" || name === "start";
@@ -1126,6 +1194,8 @@ export class ChannelService {
         "",
         phrase(record.language, "anythingElse", { name: record.name }),
       ].join("\n"),
+      undefined,
+      message.chat,
     );
   }
 
@@ -1161,9 +1231,10 @@ export class ChannelService {
     to: string,
     text: string,
     buttons?: Prompt["buttons"],
+    chat?: string | undefined,
   ): Promise<void> {
     await this.#safely(reader, "sending a message", () =>
-      session.send(to, text, buttons),
+      session.send(to, text, buttons, chat),
     );
   }
 
@@ -1201,7 +1272,7 @@ export class ChannelService {
    */
   reply(
     target: StoredTarget,
-    to: { channelId: string; senderId: string },
+    to: { channelId: string; senderId: string; chat?: string | undefined },
     text: string,
     speaker?: string,
     block?: string,
@@ -1212,7 +1283,7 @@ export class ChannelService {
     const parts = this.#pieces(record, target, text, speaker);
     if (parts.length === 0) return Promise.resolve();
     return this.#enqueue(reader, () =>
-      this.#sendParts(reader, session, to.senderId, parts),
+      this.#sendParts(reader, session, to.senderId, parts, to.chat),
     ).then((failure) => {
       if (failure === undefined) this.#delivered(block, to);
     });
@@ -1367,9 +1438,10 @@ export class ChannelService {
   }
 
   /**
-   * A file an agent sends, to the sender whose message started its turn, under the same rules as
-   * `reply` (the reader connected, the sender still listed, the channel still writing into
-   * `target`) and in the same queue, so it arrives where the agent put it among its words. The
+   * A file an agent sends, to the sender whose message started its turn (to the server channel it
+   * came from, when `to.chat` says so), under the same rules as `reply` (the reader connected, the
+   * sender still listed, the channel still writing into `target`) and in the same queue, so it
+   * arrives where the agent put it among its words. The
    * caption is plain text, with the speaker's name in front in a group of two or more agents (alone
    * when there is no caption). A platform that cannot send files gets one line saying so, in the
    * channel's language. Never throws: a platform's refusal is the channel's `lastError` and the
@@ -1377,7 +1449,7 @@ export class ChannelService {
    */
   async sendFile(
     target: StoredTarget,
-    to: { channelId: string; senderId: string },
+    to: { channelId: string; senderId: string; chat?: string | undefined },
     file: ChannelFile,
     caption: string,
     speaker?: string,
@@ -1397,7 +1469,7 @@ export class ChannelService {
           file: nameOf(file.name, MAX_NAME),
         });
       await this.#enqueue(reader, () =>
-        this.#sendParts(reader, session, to.senderId, [notice]),
+        this.#sendParts(reader, session, to.senderId, [notice], to.chat),
       );
       // The line said where the file is; `mirror` does not say it again.
       this.#delivered(block, to);
@@ -1409,7 +1481,7 @@ export class ChannelService {
     }
     const failure = await this.#enqueue(reader, () =>
       this.#deliver(reader, "file", () =>
-        send(to.senderId, file, (lead + caption).trimEnd()),
+        send(to.senderId, file, (lead + caption).trimEnd(), to.chat),
       ),
     );
     if (failure === undefined) this.#delivered(block, to);
@@ -1684,10 +1756,11 @@ export class ChannelService {
    */
   typing(
     target: StoredTarget,
-    to: { channelId: string; senderId: string },
+    to: { channelId: string; senderId: string; chat?: string | undefined },
   ): () => void {
     if (this.#sessionFor(target, to)?.typing === undefined) return () => {};
-    const key = `${to.channelId}\n${to.senderId}`;
+    // A sender can be waiting for an answer in a server channel and in their direct chat at once.
+    const key = `${to.channelId}\n${to.senderId}${to.chat === undefined ? "" : `\n${to.chat}`}`;
     const held = this.#typing.get(key);
     if (held === undefined) {
       this.#typing.set(key, {
@@ -1708,18 +1781,18 @@ export class ChannelService {
   #beat(
     key: string,
     target: StoredTarget,
-    to: { channelId: string; senderId: string },
+    to: { channelId: string; senderId: string; chat?: string | undefined },
   ): void {
     const entry = this.#typing.get(key);
     const session = this.#sessionFor(target, to);
     if (entry === undefined || session?.typing === undefined) return;
-    this.#unwarned(entry, to.channelId, session.typing(to.senderId));
+    this.#unwarned(entry, to.channelId, session.typing(to.senderId, to.chat));
   }
 
   #untype(
     key: string,
     target: StoredTarget,
-    to: { channelId: string; senderId: string },
+    to: { channelId: string; senderId: string; chat?: string | undefined },
   ): void {
     const entry = this.#typing.get(key);
     if (entry === undefined) return;
@@ -1729,7 +1802,11 @@ export class ChannelService {
     this.#typing.delete(key);
     const session = this.#sessionFor(target, to);
     if (session?.stopTyping !== undefined)
-      this.#unwarned(entry, to.channelId, session.stopTyping(to.senderId));
+      this.#unwarned(
+        entry,
+        to.channelId,
+        session.stopTyping(to.senderId, to.chat),
+      );
   }
 
   /** What sending "typing" did: a failure is warned about once for the entry, with the token cut out. */
@@ -1755,11 +1832,12 @@ export class ChannelService {
     session: ChannelSession,
     to: string,
     parts: readonly string[],
+    chat?: string | undefined,
   ): Promise<string | undefined> {
     return await this.#deliver(reader, "reply", async () => {
       for (const part of parts) {
         if (reader.abort.signal.aborted) return;
-        await session.send(to, part);
+        await session.send(to, part, undefined, chat);
       }
     });
   }
@@ -1825,11 +1903,11 @@ export class ChannelService {
     reader.error = text;
     if (error instanceof ChannelAuthError) {
       reader.standing = "needs_reauth";
-      reader.session = undefined;
+      this.#release(reader);
     } else if (error instanceof ChannelRateLimitedError) {
       reader.standing = "error";
       reader.retryAt = this.#now() + error.retryAfterMs;
-      reader.session = undefined;
+      this.#release(reader);
     } else {
       reader.standing =
         error instanceof ChannelConflictError
@@ -1839,8 +1917,7 @@ export class ChannelService {
             : "error";
       reader.failures += 1;
       reader.retryAt = this.#now() + this.#backoff(reader.failures);
-      if (!(error instanceof TargetUnavailableError))
-        reader.session = undefined;
+      if (!(error instanceof TargetUnavailableError)) this.#release(reader);
     }
     if (reader.standing !== previous)
       this.#options.warn(
@@ -1952,6 +2029,7 @@ function externalText(
   senderId: string,
   senderName: string,
   text: string,
+  inServer: boolean,
 ): string {
   const body = text
     .split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/)
@@ -1961,7 +2039,8 @@ function externalText(
     senderName === senderId
       ? senderId
       : `${JSON.stringify(nameOf(senderName))} (id ${senderId})`;
-  return `> ${platform} · account ${nameOf(channelName, MAX_NAME)} · from ${from}\n\n${body}`;
+  const where = inServer ? " · in a server channel" : "";
+  return `> ${platform} · account ${nameOf(channelName, MAX_NAME)}${where} · from ${from}\n\n${body}`;
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {

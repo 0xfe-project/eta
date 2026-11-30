@@ -131,6 +131,8 @@ function Fixture(props: {
   const host = createHost();
   const layout = () => (windowSize().width < 600 ? "phone" : "desktop");
   const sent = signal<string[]>([]);
+  const appChecks = signal(0);
+  const shown = signal(true);
   const machine = signal<MachineView>(gpu);
   const open = (status: "open" | "reconnecting") =>
     host.state.update((state) => ({
@@ -161,6 +163,7 @@ function Fixture(props: {
       host.upgradeCheck.set({ ...check, ...host.upgradeCheck() });
     };
     clientUpdate.check = async () => {
+      appChecks.set(appChecks() + 1);
       clientUpdate.checking.set(true);
       await answered();
       clientUpdate.checking.set(false);
@@ -242,11 +245,18 @@ function Fixture(props: {
                   "it is not run by a service, so it cannot restart itself",
               }),
             )}
+            {button("Leave", () => shown.set(false))}
+            {button("Enter", () => shown.set(true))}
             <Text>{`Sent: ${sent().join(", ")}`}</Text>
+            <Text>{`App checks: ${appChecks()}`}</Text>
           </View>
           <If
             when={props.page === "machines"}
-            else={<UpdateSettings layout={layout()} onConnect={noop} />}
+            else={
+              <If when={shown()}>
+                <UpdateSettings layout={layout()} onConnect={noop} />
+              </If>
+            }
           >
             <Machines
               machines={[machine()]}

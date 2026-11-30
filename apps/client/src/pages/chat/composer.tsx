@@ -1,9 +1,11 @@
 import type {
+  AttachmentView,
   MemberView,
   MessageView,
   ProjectResults,
 } from "@eta/client-contracts";
 import type { DocNode } from "@eta/client-contracts/composer-doc";
+import type { PasteRange } from "@eta/client-contracts/composer-draft";
 import type { MenuItem } from "@eta/client-contracts/composer-menu";
 import type { Outgoing } from "./composer-draft";
 import { MAX_ATTACHMENTS } from "@eta/client-contracts";
@@ -52,7 +54,7 @@ import {
 } from "./composer-draft";
 
 import { ComposerRecipients } from "./composer-recipients";
-import { HeldMessages } from "./held-messages";
+import { attachmentsOf, HeldMessages } from "./held-messages";
 import { activeReply } from "./member-status";
 
 import { deliveries, waitsForOf } from "./outbox";
@@ -254,13 +256,68 @@ function ComposerBody(
 
   /** Markdown as blocks to put in the box. */
   const blocksOf = (doc: DocNode) => doc.content ?? [];
-  /** Text put in from outside (a held message pulled back, a widget's prompt): above the draft. */
+  /**
+   * A message as it goes back in the box: its words as they were written (formatting, folded
+   * pastes, mentions), then its files, one block each.
+   */
+  function messageNodes(message: {
+    text: string;
+    blocks?: PasteRange[];
+    attachments: readonly AttachmentView[];
+  }) {
+    const nodes = blocksOf(
+      chatText.read({
+        text: message.text,
+        blocks: message.blocks,
+        mentions: mentionRefs(),
+      }),
+    );
+    if (message.attachments.length)
+      nodes.push({
+        type: DOC_NODES.paragraph,
+        content: message.attachments.map((file) => ({
+          type: DOC_NODES.file,
+          attrs: {
+            id: file.id,
+            name: file.name,
+            contentType: file.contentType,
+            size: file.size,
+          },
+        })),
+      });
+    return nodes;
+  }
+  /** Text put in from outside (a widget's prompt): above the draft. */
   function prepend(value: string) {
     const nodes = blocksOf(
       chatText.read({ text: value, mentions: mentionRefs() }),
     );
     if (isBlankDoc(editor.doc())) editor.insert(nodes);
     else editor.insert([...nodes, { type: DOC_NODES.paragraph }], 0);
+    editor.focus();
+  }
+  /**
+   * A held message taken out of the queue: its words and its files, above the draft, which stays
+   * as it is. Its files were uploaded when it was sent, so the box shows them done: sending again
+   * names the same ones (`GET /attachments/<id>`) and uploads nothing twice.
+   */
+  function pullBack(message: MessageView) {
+    const files = attachmentsOf(message);
+    store.remember(files);
+    const nodes = messageNodes({
+      text: message.text,
+      blocks: message.data.blocks as PasteRange[] | undefined,
+      attachments: files,
+    });
+    if (isBlankDoc(editor.doc()))
+      editor.setDoc({ type: DOC_NODES.doc, content: nodes });
+    // The files' own line already sets the message apart: another empty line would be one more
+    // between the reader's words and the draft.
+    else
+      editor.insert(
+        files.length ? nodes : [...nodes, { type: DOC_NODES.paragraph }],
+        0,
+      );
     editor.focus();
   }
   let appliedWidgetDraft: typeof props.widgetDraft;
@@ -354,27 +411,7 @@ function ComposerBody(
   /** A failed send back in the box to edit, above what is there. */
   function restore(message: Outgoing) {
     store.remember(message.attachments);
-    // Its words as they were written (formatting, folded pastes, mentions), its files after them.
-    const nodes = blocksOf(
-      chatText.read({
-        text: message.text,
-        blocks: message.blocks,
-        mentions: mentionRefs(),
-      }),
-    );
-    if (message.attachments.length)
-      nodes.push({
-        type: DOC_NODES.paragraph,
-        content: message.attachments.map((file) => ({
-          type: DOC_NODES.file,
-          attrs: {
-            id: file.id,
-            name: file.name,
-            contentType: file.contentType,
-            size: file.size,
-          },
-        })),
-      });
+    const nodes = messageNodes(message);
     edit({ outgoing: removeOutgoing(message.id) });
     if (isBlankDoc(editor.doc()))
       editor.setDoc({ type: DOC_NODES.doc, content: nodes });
@@ -442,7 +479,7 @@ function ComposerBody(
         onDiscard={(id) => edit({ outgoing: removeOutgoing(id) })}
         conversationId={conversationId}
         phone={props.phone}
-        onPullBack={prepend}
+        onPullBack={pullBack}
       />
       <If when={props.group}>
         <ComposerRecipients

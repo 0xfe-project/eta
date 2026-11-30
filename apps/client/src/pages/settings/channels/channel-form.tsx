@@ -85,6 +85,7 @@ export function ChannelForm(props: {
     channel?.language ?? startLanguage(formatLocale()),
   );
   const mirror = signal(channel?.mirror ?? false);
+  const guilds = signal(channel?.guilds ?? false);
   const wantsEnabled = signal(false);
   const busy = signal(false);
   const problem = signal("");
@@ -108,6 +109,7 @@ export function ChannelForm(props: {
     baseUrl.set("");
     senders.set([]);
     names.set({});
+    guilds.set(false);
     draft.set("");
     senderProblem.set(undefined);
   }
@@ -146,6 +148,7 @@ export function ChannelForm(props: {
     target: target(),
     language: language(),
     mirror: mirror(),
+    guilds: guilds(),
   });
   const blocked = () => {
     const found = channel
@@ -382,6 +385,23 @@ export function ChannelForm(props: {
               />
             </View>
           </FormField>
+          <If when={platform() === "discord"}>
+            <View style={{ gap: space[4] }}>
+              <View style={{ ...row, gap: space[16] }}>
+                <Label style={{ flex: 1, minWidth: 0 }}>
+                  {uiText("channelGuilds")}
+                </Label>
+                <ToggleSwitch
+                  label={uiText("channelGuilds")}
+                  checked={guilds()}
+                  onChange={guilds.set}
+                />
+              </View>
+              <Label variant="small" tone="muted">
+                {uiText("channelGuildsHint")}
+              </Label>
+            </View>
+          </If>
           <View style={{ gap: space[4] }}>
             <View style={{ ...row, gap: space[16] }}>
               <Label style={{ flex: 1, minWidth: 0 }}>

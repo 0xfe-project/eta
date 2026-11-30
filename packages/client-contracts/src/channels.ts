@@ -8,8 +8,8 @@
  * sealed on the host: a view says only whether one is set (`tokenSet`), never what it is.
  *
  * Only people on `allowedSenders` are heard. A message from anybody else is dropped and counted
- * (`droppedCount`); it reaches no conversation. Only direct chats are read: group messages and the
- * bot's own are ignored. A message that is let in is written into the target conversation as a
+ * (`droppedCount`); it reaches no conversation. Only direct chats are read (and, on Discord with
+ * `guilds` on, server messages that mention the bot): other group messages and the bot's own are ignored. A message that is let in is written into the target conversation as a
  * `system` row (never the user's) whose `data.channel` says where it came from
  * (`ChannelMessageMark`). Its text starts with a line the host writes (platform, channel name,
  * sender's name and id) and quotes every line of the sender's words with `> `.
@@ -20,7 +20,7 @@ import type { CallFrame } from "@eta/client-wire-proto";
 
 /* ------------------------------------------------------------------ views */
 
-export const CHANNEL_PLATFORMS = ["telegram", "weixin"] as const;
+export const CHANNEL_PLATFORMS = ["telegram", "weixin", "discord"] as const;
 export type ChannelPlatform = (typeof CHANNEL_PLATFORMS)[number];
 
 /**
@@ -57,6 +57,8 @@ export interface ChannelMessageMark {
   senderId: string;
   /** What the sender calls themselves, as the platform reported it. */
   senderName: string;
+  /** The platform's id of the chat the message came from, set only for a message from a server channel (Discord): replies go back there. Absent is the sender's direct chat. */
+  chat?: string;
 }
 
 /**
@@ -88,6 +90,8 @@ export interface ChannelView {
   baseUrl?: string;
   /** What is said in the conversation the channel writes into, from the moment this was turned on, also goes to every sender on `allowedSenders`: an agent's words and files, and what Captain posts. What the user writes, and what a channel brought in, does not. */
   mirror: boolean;
+  /** Discord only: the bot also answers in the server channels it is in when a listed sender mentions it. What it says there is seen by everyone in the channel. Off is direct messages only. */
+  guilds: boolean;
   enabled: boolean;
   /** A token is saved. Its value is never in a view. */
   tokenSet: boolean;
@@ -179,6 +183,8 @@ export interface ChannelArgs {
     baseUrl?: string;
     /** Absent is off. */
     mirror?: boolean;
+    /** Discord only; absent is off. Needs Message Content Intent switched on in the Developer Portal. */
+    guilds?: boolean;
     enabled?: boolean;
   };
   /**
@@ -198,6 +204,8 @@ export interface ChannelArgs {
     /** WeChat only. Another address is another gateway: the read position starts over. */
     baseUrl?: string;
     mirror?: boolean;
+    /** Discord only. The reader connects again, because the intents are asked for when it does. */
+    guilds?: boolean;
   };
   /** Unbinds the channel; the group it wrote into, and Captain's conversation, stay as they are. */
   remove: { channelId: string };

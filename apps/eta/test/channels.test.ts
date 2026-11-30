@@ -2192,6 +2192,28 @@ describe("answering back", () => {
     return { group, channel };
   }
 
+  it("has no server channel for a Telegram message: its mark has no chat, and its header, answer, typing and command reply are the sender's chat as before", async () => {
+    const { models } = scriptedModels(() => say("Nothing urgent today."));
+    const t = await setup(telegram(), {}, { models });
+    await t.add();
+    await t.channels.tick();
+    t.bot.updates.push(dm(1, 42, "hello"), dm(2, 42, "/pending"));
+    await t.channels.tick();
+    await until(() => t.external().length === 1);
+    await until(() => t.bot.sent().length === 2);
+    const [row] = t.external();
+    expect(row!.text.split("\n")[0]).toBe(
+      '> telegram · account My bot · from "Ann" (id 42)',
+    );
+    expect(row!.data.channel).not.toHaveProperty("chat");
+    expect(t.bot.sent().map((sent) => [sent.chat_id, sent.text])).toEqual(
+      expect.arrayContaining([
+        [42, "Nothing urgent today."],
+        [42, "Nothing is waiting for you."],
+      ]),
+    );
+  });
+
   it("sends the agent's reply to the sender whose message started the turn, as plain text", async () => {
     const { models } = scriptedModels(() => say("Nothing urgent today."));
     const t = await setup(telegram(), {}, { models });
