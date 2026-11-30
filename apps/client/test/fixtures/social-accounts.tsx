@@ -41,6 +41,7 @@ const channel = (
   senderNames: names,
   unreachableSenders: [],
   mirror: false,
+  guilds: false,
   enabled: true,
   tokenSet: true,
   status: "connected",

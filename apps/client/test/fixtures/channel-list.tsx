@@ -19,6 +19,7 @@ const channel = (patch: Partial<ChannelView>): ChannelView => ({
   senderNames: { "ann@im.wechat": "Ann Home" },
   unreachableSenders: [],
   mirror: true,
+  guilds: false,
   enabled: true,
   tokenSet: true,
   status: "connected",

@@ -72,7 +72,7 @@ function Fixture() {
   const group = signal("alpha");
   const result = signal("");
   const held = signal<MessageView[]>([]);
-  function queueOne() {
+  function queueOne(data: Record<string, unknown> = {}) {
     held.set([
       {
         id: "held",
@@ -88,12 +88,29 @@ function Fixture() {
         mentions: ["Ada"],
         rootMessageId: null,
         replyToId: null,
-        data: { woke: ["Ada"] },
+        data: { woke: ["Ada"], ...data },
         createdAt: 0,
         updatedAt: 0,
       },
     ]);
   }
+  /** The files a queued message came with, as the host gives them back. */
+  const queuedFiles = {
+    attachments: [
+      {
+        id: "file-shot",
+        name: "shot.png",
+        contentType: "image/png",
+        size: 1024,
+      },
+      {
+        id: "file-notes",
+        name: "notes.pdf",
+        contentType: "application/pdf",
+        size: 2048,
+      },
+    ],
+  };
   // A lane took the queued message before the user pressed anything.
   let handedOn = false;
   const failed = new Set<string>();
@@ -194,7 +211,11 @@ function Fixture() {
           onPress={() => group.set(group() === "alpha" ? "beta" : "alpha")}
         />
         <Button label="Finish upload" onPress={() => finishUpload?.()} />
-        <Button label="Queue one" onPress={queueOne} />
+        <Button label="Queue one" onPress={() => queueOne()} />
+        <Button
+          label="Queue one with files"
+          onPress={() => queueOne(queuedFiles)}
+        />
         <Button
           label="Hand it on"
           onPress={() => {

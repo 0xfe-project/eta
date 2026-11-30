@@ -315,6 +315,9 @@ export const chatMessages = {
   queueThem: ["them", "他们"],
   queueSeparator: [", ", "、"],
   queueLabel: ["Queued message: {{text}}", "排队中的消息：{{text}}"],
+  /** After a card's name, the files the message carries. */
+  queueFiles: [" · attached: {{files}}", " · 附件：{{files}}"],
+  queueFile: ["Attachment {{name}} · {{size}}", "附件 {{name}} · {{size}}"],
   queuePullBack: ["Pull back to edit", "撤回到输入框"],
   queuePullBackLabel: [
     "Pull back into the box: {{text}}",

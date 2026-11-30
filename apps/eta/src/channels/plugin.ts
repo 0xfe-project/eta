@@ -65,6 +65,7 @@ export function channelsPlugin(deps: ChannelsDeps, applied: () => void) {
                 language: args.optionalString("language"),
                 baseUrl: args.optionalString("baseUrl"),
                 mirror: args.optionalBoolean("mirror"),
+                guilds: args.optionalBoolean("guilds"),
                 enabled: args.optionalBoolean("enabled") ?? false,
               }),
             },
@@ -87,6 +88,7 @@ export function channelsPlugin(deps: ChannelsDeps, applied: () => void) {
                 language: args.optionalString("language"),
                 baseUrl: args.optionalString("baseUrl"),
                 mirror: args.optionalBoolean("mirror"),
+                guilds: args.optionalBoolean("guilds"),
               }),
             },
           };
