@@ -8,7 +8,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { deflateSync } from "node:zlib";
 import { DEFAULT_IMAGE_LIMITS } from "@eta/harness";
-import { Database } from "bun:sqlite";
+import { Database } from "xmas:sqlite";
 import { describe, expect, it } from "xmas:test";
 import { AttachmentStore } from "../src/conversations/attachments";
 import { tempDir } from "./support/host";

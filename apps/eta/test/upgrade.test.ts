@@ -30,7 +30,7 @@ import {
   releaseToken,
   upstreamLabel,
 } from "@eta/releases";
-import { Database } from "bun:sqlite";
+import { Database } from "xmas:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import {
   applyMigrations,

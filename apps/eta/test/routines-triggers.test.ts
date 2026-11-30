@@ -25,7 +25,7 @@ import type { HostOptions } from "../src/host";
 import type { TriggerProvider } from "../src/routines/triggers";
 import type { Request } from "./support/models";
 import { captainProposalOf } from "@eta/client-contracts";
-import { Database } from "bun:sqlite";
+import { Database } from "xmas:sqlite";
 import { afterEach, describe, expect, it } from "xmas:test";
 import { databasePath } from "../src/db";
 import {
