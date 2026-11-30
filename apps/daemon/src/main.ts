@@ -240,9 +240,9 @@ switch (command) {
     break;
   }
   case "uninstall-service": {
-    const definition = await (await serviceManager(DAEMON_UNIT)).uninstall(
-      selfCommand(),
-    );
+    const definition = await (
+      await serviceManager(DAEMON_UNIT)
+    ).uninstall(selfCommand());
     console.log(`Removed ${definition.name}.`);
     break;
   }

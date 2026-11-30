@@ -70,11 +70,12 @@ export async function fitImage(
         maxSide === undefined ? height : Math.min(maxSide, height),
       );
     }
-    const encoded = await (out === "image/jpeg"
-      ? image.jpeg({ quality: SHRINK_QUALITY })
-      : out === "image/webp"
-        ? image.webp({ quality: SHRINK_QUALITY })
-        : image.png()
+    const encoded = await (
+      out === "image/jpeg"
+        ? image.jpeg({ quality: SHRINK_QUALITY })
+        : out === "image/webp"
+          ? image.webp({ quality: SHRINK_QUALITY })
+          : image.png()
     ).buffer();
     if (encoded.byteLength <= limit) return { mime: out, bytes: encoded };
     smallest = Math.min(smallest, encoded.byteLength);

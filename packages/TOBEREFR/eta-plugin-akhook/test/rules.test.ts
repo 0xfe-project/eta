@@ -126,7 +126,6 @@ rules:
       hits: [{ id: "guard", message: "dynamic", action: "deny" }],
     });
   });
-
 });
 
 describe("shell_exec rules", () => {

@@ -134,7 +134,8 @@ async function run(
 async function collect(stream: NodeJS.ReadableStream | null): Promise<string> {
   if (stream === null) return "";
   const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(Buffer.from(chunk as Uint8Array));
+  for await (const chunk of stream)
+    chunks.push(Buffer.from(chunk as Uint8Array));
   return Buffer.concat(chunks).toString("utf8");
 }
 
@@ -306,9 +307,7 @@ export async function fetchInto(options: {
       closed(untar),
     ]);
     if (untarCode !== 0)
-      throw new PluginError(
-        `cannot unpack ${repo}: ${untarError.trim()}`,
-      );
+      throw new PluginError(`cannot unpack ${repo}: ${untarError.trim()}`);
     await writeFile(`${dir}.sha`, sha);
     const old = `${dir}.old-${process.pid}`;
     if (existsSync(dir)) await rename(dir, old);

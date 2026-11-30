@@ -1,13 +1,12 @@
 {
   "name": "eta",
-  "type": "module",
   "private": true,
-  "packageManager": "bun@1.4.3",
   "license": "MIT",
-  "workspaces": ["apps/*", "packages/*"],
-  "engines": {
-    "node": "^22.22.2 || >=24.15.0"
-  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "type": "module",
   "scripts": {
     "prepare": "lefthook install",
     "setup": "bun install",
@@ -31,7 +30,6 @@
     "knip": "knip",
     "lint:repo": "xmas scripts/lint.ts ."
   },
-  "trustedDependencies": ["@ast-grep/cli"],
   "devDependencies": {
     "@resvg/resvg-wasm": "^2.6.2",
     "@types/node": "22.19.19",
@@ -45,5 +43,12 @@
     "typescript": "5.9.3",
     "vitest": "4.1.9",
     "yaml": "2.8.1"
-  }
+  },
+  "engines": {
+    "node": "^22.22.2 || >=24.15.0"
+  },
+  "packageManager": "bun@1.4.3",
+  "trustedDependencies": [
+    "@ast-grep/cli"
+  ]
 }

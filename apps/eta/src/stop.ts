@@ -10,13 +10,15 @@
 import { listen } from "sockets";
 import process from "node:process";
 
-export async function listenForStop(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+export async function listenForStop(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
   const pipe = env.ETA_STOP_PIPE;
   if (pipe === undefined || pipe === "") return;
   delete env.ETA_STOP_PIPE;
 
   const server = listen({ path: pipe });
-  
+
   // Don't wait for opened; just start accepting in the background.
   (async () => {
     try {
@@ -50,4 +52,3 @@ export async function listenForStop(env: NodeJS.ProcessEnv = process.env): Promi
     }
   })();
 }
-

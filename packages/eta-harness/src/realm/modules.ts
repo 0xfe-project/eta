@@ -679,7 +679,9 @@ export function mountModules(
     memory: MemoryApi,
   ): Mount {
     const api = {
-      list: realm.wrap((section?: MemorySection) => realm.own(memory.list(section))),
+      list: realm.wrap((section?: MemorySection) =>
+        realm.own(memory.list(section)),
+      ),
       get: realm.wrap((id: string) => realm.own(memory.get(id))),
       add: realm.binding(
         "eta.memory.add",

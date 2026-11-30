@@ -452,11 +452,13 @@ describe("compacting on demand", () => {
         };
       },
     };
-    const models = fakeModels([1, 2, 3, 4].map((turn) =>
+    const models = fakeModels(
+      [1, 2, 3, 4].map((turn) =>
         assistantMessage({
           content: [{ type: "text", text: `answer ${turn}` }],
         }),
-      ));
+      ),
+    );
     const h = await harness(models, { compaction: summarizer });
     await h.load();
     const { session } = (await h.call("sessions", "create", {

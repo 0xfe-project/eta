@@ -231,7 +231,7 @@ async function watch(
       throw new Error(`/up did not answer in ${upMs / 1000}s`);
     await sleep(pollMs);
   }
-  for (const until = Date.now() + holdMs; Date.now() < until; ) {
+  for (const until = Date.now() + holdMs; Date.now() < until;) {
     await sleep(pollMs);
     const status = await service.status();
     if (!status.running || status.pid !== pid)

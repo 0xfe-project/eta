@@ -186,7 +186,10 @@ export const nodeRunner: PlaceRunner = (command, args, options = {}) =>
       child.kill("SIGKILL");
     };
     const take = (current: string, chunk: Buffer): string =>
-      current.length >= MAX_OUTPUT ? current : current + chunk.toString("utf8").slice(0, MAX_OUTPUT - current.length);
+      current.length >= MAX_OUTPUT
+        ? current
+        : current +
+          chunk.toString("utf8").slice(0, MAX_OUTPUT - current.length);
     child.stdout?.on("data", (chunk: Buffer) => (stdout = take(stdout, chunk)));
     child.stderr?.on("data", (chunk: Buffer) => (stderr = take(stderr, chunk)));
     child.stdin?.end();

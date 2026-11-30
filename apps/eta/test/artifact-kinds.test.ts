@@ -75,7 +75,10 @@ async function bench(kinds: ArtifactKinds, db?: Database) {
   const artifacts = service(kinds);
   const get = (path: string, accept?: string) =>
     createArtifactRoutes(artifacts)(
-      new Request(`http://host${path}`, (accept === undefined ? {} : { headers: { accept } })),
+      new Request(
+        `http://host${path}`,
+        accept === undefined ? {} : { headers: { accept } },
+      ),
     ) as Promise<Response>;
   return { db: database_, artifacts, service, get };
 }

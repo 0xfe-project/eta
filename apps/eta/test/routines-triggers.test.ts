@@ -963,8 +963,9 @@ describe("trigger coalescing, dedupe, Captain-off TTL & restart recovery", () =>
       await until(() =>
         [...fake.connections].some((conn) => conn.data.subscribed),
       );
-      const instId = w1.host.product.routines.store.triggerView(routine.id)!
-        .instanceId!;
+      const instId = w1.host.product.routines.store.triggerView(
+        routine.id,
+      )!.instanceId!;
       fake.pushEvent({
         eventId: "msg_survives_restart",
         instanceId: instId,

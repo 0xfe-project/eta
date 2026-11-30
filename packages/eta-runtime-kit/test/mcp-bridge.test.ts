@@ -300,27 +300,28 @@ describe("stdio ↔ HTTP MCP bridge", () => {
     const error = new PassThrough();
     const reader = createLineReader(output);
 
-    const fakeFetch: NonNullable<Parameters<typeof runMcpBridge>[0]>["fetch"] =
-      async () => {
-        const stream = new ReadableStream<Uint8Array>({
-          start(controller) {
-            const encoder = new TextEncoder();
-            controller.enqueue(
-              encoder.encode(
-                'event: message\ndata: {"jsonrpc":"2.0","id":7,"result":{"sse":true}}\n\n',
-              ),
-            );
-            controller.close();
-          },
-        });
-        return new Response(stream, {
-          status: 200,
-          headers: {
-            "content-type": "text/event-stream",
-            "mcp-session-id": "sse-sess-1",
-          },
-        });
-      };
+    const fakeFetch: NonNullable<
+      Parameters<typeof runMcpBridge>[0]
+    >["fetch"] = async () => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const encoder = new TextEncoder();
+          controller.enqueue(
+            encoder.encode(
+              'event: message\ndata: {"jsonrpc":"2.0","id":7,"result":{"sse":true}}\n\n',
+            ),
+          );
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          "content-type": "text/event-stream",
+          "mcp-session-id": "sse-sess-1",
+        },
+      });
+    };
 
     const running = runMcpBridge({
       env: {
@@ -467,29 +468,30 @@ describe("stdio ↔ HTTP MCP bridge", () => {
   it("bridges --env-prefix HTTP mode with custom headers, case-insensitive dedup, and no Bearer requirement", async () => {
     const seenHeaders: Record<string, string>[] = [];
     const seenUrls: string[] = [];
-    const fakeFetch: NonNullable<Parameters<typeof runMcpBridge>[0]>["fetch"] =
-      async (input, init) => {
-        seenUrls.push(String(input));
-        seenHeaders.push(
-          Object.fromEntries(
-            Object.entries((init?.headers ?? {}) as Record<string, string>),
-          ),
-        );
-        return new Response(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            result: { ok: true },
-          }),
-          {
-            status: 200,
-            headers: {
-              "content-type": "application/json",
-              "mcp-session-id": "plugin-sess-1",
-            },
+    const fakeFetch: NonNullable<
+      Parameters<typeof runMcpBridge>[0]
+    >["fetch"] = async (input, init) => {
+      seenUrls.push(String(input));
+      seenHeaders.push(
+        Object.fromEntries(
+          Object.entries((init?.headers ?? {}) as Record<string, string>),
+        ),
+      );
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { ok: true },
+        }),
+        {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "mcp-session-id": "plugin-sess-1",
           },
-        );
-      };
+        },
+      );
+    };
 
     const launcher = defaultMcpBridge();
     const bridged = bridgeHttpMcpServer(

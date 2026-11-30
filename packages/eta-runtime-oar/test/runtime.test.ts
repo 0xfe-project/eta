@@ -1603,7 +1603,7 @@ describe("a turn the runtime opens itself", () => {
 
   /** Until the session has been quiet a while: the runs the notification woke have ended. */
   async function settled(managed: ManagedSession): Promise<void> {
-    for (let quiet = 0; quiet < 5; ) {
+    for (let quiet = 0; quiet < 5;) {
       await tick(10);
       quiet = managed.session.runner.running ? 0 : quiet + 1;
     }

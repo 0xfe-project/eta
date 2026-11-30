@@ -283,7 +283,7 @@ async function generate(binary: string, version: string): Promise<void> {
     args?: unknown,
   ): Promise<T> => {
     const missing = `unknown op: ${target}.${action}`;
-    for (const until = Date.now() + 60_000; ; ) {
+    for (const until = Date.now() + 60_000; ;) {
       try {
         return (await client.call(target, action, args)) as T;
       } catch (error) {

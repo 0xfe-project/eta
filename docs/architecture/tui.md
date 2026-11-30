@@ -90,20 +90,20 @@ The example below explains each key in comments; a real `tui.json` is plain JSON
   "connection": {
     "mode": "resident",
     "url": "http://127.0.0.1:8787",
-    "token": "…"
+    "token": "…",
   }, // or { "mode": "temporary" }
   "ssh": { "target": "me@server" }, // for a remote host, open files on the host machine through ssh -t
   "theme": {
     "preset": "catppuccin-mocha",
     "accent": "cyan",
     "brand": "#e6e6e6",
-    "agents": ["cyan", "#d78700"]
+    "agents": ["cyan", "#d78700"],
   }, // preset is a whole theme, the tokens written override it; colour tokens; agents are the colours of reply frames in group conversations
   "keybindings": { "tabs.next": ["alt+right", "ctrl+n"] }, // action name to keys; an empty array means unbound
   "layout": { "tabBar": "bottom" }, // or "top"
   "toolOutput": { "previewLines": 5 }, // how many lines of long tool output show by default
   "transcript": { "toolCalls": "collapsed" }, // collapse a reply's tool calls and the steps between into one line; "expanded" expands everything
-  "mouse": true // terminal mouse reporting: the wheel scrolls content, and the terminal's own selection needs Shift held; false leaves the mouse to the terminal
+  "mouse": true, // terminal mouse reporting: the wheel scrolls content, and the terminal's own selection needs Shift held; false leaves the mouse to the terminal
 }
 ```
 

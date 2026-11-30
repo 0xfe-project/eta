@@ -62,7 +62,7 @@ export function openDatabase(path: string): Database {
 
 /** Moving a new database to WAL takes a lock SQLite does not wait for, whatever the timeout. */
 function moveToWal(db: Database): void {
-  for (const until = Date.now() + WAL_WAIT_MS; ; ) {
+  for (const until = Date.now() + WAL_WAIT_MS; ;) {
     try {
       db.exec("PRAGMA journal_mode = WAL");
       return;

@@ -97,9 +97,13 @@ export function testFeature(): TestFeature {
       cmd("boom", () => {
         throw new Error("the command broke");
       }),
-      cmd("needy", () => {
-        ran.push("needy");
-      }, ["thing.do"]),
+      cmd(
+        "needy",
+        () => {
+          ran.push("needy");
+        },
+        ["thing.do"],
+      ),
       cmd("grab", (ctx) => {
         lastCtx = ctx;
       }),

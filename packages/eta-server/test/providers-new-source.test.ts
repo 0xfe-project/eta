@@ -44,9 +44,8 @@ afterAll(() => {
 const kind = "acme" as ProviderKind;
 const reference = { kind, baseUrl: ACME.baseUrl! };
 
-const { listProviderModels, checkConnection } = await import(
-  "../src/providers/discovery"
-);
+const { listProviderModels, checkConnection } =
+  await import("../src/providers/discovery");
 const { buildProvider } = await import("../src/providers/runtime");
 
 /** Its own `/models` behind the key, and a models.dev that lists it. */

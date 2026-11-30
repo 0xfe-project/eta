@@ -176,9 +176,9 @@ export function createAgentForm(props: AgentEditorProps) {
       : external()?.status === "missing" ||
         Boolean(
           external()?.models.length &&
-            !external()?.models.some(
-              (entry) => `${runtime()}:${entry.id}` === model(),
-            ),
+          !external()?.models.some(
+            (entry) => `${runtime()}:${entry.id}` === model(),
+          ),
         ));
   effect(() => {
     const machine = machineId();

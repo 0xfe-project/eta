@@ -20,4 +20,6 @@ const argv = process.argv.slice(2);
 // The config is named rather than found: a path outside the repository has no .oxlintrc.json above
 // it, and the same rules should apply wherever the tool is pointed.
 const config = configPath(".oxlintrc.json");
-process.exit(await run("oxlint", [...config, ...(argv.length > 0 ? argv : ["."])]));
+process.exit(
+  await run("oxlint", [...config, ...(argv.length > 0 ? argv : ["."])]),
+);

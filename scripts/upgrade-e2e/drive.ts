@@ -165,7 +165,7 @@ async function waitFor(
   check: () => boolean | Promise<boolean>,
   seconds = 60,
 ): Promise<boolean> {
-  for (const until = Date.now() + seconds * 1000; Date.now() < until; ) {
+  for (const until = Date.now() + seconds * 1000; Date.now() < until;) {
     if (await check()) return true;
     await sleep(250);
   }

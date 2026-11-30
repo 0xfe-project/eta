@@ -70,11 +70,7 @@ export class Agent {
     // A killed realm is a dead one, and there is nothing to resume: stop leaves
     // it dead, so the next run builds a new one and wakes it from env.js. That
     // is the whole recovery story, and it is why kill can be unconditional.
-    if (
-      this.#realm !== undefined &&
-      !this.#realm.killed &&
-      this.#hash === hash
-    )
+    if (this.#realm !== undefined && !this.#realm.killed && this.#hash === hash)
       return this.#realm;
 
     const realm = this.#create();

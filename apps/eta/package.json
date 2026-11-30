@@ -1,10 +1,10 @@
 {
   "name": "@eta/app",
-  "type": "module",
   "version": "0.1.0",
   "private": true,
   "description": "The eta host: one Bun process that serves the web, the product database and the upstream WebSocket server.",
   "license": "MIT",
+  "type": "module",
   "scripts": {
     "//": "Not `build`: turbo would run it on every check. One file with everything inside, as a release ships it.",
     "build:host": "bun scripts/build-host.ts",

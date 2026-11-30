@@ -81,7 +81,7 @@ export function plainRemote(url: string): boolean {
     host === "localhost" ||
     host.endsWith(".localhost") ||
     host === "::1" ||
-    host.startsWith('127.')
+    host.startsWith("127.")
   );
 }
 export type ServersConfig = Record<string, ServerConfig>;

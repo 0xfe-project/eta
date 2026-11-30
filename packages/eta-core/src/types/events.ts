@@ -326,7 +326,8 @@ export interface InjectEvents {
 }
 
 export interface KernelEvents
-  extends BtwEvents,
+  extends
+    BtwEvents,
     CompactionEvents,
     EntryEvents,
     GoalEvents,

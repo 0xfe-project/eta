@@ -9,7 +9,14 @@
  * The version is read from devDependencies, so bumping a tool means bumping one line of
  * package.json: the npm version and the release tag are the same number (1.95.0 -> oxlint_v1.95.0).
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
@@ -35,14 +42,18 @@ function target(): { triple: string; extension: string } {
   };
   const triple = known[key];
   if (triple === undefined) {
-    throw new Error("no oxc release for " + key + ". Known: " + Object.keys(known).join(", "));
+    throw new Error(
+      "no oxc release for " + key + ". Known: " + Object.keys(known).join(", "),
+    );
   }
   return { triple, extension };
 }
 
 /** The version to fetch, read from the manifest so there is one place to change it. */
 function version(name: string): string {
-  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+  const manifest = JSON.parse(
+    readFileSync(join(root, "package.json"), "utf8"),
+  ) as {
     devDependencies?: Record<string, string>;
   };
   const declared = manifest.devDependencies?.[name];
@@ -50,7 +61,8 @@ function version(name: string): string {
     throw new Error(name + " is not listed in devDependencies of package.json");
   }
   const found = /(\d+)\.(\d+)\.(\d+)/.exec(declared);
-  if (found === null) throw new Error(name + ": no version in " + JSON.stringify(declared));
+  if (found === null)
+    throw new Error(name + ": no version in " + JSON.stringify(declared));
   return found[0];
 }
 
@@ -72,7 +84,8 @@ function untar(archive: Uint8Array): Map<string, Uint8Array> {
     const full = prefix === "" ? name : prefix + "/" + name;
     const body = at + 512;
     // Only regular files are wanted; a link header carries no body.
-    if (type === "0" || type === "\0") files.set(full, archive.subarray(body, body + size));
+    if (type === "0" || type === "\0")
+      files.set(full, archive.subarray(body, body + size));
     at = body + Math.ceil(size / 512) * 512;
   }
   return files;
@@ -90,7 +103,11 @@ async function download(url: string, to: string): Promise<void> {
 async function binary(name: string): Promise<string> {
   const { triple, extension } = target();
   if (extension !== "tar.gz") {
-    throw new Error("the .zip release of " + name + " needs an unzip step this script does not have");
+    throw new Error(
+      "the .zip release of " +
+        name +
+        " needs an unzip step this script does not have",
+    );
   }
   const stamp = version(name);
   const home = join(root, "node_modules", ".cache", name, stamp, triple);
@@ -101,11 +118,14 @@ async function binary(name: string): Promise<string> {
 
   const tag = name + "_v" + stamp;
   const asset = name + "-" + triple + ".tar.gz";
-  const url = "https://github.com/oxc-project/oxc/releases/download/" + tag + "/" + asset;
+  const url =
+    "https://github.com/oxc-project/oxc/releases/download/" + tag + "/" + asset;
 
   mkdirSync(home, { recursive: true });
   const archive = join(home, asset);
-  process.stderr.write("fetching " + name + " " + stamp + " for " + triple + "\n");
+  process.stderr.write(
+    "fetching " + name + " " + stamp + " for " + triple + "\n",
+  );
   await download(url, archive);
 
   const files = untar(gunzipSync(readFileSync(archive)));
@@ -113,7 +133,13 @@ async function binary(name: string): Promise<string> {
   // oxlint-x86_64-unknown-linux-musl.tar.gz), so match on the prefix rather than a fixed layout.
   const wanted = [...files.keys()].find((entry) => entry.startsWith(name));
   if (wanted === undefined) {
-    throw new Error(asset + " contains no " + name + "; it has " + [...files.keys()].join(", "));
+    throw new Error(
+      asset +
+        " contains no " +
+        name +
+        "; it has " +
+        [...files.keys()].join(", "),
+    );
   }
   writeFileSync(path, files.get(wanted)!);
   chmodSync(path, 0o755);
@@ -122,12 +148,19 @@ async function binary(name: string): Promise<string> {
 }
 
 /** Run the tool with the output going where this process's output goes, and return its code. */
-export async function run(name: string, argv: string[], cwd?: string): Promise<number> {
+export async function run(
+  name: string,
+  argv: string[],
+  cwd?: string,
+): Promise<number> {
   const command = await binary(name);
   return new Promise((done, fail) => {
     // The working directory is the caller's, so a relative path means what it means on the command
     // line. Only the download is rooted at the repository.
-    const child = spawn(command, argv, { stdio: "inherit", cwd: cwd ?? process.cwd() });
+    const child = spawn(command, argv, {
+      stdio: "inherit",
+      cwd: cwd ?? process.cwd(),
+    });
     child.on("error", fail);
     child.on("close", (code) => done(code ?? 1));
   });

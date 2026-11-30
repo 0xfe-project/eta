@@ -255,8 +255,9 @@ describe("the link", () => {
     });
     second.start();
     await until(() => states.some((state) => state.state === "online"));
-    const secondEpoch = states.find((state) => state.state === "online")!
-      .epoch!;
+    const secondEpoch = states.find(
+      (state) => state.state === "online",
+    )!.epoch!;
     expect(secondEpoch).toBeGreaterThan(firstEpoch);
 
     // The first connection was closed under it, and says so.

@@ -19,4 +19,6 @@ function configPath(name: string): string[] {
 
 const argv = process.argv.slice(2);
 const config = configPath(".oxfmtrc.json");
-process.exit(await run("oxfmt", [...config, ...(argv.length > 0 ? argv : ["."])]));
+process.exit(
+  await run("oxfmt", [...config, ...(argv.length > 0 ? argv : ["."])]),
+);

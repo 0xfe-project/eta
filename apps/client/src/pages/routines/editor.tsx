@@ -372,10 +372,10 @@ export function RoutineEditor(props: {
   const valid = () =>
     Boolean(
       name().trim() &&
-        brief().trim() &&
-        timezone().trim() &&
-        (!usesSchedule() || schedule()) &&
-        triggerValid(),
+      brief().trim() &&
+      timezone().trim() &&
+      (!usesSchedule() || schedule()) &&
+      triggerValid(),
     );
 
   async function save() {

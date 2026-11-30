@@ -85,7 +85,7 @@ async function until<T>(
   read: () => T | undefined,
   ms = 60_000,
 ): Promise<T> {
-  for (const end = Date.now() + ms; ; ) {
+  for (const end = Date.now() + ms; ;) {
     const value = read();
     if (value !== undefined) return value;
     if (Date.now() > end)
@@ -144,7 +144,7 @@ if (mode === "talk") {
     const newest = after.messages.at(-1);
     return newest?.agentId === agentId && (newest.text ?? "") !== "";
   };
-  for (const end = Date.now() + 150_000; Date.now() < end; ) {
+  for (const end = Date.now() + 150_000; Date.now() < end;) {
     after = await history();
     if (answered()) break;
     await Bun.sleep(500);

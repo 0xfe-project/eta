@@ -62,9 +62,9 @@ export function widgetFrom(block: RunBlock) {
     block.status === "failed"
   )
     return undefined;
-  const source = (block.status === "completed" ? block.details : block.input) as
-    | { widget_code?: unknown; title?: unknown }
-    | undefined;
+  const source = (
+    block.status === "completed" ? block.details : block.input
+  ) as { widget_code?: unknown; title?: unknown } | undefined;
   const code = source?.widget_code;
   if (typeof code !== "string" || code.length > MAX_CODE || !code.trim())
     return undefined;

@@ -152,7 +152,9 @@ export function createWebRoutes(
     if (pathname === "/version") {
       // The id of the bundle on disk, read per request: a rebuild under a running host is
       // what a tab's "an update is waiting" check has to see.
-      const id = await (await web.file(join(root, "BUILD")))
+      const id = await (
+        await web.file(join(root, "BUILD"))
+      )
         ?.text()
         .catch(() => undefined);
       if (id === undefined || id.trim() === "") return undefined;

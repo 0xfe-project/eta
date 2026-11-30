@@ -170,7 +170,7 @@ async function onceReleased(action: () => Promise<void>): Promise<void> {
 
 /** Windows hands a local account back as `.\\me`, and names the same one `COMPUTER\\me`. */
 function sameAccount(registered: string, account: string): boolean {
-  const local = registered.startsWith('.\\');
+  const local = registered.startsWith(".\\");
   const name = (text: string): string =>
     (local ? text.slice(text.indexOf("\\") + 1) : text).toLowerCase();
   return name(registered) === name(account);
@@ -254,7 +254,7 @@ export function windowsManager(
     } catch (error) {
       throw refused("Starting", name, error);
     }
-    for (const until = Date.now() + START_WAIT_MS; Date.now() < until; ) {
+    for (const until = Date.now() + START_WAIT_MS; Date.now() < until;) {
       const { state } = api.queryService(name);
       if (state === "running") return;
       if (state === "stopped") throw new Error(`${name} stopped as it started`);

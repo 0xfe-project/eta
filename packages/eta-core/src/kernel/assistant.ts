@@ -68,8 +68,10 @@ export class AssistantStreamError extends Error {
 }
 
 /** An observer that may cut the stream short by returning `STOP_STREAM` from `update`. */
-export interface InterruptibleStreamObserver
-  extends Omit<AssistantStreamObserver, "update"> {
+export interface InterruptibleStreamObserver extends Omit<
+  AssistantStreamObserver,
+  "update"
+> {
   update: (
     message: AssistantMessage,
     event: AssistantMessageEvent,

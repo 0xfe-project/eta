@@ -1,10 +1,10 @@
 {
   "name": "@eta/tui",
-  "type": "module",
   "version": "0.1.0",
   "private": true,
   "description": "The eta terminal interface: a client of the host over its one WebSocket.",
   "license": "MIT",
+  "type": "module",
   "scripts": {
     "gen": "bun scripts/gen-extensions.ts",
     "build": "bun scripts/gen-extensions.ts",

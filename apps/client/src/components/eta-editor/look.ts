@@ -78,8 +78,9 @@ export interface TextParts {
 
 /** The editor's own: its parts (list markers, the task box), and node or mark styles by the
  * editor's selectors (`codeBlock[folded=true]`). */
-interface EditorLook
-  extends Partial<Omit<RichEditorStyles, "nodes" | "marks">> {
+interface EditorLook extends Partial<
+  Omit<RichEditorStyles, "nodes" | "marks">
+> {
   nodes?: Record<string, TextStyle>;
   marks?: Record<string, TextStyle>;
   /** Classes of its parts, for states only classes reach (`checked:` on the task box). */
