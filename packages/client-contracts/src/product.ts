@@ -592,6 +592,8 @@ export interface TailscaleServeStatusView {
   activeUrl: string | null;
   /** Configured HTTPS serve port (default 443). */
   port: number;
+  /** Port targeted by a failed attempt when distinct from the configured `port`. */
+  attemptedPort?: number;
   /** Current owner of the root serve route on `port`, when known. */
   holderStatus?: TailscaleServeHolderStatus;
   /** Structured diagnostic code when unavailable or failed. */
@@ -706,6 +708,8 @@ export interface MachineResults {
     tailscaleServe: TailscaleServeStatusView;
     routes: MachineRouteView[];
     preferredUrl: string | null;
+    /** Active access token when the token gate is on, so an already-authorized local caller can bootstrap its session. */
+    accessToken?: string;
   };
 }
 export type MachineCall = {
