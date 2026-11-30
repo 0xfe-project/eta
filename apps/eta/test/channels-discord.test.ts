@@ -29,6 +29,12 @@ import type { DiscordSocket } from "../src/channels/discord";
  *   box; a command picked from it is the same message as the typed one and is answered with a note
  *   only the sender sees; a sender off the list, a server and a bot are left out; a menu that
  *   cannot be set does not fail the connection, but a wrong token does.
+ * - Server channels: off, nothing changes (DIRECT_MESSAGES only, commands for direct chats, a server
+ *   text that mentions the bot is left out); on, GUILD_MESSAGES and MESSAGE_CONTENT are asked for and
+ *   the commands are for servers too; only a text that mentions the bot is read (its mention cut
+ *   off), the rest is left out and not counted as dropped; a listed sender is answered in that channel
+ *   (text, buttons, typing) and anyone else is dropped and counted; files and mirrored words stay with
+ *   the direct chat; a 4014 says Message Content Intent is off.
  * - Files: a picture sent to the bot is written as an attachment; a file an agent sends is uploaded.
  * - Faces and names: the avatar comes from the CDN, kept by the host; none is null; the name is the
  *   display name, else the username.
@@ -1541,8 +1547,366 @@ function bot(token = "123456:TG-token_abc") {
   };
 }
 
+describe("server channels", () => {
+  /** A text in a server channel. It mentions the bot unless `extra` says otherwise. */
+  const guild = (
+    n: number,
+    from: string,
+    content: string,
+    extra: Record<string, unknown> = {},
+  ): Record<string, unknown> => ({
+    id: snow(n),
+    channel_id: "chan-1",
+    guild_id: "777",
+    type: 0,
+    content,
+    author: { id: from, username: "ann", global_name: "Ann" },
+    member: { nick: "Annie" },
+    mentions: [{ id: BOT, bot: true }],
+    ...extra,
+  });
+  /** A menu command or a button press in a server: the user is in `member`, not at the top. */
+  const inServer = (from: string, extra: Record<string, unknown> = {}) => ({
+    guild_id: "777",
+    channel_id: "chan-1",
+    user: undefined,
+    member: { user: { id: from, username: "ann", global_name: "Ann" } },
+    ...extra,
+  });
+  const taskCount = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.w.host.db
+      .query<{ n: number }, []>("SELECT COUNT(*) AS n FROM task")
+      .get()!.n;
+
+  async function on(
+    gw: Gateway = discord(),
+    extra: NonNullable<Parameters<typeof world>[0]> = {},
+  ) {
+    const t = await setup(gw, {}, extra);
+    const channel = await t.add({ guilds: true });
+    await t.channels.tick();
+    return { t, channel };
+  }
+
+  it("is off unless it is turned on: only DIRECT_MESSAGES, commands for direct chats, and a mention in a server is left out", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    expect(channel.guilds).toBe(false);
+    await t.channels.tick();
+    expect(t.gw.identifies[0]!.intents).toBe(1 << 12);
+    expect(t.gw.of("menu")[0]!.body).toSatisfy((menu: unknown) =>
+      (menu as { contexts: number[] }[]).every(
+        (entry) => entry.contexts.length === 1 && entry.contexts[0] === 1,
+      ),
+    );
+    t.gw.push(guild(1, ANN, `<@${BOT}> hello`), guild(2, BO, "<@x> no"));
+    await t.channels.tick();
+    await pause();
+    expect(t.w.rows(t.conversationId)).toEqual([]);
+    expect(t.gw.sent()).toEqual([]);
+    expect(t.view(channel.id).droppedCount).toBe(0);
+  });
+
+  it("asks for server messages and their content, and has the commands in servers too, when it is on", async () => {
+    const { t, channel } = await on();
+    expect(t.view(channel.id)).toMatchObject({
+      guilds: true,
+      status: "connected",
+    });
+    expect(t.gw.identifies[0]!.intents).toBe((1 << 12) | (1 << 9) | (1 << 15));
+    const [put] = t.gw.of("menu");
+    expect(put!.body).toSatisfy(
+      (menu: unknown) =>
+        (menu as unknown[]).length > 0 &&
+        (menu as { contexts: number[] }[]).every(
+          (entry) =>
+            entry.contexts.length === 2 &&
+            entry.contexts[0] === 0 &&
+            entry.contexts[1] === 1,
+        ),
+    );
+  });
+
+  it("turns on only for a platform that has server channels, and connects again when it is changed", async () => {
+    const t = await setup();
+    await expect(
+      t.call("add", {
+        platform: "telegram",
+        name: "TG",
+        token: "123456:TG-token_abc",
+        allowedSenders: ["42"],
+        target: { kind: "captain" },
+        guilds: true,
+        enabled: false,
+      }),
+    ).rejects.toThrow(/no server channels/);
+    const channel = await t.add();
+    await t.channels.tick();
+    expect(t.gw.sockets).toHaveLength(1);
+    await t.call("update", { channelId: channel.id, guilds: true });
+    await t.channels.tick();
+    expect(t.view(channel.id).guilds).toBe(true);
+    expect(t.gw.sockets).toHaveLength(2);
+    expect(t.gw.identifies[1]!.intents & (1 << 15)).toBe(1 << 15);
+  });
+
+  it("writes a text that mentions the bot, without the mention, and answers in that channel and not in a direct chat", async () => {
+    const { models } = scriptedModels(() => say("Nothing urgent today."));
+    const { t, channel } = await on(discord(), { models });
+    t.gw.push(guild(1, ANN, `<@${BOT}> what is on my plate?`));
+    await t.channels.tick();
+    await until(() => t.external().length === 1);
+    const [row] = t.external();
+    expect(row!.text).toBe(
+      [
+        `> discord · account My Discord · in a server channel · from "Annie" (id ${ANN})`,
+        "",
+        "what is on my plate?",
+      ].join("\n"),
+    );
+    expect(row!.data.channel).toMatchObject({
+      channelId: channel.id,
+      senderId: ANN,
+      senderName: "Annie",
+      chat: "chan-1",
+    });
+    await until(() => t.gw.sent().length === 1);
+    await pause();
+    const [sent] = t.gw.sent();
+    expect(sent).toMatchObject({
+      to: "chan-1",
+      text: "Nothing urgent today.",
+    });
+    expect(sent!.body.allowed_mentions).toEqual({ parse: [] });
+    expect(t.gw.sent()).toHaveLength(1);
+    // The sender's direct chat was never needed.
+    expect(t.gw.of("chat")).toEqual([]);
+  });
+
+  it("names the sender by nickname, else display name, else username, and cuts the nickname form of the mention too", async () => {
+    const { t } = await on();
+    t.gw.push(
+      guild(1, ANN, `hey <@!${BOT}> one`, { member: {} }),
+      guild(2, ANN, `<@${BOT}> two`, {
+        member: {},
+        author: { id: ANN, username: "ann", global_name: null },
+      }),
+    );
+    await t.channels.tick();
+    await until(() => t.external().length === 2);
+    const [one, two] = t.external();
+    expect(one!.text.split("\n")[0]).toBe(
+      `> discord · account My Discord · in a server channel · from "Ann" (id ${ANN})`,
+    );
+    expect(one!.text.split("\n").slice(2).join("\n")).toBe("hey  one");
+    expect(two!.text.split("\n")[0]).toBe(
+      `> discord · account My Discord · in a server channel · from "ann" (id ${ANN})`,
+    );
+  });
+
+  it("reads a command after the mention, and answers it in that channel", async () => {
+    const { t } = await on();
+    t.gw.push(guild(1, ANN, `<@${BOT}> /help`));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 1);
+    expect(t.gw.sent()[0]).toMatchObject({ to: "chan-1" });
+    expect(t.gw.sent()[0]!.text).toContain("/pending");
+    expect(t.external()).toEqual([]);
+  });
+
+  it("leaves out a server text that does not mention the bot, and does not count it as dropped", async () => {
+    const { t, channel } = await on();
+    t.gw.push(
+      guild(1, ANN, "just talking", { mentions: [] }),
+      guild(2, BO, "talking too", {
+        mentions: [{ id: CY }],
+        author: { id: BO },
+      }),
+      guild(3, ANN, `<@${BOT}> the one that counts`),
+    );
+    await t.channels.tick();
+    await until(() => t.external().length === 1);
+    await until(() => t.gw.sent().length > 0);
+    await pause();
+    expect(t.external().map(lastLine)).toEqual(["the one that counts"]);
+    expect(t.gw.sent().map((sent) => sent.text)).toEqual(["fake answer"]);
+    expect(t.view(channel.id).droppedCount).toBe(0);
+  });
+
+  it("drops a mention from a sender who is not on the list, counts it, and says nothing", async () => {
+    const { t, channel } = await on();
+    t.gw.push(
+      guild(1, BO, `<@${BOT}> let me in`, {
+        author: { id: BO, username: "bo" },
+      }),
+    );
+    await t.channels.tick();
+    await pause();
+    expect(t.view(channel.id)).toMatchObject({
+      droppedCount: 1,
+      lastMessageAt: null,
+    });
+    expect(t.w.rows(t.conversationId)).toEqual([]);
+    expect(t.gw.sent()).toEqual([]);
+    expect(t.gw.of("chat")).toEqual([]);
+  });
+
+  it("answers a menu command from a server in that server, for a listed sender and not for anyone else", async () => {
+    const { t, channel } = await on();
+    t.gw.command(40, ANN, "pending", undefined, inServer(ANN));
+    await t.channels.tick();
+    await until(
+      () => t.gw.sent().length === 1 && t.gw.of("callback").length === 1,
+    );
+    expect(t.gw.sent()[0]).toMatchObject({
+      to: "chan-1",
+      text: "Nothing is waiting for you.",
+    });
+    expect(t.gw.of("callback")[0]).toMatchObject({
+      path: `/interactions/${snow(40)}/itoken-40/callback`,
+    });
+    t.gw.command(41, BO, "pending", undefined, inServer(BO));
+    await t.channels.tick();
+    await pause();
+    expect(t.gw.of("callback")).toHaveLength(1);
+    expect(t.gw.sent()).toHaveLength(1);
+    expect(t.view(channel.id).droppedCount).toBe(1);
+  });
+
+  it("offers buttons in the channel that asked, and a listed sender's press there decides, while anyone else's does not", async () => {
+    const t = await setup();
+    const { agents, group } = await t.withMembers(["Ada"], {
+      allowedSenders: [ANN],
+      guilds: true,
+    });
+    t.w.host.product.board.draft({
+      conversationId: group.id,
+      agentId: agents[0]!.id,
+      draft: {
+        title: "Fix login",
+        goal: "g",
+        acceptance: "a",
+        workspace: "local",
+      },
+    });
+    // The offer to every listed sender is for their direct chats.
+    await until(() => t.gw.sent().length === 1);
+    expect(t.gw.sent()[0]!.to).toBe(`dm-${ANN}`);
+    t.gw.push(guild(1, ANN, `<@${BOT}> /pending`));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 2);
+    const prompt = t.gw.sent()[1]!;
+    expect(prompt.to).toBe("chan-1");
+    const id = prompt.body.components[0].components[0].custom_id as string;
+
+    const press = (n: number, from: string) =>
+      t.gw.dispatch("INTERACTION_CREATE", {
+        id: snow(n),
+        token: `itoken-${n}`,
+        type: 3,
+        ...inServer(from),
+        data: { custom_id: id },
+        message: { id: "m-2" },
+      });
+    press(50, BO);
+    await t.channels.tick();
+    await pause();
+    expect(taskCount(t)).toBe(0);
+    expect(t.gw.of("callback")).toEqual([]);
+
+    press(51, ANN);
+    await t.channels.tick();
+    await until(() => t.gw.of("note").length === 1);
+    expect(taskCount(t)).toBe(1);
+    expect(t.gw.of("callback")[0]).toMatchObject({
+      path: `/interactions/${snow(51)}/itoken-51/callback`,
+    });
+    expect(t.gw.of("note")[0]).toMatchObject({
+      path: `/webhooks/${BOT}/itoken-51`,
+    });
+  });
+
+  it("shows typing in the channel that asked, and not in a direct chat", async () => {
+    const hold = gate();
+    const { models, requests } = scriptedModels(async () => {
+      await hold.opened;
+      return say("done");
+    });
+    const gw = discord();
+    gw.state.heartbeatMs = 60_000;
+    const t = await setup(gw, {}, { models });
+    await t.add({ guilds: true });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await t.channels.tick();
+      gw.push(guild(1, ANN, `<@${BOT}> think about it`));
+      await t.channels.tick();
+      await until(() => requests.length === 1);
+      await until(() => gw.of("typing").length === 1);
+      expect(gw.of("typing")[0]).toMatchObject({
+        method: "POST",
+        path: "/channels/chan-1/typing",
+      });
+      vi.advanceTimersByTime(4_000);
+      await until(() => gw.of("typing").length === 2);
+      expect(
+        gw
+          .of("typing")
+          .every((mark) => mark.path === "/channels/chan-1/typing"),
+      ).toBe(true);
+      hold.open();
+      await until(() => gw.sent().length === 1);
+      expect(gw.sent()[0]!.to).toBe("chan-1");
+      expect(gw.of("chat")).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends a file an agent makes for a server-triggered turn to the sender's direct chat, never to the channel", async () => {
+    const t = await setup();
+    const { group, channel } = await t.withMembers(["Ada"], { guilds: true });
+    t.gw.push(guild(1, ANN, `<@${BOT}> hello`));
+    await t.channels.tick();
+    await until(() => t.external(group.id).length === 1);
+    await until(() => t.gw.sent().length === 1);
+    const outcome = await t.channels.sendFile(
+      { kind: "group", id: group.id },
+      { channelId: channel.id, senderId: ANN },
+      { name: "chart.png", contentType: "image/png", bytes: PNG },
+      "the chart",
+    );
+    expect(outcome).toEqual({ sent: true, via: "Discord" });
+    const upload = t.gw.of("send").find((call) => call.raw !== undefined)!;
+    expect(upload.path).toBe(`/channels/dm-${ANN}/messages`);
+    expect(t.gw.of("send").map((call) => call.path)).toEqual([
+      "/channels/chan-1/messages",
+      `/channels/dm-${ANN}/messages`,
+    ]);
+  });
+
+  it("shows a disallowed intent as the missing Message Content Intent, and tries again after the backoff", async () => {
+    const gw = discord();
+    const t = await setup(gw);
+    const channel = await t.add({ guilds: true });
+    gw.state.identify = 4014;
+    await t.channels.tick();
+    expect(t.view(channel.id)).toMatchObject({ status: "error" });
+    expect(t.view(channel.id).lastError).toMatch(/Message Content Intent/);
+    expect(t.view(channel.id).lastError).toMatch(/Developer Portal/);
+    expect(gw.identifies).toHaveLength(1);
+    gw.state.identify = "ok";
+    t.clock.now += 1_001;
+    await t.channels.tick();
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      lastError: null,
+    });
+  });
+});
+
 describe("mirroring a conversation between a Discord account and a Telegram bot", () => {
-  async function both() {
+  async function both(fields: Partial<ChannelArgs["add"]> = {}) {
     const tg = bot();
     const gw = discord();
     const { models } = scriptedModels(() => say("on it"));
@@ -1554,7 +1918,7 @@ describe("mirroring a conversation between a Discord account and a Telegram bot"
           : gw.fetch(url, init)) as ChannelFetch,
     };
     const t = await setup(joined as Gateway, {}, { models });
-    const { group } = await t.withMembers(["Ada"], { mirror: true });
+    const { group } = await t.withMembers(["Ada"], { mirror: true, ...fields });
     await t.call("add", {
       platform: "telegram",
       name: "TG",
@@ -1637,6 +2001,39 @@ describe("mirroring a conversation between a Discord account and a Telegram bot"
     expect(texts(gw.sent().slice(dc)).sort()).toEqual(
       ["You (eta):\ntyped in eta", "on it"].sort(),
     );
+  });
+
+  it("still sends what the other account says to the sender's direct chat when the sender wrote in a server", async () => {
+    const { t, tg, gw } = await both({ guilds: true });
+    gw.push({
+      id: snow(1),
+      channel_id: "chan-1",
+      guild_id: "777",
+      type: 0,
+      content: `<@${BOT}> hello`,
+      author: { id: ANN, username: "ann", global_name: "Ann" },
+      mentions: [{ id: BOT }],
+    });
+    await t.channels.tick();
+    await until(() => gw.sent().length === 1 && tg.said.length === 4);
+    await pause();
+    // The answer is in the channel, and the sender has it there: the mirror does not send it to their direct chat too.
+    expect(gw.sent().map((sent) => [sent.to, sent.text])).toEqual([
+      ["chan-1", "on it"],
+    ]);
+    const dc = gw.sent().length;
+    tg.updates.push(tgText(1, 42, "hi from Telegram"));
+    await t.channels.tick();
+    await until(() => gw.sent().length === dc + 2);
+    await pause();
+    const later = gw.sent().slice(dc);
+    expect(later.every((sent) => sent.to !== "chan-1")).toBe(true);
+    expect(
+      later.some(
+        (sent) =>
+          sent.to === `dm-${ANN}` && sent.text.endsWith("hi from Telegram"),
+      ),
+    ).toBe(true);
   });
 
   it("opens a direct chat for a Discord sender who never wrote, once, and sends there", async () => {

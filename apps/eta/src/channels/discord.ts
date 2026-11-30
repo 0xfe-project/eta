@@ -11,6 +11,14 @@
  *   Discord gives a bot the content of the direct messages sent to it without it, so nothing has to
  *   be switched on in the Developer Portal. Guild messages are not asked for and, if one comes
  *   anyway, left out here, as anything from a bot (this one included).
+ * - With `guilds` on, `GUILD_MESSAGES` and the privileged `MESSAGE_CONTENT` are asked for too, so the
+ *   bot also reads the server channels it is in. Only a message that mentions the bot is read (the
+ *   mention is cut from its text); the rest of a server's talk is left out before the allow list
+ *   sees it. Its `chat` is the channel, and what is said back goes there; everything else (files,
+ *   the chat of a user who has written in a server) stays with the direct chat. A server's
+ *   slash command and button press are read as in a direct chat. Discord closes the connection
+ *   with 4014 while Message Content Intent is off in the Developer Portal: that is told as such,
+ *   and the session ends (the service connects again after its backoff).
  * - The connection heartbeats, and resumes (same session, nothing missed) after a lost connection,
  *   a Reconnect or a missed heartbeat ack; a session Discord will not resume is identified again.
  *   Three tries in a row that never reach ready, a close code Discord marks as not to reconnect
@@ -64,7 +72,14 @@ const MAX_COMMAND_DESCRIPTION = 100;
 /** Starts the callback id of a menu command, to tell it from a button's: the two are answered differently. */
 const COMMAND_CALLBACK = "command:";
 /** `DIRECT_MESSAGES`. */
-const INTENTS = 1 << 12;
+const DIRECT_MESSAGES = 1 << 12;
+/** `GUILD_MESSAGES`: with `guilds` on. */
+const GUILD_MESSAGES = 1 << 9;
+/** `MESSAGE_CONTENT`, privileged: with `guilds` on; it must be switched on in the Developer Portal. */
+const MESSAGE_CONTENT = 1 << 15;
+/** The `contexts` of a command: 0 is a server, 1 a direct chat with the bot. */
+const GUILD_CONTEXT = 0;
+const BOT_DM_CONTEXT = 1;
 const DEFAULT_LONG_POLL_MS = 25_000;
 const DEFAULT_RECONNECT_DELAY_MS = 1_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
@@ -141,6 +156,10 @@ interface DiscordMessage {
   type?: number;
   content?: string;
   author: DiscordUser;
+  /** The users the message mentions (a reply to the bot's message counts). */
+  mentions?: { id: string }[];
+  /** In a server: what the author is called there (the `user` is the message's `author`). */
+  member?: { nick?: string | null };
   attachments?: {
     filename: string;
     content_type?: string;
@@ -157,7 +176,7 @@ interface DiscordInteraction {
   channel_id?: string;
   guild_id?: string;
   user?: DiscordUser;
-  member?: { user?: DiscordUser };
+  member?: { user?: DiscordUser; nick?: string | null };
   data?: {
     custom_id?: string;
     name?: string;
@@ -176,6 +195,7 @@ interface Payload {
 interface DiscordReady {
   session_id: string;
   resume_gateway_url: string;
+  user: { id: string };
   application: { id: string };
 }
 
@@ -239,7 +259,8 @@ export function createDiscordAdapter(
       const name = user?.global_name ?? user?.username;
       return name === undefined || name === "" ? undefined : name;
     },
-    open: async ({ token, http, warn }) => {
+    guilds: true,
+    open: async ({ token, http, warn, guilds = false }) => {
       const lookup = await call<{ url: string }>(
         http,
         token,
@@ -266,15 +287,28 @@ export function createDiscordAdapter(
           options.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS,
         connectTimeoutMs:
           options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS,
-        dispatch: (type, data) => {
+        guilds,
+        dispatch: (type, data, botId) => {
+          // A server channel is not a direct chat: it is never what `chatOf` finds for the user.
           if (type === "MESSAGE_CREATE") {
             const message = data as DiscordMessage;
-            const event = messageOf(message, http);
-            if (event !== undefined) push(event, message.channel_id);
+            const event = messageOf(message, http, guilds ? botId : undefined);
+            if (event !== undefined)
+              push(
+                event,
+                message.guild_id === undefined ? message.channel_id : undefined,
+              );
           } else if (type === "INTERACTION_CREATE") {
             const press = data as DiscordInteraction;
-            const event = press.type === 2 ? commandOf(press) : pressOf(press);
-            if (event !== undefined) push(event, press.channel_id);
+            const event =
+              press.type === 2
+                ? commandOf(press, guilds)
+                : pressOf(press, guilds);
+            if (event !== undefined)
+              push(
+                event,
+                press.guild_id === undefined ? press.channel_id : undefined,
+              );
           }
         },
         failed: (error) => {
@@ -334,7 +368,7 @@ export function createDiscordAdapter(
               "command menu",
               "PUT",
               `/applications/${gateway.applicationId}/commands`,
-              menuOf(commands, warn),
+              menuOf(commands, warn, guilds),
             );
           } catch (error) {
             // A wrong token is the channel's error; anything else leaves the chat working without the menu.
@@ -344,8 +378,8 @@ export function createDiscordAdapter(
             );
           }
         },
-        send: async (to, text, buttons) => {
-          const channelId = await chatOf(to);
+        send: async (to, text, buttons, chat) => {
+          const channelId = chat ?? (await chatOf(to));
           await call<unknown>(
             http,
             token,
@@ -430,8 +464,8 @@ export function createDiscordAdapter(
         // The buttons went with `answer` (callback type 7); there is no other way to edit the message here.
         clearButtons: async () => {},
         // The mark lasts 10 seconds, so there is nothing to take away.
-        typing: async (to) => {
-          const channelId = await chatOf(to);
+        typing: async (to, chat) => {
+          const channelId = chat ?? (await chatOf(to));
           await call<unknown>(
             http,
             token,
@@ -468,7 +502,10 @@ interface GatewayInput {
   connect: (url: string) => DiscordSocket;
   reconnectDelayMs: number;
   connectTimeoutMs: number;
-  dispatch: (type: string, data: unknown) => void;
+  /** The channel's `guilds` switch: the intents asked for, and what a 4014 means. */
+  guilds: boolean;
+  /** `botId` is the bot's own user id, from READY. */
+  dispatch: (type: string, data: unknown, botId: string) => void;
   /** The connection is lost for good; the session says so at its next poll. */
   failed: (error: Error) => void;
   warn: (message: string) => void;
@@ -486,6 +523,7 @@ function startGateway(
   let sessionId: string | undefined;
   let resumeUrl: string | undefined;
   let applicationId = "";
+  let userId = "";
   let beat: ReturnType<typeof setInterval> | undefined;
   let first: ReturnType<typeof setTimeout> | undefined;
   let acked = true;
@@ -553,7 +591,9 @@ function startGateway(
           if (sessionId === undefined)
             say(OP_IDENTIFY, {
               token: input.token,
-              intents: INTENTS,
+              intents: input.guilds
+                ? DIRECT_MESSAGES | GUILD_MESSAGES | MESSAGE_CONTENT
+                : DIRECT_MESSAGES,
               properties: {
                 os: process.platform,
                 browser: "eta",
@@ -598,6 +638,7 @@ function startGateway(
             }
             sessionId = ready.session_id;
             applicationId = ready.application.id;
+            userId = ready.user.id;
             heard = true;
             attempts = 0;
             const waiting = pending;
@@ -607,7 +648,7 @@ function startGateway(
             heard = true;
             attempts = 0;
           } else if (payload.t !== null && payload.t !== undefined) {
-            input.dispatch(payload.t, payload.d);
+            input.dispatch(payload.t, payload.d, userId);
           }
       }
     };
@@ -619,6 +660,14 @@ function startGateway(
         fail(
           new ChannelAuthError(
             "Discord rejected the bot token (Gateway close 4004); enter the token again",
+          ),
+        );
+        return;
+      }
+      if (code === 4014 && input.guilds) {
+        fail(
+          new Error(
+            "Discord closed the Gateway connection (4014, disallowed intents): answering in server channels needs Message Content Intent. Switch it on under Bot > Privileged Gateway Intents of the application in the Discord Developer Portal, or turn the server channels off for this channel",
           ),
         );
         return;
@@ -698,14 +747,22 @@ function componentsOf(
   }));
 }
 
-/** What a message is to a channel, or undefined when it is not a text or picture a person sent in a direct chat. */
+/**
+ * What a message is to a channel, or undefined when it is not a text or picture a person sent in a
+ * direct chat, or (with `botId`, the bot's own id, given: the server channels are on) in a server
+ * channel with the bot mentioned.
+ */
 function messageOf(
   message: DiscordMessage,
   http: ChannelHttp,
+  botId: string | undefined,
 ): ChannelMessage | undefined {
-  if (message.guild_id !== undefined) return undefined;
+  const server = message.guild_id !== undefined;
+  if (server && botId === undefined) return undefined;
   if (message.author.bot === true) return undefined;
   if (message.type !== undefined && message.type !== 0 && message.type !== 19)
+    return undefined;
+  if (server && message.mentions?.some((user) => user.id === botId) !== true)
     return undefined;
   const images = (message.attachments ?? [])
     .filter((file) => file.content_type?.startsWith("image/") === true)
@@ -716,7 +773,12 @@ function messageOf(
         download: download(http, file.url, file.size),
       }),
     );
-  const text = message.content ?? "";
+  const written = message.content ?? "";
+  // The mention that called the bot is not part of what was said.
+  const text =
+    server && botId !== undefined
+      ? written.replaceAll(new RegExp(`<@!?${botId}>`, "g"), "").trim()
+      : written;
   if (text === "" && images.length === 0) return undefined;
   const command = COMMAND_FORMAT.exec(text);
   return {
@@ -725,10 +787,12 @@ function messageOf(
     cursor: message.id,
     senderId: message.author.id,
     senderName:
+      message.member?.nick ??
       message.author.global_name ??
       message.author.username ??
       message.author.id,
     text,
+    ...(server ? { chat: message.channel_id } : {}),
     ...(images.length === 0 ? {} : { images }),
     ...(command === null
       ? {}
@@ -744,9 +808,10 @@ function messageOf(
 /** What a menu command in a direct chat is to a channel: the same message as the typed `/command words`, which also asks to be answered. */
 function commandOf(
   interaction: DiscordInteraction,
+  guilds: boolean,
 ): ChannelMessage | undefined {
-  if (interaction.type !== 2 || interaction.guild_id !== undefined)
-    return undefined;
+  if (interaction.type !== 2) return undefined;
+  if (interaction.guild_id !== undefined && !guilds) return undefined;
   const user = interaction.user ?? interaction.member?.user;
   const name = interaction.data?.name;
   if (user === undefined || user.bot === true || name === undefined)
@@ -760,7 +825,11 @@ function commandOf(
     id: interaction.id,
     cursor: interaction.id,
     senderId: user.id,
-    senderName: user.global_name ?? user.username ?? user.id,
+    senderName:
+      interaction.member?.nick ?? user.global_name ?? user.username ?? user.id,
+    ...(interaction.guild_id === undefined
+      ? {}
+      : { chat: interaction.channel_id }),
     text: `/${name}${args === "" ? "" : ` ${args}`}`,
     command: { name: name.toLowerCase(), args },
     callbackId: `${COMMAND_CALLBACK}${interaction.id}/${interaction.token}`,
@@ -771,6 +840,7 @@ function commandOf(
 function menuOf(
   commands: readonly ChannelCommand[],
   warn: (message: string) => void,
+  guilds: boolean,
 ): object[] {
   const seen = new Set<string>();
   const menu: object[] = [];
@@ -792,17 +862,21 @@ function menuOf(
       name,
       description,
       type: 1,
-      // BOT_DM: direct chats with the bot.
-      contexts: [1],
+      // Direct chats with the bot, and the servers too when the channel answers there.
+      contexts: guilds ? [GUILD_CONTEXT, BOT_DM_CONTEXT] : [BOT_DM_CONTEXT],
       options: [{ type: 3, name: "text", description, required: false }],
     });
   }
   return menu;
 }
 
-/** The press of a button in a direct chat, or undefined when the interaction is anything else. */
-function pressOf(press: DiscordInteraction): ChannelCallback | undefined {
-  if (press.type !== 3 || press.guild_id !== undefined) return undefined;
+/** The press of a button in a direct chat (or a server channel, when `guilds` is on), or undefined when the interaction is anything else. */
+function pressOf(
+  press: DiscordInteraction,
+  guilds: boolean,
+): ChannelCallback | undefined {
+  if (press.type !== 3) return undefined;
+  if (press.guild_id !== undefined && !guilds) return undefined;
   const user = press.user ?? press.member?.user;
   const data = press.data?.custom_id;
   if (user === undefined || user.bot === true) return undefined;

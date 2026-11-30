@@ -940,7 +940,7 @@ export function createProduct(options: {
   }):
     | {
         target: StoredTarget;
-        to: { channelId: string; senderId: string };
+        to: { channelId: string; senderId: string; chat?: string };
         speaker: string | undefined;
       }
     | undefined => {
@@ -953,15 +953,20 @@ export function createProduct(options: {
     const target = channelTargetOf(run.conversationId);
     if (typeof mark !== "object" || mark === null || target === undefined)
       return undefined;
-    const { channelId, senderId } = mark as {
+    const { channelId, senderId, chat } = mark as {
       channelId?: unknown;
       senderId?: unknown;
+      chat?: unknown;
     };
     if (typeof channelId !== "string" || typeof senderId !== "string")
       return undefined;
     return {
       target,
-      to: { channelId, senderId },
+      to: {
+        channelId,
+        senderId,
+        ...(typeof chat === "string" ? { chat } : {}),
+      },
       speaker: speakerOf(run.replyId),
     };
   };

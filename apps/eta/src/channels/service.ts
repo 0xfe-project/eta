@@ -996,6 +996,7 @@ export class ChannelService {
         message.senderId,
         senderName,
         input.text,
+        message.chat !== undefined,
       ),
       data: {
         channel: {
@@ -1003,6 +1004,7 @@ export class ChannelService {
           platform: record.platform,
           senderId: message.senderId,
           senderName: nameOf(senderName),
+          ...(message.chat === undefined ? {} : { chat: message.chat }),
         },
       },
     });
@@ -1058,6 +1060,8 @@ export class ChannelService {
         session,
         message.senderId,
         phrase(record.language, "memberGone"),
+        undefined,
+        message.chat,
       );
       return;
     }
@@ -1067,6 +1071,8 @@ export class ChannelService {
         session,
         message.senderId,
         phrase(record.language, "memberUsage", { alias: named.alias }),
+        undefined,
+        message.chat,
       );
       return;
     }
@@ -1104,6 +1110,8 @@ export class ChannelService {
           session,
           message.senderId,
           phrase(record.language, "nothingWaiting"),
+          undefined,
+          message.chat,
         );
       for (const prompt of prompts) {
         const said = prompt(record.language, buttons, !buttons);
@@ -1113,6 +1121,7 @@ export class ChannelService {
           message.senderId,
           said.text,
           said.buttons,
+          message.chat,
         );
       }
       return;
@@ -1129,7 +1138,14 @@ export class ChannelService {
       } catch (error) {
         told = error instanceof Error ? error.message : String(error);
       }
-      await this.#say(reader, session, message.senderId, told);
+      await this.#say(
+        reader,
+        session,
+        message.senderId,
+        told,
+        undefined,
+        message.chat,
+      );
       return;
     }
     if (!buttons && name === "answer") {
@@ -1143,7 +1159,14 @@ export class ChannelService {
       } catch (error) {
         told = error instanceof Error ? error.message : String(error);
       }
-      await this.#say(reader, session, message.senderId, told);
+      await this.#say(
+        reader,
+        session,
+        message.senderId,
+        told,
+        undefined,
+        message.chat,
+      );
       return;
     }
     const known = name === "help" || name === "start";
@@ -1171,6 +1194,8 @@ export class ChannelService {
         "",
         phrase(record.language, "anythingElse", { name: record.name }),
       ].join("\n"),
+      undefined,
+      message.chat,
     );
   }
 
@@ -1206,9 +1231,10 @@ export class ChannelService {
     to: string,
     text: string,
     buttons?: Prompt["buttons"],
+    chat?: string | undefined,
   ): Promise<void> {
     await this.#safely(reader, "sending a message", () =>
-      session.send(to, text, buttons),
+      session.send(to, text, buttons, chat),
     );
   }
 
@@ -1246,7 +1272,7 @@ export class ChannelService {
    */
   reply(
     target: StoredTarget,
-    to: { channelId: string; senderId: string },
+    to: { channelId: string; senderId: string; chat?: string | undefined },
     text: string,
     speaker?: string,
     block?: string,
@@ -1257,7 +1283,7 @@ export class ChannelService {
     const parts = this.#pieces(record, target, text, speaker);
     if (parts.length === 0) return Promise.resolve();
     return this.#enqueue(reader, () =>
-      this.#sendParts(reader, session, to.senderId, parts),
+      this.#sendParts(reader, session, to.senderId, parts, to.chat),
     ).then((failure) => {
       if (failure === undefined) this.#delivered(block, to);
     });
@@ -1729,10 +1755,11 @@ export class ChannelService {
    */
   typing(
     target: StoredTarget,
-    to: { channelId: string; senderId: string },
+    to: { channelId: string; senderId: string; chat?: string | undefined },
   ): () => void {
     if (this.#sessionFor(target, to)?.typing === undefined) return () => {};
-    const key = `${to.channelId}\n${to.senderId}`;
+    // A sender can be waiting for an answer in a server channel and in their direct chat at once.
+    const key = `${to.channelId}\n${to.senderId}${to.chat === undefined ? "" : `\n${to.chat}`}`;
     const held = this.#typing.get(key);
     if (held === undefined) {
       this.#typing.set(key, {
@@ -1753,18 +1780,18 @@ export class ChannelService {
   #beat(
     key: string,
     target: StoredTarget,
-    to: { channelId: string; senderId: string },
+    to: { channelId: string; senderId: string; chat?: string | undefined },
   ): void {
     const entry = this.#typing.get(key);
     const session = this.#sessionFor(target, to);
     if (entry === undefined || session?.typing === undefined) return;
-    this.#unwarned(entry, to.channelId, session.typing(to.senderId));
+    this.#unwarned(entry, to.channelId, session.typing(to.senderId, to.chat));
   }
 
   #untype(
     key: string,
     target: StoredTarget,
-    to: { channelId: string; senderId: string },
+    to: { channelId: string; senderId: string; chat?: string | undefined },
   ): void {
     const entry = this.#typing.get(key);
     if (entry === undefined) return;
@@ -1774,7 +1801,11 @@ export class ChannelService {
     this.#typing.delete(key);
     const session = this.#sessionFor(target, to);
     if (session?.stopTyping !== undefined)
-      this.#unwarned(entry, to.channelId, session.stopTyping(to.senderId));
+      this.#unwarned(
+        entry,
+        to.channelId,
+        session.stopTyping(to.senderId, to.chat),
+      );
   }
 
   /** What sending "typing" did: a failure is warned about once for the entry, with the token cut out. */
@@ -1800,11 +1831,12 @@ export class ChannelService {
     session: ChannelSession,
     to: string,
     parts: readonly string[],
+    chat?: string | undefined,
   ): Promise<string | undefined> {
     return await this.#deliver(reader, "reply", async () => {
       for (const part of parts) {
         if (reader.abort.signal.aborted) return;
-        await session.send(to, part);
+        await session.send(to, part, undefined, chat);
       }
     });
   }
@@ -1996,6 +2028,7 @@ function externalText(
   senderId: string,
   senderName: string,
   text: string,
+  inServer: boolean,
 ): string {
   const body = text
     .split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/)
@@ -2005,7 +2038,8 @@ function externalText(
     senderName === senderId
       ? senderId
       : `${JSON.stringify(nameOf(senderName))} (id ${senderId})`;
-  return `> ${platform} · account ${nameOf(channelName, MAX_NAME)} · from ${from}\n\n${body}`;
+  const where = inServer ? " · in a server channel" : "";
+  return `> ${platform} · account ${nameOf(channelName, MAX_NAME)}${where} · from ${from}\n\n${body}`;
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {

@@ -34,6 +34,12 @@ export interface ChannelMessage {
    * command): the service gives it to `answer` once the sender is let in, as it does a button's.
    */
   callbackId?: string | undefined;
+  /**
+   * Set only when the message came from a server channel (Discord with `guilds` on): the platform's
+   * id of that channel. What is said back to this message goes there; the sender's direct chat is
+   * for a message without it.
+   */
+  chat?: string | undefined;
 }
 
 /** A file's bytes: a picture a sender sent, as the service hands it to the conversation, or a file an agent sends to a sender. */
@@ -105,11 +111,12 @@ interface ChannelPollSession {
   close?: (() => void) | undefined;
   /** Replace the bot's command menu. */
   setCommands: (commands: readonly ChannelCommand[]) => Promise<void>;
-  /** Text to a sender's direct chat, with rows of buttons under it. */
+  /** Text to a sender's direct chat, with rows of buttons under it; to the server channel `chat` when one is given. */
   send: (
     to: string,
     text: string,
     buttons?: readonly (readonly ChannelButton[])[],
+    chat?: string | undefined,
   ) => Promise<void>;
   /** Acknowledge a button press; `text` is shown to the person who pressed it. */
   answer: (callbackId: string, text?: string) => Promise<void>;
@@ -119,9 +126,13 @@ interface ChannelPollSession {
    * Show "typing" in a sender's direct chat for a few seconds; the service sends it again while an
    * agent works. A platform that has no such mark leaves it out.
    */
-  typing?: ((to: string) => Promise<void>) | undefined;
+  typing?:
+    | ((to: string, chat?: string | undefined) => Promise<void>)
+    | undefined;
   /** Take the "typing" mark away, for a platform whose mark does not fade by itself. */
-  stopTyping?: ((to: string) => Promise<void>) | undefined;
+  stopTyping?:
+    | ((to: string, chat?: string | undefined) => Promise<void>)
+    | undefined;
   /**
    * A file to a sender's direct chat, with a plain-text `caption` (empty for none): a picture shown
    * as one when the platform can, otherwise a file. Throws, saying why and never repeating the
