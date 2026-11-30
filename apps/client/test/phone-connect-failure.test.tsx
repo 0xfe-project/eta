@@ -51,6 +51,24 @@ test("a long reply leaves Retry and Scan again on the screen", async () => {
   }
 });
 
+test("a long reply leaves Retry on the desktop's screen", async () => {
+  const app = await open(fixture, {
+    width: 1440,
+    height: 900,
+    locale: "en-US",
+    platform: "macos",
+    storage: {
+      reply: "page",
+      token: "secret-token-0123456789",
+      layout: "desktop",
+    },
+  });
+  await app.waitFor("text:The host answered, but the connection didn't open");
+  const { y, height } = app.layout("label:Retry")!;
+  expect(y).toBeGreaterThanOrEqual(0);
+  expect(y + height).toBeLessThanOrEqual(900);
+});
+
 test("the token field says where the token comes from", async () => {
   const app = await failing("refused", "", "zh-CN");
   await app.waitFor("text:这台主机需要访问令牌");

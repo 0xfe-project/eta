@@ -16,12 +16,13 @@ import { control, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { cardWidth } from "./visuals";
 
-function Mono(props: { children?: string }) {
+function Mono(props: { children?: string; lines?: number }) {
   const fonts = Fonts();
   return (
     <Label
       variant="small"
       tone="muted"
+      lines={props.lines}
       style={{ fontFamily: monoFontFamily(fonts()) }}
     >
       {props.children}
@@ -106,7 +107,9 @@ export function ConnectionError(
             props.error
           }
         >
-          <Mono>{props.error}</Mono>
+          <Mono lines={props.problem === "unknown" ? 3 : undefined}>
+            {props.error}
+          </Mono>
         </If>
       </View>
       <View

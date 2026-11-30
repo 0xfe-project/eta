@@ -1,3 +1,4 @@
+import type { Layout } from "../../src/components";
 import type { HostAddress } from "../../src/services/host";
 import { mount, Storage, View } from "nsh";
 import { Connection } from "../../src/pages/connection";
@@ -7,9 +8,10 @@ import { createHost, Host } from "../../src/services/host";
  * The phone's connection screen on a host whose socket never opens. Storage `reply` is what the
  * host answers when the screen asks why: `unreachable` (nothing answers), `refused` (`/ws` says
  * 401), `other` (`/ws` says 426), `page` (`/ws` says 502 with a whole HTML page), `not-eta` (`/up`
- * says 404). Storage `token` is the token the attempt carries; none when empty.
+ * says 404). Storage `token` is the token the attempt carries; none when empty. Storage
+ * `layout` is the screen's layout, the phone's when empty.
  */
-function Fixture(props: { reply: string; token: string }) {
+function Fixture(props: { reply: string; token: string; layout: Layout }) {
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = String(input instanceof Request ? input.url : input);
     if (props.reply === "unreachable")
@@ -44,7 +46,7 @@ function Fixture(props: { reply: string; token: string }) {
       <View style={{ flex: 1 }}>
         <Connection
           initial={initial}
-          layout="phone"
+          layout={props.layout}
           resuming={false}
           onConnect={(address) => host.start(address)}
         />
@@ -53,7 +55,16 @@ function Fixture(props: { reply: string; token: string }) {
   );
 }
 
-void Promise.all([Storage.getItem("reply"), Storage.getItem("token")]).then(
-  ([reply, token]) =>
-    mount(() => <Fixture reply={reply ?? "unreachable"} token={token ?? ""} />),
+void Promise.all([
+  Storage.getItem("reply"),
+  Storage.getItem("token"),
+  Storage.getItem("layout"),
+]).then(([reply, token, layout]) =>
+  mount(() => (
+    <Fixture
+      reply={reply ?? "unreachable"}
+      token={token ?? ""}
+      layout={layout === "desktop" ? "desktop" : "phone"}
+    />
+  )),
 );
