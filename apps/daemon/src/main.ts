@@ -219,10 +219,9 @@ switch (command) {
   case "install-service": {
     const command = selfCommand();
     try {
-      const definition = await serviceManager({
-        ...DAEMON_UNIT,
-        env: installedEnv(),
-      }).install(command);
+      const definition = await (
+        await serviceManager({ ...DAEMON_UNIT, env: installedEnv() })
+      ).install(command);
       console.log(`Installed ${definition.name} (${definition.path}).`);
     } catch (error) {
       if (process.platform !== "linux") throw error;
@@ -241,7 +240,7 @@ switch (command) {
     break;
   }
   case "uninstall-service": {
-    const definition = await serviceManager(DAEMON_UNIT).uninstall(
+    const definition = await (await serviceManager(DAEMON_UNIT)).uninstall(
       selfCommand(),
     );
     console.log(`Removed ${definition.name}.`);
