@@ -19,6 +19,7 @@ import {
   normalizeCustomHostUrl,
   routeChipLabel,
   setTailscaleServeArgs,
+  syncLocalSessionAuth,
   TAILSCALE_SERVE_CALL_TIMEOUT_MS,
   tailscaleDiagnosticText,
   tailscaleHttpsUrl,
@@ -72,6 +73,12 @@ export function PhonePairing(props: {
   const ts = () => tailscale() ?? addresses()?.tailscaleServe;
   const tsDiagnostic = () => tailscaleDiagnosticText(ts());
   const retryPort = () => alternateTailscalePort(ts());
+  const retrySamePort = () => {
+    const status = ts();
+    if (status?.diagnostic !== "probe-failed") return undefined;
+    const port = status.attemptedPort ?? status.port;
+    return port && port !== 443 ? port : undefined;
+  };
   const canEnableTailscale = () => {
     const status = ts();
     return (
@@ -157,6 +164,9 @@ export function PhonePairing(props: {
         setTailscaleServeArgs(enabled, port),
         { timeoutMs: TAILSCALE_SERVE_CALL_TIMEOUT_MS },
       );
+      if (result.accessToken) {
+        void syncLocalSessionAuth(host, result.accessToken);
+      }
       const merged = mergeTailscaleServeResult(addresses(), result);
       addresses.set(merged);
       tailscale.set(result.tailscaleServe);
@@ -286,14 +296,7 @@ export function PhonePairing(props: {
                     busy={tailscaleBusy() === "enabling"}
                     disabled={tailscaleBusy() === "disabling"}
                     onPress={() =>
-                      void setTailscaleServe(
-                        true,
-                        ts()?.diagnostic === "probe-failed" &&
-                          ts()?.port &&
-                          ts()!.port !== 443
-                          ? ts()!.port
-                          : undefined,
-                      )
+                      void setTailscaleServe(true, retrySamePort())
                     }
                   />
                   <If when={ts()?.magicDnsName && !tsDiagnostic()}>
@@ -347,6 +350,11 @@ export function PhonePairing(props: {
                           void setTailscaleServe(false, ts()?.port)
                         }
                       />
+                    </If>
+                    <If when={ts()?.enabled || ts()?.holderStatus === "ours"}>
+                      <Label variant="caption" tone="muted">
+                        {uiText("tailscaleHttpsTokenHint")}
+                      </Label>
                     </If>
                   </View>
                 )}
@@ -460,6 +468,11 @@ export function PhonePairing(props: {
                 ? uiText("connectLinkCopiedItContainsYour")
                 : uiText("inEtaOnYourPhoneTap")}
             </Label>
+            <If when={ts()?.enabled || ts()?.holderStatus === "ours"}>
+              <Label variant="caption" tone="muted">
+                {uiText("tailscaleHttpsTokenHint")}
+              </Label>
+            </If>
           </If>
           <If when={!qr() && qrBusy()}>
             <Label variant="small" tone="muted">

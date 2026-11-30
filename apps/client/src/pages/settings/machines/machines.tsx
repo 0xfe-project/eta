@@ -44,6 +44,7 @@ import {
   alternateTailscalePort,
   mergeTailscaleServeResult,
   setTailscaleServeArgs,
+  syncLocalSessionAuth,
   TAILSCALE_SERVE_CALL_TIMEOUT_MS,
   tailscaleDiagnosticText,
   tailscaleHttpsUrl,
@@ -374,10 +375,11 @@ function TailscaleHttpsRow(props: {
     (status().enabled ||
       status().holderStatus === "ours" ||
       (status().installed && status().running));
-  const retrySamePort = () =>
-    status().diagnostic === "probe-failed" && status().port !== 443
-      ? status().port
-      : undefined;
+  const retrySamePort = () => {
+    if (status().diagnostic !== "probe-failed") return undefined;
+    const port = status().attemptedPort ?? status().port;
+    return port !== 443 ? port : undefined;
+  };
 
   async function toggle(enabled: boolean, port?: number) {
     if (toggling()) return;
@@ -390,6 +392,9 @@ function TailscaleHttpsRow(props: {
         setTailscaleServeArgs(enabled, port),
         { timeoutMs: TAILSCALE_SERVE_CALL_TIMEOUT_MS },
       );
+      if (result.accessToken) {
+        void syncLocalSessionAuth(host, result.accessToken);
+      }
       props.onChange(mergeTailscaleServeResult(props.addresses, result));
     } catch (err) {
       actionError.set(problemText(err));
@@ -498,6 +503,11 @@ function TailscaleHttpsRow(props: {
               {toggling() === "enabling"
                 ? uiText("tailscaleHttpsEnabling")
                 : uiText("tailscaleHttpsDisabling")}
+            </Label>
+          </If>
+          <If when={status().enabled || status().holderStatus === "ours"}>
+            <Label variant="caption" tone="muted">
+              {uiText("tailscaleHttpsTokenHint")}
             </Label>
           </If>
         </View>

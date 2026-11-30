@@ -1,4 +1,11 @@
+import type { TailscaleServeStatusView } from "@eta/client-contracts";
+import { AUTH_SESSION_PATH } from "@eta/client-contracts";
 import { expect, open, test } from "nsh/test";
+import {
+  alternateTailscalePort,
+  syncLocalSessionAuth,
+  tailscaleDiagnosticText,
+} from "../src/pages/settings/machines/remote-access";
 
 test("loopback-only host hides broken QR code and enables Tailscale HTTPS in one click", async () => {
   const app = await open("./fixtures/phone-pairing.tsx", {
@@ -110,11 +117,18 @@ test("Settings › Machines exposes Tailscale HTTPS status and toggle", async ()
   expect(app.texts()[0]).toContain(
     'machines.setTailscaleServe {"enabled":true}',
   );
+  const enabledText = app.texts().join("\n");
+  expect(enabledText).toContain("Token protection is active");
+  expect(enabledText).toContain("~/.eta/access-token");
+  expect(enabledText).toContain(
+    "pauses remote access without rotating the token",
+  );
 
   await app.press("label:Tailscale HTTPS");
   await app.waitFor(
     'text:machines.addresses {}\nmachines.setTailscaleServe {"enabled":true}\nmachines.setTailscaleServe {"enabled":false}',
   );
+  expect(app.texts().join("\n")).not.toContain("Token protection is active");
 });
 
 test("Chinese locale renders concise zh copy in setup and port-occupied retry", async () => {
@@ -200,6 +214,7 @@ test("probe-failed when holderStatus is ours reports active Serve and offers Tur
   expect(app.texts().join("\n")).toContain(
     "Tailscale Serve is still active on port 443, but HTTPS verification failed",
   );
+  expect(app.texts().join("\n")).toContain("Token protection is active");
 
   // Also exposed in PhonePairing popover, where Turn off Tailscale HTTPS disables it cleanly.
   await app.press("label:Connect phone");
@@ -215,4 +230,150 @@ test("probe-failed when holderStatus is ours reports active Serve and offers Tur
   );
   await app.press("label:Close");
   await app.waitFor("id:tailscale-https-error", { state: "gone" });
+});
+
+test("Chinese locale renders token protection and pause guidance when Tailscale HTTPS is enabled", async () => {
+  const app = await open("./fixtures/phone-pairing.tsx", {
+    width: 1440,
+    height: 900,
+    locale: "zh-CN",
+    urlScheme: "eta://fixture/multi-route",
+  });
+
+  await app.waitFor("text:https://mac.tail.ts.net");
+  const machinesText = app.texts().join("\n");
+  expect(machinesText).toContain("访问令牌保护已开启");
+  expect(machinesText).toContain("~/.eta/access-token");
+  expect(machinesText).toContain("暂停远程访问但不会轮换令牌");
+
+  await app.press("label:连接手机");
+  await app.waitFor("label:Eta 配对码");
+  expect(app.texts().join("\n")).toContain("访问令牌保护已开启");
+});
+
+test("syncLocalSessionAuth posts Bearer token to /auth/session on web with retries and swallows final failure", async () => {
+  const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+  const delays: number[] = [];
+  let attempt = 0;
+
+  const host = {
+    address: () => ({ origin: "http://127.0.0.1:8787" }),
+    setToken: () => {
+      throw new Error("setToken should not be called on web");
+    },
+  };
+
+  const ok = await syncLocalSessionAuth(host, "tok-web-1", {
+    os: "web",
+    fetchFn: (async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(input), init });
+      attempt += 1;
+      if (attempt === 1) throw new Error("network blip");
+      if (attempt === 2) return new Response(null, { status: 503 });
+      return new Response(null, { status: 204 });
+    }) as typeof fetch,
+    sleep: async (ms) => {
+      delays.push(ms);
+    },
+  });
+
+  expect(ok).toBe(true);
+  expect(calls).toHaveLength(3);
+  expect(calls[0]?.url).toBe(`http://127.0.0.1:8787${AUTH_SESSION_PATH}`);
+  expect(calls[0]?.init).toEqual({
+    method: "POST",
+    credentials: "same-origin",
+    headers: { Authorization: "Bearer tok-web-1" },
+  });
+  expect(delays).toEqual([200, 200]);
+
+  // Swallows persistent failures gracefully without throwing.
+  let failAttempts = 0;
+  const failed = await syncLocalSessionAuth(host, "tok-fail-closed", {
+    os: "web",
+    fetchFn: (async () => {
+      failAttempts += 1;
+      return new Response(null, { status: 500 });
+    }) as typeof fetch,
+    sleep: async () => {},
+  });
+  expect(failed).toBe(false);
+  expect(failAttempts).toBe(3);
+
+  // Missing token is a no-op.
+  expect(
+    await syncLocalSessionAuth(host, undefined, {
+      os: "web",
+      fetchFn: (() => {
+        throw new Error("should not fetch without token");
+      }) as unknown as typeof fetch,
+    }),
+  ).toBe(false);
+});
+
+test("syncLocalSessionAuth calls host.setToken on non-web without fetching", async () => {
+  const tokens: string[] = [];
+  const host = {
+    address: () => ({ origin: "http://127.0.0.1:8787" }),
+    setToken: (token: string) => tokens.push(token),
+  };
+
+  const ok = await syncLocalSessionAuth(host, "tok-native-1", {
+    os: "macos",
+    fetchFn: (() => {
+      throw new Error("fetch should not be called on non-web");
+    }) as unknown as typeof fetch,
+  });
+
+  expect(ok).toBe(true);
+  expect(tokens).toEqual(["tok-native-1"]);
+});
+
+test("attemptedPort overrides configured port in diagnostics and alternateTailscalePort", () => {
+  const base: TailscaleServeStatusView = {
+    installed: true,
+    running: true,
+    magicDnsName: "mac.tail.ts.net",
+    httpsCapable: true,
+    enabled: false,
+    activeUrl: null,
+    port: 443,
+    holderStatus: "none",
+  };
+
+  const occupied8443: TailscaleServeStatusView = {
+    ...base,
+    port: 443,
+    attemptedPort: 8443,
+    diagnostic: "port-occupied",
+  };
+  expect(tailscaleDiagnosticText(occupied8443)).toContain("8443");
+  expect(alternateTailscalePort(occupied8443)).toBeUndefined();
+
+  const occupied443: TailscaleServeStatusView = {
+    ...base,
+    port: 8443,
+    attemptedPort: 443,
+    diagnostic: "port-occupied",
+  };
+  expect(tailscaleDiagnosticText(occupied443)).toContain("443");
+  expect(alternateTailscalePort(occupied443)).toBe(8443);
+
+  const probeFailedRolledBack: TailscaleServeStatusView = {
+    ...base,
+    port: 443,
+    attemptedPort: 8443,
+    diagnostic: "probe-failed",
+    holderStatus: "none",
+  };
+  expect(tailscaleDiagnosticText(probeFailedRolledBack)).toContain("8443");
+
+  const probeFailedActive: TailscaleServeStatusView = {
+    ...base,
+    port: 443,
+    attemptedPort: 8443,
+    diagnostic: "probe-failed",
+    holderStatus: "ours",
+  };
+  expect(tailscaleDiagnosticText(probeFailedActive)).toContain("8443");
 });

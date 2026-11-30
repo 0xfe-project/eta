@@ -241,7 +241,7 @@ export function createHost(options: HostOptions = {}) {
       return;
     }
     wire = new Wire({
-      open: (events) => open(next, events),
+      open: (events) => open(untracked(address) ?? next, events),
       store: {
         getState: () => untracked(state),
         setState: (update) =>
@@ -278,6 +278,14 @@ export function createHost(options: HostOptions = {}) {
     });
     wire.connect();
     subscriptionWire.set(wire);
+  }
+
+  function setToken(token: string) {
+    const current = untracked(address);
+    if (!current || current.token === token) return;
+    const updated = { ...current, token };
+    address.set(updated);
+    upgrades.start(updated);
   }
 
   /**
@@ -395,6 +403,7 @@ export function createHost(options: HostOptions = {}) {
     hasConnected,
     everConnected,
     start,
+    setToken,
     subscriptionWire,
     section,
     list,
