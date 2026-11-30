@@ -5,9 +5,12 @@
 import type { MachineResults } from "@eta/client-contracts";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
+import { hostname } from "node:os";
 import { describe, expect, it } from "vitest";
+import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import {
   readTailscaleServePreference,
+  RemoteAccess,
   TAILSCALE_SERVE_SETTING_KEY,
 } from "../src/machines/remote-access";
 import { MachineStore } from "../src/machines/store";
@@ -331,6 +334,7 @@ describe("machines.setTailscaleServe", () => {
     expect(host.tokenFile).toBeDefined();
     const token = (await readFile(host.tokenFile!, "utf8")).trim();
     expect(token.length).toBeGreaterThanOrEqual(16);
+    expect(enabled.accessToken).toBe(token);
     expect((await fetch(`http://127.0.0.1:${host.port}/version`)).status).toBe(
       401,
     );
@@ -410,6 +414,7 @@ describe("machines.setTailscaleServe", () => {
       enabled: false,
     })) as MachineResults["setTailscaleServe"];
     expect(disabled.ok).toBe(true);
+    expect(disabled.accessToken).toBeUndefined();
     expect(disabled.preferredUrl).toBeNull();
     expect(disabled.tailscaleServe.enabled).toBe(false);
     expect(disabled.tailscaleServe.activeUrl).toBeNull();
@@ -436,6 +441,7 @@ describe("machines.setTailscaleServe", () => {
       enabled: true,
     })) as MachineResults["setTailscaleServe"];
     expect(result.ok).toBe(false);
+    expect(result.accessToken).toBeUndefined();
     expect(result.tailscaleServe.diagnostic).toBe("https-disabled");
     expect(result.tailscaleServe.httpsCapable).toBe(false);
     expect(result.tailscaleServe.error).toContain(
@@ -567,6 +573,9 @@ describe("machines.setTailscaleServe", () => {
     expect(res2.tailscaleServe.error).toContain("rollback failed");
     // Rollback failed -> Serve might still be forwarding -> Token Gate MUST stay ON!
     expect(w2.host.tokenFile).toBeDefined();
+    expect(res2.accessToken).toBe(
+      (await readFile(w2.host.tokenFile!, "utf8")).trim(),
+    );
 
     // Subsequent addresses() call also reflects the active un-rolled-back route.
     const afterBadRollback = (await w2.client.call(
@@ -944,5 +953,176 @@ describe("the token gate never opens while a Serve route forwards here", () => {
       "https://box.tail1234.ts.net",
     );
     client2.close();
+  });
+});
+
+describe("defaultDaemonUrl vs defaultPhoneUrl and fail() port reporting", () => {
+  const memorySettings = (): SettingStore => {
+    const db = openDatabase(":memory:");
+    applyMigrations(db, loadMigrations());
+    return new SettingStore(db);
+  };
+
+  it("preserves direct tailnet / bound URLs for daemons on non-loopback binds while phones prefer HTTPS", async () => {
+    const fake = fakeTailscale();
+    const ra = new RemoteAccess({
+      settings: memorySettings(),
+      hostname: "0.0.0.0",
+      port: () => 8787,
+      hostId: () => "host-1",
+      publicUrl: "https://eta.example.com",
+      tailscale: fake.tailscale,
+      probe: async () => true,
+      onCloudVm: false,
+      changed: () => undefined,
+      warn: () => undefined,
+    });
+    const enabled = await ra.setTailscaleServe({ enabled: true });
+    expect(enabled.ok).toBe(true);
+
+    // 0.0.0.0 + Tailscale Serve: daemon uses direct tailnet HTTP (preserves whois), phone uses preferredUrl.
+    expect(await ra.defaultDaemonUrl()).toBe("http://box.tail1234.ts.net:8787");
+    expect(await ra.defaultPhoneUrl()).toBe("https://eta.example.com");
+
+    // 0.0.0.0 without Tailscale: daemon falls back to OS hostname.
+    const noTs = new RemoteAccess({
+      settings: memorySettings(),
+      hostname: "0.0.0.0",
+      port: () => 8787,
+      hostId: () => "host-1",
+      publicUrl: "https://eta.example.com",
+      onCloudVm: false,
+      changed: () => undefined,
+      warn: () => undefined,
+    });
+    expect(await noTs.defaultDaemonUrl()).toBe(`http://${hostname()}:8787`);
+    expect(await noTs.defaultPhoneUrl()).toBe("https://eta.example.com");
+
+    // Specific tailnet IP with IPv6-only Tailscale (no dnsName): brackets IPv6.
+    const ipv6Only = fakeTailscale({
+      dnsName: "",
+      addresses: ["fd7a:115c:a1e0::1"],
+    });
+    const raIpv6 = new RemoteAccess({
+      settings: memorySettings(),
+      hostname: "fd7a:115c:a1e0::1",
+      port: () => 8787,
+      hostId: () => "host-1",
+      tailscale: ipv6Only.tailscale,
+      onCloudVm: false,
+      changed: () => undefined,
+      warn: () => undefined,
+    });
+    expect(await raIpv6.defaultDaemonUrl()).toBe(
+      "http://[fd7a:115c:a1e0::1]:8787",
+    );
+  });
+
+  it("falls back to publicUrl or active Tailscale Serve for daemons on loopback binds", async () => {
+    const fake = fakeTailscale();
+    const w = await world({
+      tailscale: fake.tailscale,
+      tailscaleProbe: async () => true,
+      onCloudVm: false,
+    });
+
+    // Loopback with no publicUrl and no active Serve -> loopback fallback.
+    const before = (await w.client.call(
+      "machines",
+      "enroll",
+      {},
+    )) as MachineResults["enroll"];
+    expect(before.url).toBe(`http://127.0.0.1:${w.host.port}`);
+
+    // Loopback with active Tailscale Serve -> both enroll and phoneLink use Tailscale HTTPS.
+    await w.client.call("machines", "setTailscaleServe", { enabled: true });
+    const withServe = (await w.client.call(
+      "machines",
+      "enroll",
+      {},
+    )) as MachineResults["enroll"];
+    expect(withServe.url).toBe("https://box.tail1234.ts.net");
+    const phoneWithServe = (await w.client.call(
+      "machines",
+      "phoneLink",
+      {},
+    )) as MachineResults["phoneLink"];
+    expect(phoneWithServe.url).toBe("https://box.tail1234.ts.net");
+
+    // Loopback with explicit --public-url -> prefers --public-url over Tailscale Serve.
+    const wPub = await world({
+      publicUrl: "https://eta.example.com/sub",
+      tailscale: fake.tailscale,
+      tailscaleProbe: async () => true,
+      onCloudVm: false,
+    });
+    await wPub.client.call("machines", "setTailscaleServe", { enabled: true });
+    const withPub = (await wPub.client.call(
+      "machines",
+      "enroll",
+      {},
+    )) as MachineResults["enroll"];
+    expect(withPub.url).toBe("https://eta.example.com");
+  });
+
+  it("reports configured port and attemptedPort on fail() and failDisable(), with accessToken when fail-closed", async () => {
+    const other = await occupyTcpPort();
+    try {
+      const fake = fakeTailscale({
+        serveStatus: {
+          Web: {
+            "box.tail1234.ts.net:8443": {
+              Handlers: {
+                "/": { Proxy: `http://127.0.0.1:${other.port}` },
+              },
+            },
+          },
+        },
+      });
+      const w = await world({
+        tailscale: fake.tailscale,
+        tailscaleProbe: async () => true,
+        onCloudVm: false,
+      });
+
+      // Enable on port 443 first.
+      const enabled = (await w.client.call("machines", "setTailscaleServe", {
+        enabled: true,
+        port: 443,
+      })) as MachineResults["setTailscaleServe"];
+      expect(enabled.ok).toBe(true);
+      expect(enabled.tailscaleServe.port).toBe(443);
+      expect(enabled.tailscaleServe.attemptedPort).toBeUndefined();
+      const token = (await readFile(w.host.tokenFile!, "utf8")).trim();
+      expect(enabled.accessToken).toBe(token);
+
+      // Attempt to switch to occupied port 8443 -> port remains 443, attemptedPort is 8443, accessToken included.
+      const conflict = (await w.client.call("machines", "setTailscaleServe", {
+        enabled: true,
+        port: 8443,
+      })) as MachineResults["setTailscaleServe"];
+      expect(conflict.ok).toBe(false);
+      expect(conflict.tailscaleServe.port).toBe(443);
+      expect(conflict.tailscaleServe.attemptedPort).toBe(8443);
+      expect(conflict.tailscaleServe.diagnostic).toBe("port-occupied");
+      expect(conflict.accessToken).toBe(token);
+
+      // Fail disable targeting another port -> port remains 443, attemptedPort is 8443, accessToken included.
+      fake.failDisableOn([443]);
+      const failedDisable = (await w.client.call(
+        "machines",
+        "setTailscaleServe",
+        {
+          enabled: false,
+          port: 8443,
+        },
+      )) as MachineResults["setTailscaleServe"];
+      expect(failedDisable.ok).toBe(false);
+      expect(failedDisable.tailscaleServe.port).toBe(443);
+      expect(failedDisable.tailscaleServe.attemptedPort).toBe(8443);
+      expect(failedDisable.accessToken).toBe(token);
+    } finally {
+      await other.close();
+    }
   });
 });

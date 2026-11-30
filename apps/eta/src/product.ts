@@ -1661,7 +1661,8 @@ export function createProduct(options: {
               // The limit may have moved: runs that were waiting for a slot can start.
               taskRunner.pump();
             },
-            defaultUrl: async () => await remoteAccess.defaultUrl(),
+            defaultUrl: async () => await remoteAccess.defaultDaemonUrl(),
+            phoneUrl: async () => await remoteAccess.defaultPhoneUrl(),
             addresses: async () => await remoteAccess.addresses(),
             setTailscaleServe: async (input) =>
               await remoteAccess.setTailscaleServe(input),

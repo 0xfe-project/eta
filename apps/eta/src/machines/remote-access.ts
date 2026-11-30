@@ -336,12 +336,51 @@ export class RemoteAccess {
     return await this.#buildAddresses(status);
   }
 
-  /** Best default URL for phone pairing / daemon enrollment when no explicit URL was passed. */
-  async defaultUrl(): Promise<string> {
+  /** Best default URL for phone pairing when no explicit URL was passed. */
+  async defaultPhoneUrl(): Promise<string> {
     const info = await this.addresses();
     return (
       info.preferredUrl ?? boundFallbackUrlOf(this.#hostname, this.#port())
     );
+  }
+
+  /**
+   * Best default URL for daemon enrollment / SSH install when no explicit URL was passed.
+   *
+   * On non-loopback binds this preserves direct tailnet / bound HTTP addressing so Tailscale
+   * `whois` own-node identification keeps working (Tailscale Serve proxies from 127.0.0.1).
+   * On loopback binds, falls back to `--public-url` or active Tailscale Serve so remote daemons
+   * get a reachable address instead of `127.0.0.1`.
+   */
+  async defaultDaemonUrl(): Promise<string> {
+    const port = this.#port();
+    const bound = this.#hostname;
+    if (isLoopbackHost(bound)) {
+      return (
+        this.#explicitPublicUrl ??
+        this.#activeUrl ??
+        boundFallbackUrlOf(bound, port)
+      );
+    }
+    const status = await this.#tailscale?.status();
+    if (
+      status !== undefined &&
+      (isWildcardHost(bound) ||
+        status.self.addresses.includes(normalizeHostname(bound)))
+    ) {
+      const name = status.self.dnsName || status.self.addresses[0];
+      if (name !== undefined && name !== "") {
+        return `http://${formatHostForUrl(name)}:${port}`;
+      }
+    }
+    return boundFallbackUrlOf(bound, port);
+  }
+
+  #activeAccessToken(): { accessToken: string } | Record<string, never> {
+    if (this.#access?.gated && this.#access.token !== undefined) {
+      return { accessToken: this.#access.token };
+    }
+    return {};
   }
 
   /** Enable or disable Tailscale HTTPS (`tailscale serve`) and persist the choice. */
@@ -437,7 +476,8 @@ export class RemoteAccess {
         httpsCapable: details.httpsCapable,
         enabled: this.#enabled,
         activeUrl: this.#activeUrl,
-        port: servePort,
+        port: this.#servePort,
+        ...(servePort === this.#servePort ? {} : { attemptedPort: servePort }),
         ...(details.holderStatus === undefined
           ? {}
           : { holderStatus: details.holderStatus }),
@@ -449,6 +489,7 @@ export class RemoteAccess {
         tailscaleServe,
         routes: addr.routes,
         preferredUrl: addr.preferredUrl,
+        ...this.#activeAccessToken(),
       };
     };
 
@@ -663,6 +704,7 @@ export class RemoteAccess {
       tailscaleServe: addr.tailscaleServe,
       routes: addr.routes,
       preferredUrl: addr.preferredUrl,
+      ...this.#activeAccessToken(),
     };
   }
 
@@ -689,11 +731,16 @@ export class RemoteAccess {
         ok: false,
         tailscaleServe: {
           ...addr.tailscaleServe,
+          port: this.#servePort,
+          ...(servePort === this.#servePort
+            ? {}
+            : { attemptedPort: servePort }),
           diagnostic,
           error: message,
         },
         routes: addr.routes,
         preferredUrl: addr.preferredUrl,
+        ...this.#activeAccessToken(),
       };
     };
 
@@ -752,6 +799,7 @@ export class RemoteAccess {
       tailscaleServe: addr.tailscaleServe,
       routes: addr.routes,
       preferredUrl: addr.preferredUrl,
+      ...this.#activeAccessToken(),
     };
   }
 

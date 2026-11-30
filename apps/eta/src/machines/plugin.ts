@@ -32,8 +32,10 @@ export interface MachinesDeps {
   removePreview: (machineId: string) => MachineRemovePreview;
   remove: (machineId: string) => Promise<MachineRemoveResult>;
   changed: () => void;
-  /** Where a daemon or phone should dial when the caller does not say: best reachable address. */
+  /** Where a daemon should dial when the caller does not say: best daemon-reachable address. */
   defaultUrl: () => Promise<string>;
+  /** Where a phone should dial when the caller does not say; defaults to `defaultUrl`. */
+  phoneUrl?: (() => Promise<string>) | undefined;
   /** All reachable addresses & Tailscale HTTPS status for this host. */
   addresses: () => Promise<MachineResults["addresses"]>;
   /** Toggle Tailscale HTTPS (`tailscale serve`) on this host. */
@@ -76,10 +78,14 @@ export function machinesPlugin(deps: MachinesDeps, applied: () => void) {
     build: deps.hub.buildOf(machine),
   });
 
-  const urlFor = async (asked: string | undefined, action: string) =>
+  const urlFor = async (
+    asked: string | undefined,
+    action: string,
+    fallback: () => Promise<string> = deps.defaultUrl,
+  ) =>
     originOf(
       asked === undefined || asked.trim() === ""
-        ? await deps.defaultUrl()
+        ? await fallback()
         : asked.trim(),
       action,
     );
@@ -137,6 +143,7 @@ export function machinesPlugin(deps: MachinesDeps, applied: () => void) {
           const url = await urlFor(
             new Args(call).optionalString("url"),
             "phoneLink",
+            deps.phoneUrl ?? deps.defaultUrl,
           );
           const token =
             typeof deps.accessToken === "function"
