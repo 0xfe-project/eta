@@ -81,7 +81,7 @@ describe("the generated table", () => {
     const cpa = join(await tempDir(), "cli-proxy-api");
     writeFileSync(cpa, "cpa");
 
-    const entry = await writeEmbedded({
+    const [entry, ...workers] = await writeEmbedded({
       out,
       web: await web(),
       daemons,
@@ -105,8 +105,16 @@ describe("the generated table", () => {
     expect(packed.length).toBeLessThan(build.length);
     expect(Bun.zstdDecompressSync(packed).toString()).toBe(build);
 
+    // Each worker an entry beside the host's, which the table finds relative to the host.
+    expect(workers.map((path) => path.split(/[\\/]/).at(-1))).toEqual([
+      "extract-worker.ts",
+    ]);
+    expect(text).toContain(
+      '"extract": new URL("./extract-worker.ts", import.meta.url).href',
+    );
+
     // The table before the host: this order is what makes it visible to the host's modules.
-    const generated = readFileSync(entry, "utf8").replaceAll("\\\\", "/");
+    const generated = readFileSync(entry!, "utf8").replaceAll("\\\\", "/");
     expect(generated.indexOf("embedded.ts")).toBeLessThan(
       generated.indexOf("src/main.ts"),
     );

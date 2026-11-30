@@ -38,6 +38,11 @@ export interface Embedded {
   files: Readonly<Record<string, string>>;
   /** For each directory that gets unpacked, a hash of what is in it. */
   digests: Readonly<Record<string, string>>;
+  /**
+   * The worker modules compiled in as entries of their own, by name, as URLs a `Worker` takes
+   * (`embed.ts`'s `WORKERS`). Absent in a table that carries none.
+   */
+  workers?: Readonly<Record<string, string>>;
 }
 
 /** Where a checkout keeps the files every host reads, by the first segment of their names. */
@@ -59,6 +64,13 @@ export function resource(name: string): string {
   if (path === undefined) throw new Error(`no resource named ${name}`);
   return path;
 }
+
+/**
+ * The URL of the worker module `name` inside the executable; undefined when run from source,
+ * where the library finds its own beside it (and with a table that carries no workers).
+ */
+export const workerUrl = (name: string): string | undefined =>
+  embedded?.workers?.[name];
 
 /** The names of the files in `dir`, sorted. */
 export function resourceNames(dir: string): string[] {
