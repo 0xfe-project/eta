@@ -166,6 +166,66 @@ async function remote(respond: Parameters<typeof room>[0]) {
 }
 
 describe("a task run", () => {
+  it("reads only its currently linked group and checks membership on each call", async () => {
+    let r!: Room;
+    let taskId = "";
+    let nextGroup = "";
+    let outsideGroup = "";
+    const results: string[] = [];
+    r = await room((request) => {
+      if (!isRun(request)) return say("ok");
+      if (request.lastRole === "toolResult") {
+        results.push(request.last);
+        if (results.length > 4) return say("finished");
+        if (results.length === 1)
+          r.w.host.product.board.link(taskId, nextGroup, {
+            kind: "user",
+            agentId: null,
+          });
+        if (results.length === 2)
+          r.w.host.product.board.link(taskId, outsideGroup, {
+            kind: "user",
+            agentId: null,
+          });
+        if (results.length === 3)
+          r.w.host.product.board.link(taskId, null, {
+            kind: "user",
+            agentId: null,
+          });
+        if (results.length === 4)
+          return call("finish_task", { summary: "done" });
+      }
+      return call("conversation_info", {});
+    });
+    const bob = await r.w.agent("Bob");
+    const next = await r.w.group(r.project.id, [r.ada.id, bob.id], "second");
+    const outside = await r.w.group(r.project.id, [bob.id], "private");
+    nextGroup = next.id;
+    outsideGroup = outside.id;
+    await r.w.client.call("conversations", "update", {
+      conversationId: r.group.id,
+      goal: "first goal",
+      decided: "first decision",
+    });
+    await r.w.client.call("conversations", "update", {
+      conversationId: next.id,
+      goal: "second goal",
+      decided: "second decision",
+    });
+    taskId = make(r, "read group").id;
+    await until(() => reviewed(r.w, taskId));
+    expect(results[0]).toContain("first goal");
+    expect(results[0]).toContain("first decision");
+    expect(results[1]).toContain("second goal");
+    expect(results[1]).toContain("second decision");
+    expect(results[1]).toContain("Bob");
+    expect(results[1]).not.toContain("first goal");
+    expect(results[2]).toContain("not a member");
+    expect(results[2]).not.toContain("private");
+    expect(results[3]).toContain("not linked");
+    expect(r.requests.find(isRun)!.tools).toContain("conversation_info");
+    expect(r.requests.find(isRun)!.tools).not.toContain("mention");
+  });
   it("counts streamed activity as liveness for 20 s, and polls the sequence once it is older", () => {
     const now = Date.now();
     expect(streamActivityCoversPoll(0, now)).toBe(false);

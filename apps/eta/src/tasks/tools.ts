@@ -78,6 +78,8 @@ export interface TaskToolDeps {
   /** Where the executor's questions go to the agent that made the task first. */
   asks?: Pick<TaskAsks, "answer" | "escalate">;
   workspaceFor: WorkspaceChoice;
+  /** Describe a linked group only when this agent is still a member. */
+  groupInfo: (conversationId: string, agentId: string) => string;
   captain?: {
     isCaptain: (agentId: string) => boolean;
   };
@@ -828,6 +830,24 @@ function runTools(
     return run;
   };
 
+  const groupInfo = defineTool({
+    name: "conversation_info",
+    description:
+      "Read the goal, decisions and members of the group currently linked to this task. " +
+      "This does not include the conversation transcript.",
+    parameters: Type.Object({}, { additionalProperties: false }),
+    execute() {
+      try {
+        const conversationId = task().conversationId;
+        if (conversationId === null)
+          throw new Error("This task is not linked to a group conversation.");
+        return text(deps.groupInfo(conversationId, who.agentId));
+      } catch (error) {
+        return failure(error);
+      }
+    },
+  });
+
   const update = defineTool({
     name: "update_task",
     label: "update_task",
@@ -1018,6 +1038,7 @@ function runTools(
   return [
     toKernelTool(list, none),
     toKernelTool(get, none),
+    toKernelTool(groupInfo, none),
     toKernelTool(update, none),
     toKernelTool(subtask, none),
     toKernelTool(comment, none),
