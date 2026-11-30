@@ -806,6 +806,30 @@ describe("reading", () => {
 });
 
 describe("answering back", () => {
+  it("has no server channel for a WeChat message: its mark has no chat, and the answer and a command reply go to the sender as before", async () => {
+    const { models } = scriptedModels(() => say("Nothing urgent today."));
+    const t = await setup(gateway(), {}, { models });
+    await t.add();
+    await t.channels.tick();
+    t.gw.push(dm(1, ANN, "hello"), dm(2, ANN, "/pending"));
+    await t.channels.tick();
+    await until(() => t.external().length === 1);
+    await until(() => t.gw.sent().length === 2);
+    expect(t.external()[0]!.text.split("\n")[0]).toBe(
+      "> weixin · account My WeChat · from ann@im.wechat",
+    );
+    expect(t.external()[0]!.data.channel).not.toHaveProperty("chat");
+    expect(
+      t.gw
+        .sent()
+        .map((sent) => [sent.to, sent.text])
+        .sort(),
+    ).toEqual([
+      [ANN, "Nothing is waiting for you."],
+      [ANN, "Nothing urgent today."],
+    ]);
+  });
+
   it("sends the agent's reply to the sender, with the latest context_token of that sender", async () => {
     const { models } = scriptedModels(() => say("Nothing urgent today."));
     const t = await setup(gateway(), {}, { models });

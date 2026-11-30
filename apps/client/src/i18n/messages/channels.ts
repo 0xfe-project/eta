@@ -1,7 +1,7 @@
 export const channelsMessages = {
   channelsHint: [
-    "Direct messages to a Telegram or WeChat bot, written into a group or Captain's conversation",
-    "给 Telegram 或微信 bot 的私聊，写进一个群或 Captain 主对话",
+    "Direct messages to a Telegram, WeChat or Discord bot, written into a group or Captain's conversation",
+    "给 Telegram、微信或 Discord bot 的私聊，写进一个群或 Captain 主对话",
   ],
   channelsAdd: ["Add channel", "添加渠道"],
   channelsLoading: ["Loading chat channels", "正在读取即时通讯渠道"],
@@ -11,8 +11,8 @@ export const channelsMessages = {
   ],
   channelsEmptyTitle: ["No chat channels", "还没有即时通讯渠道"],
   channelsEmptyHint: [
-    "A channel lets the people on its allow list message a Telegram or WeChat bot and have the message written into a group or Captain's conversation.",
-    "渠道让白名单里的人给 Telegram 或微信 bot 发私聊，消息会写进一个群或 Captain 主对话。",
+    "A channel lets the people on its allow list message a Telegram, WeChat or Discord bot and have the message written into a group or Captain's conversation.",
+    "渠道让白名单里的人给 Telegram、微信或 Discord bot 发私聊，消息会写进一个群或 Captain 主对话。",
   ],
   channelTargetCaptain: ["Captain's conversation", "Captain 主对话"],
   channelRowTarget: ["Writes to {{target}}", "写入 {{target}}"],
@@ -139,6 +139,27 @@ export const channelsMessages = {
     "A WeChat user id ends in @im.wechat.",
     "微信用户 id 以 @im.wechat 结尾。",
   ],
+  channelPlatformDiscord: ["Discord", "Discord"],
+  channelNamePlaceholderDiscord: [
+    "For example: My Discord",
+    "例如：我的 Discord",
+  ],
+  channelTokenHintDiscord: [
+    "From the Bot page of your application in the Discord Developer Portal (Reset Token). No privileged intent needs switching on unless you turn on server channels. It is sealed on the host and never shown again.",
+    "在 Discord 开发者门户里你的应用的 Bot 页获得（Reset Token）。不开启服务器频道就不需要开启任何特权 intent。它在 host 上加密保存，之后不再显示。",
+  ],
+  channelSendersHintDiscord: [
+    "Only direct messages from these Discord user ids are read. To find your id, turn on Developer Mode (Settings, Advanced), then right-click your profile and choose Copy User ID. The bot must be in a server you are in before you can message it.",
+    "只读取这些 Discord 用户 id 的私信。查自己的 id：在设置的高级里打开开发者模式，再右键自己的头像，选复制用户 ID。bot 需要先加入你所在的服务器，你才能给它发私信。",
+  ],
+  channelSenderPlaceholderDiscord: [
+    "Discord user id, for example 123456789012345678",
+    "Discord 用户 id，例如 123456789012345678",
+  ],
+  channelSenderInvalidDiscord: [
+    "A Discord user id is a number of 17 to 20 digits.",
+    "Discord 用户 id 是 17 到 20 位数字。",
+  ],
   channelBaseUrl: ["Gateway address", "网关地址"],
   channelBaseUrlHint: [
     "The WeChat gateway the token was issued for. Keep the default unless your token came with another address. It must be https and under weixin.qq.com.",
@@ -212,6 +233,11 @@ export const channelsMessages = {
   channelMirrorHint: [
     "Also sends the conversation's agent replies, agent files, Captain posts and your messages to every allowed sender, plus messages from other channels. A channel never gets its own messages back. Only new content is sent.",
     "开启后，对话里 agent 的回复和文件、Captain 的发言、你的消息和其他渠道的消息，都会发给白名单里的每个账号。渠道自己的消息不会发回给它。只发送开启之后的内容。",
+  ],
+  channelGuilds: ["Answer in server channels", "在服务器频道里回答"],
+  channelGuildsHint: [
+    "Also answers when an allowed sender @-mentions the bot in a server channel. Turn on Message Content Intent for the bot in the Discord Developer Portal first: without it Discord disconnects the bot, direct messages included. The reply goes to the channel and everyone there sees it, so use this only in a private server.",
+    "允许名单里的人在服务器频道里 @ 机器人时，机器人也会回答。需要先在 Discord 开发者后台为机器人打开 Message Content Intent，否则 Discord 会断开机器人的连接，私信也一并不能用。回复会发在频道里，频道里所有人都看得到，只建议用在私人服务器。",
   ],
   channelEnableNow: ["Enable now", "立即启用"],
   channelEnableNeedsSenders: [
