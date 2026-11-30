@@ -498,7 +498,7 @@ export function Connection(props: {
                           : uiText("thePhoneIsOnlyAScreen")}
                       </Label>
                       <If when={remoteFailure() && detail()}>
-                        <Label variant="caption" tone="muted">
+                        <Label variant="caption" tone="muted" lines={3}>
                           {detail()}
                         </Label>
                       </If>

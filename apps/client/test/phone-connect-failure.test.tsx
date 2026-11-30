@@ -42,6 +42,15 @@ test("a refusal it can't name shows the host's reply as received", async () => {
   expect(app.shows("text:GET /ws: HTTP 426 Upgrade Required")).toBe(true);
 });
 
+test("a long reply leaves Retry and Scan again on the screen", async () => {
+  const app = await failing("page", "secret-token-0123456789");
+  await app.waitFor("text:The host answered, but the connection didn't open");
+  for (const label of ["Retry", "Scan again"]) {
+    const { y, height } = app.layout(`label:${label}`)!;
+    expect(y + height).toBeLessThanOrEqual(844);
+  }
+});
+
 test("the token field says where the token comes from", async () => {
   const app = await failing("refused", "", "zh-CN");
   await app.waitFor("text:这台主机需要访问令牌");

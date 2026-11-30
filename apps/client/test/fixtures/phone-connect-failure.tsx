@@ -6,8 +6,8 @@ import { createHost, Host } from "../../src/services/host";
 /**
  * The phone's connection screen on a host whose socket never opens. Storage `reply` is what the
  * host answers when the screen asks why: `unreachable` (nothing answers), `refused` (`/ws` says
- * 401), `other` (`/ws` says 426), `not-eta` (`/up` says 404). Storage `token` is the token the
- * attempt carries; none when empty.
+ * 401), `other` (`/ws` says 426), `page` (`/ws` says 502 with a whole HTML page), `not-eta` (`/up`
+ * says 404). Storage `token` is the token the attempt carries; none when empty.
  */
 function Fixture(props: { reply: string; token: string }) {
   globalThis.fetch = (async (input: string | URL | Request) => {
@@ -18,6 +18,11 @@ function Fixture(props: { reply: string; token: string }) {
       return props.reply === "not-eta"
         ? new Response("missing", { status: 404 })
         : new Response("ok");
+    if (props.reply === "page")
+      return new Response(
+        `<html><body>${"<p>Bad gateway</p>".repeat(200)}</body></html>`,
+        { status: 502 },
+      );
     return props.reply === "refused"
       ? new Response("unauthorized", { status: 401 })
       : new Response("Upgrade Required", { status: 426 });

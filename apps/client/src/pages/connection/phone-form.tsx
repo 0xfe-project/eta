@@ -75,7 +75,7 @@ export function PhoneConnectionForm(props: {
               <Label variant="title">{props.remoteTitle}</Label>
               <Label tone="mutedInk">{props.remoteReason}</Label>
               <If when={props.remoteDetail}>
-                <Label variant="caption" tone="muted">
+                <Label variant="caption" tone="muted" lines={3}>
                   {props.remoteDetail}
                 </Label>
               </If>
@@ -93,7 +93,7 @@ export function PhoneConnectionForm(props: {
             <Label variant="title">{props.remoteTitle}</Label>
             <Label tone="mutedInk">{props.remoteReason}</Label>
             <If when={props.remoteDetail}>
-              <Label variant="caption" tone="muted">
+              <Label variant="caption" tone="muted" lines={3}>
                 {props.remoteDetail}
               </Label>
             </If>
