@@ -1,4 +1,5 @@
-
+import type { LookupAddress } from "node:dns";
+import type { IncomingMessage } from "node:http";
 import type { IconCache } from "./icon-cache";
 /**
  * Plugin logos for the market: the host fetches them, so the client never contacts a catalog's
@@ -10,32 +11,15 @@ import type { IconCache } from "./icon-cache";
  * site's, not the plugin's. A result, and a miss, is kept in memory for a day.
  */
 import { Buffer } from "node:buffer";
-
+import { lookup } from "node:dns/promises";
 import { readFile, realpath, stat } from "node:fs/promises";
-
+import http from "node:http";
+import https from "node:https";
+import { isIP } from "node:net";
 import { extname, isAbsolute, resolve, sep } from "node:path";
 import { fitImage } from "../images/fit";
 import { viaProxy } from "./git";
 import { fitIco } from "./ico";
-
-/** Check if a string is an IP address: returns 4 for IPv4, 6 for IPv6, 0 for neither. */
-function isIP(addr: string): 0 | 4 | 6 {
-  // Try IPv4: a.b.c.d where each is 0-255
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(addr)) {
-    const octets = addr.split(".").map(Number);
-    if (octets.every((n) => n >= 0 && n <= 255)) return 4;
-  }
-  // Try IPv6: at least one :: or : separating groups of hex
-  if (addr.includes(":")) {
-    // Remove [] brackets if present
-    const clean = addr.replace(/^\[|\]$/g, "");
-    // Simple check: contains : and either :: or groups of hex separated by :
-    if (/^[0-9a-fA-F:]+$/.test(clean) && (clean.includes("::") || clean.split(":").length > 2)) {
-      return 6;
-    }
-  }
-  return 0;
-}
 
 export interface Logo {
   type: string;
@@ -178,6 +162,8 @@ export interface LogoOptions {
   allowPrivate?: boolean;
   /** Tests only: the name resolver. */
   resolve?: (host: string) => Promise<string[]>;
+  /** Tests only: where a checked address is dialed, so a fake public host can be served locally. */
+  dial?: (address: string) => string;
   /** Tests only: a certificate (PEM) trusted for https, so a local fake server with its own can answer. */
   ca?: string;
   /** Tests only: the sites asked for a server's icon, in order (a local fake has no parent host). */
@@ -300,10 +286,6 @@ export class Logos {
   readonly #repoBackoff = new Map<string, number>();
   #active = 0;
   readonly #waiting: (() => void)[] = [];
-  /** Requests made, for tests. */
-  requests = 0;
-  /** The most repository lookups that ran at once, for tests. */
-  peak = 0;
 
   constructor(options: LogoOptions = {}) {
     this.#options = options;
@@ -447,7 +429,6 @@ export class Logos {
       if (this.#active >= MAX_REPO_LOOKUPS)
         await new Promise<void>((go) => this.#waiting.push(go));
       else this.#active++;
-      this.peak = Math.max(this.peak, this.#active);
       try {
         logo = await this.#repoLogo(repo, ref, path);
       } finally {
@@ -856,59 +837,74 @@ export class Logos {
         ? [host]
         : this.#options.resolve
           ? await this.#options.resolve(host)
-          : await this.#resolveHost(host);
+          : (await lookup(host, { all: true })).map(
+              (one: LookupAddress) => one.address,
+            );
     const usable = this.#options.allowPrivate
       ? found
       : found.filter((one) => !isPrivateAddress(one));
+    // One private answer is enough to refuse: a name must not be half inside the network.
     if (!usable.length || usable.length !== found.length)
       throw new Refused("the address is not a public one");
-
     const pinned = usable[0]!;
+    const secure = url.protocol === "https:";
     const timeoutMs = this.#options.timeoutMs ?? TIMEOUT_MS;
-    
-    // Use fetch with AbortSignal for timeout
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
-    
-    try {
-      // Reconstruct URL with pinned IP
-      const fetchUrl = new URL(url);
-      fetchUrl.hostname = pinned;
-      
-      const response = await fetch(fetchUrl.toString(), {
-        method: "GET",
-        headers: {
-          host: url.host,
-          accept: "image/*,text/html;q=0.8",
-          "user-agent": "eta-logo",
+    return await new Promise((resolve, reject) => {
+      const request = (secure ? https : http).request(
+        {
+          host: this.#options.dial?.(pinned) ?? pinned,
+          port: url.port || (secure ? 443 : 80),
+          path: url.pathname + url.search,
+          method: "GET",
+          servername: secure && isIP(host) === 0 ? host : undefined,
+          ca: this.#options.ca,
+          headers: {
+            host: url.host,
+            accept: "image/*,text/html;q=0.8",
+            "user-agent": "eta-logo",
+          },
+          timeout: timeoutMs,
         },
-        signal: controller.signal,
-        redirect: "manual", // Handle redirects ourselves
-      });
-
-      clearTimeout(timeout);
-
-      const body = await response.arrayBuffer();
-      if (body.byteLength > cap) throw new Refused("too large");
-
-      return {
-        status: response.status,
-        location: response.headers.get("location"),
-        body: new Uint8Array(body),
-      };
-    } catch (error) {
-      clearTimeout(timeout);
-      if (error instanceof Refused) throw error;
-      if ((error as Error).name === "AbortError") throw new Error("no answer");
-      throw error;
-    }
+        (response: IncomingMessage) => {
+          const chunks: Buffer[] = [];
+          let size = 0;
+          const location = response.headers.location ?? null;
+          response.on("data", (chunk: Buffer) => {
+            size += chunk.length;
+            if (size > cap) {
+              reject(new Refused("too large"));
+              response.destroy();
+              request.destroy();
+              return;
+            }
+            chunks.push(chunk);
+          });
+          // An answer cut short is a failure, never a short body taken for the whole one.
+          response.on("end", () => {
+            if (!response.complete)
+              reject(new Error("the connection closed early"));
+            else
+              resolve({
+                status: response.statusCode ?? 0,
+                location,
+                body: Buffer.concat(chunks),
+              });
+          });
+          response.on("close", () => {
+            if (!response.complete)
+              reject(new Error("the connection closed early"));
+          });
+          response.on("error", () => undefined);
+        },
+      );
+      const stop = setTimeout(
+        () => request.destroy(new Error("no answer")),
+        timeoutMs,
+      );
+      request.on("timeout", () => request.destroy(new Error("no answer")));
+      request.on("error", (error) => reject(error));
+      request.on("close", () => clearTimeout(stop));
+      request.end();
+    });
   }
-
-  async #resolveHost(host: string): Promise<string[]> {
-    // For xmas compat: use fetch to a DNS-over-HTTPS or DNS-over-HTTP endpoint, or fallback.
-    // For now, just return the host itself; logo finding will time out or fail gracefully.
-    // A real implementation would use a public DNS resolver API or external dnsPromises.
-    return [host];
-  }
-
 }

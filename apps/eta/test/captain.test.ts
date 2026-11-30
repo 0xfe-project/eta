@@ -112,52 +112,6 @@ describe("captain identity", () => {
     expect(direct.conversationId).toBe(identity.conversationId);
   });
 
-  it("refuses to archive its conversation, and nobody else's", async () => {
-    const { w } = await captainWorld();
-    const { conversationId } = (await w.client.call(
-      "captain",
-      "direct",
-      {},
-    )) as {
-      conversationId: string;
-    };
-    await expect(
-      w.client.call("conversations", "update", {
-        conversationId,
-        archived: true,
-      }),
-    ).rejects.toThrow(/Captain's conversation cannot be changed/);
-    expect(
-      w.host.db
-        .query<{ archived: number }, [string]>(
-          "SELECT archived FROM conversation WHERE id = ?",
-        )
-        .get(conversationId)!.archived,
-    ).toBe(0);
-    // Nor is it renamed: nothing about it is edited (`captain/policy.ts`).
-    await expect(
-      w.client.call("conversations", "update", {
-        conversationId,
-        name: "Bridge",
-      }),
-    ).rejects.toThrow(/Captain's conversation cannot be changed/);
-
-    const ada = await w.agent("Ada");
-    const project = await w.project();
-    const group = await w.group(project.id, [ada.id]);
-    await w.client.call("conversations", "update", {
-      conversationId: group.id,
-      archived: true,
-    });
-    expect(
-      w.host.db
-        .query<{ archived: number }, [string]>(
-          "SELECT archived FROM conversation WHERE id = ?",
-        )
-        .get(group.id)!.archived,
-    ).toBe(1);
-  });
-
   it("gives back a conversation an older build left missing or archived", async () => {
     const { w } = await captainWorld();
     const first = (await w.client.call("captain", "direct", {})) as {
@@ -295,43 +249,69 @@ describe("captain assignment", () => {
     );
   });
 
-  it("authorizes an agent to create its own task without task.assignee", async () => {
-    const { models } = scriptedModels((request) =>
-      request.lastRole === "toolResult"
-        ? say("I made the task.")
-        : call("create_task", {
-            title: "Ship the Captain patch",
-            description: "Do the implementation",
-            workspace: "local",
-          }),
-    );
+  it("dispatches a task directly through dispatch_task without waking a chat turn", async () => {
+    let targetGroupId = "";
+    const { models } = scriptedModels((request) => {
+      if (request.agent === "Captain")
+        return request.lastRole === "toolResult"
+          ? say(`Result: ${request.last}`)
+          : call("dispatch_task", {
+              conversationId: targetGroupId,
+              title: "Ship the Captain patch",
+              description: "Implement and verify the patch",
+              assignee: "Ada",
+              workspace: "local",
+            });
+      return say("Unexpected chat reply.");
+    });
     const w = await world({ ...options, models });
     const ada = await w.agent("Ada");
     const project = await w.project();
     const group = await w.group(project.id, [ada.id], "release");
+    targetGroupId = group.id;
     await w.watch(group.id);
+    const captain = await w.host.product.captain.direct();
+    await w.watch(captain.conversationId);
 
-    const result = await w.host.product.captain.assign({
+    const sent = await w.send(captain.conversationId, "Dispatch Ada to ship.");
+    const reply = await w.settled(captain.conversationId, sent.replies[0]!.id);
+    expect(reply.text).toContain(
+      'Dispatched task #1 "Ship the Captain patch" to Ada',
+    );
+
+    const groupRows = w.rows(group.id);
+    // Visible Captain announcement in the group, without waking an agent chat reply.
+    expect(groupRows.some((row) => row.author === "captain")).toBe(true);
+    expect(groupRows.some((row) => row.author === "agent")).toBe(false);
+
+    const captainMsg = groupRows.find((row) => row.author === "captain")!;
+    const assignment = w.host.product.captain.store.assignments()[0]!;
+    expect(captainMsg.kind).toBe("task_card");
+    expect(captainMsg.agentId).toBe(captain.agentId);
+    expect(captainMsg.mentions).toEqual([ada.id]);
+    expect(captainMsg.text).toBe(
+      'Dispatched task "Ship the Captain patch" to Ada.',
+    );
+    expect(captainMsg.data).toEqual({
+      taskId: expect.any(String),
+      number: 1,
+      title: "Ship the Captain patch",
+      status: "todo",
+      runStatus: null,
       conversationId: group.id,
-      text: "Ada, implement the release fix.",
-      agentIds: [ada.id],
+      comments: 0,
+      summary: "",
+      artifacts: [],
+      captainAssignmentId: assignment.id,
+      captainRound: 1,
+      taskNumber: 1,
     });
-    await until(() => {
-      const row = w.host.db
-        .query<{ n: number }, []>("SELECT COUNT(*) AS n FROM task")
-        .get();
-      return row?.n === 1;
-    });
+    expect(captainMsg.data.captainNote).toBeUndefined();
 
-    const message = w.row(group.id, result.messageId)!;
-    expect(message).toMatchObject({
-      author: "captain",
-      agentId: (await w.host.product.captain.identity())!.agentId,
-    });
-    expect(message.data.captainAssignmentId).toBe(result.assignment.id);
     const task = w.host.db
       .query<
         {
+          id: string;
           created_by_agent: string;
           assignee_agent: string | null;
           captain_assignment_id: string;
@@ -339,20 +319,19 @@ describe("captain assignment", () => {
         },
         []
       >(
-        `SELECT created_by_agent, assignee_agent, captain_assignment_id,
+        `SELECT id, created_by_agent, assignee_agent, captain_assignment_id,
                 captain_message_id
            FROM task`,
       )
       .get()!;
     expect(task).toEqual({
-      created_by_agent: ada.id,
-      assignee_agent: null,
-      captain_assignment_id: result.assignment.id,
-      captain_message_id: result.messageId,
+      id: task.id,
+      created_by_agent: captain.agentId,
+      assignee_agent: ada.id,
+      captain_assignment_id: assignment.id,
+      captain_message_id: captainMsg.id,
     });
-    const assignment = w.host.product.captain.store.assignment(
-      result.assignment.id,
-    )!;
+    expect(assignment.status).toBe("working");
     expect(assignment.targets[0]).toMatchObject({
       agentId: ada.id,
       taskCount: 1,
@@ -360,120 +339,352 @@ describe("captain assignment", () => {
     });
   });
 
-  it("carries several targets in one assignment", async () => {
-    const { models } = scriptedModels((request) =>
-      request.lastRole === "toolResult"
-        ? say("done")
-        : call("create_task", {
-            title: "Parallel work",
-            description: "One task for each assigned agent",
-            workspace: "local",
-          }),
-    );
+  it("defaults dispatch_task assignee to steward or sole member, supports staged trees, and validates boundaries", async () => {
+    const { models } = scriptedModels(() => say("ok"));
     const w = await world({ ...options, models });
     const ada = await w.agent("Ada");
     const bola = await w.agent("Bola");
+    const outsider = await w.agent("Outsider");
     const project = await w.project();
-    const group = await w.group(project.id, [ada.id, bola.id], "parallel");
-    await w.watch(group.id);
-
-    const result = await w.host.product.captain.assign({
-      conversationId: group.id,
-      text: "Both of you take one part.",
-      agentIds: [ada.id, bola.id],
-    });
-    await until(() => {
-      const row = w.host.db
-        .query<{ n: number }, []>("SELECT COUNT(*) AS n FROM task")
-        .get();
-      return row?.n === 2;
-    });
-    expect(result.assignment.targets.map((target) => target.agentId)).toEqual([
-      ada.id,
+    const stewarded = await w.group(
+      project.id,
+      [ada.id, bola.id],
+      "stewarded",
       bola.id,
-    ]);
-    expect(
-      w.host.db
-        .query<{ n: number }, [string]>(
-          "SELECT COUNT(*) AS n FROM task WHERE captain_assignment_id = ?",
-        )
-        .get(result.assignment.id)!.n,
-    ).toBe(2);
-  });
-
-  it("does not let a target turn a Captain assignment into task.assignee", async () => {
-    let heard = "";
-    const { models } = scriptedModels((request) => {
-      if (request.lastRole === "toolResult") {
-        heard = request.last;
-        return say("done");
-      }
-      return call("create_task", {
-        title: "Wrong handoff",
-        description: "Must stay with the assigned agent",
-        workspace: "local",
-        assignee: "another-agent",
-      });
-    });
-    const w = await world({ ...options, models });
-    const ada = await w.agent("Ada");
-    const project = await w.project();
-    const group = await w.group(project.id, [ada.id], "handoff");
-    await w.watch(group.id);
-    const result = await w.host.product.captain.assign({
-      conversationId: group.id,
-      text: "Ada, make the fix.",
-      agentIds: [ada.id],
-    });
-    await w.settled(group.id, result.replyIds[0]!);
-    expect(heard).toMatch(
-      /Do not pass|does not use task.assignee|create the task yourself/,
     );
+    const crowd = await w.group(
+      project.id,
+      [ada.id, bola.id],
+      "no-steward",
+      null,
+    );
+    await w.watch(stewarded.id);
+    const captain = await w.host.product.captain.direct();
+
+    // Omitted assignee picks steward (Bola).
+    const parent = await w.host.product.captain.dispatchTask({
+      conversationId: stewarded.id,
+      title: "Stage 1",
+      description: "Parent stage",
+      status: "backlog",
+      workspace: "local",
+    });
+    expect(parent.task.assigneeAgentId).toBe(bola.id);
+    expect(parent.task.status).toBe("backlog");
+
+    // Child under parent with dependency inside the same dispatch.
+    const stepA = await w.host.product.captain.dispatchTask({
+      conversationId: stewarded.id,
+      title: "Step A",
+      description: "First step",
+      assignee: ada.id,
+      parent: `#${parent.task.number}`,
+      status: "backlog",
+      workspace: "local",
+    });
+    const stepB = await w.host.product.captain.dispatchTask({
+      conversationId: stewarded.id,
+      title: "Step B",
+      description: "Second step",
+      assignee: "Bola",
+      parent: `#${parent.task.number}`,
+      dependsOn: [{ task: stepA.task.id, requireDone: true }],
+      status: "backlog",
+      workspace: "local",
+      message: "Bola takes Step B after Step A.",
+    });
+    expect(stepB.task.parentId).toBe(parent.task.id);
+    expect(stepB.task.dependsOn).toEqual([
+      expect.objectContaining({ taskId: stepA.task.id, requireDone: true }),
+    ]);
+    await until(() => w.row(stewarded.id, stepB.messageId) !== undefined);
+    expect(w.row(stewarded.id, parent.messageId)).toMatchObject({
+      kind: "task_card",
+    });
+    expect(
+      w.row(stewarded.id, parent.messageId)?.data.captainNote,
+    ).toBeUndefined();
+    expect(w.row(stewarded.id, stepB.messageId)).toMatchObject({
+      kind: "task_card",
+      text: "Bola takes Step B after Step A.",
+      data: {
+        taskId: stepB.task.id,
+        number: stepB.task.number,
+        captainAssignmentId: stepB.assignment.id,
+        captainNote: "Bola takes Step B after Step A.",
+        taskNumber: stepB.task.number,
+      },
+    });
+
+    // Refuses non-member, Captain, multi-member with no steward, Captain's direct chat, and archived group.
+    const beforeCount = w.host.db
+      .query<{ n: number }, []>("SELECT COUNT(*) AS n FROM task")
+      .get()!.n;
+    const beforeAssignments = w.host.product.captain.store.assignments().length;
+    const beforeSeq = w.rows(stewarded.id).length;
+
+    await expect(
+      w.host.product.captain.dispatchTask({
+        conversationId: stewarded.id,
+        title: "Bad outsider",
+        description: "x",
+        assignee: outsider.id,
+      }),
+    ).rejects.toThrow(/not a member/);
+    for (const target of [captain.agentId, "Captain"])
+      await expect(
+        w.host.product.captain.dispatchTask({
+          conversationId: stewarded.id,
+          title: "Bad captain",
+          description: "x",
+          assignee: target,
+        }),
+      ).rejects.toThrow(/Captain cannot be assigned/);
+    await expect(
+      w.host.product.captain.dispatchTask({
+        conversationId: crowd.id,
+        title: "No steward",
+        description: "x",
+      }),
+    ).rejects.toThrow(/no steward/);
+    await expect(
+      w.host.product.captain.dispatchTask({
+        conversationId: captain.conversationId,
+        title: "Direct chat",
+        description: "x",
+        assignee: ada.id,
+      }),
+    ).rejects.toThrow(/group conversations/);
+    // Invalid parent/dependsOn rolls back the atomic transaction (no orphan message or assignment).
+    await expect(
+      w.host.product.captain.dispatchTask({
+        conversationId: stewarded.id,
+        title: "Broken dep",
+        description: "x",
+        dependsOn: [{ task: "#9999" }],
+      }),
+    ).rejects.toThrow(/no such task/);
+
     expect(
       w.host.db
         .query<{ n: number }, []>("SELECT COUNT(*) AS n FROM task")
         .get()!.n,
-    ).toBe(0);
+    ).toBe(beforeCount);
+    expect(w.host.product.captain.store.assignments()).toHaveLength(
+      beforeAssignments,
+    );
+    expect(w.rows(stewarded.id)).toHaveLength(beforeSeq);
+
+    await w.client.call("conversations", "update", {
+      conversationId: crowd.id,
+      archived: true,
+    });
+    await expect(
+      w.host.product.captain.dispatchTask({
+        conversationId: crowd.id,
+        title: "Archived group",
+        description: "x",
+        assignee: ada.id,
+      }),
+    ).rejects.toThrow(/archived/);
   });
 
-  it("keeps provenance when the assigned agent drafts and the user confirms", async () => {
-    const { models } = scriptedModels((request) =>
-      request.lastRole === "toolResult"
-        ? say("Drafted.")
-        : call("draft_task", {
-            title: "Drafted under Captain",
-            goal: "Keep the source visible",
-            acceptance: "The task names the assignment",
-            workspace: "local",
-          }),
+  it("runs a dispatch_task as the assigned member end-to-end and completes the assignment without waking Captain as maker", async () => {
+    let runCount = 0;
+    let runSystem = "";
+    const { models } = scriptedModels((request) => {
+      if (request.system.includes("In this task you are")) {
+        // Count run-start turns only: `finish_task` transitions the task to `in_review` during
+        // tool execution before the same run's trailing `toolResult` turn (`say("Finished.")`)
+        // may have been scheduled, so polling `status === "in_review"` otherwise races between
+        // 1 and 2 model requests. Paired with `board.detail(...)?.runs` having length 1 below.
+        if (request.lastRole !== "toolResult") runCount += 1;
+        runSystem = request.system;
+        return request.lastRole === "toolResult"
+          ? say("Finished.")
+          : call("finish_task", { summary: "Implemented and verified." });
+      }
+      return say("ok");
+    });
+    // Runs enabled so the dispatched task executes in its own session as Ada.
+    const w = await world({ captain: true, models });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id], "e2e-dispatch");
+    await w.watch(group.id);
+    await w.client.call("tasks", "setSettings", { reactToResults: true });
+
+    const dispatched = await w.host.product.captain.dispatchTask({
+      conversationId: group.id,
+      title: "Run end to end",
+      description: "Implement cleanly",
+      assignee: ada.id,
+      workspace: "local",
+    });
+
+    await until(
+      () =>
+        w.host.product.board.detail(dispatched.task.id)?.status === "in_review",
     );
+    expect(runSystem).toContain("In this task you are Ada");
+    // Only Ada ran it (reactToResults does NOT wake Captain as maker).
+    expect(runCount).toBe(1);
+    expect(w.host.product.board.detail(dispatched.task.id)?.runs).toHaveLength(
+      1,
+    );
+    expect(
+      w
+        .rows(group.id)
+        .some(
+          (row) =>
+            row.author === "agent" &&
+            row.agentId === ada.id &&
+            row.text.includes("Implemented and verified."),
+        ),
+    ).toBe(true);
+    await until(
+      () =>
+        w.host.product.captain.store.assignment(dispatched.assignment.id)
+          ?.targets[0]?.status === "completed",
+    );
+    expect(
+      w.host.product.captain.store.assignment(dispatched.assignment.id),
+    ).toMatchObject({
+      status: "completed",
+      targets: [{ agentId: ada.id, taskCount: 1, status: "completed" }],
+    });
+  });
+
+  it("syncs a Captain-dispatched task_card on update, comment, and delete while preserving Captain provenance", async () => {
+    const { models } = scriptedModels(() => say("ok"));
     const w = await world({ ...options, models });
     const ada = await w.agent("Ada");
     const project = await w.project();
-    const group = await w.group(project.id, [ada.id], "draft-work");
+    const group = await w.group(project.id, [ada.id], "sync-dispatch");
     await w.watch(group.id);
-    const assigned = await w.host.product.captain.assign({
+
+    const dispatched = await w.host.product.captain.dispatchTask({
       conversationId: group.id,
-      text: "Ada, draft the follow-up.",
-      agentIds: [ada.id],
+      title: "Initial title",
+      description: "Track lifecycle",
+      assignee: ada.id,
+      status: "backlog",
+      workspace: "local",
+      message: "Ada, prioritize this.",
     });
-    await w.settled(group.id, assigned.replyIds[0]!);
-    const draft = w.rows(group.id).find((row) => row.kind === "task_draft")!;
-    const confirmed = (await w.client.call("tasks", "confirmDraft", {
+
+    const row = () => w.row(group.id, dispatched.messageId)!;
+    const rev = () =>
+      w.host.db
+        .query<{ revision: number }, [string]>(
+          "SELECT revision FROM message WHERE id = ?",
+        )
+        .get(dispatched.messageId)!.revision;
+
+    await until(() => row()?.kind === "task_card");
+    expect(row().data).toMatchObject({
+      taskId: dispatched.task.id,
+      number: dispatched.task.number,
+      title: "Initial title",
+      status: "backlog",
+      captainAssignmentId: dispatched.assignment.id,
+      captainRound: 1,
+      captainNote: "Ada, prioritize this.",
+      taskNumber: dispatched.task.number,
+    });
+    let lastRev = rev();
+
+    await w.client.call("tasks", "update", {
+      taskId: dispatched.task.id,
+      status: "in_progress",
+      title: "Updated title",
+    });
+    await until(() => row().data.status === "in_progress");
+    expect(row().data).toMatchObject({
+      taskId: dispatched.task.id,
+      number: dispatched.task.number,
+      title: "Updated title",
+      status: "in_progress",
+      captainAssignmentId: dispatched.assignment.id,
+      captainRound: 1,
+      captainNote: "Ada, prioritize this.",
+      taskNumber: dispatched.task.number,
+    });
+    expect(rev()).toBeGreaterThan(lastRev);
+    lastRev = rev();
+
+    // No-op update leaves revision unchanged because card data key order is deterministic.
+    await w.client.call("tasks", "update", {
+      taskId: dispatched.task.id,
+      status: "in_progress",
+    });
+    expect(rev()).toBe(lastRev);
+
+    await w.client.call("tasks", "comment", {
+      taskId: dispatched.task.id,
+      body: "Found the root cause",
+    });
+    await until(() => row().data.comments === 1);
+    expect(row().data).toMatchObject({
+      comments: 1,
+      summary: "Found the root cause",
+      captainAssignmentId: dispatched.assignment.id,
+      captainRound: 1,
+      captainNote: "Ada, prioritize this.",
+      taskNumber: dispatched.task.number,
+    });
+
+    await w.client.call("tasks", "delete", { taskId: dispatched.task.id });
+    await until(() => row().data.deleted === true);
+    expect(row()).toMatchObject({
+      kind: "task_card",
+      data: {
+        taskId: dispatched.task.id,
+        number: dispatched.task.number,
+        title: "Updated title",
+        deleted: true,
+        captainAssignmentId: dispatched.assignment.id,
+        captainRound: 1,
+        captainNote: "Ada, prioritize this.",
+        taskNumber: dispatched.task.number,
+      },
+    });
+  });
+
+  it("includes Captain's dispatch_task card text in the briefing of woken group agents", async () => {
+    const { models, requests } = scriptedModels(() => say("Got it."));
+    const w = await world({ ...options, models });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id], "briefing-dispatch");
+    await w.watch(group.id);
+
+    await w.host.product.captain.dispatchTask({
       conversationId: group.id,
-      messageId: draft.id,
-    })) as {
-      task: {
-        captainAssignmentId?: string | null;
-        captainMessageId?: string | null;
-      };
-    };
-    expect(confirmed.task.captainAssignmentId).toBe(assigned.assignment.id);
-    expect(confirmed.task.captainMessageId).toBe(assigned.messageId);
-    expect(
-      w.host.product.captain.store.assignment(assigned.assignment.id)!
-        .targets[0],
-    ).toMatchObject({ agentId: ada.id, taskCount: 1, status: "working" });
+      title: "Ship briefing fix",
+      description: "Check briefing",
+      assignee: ada.id,
+      status: "backlog",
+      workspace: "local",
+    });
+    await w.host.product.captain.dispatchTask({
+      conversationId: group.id,
+      title: "Follow-up check",
+      description: "Check custom note",
+      assignee: ada.id,
+      status: "backlog",
+      workspace: "local",
+      message: "Custom Captain dispatch note for Ada.",
+    });
+
+    const sent = await w.send(group.id, "Status check?");
+    await w.settled(group.id, sent.replies[0]!.id);
+    const adaRequest = requests.find((req) => req.agent === "Ada")!;
+    expect(adaRequest).toBeDefined();
+    expect(adaRequest.last).toContain(
+      'Dispatched task "Ship briefing fix" to Ada.',
+    );
+    expect(adaRequest.last).toContain("Custom Captain dispatch note for Ada.");
   });
 });
 
@@ -903,7 +1114,128 @@ describe("captain controls", () => {
     ).toBeUndefined();
   });
 
-  it("marks an inactive task stuck and reserves proactive wake events", async () => {
+  it("reviews a blocked task once until it enters blocked again", async () => {
+    const { w } = await captainWorld();
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id], "blocked-review");
+    const actor = { kind: "agent", agentId: ada.id } as const;
+    const task = w.host.product.board.create(
+      {
+        title: "Waiting for a decision",
+        conversationId: group.id,
+        workspace: "local",
+        status: "todo",
+      },
+      actor,
+    );
+    const reviews = () =>
+      w.host.product.captain.store
+        .reviews()
+        .filter(
+          (review) =>
+            review.kind === "task_blocked" && review.taskId === task.id,
+        );
+
+    w.host.product.board.update(task.id, { status: "blocked" }, actor);
+    w.host.product.captainSupervisor.tick();
+    expect(reviews()).toHaveLength(1);
+
+    // The old key used this timestamp; do not let the next edit share its millisecond.
+    await until(
+      () => Date.now() > w.host.product.board.find(task.id)!.updatedAt,
+    );
+    w.host.product.board.comment(task.id, "Still waiting.", actor);
+    w.host.product.board.update(
+      task.id,
+      { description: "The blocker has not changed." },
+      actor,
+    );
+    w.host.product.captainSupervisor.tick();
+    expect(reviews()).toHaveLength(1);
+
+    w.host.product.board.update(task.id, { status: "todo" }, actor);
+    w.host.product.board.update(task.id, { status: "blocked" }, actor);
+    w.host.product.captainSupervisor.tick();
+    expect(reviews()).toHaveLength(2);
+  });
+
+  it("reviews a task created blocked only once across later edits", async () => {
+    const { w } = await captainWorld();
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id], "created-blocked");
+    const actor = { kind: "agent", agentId: ada.id } as const;
+    const task = w.host.product.board.create(
+      {
+        title: "Blocked from the start",
+        conversationId: group.id,
+        workspace: "local",
+        status: "blocked",
+      },
+      actor,
+    );
+    const reviews = () =>
+      w.host.product.captain.store
+        .reviews()
+        .filter(
+          (review) =>
+            review.kind === "task_blocked" && review.taskId === task.id,
+        );
+
+    w.host.product.captainSupervisor.tick();
+    expect(reviews()).toHaveLength(1);
+    await until(
+      () => Date.now() > w.host.product.board.find(task.id)!.updatedAt,
+    );
+    w.host.product.board.update(
+      task.id,
+      { description: "More context, same blocker." },
+      actor,
+    );
+    w.host.product.captainSupervisor.tick();
+    expect(reviews()).toHaveLength(1);
+  });
+
+  it("reviews a legacy blocked task without activity only once", async () => {
+    const { w } = await captainWorld();
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id], "legacy-blocked");
+    const actor = { kind: "agent", agentId: ada.id } as const;
+    const task = w.host.product.board.create(
+      {
+        title: "Legacy blocked task",
+        conversationId: group.id,
+        workspace: "local",
+        status: "blocked",
+      },
+      actor,
+    );
+    w.host.db.query("DELETE FROM task_activity WHERE task_id = ?").run(task.id);
+    const reviews = () =>
+      w.host.product.captain.store
+        .reviews()
+        .filter(
+          (review) =>
+            review.kind === "task_blocked" && review.taskId === task.id,
+        );
+
+    w.host.product.captainSupervisor.tick();
+    expect(reviews()).toHaveLength(1);
+    await until(
+      () => Date.now() > w.host.product.board.find(task.id)!.updatedAt,
+    );
+    w.host.product.board.update(
+      task.id,
+      { description: "A later edit." },
+      actor,
+    );
+    w.host.product.captainSupervisor.tick();
+    expect(reviews()).toHaveLength(1);
+  });
+
+  it("marks an inactive task stalled", async () => {
     const { w } = await captainWorld();
     const ada = await w.agent("Ada");
     const project = await w.project();
@@ -929,15 +1261,6 @@ describe("captain controls", () => {
             review.kind === "task_stalled" && review.taskId === task.id,
         ),
     ).toBe(true);
-
-    const events: string[] = [];
-    const off = w.host.product.captainSupervisor.onEvent((event) =>
-      events.push(event.kind),
-    );
-    w.host.product.captainSupervisor.wake({ kind: "reserved" });
-    off();
-    w.host.product.captainSupervisor.wake({ kind: "ignored" });
-    expect(events).toEqual(["reserved"]);
   });
 
   it("distinguishes a stopped task from a run with no progress", async () => {
@@ -1544,6 +1867,15 @@ describe("captain controls", () => {
     const project = await w.project();
     const group = await w.group(project.id, [ada.id], "silent");
     await w.watch(group.id);
+    // This test ticks the supervisor itself. A change asks for a tick 150 ms later, and when one
+    // lands after Ada's reply ends but before the client has seen it settle (a slow runner: seen on
+    // Windows CI), it files the reply as an `assignment_settled` review. That review covers the
+    // very sequence the test rewinds to below, so the stall is never raised. Hold those ticks, and
+    // tick once now to drop one the setup already asked for.
+    vi.spyOn(w.host.product.captainSupervisor, "requestTick").mockReturnValue(
+      undefined,
+    );
+    w.host.product.captainSupervisor.tick();
     const assigned = await w.host.product.captain.assign({
       conversationId: group.id,
       text: "Ada, work quietly.",

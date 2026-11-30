@@ -31,7 +31,7 @@ export interface AgentView {
   name: string;
   /** Standing instructions, added to the base of the system prompt of each of its sessions. */
   instructions: string;
-  /** The persona card it wears, by name. Empty means the project's default card. */
+  /** The persona card it wears, by name. Empty for external runtimes, or the project's default card on `"eta"`. */
   persona: string;
   /** What answers for it: eta's own loop, or an external runtime on the machine. */
   runtime: AgentRuntime;
@@ -43,9 +43,9 @@ export interface AgentView {
   model: string | null;
   thinkingLevel: ThinkingLevel | null;
   /**
-   * The machine it runs on, when it is pinned to one: its sessions are made there whatever
-   * machine the conversation's or task's project is on, and an external runtime is that machine's.
-   * Null follows the project.
+   * The machine it runs on, when it is pinned to one. Built-in `"eta"` agents may use `null` to
+   * follow the project or run across machines when pinned; external runtimes (`runtime !== "eta"`)
+   * are always pinned to one machine and cannot be used across machines.
    */
   machineId: string | null;
   /** The plugins it has enabled, by name. */
@@ -67,12 +67,12 @@ export interface AgentView {
 }
 
 export type MachineKind = "primary" | "daemon" | "ssh";
-export type MachineStatus = "online" | "offline" | "pending" | "revoked";
+export type MachineStatus = "online" | "offline" | "pending";
 
 /**
  * A computer sessions can run on: the primary, or a machine that runs the daemon. A daemon is
  * `pending` from the moment it exchanges its install code until the user approves its
- * fingerprint, `online` while its link is up, `offline` while it is not, and `revoked` for good.
+ * fingerprint, `online` while its link is up, and `offline` while it is not.
  */
 export interface MachineView {
   id: string;
@@ -133,37 +133,10 @@ export interface ProjectView {
  * `group`, or `captain` for Captain's own conversation, which is not a row of `conversations.list`
  * and is reached through `captain.direct`.
  *
- * A private chat is a group of one (`agentOnlyChat`), not a kind of its own: the table's CHECK has
+ * A private chat is a group of one, not a kind of its own: the table's CHECK has
  * allowed only `group` and `captain` since migration 0061 rewrote every `direct` row.
  */
 export type ConversationKind = "group" | "captain";
-
-/**
- * Whether a conversation is one agent's own chat: a group whose only member is that agent.
- *
- * This is what "talk to this agent" means: a private chat is a group of one. Three things are
- * deliberately left to the caller:
- *
- * - `archived`: an agent's own row hides a chat that is put away, the archive shows it. The
- *   predicate says what the conversation *is*, not whether it should be drawn here.
- * - the project: a caller that claims a conversation for an agent's row also checks it is in that
- *   agent's home project (`AgentView.homeProjectId`), which is where the client makes it. A group
- *   of one in someone else's project is still that project's row.
- * - Captain's own conversation, which is `captain` and not a group of anything.
- */
-export function agentOnlyChat(
-  conversation: Pick<ConversationSummary, "kind" | "participants"> | undefined,
-  agentId: string | null | undefined,
-): boolean {
-  // Everything a page reads is optional while it loads, so nothing to look at is simply "no".
-  if (conversation === undefined || agentId === null || agentId === undefined)
-    return false;
-  return (
-    conversation.kind === "group" &&
-    conversation.participants.length === 1 &&
-    conversation.participants[0]?.agentId === agentId
-  );
-}
 
 /** `idle` unless one of the member's replies in the conversation is in flight. */
 export type MemberStatus =
@@ -309,7 +282,7 @@ export interface MessageView {
   replyToId: string | null;
   /**
    * What the row carries beyond its text. A user row has `woke` (agents given a reply row) and
-   * `joined` (agents whose turn it steered), `into` (the user row it was put into, see
+   * `joined` (agents whose turn it steered), `into` (the message or card row it was put into, see
    * `ConversationArgs["send"]["into"]`) and, when files came with it, `attachments`
    * (`AttachmentView[]`) and, when the sender folded pastes in it, `blocks` (the
    * `ConversationArgs["send"]["blocks"]` pairs it sent, verbatim); a system row has the `event`
@@ -375,7 +348,7 @@ export type AgentAction = (typeof AGENT_ACTIONS)[number];
 
 /**
  * What can answer for an agent. `eta` is eta's own loop on eta's models; the others are agent
- * runtimes installed on the machine (Claude Code, Codex, OpenCode, Pi, Grok Build, Qwen Code), each
+ * runtimes installed on the machine (Claude Code, Codex, OpenCode, Pi, Antigravity, Grok Build, Qwen Code), each
  * with its own tools, context and models, that the agent's sessions hand their runs to.
  */
 export const AGENT_RUNTIMES = [
@@ -384,6 +357,7 @@ export const AGENT_RUNTIMES = [
   "codex",
   "opencode",
   "pi",
+  "antigravity",
   "grok",
   "qwen",
 ] as const;
@@ -403,6 +377,14 @@ export function isAgentRuntime(value: string): value is AgentRuntime {
     (AGENT_RUNTIMES as readonly string[]).includes(value) ||
     ACP_RUNTIME.test(value)
   );
+}
+
+/**
+ * Whether a runtime runs outside eta's own loop (any built-in OAR runtime or custom ACP runtime).
+ * External runtimes never carry a persona card and are strictly bound to one machine.
+ */
+export function isExternalRuntime(runtime: AgentRuntime): boolean {
+  return runtime !== "eta";
 }
 
 /** A model an external runtime can run, in its own names. */
@@ -429,8 +411,6 @@ export interface AgentRuntimeInfo {
   /** `claude`, `codex`, ... or `acp.<id>`. */
   id: Exclude<AgentRuntime, "eta">;
   label: string;
-  /** Found on the machine without an editable external-agent configuration. */
-  discovered?: true;
   /** Installed and signed in; installed and not signed in; not installed; or asking failed. */
   status: "available" | "unauthenticated" | "missing" | "error";
   version?: string;
@@ -487,7 +467,7 @@ export interface AgentFields {
   /** `provider:modelId` (`runtime:modelId` on an external runtime); null clears it. */
   model?: string | null;
   thinkingLevel?: ThinkingLevel | null;
-  /** The machine to run on; null follows the project. */
+  /** The machine to run on; null follows the project (allowed only for `"eta"` agents). */
   machineId?: string | null;
   /** The plugins it has enabled. Adding one that cannot be enabled is refused. */
   plugins?: string[];
@@ -496,7 +476,7 @@ export interface AgentFields {
 /** Valid requests from a client. The server still validates untrusted JSON at runtime. */
 export interface AgentArgs {
   /** Makes the agent, its workspace directory and its home project. */
-  create: AgentFields;
+  create: AgentFields & { avatarSeed?: string };
   /** `avatarSeed` draws its avatar from that seed and puts it at the front of `avatarSeeds`. */
   update: { agentId: string; avatarSeed?: string } & Partial<AgentFields>;
   /** Clears it as steward, archives the chats it was alone in, and leaves its directory on disk. */
@@ -537,7 +517,8 @@ export const MACHINE_ACTIONS = [
   "rename",
   "enroll",
   "approve",
-  "revoke",
+  "removePreview",
+  "remove",
   "setMaxActiveRuns",
   "upgrade",
   "discover",
@@ -546,6 +527,27 @@ export const MACHINE_ACTIONS = [
   "phoneLink",
 ] as const;
 export type MachineAction = (typeof MACHINE_ACTIONS)[number];
+
+export interface MachineRemovePreview {
+  machine: { id: string; name: string };
+  agents: { id: string; name: string; runtime: AgentRuntime }[];
+  projects: { id: string; name: string; path: string }[];
+  conversations: {
+    id: string;
+    name: string;
+    projectId: string;
+    archived: boolean;
+  }[];
+  activeRuns: number;
+  activeReplies: number;
+}
+
+export interface MachineRemoveResult {
+  machineId: string;
+  removedAgents: string[];
+  removedProjects: string[];
+  removedConversations: string[];
+}
 
 export interface MachineArgs {
   rename: { machineId: string; name: string };
@@ -561,8 +563,10 @@ export interface MachineArgs {
   phoneLink: { url?: string };
   /** Let a pending machine in. `fingerprint` must be the one the machine printed. */
   approve: { machineId: string; fingerprint: string };
-  /** Close the door on a machine. Sessions already running there are not stopped. */
-  revoke: { machineId: string };
+  /** Preview every agent, project, conversation and active run/reply removing this machine affects. */
+  removePreview: { machineId: string };
+  /** Permanently remove a daemon machine and all projects, conversations, places and pinned agents on it. */
+  remove: { machineId: string };
   /** How many task runs the machine works on at once, 1 to 20; runs already going go on. */
   setMaxActiveRuns: { machineId: string; maxActiveRuns: number };
   /**
@@ -617,7 +621,8 @@ export interface MachineResults {
   /** `link` carries the access token, so it is shown, never logged. */
   phoneLink: { link: string; url: string };
   approve: { machine: MachineView };
-  revoke: { machine: MachineView };
+  removePreview: MachineRemovePreview;
+  remove: MachineRemoveResult;
   setMaxActiveRuns: { machine: MachineView };
   upgrade: { machine: MachineView };
   /** `available` is false without Tailscale on this host (`reason` says what is missing). */
@@ -801,7 +806,50 @@ export interface UpgradeResults {
 
 /* ------------------------------------------------------------------ projects */
 
-export const PROJECT_ACTIONS = ["create", "update", "files"] as const;
+/** One entry in a project directory listing (`projects.directory`). */
+export interface ProjectFileEntry {
+  /** Base name of the entry within the listed directory. */
+  name: string;
+  /** POSIX-style path relative to the project root (`src/app.ts`). */
+  path: string;
+  kind: "file" | "directory";
+  /** True for dot-prefixed entries. */
+  hidden?: boolean;
+}
+
+/** One directory's immediate children inside a project (`projects.directory`). */
+export interface ProjectDirectoryListing {
+  /** Relative POSIX path of the listed directory (`""` for the project root). */
+  path: string;
+  entries: ProjectFileEntry[];
+  /** More entries exist than were returned. */
+  truncated: boolean;
+}
+
+/** Read-only preview of one file inside a project (`projects.readFile`). */
+export type ProjectFileContent =
+  | {
+      kind: "text";
+      path: string;
+      text: string;
+      size: number;
+      /** True when only the leading window of a large text file was read. */
+      truncated: boolean;
+    }
+  | {
+      kind: "binary";
+      path: string;
+      size: number;
+      reason: "binary";
+    };
+
+export const PROJECT_ACTIONS = [
+  "create",
+  "update",
+  "files",
+  "directory",
+  "readFile",
+] as const;
 export type ProjectAction = (typeof PROJECT_ACTIONS)[number];
 
 export interface ProjectArgs {
@@ -820,6 +868,14 @@ export interface ProjectArgs {
    * files come first; `limit` (default 2000, at most 5000) caps the list.
    */
   files: { projectId: string; limit?: number };
+  /**
+   * Immediate children of one directory inside the project (`""` or omitted for the project root).
+   * Directories come before files, each sorted by name; `limit` (default 500, at most 2000) caps
+   * the list.
+   */
+  directory: { projectId: string; path?: string; limit?: number };
+  /** Read-only preview of one file inside the project, named by a relative POSIX path. */
+  readFile: { projectId: string; path: string };
 }
 export interface ProjectResults {
   /** `existed` when the machine already had a project at that path: that one is returned. */
@@ -827,6 +883,8 @@ export interface ProjectResults {
   update: { project: ProjectView };
   /** `truncated` when more files exist than were returned. */
   files: { files: string[]; truncated: boolean };
+  directory: ProjectDirectoryListing;
+  readFile: ProjectFileContent;
 }
 export type ProjectCall = {
   [A in ProjectAction]: Omit<CallFrame, "target" | "action" | "args"> & {
@@ -841,7 +899,6 @@ export type ProjectCall = {
 export const CONVERSATION_ACTIONS = [
   "create",
   "recall",
-  "steerHeld",
   "update",
   "invite",
   "remove",
@@ -872,12 +929,6 @@ export interface ConversationArgs {
    * picked it up, and the words are in the conversation now.
    */
   recall: { conversationId: string; messageId: string };
-  /**
-   * Put a message that is still waiting for a lane into the turns in flight instead, as `send`
-   * with `mode: "steer"` would have. Taking it out of the queue and joining are one step on the
-   * host: a message a lane already took is not sent again (`steered: false`, `reason: "taken"`).
-   */
-  steerHeld: { conversationId: string; messageId: string };
   update: {
     conversationId: string;
     name?: string;
@@ -906,11 +957,12 @@ export interface ConversationArgs {
     mentions?: string[];
     mode?: "queue" | "steer";
     /**
-     * A user message of this conversation to put this one into: it joins the turn of every agent
-     * answering that message right now (its replies in flight), whatever `mentions` and `mode`
-     * say, and the row records it as `data.into`, so it can be drawn as part of that message. With
-     * nobody answering it any more it is sent as a message of its own, as `mentions` and
-     * `mode: "queue"` would have it, and the row has no `into`.
+     * A non-held message or card of this conversation (user message, Captain review card,
+     * Captain proposal card, or active reply) to put this one into: it joins the turn of every
+     * agent answering that target right now (its replies in flight), whatever `mentions` and
+     * `mode` say, and the row records it as `data.into`, so it can be drawn as part of that
+     * message or card. With nobody answering it any more it is sent as a message of its own, as
+     * `mentions` and `mode: "queue"` would have it, and the row has no `into`.
      */
     into?: string;
     clientId?: string;
@@ -1000,27 +1052,6 @@ export interface SendResult {
   nobody: boolean;
 }
 
-/** What `steerHeld` did. */
-export interface SteerHeldResult {
-  conversationId: string;
-  /** It joined at least one turn in flight (`joined`). */
-  steered: boolean;
-  /**
-   * Why it did not: `taken`, a lane read it first (or it was recalled) and nothing was sent again;
-   * `idle`, none of the agents it waits for has a turn to join, so it is still waiting; `ended`,
-   * the turns ended as it joined, so it is answered as a message of its own (`replies`).
-   */
-  reason?: "taken" | "idle" | "ended";
-  /** Agents whose turn in flight it joined. */
-  joined: string[];
-  /** The message as it now reads, a message of the conversation; absent when nothing changed. */
-  message?: MessageView;
-  /** Replies it got because a join failed. */
-  replies: MessageView[];
-  /** The replies that were queued for it and went, since the turn it joined answers it. */
-  dropped: string[];
-}
-
 export interface HistoryResult {
   conversationId: string;
   messages: MessageView[];
@@ -1035,7 +1066,6 @@ export interface ConversationResults {
   setSteward: { conversation: ConversationSummary };
   send: SendResult;
   recall: { conversationId: string; recalled: boolean };
-  steerHeld: SteerHeldResult;
   stop: { stopped: MessageView[] };
   read: { conversation: ConversationSummary };
   history: HistoryResult;

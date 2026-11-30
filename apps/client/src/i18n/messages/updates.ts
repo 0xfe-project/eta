@@ -181,22 +181,37 @@ export const updatesMessages = {
   updatePreRelease: ["On a pre-release", "正在使用预发布版"],
   updateManual: ["Manual update", "需要手动更新"],
   updateUpToDate: ["Up to date", "已是最新版本"],
+  updateChecking: ["Checking…", "正在检查…"],
+  updateHostNotConnected: ["Not connected", "未连接"],
+  updateChannelUnsupported: [
+    "This Host can't change its channel",
+    "此主机不支持修改通道",
+  ],
   updateToVersion: ["Update to {{version}}", "更新到 {{version}}"],
-  advanced: ["Advanced", "高级"],
   cancelUpdate: ["Cancel update", "取消更新"],
   changeWhereUpdatesComeFrom: [
     "Change where updates come from",
     "修改更新来源",
   ],
   channel: ["Channel", "更新通道"],
-  checkAppUpdate: ["Check for app update", "检查应用更新"],
-  androidApp: ["Android app", "Android 应用"],
+  channelHost: ["Host", "host"],
+  androidAppHere: ["Android app · this device", "Android 应用 · 本机"],
+  appUpdateManualDownload: [
+    "Eta {{version}} is available to download manually.",
+    "Eta {{version}} 已发布，请手动下载安装。",
+  ],
+  appUpdateNeedsFlatpak: [
+    "Eta {{version}} is available. Download the new Flatpak and install it with flatpak install --user.",
+    "Eta {{version}} 已发布。请下载新版 Flatpak 并通过 flatpak install --user 安装。",
+  ],
   appUpdateNotOpened: [
     "The download didn't open. Try again, or download it from the Eta site.",
     "下载页没打开。再试一次，或者到 Eta 网站下载。",
   ],
   appUpdateChannel: ["App update channel", "应用更新通道"],
   downloadApk: ["Download APK", "下载 APK"],
+  downloadFlatpak: ["Download Flatpak", "下载 Flatpak"],
+  downloadRelease: ["Download release", "下载新版本"],
   closeEtaToUpdate: ["Close Eta to update", "关闭 Eta 以完成更新"],
   reopenEtaToUse: [
     "Version {{version}} is downloaded. Close Eta and open it again to use it.",
@@ -213,8 +228,13 @@ export const updatesMessages = {
   ],
   dismissAppUpdate: ["Not now", "稍后"],
   checkForUpdates: ["Check for updates", "检查更新"],
-  checkingForUpdates: ["Checking for updates…", "正在检查更新…"],
   desktopApp: ["Desktop app", "桌面应用"],
+  desktopAppHere: ["Desktop app · this computer", "桌面应用 · 本机"],
+  flatpakAppHere: ["Desktop app · Flatpak", "桌面应用 · Flatpak"],
+  flatpakUpdateHint: [
+    "Single-file Flatpak bundles don't self-update or use flatpak update. Install new releases with flatpak install --user.",
+    "Flatpak 单文件包无法应用内自更新，也不支持 flatpak update；更新时请下载新版并运行 flatpak install --user。",
+  ],
   downloadingWithCount: [
     "Downloading {{percentage}}%",
     "正在下载 {{percentage}}%",
@@ -232,16 +252,11 @@ export const updatesMessages = {
     "Eta quits, swaps in the new version and opens again. The remote Host keeps running.",
     "Eta 会退出、替换为新版本并重新打开。远程主机会继续运行。",
   ],
-  noAppUpdateAvailable: ["No app update available.", "应用已是最新版本。"],
   preReleasesRcBetaGetNew: [
     "Pre-releases (-rc, -beta...) get new features earlier and can be unstable. Switching back never goes to an older version.",
     "预发布版（-rc、-beta 等）可以更早体验新功能，也可能不稳定。切换回正式版时不会降级。",
   ],
   readFullReleaseNotes: ["Read full release notes", "阅读完整发布说明"],
-  reconnectToCheckForUpdates: [
-    "Reconnect to check for updates.",
-    "重新连接后即可检查更新。",
-  ],
   removeToken: ["Remove token", "移除令牌"],
   repositoryOrReleaseServer: [
     "Repository or release server",
@@ -260,14 +275,10 @@ export const updatesMessages = {
     "The token is stored on the Host and is used only for {{host}}. Use a token with read access to the releases.",
     "令牌保存在主机上，仅用于 {{host}}。令牌需要有读取发布版本的权限。",
   ],
-  updateInformationUnavailable: [
-    "Update information unavailable.",
-    "暂无更新信息。",
-  ],
   updateNow: ["Update now", "立即更新"],
   updatesAreUnavailableForThisHost: [
-    "Updates are unavailable for this Host.",
-    "此主机当前无法更新。",
+    "This Host can't check for updates",
+    "此主机不支持检查更新",
   ],
   updatesFrom: ["Updates from", "更新来源"],
   updateTheDesktopAppTo: [

@@ -370,12 +370,21 @@ describe("a task run", () => {
       expect(
         r.w.rows(r.group.id).some((row) => row.kind === "task_draft"),
       ).toBe(false);
+      // It was draft_task that said no, and for the status: the model is told so.
+      const told = r.requests.find(
+        (request) => !isRun(request) && request.lastRole === "toolResult",
+      );
+      expect(told?.last).toMatch(/^invalid arguments for draft_task: \/status/);
     });
   });
 
   it("is run by the agent it was assigned to, which is not always the agent that made it", async () => {
     const r = await room(finishes());
     const bola = await r.w.agent("Bola");
+    await r.w.client.call("conversations", "invite", {
+      conversationId: r.group.id,
+      agentId: bola.id,
+    });
     const task = make(r, "For Bola", "local", { assignee: bola.id });
     await until(() => reviewed(r.w, task.id));
     // The executor's brief is Bola's: the assignee runs it, though Ada made it.
@@ -390,23 +399,13 @@ describe("a task run", () => {
     expect(taskOf(r.w, task.id).assigneeAgentId).toBe(bola.id);
   });
 
-  it("resolves an assignee named by name to its id, and refuses one nobody is", async () => {
-    const r = await room(finishes());
-    const bola = await r.w.agent("Bola");
-    const task = make(r, "For Bola by name", "local", { assignee: "Bola" });
-    expect(task.assigneeAgentId).toBe(bola.id);
-    await until(() => reviewed(r.w, task.id));
-    expect(() =>
-      make(r, "For nobody", "local", { assignee: "Nobody" }),
-    ).toThrow(/no agent is "Nobody".*Ada \(.*Bola \(/);
-    expect(r.w.host.product.board.list().map((t) => t.title)).not.toContain(
-      "For nobody",
-    );
-  });
-
   it("runs a task whose stored assignee was a name once the migration has made it an id", async () => {
     const r = await room(finishes());
     const bola = await r.w.agent("Bola");
+    await r.w.client.call("conversations", "invite", {
+      conversationId: r.group.id,
+      agentId: bola.id,
+    });
     const task = make(r, "For Bola", "local", { assignee: bola.id });
     await until(() => reviewed(r.w, task.id));
     // A row written before names were resolved: the queue cannot find `Bola` by id.
@@ -431,6 +430,10 @@ describe("a task run", () => {
   it("says the assignee is missing, not the maker, when the assignee is not registered", async () => {
     const r = await room(finishes());
     const bola = await r.w.agent("Bola");
+    await r.w.client.call("conversations", "invite", {
+      conversationId: r.group.id,
+      agentId: bola.id,
+    });
     const task = make(r, "For Bola", "local", { assignee: bola.id });
     await until(() => reviewed(r.w, task.id));
     r.w.host.db.query("DELETE FROM agent WHERE id = ?").run(bola.id);
@@ -462,11 +465,8 @@ describe("a task run", () => {
     );
   });
 
-  it("is only ever made by an agent: the user has no way to create a task", async () => {
+  it("is refused by the board for a user actor: board.create is the agents' way in", async () => {
     const r = await room(finishes());
-    await expect(
-      r.w.client.call("tasks", "create", { title: "mine" }),
-    ).rejects.toThrow();
     expect(() =>
       r.w.host.product.board.create(
         { title: "mine", conversationId: r.group.id, workspace: "local" },
@@ -507,7 +507,7 @@ describe("a task run", () => {
     expect(runsOf(r.w, task.id)[0]!.workspace).toBe(where);
     // The branch is the project's, the worktree is outside its directory, and both stay.
     expect(git(dir, "branch", "--list", "eta/task-1")).toContain("eta/task-1");
-    expect(git(dir, "worktree", "list")).toContain(where);
+    expect(git(dir, "worktree", "list")).toContain(where.replaceAll("\\", "/"));
     expect(git(dir, "status", "--porcelain")).toBe("");
     expect(existsSync(where)).toBe(true);
     expect(git(where, "rev-parse", "--abbrev-ref", "HEAD")).toBe("eta/task-1");

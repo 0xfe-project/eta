@@ -45,7 +45,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { LINK_PROTOCOL } from "@eta/client-contracts";
+import { LINK_LIMITS, LINK_PROTOCOL } from "@eta/client-contracts";
 import { kernelOn } from "@eta/core";
 import { createRefreshDedupingFetch } from "@eta/mcp";
 import { Places } from "@eta/places";
@@ -230,8 +230,8 @@ export class DaemonNode {
     });
     this.#manager = new SessionManager({
       store: this.#store,
-      // Claude Code, Codex, OpenCode, Pi, Grok Build: an agent on one of them runs
-      // it on this machine.
+      // Claude Code, Codex, OpenCode, Pi, Antigravity, Grok Build, Qwen Code: an agent on one of
+      // them runs it on this machine.
       runtimes: this.#runtimes,
       // Generation is the primary's: this is a model layer that asks it.
       modelsFor: (meta) =>
@@ -397,7 +397,14 @@ export class DaemonNode {
       const stop = (): void => managed.session.runner.abort();
       signal.addEventListener("abort", stop, { once: true });
       try {
-        return await this.#run(managed, text, images, wantsActivity, emit);
+        return await this.#run(
+          managed,
+          text,
+          images,
+          wantsActivity,
+          emit,
+          signal,
+        );
       } finally {
         signal.removeEventListener("abort", stop);
       }
@@ -495,9 +502,11 @@ export class DaemonNode {
     images: DaemonServiceParams["run"]["images"],
     wantsActivity: boolean | undefined,
     emit: (event: unknown) => void,
+    signal: AbortSignal,
   ): Promise<RunOutcome> {
+    const keepGoing = (): boolean => !signal.aborted;
     if (wantsActivity !== true)
-      return await runAndWait(managed, text, undefined, images);
+      return await runAndWait(managed, text, keepGoing, images);
     const on = kernelOn(managed.session.kernel.ctx);
     const activity = (kind: DaemonRunEvent["kind"]): void => {
       try {
@@ -514,7 +523,7 @@ export class DaemonNode {
       on("message:end", () => activity("message")),
     ];
     try {
-      return await runAndWait(managed, text, undefined, images);
+      return await runAndWait(managed, text, keepGoing, images);
     } finally {
       for (const off of offs) off();
     }
@@ -568,6 +577,8 @@ export class DaemonNode {
         protocol: LINK_PROTOCOL,
         platform: daemonPlatform(),
         install: this.#options.install ?? installKind(),
+        chunked: true,
+        maxMessageBytes: LINK_LIMITS.maxMessageBytes,
       }),
       open: (args) => this.#open(args),
       catalog: ({ models }) => {
@@ -590,9 +601,24 @@ export class DaemonNode {
       config: async ({ session }) => {
         const { managed } = await this.#service().open(session);
         const config = managed.session.kernel.config;
+        // What the session's own layer says its model takes — a runtime session's models are
+        // its runtime's catalogue, not the primary's provider list. When a runtime session runs
+        // on its runtime's default (no explicit model chosen), resolve `<runtime>:default`.
+        const raw = config.read("model");
+        const identity =
+          managed.meta.runtime !== undefined &&
+          raw.provider !== managed.meta.runtime
+            ? { provider: managed.meta.runtime, modelId: "default" }
+            : raw;
+        const model = managed.session.models.getModel(
+          identity.provider,
+          identity.modelId,
+        );
+        const input = model === undefined ? null : (model.input ?? ["text"]);
         return {
-          model: formatModelId(config.read("model")),
+          model: formatModelId(identity),
           thinkingLevel: config.read("thinkingLevel"),
+          input,
         };
       },
       lastSeq: async ({ session }) => {
@@ -628,12 +654,13 @@ export class DaemonNode {
    */
   async #open(args: OpenSessionArgs): Promise<{ session: string }> {
     const sessions = this.#service();
+    const external = args.runtime !== undefined && args.runtime !== "eta";
     if (args.modelSpec !== undefined) this.#catalog.add(args.modelSpec);
     this.#openings.set(keyOf(args.conversationId, args.agentId), {
       prompt: args.agentPrompt,
       stamp: args.stamp,
       tools: args.tools,
-      cards: (args.personaCards ?? []) as PersonaCard[],
+      cards: external ? [] : ((args.personaCards ?? []) as PersonaCard[]),
       plugins: await this.#openedPlugins(args),
       servers: args.mcpServers ?? [],
       redact: args.redactions ?? [],
@@ -658,7 +685,8 @@ export class DaemonNode {
           throw new Error(`no such session on ${args.runtime ?? "eta"}: ${id}`);
         if (this.#opened.get(id) !== args.stamp) {
           await sessions.setMeta(id, {
-            persona: args.persona === undefined ? undefined : args.persona,
+            persona:
+              external || args.persona === undefined ? undefined : args.persona,
           });
           await sessions.close(id);
           await sessions.open(id);
@@ -679,7 +707,9 @@ export class DaemonNode {
       conversationId: args.conversationId,
       ...(args.runtime === undefined ? {} : { runtime: args.runtime }),
       ...(args.model === undefined ? {} : { model: args.model }),
-      ...(args.persona === undefined ? {} : { persona: args.persona }),
+      ...(external || args.persona === undefined
+        ? {}
+        : { persona: args.persona }),
     });
     await thinking(id);
     return { session: id };

@@ -13,7 +13,7 @@
  *
  *   bun apps/eta/src/main.ts [--port 8787] [--host 127.0.0.1]
  *                            [--web-dir <built web>] [--token-file <path>]
- *                            [--allow-origin <origin>]... [--memory-url <sidecar>] [--no-llm]
+ *                            [--allow-origin <origin>]... [--no-llm]
  *                            [--public-url <the address the browser uses>]
  *                            [--no-web] [--searxng-url <a SearXNG of your own>]
  *
@@ -35,6 +35,7 @@ import { join, resolve } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
 import { installedEnv } from "@eta/daemon";
+import { runMcpBridge } from "@eta/runtime-oar";
 import { parseFailure, RUN_OPTIONS, USAGE } from "./cli";
 import { loadMigrations } from "./db";
 import { startHost } from "./host";
@@ -46,14 +47,25 @@ import { upgradeCommand } from "./upgrade/command";
 import { takeDesktopShell } from "./upgrade/desktop";
 import { HOST_UNIT, hostManager } from "./upgrade/service";
 import { VERSION, VERSION_JSON, VERSION_LINE } from "./version";
+import { webFetchCommand } from "./web/command";
+
+// A subcommand comes first; every other argument is a flag of the run.
+const [command, ...rest] = process.argv.slice(2);
+if (command === "mcp-bridge") {
+  const controller = new AbortController();
+  for (const signal of ["SIGINT", "SIGTERM"] as const)
+    process.on(signal, () => controller.abort(signal));
+  process.exit(await runMcpBridge({ args: rest, signal: controller.signal }));
+}
+
+// One page as web_fetch reads it, for checking a build (`web/command.ts`). Not in the usage.
+if (command === "web-fetch") process.exit(await webFetchCommand(rest));
 
 // Before anything can start a process that would inherit it.
 takeDesktopShell();
 
 const dataDir = join(homedir(), ".eta");
 
-// A subcommand comes first; every other argument is a flag of the run.
-const [command, ...rest] = process.argv.slice(2);
 if (command === "upgrade") process.exit(await upgradeCommand(rest));
 if (command === "running") {
   const running = await findRunningHost({ dataDir });
@@ -153,7 +165,6 @@ if (listen === "tailscale") {
   listen = address;
 }
 
-const memoryUrl = values["memory-url"] ?? process.env.ETA_MEMORY_URL;
 const publicUrl = values["public-url"] ?? process.env.ETA_PUBLIC_URL;
 const searxngUrl = values["searxng-url"] ?? process.env.ETA_SEARXNG_URL;
 
@@ -182,7 +193,6 @@ const host = await startHost({
         ? true
         : { searxngUrl },
   // The flag wins over the environment; an empty value means none.
-  ...(memoryUrl === undefined || memoryUrl === "" ? {} : { memoryUrl }),
   ...(publicUrl === undefined || publicUrl === "" ? {} : { publicUrl }),
 });
 

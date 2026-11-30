@@ -21,25 +21,35 @@ import type { CallFrame } from "@eta/client-wire-proto";
 import type { Database } from "bun:sqlite";
 import type { Engine } from "../conversations/engine";
 import type { ConversationPolicies } from "../conversations/policy";
+import type { ConversationStore } from "../conversations/store";
 import type { Timeline } from "../conversations/timeline";
 import type { MachineStore } from "../machines/store";
 import type { Plugins } from "../plugins/service";
 import type { ProjectStore } from "../projects/store";
+import type { TaskRunner } from "../tasks/runner";
 import type { AgentCreateDeps } from "./create";
 import type { AgentRecord, AgentStore } from "./store";
 import {
   agentThinking,
   isAgentRuntime,
+  isExternalRuntime,
   levelSupport,
 } from "@eta/client-contracts";
 import { THINKING_LEVELS } from "@eta/core";
 import { Args, productPlugin, publish } from "../wire";
 import {
+  checkExternalMachineChange,
+  checkExternalMachineRequired,
+  checkExternalPersona,
+} from "./bounds";
+import {
   checkAgentName,
+  checkAvatarSeed,
   checkMachine,
   checkPlugins,
   createAgent,
 } from "./create";
+import { deleteAgent } from "./delete";
 import { homeOf } from "./home";
 import { checkModel, requireModel } from "./model";
 import { agentHome } from "./store";
@@ -50,10 +60,12 @@ export interface AgentsDeps {
   agents: AgentStore;
   machines: MachineStore;
   projects: ProjectStore;
+  conversations: ConversationStore;
   /** Each kind of conversation is told when an agent is renamed or deleted. */
   policies: ConversationPolicies;
   timeline: Timeline;
   engine: Engine;
+  runner?: Pick<TaskRunner, "stopAgent"> | undefined;
   plugins: Plugins;
   changed: (conversations?: readonly string[] | "all") => void;
   /** The external runtimes this host has, with their models; absent when it runs none. */
@@ -78,9 +90,6 @@ export interface AgentsDeps {
    */
   modelLevels?: ((model: string) => ThinkingLevel[] | undefined) | undefined;
 }
-
-/** What a client may draw an avatar from: an agent's id is one, and so is a short random string. */
-const AVATAR_SEED = /^[\w-]{1,64}$/;
 
 export function agentsPlugin(deps: AgentsDeps, applied: () => void) {
   const { agents, projects, machines, timeline, plugins } = deps;
@@ -138,6 +147,8 @@ export function agentsPlugin(deps: AgentsDeps, applied: () => void) {
 
         wire.handle("agents", "create", async (call) => {
           const fields = fieldsOf(call, true);
+          const avatarSeed = new Args(call).optionalString("avatarSeed");
+          checkAvatarSeed(avatarSeed);
           if (
             fields.thinkingLevel !== undefined &&
             fields.thinkingLevel !== null
@@ -153,7 +164,11 @@ export function agentsPlugin(deps: AgentsDeps, applied: () => void) {
             );
           const { agent } = await createAgent(
             deps,
-            { ...fields, name: fields.name! },
+            {
+              ...fields,
+              name: fields.name!,
+              ...(avatarSeed === undefined ? {} : { avatarSeed }),
+            },
             null,
           );
           deps.changed();
@@ -170,23 +185,43 @@ export function agentsPlugin(deps: AgentsDeps, applied: () => void) {
             );
           const fields = fieldsOf(call, false);
           const avatarSeed = args.optionalString("avatarSeed");
-          if (avatarSeed !== undefined && !AVATAR_SEED.test(avatarSeed))
-            throw new Error(
-              "avatarSeed must be 1 to 64 letters, digits, - or _",
-            );
+          checkAvatarSeed(avatarSeed);
           const moved =
             fields.runtime !== undefined && fields.runtime !== before.runtime;
+          const nextRuntime = fields.runtime ?? before.runtime;
+          const nextMachineId =
+            fields.machineId === undefined
+              ? before.machineId
+              : fields.machineId;
+          checkExternalPersona(nextRuntime, fields.persona);
+          checkExternalMachineRequired(nextRuntime, nextMachineId);
+          if (
+            isExternalRuntime(nextRuntime) &&
+            (moved || before.persona !== "")
+          )
+            fields.persona = "";
           // Another runtime's names mean nothing on this one: a move that names no model clears it.
           if (moved && fields.model === undefined) fields.model = null;
           // Clearing the model of an agent on eta's own loop, or moving one there without a model,
           // is refused; an edit that leaves the model alone (its plugins, say) is not held up by it.
           (fields.model !== undefined || moved ? requireModel : checkModel)(
-            fields.runtime ?? before.runtime,
+            nextRuntime,
             fields.model === undefined ? before.model : fields.model,
           );
           if (fields.name !== undefined)
             checkAgentName(agents, fields.name, id);
-          checkMachine(machines, fields.machineId);
+          checkMachine(
+            machines,
+            moved && isExternalRuntime(nextRuntime)
+              ? nextMachineId
+              : fields.machineId,
+          );
+          checkExternalMachineChange(
+            { conversations: deps.conversations, projects, machines },
+            before,
+            nextRuntime,
+            nextMachineId,
+          );
           checkPlugins(plugins, id, fields.plugins);
           const thinkingCleared = await settleLevel(before, fields);
           const { agent, sessions } = deps.engine.saveAgent(before, {
@@ -222,21 +257,7 @@ export function agentsPlugin(deps: AgentsDeps, applied: () => void) {
 
         wire.handle("agents", "delete", (call) => {
           const id = new Args(call).string("agentId");
-          const agent = existing(id);
-          if (agent.systemRole === "captain")
-            throw new Error(
-              "the Captain cannot be deleted as an ordinary agent",
-            );
-          // Running replies first: they would otherwise outlive the agent that is writing them.
-          deps.engine.stopAgent(id);
-          const home = homeOf(deps, agent);
-          deps.db.transaction(() => {
-            deps.policies.agentDeleted(agent);
-            if (home !== undefined)
-              projects.update(home.id, { archived: true });
-            // Stewards and memberships go with the row (ON DELETE SET NULL / CASCADE).
-            agents.remove(agent.id);
-          })();
+          deleteAgent(deps, id);
           deps.changed("all");
           return { result: { agentId: id } };
         }),

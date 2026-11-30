@@ -1,4 +1,6 @@
 import { expect, open, test } from "nsh/test";
+import { runtimeLogo } from "../src/pages/settings/runtimes/logos";
+import { LOGIN_COMMANDS } from "../src/pages/settings/runtimes/status";
 
 // The agent editor's Runtime field and Settings › Runtimes over the scripted host of
 // fixtures/runtimes.tsx: no real runtime or account is asked.
@@ -23,6 +25,7 @@ for (const [width, height] of sizes) {
       ["Codex", "Not signed in"],
       ["OpenCode", "Probe timed out (30s)"],
       ["Pi", "Not installed"],
+      ["Antigravity", "Not signed in"],
       ["Gemini CLI", "Probe failed"],
     ]) {
       expect(texts[texts.indexOf(runtime) + 1]).toBe(reason);
@@ -69,9 +72,11 @@ test("Retry asks the machine again with fresh: true", async () => {
     locale: "en-US",
     urlScheme: "eta://fixture/editor",
   });
-  expect(app.texts()[0]).toBe("agents.runtimes {}");
+  expect(app.texts()[0]).toBe('agents.runtimes {"machineId":"m-primary"}');
   await app.press("label:Retry");
-  await app.waitFor('text:agents.runtimes {}\nagents.runtimes {"fresh":true}');
+  await app.waitFor(
+    'text:agents.runtimes {"machineId":"m-primary"}\nagents.runtimes {"fresh":true,"machineId":"m-primary"}',
+  );
   // The fresh answer replaces the list: OpenCode answered this time.
   await app.press("label:Runtime");
   expect(app.enabled("label:OpenCode")).toBe(true);
@@ -102,13 +107,14 @@ for (const [width, height] of sizes) {
     const after = (heading: string) => texts.slice(texts.indexOf(heading));
     expect(texts.indexOf("studio")).toBeLessThan(texts.indexOf("gpu-box"));
     expect(texts.indexOf("gpu-box")).toBeLessThan(texts.indexOf("attic"));
-    expect(after("studio")).toContain("primary · 5 runtimes");
+    expect(after("studio")).toContain("primary · 6 runtimes");
     expect(after("gpu-box")).toContain("2 runtimes");
     for (const runtime of [
       "Claude Code, Available",
       "Codex, Not signed in",
       "OpenCode, Probe timed out (30s)",
       "Pi, Not installed",
+      "Antigravity, Not signed in",
       "Gemini CLI, Probe failed",
     ])
       expect(app.count(`label:${runtime}`)).toBeGreaterThan(0);
@@ -161,4 +167,86 @@ test("Check again asks that machine with fresh: true", async () => {
   await app.press("label:Check again >> nth=0");
   await app.waitFor("label:OpenCode, Available");
   expect(app.texts()[0]).toContain('agents.runtimes {"fresh":true}');
+});
+
+test("a runtime that cannot run here is offered after the ones that can", async () => {
+  const app = await open("./fixtures/runtimes.tsx", {
+    width: 1440,
+    height: 900,
+    locale: "en-US",
+    urlScheme: "eta://fixture/new",
+  });
+  await app.press("label:Runtime");
+  const texts = app.texts();
+  // Each group keeps its own order: the ones that can run here (eta's own, then those the
+  // machine answers for), and under them the ones that cannot, each with its reason.
+  expect(texts.slice(texts.lastIndexOf("eta (built-in)"))).toEqual([
+    "eta (built-in)",
+    "Claude Code",
+    "Grok Build",
+    "Qwen Code",
+    "Codex",
+    "Not signed in",
+    "OpenCode",
+    "Probe timed out (30s)",
+    "Pi",
+    "Not installed",
+    "Antigravity",
+    "Not signed in",
+    "Gemini CLI",
+    "Probe failed",
+  ]);
+});
+
+test("an agent's own runtime stays in the field and in the menu when it cannot run here", async () => {
+  const app = await open("./fixtures/runtimes.tsx", {
+    width: 1440,
+    height: 900,
+    locale: "en-US",
+    urlScheme: "eta://fixture/pi",
+  });
+  // The field still names the runtime the agent is on, and says why it cannot run here.
+  const texts = app.texts();
+  const field = texts.slice(texts.indexOf("Runtime"));
+  expect(field).toContain("Pi isn't installed on this machine.");
+  expect(field.indexOf("Pi")).toBeLessThan(field.indexOf("Model"));
+  // Sorting by availability does not drop it: it is still offered, at the end with its reason,
+  // and readable as the agent's own choice rather than disabled.
+  await app.press("label:Runtime");
+  const menu = app.texts().slice(app.texts().lastIndexOf("eta (built-in)"));
+  expect(menu.indexOf("Pi")).toBeGreaterThan(menu.indexOf("Qwen Code"));
+  expect(menu[menu.indexOf("Pi") + 1]).toBe("Not installed");
+  // The item is the innermost view called "Pi": the dialog itself carries the agent's name too.
+  expect(app.enabled("label:Pi >> nth=2")).toBe(true);
+  // Every other one that cannot run here stays out of reach.
+  expect(app.enabled("label:Codex")).toBe(false);
+  expect(app.enabled("label:Gemini CLI")).toBe(false);
+});
+
+test("Antigravity uses agy acp --login and its data-URI brand mark", async () => {
+  expect(LOGIN_COMMANDS.antigravity).toBe("agy acp --login");
+  const logo = runtimeLogo("antigravity", "Antigravity");
+  expect(logo?.startsWith("data:image/svg+xml,")).toBe(true);
+  expect(runtimeLogo("acp.antigravity", "Antigravity")).toBe(logo);
+  expect(runtimeLogo("acp.custom", "agy")).toBe(logo);
+
+  const editor = await open("./fixtures/runtimes.tsx", {
+    width: 1440,
+    height: 900,
+    locale: "en-US",
+    urlScheme: "eta://fixture/antigravity",
+  });
+  expect(editor.texts()).toContain(
+    "Antigravity isn't signed in: run agy acp --login in a terminal on its machine, then retry.",
+  );
+
+  const settings = await open("./fixtures/runtimes.tsx", {
+    width: 1440,
+    height: 900,
+    locale: "en-US",
+  });
+  await settings.press("label:Antigravity, Not signed in");
+  await settings.waitFor(
+    "text:Not signed in. Run agy acp --login in a terminal on studio to sign in.",
+  );
 });

@@ -1,5 +1,10 @@
-import type { ContextReading } from "@eta/client-contracts";
-import type { RunDelegateContext } from "@eta/core";
+import type { ContextReading, GenerationRate } from "@eta/client-contracts";
+import type {
+  AssistantMessage,
+  AssistantMessageEvent,
+  RunDelegateContext,
+  Usage,
+} from "@eta/core";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -83,6 +88,119 @@ it("reopens the per-field ledger, preserving explicit zeros and treating older n
   } finally {
     await manager.closeAll();
   }
+});
+
+/** Drives one generation through the frames a provider stream emits, on a clock the test sets. */
+async function scriptedGeneration() {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(0);
+  const manager = new SessionManager({
+    store: new MemorySessionStore(),
+    modelsFor: () => fakeModels([]),
+  });
+  const { session } = await manager.create({ cwd: "/work" });
+  const emit = kernelEmit(session.kernel.ctx);
+  const message = (text: string, usage: Usage = emptyUsage()) =>
+    ({
+      role: "assistant",
+      content: [{ type: "text", text }],
+      api: "fake",
+      provider: "fake",
+      model: "fake-model",
+      usage,
+      stopReason: "stop",
+      timestamp: 0,
+    }) satisfies AssistantMessage;
+  const frame = (at: number, text: string) => {
+    vi.setSystemTime(at);
+    const partial = message(text);
+    emit("message:update", {
+      runId: "r",
+      turnId: "t",
+      message: partial,
+      event: {
+        type: "text_delta",
+        contentIndex: 0,
+        delta: text,
+        partial,
+      } satisfies AssistantMessageEvent,
+    });
+  };
+  const start = () => emit("message:start", { runId: "r", turnId: "t" });
+  start();
+  return {
+    start,
+    frame,
+    end(at: number, text: string, usage: Usage) {
+      vi.setSystemTime(at);
+      emit("message:end", { runId: "r", message: message(text, usage) });
+    },
+    rate: () => session.view.snapshot().sections.rate as GenerationRate | null,
+    async [Symbol.asyncDispose]() {
+      vi.useRealTimers();
+      await manager.closeAll();
+    },
+  };
+}
+
+it("shows a first estimate a quarter second after the first output", async () => {
+  await using run = await scriptedGeneration();
+  run.frame(0, "a".repeat(4));
+  run.frame(249, "a".repeat(40));
+  expect(run.rate()).toBeNull();
+  // 10 estimated tokens 250 ms after the first output.
+  run.frame(250, "a".repeat(40));
+  expect(run.rate()).toEqual({ tokensPerSec: 40, basis: "estimate" });
+});
+
+it("waits as long as an estimate's own window before the next, at most a second", async () => {
+  await using run = await scriptedGeneration();
+  run.frame(0, "a".repeat(4));
+  run.frame(250, "a".repeat(200));
+  expect(run.rate()).toEqual({ tokensPerSec: 200, basis: "estimate" });
+  run.frame(499, "a".repeat(396));
+  expect(run.rate()).toEqual({ tokensPerSec: 200, basis: "estimate" });
+  run.frame(500, "a".repeat(600));
+  expect(run.rate()).toEqual({ tokensPerSec: 300, basis: "estimate" });
+  run.frame(999, "a".repeat(1000));
+  expect(run.rate()).toEqual({ tokensPerSec: 300, basis: "estimate" });
+  run.frame(1000, "a".repeat(1000));
+  expect(run.rate()).toEqual({ tokensPerSec: 250, basis: "estimate" });
+  run.frame(1999, "a".repeat(1600));
+  expect(run.rate()).toEqual({ tokensPerSec: 250, basis: "estimate" });
+  run.frame(2000, "a".repeat(1600));
+  expect(run.rate()).toEqual({ tokensPerSec: 200, basis: "estimate" });
+  run.frame(2999, "a".repeat(2000));
+  expect(run.rate()).toEqual({ tokensPerSec: 200, basis: "estimate" });
+  run.frame(3000, "a".repeat(2400));
+  expect(run.rate()).toEqual({ tokensPerSec: 200, basis: "estimate" });
+  // 450 reported output tokens over the three seconds from first to last output.
+  run.end(3000, "a".repeat(2400), { ...emptyUsage(), output: 450 });
+  expect(run.rate()).toEqual({ tokensPerSec: 150, basis: "measured" });
+});
+
+it("shows no rate when a generation starts until its first estimate", async () => {
+  await using run = await scriptedGeneration();
+  run.frame(0, "a".repeat(4));
+  run.frame(2000, "a".repeat(800));
+  run.end(2000, "a".repeat(800), { ...emptyUsage(), output: 100 });
+  expect(run.rate()).toEqual({ tokensPerSec: 50, basis: "measured" });
+  // The next generation of the turn drops the last one's rate rather than showing it as its own.
+  run.start();
+  expect(run.rate()).toBeNull();
+  run.frame(3000, "a".repeat(4));
+  run.frame(3249, "a".repeat(40));
+  expect(run.rate()).toBeNull();
+  run.frame(3250, "a".repeat(200));
+  expect(run.rate()).toEqual({ tokensPerSec: 200, basis: "estimate" });
+});
+
+it("keeps an ended generation an estimate when the provider reports no output", async () => {
+  await using run = await scriptedGeneration();
+  run.frame(0, "a".repeat(4));
+  run.frame(2000, "a".repeat(800));
+  run.end(2000, "a".repeat(800), emptyUsage());
+  expect(run.rate()).toEqual({ tokensPerSec: 100, basis: "estimate" });
 });
 
 function deferred<T>() {

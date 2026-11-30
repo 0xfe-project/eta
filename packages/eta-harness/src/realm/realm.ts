@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import process from "node:process";
 import { createRealm } from "xmas:realm";
 
@@ -12,7 +13,7 @@ export interface Effect {
   name: string;
   /** Where in the source the call was made. */
   at: { identifier: string; line: number; column: number };
-  status: "ok" | "failed" | "blocked";
+  status: "ok" | "failed" | "blocked" | "aborted";
   ms: number;
   /** One short line: the path, the URL, the error message. */
   detail: string;
@@ -40,6 +41,15 @@ export type Authorizer = (
   request: AuthorizationRequest,
 ) => string | undefined | Promise<string | undefined>;
 
+export interface EffectScopeHandle {
+  /**
+   * Synchronously seals this evaluation's effect scope and returns a snapshot
+   * of all effects completed before seal plus any currently in-flight effects
+   * materialized with `status: "aborted"`. Idempotent on repeated calls.
+   */
+  seal: () => Effect[];
+}
+
 export interface EvaluateOptions {
   /** Where the source claims to live. Shows up in stack traces and effect rows. */
   identifier?: string;
@@ -49,6 +59,8 @@ export interface EvaluateOptions {
    * outside. That is the stop channel (see `stop.ts`), not a timer.
    */
   timeoutMs?: number;
+  /** Receives a scope handle before module evaluation starts so the caller can synchronously seal & snapshot effects on abort. */
+  onScope?: (handle: EffectScopeHandle) => void;
 }
 
 export interface Evaluation {
@@ -125,7 +137,7 @@ function summarize(value: unknown): string {
 
 function basename(file: string): string {
   const path = file.startsWith("file://") ? file.slice("file://".length) : file;
-  return path.split("/").pop() ?? path;
+  return path.split(/[/\\]/).pop() ?? path;
 }
 
 function round(ms: number): number {
@@ -134,6 +146,21 @@ function round(ms: number): number {
 
 function isPromise(value: unknown): value is Promise<string | undefined> {
   return typeof (value as { then?: unknown } | undefined)?.then === "function";
+}
+
+interface InFlightEffect {
+  name: string;
+  at: Effect["at"];
+  detail: string;
+  started: number;
+}
+
+interface EffectScope {
+  identifier: string;
+  completed: Effect[];
+  inFlight: Map<number, InFlightEffect>;
+  sealed: boolean;
+  nextId: number;
 }
 
 /**
@@ -151,6 +178,8 @@ function isPromise(value: unknown): value is Promise<string | undefined> {
 export class Realm {
   readonly #realm: ReturnType<typeof createRealm>;
   readonly #name: string;
+  readonly #effectScope = new AsyncLocalStorage<EffectScope>();
+  readonly #abortController = new AbortController();
   #linker: Linker | undefined;
   #effects: Effect[] = [];
   #onEffect: ((effect: Effect) => void) | undefined;
@@ -172,6 +201,16 @@ export class Realm {
   /** The `xmas:realm` handle, for a caller that needs an evaluation of its own. */
   get realm(): ReturnType<typeof createRealm> {
     return this.#realm;
+  }
+
+  /** Aborts when the realm is killed so mounted subprocesses/requests can cancel. */
+  get signal(): AbortSignal {
+    return this.#abortController.signal;
+  }
+
+  /** Whether the currently running evaluation's effect scope has been sealed. */
+  get scopeSealed(): boolean {
+    return this.#effectScope.getStore()?.sealed === true;
   }
 
   /**
@@ -229,6 +268,11 @@ export class Realm {
    */
   kill(): void {
     this.#killed = true;
+    if (!this.#abortController.signal.aborted) {
+      this.#abortController.abort(
+        new Error(`realm "${this.#name}" was killed`),
+      );
+    }
     this.#effects = [];
     this.#realm.kill();
   }
@@ -256,9 +300,50 @@ export class Realm {
     status: Effect["status"] = "ok",
     ms = 0,
   ): void {
+    const scope = this.#effectScope.getStore();
+    if (scope?.sealed === true) return;
     const effect: Effect = { name, at, status, ms: round(ms), detail };
+    scope?.completed.push(effect);
     this.#effects.push(effect);
     this.#onEffect?.(effect);
+  }
+
+  /**
+   * Tracks an in-flight host call inside the active evaluation's effect scope.
+   * Returns an idempotent completion function that removes the in-flight entry
+   * and records the finished effect unless the scope has already been sealed.
+   */
+  trackCall(
+    name: string,
+    detail: string,
+    at: Effect["at"] = this.#callsite(),
+  ): (status: Effect["status"], detail?: string) => void {
+    const started = performance.now();
+    const scope = this.#effectScope.getStore();
+    let id: number | undefined;
+    if (scope !== undefined && !scope.sealed) {
+      id = scope.nextId++;
+      scope.inFlight.set(id, { name, at, detail, started });
+    }
+    let finished = false;
+    return (status: Effect["status"], finalDetail = detail): void => {
+      if (finished) return;
+      finished = true;
+      if (scope !== undefined) {
+        if (id !== undefined) scope.inFlight.delete(id);
+        if (scope.sealed) return;
+      }
+      const effect: Effect = {
+        name,
+        at,
+        status,
+        ms: round(performance.now() - started),
+        detail: finalDetail,
+      };
+      scope?.completed.push(effect);
+      this.#effects.push(effect);
+      this.#onEffect?.(effect);
+    };
   }
 
   /**
@@ -295,20 +380,9 @@ export class Realm {
     const label =
       describe ?? ((...args: Args) => args.map(summarize).join(", "));
     return this.wrap((...args: Args): R => {
-      const started = performance.now();
       const at = this.#callsite();
       const request = label(...args);
-      const finish = (status: Effect["status"], detail: string): void => {
-        const effect: Effect = {
-          name,
-          at,
-          status,
-          ms: round(performance.now() - started),
-          detail,
-        };
-        this.#effects.push(effect);
-        this.#onEffect?.(effect);
-      };
+      const finish = this.trackCall(name, request, at);
       const deny = (reason: string): never => {
         finish("blocked", reason);
         throw new Error(`${name} was refused: ${reason}`);
@@ -338,14 +412,26 @@ export class Realm {
         }
       };
 
-      const verdict =
-        options.authorize === false
-          ? undefined
-          : this.#authorize?.({ name, input: args, at });
+      let verdict: string | undefined | Promise<string | undefined>;
+      try {
+        verdict =
+          options.authorize === false
+            ? undefined
+            : this.#authorize?.({ name, input: args, at });
+      } catch (error) {
+        finish("failed", request);
+        throw error;
+      }
       if (verdict === undefined) return run();
       if (!isPromise(verdict)) return deny(verdict) as R;
       return (async () => {
-        const reason = await verdict;
+        let reason: string | undefined;
+        try {
+          reason = await verdict;
+        } catch (error) {
+          finish("failed", request);
+          throw error;
+        }
         if (reason !== undefined) deny(reason);
         return run();
       })() as R;
@@ -390,24 +476,55 @@ export class Realm {
     if (this.killed) throw new Error(`realm "${this.#name}" was killed`);
     const identifier = options.identifier ?? "esm.js";
     const started = Date.now();
-    const effectStart = this.#effects.length;
+    const scope: EffectScope = {
+      identifier,
+      completed: [],
+      inFlight: new Map(),
+      sealed: false,
+      nextId: 0,
+    };
+    options.onScope?.({
+      seal: () => this.#sealScope(scope),
+    });
     const previousIdentifier = this.#identifier;
     this.#identifier = identifier;
 
     try {
-      const evaluation = await this.#realm.evaluate(source, {
-        identifier,
-        linker: (specifier: string, from: string) =>
-          this.#resolve(specifier, from),
+      return await this.#effectScope.run(scope, async () => {
+        const evaluation = await this.#realm.evaluate(source, {
+          identifier,
+          linker: (specifier: string, from: string) =>
+            this.#resolve(specifier, from),
+        });
+        return {
+          value: evaluation.value,
+          durationMs: Date.now() - started,
+          effects: scope.completed.slice(),
+        };
       });
-      return {
-        value: evaluation.value,
-        durationMs: Date.now() - started,
-        effects: this.#effects.slice(effectStart),
-      };
     } finally {
       this.#identifier = previousIdentifier;
     }
+  }
+
+  #sealScope(scope: EffectScope): Effect[] {
+    if (scope.sealed) return scope.completed.slice();
+    scope.sealed = true;
+    const now = performance.now();
+    for (const entry of scope.inFlight.values()) {
+      const effect: Effect = {
+        name: entry.name,
+        at: entry.at,
+        status: "aborted",
+        ms: round(now - entry.started),
+        detail: entry.detail,
+      };
+      scope.completed.push(effect);
+      this.#effects.push(effect);
+      this.#onEffect?.(effect);
+    }
+    scope.inFlight.clear();
+    return scope.completed.slice();
   }
 
   /**
@@ -441,6 +558,8 @@ export class Realm {
    * skip: what is left is the script's own line.
    */
   #callsite(): Effect["at"] {
+    const identifier =
+      this.#effectScope.getStore()?.identifier ?? this.#identifier;
     const frames = (new Error("callsite").stack ?? "")
       .split("\n")
       .slice(1)
@@ -460,15 +579,12 @@ export class Realm {
       if (mine !== undefined && frame.file === mine) continue;
       if (frame.file === "" || frame.file.startsWith("node:")) continue;
       return {
-        identifier:
-          frame.file === this.#identifier
-            ? this.#identifier
-            : basename(frame.file),
+        identifier: basename(frame.file),
         line: frame.line,
         column: frame.column,
       };
     }
-    return { identifier: this.#identifier, line: 0, column: 0 };
+    return { identifier: basename(identifier), line: 0, column: 0 };
   }
 
   /**

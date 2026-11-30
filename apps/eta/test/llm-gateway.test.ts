@@ -222,6 +222,25 @@ describe("the gateway's accounts", () => {
     });
   }, 60_000);
 
+  it("keep the identity CPA gives itself across restarts", async () => {
+    const dataDir = await tempDir("eta-llm-");
+    const config = join(dataDir, "llm", "config.yaml");
+    // CPA writes it into its config once it is up.
+    const serverId = async () => {
+      let id: string | undefined;
+      await until(async () => {
+        id = /server-id:\s*(\S+)/.exec(await readFile(config, "utf8"))?.[1];
+        return id !== undefined;
+      });
+      return id;
+    };
+    const first = await open(dataDir, {});
+    const id = await serverId();
+    await first.close();
+    await open(dataDir, {});
+    expect(await serverId()).toBe(id);
+  }, 60_000);
+
   it("move the Go gateway's providers.json into CPA's config", async () => {
     const dataDir = await tempDir("eta-llm-");
     const stateDir = join(dataDir, "llm");
@@ -318,9 +337,13 @@ describe("the gateway's accounts", () => {
         email: "ada@example.com",
         plan_type: "plus",
       });
-      expect(
-        Date.parse(credential.expired) - Date.parse(credential.last_refresh),
-      ).toBe(3_600_000);
+      const lifetimeMs =
+        Date.parse(credential.expired) - Date.parse(credential.last_refresh);
+      // `@cpajs/codex-auth` truncates `expired` and `last_refresh` to whole seconds from
+      // two separate `Date.now()` calls (token exchange vs auth-file build), so crossing
+      // a second boundary between them yields `3_599_000` (or slightly less under load).
+      expect(lifetimeMs).toBeGreaterThanOrEqual(3_590_000);
+      expect(lifetimeMs).toBeLessThanOrEqual(3_600_000);
       // CPA serves its models until renewing the fake tokens fails, then asks for a sign-in;
       // either way the account follows, and a disabled account serves none of them.
       let served = false;

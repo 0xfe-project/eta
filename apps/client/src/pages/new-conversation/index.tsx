@@ -17,6 +17,7 @@ import {
 } from "../../components";
 import { control, space, weight } from "../../components/tokens";
 import { localizedText, uiText } from "../../i18n";
+import { agentAllowedOnMachine } from "../../services/agent-machine";
 import { useHost } from "../../services/host";
 import { Callout } from "../../ui";
 import { ConversationMembers } from "./conversation-members";
@@ -57,16 +58,32 @@ export function NewConversation(props: {
     place,
   } = picker;
   const picked = signal<string[] | undefined>(undefined);
-  const agents = () =>
-    picked() ??
-    host
+  const targetMachineId = () => directory()?.machineId;
+  const agentAllowed = (id: string) => {
+    const found = host.agent(id);
+    return (
+      found === undefined || agentAllowedOnMachine(found, targetMachineId())
+    );
+  };
+  const agents = () => {
+    const chosen = picked();
+    if (chosen !== undefined) return chosen.filter(agentAllowed);
+    return host
       .agents()
+      .filter((agent) => agentAllowedOnMachine(agent, targetMachineId()))
       .slice(0, 1)
       .map((agent) => agent.id);
+  };
   const steward = signal<string | null | undefined>(undefined);
-  const currentSteward = () =>
-    steward() === null ? null : (steward() ?? agents()[0]);
+  const currentSteward = () => {
+    if (steward() === null) return null;
+    const members = agents();
+    const chosen = steward();
+    if (chosen && members.includes(chosen)) return chosen;
+    return members[0];
+  };
   const toggleAgent = (id: string) => {
+    if (!agentAllowed(id)) return;
     const members = agents();
     const next = members.includes(id)
       ? members.filter((member) => member !== id)
@@ -77,20 +94,21 @@ export function NewConversation(props: {
   };
   const saving = signal(false);
 
-  function previous() {
+  function handleBack(): boolean {
     if (clone()) {
       void cancelClone();
-      return;
+      return true;
     }
-    if (busy() || saving()) return;
+    if (busy() || saving()) return true;
     error.set(undefined);
     if (directory()) {
       directory.set(undefined);
-      return;
+      return true;
     }
     const earlier = back(flow());
-    if (earlier) flow.set(earlier);
-    else props.onClose();
+    if (!earlier) return false;
+    flow.set(earlier);
+    return true;
   }
 
   async function start() {
@@ -169,7 +187,8 @@ export function NewConversation(props: {
       modalFocus
       stepHeader
       blurBackdrop={props.layout === "desktop"}
-      onClose={previous}
+      onBeforeClose={() => !handleBack()}
+      onClose={props.onClose}
       width={dialogWidth.lg}
       height={
         phone()
@@ -304,7 +323,9 @@ export function NewConversation(props: {
           tone="ghost"
           size={control.sm}
           disabled={busy() || saving() || cancelling()}
-          onPress={previous}
+          onPress={() => {
+            if (!handleBack()) props.onClose();
+          }}
         />
         <If when={directory()}>
           <Button

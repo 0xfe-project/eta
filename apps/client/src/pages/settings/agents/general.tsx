@@ -1,6 +1,6 @@
 import type { TextVariant } from "../../../components";
 import type { AgentForm } from "./form";
-import { levelSupport } from "@eta/client-contracts";
+import { isExternalRuntime, levelSupport } from "@eta/client-contracts";
 import { View } from "nsh";
 import { ActionItem, ActionMenu, Field, Label, row } from "../../../components";
 import { ModelSelect } from "../../../components/model-select";
@@ -18,8 +18,6 @@ import { MachineField } from "./machine-field";
 /** The name field, and the runtime menu: wide enough for a name and its reason on one line. */
 const nameWidth = 200;
 const runtimeMenuWidth = 260;
-/** The model row, wide enough for a provider's long id on one line. */
-const modelWidth = 256;
 
 const agentNameLimit = 100;
 export function AgentGeneral(props: {
@@ -54,27 +52,38 @@ export function AgentGeneral(props: {
     noModels,
     avatar,
   } = props.form;
-  const goToModelServices = (
-    variant: TextVariant,
-    tone: "ink" | "mutedInk",
-  ) => (
-    <View
-      role="link"
-      accessibilityLabel={localizedText("Go to model services", "前往模型服务")}
-      onPress={props.onModelServices}
-      style={{ cursor: "pointer" }}
-    >
-      <Label
-        variant={variant}
-        tone={tone}
-        style={
-          tone === "mutedInk" ? { textDecorationLine: "underline" } : undefined
-        }
-      >
-        {localizedText("Go to model services", "前往模型服务")}
-      </Label>
-    </View>
-  );
+  const modelWarningLink = (variant: TextVariant, tone: "ink" | "mutedInk") => {
+    const label = () =>
+      isExternalRuntime(runtime())
+        ? uiText("runtimeSeeInSettings")
+        : localizedText("Go to model services", "前往模型服务");
+    return (
+      <If when={!isExternalRuntime(runtime()) || props.onRuntimes}>
+        <View
+          role="link"
+          accessibilityLabel={label()}
+          onPress={() =>
+            isExternalRuntime(runtime())
+              ? props.onRuntimes?.()
+              : props.onModelServices()
+          }
+          style={{ cursor: "pointer" }}
+        >
+          <Label
+            variant={variant}
+            tone={tone}
+            style={
+              tone === "mutedInk"
+                ? { textDecorationLine: "underline" }
+                : undefined
+            }
+          >
+            {label()}
+          </Label>
+        </View>
+      </If>
+    );
+  };
   function modelWarning() {
     return (
       <If when={missingModel() || noModels()}>
@@ -91,7 +100,7 @@ export function AgentGeneral(props: {
                     )
                   : localizedText("No models available.", "暂无可用模型。")}
               </Label>
-              {goToModelServices("caption", "ink")}
+              {modelWarningLink("caption", "ink")}
             </View>
           }
         >
@@ -112,7 +121,7 @@ export function AgentGeneral(props: {
                 )}
               />
             </If>
-            {goToModelServices("small", "mutedInk")}
+            {modelWarningLink("small", "mutedInk")}
           </View>
         </If>
       </If>
@@ -237,7 +246,6 @@ export function AgentGeneral(props: {
         label={uiText("model")}
         stack={stacked()}
         phone={phoneEditor()}
-        width={modelWidth}
         hint={modelWarning()}
       >
         <If
@@ -318,7 +326,7 @@ export function AgentGeneral(props: {
           </Each>
         </ActionMenu>
       </EditorRow>
-      <If when={!creating}>
+      <If when={!creating && !isExternalRuntime(runtime())}>
         <PersonaField form={props.form} />
       </If>
     </View>

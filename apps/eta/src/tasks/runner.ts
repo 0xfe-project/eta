@@ -68,13 +68,15 @@ import type { RunRecord, TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
 import type { TaskUsageStore } from "./usage";
 import { homedir } from "node:os";
+import { isExternalRuntime } from "@eta/client-contracts";
 import { LinkError } from "@eta/daemon";
 import { shellQuote } from "@eta/ssh";
+import { externalAgentProjectError } from "../agents/bounds";
 import { explainRunError } from "../agents/model";
 import { mentionKey, sessionKeyOf, taskKey } from "../session-owner";
 import { workable } from "./status";
 import { executorOf } from "./store";
-import { prepareWorktree } from "./workspace";
+import { prepareWorktree, removeWorktree } from "./workspace";
 
 /**
  * What a run says when the agent that is to execute the task is not in the registry. It names the
@@ -195,7 +197,9 @@ interface Live {
   /** The executor called `finish_task`; a mentioned agent answered in the thread. */
   reported: boolean;
   /** Why the session was stopped from outside, if it was. */
-  stopped: "interrupt" | "closing" | undefined;
+  stopped: "interrupt" | "closing" | "failed" | undefined;
+  /** The reason given when `stopped` is `"failed"` or `"interrupt"`. */
+  stopError?: string | undefined;
   /** What the session last said, for the features that remember. */
   said: string;
 }
@@ -293,12 +297,20 @@ const workingIn = (
       ? `You work in the project's directory, ${cwd}, itself: your changes are made in place.`
       : `You work in ${cwd}, a git worktree of the project on the branch ${branch}. Commit your work there; the worktree stays after you finish, for the user to review.`;
 
+export interface TaskRunFinishedNotice {
+  run: RunRecord;
+  task: TaskRecord | undefined;
+}
+
 export class TaskRunner implements TaskRuns {
   readonly #deps: TaskRunnerDeps;
   readonly #live = new Map<string, Live>();
   /** Comments waiting for the next run of a lane to read, oldest first, by `laneKey`. */
   readonly #waiting = new Map<string, { lane: Lane; texts: Said[] }>();
   readonly #work = new Set<Promise<void>>();
+  readonly #runFinishedListeners = new Set<
+    (notice: TaskRunFinishedNotice) => void
+  >();
   #attached = false;
   #closing = false;
   /** `pump` is going; a call from inside it (a run ended, a task was blocked) asks for one more pass. */
@@ -308,6 +320,12 @@ export class TaskRunner implements TaskRuns {
   constructor(deps: TaskRunnerDeps) {
     this.#deps = deps;
     deps.board.attach(this);
+  }
+
+  /** Be told after a task run finishes in storage, until the returned function is called. */
+  onRunFinished(listener: (notice: TaskRunFinishedNotice) => void): () => void {
+    this.#runFinishedListeners.add(listener);
+    return () => this.#runFinishedListeners.delete(listener);
   }
 
   /** Begin taking runs: the queue is looked at now, and every time something changes. */
@@ -392,6 +410,100 @@ export class TaskRunner implements TaskRuns {
   stop(taskId: string, why: string): void {
     this.#forget(taskId);
     for (const run of this.#deps.runs.openOf(taskId)) this.#stop(run, why);
+  }
+
+  /**
+   * An agent is being deleted: fail all open runs belonging to it (either as a mentioned lane or as
+   * the task executor) and clear any parked comments waiting to wake it.
+   */
+  stopAgent(agentId: string, reason: string): void {
+    for (const [key, { lane }] of this.#waiting) {
+      if (lane.agentId === agentId) {
+        this.#waiting.delete(key);
+        continue;
+      }
+      if (lane.agentId === null) {
+        const task = this.#deps.tasks.get(lane.taskId);
+        if (task !== undefined && this.#executorOf(task) === agentId)
+          this.#waiting.delete(key);
+      }
+    }
+    const open = this.#deps.runs.openOfAgent(agentId);
+    for (const run of open) this.#failOpen(run, reason);
+    if (open.length > 0) this.pump();
+  }
+
+  /**
+   * A machine is being removed: fail all open runs targeting it or belonging to any pinned agent
+   * deleted with it, and clear any parked comments targeting that machine or those agents.
+   */
+  stopForMachine(
+    machineId: string,
+    agentIds: readonly string[],
+    reason: string,
+  ): void {
+    const goneAgents = new Set(agentIds);
+    for (const [key, { lane }] of this.#waiting) {
+      if (lane.agentId !== null && goneAgents.has(lane.agentId)) {
+        this.#waiting.delete(key);
+        continue;
+      }
+      const task = this.#deps.tasks.get(lane.taskId);
+      if (task === undefined) {
+        this.#waiting.delete(key);
+        continue;
+      }
+      const project =
+        task.projectId === null
+          ? undefined
+          : this.#deps.projects.get(task.projectId);
+      if (project?.machineId === machineId) {
+        this.#waiting.delete(key);
+        continue;
+      }
+      if (lane.agentId === null) {
+        const executor = this.#executorOf(task);
+        if (executor !== null && goneAgents.has(executor))
+          this.#waiting.delete(key);
+      }
+    }
+    const open = this.#deps.runs.openForMachineOrAgents(machineId, agentIds);
+    for (const run of open) this.#failOpen(run, reason);
+    if (open.length > 0) this.pump();
+  }
+
+  /**
+   * The task is finished, archived or deleted: take its worktree away if it is clean. A run still
+   * winding down is waited for (a minute at most); a failure is only logged, since the files are
+   * only tidied, never needed.
+   */
+  release(
+    task: {
+      id: string;
+      projectId: string | null;
+      worktreePath: string | null;
+    },
+    attempt = 0,
+  ): void {
+    if (task.worktreePath === null || task.projectId === null) return;
+    if (this.active(task.id) && attempt < 12) {
+      setTimeout(() => this.release(task, attempt + 1), 5000).unref();
+      return;
+    }
+    const project = this.#deps.projects.get(task.projectId);
+    const machine =
+      project === undefined
+        ? undefined
+        : this.#deps.machines.get(project.machineId);
+    if (project === undefined || machine === undefined) return;
+    removeWorktree(this.#deps.transport(machine), {
+      projectPath: project.path,
+      path: task.worktreePath,
+    }).catch((error: unknown) => {
+      console.warn(
+        `[eta] could not remove a task's worktree: ${messageOf(error)}`,
+      );
+    });
   }
 
   withdraw(taskId: string, which: "start" | "executor" = "start"): void {
@@ -674,6 +786,13 @@ export class TaskRunner implements TaskRuns {
     return `Your answer is in the thread of #${task.number}.`;
   }
 
+  /** Mark a mentioned/consulted agent's active run as having already posted its outcome. */
+  markReported(taskId: string, agentId: string): void {
+    const run = this.workingRunOf(taskId, agentId);
+    const live = run === undefined ? undefined : this.#live.get(run.id);
+    if (live !== undefined) live.reported = true;
+  }
+
   /**
    * The executor says it is done (or stuck). The summary becomes a comment, the task moves to
    * review, and the same words are posted in the conversation the task came from, as the agent.
@@ -754,6 +873,16 @@ export class TaskRunner implements TaskRuns {
       return;
     const maker = agents.get(makerId);
     if (maker === undefined) return;
+    const project =
+      task.projectId === null
+        ? undefined
+        : this.#deps.projects.get(task.projectId);
+    if (
+      project !== undefined &&
+      externalAgentProjectError(maker, project, this.#deps.machines) !==
+        undefined
+    )
+      return;
     const executor = agents.get(this.#executorOf(task) ?? "")?.name;
     this.consult(
       task.id,
@@ -820,13 +949,16 @@ export class TaskRunner implements TaskRuns {
         ? runs.lastSessionOf(task.id, agentId)
         : undefined;
     // The run is on the machine of the agent that works in it — the mentioned agent, else the
-    // executor (the assignee before the maker) — a pinned agent's, else the project's.
+    // executor (the assignee before the maker) — external runtimes use only their pinned machine,
+    // while eta agents fall back to the project's machine.
     const runner = agents.get(agentId ?? this.#executorOf(task) ?? "");
     const machineId =
       runner === undefined
         ? project.machineId
-        : (this.#deps.engine.machineFor(runner, project.machineId)?.id ??
-          project.machineId);
+        : isExternalRuntime(runner.runtime)
+          ? runner.machineId
+          : (this.#deps.engine.machineFor(runner, project.machineId)?.id ??
+            project.machineId);
     // The executor's run that starts the work (a first run, a rerun) waits for the task's
     // dependencies; one woken by a comment carries on work that started, and a mentioned agent
     // only answers.
@@ -894,14 +1026,62 @@ export class TaskRunner implements TaskRuns {
         board.blockOnCancelled(run.taskId);
         continue;
       }
+      const task = this.#deps.tasks.get(run.taskId);
+      const project =
+        task?.projectId == null
+          ? undefined
+          : this.#deps.projects.get(task.projectId);
+      const runnerAgent =
+        task === undefined
+          ? undefined
+          : this.#deps.agents.get(run.agentId ?? this.#executorOf(task) ?? "");
+      const boundProblem =
+        runnerAgent !== undefined && project !== undefined
+          ? (externalAgentProjectError(runnerAgent, project, machines) ??
+            (isExternalRuntime(runnerAgent.runtime) &&
+            run.machineId !== runnerAgent.machineId
+              ? `${runnerAgent.name} runs on ${runnerAgent.runtime} and may only run on its pinned machine`
+              : undefined))
+          : undefined;
+      if (boundProblem !== undefined) {
+        if (runs.start(run.id)) {
+          const done = runs.finish(run.id, "failed", boundProblem);
+          board.runEvent(run.taskId, {
+            kind: "run_failed",
+            runId: run.id,
+            actor: actorOf(run),
+            body: boundProblem,
+          });
+          this.#waiting.delete(laneKey(run));
+          if (done !== undefined) this.#emitRunFinished(done);
+        }
+        continue;
+      }
+      if (machine === undefined) {
+        const error =
+          run.machineId === null
+            ? "This run has no machine to run on."
+            : "The machine for this run was removed.";
+        const done = runs.finish(run.id, "failed", error);
+        if (done !== undefined) {
+          board.runEvent(run.taskId, {
+            kind: "run_failed",
+            runId: run.id,
+            actor: actorOf(run),
+            body: error,
+          });
+          this.#waiting.delete(laneKey(run));
+          this.#emitRunFinished(done);
+        }
+        continue;
+      }
       let reason: TaskQueueReason | null = null;
-      if (machine === undefined || machine.status !== "online")
-        reason = "machine_offline";
+      if (machine.status !== "online") reason = "machine_offline";
       else if (runs.busy(run)) reason = "task_busy";
       else if (gate?.state === "waiting") reason = "waiting_deps";
       else if (runs.activeOn(machine.id) >= machine.maxActiveRuns)
         reason = "machine_full";
-      if (reason !== null || machine === undefined) {
+      if (reason !== null) {
         if (runs.setQueueReason(run.id, reason)) board.runEvent(run.taskId);
         continue;
       }
@@ -928,21 +1108,45 @@ export class TaskRunner implements TaskRuns {
       // It never started: it never will. Nothing is going to read what was left for it, and the
       // user asked for the task to stop, so the words stay on the timeline and the queue is clear.
       this.#waiting.delete(laneKey(run));
-      if (
-        this.#deps.runs.finish(run.id, "interrupted", why ?? null) !== undefined
-      ) {
+      const done = this.#deps.runs.finish(run.id, "interrupted", why ?? null);
+      if (done !== undefined) {
         this.#deps.board.runEvent(run.taskId, {
           kind: "run_interrupted",
           runId: run.id,
           body: why,
           actor: actorOf(run),
         });
+        this.#emitRunFinished(done);
         this.pump();
       }
       return;
     }
     live.stopped ??= "interrupt";
     if (live.inFlight) live.handle?.abort();
+  }
+
+  /**
+   * Fail an open run immediately because its agent or machine is gone, aborting any live session
+   * handle and recording the failure synchronously so nothing remains queued/starting/running.
+   */
+  #failOpen(run: RunRecord, reason: string): void {
+    this.#waiting.delete(laneKey(run));
+    const live = this.#live.get(run.id);
+    if (live !== undefined) {
+      live.stopped ??= "failed";
+      live.stopError ??= reason;
+      live.handle?.abort();
+    }
+    const done = this.#deps.runs.finish(run.id, "failed", reason);
+    if (done !== undefined) {
+      this.#deps.board.runEvent(run.taskId, {
+        kind: "run_failed",
+        runId: run.id,
+        body: reason,
+        actor: actorOf(run),
+      });
+      this.#emitRunFinished(done);
+    }
   }
 
   /* ---------------------------------------------------------------- a run */
@@ -987,8 +1191,16 @@ export class TaskRunner implements TaskRuns {
     }
     if (live.stopped === "closing")
       ended = { status: "failed", error: RUN_RESTART_TEXT };
+    else if (live.stopped === "failed" && ended.status !== "completed")
+      ended = {
+        status: "failed",
+        error: live.stopError ?? "The run failed.",
+      };
     else if (live.stopped === "interrupt" && ended.status !== "completed")
-      ended = { status: "interrupted", error: "Stopped by the user." };
+      ended = {
+        status: "interrupted",
+        error: live.stopError ?? "Stopped by the user.",
+      };
     this.#live.delete(run.id);
     const done = this.#deps.runs.finish(
       run.id,
@@ -1005,6 +1217,7 @@ export class TaskRunner implements TaskRuns {
           ? {}
           : { body: ended.error }),
       });
+      this.#emitRunFinished(done);
     }
     // What was said on the task and this run never told to anyone. A stop is a full stop, and a run
     // that died before it was briefed is not asked again by the same comment — a task that cannot
@@ -1046,6 +1259,20 @@ export class TaskRunner implements TaskRuns {
     if (project === undefined)
       return {
         ended: { status: "failed", error: "The task's project is gone." },
+      };
+    const boundProblem = externalAgentProjectError(
+      agent,
+      project,
+      this.#deps.machines,
+    );
+    if (boundProblem !== undefined)
+      return { ended: { status: "failed", error: boundProblem } };
+    if (isExternalRuntime(agent.runtime) && machine.id !== agent.machineId)
+      return {
+        ended: {
+          status: "failed",
+          error: `${agent.name} runs on ${agent.runtime} and may only run on its pinned machine.`,
+        },
       };
 
     // Where it works. A run on another machine than the project's (its agent is pinned there) has
@@ -1447,5 +1674,20 @@ export class TaskRunner implements TaskRuns {
       .catch((error: unknown) =>
         this.#deps.warn(`[eta] afterRun failed: ${messageOf(error)}`),
       );
+  }
+
+  #emitRunFinished(run: RunRecord): void {
+    if (this.#runFinishedListeners.size === 0) return;
+    const task = this.#deps.tasks.get(run.taskId);
+    const notice: TaskRunFinishedNotice = { run, task };
+    for (const listener of [...this.#runFinishedListeners]) {
+      try {
+        listener(notice);
+      } catch (error) {
+        this.#deps.warn(
+          `[eta] task run finished listener failed: ${messageOf(error)}`,
+        );
+      }
+    }
   }
 }

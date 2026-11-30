@@ -17,7 +17,6 @@ import {
   applyExtraction,
   extractionTranscript,
   extractMemory,
-  extractMemoryAtRunEnd,
   MEMORY_CAP,
   MEMORY_SECTIONS,
   MemoryCache,
@@ -165,6 +164,45 @@ describe("finding the project's notes", () => {
     expect(scan.files).toEqual([]);
     expect(scan.target.path).toBe("/work/scratch/.eta/MEMORY.md");
   });
+
+  it("never probes double-slash //.eta/MEMORY.md at root and walks Windows drive paths cleanly", async () => {
+    const probed: string[] = [];
+    const trackingFs: MemoryFs = {
+      async readFile() {
+        return undefined;
+      },
+      async mtime(path) {
+        probed.push(path);
+        return undefined;
+      },
+      async writeFile() {},
+      async listFileNames() {
+        return [];
+      },
+    };
+    await scanMemory(trackingFs, "/work/eta", "/home/lemon");
+    expect(probed).toContain("/.eta/MEMORY.md");
+    expect(probed.some((p) => p.startsWith("//"))).toBe(false);
+
+    probed.length = 0;
+    const winScan = await scanMemory(
+      trackingFs,
+      "C:\\work\\eta",
+      "C:\\Users\\lemon",
+    );
+    expect(probed).toEqual([
+      "C:\\work\\eta\\.eta\\MEMORY.md",
+      "C:\\work\\eta\\.git",
+      "C:\\work\\.eta\\MEMORY.md",
+      "C:\\work\\.git",
+      "C:\\.eta\\MEMORY.md",
+      "C:\\.git",
+    ]);
+    expect(winScan.target.path).toBe("C:\\work\\eta\\.eta\\MEMORY.md");
+    expect(
+      memoryFileLabel("C:\\Users\\lemon\\.eta\\MEMORY.md", "C:\\Users\\lemon"),
+    ).toBe("user");
+  });
 });
 
 describe("the memory cache", () => {
@@ -268,57 +306,6 @@ describe("extraction", () => {
         async () => "I have no idea",
       ),
     ).toBeUndefined();
-  });
-
-  it("is asked at the end of a run, and never fails the run", async () => {
-    const fs = memFs({ "/work/.eta/MEMORY.md": "" });
-    const outcomes: unknown[] = [];
-    const source = {
-      fs,
-      target: local,
-      // The default gate is 200 characters; this test is about the call, not
-      // about how much conversation is worth one.
-      minTranscriptChars: 1,
-      call: async () => '{"add_new_decision":["a durable thing"]}',
-    };
-    const messages = [
-      {
-        role: "user",
-        content:
-          "We must always use bun for this project, never npm, and the journal stays append-only — please remember both of those.",
-      },
-    ];
-    expect(
-      await extractMemoryAtRunEnd(source, messages, (outcome) =>
-        outcomes.push(outcome),
-      ),
-    ).toEqual({
-      added: 1,
-      removed: 0,
-      foreign: 0,
-    });
-
-    // A thin conversation is not worth a call, and a broken provider is not a
-    // reason for a run to look failed.
-    expect(
-      await extractMemoryAtRunEnd(
-        { fs, target: local, call: async () => "{}" },
-        [{ role: "user", content: "hi" }],
-      ),
-    ).toEqual({ added: 0, removed: 0, foreign: 0, skipped: "thin" });
-    expect(
-      await extractMemoryAtRunEnd(
-        {
-          fs,
-          target: local,
-          minTranscriptChars: 1,
-          call: async () => {
-            throw new Error("provider down");
-          },
-        },
-        messages,
-      ),
-    ).toMatchObject({ skipped: "provider", reason: "provider down" });
   });
 
   it("keeps notes about the person, not about the ls output", () => {

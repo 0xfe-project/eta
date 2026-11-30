@@ -150,12 +150,13 @@ describe("the catalog cache", () => {
     expect(
       db.query("SELECT COUNT(*) AS n FROM market_catalog_cache").get(),
     ).toEqual({ n: 0 });
+    // A row over the limit (a limit lowered since it was kept, say) is not read, and goes.
     row(JSON.stringify({ plugins: [], pad: "x".repeat(2000) }));
-    const small = openDatabase(":memory:");
-    applyMigrations(small, loadMigrations());
-    const cache = new CatalogCache(small, { maxRowBytes: 100 });
-    cache.put(url, "x".repeat(200), null, null, 1);
+    const cache = new CatalogCache(db, { maxRowBytes: 100 });
     expect(cache.get(url, 2)).toBeUndefined();
+    expect(
+      db.query("SELECT COUNT(*) AS n FROM market_catalog_cache").get(),
+    ).toEqual({ n: 0 });
   });
 
   it("drops the least recently used rows over the cap, and can be cleared", async () => {
@@ -235,5 +236,35 @@ describe("sources read on their own", () => {
     const old = (await start().catalog("cached")).sources[0]!;
     expect(old.entries?.map((entry) => entry.name)).toEqual(["demo"]);
     expect(old.updatedAt).toBe(1);
+  });
+
+  it("reads from cache on preview and install without forcing a network re-download", async () => {
+    const { db } = open();
+    const url = address();
+    const market = new Market({
+      settings: new SettingStore(db),
+      plugins: {} as never,
+      dataDir: "unused",
+      schemes: ["https:", "file:"],
+      cache: new CatalogCache(db, { maxRowBytes: 1024 * 1024 }),
+    });
+    for (const source of market.sources()) market.removeSource(source.url);
+    market.addSource(url, "");
+
+    // First catalog refresh hits the server once and populates the cache.
+    await market.catalog();
+    expect(requests).toHaveLength(1);
+
+    // Previewing an entry present in the cached catalog uses the cache without hitting the catalog server again.
+    await expect(market.preview("demo", url)).rejects.toThrow(
+      /format not supported/,
+    );
+    expect(requests).toHaveLength(1);
+
+    // Looking up an entry absent from the cached catalog falls back to network refresh.
+    await expect(market.preview("missing", url)).rejects.toThrow(
+      /not in the catalog/,
+    );
+    expect(requests).toHaveLength(2);
   });
 });

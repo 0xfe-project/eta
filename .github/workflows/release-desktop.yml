@@ -1,5 +1,5 @@
 # A `desktop-v*` tag becomes a GitHub Release of the client app: an installer for each desktop
-# platform, an Android APK, an iOS IPA, and SHA256SUMS. The host is released apart, from `v*` tags (release.yml). How to cut either is
+# platform, an Android APK, an iOS IPA, a HarmonyOS HAP, and SHA256SUMS. The host is released apart, from `v*` tags (release.yml). How to cut either is
 # in docs/release.md.
 #
 # With an update key configured, the release also feeds the apps' own updates: the desktop
@@ -31,9 +31,9 @@ jobs:
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
-      id-token: write
     with:
       all: true
+      platforms: linux
 
   prepare:
     runs-on: ubuntu-latest
@@ -110,6 +110,8 @@ jobs:
                 echo "> **iOS:** \`eta-ios.ipa\` is unsigned, as no signing certificate is configured. Install it with a tool that signs it for your device (AltStore, Sideloadly, or \`codesign\` with your own profile)."
                 echo
               fi
+              echo "> **HarmonyOS:** \`eta-harmonyos.hap\` is unsigned (built with the OpenHarmony 7.0 SDK). Sign it with your own certificate before installing on a device."
+              echo
             } > "$RUNNER_TEMP/notes.md"
             # Prepended to the generated notes, after a blank line, or the last quote would swallow them.
             if [[ -s $RUNNER_TEMP/notes.md ]]; then
@@ -128,8 +130,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # 24.04, not ubuntu-latest. nsh-directories is compiled into this shell, so the
+          # binary takes the runner's glibc. ubuntu-latest's is 2.43, which
+          # org.gnome.Platform//49 does not have; 24.04's is old enough for that runtime.
           - target: linux
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
             desktop: eta-desktop-linux-x64.tar.gz
           - target: macos
             runner: macos-latest
@@ -144,8 +149,13 @@ jobs:
           - target: ios
             runner: macos-latest
             desktop: eta-ios.ipa
+          - target: harmonyos
+            runner: ubuntu-latest
+            desktop: eta-harmonyos.hap
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    # HarmonyOS downloads its 3.15 GB SDK from Huawei's mirror on every tag: a tag's run cannot
+    # read the cache another tag saved. That took 1-3 minutes until rc.6, where it took 28.
+    timeout-minutes: ${{ matrix.target == 'harmonyos' && 60 || 30 }}
     permissions:
       contents: write
     defaults:
@@ -158,10 +168,10 @@ jobs:
       # The app downloads its host from this repository, so a fork's app follows the fork.
       ETA_HOST_UPSTREAM: ${{ github.api_url }}/repos/${{ github.repository }}
       ETA_DESKTOP_TARGET: ${{ matrix.target }}
-      # iOS updates through the store: no update source in its build.
-      ETA_CLIENT_UPDATE_URL: ${{ matrix.target != 'ios' && needs.prepare.outputs.update-url || '' }}
-      ETA_CLIENT_UPDATE_CHANNELS: ${{ matrix.target != 'ios' && needs.prepare.outputs.update-channels || '' }}
-      ETA_CLIENT_UPDATE_PUBLIC_KEY: ${{ matrix.target != 'ios' && needs.prepare.outputs.update-url && vars.ETA_CLIENT_UPDATE_PUBLIC_KEY || '' }}
+      # iOS updates through the store and HarmonyOS ships unsigned HAPs: no update source in their builds.
+      ETA_CLIENT_UPDATE_URL: ${{ matrix.target != 'ios' && matrix.target != 'harmonyos' && needs.prepare.outputs.update-url || '' }}
+      ETA_CLIENT_UPDATE_CHANNELS: ${{ matrix.target != 'ios' && matrix.target != 'harmonyos' && needs.prepare.outputs.update-channels || '' }}
+      ETA_CLIENT_UPDATE_PUBLIC_KEY: ${{ matrix.target != 'ios' && matrix.target != 'harmonyos' && needs.prepare.outputs.update-url && vars.ETA_CLIENT_UPDATE_PUBLIC_KEY || '' }}
       # The OTA root Android builds trust: packages signed by a release key it certified run in them.
       ETA_CLIENT_PACKAGE_ROOT: ${{ matrix.target == 'android' && vars.ETA_CLIENT_PACKAGE_ROOT || '' }}
     steps:
@@ -180,6 +190,42 @@ jobs:
       - run: bun install --frozen-lockfile --ignore-scripts
 
       - uses: ./.github/actions/setup-nsh
+
+      - name: Install Flatpak toolchain
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update
+          # The native module rebuilds the Linux runner here. GTK 4 and WebKitGTK 6.0
+          # are compile dependencies; the image ships neither set of dev files.
+          sudo apt-get install -y flatpak flatpak-builder xvfb dbus pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libjavascriptcoregtk-6.0-dev
+
+      - name: Cache Flatpak GNOME 49 runtime
+        if: matrix.target == 'linux'
+        id: flatpak-runtime
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/flatpak
+          key: flatpak-gnome-49-x86_64-v1
+
+      - name: Set up Flathub remote and GNOME 49 runtime
+        if: matrix.target == 'linux'
+        env:
+          CACHE_HIT: ${{ steps.flatpak-runtime.outputs.cache-hit }}
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          if [[ "$CACHE_HIT" != "true" ]]; then
+            flatpak install --user --noninteractive -y flathub org.gnome.Platform//49 org.gnome.Sdk//49
+          fi
+
+      # The host rustup has no cross targets. nsh-directories is compiled into the
+      # device binaries, and rustc stops before the linker without these.
+      - name: Rust targets for native modules
+        if: matrix.target == 'android' || matrix.target == 'ios'
+        run: |
+          case "$ETA_DESKTOP_TARGET" in
+            android) rustup target add aarch64-linux-android armv7-linux-androideabi ;;
+            ios) rustup target add aarch64-apple-ios ;;
+          esac
 
       # A release key when the repository has one; nsh's debug key otherwise, which the notes say.
       - name: Android signing
@@ -207,8 +253,9 @@ jobs:
           if [[ -n $CERTIFICATE ]]; then
             keychain="$RUNNER_TEMP/eta.keychain-db"
             password=$(openssl rand -hex 16)
-            base64 --decode <<< "$CERTIFICATE" > "$RUNNER_TEMP/eta.p12"
-            base64 --decode <<< "$PROFILE" > "$RUNNER_TEMP/eta.mobileprovision"
+            # macOS base64 is BSD and rejects `--decode`. The secret is one line from `openssl base64 -A`.
+            printf '%s' "$CERTIFICATE" | openssl base64 -d -A -out "$RUNNER_TEMP/eta.p12"
+            printf '%s' "$PROFILE" | openssl base64 -d -A -out "$RUNNER_TEMP/eta.mobileprovision"
             security create-keychain -p "$password" "$keychain"
             security set-keychain-settings -lut 3600 "$keychain"
             security unlock-keychain -p "$password" "$keychain"
@@ -219,6 +266,70 @@ jobs:
             echo "IOS_PROFILE=$RUNNER_TEMP/eta.mobileprovision" >> "$GITHUB_ENV"
           fi
 
+      - uses: actions/setup-node@v4
+        if: matrix.target == 'harmonyos'
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-java@v4
+        if: matrix.target == 'harmonyos'
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.target == 'harmonyos'
+        with:
+          targets: aarch64-unknown-linux-ohos
+
+      - name: Cache OpenHarmony 7.0 SDK (API 26)
+        if: matrix.target == 'harmonyos'
+        id: ohos-sdk
+        uses: actions/cache@v4
+        with:
+          path: ~/ohos-sdk
+          key: ohos-sdk-7.0-release-linux-api26-v1
+
+      - name: Download OpenHarmony 7.0 SDK
+        if: matrix.target == 'harmonyos' && steps.ohos-sdk.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP/ohos-sdk-download"
+          mkdir -p "$tmp" ~/ohos-sdk/26.0.0
+          curl -fL --retry 3 "https://repo.huaweicloud.com/openharmony/os/7.0-Release/ohos-sdk-windows_linux-public.tar.gz" -o "$tmp/ohos-sdk.tar.gz"
+          tar -xzf "$tmp/ohos-sdk.tar.gz" -C "$tmp"
+          find "$tmp" -path '*/linux/*.zip' -exec unzip -q -o {} -d ~/ohos-sdk/26.0.0 \;
+          ln -sfn 26.0.0 ~/ohos-sdk/26
+          rm -rf "$tmp"
+
+      - name: Cache hvigor
+        if: matrix.target == 'harmonyos'
+        id: hvigor
+        uses: actions/cache@v4
+        with:
+          path: ~/hvigor
+          key: ohos-hvigor-npm-v1
+
+      - name: Install hvigor
+        if: matrix.target == 'harmonyos' && steps.hvigor.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/hvigor
+          npm --prefix ~/hvigor install @ohos/hvigor @ohos/hvigor-ohos-plugin --registry https://repo.harmonyos.com/npm/
+
+      - name: Cache Rust and NSH HarmonyOS build artifacts
+        if: matrix.target == 'harmonyos'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/client/.nsh/platforms/harmonyos/target
+            apps/client/.nsh/harmonyos/runner/target
+          key: harmonyos-client-rust-${{ hashFiles('apps/client/harmonyos.nsh.lock') }}
+          restore-keys: |
+            harmonyos-client-rust-
+
       - name: Package the app
         env:
           NSH_KEYSTORE_PASSWORD: ${{ secrets.ETA_ANDROID_KEYSTORE_PASSWORD }}
@@ -227,7 +338,14 @@ jobs:
         run: |
           out="$RUNNER_TEMP/eta-desktop"
           mkdir -p "$out" "$RUNNER_TEMP/try"
-          args=(--target "$ETA_DESKTOP_TARGET" --app-version "$ETA_DESKTOP_VERSION" --out "$out")
+          # A prerelease tag is `0.1.1-rc.2`. App Store Connect rejects that in
+          # CFBundleShortVersionString, so the IPA's short version is `0.1.1`.
+          # The run number is the build, which is how TestFlight tells them apart.
+          version="$ETA_DESKTOP_VERSION"
+          if [[ $ETA_DESKTOP_TARGET == ios ]]; then
+            version="${ETA_DESKTOP_VERSION%%-*}"
+          fi
+          args=(--target "$ETA_DESKTOP_TARGET" --app-version "$version" --out "$out")
           case "$ETA_DESKTOP_TARGET" in
             android)
               args+=(--build "$ETA_CLIENT_BUILD")
@@ -238,6 +356,18 @@ jobs:
             ios)
               args+=(--build "$ETA_CLIENT_BUILD")
               if [[ -n ${IOS_IDENTITY:-} ]]; then args+=(--sign "$IOS_IDENTITY" --profile "$IOS_PROFILE"); fi
+              ;;
+            harmonyos)
+              export OHOS_BASE_SDK_HOME="$HOME/ohos-sdk"
+              export OHOS_NDK_HOME="$HOME/ohos-sdk/26.0.0"
+              export HVIGOR_HOME="$HOME/hvigor"
+              export CARGO_PROFILE_RELEASE_LTO=false
+              export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+              export CARGO_INCREMENTAL=0
+              args+=(--runtime-os openharmony --build "$ETA_CLIENT_BUILD")
+              ;;
+            linux)
+              args+=(--format flatpak)
               ;;
           esac
           bun run client:package "${args[@]}"
@@ -253,11 +383,70 @@ jobs:
               ditto "$out/Eta.app" "$dmg/Eta.app"
               cp apps/client/dmg.json apps/client/dmg/background.png "$dmg/"
               iconutil -c icns apps/client/icon.iconset -o "$dmg/Eta.icns"
-              bunx appdmg@0.6.6 "$dmg/dmg.json" "$RUNNER_TEMP/try/$DESKTOP"
+              # npm, not bunx: appdmg 0.6.6 pulls macos-alias and ds-store, whose install
+              # scripts run `node-gyp rebuild`, and bun's installer cannot resolve node-gyp's
+              # executable — it fails the run with 'could not determine executable to run for
+              # package node-gyp' and then 'install script from macos-alias exited with 1'. npm
+              # ships node-gyp and puts it on the script's PATH.
+              npx --yes appdmg@0.6.6 "$dmg/dmg.json" "$RUNNER_TEMP/try/$DESKTOP"
               ;;
             linux)
               test -x "$out/Eta/nsh/eta-bootstrap"
+              test -f "$out/Eta.tar.gz"
+              test -f "$out/Eta.flatpak"
+              cleanup_flatpak() {
+                flatpak uninstall --user --noninteractive -y dev.eta.client >/dev/null 2>&1 || true
+                flatpak remote-delete --user --force client-origin >/dev/null 2>&1 || true
+                rm -rf "$HOME/.var/app/dev.eta.client"
+              }
+              trap cleanup_flatpak EXIT
+              flatpak install --user --noninteractive -y "$out/Eta.flatpak"
+              flatpak info dev.eta.client
+              flatpak info --show-permissions dev.eta.client
+              # shellcheck disable=SC2016
+              flatpak run --command=sh dev.eta.client -c '
+                set -eu
+                test -n "${FLATPAK_ID:-}"
+                test -f /.flatpak-info
+                test -x /app/lib/dev.eta.client/Eta
+                test -x /app/lib/dev.eta.client/nsh/eta-bootstrap
+                test -f /app/lib/dev.eta.client/nsh/bundle.nshc
+                test -f /app/lib/dev.eta.client/nsh/app.json
+                test -L /app/bin/Eta
+                test -f /app/share/applications/dev.eta.client.desktop
+                test -f /app/share/metainfo/dev.eta.client.metainfo.xml
+                test -f /app/share/icons/hicolor/256x256/apps/dev.eta.client.png
+                for bin in /app/lib/dev.eta.client/Eta /app/lib/dev.eta.client/nsh/eta-bootstrap; do
+                  echo "=== ldd $bin ==="
+                  ldd_out=$(ldd "$bin")
+                  printf "%s\n" "$ldd_out"
+                  if printf "%s\n" "$ldd_out" | grep -F "not found"; then
+                    echo "Missing shared libraries for $bin" >&2
+                    exit 1
+                  fi
+                done
+              '
+              launch_log="$RUNNER_TEMP/flatpak-launch.log"
+              set +e
+              xvfb-run -a -s "-screen 0 1280x800x24" \
+                dbus-run-session -- \
+                timeout --signal=TERM --kill-after=5s 8s \
+                flatpak run \
+                  --env=GSK_RENDERER=cairo \
+                  --env=LIBGL_ALWAYS_SOFTWARE=1 \
+                  dev.eta.client >"$launch_log" 2>&1
+              rc=$?
+              set -e
+              echo "=== Flatpak launch log (exit=$rc) ==="
+              cat "$launch_log" || true
+              if [[ "$rc" -ne 124 ]]; then
+                echo "::error::Flatpak app exited early with status $rc (expected timeout status 124 while running cleanly)."
+                exit 1
+              fi
+              cleanup_flatpak
+              trap - EXIT
               cp "$out/Eta.tar.gz" "$RUNNER_TEMP/try/$DESKTOP"
+              cp "$out/Eta.flatpak" "$RUNNER_TEMP/try/eta-desktop-linux-x64.flatpak"
               ;;
             windows)
               test -f "$out/Eta/eta-bootstrap.exe"
@@ -275,6 +464,11 @@ jobs:
                 ditto "$out/Eta.app" "$RUNNER_TEMP/ipa/Payload/Eta.app"
                 (cd "$RUNNER_TEMP/ipa" && ditto -c -k --keepParent Payload "$RUNNER_TEMP/try/$DESKTOP")
               fi
+              ;;
+            harmonyos)
+              hap=$(find "$out/entry/build" -type f -name '*-unsigned.hap' | head -n 1)
+              test -f "$hap"
+              cp "$hap" "$RUNNER_TEMP/try/$DESKTOP"
               ;;
           esac
 
@@ -313,13 +507,43 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "$TAG" "$RUNNER_TEMP/try/$DESKTOP" --clobber
           shopt -s nullglob
+          test -f "$RUNNER_TEMP/try/$DESKTOP"
+          assets=("$RUNNER_TEMP/try"/*)
+          gh release upload "$TAG" "${assets[@]}" --clobber
           # The desktops' update archives (Eta-<version>-<os>-<arch>.*) and Android's OTA package.
-          updates=("$RUNNER_TEMP/eta-desktop"/Eta-"$ETA_DESKTOP_VERSION"-* "$RUNNER_TEMP/eta-desktop"/*.nshpkg)
+          updates=("$RUNNER_TEMP/eta-desktop/Eta-$ETA_DESKTOP_VERSION"-* "$RUNNER_TEMP/eta-desktop"/*.nshpkg)
           if [[ -n $ETA_CLIENT_UPDATE_URL && ${#updates[@]} -gt 0 ]]; then
             gh release upload "$TAG" "${updates[@]}" --clobber
           fi
+
+      # App Store profile: the IPA is not installed on devices from the GitHub release. Upload it
+      # and return; Apple finishes processing on its own. `--no-wait` so this job does not sit
+      # through that. Not submitted for App Review.
+      - name: Upload to TestFlight
+        if: matrix.target == 'ios'
+        env:
+          APP_ID: ${{ secrets.NSH_APP_STORE_APP_ID }}
+          ISSUER_ID: ${{ secrets.NSH_APP_STORE_ISSUER_ID }}
+          KEY_ID: ${{ secrets.NSH_APP_STORE_KEY_ID }}
+          PRIVATE_KEY: ${{ secrets.NSH_APP_STORE_PRIVATE_KEY }}
+        run: |
+          if [[ -z ${IOS_IDENTITY:-} || -z $APP_ID || -z $ISSUER_ID || -z $KEY_ID || -z $PRIVATE_KEY ]]; then
+            echo "::warning::iOS signing or the App Store Connect API key is missing; the IPA is on the GitHub release only."
+            exit 0
+          fi
+          # nsh treats NSH_APP_STORE_PRIVATE_KEY as a file path, and the secret holds the .p8 text.
+          key="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s\n' "$PRIVATE_KEY" > "$key"
+          chmod 600 "$key"
+          nsh publish ios "$RUNNER_TEMP/try/$DESKTOP" \
+            --app-id "$APP_ID" \
+            --issuer-id "$ISSUER_ID" \
+            --key-id "$KEY_ID" \
+            --private-key "$key" \
+            --entry "$GITHUB_WORKSPACE/apps/client" \
+            --testflight-only \
+            --no-wait
 
   publish:
     needs: [prepare, check, build]
@@ -382,7 +606,7 @@ jobs:
           gh release download "$TAG" --pattern "Eta-$VERSION-*" --pattern '*.nshpkg' --dir "$RUNNER_TEMP/updates"
           gh release view "$TAG" --json body --jq .body > "$RUNNER_TEMP/notes.md"
           shopt -s nullglob
-          archives=("$RUNNER_TEMP/updates"/Eta-"$VERSION"-*)
+          archives=("$RUNNER_TEMP/updates/Eta-$VERSION"-*)
           packages=("$RUNNER_TEMP/updates"/*.nshpkg)
           args=(--notes "$RUNNER_TEMP/notes.md" --base-url "$BASE/$TAG/" -o "$RUNNER_TEMP/manifest")
           if [[ ${#packages[@]} -gt 0 ]]; then args+=(--package "${packages[0]}"); fi

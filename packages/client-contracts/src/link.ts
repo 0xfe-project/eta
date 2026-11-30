@@ -33,14 +33,18 @@ import type {
 export const LINK_PATH = "/machines/connect";
 export const ENROLL_PATH = "/machines/enroll";
 /**
- * Where a daemon fetches the build the primary carries for it: `<path>/<platform>`, with its
- * device credential, as on the link.
+ * Where a daemon fetches its build from the primary: `<path>/<platform>`, with its device
+ * credential, as on the link. A primary that has the builds on its own disk (run from source, or
+ * installed from a checkout) serves them here. A released host does not carry them: it names the
+ * release's file in `upgrade` and the daemon fetches that itself. A daemon too old to know that
+ * still asks here, and the released host then fetches the file for it.
  */
 export const DAEMON_DOWNLOAD_PATH = "/machines/daemon";
 /**
  * What a new machine runs to install itself: `curl -fsSL <primary>/machines/install.sh?code=<code> | sh`.
- * The script fetches the build from `INSTALL_DOWNLOAD_PATH/<platform>?code=<code>`; both answer only
- * while the install code is good, and neither uses it up (registering does).
+ * The script fetches the build from the host's release, or from `INSTALL_DOWNLOAD_PATH/<platform>?code=<code>`
+ * when the host has the builds on its own disk; both paths answer only while the install code is
+ * good, and neither uses it up (registering does).
  */
 export const INSTALL_SCRIPT_PATH = "/machines/install.sh";
 export const INSTALL_DOWNLOAD_PATH = "/machines/install";
@@ -63,6 +67,12 @@ export type DaemonInstall = "service" | "binary" | "source";
 export const LINK_LIMITS = {
   /** The largest text frame either side accepts, in bytes. */
   maxFrameBytes: 8 * 1024 * 1024,
+  /** Target payload size of each chunk envelope (`data` bytes) when splitting oversized envelopes. */
+  chunkBytes: 4 * 1024 * 1024,
+  /** The largest logical envelope either side will send or reassemble across chunks, in bytes. */
+  maxMessageBytes: 64 * 1024 * 1024,
+  /** Maximum number of concurrent inbound chunked envelopes being reassembled. */
+  maxInFlightChunks: 8,
   /** Calls one side will have running for the other at once. */
   maxInFlight: 64,
   /** How long an ordinary call may take. */
@@ -91,7 +101,8 @@ export const LINK_CLOSE = {
 export type LinkEnvelope =
   | { ch: "pipe"; frame: unknown }
   | { ch: "svc"; msg: SvcMessage }
-  | { ch: "ctl"; msg: CtlMessage };
+  | { ch: "ctl"; msg: CtlMessage }
+  | { ch: "chunk"; id: string; index: number; total: number; data: string };
 
 export type SvcMessage =
   | { op: "call"; id: string; method: string; params?: unknown }
@@ -108,6 +119,8 @@ export type CtlMessage =
       machineId: string;
       epoch: number;
       status: "pending" | "approved";
+      chunked?: boolean;
+      maxMessageBytes?: number;
     }
   /** From the primary, once a pending machine has been approved. */
   | { op: "approved" }
@@ -138,6 +151,8 @@ export interface MachineFacts {
   protocol?: number;
   platform?: DaemonPlatform;
   install?: DaemonInstall;
+  chunked?: boolean;
+  maxMessageBytes?: number;
 }
 
 /**
@@ -171,11 +186,29 @@ export interface MachineActionResults {
   info: MachineFacts;
   open: { session: string };
   catalog: Record<string, never>;
-  config: { model: string | undefined; thinkingLevel: string };
+  /**
+   * `input` is what the session's own model layer says the configured model takes (an eta
+   * session's provider catalogue, a runtime session's runtime catalogue; an undeclared input
+   * counts as text-only, the way the request model defaults it). `null` when the layer resolves
+   * no such model, and daemons older than the field omit it — the caller falls back to its own
+   * catalogue either way.
+   */
+  config: {
+    model: string | undefined;
+    thinkingLevel: string;
+    input?: readonly string[] | null;
+  };
   lastSeq: { seq: number };
   which: { found: string[] };
   pluginHave: { missing: string[] };
   pluginPut: Record<string, never>;
+}
+
+/** A daemon build as a release publishes it: the executable gzipped, and what the file must be. */
+export interface DaemonAsset {
+  url: string;
+  sha256: string;
+  size: number;
 }
 
 /** What the primary asks of the daemon that may take a while (`svc` calls). */
@@ -192,12 +225,16 @@ export interface DaemonServiceParams {
   /** Run a script on the machine, the way the SSH transport does. */
   exec: { script: string; inputBase64?: string; timeoutMs?: number };
   /**
-   * Replace yourself with this build: fetch it from `DAEMON_DOWNLOAD_PATH/<platform>`, check it is
-   * these bytes and that it runs and says this version, swap it in keeping the old one, and exit
+   * Replace yourself with this build: fetch it, check it is these bytes (`sha256` is the
+   * executable's) and that it runs and says this version, swap it in keeping the old one, and exit
    * for the service manager to start the new one. A daemon that cannot (not a service, not a
    * compiled binary) refuses.
+   *
+   * With `asset` the build is a file of the primary's release, gzipped: the daemon fetches that
+   * address itself, with no credential, and checks the file before unpacking it. Without, it
+   * fetches the executable from the primary, `DAEMON_DOWNLOAD_PATH/<platform>`.
    */
-  upgrade: { version: string; sha256: string };
+  upgrade: { version: string; sha256: string; asset?: DaemonAsset };
   /** The external agent runtimes this machine has, with their models; `fresh` asks them again. */
   runtimes: { fresh?: boolean };
   /** One of this machine's runtimes' sign-in and plan usage, as it reports them. */

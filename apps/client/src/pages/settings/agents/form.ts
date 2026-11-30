@@ -10,6 +10,7 @@ import type {
 import {
   AGENT_RUNTIMES,
   agentThinking,
+  isExternalRuntime,
   keptLevel,
 } from "@eta/client-contracts";
 import { cleanup, effect, signal } from "nsh";
@@ -19,7 +20,7 @@ import { space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
-import { askRuntimes } from "../runtimes/status";
+import { askRuntimes, runtimeReason } from "../runtimes/status";
 import { createAvatarDraw } from "./avatar";
 
 export interface AgentEditorProps {
@@ -32,6 +33,10 @@ export interface AgentEditorProps {
   onRuntimes?: () => void;
   /** Start from a template instead (the template gallery); no button without it. */
   onTemplates?: () => void;
+  /** Jump to the Plugins marketplace tab; no link without it. */
+  onOpenMarket?: () => void;
+  /** Jump to the Plugins page (optionally on a specific plugin); no link without it. */
+  onOpenPlugins?: (plugin?: string) => void;
 }
 
 export function createAgentForm(props: AgentEditorProps) {
@@ -41,7 +46,9 @@ export function createAgentForm(props: AgentEditorProps) {
   const instructions = signal(saved?.instructions ?? "");
   const model = signal(saved?.model ?? "");
   const runtime = signal<AgentRuntime>(saved?.runtime ?? "eta");
-  const persona = signal(saved?.persona ?? "");
+  const persona = signal(
+    saved && !isExternalRuntime(saved.runtime) ? saved.persona : "",
+  );
   const plugins = signal(saved?.plugins ?? []);
   const machineId = signal<string | null>(saved?.machineId ?? null);
   const thinking = signal<ThinkingLevel | null>(saved?.thinkingLevel ?? null);
@@ -97,6 +104,7 @@ export function createAgentForm(props: AgentEditorProps) {
     !!saved && saved.systemRole !== "captain" && host.can("agents.delete");
   const canSave = () => {
     if (busy() || !name().trim()) return false;
+    if (isExternalRuntime(runtime()) && machineId() === null) return false;
     return (
       runtime() !== "eta" ||
       Boolean(model().trim()) ||
@@ -116,17 +124,33 @@ export function createAgentForm(props: AgentEditorProps) {
           item.status === "offline",
       );
   const showRunsOn = () =>
+    isExternalRuntime(runtime()) ||
     creating ||
     runtime() === "eta" ||
     Boolean(machineId()) ||
     machines().length > 1;
-  const runtimeList = () => [
-    ...new Set<AgentRuntime>([
-      ...AGENT_RUNTIMES,
-      ...(installed()?.map((item) => item.id) ?? []),
-      runtime(),
-    ]),
-  ];
+  /** Why a runtime cannot run here, or undefined when it can (or is not known yet). */
+  const runtimeReasonOf = (id: AgentRuntime) => {
+    const info = installed()?.find((item) => item.id === id);
+    return info ? runtimeReason(info) : undefined;
+  };
+  /**
+   * Every runtime to offer, the ones that can run here first and the rest after them: a runtime
+   * that cannot run stays in the list (the agent's own one is still readable there) but last.
+   */
+  const runtimeList = () => {
+    const all = [
+      ...new Set<AgentRuntime>([
+        ...AGENT_RUNTIMES,
+        ...(installed()?.map((item) => item.id) ?? []),
+        runtime(),
+      ]),
+    ];
+    return [
+      ...all.filter((id) => !runtimeReasonOf(id)),
+      ...all.filter((id) => runtimeReasonOf(id)),
+    ];
+  };
   const external = () => installed()?.find((item) => item.id === runtime());
   const runtimeLabel = (id: AgentRuntime) =>
     id === "eta"
@@ -138,6 +162,7 @@ export function createAgentForm(props: AgentEditorProps) {
             codex: "Codex",
             opencode: "OpenCode",
             pi: "Pi",
+            antigravity: "Antigravity",
             grok: "Grok Build",
             qwen: "Qwen Code",
           } as Record<string, string>
@@ -213,6 +238,15 @@ export function createAgentForm(props: AgentEditorProps) {
   function chooseRuntime(next: AgentRuntime) {
     if (runtime() === next) return;
     runtime.set(next);
+    if (isExternalRuntime(next)) {
+      persona.set("");
+      if (machineId() === null) {
+        const available = machines();
+        const preferred =
+          available.find((item) => item.kind === "primary") ?? available[0];
+        if (preferred) machineId.set(preferred.id);
+      }
+    }
     model.set("");
     settleThinking();
   }
@@ -241,7 +275,7 @@ export function createAgentForm(props: AgentEditorProps) {
       model: runtimeModel(),
       runtime: runtime(),
       plugins: plugins(),
-      persona: persona(),
+      persona: isExternalRuntime(runtime()) ? "" : persona(),
       machineId: machineId(),
       thinkingLevel: thinking(),
     };
@@ -304,6 +338,8 @@ export function createAgentForm(props: AgentEditorProps) {
     avatar,
     customPersona,
     creating,
+    phone: props.phone,
+    tablet: Boolean(props.tablet),
     phoneEditor,
     stacked,
     controlHeight,

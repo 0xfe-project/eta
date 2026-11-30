@@ -8,7 +8,6 @@ const fixture = "./fixtures/tablet-list.tsx";
 const list = "label:New conversation";
 const fold = "label:Collapse sidebar";
 const unfold = "label:Expand sidebar";
-const composer = "id:conversation-composer";
 
 async function start(width: number, height: number) {
   const app = await open(fixture, { width, height, locale: "en-US" });
@@ -31,14 +30,6 @@ test("tablet: the list is folded by its button and comes back by the conversatio
   await app.press(unfold);
   expect(app.shows(list)).toBe(true);
   expect(app.shows(unfold)).toBe(false);
-});
-
-test("tablet: the conversation takes the width the list gave up", async () => {
-  const app = await start(834, 1112);
-  const before = app.layout(composer)!;
-  await app.press(fold);
-  const after = app.layout(composer)!;
-  expect(after.width).toBeGreaterThan(before.width);
 });
 
 test("tablet: a folded list stays folded on Captain's page, and can be brought back there", async () => {

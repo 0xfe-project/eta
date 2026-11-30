@@ -1,9 +1,15 @@
-import type { AcpMachineList, ProviderSummary } from "@eta/client-contracts";
+import type {
+  AcpMachineList,
+  ChannelView,
+  ProviderSummary,
+} from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
 import type { Layout } from "../../components";
+import type { HostAddress } from "../../services/host";
 import type { AppearanceProps } from "./appearance";
 import type { SettingsSection } from "./overview";
 import { signal, View } from "nsh";
+import { useSavedHosts } from "../../app/saved-hosts";
 import {
   Button,
   colors,
@@ -23,6 +29,7 @@ import { useLoadState } from "../../services/load-status";
 import { AgentEditor } from "./agents/editor";
 import { Appearance } from "./appearance";
 import { ArchiveSettings } from "./archive";
+import { ChannelSettings } from "./channels/channel-list";
 import { ExternalAgentDetail } from "./external-agent";
 import {
   acpMachines,
@@ -30,6 +37,7 @@ import {
   ExternalAgentForm,
 } from "./external-agent-form";
 import { ExternalAgentList } from "./external-agent-list";
+import { HostSettings } from "./hosts";
 import { Machines } from "./machines/machines";
 import { McpSettings } from "./mcp/server-list";
 import { AddSource } from "./models/add-source";
@@ -56,13 +64,19 @@ export function Settings(
     initial: SettingsSection;
     layout: Layout;
     onConnect: () => void;
+    onSwitchHost?: (address: HostAddress) => void;
     onTask: (id: string) => void;
     /** Start from a template instead: the workspace opens the template gallery; no link without it. */
     onTemplates?: () => void;
+    /** Jump to the Plugins marketplace tab; no link without it. */
+    onOpenMarket?: () => void;
+    /** Jump to the Plugins page (optionally on a specific plugin); no link without it. */
+    onOpenPlugins?: (plugin?: string) => void;
     onClose: () => void;
   },
 ) {
   const host = useHost();
+  const savedHosts = useSavedHosts();
   const c = colors();
   const text = useText();
   const sectionTitle = (name: SettingsSection) =>
@@ -77,6 +91,8 @@ export function Settings(
   /** The add-source dialog: open on its first step (`true`) or on a preset's connect step. */
   const sources = signal<boolean | string>(false);
   const connector = signal<string>();
+  /** The add-channel dialog of Settings › Chat channels. */
+  const addingChannel = signal(false);
   let returnTo: string | undefined;
   function sourceRef(id: string, node: ViewRef) {
     if (id !== returnTo) return;
@@ -126,13 +142,21 @@ export function Settings(
         ? sourceCount()
         : name === "External agents"
           ? externalAgents().length
-          : undefined) || undefined;
+          : name === "Chat channels"
+            ? host.list<ChannelView>("channels").length
+            : name === "Hosts"
+              ? savedHosts.hosts().length
+              : undefined) || undefined;
   const sectionHint = (name: SettingsSection) =>
     name === "External agents"
       ? uiText("externalAgentsHint")
       : name === "Runtimes"
         ? uiText("runtimesHint")
-        : undefined;
+        : name === "Chat channels"
+          ? uiText("channelsHint")
+          : name === "Hosts"
+            ? uiText("hostsHint")
+            : undefined;
   /** Panes that draw their own header instead of the section header. */
   const ownHeader = (name: SettingsSection) =>
     name === "Machines" || name === "MCP servers" || !!showingProvider();
@@ -172,6 +196,24 @@ export function Settings(
             const target = acpTarget();
             if (target) acpForm.set({ machineId: target.id });
           }}
+        />
+      </If>
+      <If when={name === "Chat channels" && host.can("channels.add")}>
+        <Button
+          label={uiText("channelsAdd")}
+          size={actionSize()}
+          style={actionStyle()}
+          icon="plus"
+          onPress={() => addingChannel.set(true)}
+        />
+      </If>
+      <If when={name === "Hosts"}>
+        <Button
+          label={uiText("addHost")}
+          size={actionSize()}
+          style={actionStyle()}
+          icon="plus"
+          onPress={props.onConnect}
         />
       </If>
     </>
@@ -421,6 +463,15 @@ export function Settings(
               <If when={current() === "Tasks"}>
                 <TaskSettings phone={phone()} />
               </If>
+              <If when={current() === "Chat channels"}>
+                <ChannelSettings
+                  phone={phone()}
+                  adding={addingChannel()}
+                  onAdd={() => addingChannel.set(true)}
+                  onAddClose={() => addingChannel.set(false)}
+                  onNetwork={() => section.set("Network")}
+                />
+              </If>
               <If when={current() === "Network"}>
                 <NetworkSettings phone={phone()} />
               </If>
@@ -441,6 +492,13 @@ export function Settings(
                   chatRail={props.chatRail}
                   onChatRail={props.onChatRail}
                   onFonts={props.onFonts}
+                />
+              </If>
+              <If when={current() === "Hosts"}>
+                <HostSettings
+                  phone={phone()}
+                  onConnect={props.onConnect}
+                  onSwitchHost={props.onSwitchHost}
                 />
               </If>
               <If when={current() === "Update"}>
@@ -473,6 +531,20 @@ export function Settings(
               (() => {
                 agent.set(undefined);
                 props.onTemplates?.();
+              })
+            }
+            onOpenMarket={
+              props.onOpenMarket &&
+              (() => {
+                agent.set(undefined);
+                props.onOpenMarket?.();
+              })
+            }
+            onOpenPlugins={
+              props.onOpenPlugins &&
+              ((plugin) => {
+                agent.set(undefined);
+                props.onOpenPlugins?.(plugin);
               })
             }
           />

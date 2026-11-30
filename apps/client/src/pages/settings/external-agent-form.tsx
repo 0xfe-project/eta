@@ -10,7 +10,6 @@ import type {
 import {
   acpDraftOf,
   acpSlug,
-  ANTIGRAVITY_ACP_AGENT,
   checkAcpDraft,
   emptyAcpDraft,
 } from "@eta/client-contracts";
@@ -47,13 +46,11 @@ const machineMenuWidth = 488;
 // (`checkAcpDraft` in @eta/client-contracts); the host still has the last word, and what it
 // refuses is shown in its own words. A draft can be tested before it is saved.
 
-/** The primary and every daemon not revoked: the primary first, then by name. */
+/** The primary and every daemon: the primary first, then by name. */
 export function acpMachines(machines: readonly MachineView[]): MachineView[] {
   return machines
     .filter(
-      (machine) =>
-        (machine.kind === "primary" || machine.kind === "daemon") &&
-        machine.status !== "revoked",
+      (machine) => machine.kind === "primary" || machine.kind === "daemon",
     )
     .sort(
       (a, b) =>
@@ -157,13 +154,6 @@ export function ExternalAgentForm(props: {
     outcome.set(undefined);
     // A clash was with the other machine's ids.
     problems.update(({ id: _id, ...rest }) => rest);
-  }
-
-  function useAntigravityPreset() {
-    draft.set(acpDraftOf(ANTIGRAVITY_ACP_AGENT));
-    idTouched = false;
-    problems.set({});
-    outcome.set(undefined);
   }
 
   function checked(): AcpAgentConfig | undefined {
@@ -435,17 +425,6 @@ export function ExternalAgentForm(props: {
   const fields = () => (
     <View style={{ gap: space[12] }}>
       {machineField()}
-      <If when={!editing}>
-        <View style={{ alignItems: "flex-start" }}>
-          <Button
-            label={uiText("acpAntigravityPreset")}
-            size={props.phone ? control.lg : control.md}
-            style={{ paddingHorizontal: space[12] }}
-            disabled={testing() || saving() || !usable()}
-            onPress={useAntigravityPreset}
-          />
-        </View>
-      </If>
       {field({
         name: "label",
         title: uiText("acpName"),
@@ -470,19 +449,6 @@ export function ExternalAgentForm(props: {
         hint: () => uiText("acpArgsHint"),
         multiline: true,
       })}
-      <If
-        when={
-          draft().command.trim() === "agy" &&
-          draft().args.split(/\r?\n/)[0]?.trim() === "acp"
-        }
-      >
-        {hint(
-          uiText("runtimeHowToSignIn", {
-            command: "agy acp --login",
-            machine: machine()?.name ?? machineId(),
-          }),
-        )}
-      </If>
       {field({
         name: "env",
         title: uiText("acpEnv"),

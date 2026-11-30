@@ -3,9 +3,7 @@
  * names resolved through the table, files that can be read, and an unpack that holds with several
  * processes on one data directory.
  */
-import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
-import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import {
   mkdirSync,
   readdirSync,
@@ -15,8 +13,10 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import process from "node:process";
+import { zstdDecompressSync } from "node:zlib";
 import { describe, expect, it } from "xmas:test";
 import {
+  compressed,
   digestOf,
   embeddedModule,
   filesIn,
@@ -50,27 +50,6 @@ describe("the generated table", () => {
     ]);
   });
 
-  it("imports each file as a file and maps the original name to it", async () => {
-    const text = embeddedModule(
-      [
-        { name: "web/index.html", path: "/repo/web/index.html" },
-        { name: "Eta-Logo.png", path: "/repo/Eta-Logo.png" },
-      ],
-      { cpa: "abcd" },
-      "/repo/resources.ts",
-    );
-    expect(text).toContain(
-      'import file0 from "/repo/Eta-Logo.png" with { type: "file" };',
-    );
-    expect(text).toContain(
-      'import file1 from "/repo/web/index.html" with { type: "file" };',
-    );
-    expect(text).toContain('"Eta-Logo.png": file0,');
-    expect(text).toContain('"web/index.html": file1,');
-    expect(text).toContain('digests: {"cpa":"abcd"}');
-    expect(text).toContain('from "/repo/resources.ts"');
-  });
-
   it("gives a digest that follows the content and not the order", async () => {
     const dir = await tempDir();
     writeFileSync(join(dir, "a"), "one");
@@ -84,51 +63,65 @@ describe("the generated table", () => {
     expect(digestOf([a, b])).not.toBe(digest);
   });
 
-  it("compresses the daemons and keeps the manifest as it was", async () => {
+  it("embeds the daemons' manifest and none of the builds", async () => {
     const out = join(await tempDir(), "embed");
     const daemons = await tempDir("eta-builds-");
-    const build = "daemon ".repeat(1000);
-    writeFileSync(join(daemons, "eta-daemon-linux-x64"), build);
-    const manifest = JSON.stringify({
-      version: "v1",
-      builds: {
-        "linux-x64": {
-          file: "eta-daemon-linux-x64",
-          sha256: createHash("sha256").update(build).digest("hex"),
-          size: build.length,
-        },
-      },
-    });
-    writeFileSync(join(daemons, "manifest.json"), manifest);
+    writeFileSync(join(daemons, "eta-daemon-linux-x64"), "daemon");
+    writeFileSync(join(daemons, "eta-daemon-linux-x64.gz"), "packed");
+    writeFileSync(join(daemons, "manifest.json"), '{"version":"v1"}');
     const cpa = join(await tempDir(), "cli-proxy-api");
     writeFileSync(cpa, "cpa");
 
-    const entry = await writeEmbedded({
+    const page = await web();
+    // What the web build writes for a file worth compressing, and a file that only ends in .gz.
+    for (const name of ["app.js", "app.js.gz", "app.js.br", "data.gz"])
+      writeFileSync(join(page, name), name);
+
+    const [entry, ...workers] = await writeEmbedded({
       out,
-      web: await web(),
-      daemons,
+      web: page,
+      daemonManifest: join(daemons, "manifest.json"),
       cpa: [cpa],
     });
 
     const text = readFileSync(join(out, "embedded.ts"), "utf8");
     expect(text).toContain('"migrations/0001-agents.sql"');
     expect(text).toContain('"web/index.html"');
-    expect(text).toContain('"cpa/cli-proxy-api"');
-    expect(text).toContain('"daemon/eta-daemon-linux-x64.zst"');
-    expect(text).not.toContain('"daemon/eta-daemon-linux-x64"');
+    // The page without the gzip copies the host can make itself.
+    expect(text).toContain('"web/app.js"');
+    expect(text).toContain('"web/app.js.br"');
+    expect(text).not.toContain('"web/app.js.gz"');
+    expect(text).toContain('"web/data.gz"');
+    // CLIProxyAPI compressed, with what it has to unpack to.
+    expect(text).not.toContain('"cpa/cli-proxy-api"');
+    const packed = /import (file\d+) from "([^"]+)" with \{ type: "file" \};/g;
+    const paths = Object.fromEntries(
+      [...text.matchAll(packed)].map((match) => [match[1], match[2]]),
+    );
+    const variable = /"cpa\/cli-proxy-api\.zst": (file\d+),/.exec(text)?.[1];
+    expect(
+      zstdDecompressSync(
+        readFileSync(JSON.parse(`"${paths[variable ?? ""]}"`) as string),
+      ).toString(),
+    ).toBe("cpa");
+    expect(text).toContain(
+      `"cpa/cli-proxy-api.zst":{"size":3,"sha256":"${createHash("sha256").update("cpa").digest("hex")}"}`,
+    );
+    expect(text).toContain('"daemon/manifest.json"');
+    expect(text).not.toContain("eta-daemon-linux-x64");
     expect(text).not.toContain("/.env");
     expect(text).not.toContain("/.cache/token");
-    expect(readFileSync(join(out, "daemon", "manifest.json"), "utf8")).toBe(
-      manifest,
+
+    // Each worker an entry beside the host's, which the table finds relative to the host.
+    expect(workers.map((path) => path.split(/[\\/]/).at(-1))).toEqual([
+      "extract-worker.ts",
+    ]);
+    expect(text).toContain(
+      '"extract": new URL("./extract-worker.ts", import.meta.url).href',
     );
-    const packed = readFileSync(
-      join(out, "daemon", "eta-daemon-linux-x64.zst"),
-    );
-    expect(packed.length).toBeLessThan(build.length);
-    expect(zstdDecompressSync(packed).toString()).toBe(build);
 
     // The table before the host: this order is what makes it visible to the host's modules.
-    const generated = readFileSync(entry, "utf8");
+    const generated = readFileSync(entry!, "utf8").replaceAll("\\\\", "/");
     expect(generated.indexOf("embedded.ts")).toBeLessThan(
       generated.indexOf("src/main.ts"),
     );
@@ -142,7 +135,7 @@ describe("the generated table", () => {
 describe("a compiled executable", () => {
   /**
    * Compile a program that reports what `resources.ts` says from inside the executable. It unpacks
-   * `tool/run` and a compressed build when given a data directory.
+   * `tool/run` and a compressed file when given a data directory.
    */
   async function compiled(): Promise<string> {
     const dir = await tempDir("eta-compile-");
@@ -150,28 +143,24 @@ describe("a compiled executable", () => {
     const tool = join(dir, "run");
     writeFileSync(tool, "#!/bin/sh\necho ran\n");
     const big = "daemon build\n".repeat(200_000);
-    const packed = join(dir, "build.zst");
-    writeFileSync(packed, zstdCompressSync(Buffer.from(big)));
+    const plain = join(dir, "build");
+    writeFileSync(plain, big);
     const files = [
       ...filesIn(page, "web"),
       { name: "tool/run", path: tool },
-      { name: "tool/build.zst", path: packed },
+      // Compressed as the build compresses CLIProxyAPI: the table says what it unpacks to.
+      await compressed(plain, "tool", join(dir, "zst")),
     ];
     writeFileSync(
       join(dir, "embedded.ts"),
       embeddedModule(files, { tool: "cafe" }, RESOURCES),
     );
-    const expected = {
-      size: big.length,
-      sha256: createHash("sha256").update(big).digest("hex"),
-    };
     writeFileSync(
       join(dir, "entry.ts"),
       `import "./embedded.ts";
 import { readFileSync } from "node:fs";
 import { embeddedFiles, resource, resourceNames, unpack } from ${JSON.stringify(RESOURCES)};
 const dataDir = process.argv[2];
-const expected = ${JSON.stringify(expected)};
 console.log(JSON.stringify({
   names: resourceNames("web"),
   index: resource("web/index.html"),
@@ -179,7 +168,7 @@ console.log(JSON.stringify({
   file: await Bun.file(resource("web/BUILD")).text(),
   web: Object.keys(embeddedFiles("web") ?? {}),
   run: dataDir === undefined ? undefined : await unpack(dataDir, "tool/run"),
-  build: dataDir === undefined ? undefined : await unpack(dataDir, "tool/build.zst", expected),
+  build: dataDir === undefined ? undefined : await unpack(dataDir, "tool/build.zst"),
 }));
 `,
     );
@@ -217,7 +206,11 @@ console.log(JSON.stringify({
       "web/assets/app-abc.js",
       "web/index.html",
     ]);
-    expect(report.index).toMatch(/^\/\$bunfs\/root\/index-[^/]+\.html$/);
+    expect(report.index).toMatch(
+      process.platform === "win32"
+        ? /^[A-Z]:\/~BUN\/root\/index-[^/]+\.html$/i
+        : /^\/\$bunfs\/root\/index-[^/]+\.html$/,
+    );
     expect(report.read).toBe("<title>eta</title>");
     expect(report.file).toBe("b1");
     expect(report.web).toEqual(["BUILD", "assets/app-abc.js", "index.html"]);
@@ -247,7 +240,19 @@ console.log(JSON.stringify({
       expect(report.build).toBe(join(dir, "build"));
     }
     expect(readdirSync(dir).sort()).toEqual(["build", "run"]);
-    expect(statSync(join(dir, "run")).mode & 0o777).toBe(0o755);
-    expect(Bun.spawnSync([join(dir, "run")]).stdout.toString()).toBe("ran\n");
+    expect(readFileSync(join(dir, "build"), "utf8")).toBe(
+      "daemon build\n".repeat(200_000),
+    );
+    // The next start finds the compressed file already unpacked and does not write it again.
+    const written = statSync(join(dir, "build")).ino;
+    expect(Bun.spawnSync([program, dataDir]).exitCode).toBe(0);
+    expect(statSync(join(dir, "build")).ino).toBe(written);
+    if (process.platform !== "win32") {
+      // Windows NTFS has no POSIX executable bit and cannot spawn extensionless #!/bin/sh scripts.
+      expect(statSync(join(dir, "run")).mode & 0o777).toBe(0o755);
+      expect(Bun.spawnSync([join(dir, "run")]).stdout.toString()).toBe("ran\n");
+    } else {
+      expect(readFileSync(join(dir, "run"), "utf8")).toContain("echo ran");
+    }
   }, 60_000);
 });

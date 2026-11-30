@@ -17,18 +17,26 @@ import type {
 import type { Database } from "bun:sqlite";
 import type { SiteLimits } from "./artifacts/files";
 import type { LlmOptions, LlmRuntime } from "./llm/runtime";
+import type { DaemonBuilds } from "./machines/builds";
 import type { SshRunner } from "./machines/install";
 import type {
+  ChannelsTuning,
+  ComposioTuning,
+  FileWatchTuning,
   McpTuning,
   Product,
   RepliesOptions,
   RoutinesOptions,
+  RssTuning,
   TasksOptions,
+  WebhookTuning,
+  WebMonitorTuning,
 } from "./product";
 import type { UpgradePluginOptions } from "./upgrade/plugin";
 import type { WebOptions } from "./web/service";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import process from "node:process";
 import { etaCompaction } from "@eta/compaction";
 import { createAcpRuntimes } from "@eta/runtime-acp";
 import { createOarRuntimes } from "@eta/runtime-oar";
@@ -48,6 +56,7 @@ import { buildsIn, defaultBuilds } from "./machines/builds";
 import { Tailscale } from "./machines/tailscale";
 import { clearMigrationInput, stageMigrationInput } from "./model-backfill";
 import { createProduct } from "./product";
+import { COMPILED } from "./resources";
 
 export interface HostOptions {
   /** Everything the host owns: the database, the sessions, the providers config. */
@@ -62,11 +71,6 @@ export interface HostOptions {
   tokenFile?: string;
   /** Other origins that may open the socket, for a page served elsewhere (the dev server). */
   allowOrigins?: readonly string[];
-  /**
-   * The memory sidecar's address. Without one the host has no memory: no `memory` target, no
-   * memory tools, and nothing is ever sent to a sidecar.
-   */
-  memoryUrl?: string;
   /**
    * Whether to load the LLM gateway: subscription accounts (Codex, Grok) and Gemini API keys,
    * served as the `llm` provider, by CLIProxyAPI in a child process. Off by default so a host
@@ -87,6 +91,18 @@ export interface HostOptions {
    * timers).
    */
   mcp?: McpTuning;
+  /** Test tuning for Composio trigger REST/WebSocket endpoints. */
+  composio?: ComposioTuning;
+  /** Test tuning for built-in RSS / Atom / JSON Feed polling triggers. */
+  rss?: RssTuning;
+  /** Test tuning for the chat channels. */
+  channels?: ChannelsTuning;
+  /** Test tuning for built-in inbound webhook triggers. */
+  webhook?: WebhookTuning;
+  /** Test tuning for built-in webpage / JSON API change-monitoring triggers. */
+  webMonitor?: WebMonitorTuning;
+  /** Test tuning for built-in local file & directory change-monitoring triggers. */
+  fileWatch?: FileWatchTuning;
   /** What a published site may hold; the defaults are for real use, a test makes them small. */
   artifactLimits?: Partial<SiteLimits> | undefined;
   /**
@@ -112,7 +128,7 @@ export interface HostOptions {
   /** Whether this host starts El Capitan. Tests that are not about Captain leave it off. */
   captain?: boolean;
   /**
-   * The external agent runtimes (Claude Code, Codex, OpenCode, Pi, Grok Build)
+   * The external agent runtimes (Claude Code, Codex, OpenCode, Pi, Antigravity, Grok Build, Qwen Code)
    * agents may run on: oar's, on this machine, by default. A test hands in scripted ones; `false`
    * runs none.
    */
@@ -130,12 +146,12 @@ export interface HostOptions {
    */
   tailscale?: boolean | Tailscale;
   /**
-   * The daemon builds this primary carries (`apps/daemon/scripts/build.ts`): `true` looks where
-   * they are kept (the checkout's `apps/daemon/out/dist`, or inside a compiled host), a string is
-   * a directory of them. Off by default, so a host made for a test leaves daemons at whatever
+   * This primary's daemon builds (`apps/daemon/scripts/build.ts`): `true` looks where they are
+   * (the checkout's `apps/daemon/out/dist`, beside a compiled host, or in its release), a string
+   * is a directory of them. Off by default, so a host made for a test leaves daemons at whatever
    * build they are; `main.ts` turns it on.
    */
-  daemonBuilds?: boolean | string;
+  daemonBuilds?: boolean | string | DaemonBuilds;
   /** How a daemon is put on another computer; the user's `ssh` by default (a test fakes it). */
   ssh?: SshRunner;
   /** What the update button works with, for a test. */
@@ -199,7 +215,18 @@ export async function startHost(options: HostOptions): Promise<Host> {
     const others =
       options.runtimes === false
         ? undefined
-        : (options.runtimes ?? createOarRuntimes({ warn }));
+        : (options.runtimes ??
+          createOarRuntimes({
+            warn,
+            ...(COMPILED
+              ? {
+                  mcpBridge: {
+                    command: process.execPath,
+                    args: ["mcp-bridge"],
+                  },
+                }
+              : {}),
+          }));
     // Each set answers for its own ids; the catalog is one after the other.
     const runtimes =
       others === undefined && acp === undefined
@@ -217,7 +244,6 @@ export async function startHost(options: HostOptions): Promise<Host> {
       ...(options.replies === undefined ? {} : { replies: options.replies }),
       ...(options.captain === undefined ? {} : { captain: options.captain }),
       artifactLimits: options.artifactLimits,
-      memoryUrl: options.memoryUrl,
       publicUrl: options.publicUrl,
       accessToken: access.token,
       ...(options.web === undefined || options.web === false
@@ -246,11 +272,23 @@ export async function startHost(options: HostOptions): Promise<Host> {
             daemonBuilds:
               options.daemonBuilds === true
                 ? defaultBuilds(options.dataDir)
-                : buildsIn(options.daemonBuilds),
+                : typeof options.daemonBuilds === "string"
+                  ? buildsIn(options.daemonBuilds)
+                  : options.daemonBuilds,
           }),
       ...(options.ssh === undefined ? {} : { ssh: options.ssh }),
       ...(options.upgrade === undefined ? {} : { upgrade: options.upgrade }),
       ...(options.mcp === undefined ? {} : { mcp: options.mcp }),
+      ...(options.composio === undefined ? {} : { composio: options.composio }),
+      ...(options.rss === undefined ? {} : { rss: options.rss }),
+      ...(options.channels === undefined ? {} : { channels: options.channels }),
+      ...(options.webhook === undefined ? {} : { webhook: options.webhook }),
+      ...(options.webMonitor === undefined
+        ? {}
+        : { webMonitor: options.webMonitor }),
+      ...(options.fileWatch === undefined
+        ? {}
+        : { fileWatch: options.fileWatch }),
     });
     const web = createWebRoutes(options.webDir);
     server = await assembleServer({

@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import process from "node:process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   dropStaged,
@@ -27,9 +28,23 @@ vi.mock("node:fs/promises", async (original) => {
   };
 });
 
+/**
+ * The waits between tries, which pass at once: on Windows a held file is retried 25 times 200 ms
+ * apart, and a test that waited those out for real took 4.8 s of its 5 s.
+ */
+const waits = vi.hoisted((): number[] => []);
+vi.mock("node:timers/promises", async (original) => ({
+  ...(await original<typeof import("node:timers/promises")>()),
+  setTimeout: (ms: number) => {
+    waits.push(ms);
+    return Promise.resolve();
+  },
+}));
+
 const dirs: string[] = [];
 afterEach(async () => {
   running.clear();
+  waits.length = 0;
   for (const dir of dirs.splice(0))
     await rm(dir, { recursive: true, force: true });
 });
@@ -53,9 +68,11 @@ describe("swapIn without hard links", () => {
 
   it("puts it back when the new one cannot take the name", async () => {
     const exe = await setting();
-    await expect(swapIn(exe)).rejects.toThrow();
+    await expect(swapIn(exe)).rejects.toThrow("ENOENT");
     expect(await readFile(exe, "utf8")).toBe("old");
     expect(existsSync(`${exe}.prev`)).toBe(false);
+    // No staged build is not something waiting fixes: it is said at once.
+    expect(waits).toEqual([]);
   });
 });
 
@@ -121,5 +138,9 @@ describe("dropStaged", () => {
     running.add(stagedPath(exe));
     expect(await dropStaged(exe)).toBe(false);
     expect(await readFile(stagedPath(exe), "utf8")).toBe("new");
+    // Windows gives a held file about 5 s to be let go of; elsewhere nothing holds it like that.
+    expect(waits.reduce((sum, ms) => sum + ms, 0)).toBe(
+      process.platform === "win32" ? 4800 : 0,
+    );
   });
 });

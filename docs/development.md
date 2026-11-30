@@ -23,11 +23,9 @@ Architecture notes:
 - [Wire protocol and targets](architecture/wire-protocol.md): WebSocket pipe, frames, targets and actions
 - [Product model](architecture/product-model.md): agents, machines, projects, conversations, the lead agent, wake-up rules
 - [Data](architecture/data.md): SQLite and migrations, session files, data directory layout
-- [Phone app](architecture/mobile.md): the Native Shell client, connecting, scanning, packaging
 - [Machines and daemon](architecture/machines.md): pairing, epochs, model and tool proxying, remote sessions
 - [Access control](architecture/access.md): origin checks, token gate, capability routing
 - [LLM gateway](architecture/llm-gateway.md): subscription accounts (Codex, Grok) and Gemini keys, CLIProxyAPI run as a child process of the host
-- [Memory](architecture/memory.md): what is stored, how it is queried per conversation
 - [Web](architecture/web.md): `web_fetch` and `web_search`, in the host process; SSRF guard, paging, the SearXNG it runs
 - [Tasks](architecture/tasks.md): an agent proposes, the user confirms, the same agent executes in a fresh session
 - [Tasks, artifacts and routines](architecture/tasks-artifacts-routines.md)
@@ -37,8 +35,8 @@ UI conventions live in [DESIGN.md](../DESIGN.md).
 
 ## Environment and setup
 
-Needs Bun 1.4.3 (`bun check` is what every package type-checks with), Node 24 and uv (Python 3.13,
-fetched by uv from `.python-version`). The LLM gateway's CLIProxyAPI binary comes with `bun install`.
+Needs Bun 1.4.3 (`bun check` is what every package type-checks with) and Node 24. The LLM gateway's
+CLIProxyAPI binary comes with `bun install`.
 Nothing else to install and no service to stand up.
 
 ### Node
@@ -90,7 +88,7 @@ For bash, use the `cdnvm` function from the same section and put it at the end o
 does the same with `eval "$(fnm env --use-on-cd)"`.
 
 ```sh
-bun run setup     # bun install + uv sync
+bun run setup     # bun install
 bun run dev       # host and client dev server
 bun run check     # everything CI runs
 ```
@@ -104,9 +102,10 @@ bun run check     # everything CI runs
 In the client, add a model service under Settings → Model services first (an API key, or a device-code
 link for a Codex or Grok subscription, or a Google AI Studio key), then create agents and conversations.
 
-`bun run check` is `dprint check`, `bun run lint:repo` (root eslint) and
-`turbo run build typecheck lint test knip`. `bun run format` formats with dprint. CI and the pre-commit
-hook run the same set, through turbo's remote cache.
+`bun run check` is `dprint check`, `bun run lint:repo` (root eslint), `//#typecheck:scripts`, `//#test:scripts`, and
+`turbo run build typecheck lint test knip` (`bun run check:affected` scopes that to what changed).
+`bun run format` formats with dprint. CI runs the same verification suite across Linux, Windows, and macOS with per-OS Turborepo caches;
+the local `pre-commit` hook only formats staged files with `dprint`.
 
 ## Running from a checkout
 

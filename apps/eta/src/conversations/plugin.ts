@@ -8,6 +8,7 @@
  */
 import type { ConversationSummary } from "@eta/client-contracts";
 import type { AgentStore } from "../agents/store";
+import type { MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { AttachmentStore } from "./attachments";
 import type { Engine } from "./engine";
@@ -15,6 +16,7 @@ import type { ConversationPolicies } from "./policy";
 import type { ConversationRecord, ConversationStore } from "./store";
 import type { ConversationTargets } from "./targets";
 import type { Timeline } from "./timeline";
+import { checkExternalAgentProject } from "../agents/bounds";
 import { Args, productPlugin, publish } from "../wire";
 import { createGroup, groupNamed } from "./groups";
 import { announceSteward } from "./steward";
@@ -22,6 +24,7 @@ import { summaryOf } from "./views";
 
 export interface ConversationsDeps {
   agents: AgentStore;
+  machines: MachineStore;
   projects: ProjectStore;
   conversations: ConversationStore;
   policies: ConversationPolicies;
@@ -114,15 +117,6 @@ export function conversationsPlugin(
           return { result: { conversationId: id, recalled } };
         }),
 
-        wire.handle("conversations", "steerHeld", async (call) => {
-          const args = new Args(call);
-          const id = args.string("conversationId");
-          existing(id);
-          return {
-            result: await engine.steerHeld(id, args.string("messageId")),
-          };
-        }),
-
         wire.handle("conversations", "update", (call) => {
           const args = new Args(call);
           const id = args.string("conversationId");
@@ -172,7 +166,16 @@ export function conversationsPlugin(
           if (agentIds.length === 0)
             throw new Error("conversations.invite needs agentIds");
           // Which one is missing is the error: `no such agent: <id>`.
-          for (const id of agentIds) agent(id);
+          const project = deps.projects.get(conversation.projectId);
+          for (const id of agentIds) {
+            agent(id);
+            if (project !== undefined)
+              checkExternalAgentProject(
+                agents.get(id)!,
+                project,
+                deps.machines,
+              );
+          }
           conversations.addParticipants(conversation.id, agentIds);
           deps.changed([conversation.id]);
           return { result: { conversation: summary(conversation) } };
@@ -289,6 +292,12 @@ export function conversationsPlugin(
               args.string("attachmentId"),
             ),
           };
+        }),
+
+        wire.handle("conversations", "resetContext", (call) => {
+          const id = new Args(call).string("conversationId");
+          existing(id);
+          return { result: { cleared: engine.resetContext(id) } };
         }),
 
         wire.handle("conversations", "stop", (call) => {

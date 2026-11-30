@@ -83,14 +83,21 @@ test("a pasted file is a block where the caret is, kept with its chat, sent as a
   expect(screen(app)).toContain('sent ["alpha","see  please","queue",[');
 });
 
+// The test's own directory, as a file manager names it (`import.meta.url` is `asset:` on
+// POSIX and a slash-normalized drive path like `d:/a/...` on Windows in NSH).
+const fileUrl = (path: string) => {
+  const raw = import.meta.url.replaceAll("\\", "/");
+  const base = /^[a-z]:\//i.test(raw)
+    ? `file:///${raw}`
+    : raw.replace(/^asset:\/\/([a-z]:)/i, "asset:///$1");
+  return `file://${new URL(path, base).pathname}`;
+};
+
 test("files a file manager copied or dropped are read from their file: URLs and sent", async () => {
   const app = await fixture();
-  // The test's own directory, as a file manager names it (`import.meta.url` is `asset:` here).
-  const uri = (path: string) =>
-    `file://${new URL(path, import.meta.url).pathname}`;
-  await app.paste(input, { uris: [uri("fixtures/pixel.png")] });
+  await app.paste(input, { uris: [fileUrl("fixtures/pixel.png")] });
   await app.waitFor("label:View picture pixel.png · 0.0 KB");
-  await app.dropFiles(input, [uri("composer-fixture.tsx")]);
+  await app.dropFiles(input, [fileUrl("composer-fixture.tsx")]);
   await app.waitFor("label:File composer-fixture.tsx");
   expect(screen(app)).not.toContain("can't attach");
   await app.keyboard.press("enter");
@@ -100,7 +107,7 @@ test("files a file manager copied or dropped are read from their file: URLs and 
 test("a copied folder is refused, and its block says why", async () => {
   const app = await fixture();
   // As Finder copies a folder: its URL ends with a slash.
-  const folder = `file://${new URL("fixtures/", import.meta.url).pathname}`;
+  const folder = fileUrl("fixtures/");
   await app.paste(input, { uris: [folder] });
   const why = "fixtures is a folder. Attach the files in it instead.";
   const block = `label:Can't attach fixtures: ${why}`;
@@ -247,6 +254,8 @@ test("a queued message waits above the box and pulls back above the draft", asyn
   await app.press("label:Queue one");
   expect(app.shows("label:Queued message: earlier")).toBe(true);
   expect(app.shows("text:Queued · waits for Ada to finish")).toBe(true);
+  expect(app.shows("text:Insert into this turn")).toBe(false);
+  expect(app.shows("label:Delete this one: earlier")).toBe(true);
   await app.press("label:Pull back into the box: earlier");
   expect(app.shows("label:Queued message: earlier")).toBe(false);
   await app.keyboard.press("enter");
@@ -264,12 +273,15 @@ test("a queued message the host had already handed on stays out of the box", asy
   await app.waitFor(sent(["alpha", "current", "queue", []]));
 });
 
-test("inserting a queued message that failed says why", async () => {
+test("a queued message can be deleted from the queue without entering the box", async () => {
   const app = await fixture();
+  await app.type(input, "draft");
   await app.press("label:Queue one");
-  await app.press("label:Insert into this turn: earlier");
-  await app.waitFor("text:Could not insert it: lane closed");
   expect(app.shows("label:Queued message: earlier")).toBe(true);
+  await app.press("label:Delete this one: earlier");
+  await app.waitUntil(() => !app.shows("label:Queued message: earlier"));
+  await app.keyboard.press("enter");
+  await app.waitFor(sent(["alpha", "draft", "queue", []]));
 });
 
 test("a second pasted file waits for the first upload in the same draft", async () => {

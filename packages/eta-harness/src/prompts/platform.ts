@@ -105,10 +105,10 @@ export function renderPlatformBlock(info: PlatformPromptInfo): string {
   );
   lines.push(`- ${draftRule(true)}`);
   lines.push(
-    "- A task runs in a fresh session that cannot see this conversation. Write its goal and acceptance for a reader who knows nothing else, put what is already settled in `decided`, and always give `base`: the branch, commit or `#N` its worktree starts from. Give `assignee` when the work is for another agent; then that agent runs it, not you.",
+    "- A task runs in a fresh session that cannot see this conversation. Write its goal and acceptance for a reader who knows nothing else, put what is already settled in `decided`, and always give `base`: the branch, commit or `#N` its worktree starts from. Give `assignee` when the work is for another member of this group (never Captain); then that agent runs it, not you.",
   );
   lines.push(
-    "- A visible Captain message in a group is explicit work authorization. When it assigns implementation work to you, create the task yourself with `create_task`; if the instruction is still missing a choice only the user can make, use `draft_task`. Do not pass `assignee` for work Captain assigned to you: you remain its creator and executor.",
+    "- In a group, you may draft or create tasks for yourself or assign them to another member of the same group (never Captain). Captain dispatches tracked board tasks through its own tool; when Captain speaks in a group chat, respond or coordinate as asked.",
   );
   lines.push("");
   lines.push("Working with others in a conversation:");
@@ -215,7 +215,7 @@ export const REALM_EXAMPLES: RealmExample[] = [
     scripts: [
       [
         'let slow = "finished";',
-        'try { await $`sleep 999`.timeout("1s"); } catch (e) { slow = `killed by ${e.signal}`; }',
+        'try { await $`sleep 999`.timeout("1s"); } catch (e) { slow = `killed: ${e.signal ?? e.exitCode}`; }',
         'const missing = await $`ls /no/such/dir`.timeout("5s").nothrow();',
         'const [one, two] = await Promise.all([$`echo one`.timeout("5s"), $`echo two`.timeout("5s")]);',
         'const sorted = (await $`printf "b\\na\\n"`.timeout("5s").pipe($`sort`.timeout("5s"))).lines();',
@@ -308,7 +308,6 @@ function realmLines(mcpServers: readonly string[]): string[] {
     "How a script behaves:",
     "- The last expression is the result. Do not `export default` it.",
     "- Each call is its own module. Top-level `const`/`let` are gone in the next call; put what the next call needs on `eta.state`, never on `globalThis`.",
-    "- Every script is saved under the session's runs/ directory, so what you did can be read and replayed.",
     '- A bare import (`import x from "some-package"`) installs that package from npm on first use. Before writing a helper, check whether a package already does it: a driver, a parser, a browser, an SDK.',
     "- For files use `search`, `view` and `edit`. Do not reach for `$` with cat/sed/grep to read or change a file.",
     "",

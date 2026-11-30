@@ -3,10 +3,10 @@ import type {
   MemberView,
   MessageView,
 } from "@eta/client-contracts";
-import type { Bounds, JSX, ListRef, ViewRef } from "nsh";
-import type { TextSelection } from "../../components/eta-editor";
+import type { JSX, ListRef, ViewRef } from "nsh";
 import type { DeliveryActions } from "./composer-delivery";
-import { cleanup, computed, effect, List, Overlay, signal, View } from "nsh";
+import { isCaptainOutcome } from "@eta/client-contracts";
+import { cleanup, computed, effect, List, signal, View } from "nsh";
 import { onWindows } from "../../app/platform";
 import {
   Button,
@@ -21,12 +21,14 @@ import { EmptyState } from "../../components/empty-state";
 import { settled, shownWhile } from "../../components/pending";
 import { wheelScroll } from "../../components/scroll-follow";
 import { Spinner } from "../../components/spinner";
-import { control, icon, opacity, shadow, space } from "../../components/tokens";
+import { control, icon, opacity, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { channelMarkOf, ChannelMessage } from "./channel-message";
 import { Message } from "./message";
 import { questionRowIndex } from "./question-row";
+import { createQuoteSelection, QuoteSelectionOverlay } from "./quote-selection";
 import { isSystemNotice, SystemNotice } from "./system-notice";
 import { TaskDraftDetail } from "./task-draft-detail";
 
@@ -62,7 +64,7 @@ export function ConversationTimeline(props: {
   rail?: boolean;
   onPageOlder: () => void;
   onInsert: (message: MessageView) => void;
-  /** The user message whose insert popover is open. */
+  /** The message or card whose insert popover is open. */
   insertingId?: string;
   onInsertClose: () => void;
   insertPanel: () => JSX.Element;
@@ -90,7 +92,12 @@ export function ConversationTimeline(props: {
   let transcriptList: ListRef | undefined;
   const firstVisibleId = signal<string>();
   const phone = () => props.phone;
-  const sameFailures = computed(() => sameFailureAsNext(props.rows));
+  // Captain's proposal outcome is context for Captain's next turn; the proposal card
+  // already shows how it ended, so the timeline skips it (matching apps/web/src/lib/timeline.ts).
+  const rows = computed(() =>
+    props.rows.filter((message) => !isCaptainOutcome(message)),
+  );
+  const sameFailures = computed(() => sameFailureAsNext(rows()));
   // The owning conversation is keyed by id. Always read the current row. Once it is a task card
   // (confirmed here, whose row update may come before the reply, or in another window) the form
   // has nothing left to confirm and closes; the card itself is the way to the task.
@@ -98,44 +105,23 @@ export function ConversationTimeline(props: {
   const selected = () => {
     const id = reading();
     return id && props.accessible
-      ? props.rows.find((row) => row.id === id && row.kind === "task_draft")
+      ? rows().find((row) => row.id === id && row.kind === "task_draft")
       : undefined;
   };
   const actions = new Map<string, () => void>();
   // The reply text the reader selected, and where: a Quote button floats above it.
-  const selection = signal<{
-    message: MessageView;
-    /** The selected text as the reply reads (mentions as `@Ada`). */
-    read: () => string;
-    at: Bounds | ViewRef;
-  }>();
-  function select(
-    message: MessageView,
-    event: TextSelection,
-    reply: ViewRef | undefined,
-  ) {
-    const text = event.text.trim();
-    // Where the platform gives no box around the selection (the web), the
-    // button goes over the reply instead. A phone has its own edit menu.
-    const at = event.pageBounds ?? reply;
-    if (text && at && !phone())
-      selection.set({ message, read: event.read, at });
-    else if (selection()?.message.id === message.id) selection.set(undefined);
-  }
-  function quote() {
-    const current = selection();
-    if (!current) return;
-    selection.set(undefined);
-    const text = current.read().trim();
-    if (text) props.onQuote(current.message.conversationId, text);
-  }
+  const quoteSelection = createQuoteSelection({
+    phone,
+    onQuote: (conversationId, text) => props.onQuote(conversationId, text),
+  });
+  cleanup(() => quoteSelection.dispose());
   // On Windows the wheel scrolls the list itself, so mouse notches can glide;
   // elsewhere the system already scrolls smoothly and the list keeps it.
   const glide = wheelScroll((offset, animated) =>
     transcriptList?.scrollToOffset({ offset, animated }),
   );
   props.revealer?.((replyId) => {
-    const index = questionRowIndex(props.rows, replyId);
+    const index = questionRowIndex(rows(), replyId);
     if (index !== undefined)
       transcriptList?.scrollToIndex({
         index,
@@ -161,9 +147,9 @@ export function ConversationTimeline(props: {
     pendingFocus = undefined;
     clearTimeout(focusTimer);
     top = undefined;
-    const rows = props.rows;
+    const currentRows = rows();
     void transcriptList?.measureScrollPosition().then((position) => {
-      const id = position && rows[position.index]?.id;
+      const id = position && currentRows[position.index]?.id;
       if (id && reading() === message.id) top = { id, offset: position.offset };
     });
     props.onReadDraft?.();
@@ -173,11 +159,11 @@ export function ConversationTimeline(props: {
     const draft = reading();
     if (!draft) return;
     // The row, whether still a draft or by now the task's card: focus goes back to its action.
-    const current = props.rows.find((row) => row.id === draft);
+    const current = rows().find((row) => row.id === draft);
     reading.set(undefined);
     if (top) {
       const { id, offset } = top;
-      const index = props.rows.findIndex((row) => row.id === id);
+      const index = rows().findIndex((row) => row.id === id);
       if (index >= 0)
         transcriptList?.scrollToIndex({
           index,
@@ -195,7 +181,7 @@ export function ConversationTimeline(props: {
         focus();
         return;
       }
-      const index = props.rows.findIndex((row) => row.id === current.id);
+      const index = rows().findIndex((row) => row.id === current.id);
       if (index < 0) {
         timelineFocus?.focus();
         return;
@@ -288,7 +274,7 @@ export function ConversationTimeline(props: {
           ref={(node) => {
             transcriptList = node;
           }}
-          each={props.rows}
+          each={rows()}
           keyExtractor={(message) => message.id}
           initialScrollAtEnd
           // design-value: a virtual list's first guess at a row's height, not a drawn size
@@ -296,7 +282,7 @@ export function ConversationTimeline(props: {
           scrollEventThrottle={onWindows ? 16 : undefined}
           onScroll={(event) => {
             // The button was placed against the selection where it was.
-            if (selection()) selection.set(undefined);
+            quoteSelection.dismiss();
             if (onWindows) glide.onScroll(event);
           }}
           onViewableItemsChange={({ viewableItems }) => {
@@ -368,74 +354,64 @@ export function ConversationTimeline(props: {
           {(message) => {
             const row = (
               <If
-                when={!isSystemNotice(message())}
-                else={<SystemNotice item={message()} phone={phone()} />}
+                when={channelMarkOf(message())}
+                else={
+                  <If
+                    when={!isSystemNotice(message())}
+                    else={<SystemNotice item={message()} phone={phone()} />}
+                  >
+                    <Message
+                      item={message()}
+                      onReadDraft={readDraft}
+                      registerAction={registerAction}
+                      additions={props.additions.get(message().id) ?? []}
+                      canInsert={
+                        host.state().status === "open" &&
+                        props.recipients.has(message().id)
+                      }
+                      onInsert={() => props.onInsert(message())}
+                      inserting={props.insertingId === message().id}
+                      onInsertClose={props.onInsertClose}
+                      insertPanel={props.insertPanel}
+                      sameFailureAsNext={sameFailures().has(message().id)}
+                      delivery={props.deliveries?.get(message().id)}
+                      phone={phone()}
+                      compact={props.compact}
+                      captain={props.captain}
+                      members={props.members}
+                      onTask={props.onTask}
+                      onPending={props.onPending}
+                      onArtifact={props.onArtifact}
+                      onWidgetDraft={(text) =>
+                        props.onWidgetDraft(message().conversationId, text)
+                      }
+                      onSelectionChange={(event, reply) =>
+                        quoteSelection.select(message(), event, reply)
+                      }
+                      onRetry={
+                        props.onRetryReply
+                          ? () => props.onRetryReply?.(message())
+                          : undefined
+                      }
+                      onMember={props.onMember}
+                    />
+                  </If>
+                }
               >
-                <Message
-                  item={message()}
-                  onReadDraft={readDraft}
-                  registerAction={registerAction}
-                  additions={props.additions.get(message().id) ?? []}
-                  canInsert={
-                    host.state().status === "open" &&
-                    props.recipients.has(message().id)
-                  }
-                  onInsert={() => props.onInsert(message())}
-                  inserting={props.insertingId === message().id}
-                  onInsertClose={props.onInsertClose}
-                  insertPanel={props.insertPanel}
-                  sameFailureAsNext={sameFailures().has(message().id)}
-                  delivery={props.deliveries?.get(message().id)}
-                  phone={phone()}
-                  compact={props.compact}
-                  captain={props.captain}
-                  members={props.members}
-                  onTask={props.onTask}
-                  onPending={props.onPending}
-                  onArtifact={props.onArtifact}
-                  onWidgetDraft={(text) =>
-                    props.onWidgetDraft(message().conversationId, text)
-                  }
-                  onSelectionChange={(event, reply) =>
-                    select(message(), event, reply)
-                  }
-                  onRetry={
-                    props.onRetryReply
-                      ? () => props.onRetryReply?.(message())
-                      : undefined
-                  }
-                  onMember={props.onMember}
-                />
+                {(mark) => (
+                  <ChannelMessage
+                    item={message()}
+                    mark={mark()}
+                    phone={phone()}
+                    compact={props.compact}
+                  />
+                )}
               </If>
             );
             return onWindows ? <View onWheel={glide.onWheel}>{row}</View> : row;
           }}
         </List>
-        <If when={selection()}>
-          {(current) => (
-            <Overlay
-              anchor={current().at}
-              placement="top"
-              align={"origin" in current().at ? "center" : "end"}
-              offset={6}
-            >
-              <Button
-                label={uiText("quoteSelection")}
-                icon="return"
-                size={control.md}
-                style={{
-                  paddingHorizontal: space[12],
-                  gap: space[4],
-                  backgroundColor: c().canvas,
-                  borderWidth: 1,
-                  borderColor: c().border,
-                  boxShadow: [shadow.float],
-                }}
-                onPress={quote}
-              />
-            </Overlay>
-          )}
-        </If>
+        <QuoteSelectionOverlay controller={quoteSelection} />
         <If when={selected()}>
           {(message) => (
             <TaskDraftDetail
@@ -459,7 +435,7 @@ export function ConversationTimeline(props: {
             <Each of={["agent", "user"] as const}>
               {(author) => {
                 const entries = () =>
-                  props.rows
+                  rows()
                     .map((message, index) => ({ message, index }))
                     .filter((entry) => entry.message.author === author())
                     .slice(-12);

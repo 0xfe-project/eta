@@ -2,6 +2,8 @@ import type {
   CaptainOperationView,
   InboxResponse,
   InteractionView,
+  RoutineSchedule,
+  RoutineTrigger,
 } from "@eta/client-contracts";
 import { signal, View } from "nsh";
 import {
@@ -24,7 +26,13 @@ import { StatusDot } from "../../components/status-dot";
 import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { relativeTime, useHost } from "../../services/host";
-import { problemText } from "../../services/problem-text";
+import {
+  formatTriggerConfigSummary,
+  scheduleFor,
+  scheduleLabel,
+  triggerModeLabel,
+  triggerTargetLabel,
+} from "../routines/schedule";
 
 /** A free answer's field; a proposal card's header and its fields' label column. */
 const answerWidth = 400;
@@ -288,15 +296,22 @@ function SheetProposal(props: {
             {(field) => (
               <View style={{ gap: space[4] }}>
                 <Caption text={uiText(field()[0])} />
-                <Label variant="small">{field()[1]}</Label>
+                <Label variant="small" style={{ minWidth: 0 }}>
+                  {field()[1]}
+                </Label>
               </View>
             )}
           </Each>
           <If
             when={pending()}
             else={
-              <Label variant="small" tone="muted">
-                {op().error ? problemText(op().error) : op().status}
+              <Label
+                variant="small"
+                tone={op().status === "failed" ? "red" : "muted"}
+              >
+                {op().status === "failed"
+                  ? op().error?.trim() || uiText("proposalFailed")
+                  : uiText(proposalStatusBadge(op().status)[0])}
               </Label>
             }
           >
@@ -364,6 +379,95 @@ function kindName(kind: string) {
     : kind.replaceAll("_", " ");
 }
 
+function proposalStatusBadge(
+  status: CaptainOperationView["status"],
+): [Parameters<typeof uiText>[0], "ink" | "green" | "muted" | "red"] {
+  switch (status) {
+    case "pending":
+      return ["proposalAwaiting", "ink"];
+    case "applied":
+      return ["proposalCreated", "green"];
+    case "rejected":
+      return ["proposalRejected", "muted"];
+    case "failed":
+      return ["proposalFailed", "red"];
+    case "expired":
+      return ["proposalExpired", "muted"];
+    default:
+      return ["proposalApproved", "muted"];
+  }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asRoutineSchedule(value: unknown): RoutineSchedule | null {
+  if (!isPlainRecord(value) || typeof value.kind !== "string") return null;
+  switch (value.kind) {
+    case "daily":
+      return typeof value.time === "string"
+        ? { kind: "daily", time: value.time }
+        : null;
+    case "weekly":
+      return typeof value.time === "string" && Array.isArray(value.days)
+        ? {
+            kind: "weekly",
+            time: value.time,
+            days: value.days.filter(
+              (day): day is number => typeof day === "number",
+            ),
+          }
+        : null;
+    case "hourly":
+      return typeof value.every === "number"
+        ? ({
+            kind: "hourly",
+            every: value.every,
+          } as RoutineSchedule)
+        : null;
+    case "cron":
+      return typeof value.cron === "string"
+        ? { kind: "cron", cron: value.cron }
+        : null;
+    default:
+      return null;
+  }
+}
+
+function asRoutineTrigger(value: unknown): RoutineTrigger | null {
+  if (!isPlainRecord(value)) return null;
+  if (
+    typeof value.provider !== "string" ||
+    typeof value.source !== "string" ||
+    typeof value.trigger !== "string"
+  ) {
+    return null;
+  }
+  return {
+    provider: value.provider,
+    source: value.source,
+    trigger: value.trigger,
+    accountId: typeof value.accountId === "string" ? value.accountId : null,
+    config: isPlainRecord(value.config) ? value.config : undefined,
+    mode: value.mode === "webhook" || value.mode === "poll" ? value.mode : null,
+    pollingIntervalMinutes:
+      typeof value.pollingIntervalMinutes === "number"
+        ? value.pollingIntervalMinutes
+        : null,
+  };
+}
+
+function formatProposalTrigger(trigger: RoutineTrigger): string {
+  const parts = [triggerTargetLabel(trigger)];
+  const mode = triggerModeLabel(trigger.mode, trigger.pollingIntervalMinutes);
+  if (mode) parts.push(mode);
+  if (trigger.accountId) parts.push(trigger.accountId);
+  const configSummary = formatTriggerConfigSummary(trigger.config);
+  if (configSummary) parts.push(configSummary);
+  return parts.join(" · ");
+}
+
 /** What a proposal of each kind will make, as label and value pairs. */
 function proposalFields(
   op: CaptainOperationView,
@@ -390,15 +494,38 @@ function proposalFields(
     case "create_agent":
       return [
         ["proposalPurpose", text("purpose")],
-        ["proposalPersona", text("persona")],
+        ...(typeof payload.runtime === "string" &&
+        payload.runtime !== "" &&
+        payload.runtime !== "eta"
+          ? []
+          : ([["proposalPersona", text("persona")]] satisfies [
+              Parameters<typeof uiText>[0],
+              string,
+            ][])),
         ["proposalModel", text("model")],
         ["proposalRuntime", text("runtime")],
       ];
-    case "create_routine":
+    case "create_routine": {
+      const schedule = asRoutineSchedule(payload.schedule);
+      const trigger = asRoutineTrigger(payload.trigger);
+      const timezone = text("timezone");
+      const scheduleValue = schedule
+        ? timezone
+          ? scheduleFor(schedule, timezone)
+          : scheduleLabel(schedule)
+        : "";
+      const triggerValue = trigger ? formatProposalTrigger(trigger) : "";
+      const whenText =
+        text("scheduleText") ||
+        [scheduleValue, triggerValue].filter(Boolean).join(" + ");
       return [
-        ["proposalWhen", text("scheduleText")],
+        ["proposalWhen", whenText],
+        ["proposalSchedule", scheduleValue],
+        ["proposalTrigger", triggerValue],
+        ["proposalTimezone", timezone],
         ["proposalBrief", text("brief")],
       ];
+    }
     default:
       return [];
   }
@@ -723,39 +850,25 @@ function ProposalCard(props: { operation: CaptainOperationView }) {
   const working = signal<false | "approve" | "reject">(false);
   const op = () => props.operation;
   const pending = () => op().requiresApproval && op().status === "pending";
+  const failed = () => op().status === "failed";
   const open = signal<boolean | undefined>(undefined);
-  const expanded = () => open() ?? pending();
+  const expanded = () => open() ?? (pending() || failed());
   const payload = () => op().payload;
   const text = (key: string) =>
     typeof payload()[key] === "string" ? (payload()[key] as string) : "";
   const title = () =>
     text("name") || text("title") || op().kind.replaceAll("_", " ");
   const fields = () => proposalFields(op(), host);
-  const badge = (): [
-    Parameters<typeof uiText>[0],
-    "ink" | "green" | "muted",
-  ] => {
-    switch (op().status) {
-      case "pending":
-        return ["proposalAwaiting", "ink"];
-      case "applied":
-        return ["proposalCreated", "green"];
-      case "rejected":
-        return ["proposalRejected", "muted"];
-      case "failed":
-        return ["proposalFailed", "ink"];
-      case "expired":
-        return ["proposalExpired", "muted"];
-      default:
-        return ["proposalApproved", "muted"];
-    }
-  };
+  const shownFields = () => fields().filter(([, value]) => value);
+  const badge = () => proposalStatusBadge(op().status);
   const result = () =>
-    op().status === "failed"
-      ? problemText(op().error ?? "")
+    failed()
+      ? (op().error?.trim() ?? "")
       : op().status === "applied" && op().kind === "create_agent"
         ? uiText("proposalAgentReady", { name: title() })
         : "";
+  const hasBody = () =>
+    shownFields().length > 0 || pending() || Boolean(result());
   async function decide(decision: "approve" | "reject") {
     if (working()) return;
     working.set(decision);
@@ -816,7 +929,7 @@ function ProposalCard(props: { operation: CaptainOperationView }) {
           </Label>
         </View>
       </View>
-      <If when={expanded() && pending()}>
+      <If when={expanded() && hasBody()}>
         <View
           style={{
             padding: space[12],
@@ -825,7 +938,7 @@ function ProposalCard(props: { operation: CaptainOperationView }) {
             borderColor: c().border,
           }}
         >
-          <Each of={fields().filter(([, value]) => value)}>
+          <Each of={shownFields()}>
             {(field) => (
               <View style={{ ...row, alignItems: "flex-start", gap: space[8] }}>
                 <Label
@@ -840,57 +953,63 @@ function ProposalCard(props: { operation: CaptainOperationView }) {
                 >
                   {uiText(field()[0])}
                 </Label>
-                <Label variant="small" style={{ flex: 1 }}>
+                <Label variant="small" style={{ flex: 1, minWidth: 0 }}>
                   {field()[1]}
                 </Label>
               </View>
             )}
           </Each>
-          <View style={{ ...row, gap: space[8], paddingTop: space[4] }}>
-            <Button
-              label={uiText("proposalCreate")}
-              tone="primary"
-              size={control.sm}
-              labelVariant="caption"
-              style={{ paddingHorizontal: space[12] }}
-              disabled={working() === "reject"}
-              busy={working() === "approve"}
-              onPress={() => void decide("approve")}
-            />
+          <If when={pending()}>
+            <View style={{ ...row, gap: space[8], paddingTop: space[4] }}>
+              <Button
+                label={uiText("proposalCreate")}
+                tone="primary"
+                size={control.sm}
+                labelVariant="caption"
+                style={{ paddingHorizontal: space[12] }}
+                disabled={working() === "reject"}
+                busy={working() === "approve"}
+                onPress={() => void decide("approve")}
+              />
+              <View
+                role="button"
+                accessibilityLabel={uiText("reject")}
+                onPress={() => {
+                  if (!working()) void decide("reject");
+                }}
+                hoverStyle={{ backgroundColor: c().selected }}
+                style={{
+                  ...row,
+                  height: control.sm,
+                  paddingHorizontal: space[12],
+                  cursor: "pointer",
+                }}
+              >
+                <Label variant="caption" tone="muted">
+                  {uiText("reject")}
+                </Label>
+              </View>
+            </View>
+          </If>
+          <If when={!pending() && result()}>
             <View
-              role="button"
-              accessibilityLabel={uiText("reject")}
-              onPress={() => {
-                if (!working()) void decide("reject");
-              }}
-              hoverStyle={{ backgroundColor: c().selected }}
-              style={{
-                ...row,
-                height: control.sm,
-                paddingHorizontal: space[12],
-                cursor: "pointer",
-              }}
+              role={failed() ? "alert" : undefined}
+              style={
+                shownFields().length
+                  ? {
+                      paddingTop: space[8],
+                      borderTopWidth: 1,
+                      borderColor: c().border,
+                    }
+                  : undefined
+              }
             >
-              <Label variant="caption" tone="muted">
-                {uiText("reject")}
+              <Label variant="small" tone={failed() ? "red" : "ink"}>
+                {result()}
               </Label>
             </View>
-          </View>
+          </If>
         </View>
-      </If>
-      <If when={expanded() && !pending() && result()}>
-        <Label
-          variant="small"
-          tone={op().status === "failed" ? "mutedInk" : "ink"}
-          style={{
-            paddingVertical: space[8],
-            paddingHorizontal: space[12],
-            borderTopWidth: 1,
-            borderColor: c().border,
-          }}
-        >
-          {result()}
-        </Label>
       </If>
     </View>
   );

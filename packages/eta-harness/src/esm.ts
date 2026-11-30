@@ -14,8 +14,9 @@
  * - `eta.ask`, a nested turn of this same agent, with tools and the history;
  * - `search` / `view` / `edit` / `$` and `node:*`, resolved in the session cwd.
  *
- * Every script a run evaluates is written to disk first (`runs/`), so the code
- * the model ran is a file, not something that only lived in memory.
+ * A script is evaluated from memory under a virtual name in `runs/`; nothing is written there
+ * for it, because the session's history already holds the code the model ran. Only a result too
+ * long for the model's context goes to a file in `runs/`.
  */
 import type {
   AgentMessage,
@@ -30,6 +31,7 @@ import type {
   AskRequest,
   AskResult,
   Effect,
+  EffectScopeHandle,
   Layer,
   PlatformCall,
 } from "./realm";
@@ -55,8 +57,21 @@ export const ESM_TOOL_NAMES = [
 /** Tools a script cannot call through `eta.platform`. */
 const NOT_MIRRORED = new Set<string>([...ESM_TOOL_NAMES, "finish_task"]);
 
-/** Past this, a result goes to a file and the model is handed the path. */
+/**
+ * The budget one result's whole visible text gets across every section (value, console, asks,
+ * effects), not only the script's value. Head and tail are kept; the middle is cut.
+ */
 const RESULT_CHARS = 20_000;
+/** How much of the tail is kept when the middle is cut. */
+const RESULT_TAIL_CHARS = 4_000;
+/**
+ * The serialized size of `details` (`effects`, `calls`, `asks`) one result keeps. An oversized
+ * entry is first compacted itself, then the list is held to the budget as whole entries, so the
+ * shape the UI reads (`effects[].name`, `effects[].detail`) stays valid at any size.
+ */
+const DETAILS_CHARS = 20_000;
+/** The budget one oversized detail entry's `detail` gets before it is cut itself. */
+const DETAIL_VALUE_CHARS = 2_000;
 /** Images one esmrun result carries at most; the rest are named in its text. */
 const RESULT_IMAGES = 8;
 /** A nested turn that keeps calling tools is stopped here; the text so far is returned. */
@@ -162,6 +177,38 @@ const show = (value: unknown): string => {
     return String(value);
   }
 };
+
+/**
+ * A promise the run can stop waiting for: the script itself cannot be stopped,
+ * but the abort ends the evaluation that is parked on it.
+ */
+function abortable<T>(
+  work: Promise<T>,
+  signal: AbortSignal | undefined,
+): Promise<T> {
+  if (signal === undefined) return work;
+  if (signal.aborted) {
+    void work.catch(() => undefined);
+    return Promise.reject(signal.reason);
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      signal.removeEventListener("abort", onAbort);
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
 
 const effectLine = (effect: Effect): string =>
   `${effect.status === "ok" ? "" : `[${effect.status}] `}${effect.name} ${effect.detail} (line ${effect.at.line})`;
@@ -310,7 +357,7 @@ function askHistory(transcript: readonly AgentMessage[]): Message[] {
 }
 
 const ESMRUN_DESCRIPTION = [
-  "Run JavaScript in this session's ESM realm. The script is a module (imports, top-level await); its last expression is the result, or `export default` it. Relative paths, `$` and `search` resolve in the session cwd. Every script is saved under the session's runs/ directory.",
+  "Run JavaScript in this session's ESM realm. The script is a module (imports, top-level await); its last expression is the result, or `export default` it. Relative paths, `$` and `search` resolve in the session cwd.",
   'Prefer search/view/edit over `$` for files. Bare imports (`import pg from "pg"`) are installed from npm on first use.',
   "Default to esmrun; use esmrunandkeep only for something you will call again.",
 ].join(" ");
@@ -520,6 +567,7 @@ export function openEsmSession(options: EsmSessionOptions): EsmSession {
       platform,
       state: etaState,
       ask,
+      signal: () => frames.getStore()?.signal,
       ...(options.mcp === undefined ? {} : { mcp: frameMcp(options.mcp) }),
       onConsole: (level, line) => {
         frames
@@ -539,11 +587,10 @@ export function openEsmSession(options: EsmSessionOptions): EsmSession {
       toolCallId: string;
       turn: number;
       signal?: AbortSignal | undefined;
+      onAbortResult?: ((snapshot: () => unknown) => void) | undefined;
     },
     timeoutMs: number | undefined,
   ): Promise<ToolResult> => {
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, source, "utf8");
     const frame: Frame = {
       toolCallId: call.toolCallId,
       turn: call.turn,
@@ -558,18 +605,232 @@ export function openEsmSession(options: EsmSessionOptions): EsmSession {
     const parts: string[] = [];
     let isError = false;
     let effects: Effect[] = [];
+    let scopeHandle: EffectScopeHandle | undefined;
+    let sealedOnAbort = false;
+
+    const outPath = `${file.replace(/\.js$/, "")}.out.txt`;
+    const detailsPath = `${file.replace(/\.js$/, "")}.details.json`;
+    /**
+     * Head and tail of `text` fit the budget; `full` holds the whole assembled text — every
+     * section, not only what the first bound saw, which is what used to leak the rest.
+     */
+    const spillText = (
+      sections: readonly string[],
+      full: string,
+    ): { text: string; path?: string } => {
+      const text = sections.join("\n\n");
+      if (text.length <= RESULT_CHARS) return { text };
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, text, "utf8");
+      const shown = `… (${text.length} chars; full output: ${full})`;
+      const head = text.slice(
+        0,
+        Math.max(0, RESULT_CHARS - RESULT_TAIL_CHARS - shown.length - 2),
+      );
+      const tail = text.slice(text.length - RESULT_TAIL_CHARS);
+      return {
+        text: `${head}\n${shown}\n${tail}`,
+        path: full,
+      };
+    };
+    /** A note an oversized field is cut to, pointing at where the full content sits. */
+    const cutNote = (size: number): string =>
+      `… (${size} chars; full output: ${detailsPath})`;
+    const compactEffect = (effect: Effect): Effect => {
+      if (JSON.stringify(effect).length <= DETAIL_VALUE_CHARS) return effect;
+      const detail = effect.detail;
+      const note = cutNote(JSON.stringify(detail).length);
+      return {
+        ...effect,
+        detail:
+          typeof detail === "string"
+            ? `${detail.slice(0, Math.max(0, DETAIL_VALUE_CHARS - note.length - 16))}\n${note}`
+            : note,
+      };
+    };
+    const compactCall = (one: Frame["calls"][number]) => {
+      if (JSON.stringify(one).length <= DETAIL_VALUE_CHARS) return one;
+      const note = cutNote(JSON.stringify(one.details).length);
+      return {
+        ...one,
+        details:
+          typeof one.details === "string"
+            ? `${one.details.slice(0, Math.max(0, DETAIL_VALUE_CHARS - note.length - 16))}\n${note}`
+            : note,
+      };
+    };
+    const compactAsk = (one: Frame["asks"][number]) => {
+      if (JSON.stringify(one).length <= DETAIL_VALUE_CHARS) return one;
+      const note = cutNote(one.text.length);
+      return {
+        ...one,
+        text: `${one.text.slice(0, Math.max(0, DETAIL_VALUE_CHARS - note.length - 16))}\n${note}`,
+      };
+    };
+    /**
+     * A list held to the serialized budget as whole entries — entries, not bytes, so the shape
+     * the UI reads stays valid; oversized entries are compacted first, then head and tail are
+     * kept and the middle counted. `changed` says the bounded list is not the full one.
+     */
+    const boundList = <T>(
+      entries: readonly T[],
+      compact: (entry: T) => T,
+    ): { entries: T[]; dropped: number; changed: boolean } => {
+      const compacted = entries.map((entry) => {
+        const next = compact(entry);
+        return { entry: next, changed: next !== entry };
+      });
+      const anyCompacted = compacted.some((one) => one.changed);
+      const list = compacted.map((one) => one.entry);
+      if (JSON.stringify(list).length <= DETAILS_CHARS)
+        return { entries: list, dropped: 0, changed: anyCompacted };
+      // The most head-plus-tail entries whose JSON fits, kept whole and in order.
+      let lo = 0;
+      let hi = list.length;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        const head = Math.ceil(mid / 2);
+        const tail = mid - head;
+        if (
+          JSON.stringify([
+            ...list.slice(0, head),
+            ...list.slice(list.length - tail),
+          ]).length <= DETAILS_CHARS
+        )
+          lo = mid;
+        else hi = mid - 1;
+      }
+      const head = Math.ceil(lo / 2);
+      const tail = lo - head;
+      return {
+        entries: [...list.slice(0, head), ...list.slice(list.length - tail)],
+        dropped: list.length - lo,
+        changed: true,
+      };
+    };
+    /**
+     * `details` bounded the same way the text is: oversized entries compacted, oversized lists
+     * held as whole head-plus-tail entries with the dropped middle counted, and the complete
+     * content written to `detailsPath` whenever anything was left out.
+     */
+    const boundDetails = (full: {
+      aborted?: true;
+      file: string;
+      effects: Effect[];
+      calls: Frame["calls"];
+      asks: Frame["asks"];
+      stack: string[];
+    }): Record<string, unknown> => {
+      const effects = boundList(full.effects, compactEffect);
+      const calls = boundList(full.calls, compactCall);
+      const asks = boundList(full.asks, compactAsk);
+      const dropped = {
+        ...(effects.dropped === 0 ? {} : { effects: effects.dropped }),
+        ...(calls.dropped === 0 ? {} : { calls: calls.dropped }),
+        ...(asks.dropped === 0 ? {} : { asks: asks.dropped }),
+      };
+      const cut = effects.changed || calls.changed || asks.changed;
+      if (cut) {
+        mkdirSync(dirname(detailsPath), { recursive: true });
+        writeFileSync(
+          detailsPath,
+          JSON.stringify(
+            {
+              file: full.file,
+              effects: full.effects,
+              calls: full.calls,
+              asks: full.asks,
+              stack: full.stack,
+            },
+            null,
+            2,
+          ),
+          "utf8",
+        );
+      }
+      return {
+        ...(full.aborted === true ? { aborted: true } : {}),
+        file: full.file,
+        effects: effects.entries,
+        calls: calls.entries,
+        asks: asks.entries,
+        stack: full.stack,
+        ...(cut ? { detailsPath } : {}),
+        ...(Object.keys(dropped).length === 0 ? {} : { omitted: dropped }),
+      };
+    };
+
+    const buildAbortResult = (): ToolResult => {
+      sealedOnAbort = true;
+      const snapshotEffects = scopeHandle?.seal() ?? [];
+      const abortSections = ["Tool execution was cancelled before completion."];
+      if (snapshotEffects.length > 0)
+        abortSections.push(
+          `effects:\n${snapshotEffects.map(effectLine).join("\n")}`,
+        );
+      if (frame.console.length > 0)
+        abortSections.push(`console:\n${frame.console.join("\n")}`);
+      for (const one of frame.asks)
+        abortSections.push(`eta.ask [${one.status}] ${one.stack.join(" > ")}`);
+      abortSections.push(`script: ${file}`);
+      const { text, path } = spillText(abortSections, outPath);
+      return {
+        isError: true,
+        content: [{ type: "text", text }],
+        details: {
+          ...boundDetails({
+            aborted: true,
+            file,
+            effects: snapshotEffects,
+            calls: frame.calls.slice(),
+            asks: frame.asks.slice(),
+            stack: frame.stack.slice(),
+          }),
+          ...(path === undefined ? {} : { fullOutputPath: path }),
+        },
+      };
+    };
+
+    call.onAbortResult?.(buildAbortResult);
+
+    // A cancelled run ends the evaluation, not only the calls the script makes:
+    // a script parked on an await that never settles stops with it.
+    let cancelled = false;
+    let cancellation: unknown;
+    const ensureNotAborted = (): void => {
+      if (call.signal?.aborted === true) throw call.signal.reason;
+    };
     await hydrate();
     await frames.run(frame, async () => {
       try {
+        ensureNotAborted();
         const realm = agent.realm();
         const module = snippetSource(source, (s) => realm.parses(s));
-        const result = await agent.run(module, {
-          identifier: file,
-          ...(timeoutMs === undefined ? {} : { timeoutMs }),
-        });
+        await abortable(agent.wake(), call.signal);
+        ensureNotAborted();
+        const result = await abortable(
+          agent.realm().evaluate(module, {
+            identifier: file,
+            ...(timeoutMs === undefined ? {} : { timeoutMs }),
+            onScope: (handle) => {
+              scopeHandle = handle;
+              if (sealedOnAbort) handle.seal();
+            },
+          }),
+          call.signal,
+        );
         effects = result.effects;
         parts.push(show(result.value));
       } catch (error) {
+        // The run was cancelled while the script ran: that is not the script
+        // failing, and the kernel reports the call as cancelled like any other.
+        if (call.signal?.aborted === true) {
+          sealedOnAbort = true;
+          scopeHandle?.seal();
+          cancelled = true;
+          cancellation = error;
+          return;
+        }
         isError = true;
         parts.push(
           `Error: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
@@ -583,13 +844,9 @@ export function openEsmSession(options: EsmSessionOptions): EsmSession {
         `(eta.state was not saved: ${error instanceof Error ? error.message : String(error)})`,
       );
     }
-    let text = parts.join("\n");
-    if (text.length > RESULT_CHARS) {
-      const full = `${file.replace(/\.js$/, "")}.out.txt`;
-      writeFileSync(full, text, "utf8");
-      text = `${text.slice(0, RESULT_CHARS)}\n… (${text.length} chars; full output: ${full})`;
-    }
-    const sections = [text];
+    // Thrown after the flush: what the script already changed is still saved.
+    if (cancelled) throw cancellation;
+    const sections = [parts.join("\n")];
     if (frame.console.length > 0)
       sections.push(`console:\n${frame.console.join("\n")}`);
     for (const one of frame.asks)
@@ -601,18 +858,21 @@ export function openEsmSession(options: EsmSessionOptions): EsmSession {
       sections.push(
         `images: the tools answered with ${frame.images.length}; the first ${images.length} are attached, ${frame.images.length - images.length} left out. Fetch fewer per script to see the rest.`,
       );
-    sections.push(`script: ${file}`);
+    const { text, path } = spillText(sections, outPath);
     return {
       content: [
-        { type: "text", text: sections.join("\n\n") },
+        { type: "text", text },
         ...images.map((image) => ({ type: "image" as const, ...image })),
       ],
       details: {
-        file,
-        effects,
-        calls: frame.calls,
-        asks: frame.asks,
-        stack: frame.stack,
+        ...boundDetails({
+          file,
+          effects,
+          calls: frame.calls,
+          asks: frame.asks,
+          stack: frame.stack,
+        }),
+        ...(path === undefined ? {} : { fullOutputPath: path }),
       },
       ...(isError ? { isError: true } : {}),
     };
@@ -746,6 +1006,9 @@ export function openEsmSession(options: EsmSessionOptions): EsmSession {
       const existed = existsSync(file);
       mkdirSync(capsDir, { recursive: true });
       writeFileSync(file, args.script, "utf8");
+      const cleanup = (): void => {
+        if (!existed) rmSync(file, { force: true });
+      };
       // A function written into the wrapper module, not a string: a string is compiled
       // outside any module and has no dynamic import. Its literals keep `toString()` (what
       // define persists) free of outside names.
@@ -760,14 +1023,32 @@ export function openEsmSession(options: EsmSessionOptions): EsmSession {
         `eta.define(${JSON.stringify(args.name)}, ${source}, ${JSON.stringify({ desc: args.desc })});`,
         `export default value;`,
       ].join("\n");
-      const result = await evaluate(
-        wrapper,
-        join(runsDir, `${stamp(run.call)}.js`),
-        run.call,
-        undefined,
-      );
+      let result: ToolResult;
+      try {
+        result = await evaluate(
+          wrapper,
+          join(runsDir, `${stamp(run.call)}.js`),
+          {
+            ...run.call,
+            ...(run.call.onAbortResult === undefined
+              ? {}
+              : {
+                  onAbortResult: (snapshot) => {
+                    run.call.onAbortResult?.(() => {
+                      cleanup();
+                      return snapshot();
+                    });
+                  },
+                }),
+          },
+          undefined,
+        );
+      } catch (error) {
+        cleanup();
+        throw error;
+      }
       if (result.isError === true) {
-        if (!existed) rmSync(file, { force: true });
+        cleanup();
         return result;
       }
       const first = result.content[0] as { type: "text"; text: string };

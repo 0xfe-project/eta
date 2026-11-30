@@ -1,6 +1,7 @@
 import type {
   AcpMachineList,
   BoardTaskView,
+  ChannelView,
   MachineView,
   McpServerView,
   ProvidersView,
@@ -9,8 +10,10 @@ import type { IconName } from "../../components/icons";
 import type { Message } from "../../i18n";
 import type { AppearanceProps } from "./appearance";
 import { effect } from "nsh";
+import { useSavedHosts } from "../../app/saved-hosts";
 import { uiText, useText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
+import { needsAttention } from "./channels/model";
 import { createRuntimeListing } from "./runtimes/listing";
 
 export const sections = [
@@ -21,10 +24,12 @@ export const sections = [
   ["Plugins", "plugins", "plugins"],
   ["External agents", "terminal", "externalAgents"],
   ["Tasks", "tasks", "tasks"],
+  ["Chat channels", "chat", "chatChannels"],
   ["Runtimes", "cpu", "runtimes"],
   ["Network", "globe", "network"],
   ["Archived", "archive", "archived"],
   ["Appearance", "palette", "appearance"],
+  ["Hosts", "link", "hosts"],
   ["Update", "arrowCircleUp", "update"],
 ] as const satisfies readonly (readonly [string, IconName, Message])[];
 
@@ -32,6 +37,7 @@ export type SettingsSection = (typeof sections)[number][0];
 
 export function useSettingsOverview(theme: () => AppearanceProps["theme"]) {
   const host = useHost();
+  const savedHosts = useSavedHosts();
   const text = useText();
   const providers = () => host.section<ProvidersView>("providers", "config");
   const machines = () => host.list<MachineView>("machines");
@@ -44,6 +50,7 @@ export function useSettingsOverview(theme: () => AppearanceProps["theme"]) {
   follow(() => "machines");
   follow(() => "mcp");
   follow(() => "acp");
+  follow(() => "channels");
   // A daemon's external agents are in the `acp` section only once it was asked while online:
   // ask each online daemon once, and again after it was offline.
   const askedAcp = new Set<string>();
@@ -121,6 +128,16 @@ export function useSettingsOverview(theme: () => AppearanceProps["theme"]) {
         return { text: String(externalAgents().length) };
       case "Tasks":
         return { text: "" };
+      case "Chat channels": {
+        const channels = host.list<ChannelView>("channels");
+        const count = channels.filter(needsAttention).length;
+        return count
+          ? {
+              text: uiText("settingsNeedsAttentionCount", { count }),
+              tone: "warning",
+            }
+          : { text: String(channels.length) };
+      }
       case "Runtimes":
         return {
           text: uiText("runtimesAvailableCount", {
@@ -153,6 +170,14 @@ export function useSettingsOverview(theme: () => AppearanceProps["theme"]) {
         return {
           text: text(theme()),
         };
+      case "Hosts": {
+        const origin = host.address()?.origin;
+        return {
+          text: origin
+            ? savedHosts.displayName(origin)
+            : String(savedHosts.hosts().length),
+        };
+      }
       case "Update": {
         const check = host.upgradeCheck();
         if (!check) return { text: "" };

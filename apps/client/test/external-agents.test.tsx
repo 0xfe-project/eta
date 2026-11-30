@@ -60,48 +60,6 @@ for (const [width, height] of sizes) {
   });
 }
 
-test("the Antigravity preset saves as an external runtime on the selected machine", async () => {
-  const app = await settings(1440, 900);
-  await app.press("label:Add agent");
-  await app.press("label:Machine");
-  await app.press("label:gpu-box");
-  await app.press("label:Use Antigravity preset");
-  expect(app.value("label:Name")).toBe("Antigravity");
-  expect(app.value("label:ID")).toBe("antigravity");
-  expect(app.value("label:Command")).toBe("agy");
-  expect(app.value("label:Arguments")).toBe("acp\n--process-per-session");
-  expect(app.texts()).toContain(
-    "Run agy acp --login in a terminal on gpu-box to sign in.",
-  );
-  await app.press("label:Add");
-  await app.waitUntil(() => !app.shows("label:Add external agent"));
-  await app.press("label:Antigravity >> nth=0");
-  expect(app.texts()).toContain("acp.antigravity");
-  expect(app.texts()).toContain("gpu-box");
-});
-
-test("the Antigravity sign-in hint shows whenever agy runs with acp as its first argument", async () => {
-  const app = await settings(1440, 900);
-  await app.press("label:Add agent");
-  await app.type("label:Command", "agy");
-  await app.type("label:Arguments", "acp");
-  expect(app.value("label:Command")).toBe("agy");
-  expect(app.value("label:Arguments")).toBe("acp");
-  expect(app.texts()).toContain(
-    "Run agy acp --login in a terminal on studio to sign in.",
-  );
-  await app.clear("label:Arguments");
-  await app.type("label:Arguments", "acp\n--process-per-session");
-  expect(app.texts()).toContain(
-    "Run agy acp --login in a terminal on studio to sign in.",
-  );
-  await app.clear("label:Arguments");
-  await app.type("label:Arguments", "--version");
-  expect(app.texts()).not.toContain(
-    "Run agy acp --login in a terminal on studio to sign in.",
-  );
-});
-
 test("an edit can change the id, and the open detail follows it", async () => {
   const app = await settings(1440, 900);
   await app.press("label:Fake Agent >> nth=0");
@@ -176,7 +134,28 @@ test("a removed agent leaves the list", async () => {
   await app.press("label:Fake Agent >> nth=0");
   await app.press("label:Remove");
   expect(app.texts()).toContain("Remove Fake Agent from studio (primary)?");
-  await app.press("label:Remove >> nth=1");
+  await app.waitUntil(() => app.enabled("label:Remove >> nth=0"));
+  await app.press("label:Remove >> nth=0");
   await app.waitUntil(() => !app.texts().includes("Fake Agent"));
   expect(app.texts()).toContain("Claude Code");
+});
+
+test("removing an external agent with dependent eta agents previews them and cascade-deletes on confirmation", async () => {
+  const app = await settings(1440, 900);
+  await app.press("label:Claude Code >> nth=0");
+  await app.press("label:Remove");
+  await app.waitFor("text:Cody · 1 group(s) · active");
+  expect(app.texts()).toContain(
+    "Removing this external agent will also permanently delete 1 agent(s) using it and stop any active replies or task runs. Past messages in groups will be kept.",
+  );
+  // Cancel keeps Claude Code in place.
+  await app.press("label:Cancel");
+  await app.waitUntil(() => !app.shows("label:Remove and delete agents"));
+  expect(app.texts()).toContain("Claude Code");
+
+  // Re-open and confirm cascade deletion.
+  await app.press("label:Remove");
+  await app.waitFor("label:Remove and delete agents");
+  await app.press("label:Remove and delete agents");
+  await app.waitUntil(() => !app.texts().includes("Claude Code"));
 });

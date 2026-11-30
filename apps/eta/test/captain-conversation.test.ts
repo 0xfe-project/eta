@@ -8,8 +8,10 @@ import type {
   ConversationSummary,
   MemberView,
 } from "@eta/client-contracts";
+import { captainProposalOf, isCaptainOutcome } from "@eta/client-contracts";
 import { describe, expect, it } from "xmas:test";
 import { until } from "./support/client";
+import { call, gate, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
 type World = Awaited<ReturnType<typeof world>>;
@@ -59,6 +61,14 @@ describe("captain's conversation", () => {
       await expect(
         w.client.call("conversations", "update", { conversationId, ...patch }),
       ).rejects.toThrow(/Captain's conversation cannot be changed/);
+    // Refused before anything was written.
+    expect(
+      w.host.db
+        .query<{ archived: number; name: string | null }, [string]>(
+          "SELECT archived, name FROM conversation WHERE id = ?",
+        )
+        .get(conversationId),
+    ).toMatchObject({ archived: 0 });
     await w.watch(conversationId);
     expect(
       w.client
@@ -135,5 +145,464 @@ describe("captain's conversation", () => {
     expect(identity()!.conversation!.lastMessageAt).toBe(
       last.messages.at(-1)!.createdAt,
     );
+  });
+});
+
+describe("tasks in captain's direct conversation", () => {
+  it("allows tasks created in Captain's chat for ordinary agents (and subtasks), while refusing Captain as assignee and refusing dispatch_task into direct chat", async () => {
+    const toolsSeen: string[][] = [];
+    const { models } = scriptedModels((request) => {
+      if (request.agent === "Captain") {
+        toolsSeen.push(request.tools);
+        if (request.lastRole === "toolResult") return say(request.last);
+        if (request.last.includes("check subtask"))
+          return call("captain_read_task", { taskId: "1" });
+        if (request.last.includes("list board"))
+          return call("captain_list_tasks", {});
+        return say("Captain ready.");
+      }
+      if (request.system.includes("In this task you are Ada")) {
+        if (request.lastRole === "toolResult") return say("Subtask split.");
+        return call("create_subtask", {
+          title: "Subtask for Bola",
+          description: "Run as Bola",
+          assignee: "Bola",
+        });
+      }
+      if (request.system.includes("In this task you are Bola")) {
+        if (request.lastRole === "toolResult") return say("Done.");
+        return call("finish_task", { summary: "Bola completed subtask." });
+      }
+      return say("ok");
+    });
+
+    const w = await world({ captain: true, models });
+    const ada = await w.agent("Ada");
+    const bola = await w.agent("Bola");
+    const captain = (await w.client.call("captain", "direct", {})) as {
+      agentId: string;
+      conversationId: string;
+    };
+    const directId = captain.conversationId;
+    await w.watch(directId);
+
+    // Confirm Captain's direct-chat toolset exposes dispatch_task and excludes draft_task/create_task.
+    const hi = await w.send(directId, "hello");
+    await w.settled(directId, hi.replies[0]!.id);
+    expect(toolsSeen[0]).toContain("dispatch_task");
+    expect(toolsSeen[0]).not.toContain("draft_task");
+    expect(toolsSeen[0]).not.toContain("create_task");
+
+    // Refuses assigning a task to Captain inside Captain's direct chat (by id or reserved name).
+    for (const target of [captain.agentId, "Captain", "captain"])
+      await expect(
+        w.client.call("tasks", "create", {
+          conversationId: directId,
+          workspace: "local",
+          tasks: [{ title: "For Captain", assignee: target }],
+        }),
+      ).rejects.toThrow(/Captain cannot be assigned/);
+
+    // dispatch_task cannot target Captain's direct conversation.
+    await expect(
+      w.host.product.captain.dispatchTask({
+        conversationId: directId,
+        title: "Not a group",
+        description: "Should fail",
+        assignee: ada.id,
+      }),
+    ).rejects.toThrow(/group conversations/);
+
+    // User creates a task from Captain's direct chat assigned to Ada (not a participant of directId).
+    // Ada runs it and creates a subtask for Bola; Bola completes and posts back to directId.
+    const { tasks } = (await w.client.call("tasks", "create", {
+      conversationId: directId,
+      workspace: "local",
+      tasks: [{ title: "Direct-chat task", assignee: ada.id }],
+    })) as { tasks: { id: string; number: number; conversationId: string }[] };
+    expect(tasks[0]!.conversationId).toBe(directId);
+
+    await until(() => w.host.product.board.find("2")?.status === "in_review");
+    expect(
+      w
+        .rows(directId)
+        .some(
+          (row) =>
+            row.author === "agent" &&
+            row.agentId === bola.id &&
+            row.text.includes("Bola completed subtask."),
+        ),
+    ).toBe(true);
+
+    // Assigning a subtask to Captain is also refused even from a direct-chat task.
+    expect(() =>
+      w.host.product.board.create(
+        {
+          title: "Sub for Captain",
+          description: "Refused",
+          conversationId: directId,
+          workspace: "local",
+          assignee: captain.agentId,
+        },
+        { kind: "agent", agentId: ada.id },
+      ),
+    ).toThrow(/Captain cannot be assigned/);
+
+    // Captain can inspect and update/control tasks originating from its direct conversation.
+    const listed = await w.send(directId, "list board");
+    const listReply = await w.settled(directId, listed.replies[0]!.id);
+    expect(listReply.text).toContain("Direct-chat task");
+    expect(listReply.text).toContain("Subtask for Bola");
+
+    const checked = await w.send(directId, "check subtask");
+    const checkReply = await w.settled(directId, checked.replies[0]!.id);
+    expect(checkReply.text).toContain("Direct-chat task");
+  });
+});
+
+describe("steering Captain turns", () => {
+  it("steers a <captain-review> turn with into=reviewRow.id and delivers the insert", async () => {
+    const first = gate();
+    const { models, requests } = scriptedModels(async (request) => {
+      if (request.agent === "Captain") {
+        if (!request.transcript.join("\n").includes("focus on #1")) {
+          await first.opened;
+          return say("checked review");
+        }
+        return say("focused on #1");
+      }
+      return say("ok");
+    });
+    const w = await world({
+      captain: true,
+      tasks: { runs: false },
+      models,
+    });
+    const direct = await w.host.product.captain.direct();
+    await w.watch(direct.conversationId);
+
+    w.host.product.captain.store.createReview({
+      kind: "task_stalled",
+      dedupeKey: "test:steer-review-into",
+      body: "Task #1 stalled.",
+    });
+    await w.host.product.captain.observeReviews();
+
+    await until(() =>
+      w
+        .rows(direct.conversationId)
+        .some(
+          (row) =>
+            row.author === "agent" &&
+            row.agentId === direct.agentId &&
+            row.status === "working",
+        ),
+    );
+    const reviewRow = w
+      .rows(direct.conversationId)
+      .find(
+        (row) =>
+          row.author === "system" && row.text.includes("<captain-review>"),
+      )!;
+    const reply = w
+      .rows(direct.conversationId)
+      .find(
+        (row) =>
+          row.author === "agent" &&
+          row.agentId === direct.agentId &&
+          row.status === "working",
+      )!;
+    await until(() => requests.length === 1);
+
+    const inserted = await w.send(direct.conversationId, "focus on #1", {
+      into: reviewRow.id,
+      mode: "steer",
+    });
+    expect(inserted.joined).toEqual([direct.agentId]);
+    expect(inserted.replies).toEqual([]);
+    expect(inserted.message.data).toMatchObject({ into: reviewRow.id });
+
+    first.open();
+    const done = await w.settled(direct.conversationId, reply.id);
+    expect(done.text).toBe("focused on #1");
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.transcript.join("\n")).toContain("focus on #1");
+  });
+
+  it("plain mode=steer on a <captain-review> turn anchors data.into on the review row", async () => {
+    const first = gate();
+    const { models, requests } = scriptedModels(async (request) => {
+      if (request.agent === "Captain") {
+        if (!request.transcript.join("\n").includes("also check logs")) {
+          await first.opened;
+          return say("checked review");
+        }
+        return say("checked with logs");
+      }
+      return say("ok");
+    });
+    const w = await world({
+      captain: true,
+      tasks: { runs: false },
+      models,
+    });
+    const direct = await w.host.product.captain.direct();
+    await w.watch(direct.conversationId);
+
+    w.host.product.captain.store.createReview({
+      kind: "task_stalled",
+      dedupeKey: "test:steer-review-plain",
+      body: "Task #2 stalled.",
+    });
+    await w.host.product.captain.observeReviews();
+
+    await until(() =>
+      w
+        .rows(direct.conversationId)
+        .some(
+          (row) =>
+            row.author === "agent" &&
+            row.agentId === direct.agentId &&
+            row.status === "working",
+        ),
+    );
+    const reviewRow = w
+      .rows(direct.conversationId)
+      .find(
+        (row) =>
+          row.author === "system" && row.text.includes("<captain-review>"),
+      )!;
+    const reply = w
+      .rows(direct.conversationId)
+      .find(
+        (row) =>
+          row.author === "agent" &&
+          row.agentId === direct.agentId &&
+          row.status === "working",
+      )!;
+    await until(() => requests.length === 1);
+
+    const steered = await w.send(direct.conversationId, "also check logs", {
+      mode: "steer",
+    });
+    expect(steered.joined).toEqual([direct.agentId]);
+    expect(steered.replies).toEqual([]);
+    expect(steered.message.data).toMatchObject({ into: reviewRow.id });
+
+    first.open();
+    const done = await w.settled(direct.conversationId, reply.id);
+    expect(done.text).toBe("checked with logs");
+  });
+
+  it("steers a captainOutcome turn via into=proposalCardRow.id and via plain mode=steer", async () => {
+    const first = gate();
+    const second = gate();
+    const { models, requests } = scriptedModels(async (request) => {
+      if (request.agent === "Captain") {
+        const seen = request.transcript.join("\n");
+        if (!seen.includes("Docs")) {
+          if (seen.includes("adjust goal")) return say("goal adjusted");
+          await first.opened;
+          return say("noted one");
+        }
+        if (seen.includes("hold on")) return say("holding on");
+        await second.opened;
+        return say("noted two");
+      }
+      return say("ok");
+    });
+    const w = await world({
+      captain: true,
+      tasks: { runs: false },
+      models,
+    });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const direct = await w.host.product.captain.direct();
+    await w.watch(direct.conversationId);
+
+    const proposedOne = await w.host.product.captain.proposals.propose(
+      w.host.product.captain.propose.group,
+      {
+        name: "Launch",
+        projectId: project.id,
+        memberIds: [ada.id],
+        stewardId: ada.id,
+      },
+      direct.conversationId,
+    );
+    await w.client.call("captain", "decideOperation", {
+      operationId: proposedOne.operation.id,
+      decision: "reject",
+    });
+
+    await until(() =>
+      w
+        .rows(direct.conversationId)
+        .some(
+          (row) =>
+            row.author === "agent" &&
+            row.agentId === direct.agentId &&
+            row.status === "working",
+        ),
+    );
+    await until(() => requests.length === 1);
+    const replyOne = w
+      .rows(direct.conversationId)
+      .find(
+        (row) =>
+          row.author === "agent" &&
+          row.agentId === direct.agentId &&
+          row.status === "working",
+      )!;
+    expect(w.rows(direct.conversationId).find(isCaptainOutcome)).toBeDefined();
+    expect(
+      w
+        .rows(direct.conversationId)
+        .find((row) => captainProposalOf(row) !== undefined)?.id,
+    ).toBe(proposedOne.messageId);
+
+    const inserted = await w.send(direct.conversationId, "adjust goal", {
+      into: proposedOne.messageId,
+      mode: "steer",
+    });
+    expect(inserted.joined).toEqual([direct.agentId]);
+    expect(inserted.replies).toEqual([]);
+    expect(inserted.message.data).toMatchObject({
+      into: proposedOne.messageId,
+    });
+
+    first.open();
+    const doneOne = await w.settled(direct.conversationId, replyOne.id);
+    expect(doneOne.text).toBe("goal adjusted");
+
+    // Second proposal: plain mode=steer resolves captainOutcome -> proposalCardRow.id.
+    const proposedTwo = await w.host.product.captain.proposals.propose(
+      w.host.product.captain.propose.group,
+      {
+        name: "Docs",
+        projectId: project.id,
+        memberIds: [ada.id],
+        stewardId: ada.id,
+      },
+      direct.conversationId,
+    );
+    await w.client.call("captain", "decideOperation", {
+      operationId: proposedTwo.operation.id,
+      decision: "reject",
+    });
+
+    await until(() =>
+      w
+        .rows(direct.conversationId)
+        .some(
+          (row) =>
+            row.author === "agent" &&
+            row.agentId === direct.agentId &&
+            row.status === "working",
+        ),
+    );
+    await until(() => requests.length >= 3);
+    const replyTwo = w
+      .rows(direct.conversationId)
+      .find(
+        (row) =>
+          row.author === "agent" &&
+          row.agentId === direct.agentId &&
+          row.status === "working",
+      )!;
+
+    const steered = await w.send(direct.conversationId, "hold on", {
+      mode: "steer",
+    });
+    expect(steered.joined).toEqual([direct.agentId]);
+    expect(steered.replies).toEqual([]);
+    expect(steered.message.data).toMatchObject({ into: proposedTwo.messageId });
+
+    second.open();
+    const doneTwo = await w.settled(direct.conversationId, replyTwo.id);
+    expect(doneTwo.text).toBe("holding on");
+  });
+
+  it("falls back to reply.id when a captainOutcome lands without its proposal card in the conversation", async () => {
+    const first = gate();
+    const { models, requests } = scriptedModels(async (request) => {
+      if (request.agent === "Captain") {
+        const seen = request.transcript.join("\n");
+        if (seen.includes("use fallback")) return say("used fallback");
+        if (!seen.includes("hold on")) {
+          await first.opened;
+          return say("noted");
+        }
+        return say("still working");
+      }
+      return say("ok");
+    });
+    const w = await world({
+      captain: true,
+      tasks: { runs: false },
+      models,
+    });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const direct = await w.host.product.captain.direct();
+    const originGroup = await w.group(project.id, [ada.id, direct.agentId]);
+    await w.watch(direct.conversationId);
+
+    const proposed = await w.host.product.captain.proposals.propose(
+      w.host.product.captain.propose.group,
+      {
+        name: "ArchivedOrigin",
+        projectId: project.id,
+        memberIds: [ada.id],
+        stewardId: ada.id,
+      },
+      originGroup.id,
+    );
+    await w.client.call("conversations", "update", {
+      conversationId: originGroup.id,
+      archived: true,
+    });
+    await w.client.call("captain", "decideOperation", {
+      operationId: proposed.operation.id,
+      decision: "reject",
+    });
+
+    await until(() =>
+      w
+        .rows(direct.conversationId)
+        .some(
+          (row) =>
+            row.author === "agent" &&
+            row.agentId === direct.agentId &&
+            row.status === "working",
+        ),
+    );
+    const reply = w
+      .rows(direct.conversationId)
+      .find(
+        (row) =>
+          row.author === "agent" &&
+          row.agentId === direct.agentId &&
+          row.status === "working",
+      )!;
+    await until(() => requests.length === 1);
+
+    const plainSteered = await w.send(direct.conversationId, "hold on", {
+      mode: "steer",
+    });
+    expect(plainSteered.joined).toEqual([direct.agentId]);
+    expect(plainSteered.message.data).toMatchObject({ into: reply.id });
+
+    const directSteered = await w.send(direct.conversationId, "use fallback", {
+      into: reply.id,
+      mode: "steer",
+    });
+    expect(directSteered.joined).toEqual([direct.agentId]);
+    expect(directSteered.message.data).toMatchObject({ into: reply.id });
+
+    first.open();
+    const done = await w.settled(direct.conversationId, reply.id);
+    expect(done.text).toBe("used fallback");
   });
 });

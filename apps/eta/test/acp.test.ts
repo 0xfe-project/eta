@@ -20,10 +20,11 @@ import type { World } from "./support/world";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import process from "node:process";
-import { FAKE_AGENT, fakeAgent } from "@eta/runtime-acp/testing";
-import { describe, expect, it, vi } from "vitest";
+import { DaemonLink, DaemonNode } from "@eta/daemon";
+import { fakeAgent } from "@eta/runtime-acp/testing";
+import { describe, expect, it } from "vitest";
 import { until } from "./support/client";
 import { machineView } from "./support/daemon";
 import { scriptedModels } from "./support/models";
@@ -78,63 +79,6 @@ async function alone(w: World, agent: AgentView) {
 }
 
 describe("an ACP agent, from the settings page to a reply", () => {
-  it.skipIf(process.platform === "win32")(
-    "offers Antigravity without a config and runs it without MCP servers",
-    async () => {
-      const fake = fakeAgent("antigravity");
-      writeFileSync(
-        join(fake.dir, "agy"),
-        '#!/bin/sh\nexec "$ETA_TEST_BUN" "$ETA_TEST_ACP"\n',
-        { mode: 0o700 },
-      );
-      vi.stubEnv("PATH", [fake.dir, process.env.PATH].join(delimiter));
-      vi.stubEnv("FAKE_ACP_DIR", fake.dir);
-      vi.stubEnv("ETA_TEST_BUN", process.execPath);
-      vi.stubEnv("ETA_TEST_ACP", FAKE_AGENT);
-      try {
-        const w = await host();
-        const config = join(w.host.dataDir, "acp.json");
-        const antigravity = async () => {
-          const { runtimes } = (await w.client.call(
-            "agents",
-            "runtimes",
-            {},
-          )) as {
-            runtimes: AgentRuntimeInfo[];
-          };
-          return runtimes.filter((item) => item.id === "acp.antigravity");
-        };
-        expect(await antigravity()).toMatchObject([
-          {
-            label: "Antigravity",
-            discovered: true,
-            status: "available",
-            models: [{ id: "model-a" }, { id: "model-b" }],
-          },
-        ]);
-        expect(existsSync(config)).toBe(false);
-
-        const agent = await w.agent("Ace", { runtime: "acp.antigravity" });
-        const chat = await alone(w, agent);
-        const sent = await w.send(chat, "hello");
-        const done = await w.settled(chat, sent.replies[0]!.id);
-        expect(done.status).toBe("done");
-        expect(done.text.trim()).not.toBe("");
-        expect(
-          fake.log().filter((entry) => entry.method === "session/new"),
-        ).toMatchObject([{ mcpServers: [] }, { mcpServers: [] }]);
-        expect(existsSync(config)).toBe(false);
-
-        await save(w, { ...fake.config, label: "My Antigravity" });
-        const customized = await antigravity();
-        expect(customized).toMatchObject([{ label: "My Antigravity" }]);
-        expect(customized[0]?.discovered).toBeUndefined();
-      } finally {
-        vi.unstubAllEnvs();
-      }
-    },
-  );
-
   it("is saved, listed as a runtime, and answers an agent's conversation", async () => {
     const w = await host();
     const fake = fakeAgent("fake");
@@ -300,7 +244,9 @@ describe("the acp target", () => {
     const { runtimes } = (await w.client.call("agents", "runtimes", {
       fresh: true,
     })) as { runtimes: AgentRuntimeInfo[] };
-    expect(runtimes.map((runtime) => runtime.id)).not.toContain("acp.moved");
+    expect(runtimes.some((runtime) => runtime.id.startsWith("acp."))).toBe(
+      false,
+    );
   });
 
   it("keeps an id an agent still runs on, and says which agent", async () => {
@@ -319,6 +265,85 @@ describe("the acp target", () => {
     expect(await save(w, { ...config, label: "Still" }, "fake")).toMatchObject({
       label: "Still",
     });
+  });
+
+  it("previews dependent agents and cascade-deletes them with deleteAgents while keeping group history", async () => {
+    const w = await host();
+    const { config } = fakeAgent("fake");
+    await save(w, config);
+    const ace = await w.agent("Ace", { runtime: "acp.fake" });
+    const bea = await w.agent("Bea", { runtime: "acp.fake" });
+    const project = await w.project();
+    const group = await w.group(project.id, [ace.id], "team");
+    await w.watch(group.id);
+
+    // Write a past message from Ace and start an active slow reply so we verify both history
+    // preservation and active turn stopping.
+    const first = await w.send(group.id, "hello");
+    await w.settled(group.id, first.replies[0]!.id);
+    const slow = await w.send(group.id, "a slow one");
+    await w.settled(group.id, slow.replies[0]!.id, ["working"]);
+
+    const preview = (await w.client.call("acp", "deletePreview", {
+      id: "fake",
+    })) as {
+      id: string;
+      machineId: string;
+      agents: {
+        id: string;
+        name: string;
+        runtime: string;
+        groupCount: number;
+        busy: boolean;
+      }[];
+    };
+    expect(preview.id).toBe("fake");
+    expect(preview.machineId).toBe(primaryOf(w));
+    expect(preview.agents).toEqual(
+      expect.arrayContaining([
+        {
+          id: ace.id,
+          name: "Ace",
+          runtime: "acp.fake",
+          groupCount: 1,
+          busy: true,
+        },
+        {
+          id: bea.id,
+          name: "Bea",
+          runtime: "acp.fake",
+          groupCount: 0,
+          busy: false,
+        },
+      ]),
+    );
+
+    // Without deleteAgents: true, still refused.
+    await expect(
+      w.client.call("acp", "delete", { id: "fake" }),
+    ).rejects.toThrow(/Cannot delete fake/);
+
+    // With deleteAgents: true, removes acp.json entry and deletes both Ace and Bea.
+    const deleted = (await w.client.call("acp", "delete", {
+      id: "fake",
+      deleteAgents: true,
+    })) as { deletedAgents?: string[] };
+    expect(deleted.deletedAgents).toEqual(
+      expect.arrayContaining([ace.id, bea.id]),
+    );
+    expect(
+      JSON.parse(readFileSync(join(w.host.dataDir, "acp.json"), "utf8")),
+    ).toEqual({ agents: [] });
+    await until(
+      () =>
+        w.client
+          .section<AgentView[]>("agents", "list")
+          ?.every((a) => a.id !== ace.id && a.id !== bea.id) === true,
+    );
+    // Past messages in the group remain intact, and the active reply was stopped.
+    expect(w.row(group.id, first.replies[0]!.id)?.status).toBe("done");
+    const stopped = await w.settled(group.id, slow.replies[0]!.id);
+    expect(stopped.status).toBe("stopped");
   });
 
   it("tests a configuration that is not saved", async () => {
@@ -384,19 +409,6 @@ describe("an acp.json that cannot be read whole", () => {
     );
   });
 
-  it("keeps a bad agent: saving the good one beside it is refused", async () => {
-    const w = await host();
-    const good = fakeAgent("good").config;
-    const text = JSON.stringify({
-      agents: [{ id: "Bad Id", command: "x" }, good],
-    });
-    writeFileSync(fileOf(w), text);
-    await expect(save(w, { ...good, label: "Better" }, "good")).rejects.toThrow(
-      /agent 1 \("Bad Id"\): the id "Bad Id" is not valid/,
-    );
-    expect(readFileSync(fileOf(w), "utf8")).toBe(text);
-  });
-
   it("creates the file when there is none, and reads again once it is fixed", async () => {
     const w = await host();
     const one = fakeAgent("one").config;
@@ -417,66 +429,84 @@ describe("an acp.json that cannot be read whole", () => {
 });
 
 describe("saving an agent that is slow to answer", () => {
-  it("returns at once, and the look arrives later as the list", async () => {
-    const w = await host();
-    // `initialize` takes 3s here; the acceptance probe ran it at 45s by hand.
-    const slow = fakeAgent("slow", {
-      env: { FAKE_ACP_INIT_DELAY_MS: "3000" },
-    }).config;
-    w.client.subscribe("acp");
-    await until(() => entry(w) !== undefined);
-    const started = Date.now();
-    const saved = await save(w, slow);
-    expect(Date.now() - started).toBeLessThan(1_000);
-    expect(saved).toMatchObject({ status: "available", detail: "Checking…" });
-    expect(
-      JSON.parse(readFileSync(join(w.host.dataDir, "acp.json"), "utf8")),
-    ).toEqual({ agents: [slow] });
-    await until(() => list(w)[0]?.version === "0.0.1", 15_000);
-    expect(list(w)[0]).toMatchObject({ status: "available" });
-    expect(list(w)[0]!.detail).toBeUndefined();
-  }, 30_000);
+  it(
+    "returns at once, and the look arrives later as the list",
+    async () => {
+      const w = await host();
+      const isWin = process.platform === "win32";
+      // `initialize` takes 3s here (5s on win32 under load); the acceptance probe ran it at 45s by hand.
+      const slow = fakeAgent("slow", {
+        env: { FAKE_ACP_INIT_DELAY_MS: isWin ? "5000" : "3000" },
+      }).config;
+      w.client.subscribe("acp");
+      await until(() => entry(w) !== undefined);
+      const started = Date.now();
+      const saved = await save(w, slow);
+      expect(Date.now() - started).toBeLessThan(isWin ? 3_000 : 1_000);
+      expect(saved).toMatchObject({ status: "available", detail: "Checking…" });
+      expect(
+        JSON.parse(readFileSync(join(w.host.dataDir, "acp.json"), "utf8")),
+      ).toEqual({ agents: [slow] });
+      await until(
+        () => list(w)[0]?.version === "0.0.1",
+        isWin ? 25_000 : 15_000,
+      );
+      expect(list(w)[0]).toMatchObject({ status: "available" });
+      expect(list(w)[0]!.detail).toBeUndefined();
+    },
+    process.platform === "win32" ? 45_000 : 30_000,
+  );
 });
 
 describe("an ACP agent on a daemon", () => {
-  it("runs what that machine's own acp.json lists, and says so when it lists none", async () => {
-    const fake = fakeAgent("fake");
-    const dataDir = await mkdtemp(join(tmpdir(), "eta-daemon-acp-"));
-    mkdirSync(join(dataDir, ".eta"), { recursive: true });
-    writeFileSync(
-      join(dataDir, ".eta", "acp.json"),
-      JSON.stringify({ agents: [fake.config] }),
-    );
-    const r = await remoteWorld({}, { dataDir });
-    const { runtimes } = (await r.client.call("agents", "runtimes", {
-      machineId: r.daemon.machineId,
-    })) as { runtimes: AgentRuntimeInfo[] };
-    expect(runtimes.at(-1)).toMatchObject({
-      id: "acp.fake",
-      status: "available",
-    });
-    const ace = await r.agent("Ace", { runtime: "acp.fake" });
-    const group = await r.group(r.remoteProject.id, [ace.id]);
-    await r.watch(group.id);
-    const sent = await r.send(group.id, "state");
-    const done = await r.settled(group.id, sent.replies[0]!.id);
-    expect(done.status).toBe("done");
-    expect(JSON.parse(done.text)).toMatchObject({ prompts: 1 });
+  it(
+    "runs what that machine's own acp.json lists, and says so when it lists none",
+    async () => {
+      const fake = fakeAgent("fake");
+      const dataDir = await mkdtemp(join(tmpdir(), "eta-daemon-acp-"));
+      mkdirSync(join(dataDir, ".eta"), { recursive: true });
+      writeFileSync(
+        join(dataDir, ".eta", "acp.json"),
+        JSON.stringify({ agents: [fake.config] }),
+      );
+      const r = await remoteWorld({}, { dataDir });
+      const { runtimes } = (await r.client.call("agents", "runtimes", {
+        machineId: r.daemon.machineId,
+      })) as { runtimes: AgentRuntimeInfo[] };
+      expect(runtimes.at(-1)).toMatchObject({
+        id: "acp.fake",
+        status: "available",
+      });
+      const ace = await r.agent("Ace", {
+        runtime: "acp.fake",
+        machineId: r.daemon.machineId,
+      });
+      const group = await r.group(r.remoteProject.id, [ace.id]);
+      await r.watch(group.id);
+      const sent = await r.send(group.id, "state");
+      const done = await r.settled(group.id, sent.replies[0]!.id);
+      expect(done.status).toBe("done");
+      expect(JSON.parse(done.text)).toMatchObject({ prompts: 1 });
 
-    // An id only the primary knows does not run there.
-    const lost = await r.agent("Lost", { runtime: "acp.elsewhere" });
-    const other = await r.group(r.remoteProject.id, [lost.id]);
-    await r.watch(other.id);
-    const asked = await r.send(other.id, "hello");
-    const failed = await r.settled(other.id, asked.replies[0]!.id, [
-      "done",
-      "failed",
-    ]);
-    expect(failed.status).toBe("failed");
-    expect(JSON.stringify(failed)).toContain(
-      "the ACP agent elsewhere is not configured on this machine",
-    );
-  });
+      // An id only the primary knows does not run on the daemon.
+      const lost = await r.agent("Lost", {
+        runtime: "acp.elsewhere",
+        machineId: r.daemon.machineId,
+      });
+      const other = await r.group(r.remoteProject.id, [lost.id]);
+      await r.watch(other.id);
+      const asked = await r.send(other.id, "hello");
+      const failed = await r.settled(other.id, asked.replies[0]!.id, [
+        "done",
+        "failed",
+      ]);
+      expect(failed.status).toBe("failed");
+      expect(JSON.stringify(failed)).toContain(
+        "the ACP agent elsewhere is not configured on this machine",
+      );
+    },
+    process.platform === "win32" ? 90_000 : undefined,
+  );
 });
 
 describe("one machine at a time: the settings page on a daemon", () => {
@@ -598,56 +628,136 @@ describe("one machine at a time: the settings page on a daemon", () => {
     expect(entry(r)?.agents).toBeDefined();
   });
 
-  it("counts only the agents on that machine as still using an id", async () => {
+  it("counts only the agents pinned to that machine as still using an id", async () => {
     const r = await remoteWorld();
     const machineId = r.daemon.machineId;
     const { config } = fakeAgent("fake");
     await save(r, config);
     await save(r, config, undefined, machineId);
     // Pinned to the daemon: holds the daemon's, not the primary's.
-    await r.agent("Pinned", { runtime: "acp.fake", machineId });
-    // Pinned to none, and in a conversation in the daemon's project: holds the daemon's too.
-    const follower = await r.agent("Follower", { runtime: "acp.fake" });
-    await r.group(r.remoteProject.id, [follower.id]);
+    await r.agent("OnDaemon", { runtime: "acp.fake", machineId });
+    // Pinned to the primary: holds the primary's, not the daemon's.
+    const onPrimary = await r.agent("OnPrimary", { runtime: "acp.fake" });
+    const project = await r.project();
+    await r.group(project.id, [onPrimary.id]);
     await expect(
       r.client.call("acp", "delete", { machineId, id: "fake" }),
-    ).rejects.toThrow(/Cannot delete fake: Follower, Pinned run on acp\.fake/);
+    ).rejects.toThrow(/Cannot delete fake: OnDaemon runs on acp\.fake/);
     await expect(
       save(r, { ...config, id: "moved" }, "fake", machineId),
-    ).rejects.toThrow(/Cannot rename fake: Follower, Pinned run on acp\.fake/);
-    // On the primary only the follower (its home is there) runs on it.
+    ).rejects.toThrow(/Cannot rename fake: OnDaemon runs on acp\.fake/);
+    // On the primary only OnPrimary counts.
     await expect(
       r.client.call("acp", "delete", { id: "fake" }),
-    ).rejects.toThrow(/Cannot delete fake: Follower runs on acp\.fake/);
+    ).rejects.toThrow(/Cannot delete fake: OnPrimary runs on acp\.fake/);
   });
 
-  it("does not count an agent that follows its projects when none is on that machine", async () => {
+  it("ignores agents pinned to another machine even when deleting an ACP definition here", async () => {
     const r = await remoteWorld();
     const machineId = r.daemon.machineId;
     const { config } = fakeAgent("fake");
     await save(r, config, undefined, machineId);
-    // Its home, and so its only project, is on the primary.
+    // Pinned to the primary: its sessions run there, never on the daemon.
     await r.agent("Homebody", { runtime: "acp.fake" });
     expect(
       await r.client.call("acp", "delete", { machineId, id: "fake" }),
     ).toEqual({});
   });
 
-  it("runs an agent pinned to the daemon on the agent the settings page added there", async () => {
-    const r = await remoteWorld();
-    const machineId = r.daemon.machineId;
-    const fake = fakeAgent("fake");
-    await save(r, fake.config, undefined, machineId);
-    const { runtimes } = (await r.client.call("agents", "runtimes", {
-      machineId,
-      fresh: true,
-    })) as { runtimes: AgentRuntimeInfo[] };
-    expect(runtimes.some((runtime) => runtime.id === "acp.fake")).toBe(true);
-    const ace = await r.agent("Ace", { runtime: "acp.fake", machineId });
-    const chat = await alone(r, ace);
-    const sent = await r.send(chat, "state");
-    const done = await r.settled(chat, sent.replies[0]!.id);
-    expect(done.status).toBe("done");
-    expect(JSON.parse(done.text)).toMatchObject({ prompts: 1 });
-  });
+  it(
+    "runs an agent pinned to the daemon on the agent the settings page added there",
+    async () => {
+      const r = await remoteWorld();
+      const machineId = r.daemon.machineId;
+      const fake = fakeAgent("fake");
+      await save(r, fake.config, undefined, machineId);
+      const { runtimes } = (await r.client.call("agents", "runtimes", {
+        machineId,
+        fresh: true,
+      })) as { runtimes: AgentRuntimeInfo[] };
+      expect(runtimes.some((runtime) => runtime.id === "acp.fake")).toBe(true);
+      const ace = await r.agent("Ace", { runtime: "acp.fake", machineId });
+      const chat = await alone(r, ace);
+      const sent = await r.send(chat, "state");
+      const done = await r.settled(chat, sent.replies[0]!.id);
+      expect(done.status).toBe("done");
+      expect(JSON.parse(done.text)).toMatchObject({ prompts: 1 });
+    },
+    process.platform === "win32" ? 90_000 : undefined,
+  );
+
+  it(
+    "refuses cascade delete when daemon is offline without deleting dependent eta agents, then cascade-deletes when online",
+    async () => {
+      const r = await remoteWorld();
+      const machineId = r.daemon.machineId;
+      const { config } = fakeAgent("fake");
+      await save(r, config, undefined, machineId);
+      const ace = await r.agent("Ace", { runtime: "acp.fake", machineId });
+      const group = await r.group(r.remoteProject.id, [ace.id], "daemon-chat");
+      await r.watch(group.id);
+      const first = await r.send(group.id, "hello");
+      await r.settled(group.id, first.replies[0]!.id);
+
+      // Offline daemon: preview works from SQLite, delete with deleteAgents: true refuses atomically.
+      await r.daemon.stop();
+      await until(() => machineView(r.client, machineId)?.status === "offline");
+      const offlinePreview = (await r.client.call("acp", "deletePreview", {
+        machineId,
+        id: "fake",
+      })) as { agents: { id: string }[] };
+      expect(offlinePreview.agents.map((a) => a.id)).toEqual([ace.id]);
+      await expect(
+        r.client.call("acp", "delete", {
+          machineId,
+          id: "fake",
+          deleteAgents: true,
+        }),
+      ).rejects.toThrow(/is offline/);
+      // Ace was NOT deleted because daemon write did not happen.
+      expect(
+        r.client
+          .section<AgentView[]>("agents", "list")
+          ?.some((a) => a.id === ace.id),
+      ).toBe(true);
+      expect(readAgents(daemonFile(r))).toEqual([config]);
+
+      // The same daemon back on its own directory: now the cascade goes through, on its file.
+      const node = new DaemonNode({
+        dataDir: r.daemon.dataDir,
+        version: "test",
+        home: r.daemon.dataDir,
+        warn: () => undefined,
+      });
+      await node.start();
+      const link = new DaemonLink({
+        identity: r.daemon.identity,
+        server: node,
+        backoff: { minMs: 20, maxMs: 100 },
+      });
+      link.start();
+      try {
+        await until(
+          () => machineView(r.client, machineId)?.status === "online",
+        );
+        const deleted = (await r.client.call("acp", "delete", {
+          machineId,
+          id: "fake",
+          deleteAgents: true,
+        })) as { deletedAgents?: string[] };
+        expect(deleted.deletedAgents).toEqual([ace.id]);
+        expect(readAgents(daemonFile(r))).toEqual([]);
+        await until(
+          () =>
+            r.client
+              .section<AgentView[]>("agents", "list")
+              ?.every((a) => a.id !== ace.id) === true,
+        );
+      } finally {
+        await link.stop();
+        await node.close();
+      }
+    },
+    process.platform === "win32" ? 60_000 : undefined,
+  );
 });

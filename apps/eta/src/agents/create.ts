@@ -14,6 +14,8 @@ import type { Plugins } from "../plugins/service";
 import type { ProjectRecord, ProjectStore } from "../projects/store";
 import type { AgentRecord, AgentStore } from "./store";
 import { mkdir, rm } from "node:fs/promises";
+import { isExternalRuntime } from "@eta/client-contracts";
+import { checkExternalMachineRequired, checkExternalPersona } from "./bounds";
 import { requireModel } from "./model";
 import { agentHome } from "./store";
 
@@ -38,6 +40,14 @@ export interface AgentCreateDeps {
     | undefined;
 }
 
+/** What a client may draw an avatar from: an agent's id is one, and so is a short random string. */
+const AVATAR_SEED = /^[\w-]{1,64}$/;
+
+export function checkAvatarSeed(avatarSeed: string | undefined): void {
+  if (avatarSeed !== undefined && !AVATAR_SEED.test(avatarSeed))
+    throw new Error("avatarSeed must be 1 to 64 letters, digits, - or _");
+}
+
 export interface NewAgent {
   name: string;
   instructions?: string | undefined;
@@ -48,6 +58,7 @@ export interface NewAgent {
   thinkingLevel?: ThinkingLevel | null | undefined;
   machineId?: string | null | undefined;
   plugins?: readonly string[] | undefined;
+  avatarSeed?: string | undefined;
 }
 
 /**
@@ -60,8 +71,12 @@ export function checkNewAgent(
 ): void {
   const name = input.name.trim();
   if (name === "") throw new Error("an agent needs a name");
+  const runtime = input.runtime ?? "eta";
   checkAgentName(deps.agents, name);
-  requireModel(input.runtime ?? "eta", input.model ?? null);
+  checkExternalPersona(runtime, input.persona);
+  checkExternalMachineRequired(runtime, input.machineId);
+  checkAvatarSeed(input.avatarSeed);
+  requireModel(runtime, input.model ?? null);
   checkMachine(deps.machines, input.machineId);
   checkPlugins(deps.plugins, undefined, input.plugins);
   if (deps.machines.primary() === undefined)
@@ -149,7 +164,15 @@ async function writeAgent(
     // The agent and its workspace appear together or not at all.
     return deps.db.transaction(() => {
       const { plugins: wanted, ...fields } = input;
-      const agent = agents.create({ ...fields, name }, id);
+      const runtime = fields.runtime ?? "eta";
+      const agent = agents.create(
+        {
+          ...fields,
+          name,
+          ...(isExternalRuntime(runtime) ? { persona: "" } : {}),
+        },
+        id,
+      );
       const project = projects.create({
         machineId: primary.id,
         path: home,
@@ -233,7 +256,7 @@ export function checkMachine(
     (machine.kind !== "primary" && machine.kind !== "daemon")
   )
     throw new Error(`no such machine: ${machineId}`);
-  if (machine.status === "revoked" || machine.status === "pending")
+  if (machine.status === "pending")
     throw new Error(
       `${machine.name} is ${machine.status}: an agent cannot run there`,
     );
@@ -247,7 +270,15 @@ export function checkPlugins(
 ): void {
   if (wanted === undefined) return;
   const has = agentId === undefined ? [] : plugins.rows.enabled(agentId);
-  for (const name of wanted)
-    if (!has.includes(name) && !plugins.canEnable(name))
-      throw new Error(`plugin ${name} cannot be enabled: it needs configuring`);
+  for (const name of wanted) {
+    if (has.includes(name)) continue;
+    const problem =
+      typeof plugins.enableProblem === "function"
+        ? plugins.enableProblem(name)
+        : plugins.canEnable(name)
+          ? null
+          : "it needs configuring";
+    if (problem !== null)
+      throw new Error(`plugin ${name} cannot be enabled: ${problem}`);
+  }
 }

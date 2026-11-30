@@ -1,7 +1,7 @@
 import type { ApprovalStore } from "./authorize";
 
-import type { CtxView, Hooks } from "./hooks";
-import type { Evaluation } from "./realm";
+import type { Hooks } from "./hooks";
+import type { EvaluateOptions, Evaluation } from "./realm";
 import { defaultApprovalStorePath, FileApprovalStore } from "./authorize";
 import { mountFileOps } from "./file-ops";
 import { mountGlobals, mountNodeGlobals, mountShell } from "./host-modules";
@@ -42,6 +42,7 @@ export class Agent {
   readonly #hooks: Hooks;
   readonly #approvalStore: ApprovalStore;
   readonly #cwd: string | undefined;
+  readonly #realms = new Set<Realm>();
   #realm: Realm | undefined;
   #waking: { hash: string; done: Promise<void> } | undefined;
   #woken = false;
@@ -131,14 +132,15 @@ export class Agent {
   /** Evaluates `source` on top of the agent's abilities. */
   async run(
     source: string,
-    options: { identifier?: string; timeoutMs?: number } = {},
+    options: EvaluateOptions = {},
   ): Promise<Evaluation> {
     await this.wake();
     return (this.#realm as Realm).evaluate(source, options);
   }
 
   dispose(): void {
-    this.#realm?.kill();
+    for (const realm of this.#realms) realm.kill();
+    this.#realms.clear();
     this.#realm = undefined;
     this.#waking = undefined;
     this.#woken = false;
@@ -158,64 +160,13 @@ export class Agent {
           ...(this.#cwd === undefined ? {} : { cwd: this.#cwd }),
         }),
       onConsole: hooks.onConsole,
-      onEffect: hooks.onEffect,
       authorize: hooks.authorize,
     });
-    mountGlobals(realm);
+    this.#realms.add(realm);
+    mountGlobals(realm, hooks.signal);
     mountNodeGlobals(realm);
-    mountShell(realm, this.#cwd);
+    mountShell(realm, this.#cwd, hooks.signal);
     mountFileOps(realm, this.#cwd);
-    mountNonEtaHooks(realm, hooks);
     return realm;
-  }
-}
-
-/**
- * `ctx`, `emit`, `tools` — the surface a script may use besides `eta`.
- * (`eta`, and with it `eta.platform` and `eta.state`, is a module, not a global.)
- *
- * Only the slots the host filled are mounted. A half-wired host gets a realm
- * that works and simply does not have the parts it did not provide, which keeps
- * the runtime testable on its own.
- */
-function mountNonEtaHooks(realm: Realm, hooks: Hooks): void {
-  if (hooks.ctx !== undefined) {
-    const view: CtxView = hooks.ctx();
-    realm.global("ctx", {
-      frame: view.frame,
-      budget: view.budget,
-      messages: realm.binding("ctx.messages", (count?: number) =>
-        view.messages(count),
-      ),
-    });
-  }
-
-  if (hooks.emit !== undefined) {
-    const emit = hooks.emit;
-    realm.global("emit", {
-      text: realm.binding("emit.text", (text: string) => emit.text?.(text)),
-      progress: realm.binding("emit.progress", (text: string) =>
-        emit.progress?.(text),
-      ),
-      image: realm.binding(
-        "emit.image",
-        (input: { mime: string; base64: string; alt?: string }) =>
-          emit.image?.(input),
-      ),
-    });
-  }
-
-  if (hooks.tools !== undefined) {
-    const tools = hooks.tools;
-    realm.global("tools", {
-      edit: realm.binding(
-        "tools.edit",
-        (request: { path: string; find: string; replace: string }) =>
-          tools.edit?.(request),
-      ),
-      ask: realm.binding("tools.ask", (question: string) =>
-        tools.ask?.(question),
-      ),
-    });
   }
 }

@@ -11,6 +11,7 @@
   "scripts": {
     "build": "bun scripts/build.ts",
     "build:all": "bun scripts/build.ts --all",
+    "build:release": "bun scripts/build.ts --all --assets",
     "typecheck": "bun check",
     "lint": "xmas ../../scripts/lint.ts .",
     "test": "bun --bun vitest --run --passWithNoTests",

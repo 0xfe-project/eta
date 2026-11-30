@@ -21,6 +21,7 @@
     },
     "webview": {
       "hosts": [
+        "*",
         "eta-camera.invalid",
         "eta-artifact.invalid",
         "eta-export.invalid"
@@ -30,6 +31,7 @@
     "clipboard": true,
     "picker": true,
     "share": true,
+    "homeDir": true,
     "fs": {
       "read": [
         "${dataDir}/artifact-exports",
@@ -37,7 +39,11 @@
         "${homeDir}",
         "/"
       ],
-      "write": ["${dataDir}/artifact-exports", "${dataDir}/downloads"]
+      "write": [
+        "${dataDir}/artifact-exports",
+        "${dataDir}/downloads",
+        "${homeDir}"
+      ]
     },
     "openUrl": {
       "schemes": ["http", "https", "mailto"]
@@ -45,7 +51,12 @@
     "statusBar": true,
     "process": {
       "execute": ["eta-host", "eta-host.exe", "env", "cmd.exe"],
-      "env": ["XDG_DATA_HOME", "ETA_RELEASES_URL", "ETA_HOST_ORIGIN"]
+      "env": [
+        "XDG_DATA_HOME",
+        "ETA_RELEASES_URL",
+        "ETA_HOST_ORIGIN",
+        "FLATPAK_ID"
+      ]
     },
     "application": true
   },
@@ -56,7 +67,8 @@
       "NSAppTransportSecurity": {
         "NSAllowsLocalNetworking": true,
         "NSAllowsArbitraryLoads": true
-      }
+      },
+      "ITSAppUsesNonExemptEncryption": false
     }
   },
   "android": {
@@ -68,6 +80,12 @@
       "NSAppTransportSecurity": {
         "NSAllowsArbitraryLoads": true
       }
+    }
+  },
+  "dependencies": {
+    "nsh-directories": {
+      "github": "AkaraChen/nsh-directories",
+      "version": "^0.1.0"
     }
   }
 }

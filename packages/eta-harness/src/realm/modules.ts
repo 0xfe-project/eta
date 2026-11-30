@@ -7,6 +7,7 @@ import type { Linker, Mount, Realm } from "./realm";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { authorize } from "./authorize";
 import { mountNodeModules } from "./host-modules";
@@ -274,7 +275,7 @@ export interface ModuleMountOptions {
   root: string;
   /** The three-layer capability structure (when using Agent) */
   layers?: EnvLayers;
-  /** Hooks needed for eta module exports (memory, spawn) */
+  /** Hooks needed for eta module exports (ask, platform, state, mcp) */
   hooks?: Hooks;
   /** Approval store for shared layer capability authorization */
   approvalStore?: ApprovalStore;
@@ -413,7 +414,7 @@ export function mountModules(
     }
 
     const file = specifier.startsWith("file://")
-      ? specifier.slice("file://".length)
+      ? fileURLToPath(specifier)
       : await resolveSpecifier(
           specifier,
           from,
@@ -540,6 +541,9 @@ export function mountModules(
     const defineFn = realm.binding(
       "eta.define",
       (name: string, source: unknown, meta?: unknown) => {
+        if (realm.scopeSealed || hooks?.signal?.()?.aborted === true) {
+          throw new Error("eta.define was refused: evaluation was aborted");
+        }
         // source can be a function (passed directly from env.js) or a string (to be compiled)
         let fn: any;
         let sourceCode: string;
@@ -594,48 +598,21 @@ export function mountModules(
       modules: registry,
     };
 
-    if (hooks?.memory) {
-      const memory = hooks.memory;
-      etaObject.memory = {
-        append: realm.binding("eta.memory.append", (text: string) =>
-          memory.append(text),
-        ),
-        read: realm.binding("eta.memory.read", (query: string) =>
-          memory.read(query),
-        ),
-      };
-    }
-
-    if (hooks?.spawn) {
-      const spawn = hooks.spawn;
-      etaObject.spawn = realm.binding(
-        "eta.spawn",
-        (request: { prompt: string; model?: string }) => spawn(request),
-      );
-    }
-
     if (hooks?.ask && askQueue) {
       etaObject.ask = realm.binding(
         "eta.ask",
-        (prompt: string, options?: { model?: string }) => {
+        (prompt: string, _options?: { model?: string }) => {
           // Build the new stack entry: truncate prompt to 30 chars
           const truncated =
             prompt.length > 30 ? `${prompt.slice(0, 30)}...` : prompt;
           const entry = `eta.ask("${truncated}")`;
 
           // Pass the parent stack in the request. The host merges this
-          // with the session stack, so depth here counts from this call
-          // down; if the host's own stack is deeper, its count wins.
+          // with the session stack and counts the depth from that.
           const parentStack = [entry];
-          const depth = parentStack.length;
 
           // Enqueue the request through the concurrent queue
-          return askQueue.enqueue({
-            prompt,
-            model: options?.model,
-            parentStack,
-            depth,
-          });
+          return askQueue.enqueue({ prompt, parentStack });
         },
         (prompt, options) =>
           `${prompt.slice(0, 80)}${options?.model !== undefined ? ` [model:${options.model}]` : ""}`,
@@ -669,8 +646,6 @@ export function mountModules(
     // Also export named exports for backward compat
     exports.modules = registry;
     exports.define = defineFn;
-    if (hooks?.memory) exports.memory = etaObject.memory;
-    if (hooks?.spawn) exports.spawn = etaObject.spawn;
     if (hooks?.ask) exports.ask = etaObject.ask;
     if (hooks?.platform) exports.platform = etaObject.platform;
     if (hooks?.state) exports.state = etaObject.state;

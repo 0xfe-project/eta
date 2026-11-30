@@ -1,12 +1,12 @@
 /**
  * What each kind of service manager is asked, and what its answers are taken to mean. The managers
- * themselves are not here: the real ones run in the sandbox and in `upgrade-e2e.yml`.
+ * themselves are not here: the real ones run in the sandbox and in `host-upgrade-e2e.yml`.
  */
 import type { Exec, ServiceUnit } from "../src/service";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import { launchdManager, launchdRunner } from "../src/service-launchd";
 import { detachedRunner, serviceManager } from "../src/service-manager";
@@ -241,7 +241,12 @@ describe("launchd", () => {
   });
 
   it("starts what is not loaded by bootstrap, and what is by kickstart", async () => {
-    const plist = join(home, "Library", "LaunchAgents", "io.eta.host.plist");
+    const plist = posix.join(
+      home,
+      "Library",
+      "LaunchAgents",
+      "io.eta.host.plist",
+    );
     const { calls, run } = recorder({
       "launchctl print": [new Error("113"), "loaded"],
     });
@@ -549,6 +554,15 @@ describe("windows", () => {
     expect(calls.join("\n")).not.toContain("revoke");
   });
 
+  it("refuses to remove a service directory that is not an absolute .eta/service path", async () => {
+    const { api, calls } = fakeWindows();
+    const manager = windowsManager(unit, { ...options(api), home: "" });
+    await expect(manager.uninstall(program)).rejects.toThrow(
+      /unexpected service directory/,
+    );
+    expect(calls).toEqual([]);
+  });
+
   it("explains a refused stop: another account is what that means", async () => {
     const { api } = fakeWindows();
     const refusing = {
@@ -625,6 +639,13 @@ describe("windows", () => {
 });
 
 describe("choosing", () => {
+  const windows = {
+    worker: {
+      name: "io.eta.host-upgrade",
+      description: "eta host upgrade",
+    },
+  };
+
   it("gives this computer one, and the daemon none on Windows", async () => {
     const original = Object.getOwnPropertyDescriptor(process, "platform");
     try {
@@ -633,6 +654,7 @@ describe("choosing", () => {
         /no service support on win32/,
       );
       await expect(detachedRunner()).rejects.toThrow(/win32/);
+      expect((await serviceManager(unit, windows)).name).toBe("io.eta.host");
     } finally {
       Object.defineProperty(
         process,
@@ -640,6 +662,6 @@ describe("choosing", () => {
         original as PropertyDescriptor,
       );
     }
-    expect((await serviceManager(unit)).name).toBe("io.eta.host");
+    expect((await serviceManager(unit, windows)).name).toBe("io.eta.host");
   });
 });

@@ -36,6 +36,10 @@ const phoneItemWidth = "20%";
 /** An unread count over a rail or tab icon. */
 const badgeHeight = 16;
 const footerHeight = 36;
+/** Negative right margin to align a centered icon-only button's glyph with `space[16]`. */
+const collapseButtonRightInset = -(control.md - icon.md) / 2;
+/** The wordmark's own spacing, not a caption's. */
+const wordmarkTracking = 3.2;
 
 export function NavItem(props: {
   item: Destination;
@@ -80,10 +84,10 @@ export function NavItem(props: {
         width: phone() ? phoneItemWidth : "100%",
         flexShrink: 0,
         paddingHorizontal: wide()
-          ? props.compact
-            ? space[12]
-            : props.flush
-              ? space[16]
+          ? props.flush
+            ? space[16]
+            : props.compact
+              ? space[12]
               : space[8]
           : 0,
         ...(props.flush === "bottom"
@@ -109,6 +113,7 @@ export function NavItem(props: {
               : icon.md
         }
         tone={props.selected || wide() ? "ink" : "muted"}
+        testID={wide() ? `sidebar-nav-icon-${props.item[0]}` : undefined}
       />
       <Label
         variant={wide() ? (props.compact ? "small" : "body") : "caption"}
@@ -167,6 +172,7 @@ export function DesktopSidebar(
   }
   return (
     <View
+      testID="desktop-sidebar"
       style={{
         width: props.collapsed ? sizes.rail : paneWidth("sidebar"),
         height: "100%",
@@ -187,25 +193,44 @@ export function DesktopSidebar(
           flexShrink: 0,
         }}
       >
-        <Label
-          variant={props.collapsed ? "caption" : "subtitle"}
-          tone={props.collapsed ? "muted" : "ink"}
-          tracking={props.collapsed ? "caps" : undefined}
-          // design-value: the wordmark's own spacing, not a caption's
-          style={props.collapsed ? undefined : { letterSpacing: 3.2 }}
-        >
-          ETA
-        </Label>
-        <If when={!props.collapsed}>
+        <If when={props.collapsed}>
           <RailButton
-            label={text("collapseSidebar")}
+            label={text("expandSidebar")}
             icon="sidebar"
             size={control.md}
             iconSize={icon.md}
-            expanded
+            expanded={false}
             attach={attachToggle}
             onPress={toggleSidebar}
           />
+        </If>
+        <If when={!props.collapsed}>
+          <View
+            style={{
+              ...row,
+              width: "100%",
+              justifyContent: "space-between",
+            }}
+          >
+            <Label
+              variant="subtitle"
+              tone="ink"
+              style={{ letterSpacing: wordmarkTracking }}
+            >
+              ETA
+            </Label>
+            <RailButton
+              label={text("collapseSidebar")}
+              icon="sidebar"
+              size={control.md}
+              iconSize={icon.md}
+              iconTestID="sidebar-collapse-icon"
+              expanded
+              style={{ marginRight: collapseButtonRightInset }}
+              attach={attachToggle}
+              onPress={toggleSidebar}
+            />
+          </View>
         </If>
       </View>
       <If
@@ -236,17 +261,6 @@ export function DesktopSidebar(
             : {}),
         }}
       >
-        <If when={props.collapsed}>
-          <RailButton
-            label={text("expandSidebar")}
-            icon="sidebar"
-            size={control.md}
-            iconSize={icon.md}
-            expanded={false}
-            attach={attachToggle}
-            onPress={toggleSidebar}
-          />
-        </If>
         <Each of={sections}>
           {(item) => (
             <If

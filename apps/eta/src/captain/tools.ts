@@ -27,6 +27,7 @@ import {
   LLM_PROVIDER_ID,
   providerLabel,
   TASK_STATUSES,
+  TASK_WORKSPACE_MODES,
 } from "@eta/client-contracts";
 import { defineTool, text, toKernelTool, toolError } from "@eta/harness";
 import { Type } from "typebox";
@@ -363,7 +364,7 @@ export function captainSessionTools(
     const assign = defineTool({
       name: "assign_in_group",
       description:
-        "Send a visible Captain instruction to one or more members of an existing group. With no agentIds, speak to the group's steward (or its only member when it has none), like a user message without mentions; a group with several members and no steward needs agentIds. This only chats and authorizes work; the target agents create and execute their own tasks. For staged work, ask for a task tree: a parent task per stage, subtasks under it (create_task parent), and dependsOn between them (a later stage depends on the earlier stage's parent; requireDone when it must wait until the earlier work is done, not only in review).",
+        "Send a visible Captain message in an existing group and wake one or more members in chat for coordination, investigation, discussion, or questions. With no agentIds, speak to the group's steward (or its only member when it has none), like a user message without mentions; a group with several members and no steward needs agentIds. To directly create and assign tracked board tasks (or staged task trees), use `dispatch_task` instead.",
       parameters: Type.Object({
         conversationId: Type.String(),
         text: Type.String(),
@@ -390,6 +391,99 @@ export function captainSessionTools(
       },
     });
 
+    const dispatchTask = defineTool({
+      name: "dispatch_task",
+      description:
+        "Create a tracked board task directly in an existing group conversation, assign it to a non-Captain group member (or default to the group's steward / sole non-Captain member), post a visible Captain announcement in the group without waking chat replies, and enqueue its run (unless status is `backlog`). For staged work / task trees, call `dispatch_task` with `parent` and `dependsOn`. Use `assign_in_group` when you want to talk to or coordinate members in group chat instead of directly creating a task.",
+      parameters: Type.Object(
+        {
+          conversationId: Type.String({
+            description: "The group conversation id.",
+          }),
+          title: Type.String({
+            description: "A short title for the task.",
+          }),
+          description: Type.String({
+            description:
+              "What to do, what has been decided, and how it will be judged done, written for an executor running in an isolated session.",
+          }),
+          assignee: Type.Optional(
+            Type.String({
+              description:
+                "Non-Captain member of the group (name or id) to execute the task; defaults to the group's steward or sole member.",
+            }),
+          ),
+          status: Type.Optional(
+            Type.Union([Type.Literal("todo"), Type.Literal("backlog")], {
+              description:
+                "todo (default, starts immediately) or backlog (queued on board without starting).",
+            }),
+          ),
+          workspace: Type.Optional(
+            Type.Union(
+              TASK_WORKSPACE_MODES.map((mode) => Type.Literal(mode)),
+              {
+                description:
+                  "worktree or local; defaults to the conversation project's mode.",
+              },
+            ),
+          ),
+          base: Type.Optional(
+            Type.String({
+              description: "Branch, commit, or #N the worktree starts from.",
+            }),
+          ),
+          parent: Type.Optional(
+            Type.String({
+              description:
+                "Parent task number (#N) or id when dispatching a subtask.",
+            }),
+          ),
+          dependsOn: Type.Optional(
+            Type.Array(
+              Type.Object({
+                task: Type.String({
+                  description:
+                    "The task waited for: its number (#12 or 12) or id.",
+                }),
+                requireDone: Type.Optional(
+                  Type.Boolean({
+                    description:
+                      "Only done resolves it. By default in_review is enough to start.",
+                  }),
+                ),
+              }),
+            ),
+          ),
+          message: Type.Optional(
+            Type.String({
+              description:
+                "Optional visible note to post in the group chat announcing the dispatched task.",
+            }),
+          ),
+        },
+        { additionalProperties: false },
+      ),
+      execute: async (args) => {
+        try {
+          const result = await deps.service.dispatchTask(args);
+          const assigneeName =
+            result.task.assigneeAgentId === null
+              ? "unassigned"
+              : (deps.agents.get(result.task.assigneeAgentId)?.name ??
+                result.task.assigneeAgentId);
+          return text(
+            `Dispatched task #${result.task.number} "${result.task.title}" to ${assigneeName} (assignment ${result.assignment.id}; message ${result.messageId}).`,
+            result,
+          );
+        } catch (error) {
+          return toolError(
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+      },
+    });
+
     /**
      * Where a proposal's card goes: this conversation, or Captain's own conversation from a session held
      * in none (a task's, a routine run's).
@@ -405,10 +499,10 @@ export function captainSessionTools(
       name: "propose_group",
       description: [
         "Propose a new group conversation. Nothing is created yet: the proposal appears as a card in this conversation, and only the user's confirmation creates the group (adding the directory as a project first when it is not one). Every proposal needs that confirmation.",
-        "Before proposing, call list_conversations: if a suitable group already exists, use it with assign_in_group instead. A group with the same name in the same project is a conflict; the error returns that group's conversationId.",
+        "Before proposing, call list_conversations: if a suitable group already exists, use it with dispatch_task or assign_in_group instead. A group with the same name in the same project is a conflict; the error returns that group's conversationId.",
         "Directory: give projectId for an existing project, or path (absolute) plus optional machineId (default: the primary machine) for a directory that must already exist on that machine, e.g. a repository you just cloned. An agent's own workspace or an archived project is refused.",
         "memberIds needs at least one agent and must not include you. stewardId is the member who takes messages that name nobody: one of memberIds, or null for none; left out, it is the first member. Nobody is ever added to a group for that.",
-        "Several groups can be proposed in one turn; each gets its own card. Do not wait for the decision: once everything is proposed, end your turn. For each proposal the user confirms or rejects, a message in this conversation tells you the outcome and, if created, the new group's conversationId; then assign work there with assign_in_group.",
+        "Several groups can be proposed in one turn; each gets its own card. Do not wait for the decision: once everything is proposed, end your turn. For each proposal the user confirms or rejects, a message in this conversation tells you the outcome and, if created, the new group's conversationId; then dispatch tasks there with dispatch_task or coordinate with assign_in_group.",
       ].join(" "),
       parameters: Type.Object({
         name: Type.String({ description: "The group's name." }),
@@ -450,7 +544,7 @@ export function captainSessionTools(
         } catch (error) {
           if (error instanceof GroupConflictError)
             return toolError(
-              `Conflict: ${error.message}. Use that group with assign_in_group, or propose a different name.`,
+              `Conflict: ${error.message}. Use that group with dispatch_task or assign_in_group, or propose a different name.`,
             );
           return toolError(
             error instanceof Error ? error.message : String(error),
@@ -495,7 +589,7 @@ export function captainSessionTools(
       name: "propose_agent",
       description: [
         "Propose a new agent. Nothing is created yet: the proposal appears as a card in this conversation, and only the user's confirmation creates the agent, its workspace and its first instructions and persona versions. Every proposal needs that confirmation.",
-        "Before proposing, call list_persona_cards and pick the single card that fits the work best: persona must be one of those ids. Never write a card and never invent one — the agent wears the card you name.",
+        "For the built-in eta runtime, call list_persona_cards before proposing and pick the single card that fits the work best: persona must be one of those ids (never write or invent a card). External runtimes (any non-eta runtime, such as OAR or ACP) cannot carry a persona card (omit persona) and must be pinned to one concrete machineId (they cannot participate in groups or tasks on other machines).",
         "model has no default: call list_models first, then ask the user which model the agent should run with ask_user, offering the available models, and propose the one they choose.",
         "name must not be the name of an agent that already exists. purpose is one sentence: what the agent is responsible for, and when it should be retired. instructions is what it is told to do, and cannot be empty.",
         "Several agents can be proposed in one turn; each gets its own card. Do not wait for the decision: once everything is proposed, end your turn. When the user decides, you are told the outcome in that conversation as a message that starts your next turn. Only a proposal you made is reported back — an agent the user creates in the agent dialog is not yours to track.",
@@ -511,9 +605,12 @@ export function captainSessionTools(
         instructions: Type.String({
           description: "What the agent is told to do. It cannot be empty.",
         }),
-        persona: Type.String({
-          description: "An id from list_persona_cards.",
-        }),
+        persona: Type.Optional(
+          Type.String({
+            description:
+              "An id from list_persona_cards (eta runtime only; omit for external runtimes).",
+          }),
+        ),
         model: Type.String({
           description:
             "provider:modelId, chosen by the user. There is no default.",
@@ -523,16 +620,26 @@ export function captainSessionTools(
             description: `One of ${AGENT_RUNTIMES.join(", ")}, or acp.<id> for an ACP agent the host lists.`,
           }),
         ),
+        machineId: Type.Optional(
+          Type.String({
+            description:
+              "Machine id to pin this agent to (required for any non-eta runtime; omit for eta to follow the project).",
+          }),
+        ),
         plugins: Type.Optional(Type.Array(Type.String())),
       }),
       execute: async (args) => {
         try {
-          const { runtime, ...rest } = args;
+          const { runtime, machineId, ...rest } = args;
           if (runtime !== undefined && !isAgentRuntime(runtime))
             throw new Error(`unknown runtime: ${runtime}`);
           const { operation } = await deps.service.proposals.propose(
             deps.service.propose.agent,
-            { ...rest, ...(runtime === undefined ? {} : { runtime }) },
+            {
+              ...rest,
+              ...(runtime === undefined ? {} : { runtime }),
+              ...(machineId === undefined ? {} : { machineId }),
+            },
             await proposalOrigin(),
           );
           return text(
@@ -600,14 +707,17 @@ export function captainSessionTools(
       description: `Change a task's title, description or status. This does not change its creator or executor. ${
         ARCHIVED_RULE
       }`,
-      parameters: Type.Object({
-        taskId: Type.String(),
-        title: Type.Optional(Type.String()),
-        description: Type.Optional(Type.String()),
-        status: Type.Optional(
-          Type.Union(TASK_STATUSES.map((status) => Type.Literal(status))),
-        ),
-      }),
+      parameters: Type.Object(
+        {
+          taskId: Type.String(),
+          title: Type.Optional(Type.String()),
+          description: Type.Optional(Type.String()),
+          status: Type.Optional(
+            Type.Union(TASK_STATUSES.map((status) => Type.Literal(status))),
+          ),
+        },
+        { additionalProperties: false },
+      ),
       execute(args) {
         try {
           const task = deps.board.find(args.taskId);
@@ -1230,15 +1340,28 @@ export function captainSessionTools(
     const post = defineTool({
       name: "post_in_group",
       description:
-        "Post a plain message in a group conversation, as Captain, without waking anyone: no agent is named and no reply is started. Use it to share something (a routine's result the brief says to send there, a notice). To get work done, use assign_in_group instead. Only groups; not your own conversation with the user.",
+        "Post a plain message in a group conversation as Captain, waking no one. Use it to share a result or a notice. To get work done, use dispatch_task or assign_in_group instead. " +
+        "To also send it to one chat-app account (Telegram, WeChat), for something the user should hear about, give channelId (a channel's id or name) or senderId (an account's id or name); without either, nothing goes to a chat app. A channel with one account needs only channelId. An id or name that matches nothing or more than one fails and lists the candidates to retry with. A channel bound to a group needs that group as conversationId. A channel bound to your own conversation with the user takes none, and the message is only sent, not written anywhere.",
       parameters: Type.Object({
-        conversationId: Type.String(),
+        conversationId: Type.Optional(Type.String()),
         text: Type.String({ minLength: 1 }),
+        channelId: Type.Optional(Type.String({ minLength: 1 })),
+        senderId: Type.Optional(Type.String({ minLength: 1 })),
       }),
       execute: async (args) => {
         try {
           const result = await deps.service.post(args);
-          return text(`Posted (message ${result.messageId}).`, result);
+          if (result.messageId === null)
+            return text(
+              `Sent to the account's direct chat on ${result.via}. It was not written into any conversation.`,
+              result,
+            );
+          return text(
+            result.via === undefined
+              ? `Posted (message ${result.messageId}).`
+              : `Posted (message ${result.messageId}) and sent to the account's direct chat on ${result.via}.`,
+            result,
+          );
         } catch (error) {
           return toolError(
             error instanceof Error ? error.message : String(error),
@@ -1278,10 +1401,96 @@ export function captainSessionTools(
       { description: "When it runs, in timezone's wall clock" },
     );
 
+    const triggerSchema = Type.Object(
+      {
+        provider: Type.String({
+          description:
+            "Trigger provider id (e.g. 'composio', 'rss', 'webhook', 'web-monitor', 'file-watch', or 'eta-events'). Discover via list_triggers.",
+        }),
+        source: Type.String({
+          description: "External toolkit or source slug (e.g. 'github').",
+        }),
+        trigger: Type.String({
+          description: "Trigger slug (e.g. 'GITHUB_COMMIT_EVENT').",
+        }),
+        accountId: Type.Optional(
+          Type.Union([
+            Type.String({
+              description:
+                "Connected account id from list_triggers when multiple accounts exist.",
+            }),
+            Type.Null(),
+          ]),
+        ),
+        config: Type.Optional(
+          Type.Record(Type.String(), Type.Unknown(), {
+            description:
+              "Trigger parameters matching the trigger's configSchema.",
+          }),
+        ),
+        mode: Type.Optional(
+          Type.Union([
+            Type.Literal("webhook"),
+            Type.Literal("poll"),
+            Type.Null(),
+          ]),
+        ),
+        pollingIntervalMinutes: Type.Optional(
+          Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
+        ),
+      },
+      {
+        description:
+          "External event trigger configuration. Omit or set null for schedule-only routines.",
+      },
+    );
+
+    const listTriggers = defineTool({
+      name: "list_triggers",
+      description:
+        "List available external and internal event triggers from registered providers (such as Composio, built-in RSS, built-in Inbound Webhook, built-in Web Monitor, built-in File Watch, and built-in eta internal events). Shows provider status and triggers with source toolkit, trigger slug, configSchema, payloadSchema, and active connected accounts. Call this before proposing a triggered routine.",
+      parameters: Type.Object({
+        provider: Type.Optional(
+          Type.String({
+            description:
+              "Filter by provider id, e.g. 'composio', 'rss', 'webhook', 'web-monitor', 'file-watch', or 'eta-events'",
+          }),
+        ),
+        source: Type.Optional(
+          Type.String({
+            description: "Filter by toolkit/source slug, e.g. 'github'",
+          }),
+        ),
+        query: Type.Optional(
+          Type.String({
+            description: "Search keyword across name/description",
+          }),
+        ),
+        refresh: Type.Optional(
+          Type.Boolean({ description: "Refresh catalog bypassing cache" }),
+        ),
+      }),
+      execute: async (args) => {
+        try {
+          const catalog = await deps.service.routines.triggers({
+            ...(args.provider === undefined ? {} : { provider: args.provider }),
+            ...(args.source === undefined ? {} : { source: args.source }),
+            ...(args.query === undefined ? {} : { query: args.query }),
+            ...(args.refresh === undefined ? {} : { refresh: args.refresh }),
+          });
+          return text(json(catalog));
+        } catch (error) {
+          return toolError(
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+      },
+    });
+
     const listRoutines = defineTool({
       name: "list_routines",
       description:
-        "List the routines: the work you run on a schedule. Each has its id, name, schedule, time zone, whether it is enabled, its current brief and its latest runs (status and report title).",
+        "List the routines: work you run on a schedule and/or external event trigger. Each has its id, name, schedule, trigger binding, time zone, whether it is enabled, its current brief and its latest runs.",
       parameters: Type.Object({}),
       execute() {
         const routines = deps.service.routines;
@@ -1291,11 +1500,13 @@ export function captainSessionTools(
               id: routine.id,
               name: routine.name,
               schedule: routine.schedule,
+              trigger: routines.store.triggerView(routine.id) ?? null,
               timezone: routine.timezone,
               enabled: routine.enabled,
               brief: routines.store.brief(routine.id),
               runs: routines.store.runs(routine.id, 5).map((run) => ({
                 id: run.id,
+                startedBy: run.startedBy,
                 status: run.status,
                 startedAt: new Date(run.startedAt).toISOString(),
                 title: run.title,
@@ -1310,23 +1521,36 @@ export function captainSessionTools(
     const proposeRoutine = defineTool({
       name: "propose_routine",
       description: [
-        "Propose a routine: work you will do on a schedule, each time in a new session of your own with all your tools. Nothing is created yet: the proposal appears as a card in this conversation, and only the user's confirmation creates it.",
-        'Use it when the user asks for something to be done regularly ("every Monday morning, …").',
-        "brief is what each run is asked to do, written as instructions to yourself: what to check or do, and what to report. If the user wants the result sent somewhere (a group), say so in the brief; there is no other setting for it. A routine has no agent and no model: it is yours.",
+        "Propose a routine: work you will do on a schedule and/or external event trigger, each time in a new session of your own. Nothing is created yet: the proposal appears as a card in this conversation, and only the user's confirmation creates it.",
+        'Use it for recurring tasks ("every Monday morning, …") or event-driven watches ("whenever a GitHub commit lands, …"). Provide schedule, trigger, or both (at least one is required).',
+        "When configuring an event trigger, call list_triggers first to inspect exact provider/source/trigger slugs, required config fields, and connected account IDs.",
+        "brief is what each run is asked to do, written as instructions to yourself: what to check or do, and what to report. If the user wants external actions executed (or deep API reads beyond the trigger payload), delegate to an agent that holds those plugins using dispatch_task, or send results to a group.",
         "timezone is an IANA zone such as Asia/Shanghai: ask the user if you do not know theirs.",
         "Do not wait for the decision: end your turn. A message here will tell you the outcome.",
       ].join(" "),
       parameters: Type.Object({
         name: Type.String({ description: "A short name" }),
         brief: Type.String({ description: "What each run is asked to do" }),
-        schedule,
+        schedule: Type.Optional(
+          Type.Union([schedule, Type.Null()], {
+            description:
+              "Cron/clock schedule in timezone's wall clock, or null/omitted for trigger-only routines.",
+          }),
+        ),
+        trigger: Type.Optional(Type.Union([triggerSchema, Type.Null()])),
         timezone: Type.String(),
       }),
       execute: async (args) => {
         try {
           const { operation } = await deps.service.proposals.propose(
             deps.service.propose.routine,
-            args,
+            {
+              name: args.name,
+              brief: args.brief,
+              schedule: args.schedule ?? null,
+              ...(args.trigger === undefined ? {} : { trigger: args.trigger }),
+              timezone: args.timezone,
+            },
             await proposalOrigin(),
           );
           return text(
@@ -1344,19 +1568,20 @@ export function captainSessionTools(
     const updateRoutine = defineTool({
       name: "update_routine",
       description:
-        "Change a routine the user already has: rename it, rewrite its brief (written as a new version; the old ones are kept), change its schedule or time zone, or disable and enable it. Only what you give changes. Do it when the user asks you to.",
+        "Change a routine the user already has: rename it, rewrite its brief (written as a new version; the old ones are kept), change or clear its schedule or trigger, change its time zone, or disable and enable it. Only what you give changes. Do it when the user asks you to.",
       parameters: Type.Object({
         routineId: Type.String(),
         name: Type.Optional(Type.String()),
         brief: Type.Optional(Type.String()),
-        schedule: Type.Optional(schedule),
+        schedule: Type.Optional(Type.Union([schedule, Type.Null()])),
+        trigger: Type.Optional(Type.Union([triggerSchema, Type.Null()])),
         timezone: Type.Optional(Type.String()),
         enabled: Type.Optional(Type.Boolean()),
       }),
       execute: async (args) => {
         try {
           const { routineId, ...patch } = args;
-          const routine = deps.service.routines.update(routineId, patch);
+          const routine = await deps.service.routines.update(routineId, patch);
           await deps.service.audit.record({
             action: "captain.routine.update",
             actorAgentId: captain.agentId,
@@ -1367,6 +1592,8 @@ export function captainSessionTools(
               id: routine.id,
               name: routine.name,
               schedule: routine.schedule,
+              trigger:
+                deps.service.routines.store.triggerView(routine.id) ?? null,
               timezone: routine.timezone,
               enabled: routine.enabled,
               briefVersion: deps.service.routines.store.brief(routine.id)
@@ -1393,6 +1620,7 @@ export function captainSessionTools(
       readMemory,
       readAttachment,
       assign,
+      dispatchTask,
       proposeGroup,
       listModels,
       listPersonaCards,
@@ -1416,6 +1644,7 @@ export function captainSessionTools(
       requestDeleteAgent,
       recommendAcceptance,
       post,
+      listTriggers,
       listRoutines,
       proposeRoutine,
       updateRoutine,

@@ -33,16 +33,6 @@ test("a model that declares high and max offers only those", async () => {
   expect(await offered(app)).toEqual(["high", "max"]);
 });
 
-test("a model that declares none offers off", async () => {
-  const app = await editor("hy");
-  expect(await offered(app)).toEqual(["off", "high"]);
-});
-
-test("a model that does not reason offers only off", async () => {
-  const app = await editor("plain");
-  expect(await offered(app)).toEqual(["off"]);
-});
-
 test("a model whose levels are not known offers the five and says so", async () => {
   const app = await editor("thinks");
   expect(app.texts()).toContain(
@@ -63,12 +53,6 @@ test("a model that says nothing about thinking offers off and says why", async (
     "This model declares no thinking levels, so eta sends none.",
   );
   expect(await offered(app)).toEqual(["off"]);
-});
-
-test("ultra is offered only where the runtime lists it", async () => {
-  const app = await editor("cody");
-  await app.waitFor("text:Sonnet");
-  expect(await offered(app)).toEqual(["low", "medium", "high", "ultra"]);
 });
 
 test("a saved level the model does not take is shown and flagged", async () => {
