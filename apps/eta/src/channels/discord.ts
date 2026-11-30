@@ -767,13 +767,11 @@ function messageOf(
     return undefined;
   const images = (message.attachments ?? [])
     .filter((file) => file.content_type?.startsWith("image/") === true)
-    .map(
-      (file): ChannelImage => ({
-        name: file.filename,
-        contentType: file.content_type!,
-        download: download(http, file.url, file.size),
-      }),
-    );
+    .map((file): ChannelImage => ({
+      name: file.filename,
+      contentType: file.content_type!,
+      download: download(http, file.url, file.size),
+    }));
   const written = message.content ?? "";
   // The mention that called the bot is not part of what was said.
   const text =
