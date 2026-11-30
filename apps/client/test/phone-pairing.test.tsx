@@ -520,3 +520,34 @@ test("attemptedPort overrides configured port in diagnostics and alternateTailsc
   };
   expect(tailscaleDiagnosticText(probeFailedActive)).toContain("8443");
 });
+
+// A host that answers `machines.addresses` with its tailnet address alone, as 0.5.0 does, or has
+// no such call: the code is all it gives.
+for (const scenario of ["old-host", "no-addresses"]) {
+  test(`a host without routes still gives its code (${scenario})`, async () => {
+    const app = await open("./fixtures/phone-pairing.tsx", {
+      width: 1440,
+      height: 900,
+      locale: "en-US",
+      urlScheme: `eta://fixture/${scenario}-lan`,
+    });
+    await app.press("label:Connect phone");
+    await app.waitFor("label:Eta pairing code");
+    expect(app.texts()).toContain("http://192.168.1.10:8787");
+  });
+
+  test(`a host without routes that listens locally says so, with no code (${scenario})`, async () => {
+    const app = await open("./fixtures/phone-pairing.tsx", {
+      width: 1440,
+      height: 900,
+      locale: "en-US",
+      urlScheme: `eta://fixture/${scenario}`,
+    });
+    await app.press("label:Connect phone");
+    await app.waitFor(
+      "text:This host listens only on 127.0.0.1:8787, so your phone can't reach it.",
+    );
+    expect(app.count("label:Eta pairing code")).toBe(0);
+    expect(app.count("label:Check again")).toBe(1);
+  });
+}

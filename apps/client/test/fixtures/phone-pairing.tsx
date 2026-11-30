@@ -178,7 +178,7 @@ function Fixture() {
     ...prev,
     status: "open",
     ops: [
-      "machines.addresses",
+      ...(scenario.startsWith("no-addresses") ? [] : ["machines.addresses"]),
       "machines.discover",
       "machines.phoneLink",
       "machines.setTailscaleServe",
@@ -204,7 +204,10 @@ function Fixture() {
     if (action === "setTailscaleServe" && options?.timeoutMs !== undefined) {
       lastTailscaleTimeout.set(`timeoutMs=${options.timeoutMs}`);
     }
-    if (action === "addresses") return currentAddresses as T;
+    if (action === "addresses")
+      return (
+        scenario.startsWith("old-host") ? { tailnet: null } : currentAddresses
+      ) as T;
     if (action === "discover") {
       // `recheck`: the host is restarted on the tailnet once the dialog has looked the first time.
       discoverCount += 1;
@@ -230,7 +233,10 @@ function Fixture() {
     if (action === "phoneLink") {
       const given = (args ?? {}) as { url?: string };
       const url =
-        given.url ?? currentAddresses.preferredUrl ?? "http://127.0.0.1:8787";
+        given.url ??
+        (scenario.endsWith("-lan")
+          ? "http://192.168.1.10:8787"
+          : (currentAddresses.preferredUrl ?? "http://127.0.0.1:8787"));
       const token = scenario === "public-no-token" ? "" : "&token=test-tok";
       return {
         url,

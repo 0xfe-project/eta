@@ -55,6 +55,11 @@ type PairingState =
   | { kind: "limited" }
   | { kind: "ready" };
 
+/** An answer that lists the host's routes; a host on 0.5.0 gives its tailnet address alone. */
+function withRoutes(answer: MachineResults["addresses"] | undefined) {
+  return answer && "routes" in answer ? answer : undefined;
+}
+
 /** The note under a route: where a phone has to be for the address to work. */
 function routeNote(kind: MachineRouteView["kind"] | "custom"): string {
   switch (kind) {
@@ -86,12 +91,14 @@ export function PhonePairing(props: {
   const host = useHost();
   const c = colors();
   const addresses = signal<MachineResults["addresses"] | undefined>(
-    props.initialAddresses,
+    withRoutes(props.initialAddresses),
   );
   const discovery = signal<MachineResults["discover"] | undefined>(undefined);
   const tailscale = signal<TailscaleServeStatusView | undefined>(
     props.initialAddresses?.tailscaleServe,
   );
+  /** Where a host that lists no routes listens, when that is this computer only. */
+  const localAddress = signal("");
   const checking = signal(false);
   const checkProblem = signal("");
   const mode = signal<"route" | "custom">("route");
@@ -148,10 +155,11 @@ export function PhonePairing(props: {
     if (checkProblem()) return { kind: "failed", problem: checkProblem() };
     const current = addresses();
     if (!current) {
-      // A host without `machines.addresses` gives only the code.
-      if (host.can("machines.addresses") || qrBusy())
-        return { kind: "loading" };
-      return { kind: "ready" };
+      // A host that lists no routes gives only the code.
+      if (checking() || qrBusy()) return { kind: "loading" };
+      return localAddress()
+        ? { kind: "local-only", address: localAddress() }
+        : { kind: "ready" };
     }
     const preferred = reachableRoutes().find(
       (route) => route.url === current.preferredUrl,
@@ -177,6 +185,7 @@ export function PhonePairing(props: {
     qrBusy.set(true);
     qrError.set("");
     qr.set(undefined);
+    localAddress.set("");
     copied.set(false);
     if (url && isLoopbackUrl(url)) {
       qrBusy.set(false);
@@ -189,7 +198,10 @@ export function PhonePairing(props: {
         url ? { url } : {},
       );
       if (seq !== qrSeq) return;
-      if (isLoopbackUrl(link.url)) return;
+      if (isLoopbackUrl(link.url)) {
+        localAddress.set(new URL(link.url).host);
+        return;
+      }
       const image = qrCode(0, "M");
       image.addData(link.link);
       image.make();
@@ -230,7 +242,12 @@ export function PhonePairing(props: {
       if (seq !== checkSeq) return;
       checkProblem.set("");
       discovery.set(found);
-      addresses.set(next);
+      addresses.set(withRoutes(next));
+      if (!withRoutes(next)) {
+        tailscale.set(undefined);
+        void generate();
+        return;
+      }
       tailscale.set(next.tailscaleServe);
       props.onAddressesChange?.(next);
       if (mode() === "custom" && selectedUrl()) {
@@ -373,7 +390,7 @@ export function PhonePairing(props: {
                   label={uiText("tailscaleHttpsRetryPort", { port: port() })}
                   size={buttonSize()}
                   busy={tailscaleBusy() === "enabling"}
-                  disabled={tailscaleBusy() === "disabling"}
+                  disabled={tailscaleBusy() === "disabling" || checking()}
                   onPress={() => void setTailscaleServe(true, port())}
                 />
               )}
@@ -392,7 +409,7 @@ export function PhonePairing(props: {
                 }
                 size={buttonSize()}
                 busy={tailscaleBusy() === "disabling"}
-                disabled={tailscaleBusy() === "enabling"}
+                disabled={tailscaleBusy() === "enabling" || checking()}
                 onPress={() => void setTailscaleServe(false, ts()?.port)}
               />
             </If>
@@ -677,7 +694,7 @@ export function PhonePairing(props: {
           {qrError()}
         </Label>
       </If>
-      <If when={host.can("machines.addresses") && state().kind !== "loading"}>
+      <If when={state().kind !== "loading"}>
         <View
           style={{
             ...row,
