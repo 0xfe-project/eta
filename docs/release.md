@@ -70,7 +70,7 @@ Releases for `v*`:
 | `eta-host.json`            |                                | `{"version","commit","minDesktop"}`, see "Desktop app and host compatibility" |
 | `SHA256SUMS`               |                                | Checksums of everything above                                                 |
 
-The host is a single file containing the page, database migrations and CLIProxyAPI, and the manifest of the daemons released with it. The daemons are separate files: a machine downloads the one for its platform itself. They are gzip rather than zstd or xz because a bare Linux or macOS can open gzip with nothing installed (linux-x64: 111 MB as built, 46 MB gzipped, 41 MB with zstd -9, 36 MB with xz).
+The host is a single file containing the page, database migrations and CLIProxyAPI (zstd-compressed inside, unpacked on first start), and the manifest of the daemons released with it. The daemons are separate files: a machine downloads the one for its platform itself. They are gzip rather than zstd or xz because a bare Linux or macOS can open gzip with nothing installed (linux-x64: 111 MB as built, 46 MB gzipped, 41 MB with zstd -9, 36 MB with xz).
 
 `bun apps/eta/scripts/build-host.ts` on its own builds a host no release knows: it builds the daemons too and lays them out in `daemon/` beside the executable, where that host serves them from.
 
