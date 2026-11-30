@@ -662,18 +662,27 @@ function conversationTools(
     label: "comment_task",
     description:
       `Comment on a task. The comment is on its timeline and in its card, and if a run is ` +
-      `working on the task it reads the comment and carries on with it. ${
+      `working on the task it reads the comment and carries on with it. For a task in review, ` +
+      `a comment does not wake the executor unless wake is true to request more work. ${
         ARCHIVED_RULE
       }`,
     parameters: Type.Object({
       task: Type.String({ description: "The task's number (12 or #12) or id" }),
       body: Type.String({ description: "What to say" }),
+      wake: Type.Optional(
+        Type.Boolean({
+          description:
+            "Wake the executor for more work; review comments do not wake it by default",
+        }),
+      ),
     }),
     execute(args) {
       try {
         const task = taskOf(args.task);
         const archived = archivedNotice.before(task.id);
-        board.comment(task.id, args.body, actor);
+        board.comment(task.id, args.body, actor, {
+          wake: args.wake ?? task.status !== "in_review",
+        });
         return text(`Commented on #${task.number}.${archived?.after() ?? ""}`, {
           id: task.id,
         });

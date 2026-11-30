@@ -9,7 +9,7 @@ import type {
   TaskCardData,
 } from "@eta/client-contracts";
 import type { KernelTool } from "@eta/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { taskKey } from "../src/session-owner";
 import { until } from "./support/client";
 import { call, say, scriptedModels } from "./support/models";
@@ -133,6 +133,39 @@ describe("the task tools", () => {
     expect(w.rows(group.id).some((row) => row.kind === "task_card")).toBe(
       false,
     );
+  });
+
+  it("records review comments without waking unless more work is requested", async () => {
+    const { models } = script([
+      call("create_task", { title: "Review this" }),
+      call("comment_task", { task: "1", body: "Before review" }),
+      call("update_task", { task: "1", status: "in_review" }),
+      call("comment_task", { task: "1", body: "Looks good" }),
+      call("comment_task", { task: "1", body: "Please revise", wake: true }),
+      call("comment_task", { task: "1", body: "Just a note", wake: false }),
+    ]);
+    const w = await world({ models, tasks: { runs: false } });
+    const comment = vi.spyOn(w.host.product.board, "comment");
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id]);
+    await w.watch(group.id);
+    const sent = await w.send(group.id, "review the task");
+    await w.settled(group.id, sent.replies[0]!.id);
+
+    expect(comment.mock.calls.map((args) => [args[1], args[3]?.wake])).toEqual([
+      ["Before review", true],
+      ["Looks good", false],
+      ["Please revise", true],
+      ["Just a note", false],
+    ]);
+    const task = w.host.product.board.find("1")!;
+    expect(
+      w.host.product.board
+        .activity(task.id)
+        .filter((a) => a.kind === "comment")
+        .map((a) => a.body),
+    ).toEqual(["Before review", "Looks good", "Please revise", "Just a note"]);
   });
 
   it("say a dependency's history in words a model reads, though the host writes only its data", async () => {
