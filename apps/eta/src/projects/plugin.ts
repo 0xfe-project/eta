@@ -22,6 +22,7 @@ import {
   listProjectFiles,
   readProjectFile,
 } from "./files";
+import { ProjectTerminals, terminalSize } from "./terminals";
 
 export interface ProjectsDeps {
   machines: MachineStore;
@@ -68,6 +69,8 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
   return productPlugin(
     "projects",
     ({ wire }) => {
+      // A person's shell, not a session tool: nothing an agent can call.
+      const terminals = new ProjectTerminals(wire);
       const offs = [
         publish(
           wire,
@@ -177,8 +180,75 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
             ),
           };
         }),
+
+        // A person at the keyboard, not an agent. All four stay out of the
+        // queue so a key is not stuck behind another call. Only this host's
+        // own machine has a PTY; a daemon or SSH project is refused in `open`.
+        wire.handle(
+          "projects",
+          "terminalOpen",
+          (call) => {
+            const args = new Args(call);
+            const project = existing(args.string("projectId"));
+            const machine = machines.get(project.machineId);
+            if (machine === undefined) throw new Error("no such machine");
+            const size = terminalSize(
+              args.optionalInteger("cols"),
+              args.optionalInteger("rows"),
+            );
+            return {
+              result: terminals.open({
+                kind: machine.kind,
+                cwd: project.path,
+                cols: size.cols,
+                rows: size.rows,
+              }),
+            };
+          },
+          { unordered: true },
+        ),
+        wire.handle(
+          "projects",
+          "terminalInput",
+          (call) => {
+            const args = new Args(call);
+            // `string` rejects a blank value, and Enter is a newline. The field
+            // has to be present; what it contains, including whitespace, is the key.
+            const data = args.optionalString("data");
+            if (data === undefined)
+              throw new Error("projects.terminalInput needs data");
+            return {
+              result: terminals.input(args.string("terminalId"), data),
+            };
+          },
+          { unordered: true },
+        ),
+        wire.handle(
+          "projects",
+          "terminalResize",
+          (call) => {
+            const args = new Args(call);
+            return {
+              result: terminals.resize(
+                args.string("terminalId"),
+                args.integer("cols"),
+                args.integer("rows"),
+              ),
+            };
+          },
+          { unordered: true },
+        ),
+        wire.handle(
+          "projects",
+          "terminalClose",
+          (call) => ({
+            result: terminals.close(new Args(call).string("terminalId")),
+          }),
+          { unordered: true },
+        ),
       ];
       return () => {
+        terminals.dispose();
         for (const off of offs.splice(0)) off();
       };
     },

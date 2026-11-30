@@ -22,7 +22,9 @@
  * which is how a fork's builds come to follow the fork.
  *
  * The cpajs platform packages are external to the bundle: their table names every platform, the
- * install has one, and the compiled host is handed its binary by path instead.
+ * install has one, and the compiled host is handed its binary by path instead. `@lydell/node-pty`
+ * is external too: it is a Windows ConPTY addon, loaded only on Windows, and a compile must not
+ * try to pack the `.node` into the one file.
  */
 import {
   existsSync,
@@ -90,13 +92,14 @@ const entries = await writeEmbedded({
 });
 
 const externals = [
-  "darwin",
-  "win32",
-  "linux",
-  "freebsd",
-  "openbsd",
-  "netbsd",
-].flatMap((os) => ["--external", `@cpajs/${os}-*`]);
+  ...["darwin", "win32", "linux", "freebsd", "openbsd", "netbsd"].flatMap(
+    (os) => ["--external", `@cpajs/${os}-*`],
+  ),
+  "--external",
+  "@lydell/node-pty",
+  "--external",
+  "@lydell/node-pty-*",
+];
 const upstream = process.env.ETA_HOST_UPSTREAM?.trim();
 const defines = [
   `ETA_HOST_VERSION=${JSON.stringify(version)}`,

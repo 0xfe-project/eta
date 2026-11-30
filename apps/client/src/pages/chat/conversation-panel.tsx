@@ -32,6 +32,7 @@ import { taskNeedsAttention } from "../tasks/status";
 import { Proposal } from "./approvals";
 import { ConversationArtifacts } from "./artifacts/conversation-artifacts";
 import { ConversationFiles } from "./files/conversation-files";
+import { ProjectTerminal } from "./files/terminal-panel";
 import { ConversationMembers } from "./member-list";
 import { PanelTask } from "./panel-task";
 import { ContextTasks, TasksTab } from "./panel-tasks";
@@ -236,7 +237,7 @@ export function ConversationPanel(props: {
             else={
               <If when={!props.taskId}>
                 <If
-                  when={panel() === "Files" ? props.project : undefined}
+                  when={panel() === "Files" ? props.project?.id : undefined}
                   else={
                     <If
                       when={panel() === "Artifacts"}
@@ -373,13 +374,30 @@ export function ConversationPanel(props: {
                     </If>
                   }
                 >
-                  {(project) => (
-                    <ConversationFiles
-                      project={project()}
-                      machineName={remoteMachineName()}
-                      phone={phone()}
-                      onOpenFile={(path) => props.onOpenFile?.(path)}
-                    />
+                  {() => (
+                    // The id above is stable across host pushes, so this view is not
+                    // remounted when the project row is replaced. Directory browser
+                    // above; a shell under it on this computer.
+                    <View style={grow}>
+                      <View style={{ ...grow, minHeight: 0 }}>
+                        <ConversationFiles
+                          project={props.project!}
+                          machineName={remoteMachineName()}
+                          phone={phone()}
+                          onOpenFile={(path) => props.onOpenFile?.(path)}
+                        />
+                      </View>
+                      <View
+                        style={{
+                          ...grow,
+                          minHeight: 0,
+                          borderTopWidth: 1,
+                          borderColor: c().border,
+                        }}
+                      >
+                        <ProjectTerminal project={props.project!} />
+                      </View>
+                    </View>
                   )}
                 </If>
               </If>
