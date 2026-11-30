@@ -27,7 +27,6 @@ import {
   isTailscaleIpv4Address,
   isTailscaleIpv6Address,
   parseTailscaleServeRootHolders,
-  parseTailscaleServeRoutesTo,
   parseTailscaleStatus,
   probeHttpsEndpoint,
   stderrDiagnosticOf,
@@ -347,137 +346,6 @@ describe("parseTailscaleStatus and Tailscale.status", () => {
   });
 });
 
-describe("parseTailscaleServeRoutesTo", () => {
-  it("finds Serve routes that forward to the bound address, including Go proxy shorthands", () => {
-    const status = JSON.stringify({
-      TCP: {
-        "443": { HTTPS: true },
-        "7000": { TCPForward: "127.0.0.1:3773" },
-        "7001": { TCPForward: "127.0.0.2:3773" },
-        "80": { TCPForward: "unix:/run/app.sock" },
-      },
-      Web: {
-        "box.tailnet.ts.net:443": {
-          Handlers: {
-            "/eta": { Proxy: "http://127.0.0.1:3773" },
-            "/dashboard": { Proxy: "http://127.0.0.1:9000" },
-          },
-        },
-        "box.tailnet.ts.net:8443": {
-          Handlers: { "/": { Proxy: "http://127.0.0.1:5173" } },
-        },
-        "box.tailnet.ts.net:10000": {
-          Handlers: {
-            "/a": { Proxy: "http://127.0.0.2:3773" },
-            "/b": { Proxy: "http://[::1]:3773" },
-            "/c": { Proxy: "http://192.168.1.5:3773" },
-            "/d": { Proxy: "http://0.0.0.0:3773" },
-            "/e": { Proxy: "http://[::ffff:127.0.0.1]:3773" },
-            "/f": { Proxy: "http://localhost:3773" },
-            "/g": { Proxy: "3773" },
-            "/h": { Proxy: "localhost:3773" },
-            "/i": { Proxy: "http://[::]:3773" },
-            "/j": { Proxy: "http://ip6-localhost:3773" },
-            "/k": { Proxy: "http://box.1:3773" },
-            "/l": { Proxy: "http://127.1:3773" },
-            "/m": { Proxy: "unix:/run/app.sock" },
-            "/n": { Proxy: "http://user:pass@127.0.0.1:3773" },
-            "/o": { Proxy: "http://[0:0:0:0:0:ffff:7f00:1]:3773" },
-            "/p": { Proxy: "http://127.0.0.1:03773" },
-          },
-        },
-      },
-      Services: {
-        "svc:eta": {
-          Web: {
-            "eta.tailnet.ts.net:443": {
-              Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
-            },
-          },
-        },
-      },
-      Foreground: {
-        session1: { TCP: { "9000": { TCPForward: "localhost:3773" } } },
-      },
-    });
-
-    expect(
-      parseTailscaleServeRoutesTo(status, { host: "127.0.0.1", port: 3773 }),
-    ).toEqual([
-      { servePort: 7000 },
-      { servePort: 443, mount: "/eta", host: "box.tailnet.ts.net" },
-      ...(
-        [
-          ["/d", undefined],
-          ["/e", undefined],
-          ["/f", "localhost"],
-          ["/g", undefined],
-          ["/h", "localhost"],
-          ["/i", "[::]"],
-          ["/j", "ip6-localhost"],
-          ["/k", "box.1"],
-          ["/l", "127.1"],
-          ["/n", undefined],
-          ["/o", undefined],
-          ["/p", undefined],
-        ] as const
-      ).map(([mount, ambiguous]) => ({
-        servePort: 10000,
-        mount,
-        host: "box.tailnet.ts.net",
-        ...(ambiguous === undefined ? {} : { ambiguous }),
-      })),
-      {
-        servePort: 443,
-        mount: "/",
-        host: "eta.tailnet.ts.net",
-        owner: "svc:eta",
-      },
-      { servePort: 9000, ambiguous: "localhost", owner: "foreground" },
-    ]);
-
-    expect(
-      parseTailscaleServeRoutesTo(
-        JSON.stringify({
-          Web: {
-            "box:443": { Handlers: { "/": { Proxy: "http://127.0.0.1" } } },
-          },
-        }),
-        { host: "127.0.0.1", port: 80 },
-      ),
-    ).toEqual([{ servePort: 443, mount: "/", host: "box" }]);
-
-    expect(
-      parseTailscaleServeRoutesTo(
-        JSON.stringify({
-          Web: {
-            "box:443": {
-              Handlers: { "/": { Proxy: "https+insecure://127.0.0.1" } },
-            },
-          },
-        }),
-        { host: "127.0.0.1", port: 443 },
-      ),
-    ).toEqual([{ servePort: 443, mount: "/", host: "box" }]);
-
-    expect(
-      parseTailscaleServeRoutesTo("{}", { host: "127.0.0.1", port: 3773 }),
-    ).toEqual([]);
-    expect(
-      parseTailscaleServeRoutesTo("null", { host: "127.0.0.1", port: 3773 }),
-    ).toEqual([]);
-    expect(
-      parseTailscaleServeRoutesTo("not json", {
-        host: "127.0.0.1",
-        port: 3773,
-      }),
-    ).toBeUndefined();
-    expect(
-      parseTailscaleServeRoutesTo("[]", { host: "127.0.0.1", port: 3773 }),
-    ).toBeUndefined();
-  });
-});
-
 describe("parseTailscaleServeRootHolders and readServeRootHolder", () => {
   it("parses root holders across web, static, non-loopback, and TCP forwards", () => {
     const target = { host: "127.0.0.1", port: 3773 };
@@ -586,6 +454,7 @@ describe("parseTailscaleServeRootHolders and readServeRootHolder", () => {
             },
           },
         }),
+      sleep: async () => {},
     });
     expect(await deadTs.readServeRootHolder(443, target)).toBe("dead");
 
@@ -607,6 +476,51 @@ describe("parseTailscaleServeRootHolders and readServeRootHolder", () => {
     });
     expect(await staticTs.readServeRootHolder(443, target)).toBe("other");
     expect(probed).toBe(false);
+  });
+
+  it("retries loopback listener probes up to 3 attempts before classifying as dead", async () => {
+    const target = { host: "127.0.0.1", port: 3773 };
+    const otherServeStatus = JSON.stringify({
+      Web: {
+        "box.tail.ts.net:443": {
+          Handlers: { "/": { Proxy: "http://127.0.0.1:4001" } },
+        },
+      },
+    });
+
+    // Fails twice, succeeds on the 3rd attempt -> "other".
+    let flakyAttempts = 0;
+    const flakySleeps: number[] = [];
+    const flakyTs = new Tailscale({
+      run: async () => otherServeStatus,
+      hasListener: async () => {
+        flakyAttempts += 1;
+        return flakyAttempts === 3;
+      },
+      sleep: async (ms) => {
+        flakySleeps.push(ms);
+      },
+    });
+    expect(await flakyTs.readServeRootHolder(443, target)).toBe("other");
+    expect(flakyAttempts).toBe(3);
+    expect(flakySleeps).toEqual([250, 250]);
+
+    // Fails all 3 attempts -> "dead", without sleeping after the final attempt.
+    let deadAttempts = 0;
+    const deadSleeps: number[] = [];
+    const deadTs = new Tailscale({
+      run: async () => otherServeStatus,
+      hasListener: async () => {
+        deadAttempts += 1;
+        return false;
+      },
+      sleep: async (ms) => {
+        deadSleeps.push(ms);
+      },
+    });
+    expect(await deadTs.readServeRootHolder(443, target)).toBe("dead");
+    expect(deadAttempts).toBe(3);
+    expect(deadSleeps).toEqual([250, 250]);
   });
 });
 

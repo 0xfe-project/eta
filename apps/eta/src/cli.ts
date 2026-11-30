@@ -48,7 +48,8 @@ Flags:
   --token-file <path>     turn the token gate on with this file (created if missing)
   --allow-origin <o>      another page origin that may open the socket, repeatable
   --public-url <url>      the address the browser reaches this host at
-  --tailscale-serve       publish this host over Tailscale HTTPS (turns the token gate on)
+  --tailscale-serve       publish this host over Tailscale HTTPS (persists in settings, turns
+                          the token gate on; disable from Settings -> Machines)
   --tailscale-serve-port <n>
                           HTTPS port for Tailscale Serve, default 443
   --no-llm                do not load the LLM gateway
