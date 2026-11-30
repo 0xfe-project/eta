@@ -8,14 +8,17 @@ import type { AddressInfo } from "node:net";
 import type { NetworkInterfaceInfo } from "node:os";
 import type { HttpsRequestFn } from "../src/machines/tailscale";
 import { Buffer } from "node:buffer";
+import { execFile } from "node:child_process";
 import { lookup } from "node:dns/promises";
 import { EventEmitter } from "node:events";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import https from "node:https";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
   buildTailscaleHttpsBaseUrl,
@@ -1162,30 +1165,86 @@ describe("probeHttpsEndpoint", () => {
   });
 });
 
+const exec = promisify(execFile);
+const isWin = process.platform === "win32";
+
+/**
+ * The fake `tailscale` the subprocess test spawns. Production spawns the binary without a shell,
+ * and libuv on Windows cannot start a `#!/bin/sh` script (EFTYPE), so Windows gets this program
+ * compiled into a real `.exe` with `bun build --compile`; POSIX keeps the quicker shell script.
+ */
+const FAKE_TAILSCALE_PROGRAM = `import { writeSync } from "node:fs";
+const args = process.argv.slice(2);
+if (args[0] === "status") {
+  writeSync(1, '{"BackendState":"Running","Self":{"DNSName":"box.tail.ts.net.","CapMap":{"https":null}}}');
+} else if (args[0] === "serve" && args[1] === "--bg") {
+  // Emit >256KB to stdout to prove an unread pipe cannot deadlock exit. Synchronous, so the
+  // whole block is written before the process ends.
+  const block = Buffer.alloc(260 * 1024, "x");
+  for (let off = 0; off < block.length; ) off += writeSync(1, block, off);
+} else {
+  writeSync(2, "not logged in tskey-auth-real-subprocess-secret\\n");
+  process.exitCode = 9;
+}
+`;
+
+async function compileFakeTailscale(dir: string): Promise<string> {
+  const script = path.join(dir, "fake-tailscale.js");
+  const binary = path.join(dir, "fake-tailscale.exe");
+  writeFileSync(script, FAKE_TAILSCALE_PROGRAM);
+  await exec("bun", ["build", "--compile", script, "--outfile", binary]);
+  return binary;
+}
+
+function writeFakeTailscaleScript(dir: string): string {
+  const script = path.join(dir, "fake-tailscale.sh");
+  writeFileSync(
+    script,
+    [
+      "#!/bin/sh",
+      'if [ "$1" = "status" ]; then',
+      '  printf \'{"BackendState":"Running","Self":{"DNSName":"box.tail.ts.net.","CapMap":{"https":null}}}\'',
+      "  exit 0",
+      "fi",
+      'if [ "$1" = "serve" ] && [ "$2" = "--bg" ]; then',
+      "  # Emit >256KB to stdout to prove an unread pipe cannot deadlock exit.",
+      "  dd if=/dev/zero bs=1024 count=260 2>/dev/null | LC_ALL=C tr '\\0' 'x'",
+      "  exit 0",
+      "fi",
+      'echo "not logged in tskey-auth-real-subprocess-secret" >&2',
+      "exit 9",
+    ].join("\n"),
+  );
+  chmodSync(script, 0o755);
+  return script;
+}
+
+/** Retries brief locks Windows leaves on a just-exited child's executable. */
+async function removeWithRetry(target: string): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rm(target, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (
+        !isWin ||
+        (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY") ||
+        attempt >= 20
+      )
+        throw error;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+}
+
 describe("subprocess execution", () => {
   it("drains large serve stdout and strips raw stderr secrets on non-zero exit", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "eta-ts-test-"));
-    const script = path.join(dir, "fake-tailscale.sh");
-    writeFileSync(
-      script,
-      [
-        "#!/bin/sh",
-        'if [ "$1" = "status" ]; then',
-        '  printf \'{"BackendState":"Running","Self":{"DNSName":"box.tail.ts.net.","CapMap":{"https":null}}}\'',
-        "  exit 0",
-        "fi",
-        'if [ "$1" = "serve" ] && [ "$2" = "--bg" ]; then',
-        "  # Emit >256KB to stdout to prove an unread pipe cannot deadlock exit.",
-        "  dd if=/dev/zero bs=1024 count=260 2>/dev/null | LC_ALL=C tr '\\0' 'x'",
-        "  exit 0",
-        "fi",
-        'echo "not logged in tskey-auth-real-subprocess-secret" >&2',
-        "exit 9",
-      ].join("\n"),
-    );
-    chmodSync(script, 0o755);
-
     try {
+      const script = isWin
+        ? await compileFakeTailscale(dir)
+        : writeFakeTailscaleScript(dir);
       const ts = new Tailscale({ binary: script });
       expect(ts.installed).toBe(true);
       await ts.ensureServe({ localPort: 4444 });
@@ -1203,7 +1262,8 @@ describe("subprocess execution", () => {
       expect(err.diagnostic).toBe("not-logged-in");
       assertCarriesNoSecret(err, "tskey-auth-real-subprocess-secret");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      await removeWithRetry(dir);
     }
-  });
+    // `bun build --compile` takes a while on a cold Windows runner.
+  }, 120_000);
 });
