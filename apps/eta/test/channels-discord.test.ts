@@ -697,6 +697,17 @@ describe("reading", () => {
   });
 });
 
+/**
+ * Ticks until the channel reports an error. The Gateway gives up a connection a moment after it is
+ * dropped (a reconnect delay, then the refused attempt), and one tick only waits for a long poll,
+ * so on a slow machine a single tick can come first.
+ */
+const erred = async (t: Awaited<ReturnType<typeof setup>>, id: string) =>
+  await until(async () => {
+    await t.channels.tick();
+    return t.view(id).status === "error";
+  });
+
 describe("keeping the connection", () => {
   /** A channel that is reading, with one message written so far. */
   async function reading() {
@@ -784,7 +795,7 @@ describe("keeping the connection", () => {
     const { t, channel } = await reading();
     t.gw.state.connect = "refuse";
     t.gw.sockets[0]!.drop(1006);
-    await t.channels.tick();
+    await erred(t, channel.id);
     expect(t.view(channel.id)).toMatchObject({ status: "error" });
     expect(t.view(channel.id).lastError).toMatch(
       /connection lost \(code 1006\)/,
@@ -1180,7 +1191,7 @@ describe("the command menu", () => {
 
   it("holds a command for each member of the group, and sets the menu again on a new connection", async () => {
     const t = await setup();
-    await t.withMembers(["Ada", "Forge"]);
+    const { channel } = await t.withMembers(["Ada", "Forge"]);
     expect(menu(t)[0]!.map((command) => command.name)).toEqual([
       "help",
       "pending",
@@ -1190,7 +1201,7 @@ describe("the command menu", () => {
     // A connection that cannot be mended ends the session; the one opened after the backoff sets the same menu.
     t.gw.state.connect = "refuse";
     t.gw.sockets.at(-1)!.drop(1006);
-    await t.channels.tick();
+    await erred(t, channel.id);
     t.gw.state.connect = "ok";
     t.clock.now += 1_001;
     await t.channels.tick();
