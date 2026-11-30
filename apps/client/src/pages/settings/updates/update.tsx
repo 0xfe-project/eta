@@ -29,6 +29,8 @@ export function UpdateSettings(props: {
     if (hostCanCheck()) void refresh();
     if (appCanCheck()) void app.check();
   };
+  // The Host row checks itself on opening; this app's row checks with it.
+  if (appCanCheck()) void app.check();
   return (
     <View style={grow}>
       <GroupHeading title={uiText("update")} phone={phone()}>
