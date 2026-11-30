@@ -6,7 +6,7 @@ import type { MemoryApi, MemorySection } from "./memory";
 import type { Linker, Realm } from "./realm";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as vm from "node:vm";
@@ -435,7 +435,7 @@ export function mountModules(
       const env = layers?.get(layer);
       if (env === undefined) continue;
       const dir = dirname(env.path);
-      if (from === env.path || from.startsWith(`${dir}/`)) return dir;
+      if (from === env.path || from.startsWith(`${dir}${sep}`)) return dir;
     }
     return options.root;
   }
