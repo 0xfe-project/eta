@@ -167,28 +167,28 @@ async function remote(respond: Parameters<typeof room>[0]) {
 
 describe("a task run", () => {
   it("reads only its currently linked group and checks membership on each call", async () => {
-    let r!: Room;
+    const context: { room?: Room } = {};
     let taskId = "";
     let nextGroup = "";
     let outsideGroup = "";
     const results: string[] = [];
-    r = await room((request) => {
+    const r = await room((request) => {
       if (!isRun(request)) return say("ok");
       if (request.lastRole === "toolResult") {
         results.push(request.last);
         if (results.length > 4) return say("finished");
         if (results.length === 1)
-          r.w.host.product.board.link(taskId, nextGroup, {
+          context.room!.w.host.product.board.link(taskId, nextGroup, {
             kind: "user",
             agentId: null,
           });
         if (results.length === 2)
-          r.w.host.product.board.link(taskId, outsideGroup, {
+          context.room!.w.host.product.board.link(taskId, outsideGroup, {
             kind: "user",
             agentId: null,
           });
         if (results.length === 3)
-          r.w.host.product.board.link(taskId, null, {
+          context.room!.w.host.product.board.link(taskId, null, {
             kind: "user",
             agentId: null,
           });
@@ -197,6 +197,7 @@ describe("a task run", () => {
       }
       return call("conversation_info", {});
     });
+    context.room = r;
     const bob = await r.w.agent("Bob");
     const next = await r.w.group(r.project.id, [r.ada.id, bob.id], "second");
     const outside = await r.w.group(r.project.id, [bob.id], "private");
