@@ -786,7 +786,11 @@ describe("keeping the connection", () => {
     const { t, channel } = await reading();
     t.gw.state.connect = "refuse";
     t.gw.sockets[0]!.drop(1006);
-    await t.channels.tick();
+    // The gateway tries a few times before it gives up, so the error comes on a later round.
+    await until(async () => {
+      await t.channels.tick();
+      return t.view(channel.id).status === "error";
+    });
     expect(t.view(channel.id)).toMatchObject({ status: "error" });
     expect(t.view(channel.id).lastError).toMatch(
       /connection lost \(code 1006\)/,
