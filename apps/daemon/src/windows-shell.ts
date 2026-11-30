@@ -234,16 +234,17 @@ class Shell {
   }
 
   /** Reaches the host's stop channel; false when it is not listening yet. */
-  #tell(): Promise<boolean> {
-    return new Promise((resolve) => {
-      const socket = connect(this.#pipe, () => {
-        socket.write("stop\n", () => {
-          socket.end();
-          resolve(true);
-        });
-      });
-      socket.on("error", () => resolve(false));
-    });
+  async #tell(): Promise<boolean> {
+    try {
+      const socket = connect({ path: this.#pipe });
+      await socket.opened;
+      const writer = socket.writable.getWriter();
+      await writer.write(new TextEncoder().encode("stop\n"));
+      await writer.close();
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /**
