@@ -977,18 +977,17 @@ export class ChannelService {
     // The name the user gave comes before the one the platform reports.
     const senderName =
       record.senderNames[message.senderId] ?? message.senderName;
+    // With no name but the id (WeChat's default, or a Telegram sender with no name) the id is written bare.
+    const sender =
+      senderName === message.senderId || senderName.trim() === ""
+        ? message.senderId
+        : JSON.stringify(nameOf(senderName));
     await this.#options.deliver({
       conversationId,
       clientId: `channel-${reader.id}-${message.id}`,
       images: input.images,
       mentions: input.mentions,
-      text: externalText(
-        record.platform,
-        record.name,
-        message.senderId,
-        senderName,
-        input.text,
-      ),
+      text: externalText(record.platform, record.name, sender, input.text),
       data: {
         channel: {
           channelId: reader.id,
@@ -2000,28 +1999,23 @@ function nameOf(raw: string, max = MAX_SENDER_NAME): string {
 
 /**
  * What the agent reads. The first line is the host's, a Markdown quote: the platform, the channel
- * (the account's name as the user gave it), and who sent it, by the name they chose (quoted, it is
- * theirs to make up) and the platform's id. A platform that gives no name but the id (WeChat) has the
- * id once, with no name before it. An empty line follows, so the header stays apart from the text,
+ * (the account's name as the user gave it), and who sent it, as one name: the one the user or the
+ * platform gave (quoted, it is theirs to make up), or the platform's id when there is no name
+ * (WeChat's default). An empty line follows, so the header stays apart from the text,
  * which comes after it as the sender wrote it. A line in the text made to look like this header is not the first line, and `data.channel`,
  * which only the host writes, names the channel.
  */
 function externalText(
   platform: string,
   channelName: string,
-  senderId: string,
-  senderName: string,
+  sender: string,
   text: string,
 ): string {
   const body = text
     .split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/)
     .map((line) => line.replaceAll(/\p{Cc}/gu, " "))
     .join("\n");
-  const from =
-    senderName === senderId
-      ? senderId
-      : `${JSON.stringify(nameOf(senderName))} (id ${senderId})`;
-  return `> ${platform} · account ${nameOf(channelName, MAX_NAME)} · from ${from}\n\n${body}`;
+  return `> ${platform} · account ${nameOf(channelName, MAX_NAME)} · from ${sender}\n\n${body}`;
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {

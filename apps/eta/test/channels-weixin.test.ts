@@ -538,6 +538,19 @@ describe("reading", () => {
     expect(header).not.toContain("(id ");
   });
 
+  it("writes the name the user gave in the header, with no id", async () => {
+    const t = await setup();
+    await t.add({ senderNames: { [ANN]: "Ann Lee" } });
+    await t.channels.tick();
+    t.gw.push(dm(1, ANN, "hello"));
+    await t.channels.tick();
+    await until(() => t.external().length === 1);
+    const [header] = t.external()[0]!.text.split("\n");
+    expect(header).toBe('> weixin · account My WeChat · from "Ann Lee"');
+    expect(header).not.toContain(ANN);
+    expect(header).not.toContain("(id ");
+  });
+
   it("leaves out what is not a private text: other items, bot messages, groups, a message with no id", async () => {
     const t = await setup();
     const channel = await t.add();
