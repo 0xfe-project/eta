@@ -21,7 +21,10 @@ const SCRIPT_EXEMPTIONS: Record<RequiredScript, Record<string, string>> = {
   },
 };
 
-const ESLINT_EXEMPTIONS: Record<string, string> = {};
+/** The repository's linter (oxlint through `scripts/lint.ts`), as a workspace's lint script calls it. */
+const LINTER = /\bscripts\/lint\.ts\b/;
+
+const LINT_EXEMPTIONS: Record<string, string> = {};
 
 const CANONICAL_TURBO_TASKS = [
   "build",
@@ -208,7 +211,7 @@ describe("workspace check coverage contract", () => {
     ).toEqual([]);
   });
 
-  it("ensures every TypeScript workspace runs eslint in its lint script", () => {
+  it("ensures every TypeScript workspace runs the linter in its lint script", () => {
     const workspaces = listWorkspaces();
     const byDir = new Map(workspaces.map((w) => [w.dir, w.pkg]));
 
@@ -219,20 +222,20 @@ describe("workspace check coverage contract", () => {
         walkFiles(absDir, (rel) => TS_FILE_PATTERN.test(rel), dir).length > 0;
       if (!isTs) continue;
       const lint = pkg.scripts?.lint ?? "";
-      if (!/\beslint\b/.test(lint)) {
-        const reason = ESLINT_EXEMPTIONS[dir];
+      if (!LINTER.test(lint)) {
+        const reason = LINT_EXEMPTIONS[dir];
         expect(
           reason?.trim().length ?? 0,
-          `${dir} is TypeScript but scripts.lint (${JSON.stringify(lint)}) skips eslint`,
+          `${dir} is TypeScript but scripts.lint (${JSON.stringify(lint)}) skips the linter`,
         ).toBeGreaterThan(0);
       }
     }
 
-    for (const [dir, reason] of Object.entries(ESLINT_EXEMPTIONS)) {
+    for (const [dir, reason] of Object.entries(LINT_EXEMPTIONS)) {
       expect(reason.trim().length).toBeGreaterThan(0);
       const pkg = byDir.get(dir);
       expect(pkg).toBeDefined();
-      expect(/\beslint\b/.test(pkg?.scripts?.lint ?? "")).toBe(false);
+      expect(LINTER.test(pkg?.scripts?.lint ?? "")).toBe(false);
     }
   });
 
