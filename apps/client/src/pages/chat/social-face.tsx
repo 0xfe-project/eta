@@ -15,7 +15,7 @@ const kept = new WeakMap<Host, Map<string, ReturnType<typeof fresh>>>();
 
 /**
  * A sender's picture and name on the platform, which the host fetches and keeps (the client never
- * sees the bot token or Telegram's file address). Null until it comes, and for good when the ask
+ * sees the bot token or the platform's file address). Null until it comes, and for good when the ask
  * fails: the host remembers a failure for a minute, and a message list must not ask again for
  * every message. WeChat gives neither, so it is not asked.
  */
@@ -36,7 +36,7 @@ function senderProfile(
     const slot = fresh();
     profile = slot;
     byKey.set(key, slot);
-    if (platform === "telegram")
+    if (platform !== "weixin")
       untracked(() => {
         host
           .call<Profile>("channels", "senderAvatar", { channelId, senderId })

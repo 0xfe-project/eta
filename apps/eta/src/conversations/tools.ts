@@ -87,7 +87,8 @@ export function conversationTools(
     description:
       "Hand a file to the user. It appears in this conversation as a message from you: an image is " +
       "shown as a picture, anything else as a file. When this turn was started by a message from a " +
-      "chat app, the file is also sent to that sender's direct chat, and nowhere else; " +
+      "chat app, the file is also sent back to where that message came from (the server channel when it " +
+      "was written in one, else the sender's direct chat), and nowhere else; " +
       "for any other turn it stays in the conversation, and the result says so. The path is " +
       "absolute, or relative to the project directory. Any file on the machine eta runs on that " +
       "eta can read can be sent; directories and empty files are refused. At most 20 MB. How the chat app " +

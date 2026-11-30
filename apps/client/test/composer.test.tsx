@@ -262,6 +262,49 @@ test("a queued message waits above the box and pulls back above the draft", asyn
   await app.waitFor(sent(["alpha", "earlier\n\ncurrent", "queue", []]));
 });
 
+test("a queued message shows the files it carries, in the card and to a screen reader", async () => {
+  const app = await fixture();
+  await app.press("label:Queue one with files");
+  expect(app.shows("label:Attachment shot.png · 1.0 KB")).toBe(true);
+  expect(app.shows("label:Attachment notes.pdf · 2.0 KB")).toBe(true);
+  expect(
+    app.shows("label:Queued message: earlier · attached: shot.png, notes.pdf"),
+  ).toBe(true);
+  expect(
+    app.shows(
+      "label:Pull back into the box: earlier · attached: shot.png, notes.pdf",
+    ),
+  ).toBe(true);
+});
+
+test("a queued message comes back into the box with its files, and goes again", async () => {
+  const app = await fixture();
+  await app.type(input, "current");
+  await app.press("label:Queue one with files");
+  await app.press(
+    "label:Pull back into the box: earlier · attached: shot.png, notes.pdf",
+  );
+  expect(
+    app.shows("label:Queued message: earlier · attached: shot.png, notes.pdf"),
+  ).toBe(false);
+  expect(screen(app)).toContain("earlier");
+  await app.keyboard.press("enter");
+  await app.waitFor(
+    sent(["alpha", "earlier\n\ncurrent", "queue", ["file-shot", "file-notes"]]),
+  );
+});
+
+test("a send that failed shows the files it carries, in the card and to a screen reader", async () => {
+  const app = await fixture();
+  await app.paste(input, { files: ["test/fixtures/pixel.png"] });
+  await app.waitFor("label:View picture pixel.png · 0.0 KB");
+  await app.type(input, "retry");
+  await app.keyboard.press("enter");
+  await app.waitFor("label:Retry");
+  expect(app.shows("label:Attachment pixel.png · 1 B")).toBe(true);
+  expect(app.shows("label:Not sent: retry · attached: pixel.png")).toBe(true);
+});
+
 test("a queued message the host had already handed on stays out of the box", async () => {
   const app = await fixture();
   await app.type(input, "current");

@@ -162,6 +162,40 @@ test("sending the conversation to the senders is off at first, and is added only
   expect(called(second, "add")[0]).toContain('"mirror":true');
 });
 
+test("answering in server channels is offered for Discord only, off at first, and added only when it is turned on", async () => {
+  const guilds = "label:Answer in server channels";
+  const app = await form();
+  expect(app.shows(guilds)).toBe(false);
+  await choose(app, "Discord");
+  expect(app.shows(guilds)).toBe(true);
+  await app.type("label:Name", "Ops");
+  await app.type("label:Bot token", "dc-token");
+  await app.press("label:Add channel");
+  await app.waitUntil(() => called(app, "add").length === 1);
+  expect(called(app, "add")[0]).toContain('"platform":"discord"');
+  expect(called(app, "add")[0]).not.toContain("guilds");
+
+  const second = await form();
+  await choose(second, "Discord");
+  await second.press(guilds);
+  await second.type("label:Name", "Ops");
+  await second.type("label:Bot token", "dc-token");
+  await second.press("label:Add channel");
+  await second.waitUntil(() => called(second, "add").length === 1);
+  expect(called(second, "add")[0]).toContain('"guilds":true');
+
+  const third = await form();
+  await choose(third, "Discord");
+  await third.press(guilds);
+  await choose(third, "Telegram");
+  expect(third.shows(guilds)).toBe(false);
+  await third.type("label:Name", "Ops");
+  await third.type("label:Bot token", "tg-token");
+  await third.press("label:Add channel");
+  await third.waitUntil(() => called(third, "add").length === 1);
+  expect(called(third, "add")[0]).not.toContain("guilds");
+});
+
 test("choosing the other language from the menu is what is added", async () => {
   const app = await form();
   await chooseLanguage(app, "中文");
