@@ -72,6 +72,7 @@ const directories: Record<string, ProjectDirectoryListing> = {
       { name: ".gitignore", path: ".gitignore", kind: "file", hidden: true },
       { name: "logo.bin", path: "logo.bin", kind: "file" },
       { name: "README.md", path: "README.md", kind: "file" },
+      { name: "GUIDE.md", path: "GUIDE.md", kind: "file" },
     ],
   },
   src: {
@@ -84,12 +85,34 @@ const directories: Record<string, ProjectDirectoryListing> = {
   },
 };
 
+const guide = `<p align="center">
+  <img src="public/Eta-Banner.png" alt="banner" />
+</p>
+
+<p align="center">
+  <strong>bold</strong> and <a href="https://example.com">a link</a> and <code>snippet</code>
+</p>
+
+<h2 align="center">Title</h2>
+
+<script>alert(1)</script>
+<p onclick="alert(2)">visible</p>
+<a href="javascript:alert(3)">bad</a>
+`;
+
 const files: Record<string, ProjectFileContent> = {
   "README.md": {
     kind: "text",
     path: "README.md",
     text: "# Rivus\nWorkspace readme.\n",
     size: 26,
+    truncated: false,
+  },
+  "GUIDE.md": {
+    kind: "text",
+    path: "GUIDE.md",
+    text: guide,
+    size: guide.length,
     truncated: false,
   },
   "src/app.ts": {

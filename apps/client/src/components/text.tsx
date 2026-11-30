@@ -1,4 +1,9 @@
-import type { TextViewDocument, TextViewSelectionEvent } from "nsh/base";
+import type { JSX } from "nsh";
+import type {
+  TextViewDocument,
+  TextViewImage,
+  TextViewSelectionEvent,
+} from "nsh/base";
 import type { TextVariant } from "./theme";
 import { TextView } from "nsh/base";
 import { selectShown, takeShownCopies } from "./eta-editor/shown-selection";
@@ -38,6 +43,12 @@ export function Markdown(props: {
     after?: number;
   };
   onSelectionChange?: (event: TextViewSelectionEvent) => void;
+  /** Read HTML in the markdown. Off, tags show as text. A caller that turns
+   * it on has already removed scripts, event handlers, and active URLs. */
+  html?: boolean;
+  /** Draws images in place of the default. The file preview uses it so a
+   * project-relative `src` is a placeholder, not a failed load. */
+  renderImage?: (value: TextViewImage) => JSX.Element;
 }) {
   const c = colors();
   const fonts = Fonts();
@@ -72,7 +83,7 @@ export function Markdown(props: {
     <TextView
       markdown={props.value}
       document={props.document}
-      options={{ html: false, streaming: props.streaming }}
+      options={{ html: props.html === true, streaming: props.streaming }}
       selectable
       onSelectionChange={(event) => {
         selectShown(self, event.text, () => event.text);
@@ -115,6 +126,7 @@ export function Markdown(props: {
         link: { color: c().blue },
       }}
       codeBlockActions={[{ id: "copy" }]}
+      {...(props.renderImage ? { renderImage: props.renderImage } : {})}
     />
   );
 }

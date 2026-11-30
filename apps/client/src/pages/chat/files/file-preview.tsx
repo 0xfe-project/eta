@@ -3,8 +3,9 @@ import type {
   ProjectResults,
   ProjectView,
 } from "@eta/client-contracts";
+import type { TextViewImage } from "nsh/base";
 import type { Layout } from "../../../components";
-import { cleanup, computed, effect, signal, View } from "nsh";
+import { cleanup, computed, effect, Image, signal, View } from "nsh";
 import {
   Button,
   colors,
@@ -25,12 +26,44 @@ import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { CopyButton } from "../../../ui";
 import { fencedCode, formatFileSize, languageForPath } from "./format";
+import { remoteImageSrc, sanitizePreviewMarkdown } from "./html";
 import { codeLanguage, previewKind } from "./preview";
 
 /** Desktop preview modal height. */
 const previewHeight = "80%" as const;
+/** Cap on a remote image in the preview, taller than a banner and still on the grid. */
+const previewImageMaxHeight = 280;
 /** Leading window read by the host for large text files (matches `MAX_PREVIEW_BYTES`). */
 const maxPreviewBytes = 256 * 1024;
+
+/**
+ * A remote image loads. A project-relative one (`public/Eta-Banner.png`) has no
+ * bytes on this preview, so its alt stands in and the paragraph around it stays.
+ */
+function PreviewImage(props: { image: TextViewImage }) {
+  const src = remoteImageSrc(props.image.src);
+  if (src) {
+    return (
+      <Image
+        accessibilityLabel={props.image.alt || undefined}
+        src={src}
+        fadeDuration={0}
+        style={{
+          width: props.image.width,
+          height: props.image.height,
+          maxWidth: "100%",
+          maxHeight: previewImageMaxHeight,
+          objectFit: "contain",
+        }}
+      />
+    );
+  }
+  return (
+    <Label variant="small" tone="muted">
+      {props.image.alt || uiText("imageUnavailable")}
+    </Label>
+  );
+}
 
 /** Read-only modal preview for one file inside a project. */
 export function ProjectFilePreview(props: {
@@ -251,7 +284,12 @@ function TextPreview(props: {
               />
             }
           >
-            <Markdown value={props.text} dense />
+            <Markdown
+              value={sanitizePreviewMarkdown(props.text)}
+              html
+              dense
+              renderImage={(image) => <PreviewImage image={image} />}
+            />
           </If>
         </View>
       </SmoothScroll>
