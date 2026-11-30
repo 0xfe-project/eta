@@ -14,8 +14,8 @@ import {
 } from "../../src/services/process-detail";
 
 // Ada's reply at work (a thought, words, eight calls of five kinds) and Settings › Appearance
-// beside it to switch how much of its process shows; the run can call once more, or be one
-// that only thought.
+// beside it to switch how much of its process shows; the run can call once more, be one
+// that only thought, or one that only writes.
 
 const at = Date.UTC(2026, 10, 21, 9, 30);
 
@@ -88,6 +88,15 @@ const thoughtOnly = [
   row(2, {
     role: "assistant",
     content: [{ type: "thinking", thinking: "Look at the provider config." }],
+  }),
+];
+
+/** A run that so far only writes. */
+const wordsOnly = [
+  briefing,
+  row(2, {
+    role: "assistant",
+    content: [{ type: "text", text: "The key in .env has expired." }],
   }),
 ];
 
@@ -169,6 +178,7 @@ function Fixture() {
                 onPress={() => show([...rows, oneMore])}
               />
               <Button label="Only thought" onPress={() => show(thoughtOnly)} />
+              <Button label="Only words" onPress={() => show(wordsOnly)} />
             </View>
             <View style={{ width: 420 }}>
               <Appearance

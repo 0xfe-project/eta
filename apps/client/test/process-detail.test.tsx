@@ -25,7 +25,9 @@ test("Process detail switches a shown reply between its count row, its steps, an
   await app.press("text:Brief");
   await app.waitUntil(() => !app.shows("label:Thinking"));
   expect(app.shows(tally)).toBe(true);
-  expect(app.shows(note)).toBe(false);
+  // The words stay, as they come: the rest of the run is only counted.
+  expect(app.shows(note)).toBe(true);
+  expect(app.texts().some((text) => text.includes("cat .env"))).toBe(false);
   expect(app.enabled("Stop")).toBe(true);
 
   await app.press("label:Process detail");
@@ -96,3 +98,22 @@ for (const [width, row] of [
     await brief(app);
     await app.waitFor(row);
   });
+
+test("a reply that only writes shows its words in Brief as they come", async () => {
+  const app = await open(fixture, size);
+  await app.press("Only words");
+  await app.waitFor("Process · 1 step");
+  await brief(app);
+  expect(app.shows("The key in .env has expired.")).toBe(true);
+  expect(app.shows("Process · 1 step")).toBe(true);
+  expect(app.enabled("Stop")).toBe(true);
+});
+
+test("a run that only thought shows no window body in Brief", async () => {
+  const app = await open(fixture, size);
+  await app.press("Only thought");
+  await app.waitFor("Process · 1 step");
+  await brief(app);
+  expect(app.shows("label:Note")).toBe(false);
+  expect(app.shows("Look at the provider config.")).toBe(false);
+});

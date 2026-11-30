@@ -267,10 +267,9 @@ export function Message(props: {
   const process = signal(false);
   /** The live process window can be collapsed by the reader. */
   const processCollapsed = signal(false);
-  /** Brief: the live process window is its count row alone, with nothing to open. */
+  /** Brief: the live process window is its count row and the words written so far, with nothing to open. */
   const processDetail = ProcessDetails();
   const brief = () => processDetail.detail() === "brief";
-  const stepsShown = () => !brief() && !processCollapsed();
   const item = () => props.item;
   let action: ViewRef | undefined;
   let reply: ViewRef | undefined;
@@ -322,6 +321,15 @@ export function Message(props: {
       runFromOf(item().data),
     );
   };
+  /**
+   * The steps the live window lists. Brief lists only the words: while the reply works they are
+   * in the window (nobody can tell yet which are the answer), so without them Brief would show
+   * nothing written until the end.
+   */
+  const shownSteps = () =>
+    brief() ? steps().filter((step) => step.type === "text") : steps();
+  const stepsShown = () =>
+    brief() ? shownSteps().length > 0 : !processCollapsed();
   /** The steps a count says: a trace of an insert is not one. */
   const stepCount = () =>
     steps().filter((step) => step.type !== "steer").length;
@@ -894,7 +902,7 @@ export function Message(props: {
           }
         >
           {/* The reply at work: the whole run in a collapsible window, words included, with the
-           * member's Stop. Its 176px body is kept from the start (unless collapsed), so what comes
+           * member's Stop. Its 176px body is kept from the start (unless collapsed; Brief lists only the words, at their height), so what comes
            * in moves nothing below it. */}
           <View
             testID="process-window"
@@ -995,12 +1003,22 @@ export function Message(props: {
                 }}
               />
             </View>
-            <If when={stepsShown()}>
-              <ProcessWindow height={processWindowHeight}>
-                <Each of={steps()} key={(step) => step.id}>
-                  {(step) => <ProcessStep value={step()} />}
-                </Each>
-              </ProcessWindow>
+            <If
+              when={brief()}
+              else={
+                <If when={stepsShown()}>
+                  <ProcessWindow height={processWindowHeight}>
+                    <Each of={steps()} key={(step) => step.id}>
+                      {(step) => <ProcessStep value={step()} />}
+                    </Each>
+                  </ProcessWindow>
+                </If>
+              }
+            >
+              {/* Brief: the words as they come, at their own height. */}
+              <Each of={shownSteps()} key={(step) => step.id}>
+                {(step) => <ProcessStep value={step()} />}
+              </Each>
             </If>
           </View>
           {/* The whole run, in the panel a task run is read in. Before the
