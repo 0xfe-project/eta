@@ -70,7 +70,7 @@ import { Widget, widgetFrom } from "./widgets/widget";
 
 /** Every block of a reply (process, text, widget, artifact, question, time)
  * sits this far from the next, on every screen size. */
-const replyBlockGap = 8;
+export const replyBlockGap = 8;
 
 /** A reply at work keeps this height, however much it writes. */
 const processWindowHeight = 176;
@@ -329,6 +329,13 @@ export function Message(props: {
     Array.isArray(item().data.attachments)
       ? (item().data.attachments as AttachmentView[])
       : [];
+  /** What a finished reply shows: its words, or only its files (a `send_file` with no caption). */
+  const shownAnswer = () => {
+    if (active() || item().status === "failed") return undefined;
+    return item().text || attached().length > 0
+      ? { text: item().text }
+      : undefined;
+  };
   /** The members as a message's text names them (`@label`), for its mentions. */
   const mentionRefs = () => {
     const named = props.members.map((member) => ({
@@ -1000,8 +1007,8 @@ export function Message(props: {
         <If
           when={review()}
           else={
-            <If when={answer()}>
-              {(text) => (
+            <If when={shownAnswer()}>
+              {(finished) => (
                 <View
                   testID="reply-answer"
                   ref={(node) => {
@@ -1010,7 +1017,11 @@ export function Message(props: {
                   style={{ paddingHorizontal: space[2] }}
                 >
                   <chatText.View
-                    text={{ text: text(), mentions: mentionRefs() }}
+                    text={{
+                      text: finished().text,
+                      mentions: mentionRefs(),
+                      files: attached(),
+                    }}
                     plugins={shown}
                     label={uiText("replyOf", {
                       name: host.agent(item().agentId)?.name ?? uiText("agent"),

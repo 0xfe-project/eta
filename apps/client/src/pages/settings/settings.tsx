@@ -1,4 +1,8 @@
-import type { AcpMachineList, ProviderSummary } from "@eta/client-contracts";
+import type {
+  AcpMachineList,
+  ChannelView,
+  ProviderSummary,
+} from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
 import type { Layout } from "../../components";
 import type { HostAddress } from "../../services/host";
@@ -25,6 +29,7 @@ import { useLoadState } from "../../services/load-status";
 import { AgentEditor } from "./agents/editor";
 import { Appearance } from "./appearance";
 import { ArchiveSettings } from "./archive";
+import { ChannelSettings } from "./channels/channel-list";
 import { ExternalAgentDetail } from "./external-agent";
 import {
   acpMachines,
@@ -86,6 +91,8 @@ export function Settings(
   /** The add-source dialog: open on its first step (`true`) or on a preset's connect step. */
   const sources = signal<boolean | string>(false);
   const connector = signal<string>();
+  /** The add-channel dialog of Settings › Chat channels. */
+  const addingChannel = signal(false);
   let returnTo: string | undefined;
   function sourceRef(id: string, node: ViewRef) {
     if (id !== returnTo) return;
@@ -135,17 +142,21 @@ export function Settings(
         ? sourceCount()
         : name === "External agents"
           ? externalAgents().length
-          : name === "Hosts"
-            ? savedHosts.hosts().length
-            : undefined) || undefined;
+          : name === "Chat channels"
+            ? host.list<ChannelView>("channels").length
+            : name === "Hosts"
+              ? savedHosts.hosts().length
+              : undefined) || undefined;
   const sectionHint = (name: SettingsSection) =>
     name === "External agents"
       ? uiText("externalAgentsHint")
       : name === "Runtimes"
         ? uiText("runtimesHint")
-        : name === "Hosts"
-          ? uiText("hostsHint")
-          : undefined;
+        : name === "Chat channels"
+          ? uiText("channelsHint")
+          : name === "Hosts"
+            ? uiText("hostsHint")
+            : undefined;
   /** Panes that draw their own header instead of the section header. */
   const ownHeader = (name: SettingsSection) =>
     name === "Machines" || name === "MCP servers" || !!showingProvider();
@@ -185,6 +196,15 @@ export function Settings(
             const target = acpTarget();
             if (target) acpForm.set({ machineId: target.id });
           }}
+        />
+      </If>
+      <If when={name === "Chat channels" && host.can("channels.add")}>
+        <Button
+          label={uiText("channelsAdd")}
+          size={actionSize()}
+          style={actionStyle()}
+          icon="plus"
+          onPress={() => addingChannel.set(true)}
         />
       </If>
       <If when={name === "Hosts"}>
@@ -442,6 +462,15 @@ export function Settings(
               </If>
               <If when={current() === "Tasks"}>
                 <TaskSettings phone={phone()} />
+              </If>
+              <If when={current() === "Chat channels"}>
+                <ChannelSettings
+                  phone={phone()}
+                  adding={addingChannel()}
+                  onAdd={() => addingChannel.set(true)}
+                  onAddClose={() => addingChannel.set(false)}
+                  onNetwork={() => section.set("Network")}
+                />
               </If>
               <If when={current() === "Network"}>
                 <NetworkSettings phone={phone()} />

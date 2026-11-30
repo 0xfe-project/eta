@@ -29,6 +29,8 @@ export const chatMessages = {
   memberWorking: ["working", "工作中"],
   oneConversationMember: ["{{count}} member", "{{count}} 位成员"],
   conversationMembers: ["{{count}} members", "{{count}} 位成员"],
+  socialAccounts: ["Social accounts", "社交账号"],
+  socialAccountName: ["{{platform}} account", "{{platform}}账号"],
   oneProcessStep: ["{{count}} step", "{{count}} 步"],
   processStepCount: ["{{count}} steps", "{{count}} 步"],
   recipientReplies: ["{{names}} replies now", "{{names}} 现在回复"],
