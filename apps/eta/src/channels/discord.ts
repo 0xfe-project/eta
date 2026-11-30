@@ -14,8 +14,9 @@
  * - With `guilds` on, `GUILD_MESSAGES` and the privileged `MESSAGE_CONTENT` are asked for too, so the
  *   bot also reads the server channels it is in. Only a message that mentions the bot is read (the
  *   mention is cut from its text); the rest of a server's talk is left out before the allow list
- *   sees it. Its `chat` is the channel, and what is said back goes there; everything else (files,
- *   the chat of a user who has written in a server) stays with the direct chat. A server's
+ *   sees it. Its `chat` is the channel. The reply text, a command's reply, buttons, typing and an
+ *   agent's files go to that channel; `mirror`, `post_in_group` and a new draft's prompt
+ *   (`announce`) stay with the direct chat. A server's
  *   slash command and button press are read as in a direct chat. Discord closes the connection
  *   with 4014 while Message Content Intent is off in the Developer Portal: that is told as such,
  *   and the session ends (the service connects again after its backoff).

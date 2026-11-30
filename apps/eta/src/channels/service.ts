@@ -1438,9 +1438,10 @@ export class ChannelService {
   }
 
   /**
-   * A file an agent sends, to the sender whose message started its turn (to the server channel it came
-   * from, when `to.chat` says so), under the same rules as `reply` (the reader connected, the sender still listed, the channel still writing into
-   * `target`) and in the same queue, so it arrives where the agent put it among its words. The
+   * A file an agent sends, to the sender whose message started its turn (to the server channel it
+   * came from, when `to.chat` says so), under the same rules as `reply` (the reader connected, the
+   * sender still listed, the channel still writing into `target`) and in the same queue, so it
+   * arrives where the agent put it among its words. The
    * caption is plain text, with the speaker's name in front in a group of two or more agents (alone
    * when there is no caption). A platform that cannot send files gets one line saying so, in the
    * channel's language. Never throws: a platform's refusal is the channel's `lastError` and the
