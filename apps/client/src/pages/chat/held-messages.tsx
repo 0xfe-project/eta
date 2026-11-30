@@ -368,25 +368,23 @@ export function HeldMessages(props: {
                 </View>
                 <View
                   style={{
-                    paddingHorizontal: space[12],
-                    paddingTop: space[2],
                     paddingBottom: entry().failure ? space[2] : space[8],
                     opacity:
                       entry().failure || entry().landed ? 1 : opacity.muted,
                   }}
                 >
-                  <Label lines={2}>{entry().message.text}</Label>
-                </View>
-                <If when={entry().message.attachments.length > 0}>
                   <View
                     style={{
-                      opacity:
-                        entry().failure || entry().landed ? 1 : opacity.muted,
+                      paddingHorizontal: space[12],
+                      paddingTop: space[2],
                     }}
                   >
-                    <MessageFiles files={entry().message.attachments} />
+                    <Label lines={2}>{entry().message.text}</Label>
                   </View>
-                </If>
+                  <If when={entry().message.attachments.length > 0}>
+                    <MessageFiles files={entry().message.attachments} />
+                  </If>
+                </View>
                 <If when={entry().failure}>
                   <View
                     style={{
