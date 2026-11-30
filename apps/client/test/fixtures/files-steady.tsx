@@ -109,11 +109,7 @@ function mountSteady() {
     host.state.update((state) => ({
       ...state,
       status: "open",
-      ops: [
-        "projects.terminalOpen",
-        "projects.directory",
-        "projects.readFile",
-      ],
+      ops: ["projects.terminalOpen", "projects.directory", "projects.readFile"],
       targets: {
         ...state.targets,
         conversations: list([summary]),

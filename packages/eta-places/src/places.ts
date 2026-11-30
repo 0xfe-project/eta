@@ -35,6 +35,7 @@ import {
 import { fdir as Fdir } from "fdir";
 import { LRUCache } from "lru-cache";
 import { clone } from "./clone";
+import { readPlaceFile } from "./read";
 import { pathModule, PathRules } from "./rules";
 import {
   classifyNetwork,
@@ -462,6 +463,23 @@ export class Places {
       ranked.slice(0, max).map(async ({ path }) => await this.#match(path)),
     );
     return { query, matches, truncated: truncated || ranked.length > max };
+  }
+
+  /* ------------------------------------------------------------------ read */
+
+  /** A file's bytes, or its metadata when it is not text. See `read.ts`. Not a wire action. */
+  async read(raw: string, offset?: number, limit?: number) {
+    return await readPlaceFile(
+      {
+        flavor: this.flavor,
+        resolve: (path) => this.#resolve(path),
+        inside: (root, path) => this.rules.inside(root, path),
+        fs: this.#fs,
+      },
+      raw,
+      offset,
+      limit,
+    );
   }
 
   /* ---------------------------------------------------------------- mkdir */

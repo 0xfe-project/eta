@@ -237,9 +237,7 @@ export function ConversationPanel(props: {
             else={
               <If when={!props.taskId}>
                 <If
-                  when={
-                    panel() === "Files" ? props.project?.id : undefined
-                  }
+                  when={panel() === "Files" ? props.project?.id : undefined}
                   else={
                     <If
                       when={panel() === "Artifacts"}

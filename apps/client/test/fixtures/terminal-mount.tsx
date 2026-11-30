@@ -96,11 +96,7 @@ export function mountTerminal(kind: "primary" | "daemon") {
       status: "open",
       ops:
         kind === "primary"
-          ? [
-              "projects.terminalOpen",
-              "projects.directory",
-              "projects.readFile",
-            ]
+          ? ["projects.terminalOpen", "projects.directory", "projects.readFile"]
           : ["projects.directory", "projects.readFile"],
       targets: {
         ...state.targets,
