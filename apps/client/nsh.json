@@ -29,6 +29,7 @@
       "media": ["camera"]
     },
     "clipboard": true,
+    "notifications": true,
     "picker": true,
     "share": true,
     "homeDir": true,

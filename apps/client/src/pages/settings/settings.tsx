@@ -47,6 +47,7 @@ import { useSourceSummaries } from "./models/source-summaries";
 import { SubscriptionDetail } from "./models/subscription-detail";
 import { SettingsNavigation } from "./navigation";
 import { NetworkSettings } from "./network";
+import { NotificationSettings } from "./notifications";
 import { sections, useSettingsOverview } from "./overview";
 import { PluginSettings } from "./plugins";
 import { RuntimeList } from "./runtimes/runtime-list";
@@ -72,6 +73,11 @@ export function Settings(
     onOpenMarket?: () => void;
     /** Jump to the Plugins page (optionally on a specific plugin); no link without it. */
     onOpenPlugins?: (plugin?: string) => void;
+    /** Whether eta tells the user what waits, and how to change that. */
+    notifications?: {
+      enabled: () => boolean;
+      changeEnabled: (on: boolean) => void;
+    };
     onClose: () => void;
   },
 ) {
@@ -477,6 +483,13 @@ export function Settings(
               </If>
               <If when={current() === "Archived"}>
                 <ArchiveSettings phone={phone()} />
+              </If>
+              <If when={current() === "Notifications"}>
+                <NotificationSettings
+                  phone={phone()}
+                  enabled={() => props.notifications?.enabled() ?? false}
+                  changeEnabled={(on) => props.notifications?.changeEnabled(on)}
+                />
               </If>
               <If when={current() === "Appearance"}>
                 <Appearance
