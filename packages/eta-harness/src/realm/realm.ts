@@ -179,6 +179,13 @@ export class Realm {
   readonly #realm: ReturnType<typeof createRealm>;
   readonly #name: string;
   readonly #effectScope = new AsyncLocalStorage<EffectScope>();
+  /**
+   * The evaluation running now, for a runtime whose `AsyncLocalStorage` does not carry its store
+   * across an `await` (xmas's does not): a binding called after the module's first `await` still
+   * finds its scope here. Where the store does carry, it wins, and concurrent evaluations on one
+   * realm keep their own ledgers.
+   */
+  #current: EffectScope | undefined;
   readonly #abortController = new AbortController();
   #linker: Linker | undefined;
   #effects: Effect[] = [];
@@ -210,7 +217,7 @@ export class Realm {
 
   /** Whether the currently running evaluation's effect scope has been sealed. */
   get scopeSealed(): boolean {
-    return this.#effectScope.getStore()?.sealed === true;
+    return this.#scope()?.sealed === true;
   }
 
   /**
@@ -300,7 +307,7 @@ export class Realm {
     status: Effect["status"] = "ok",
     ms = 0,
   ): void {
-    const scope = this.#effectScope.getStore();
+    const scope = this.#scope();
     if (scope?.sealed === true) return;
     const effect: Effect = { name, at, status, ms: round(ms), detail };
     scope?.completed.push(effect);
@@ -319,7 +326,7 @@ export class Realm {
     at: Effect["at"] = this.#callsite(),
   ): (status: Effect["status"], detail?: string) => void {
     const started = performance.now();
-    const scope = this.#effectScope.getStore();
+    const scope = this.#scope();
     let id: number | undefined;
     if (scope !== undefined && !scope.sealed) {
       id = scope.nextId++;
@@ -488,6 +495,8 @@ export class Realm {
     });
     const previousIdentifier = this.#identifier;
     this.#identifier = identifier;
+    const previousScope = this.#current;
+    this.#current = scope;
 
     try {
       return await this.#effectScope.run(scope, async () => {
@@ -504,7 +513,12 @@ export class Realm {
       });
     } finally {
       this.#identifier = previousIdentifier;
+      this.#current = previousScope;
     }
+  }
+
+  #scope(): EffectScope | undefined {
+    return this.#effectScope.getStore() ?? this.#current;
   }
 
   #sealScope(scope: EffectScope): Effect[] {
@@ -558,8 +572,7 @@ export class Realm {
    * skip: what is left is the script's own line.
    */
   #callsite(): Effect["at"] {
-    const identifier =
-      this.#effectScope.getStore()?.identifier ?? this.#identifier;
+    const identifier = this.#scope()?.identifier ?? this.#identifier;
     const frames = (new Error("callsite").stack ?? "")
       .split("\n")
       .slice(1)
