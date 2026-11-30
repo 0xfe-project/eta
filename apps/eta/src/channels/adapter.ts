@@ -2,8 +2,11 @@
  * What a chat platform is to a channel: it checks what the user typed, connects, and turns the
  * platform's messages into `ChannelMessage`s. Nothing else in `channels/` knows Telegram.
  *
- * A session today reads by polling (the service asks for the events after a cursor). A platform
- * that pushes adds another `kind` to `ChannelSession`. A new thing a person can send (an image,
+ * A session reads by polling (the service asks for the events after a cursor). A platform that
+ * pushes (Discord's Gateway is a WebSocket) keeps its connection inside the session and queues what
+ * arrives: `poll` waits for the queue like a long poll, so the service's one reader loop, its backoff
+ * and its read position serve a pushing platform unchanged. Another `kind` would need a second loop.
+ * A new thing a person can send (an image,
  * say) is one more member of `ChannelEvent`, with the same `id`, `cursor` and `senderId`, so the
  * service's rules about who is heard and where the read position moves apply to it unchanged.
  * Talking back is on the session: commands, text with buttons, answering a button press.
@@ -93,6 +96,8 @@ interface ChannelPollSession {
   baseline: () => Promise<string>;
   /** The events after `cursor` (waits for some when there are none, if the platform can). */
   poll: (cursor: string) => Promise<ChannelPoll>;
+  /** Let go of what the session holds open (a connection): the service calls it once, whenever it drops the session. */
+  close?: (() => void) | undefined;
   /** Replace the bot's command menu. */
   setCommands: (commands: readonly ChannelCommand[]) => Promise<void>;
   /** Text to a sender's direct chat, with rows of buttons under it. */

@@ -450,7 +450,7 @@ export class ChannelService {
       (language !== undefined && language !== current.language)
     ) {
       const reader = this.#readers.get(id);
-      if (reader !== undefined) reader.session = undefined;
+      if (reader !== undefined) this.#release(reader);
     }
     this.#sync();
     this.#options.changed();
@@ -743,7 +743,10 @@ export class ChannelService {
     const loops = [...this.#readers.values()].flatMap((reader) =>
       reader.loop === undefined ? [] : [reader.loop],
     );
-    for (const reader of this.#readers.values()) reader.abort.abort();
+    for (const reader of this.#readers.values()) {
+      reader.abort.abort();
+      this.#release(reader);
+    }
     this.#readers.clear();
     this.weixinLogin.close();
     for (const entry of this.#typing.values()) clearInterval(entry.timer);
@@ -787,8 +790,18 @@ export class ChannelService {
   }
 
   #drop(id: string): void {
-    this.#readers.get(id)?.abort.abort();
+    const reader = this.#readers.get(id);
+    if (reader !== undefined) {
+      reader.abort.abort();
+      this.#release(reader);
+    }
     this.#readers.delete(id);
+  }
+
+  /** Forget a reader's session, and let go of what it holds open: the next step connects again. */
+  #release(reader: Reader): void {
+    reader.session?.close?.();
+    reader.session = undefined;
   }
 
   async #run(reader: Reader): Promise<void> {
@@ -1825,11 +1838,11 @@ export class ChannelService {
     reader.error = text;
     if (error instanceof ChannelAuthError) {
       reader.standing = "needs_reauth";
-      reader.session = undefined;
+      this.#release(reader);
     } else if (error instanceof ChannelRateLimitedError) {
       reader.standing = "error";
       reader.retryAt = this.#now() + error.retryAfterMs;
-      reader.session = undefined;
+      this.#release(reader);
     } else {
       reader.standing =
         error instanceof ChannelConflictError
@@ -1839,8 +1852,7 @@ export class ChannelService {
             : "error";
       reader.failures += 1;
       reader.retryAt = this.#now() + this.#backoff(reader.failures);
-      if (!(error instanceof TargetUnavailableError))
-        reader.session = undefined;
+      if (!(error instanceof TargetUnavailableError)) this.#release(reader);
     }
     if (reader.standing !== previous)
       this.#options.warn(

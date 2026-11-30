@@ -1,7 +1,7 @@
 export const channelsMessages = {
   channelsHint: [
-    "Direct messages to a Telegram or WeChat bot, written into a group or Captain's conversation",
-    "给 Telegram 或微信 bot 的私聊，写进一个群或 Captain 主对话",
+    "Direct messages to a Telegram, WeChat or Discord bot, written into a group or Captain's conversation",
+    "给 Telegram、微信或 Discord bot 的私聊，写进一个群或 Captain 主对话",
   ],
   channelsAdd: ["Add channel", "添加渠道"],
   channelsLoading: ["Loading chat channels", "正在读取即时通讯渠道"],
@@ -11,8 +11,8 @@ export const channelsMessages = {
   ],
   channelsEmptyTitle: ["No chat channels", "还没有即时通讯渠道"],
   channelsEmptyHint: [
-    "A channel lets the people on its allow list message a Telegram or WeChat bot and have the message written into a group or Captain's conversation.",
-    "渠道让白名单里的人给 Telegram 或微信 bot 发私聊，消息会写进一个群或 Captain 主对话。",
+    "A channel lets the people on its allow list message a Telegram, WeChat or Discord bot and have the message written into a group or Captain's conversation.",
+    "渠道让白名单里的人给 Telegram、微信或 Discord bot 发私聊，消息会写进一个群或 Captain 主对话。",
   ],
   channelTargetCaptain: ["Captain's conversation", "Captain 主对话"],
   channelRowTarget: ["Writes to {{target}}", "写入 {{target}}"],
@@ -138,6 +138,27 @@ export const channelsMessages = {
   channelSenderInvalidWeixin: [
     "A WeChat user id ends in @im.wechat.",
     "微信用户 id 以 @im.wechat 结尾。",
+  ],
+  channelPlatformDiscord: ["Discord", "Discord"],
+  channelNamePlaceholderDiscord: [
+    "For example: My Discord",
+    "例如：我的 Discord",
+  ],
+  channelTokenHintDiscord: [
+    "From the Bot page of your application in the Discord Developer Portal (Reset Token). No privileged intent needs switching on. It is sealed on the host and never shown again.",
+    "在 Discord 开发者门户里你的应用的 Bot 页获得（Reset Token）。不需要开启任何特权 intent。它在 host 上加密保存，之后不再显示。",
+  ],
+  channelSendersHintDiscord: [
+    "Only direct messages from these Discord user ids are read. To find your id, turn on Developer Mode (Settings, Advanced), then right-click your profile and choose Copy User ID. The bot must be in a server you are in before you can message it.",
+    "只读取这些 Discord 用户 id 的私信。查自己的 id：在设置的高级里打开开发者模式，再右键自己的头像，选复制用户 ID。bot 需要先加入你所在的服务器，你才能给它发私信。",
+  ],
+  channelSenderPlaceholderDiscord: [
+    "Discord user id, for example 123456789012345678",
+    "Discord 用户 id，例如 123456789012345678",
+  ],
+  channelSenderInvalidDiscord: [
+    "A Discord user id is a number of 17 to 20 digits.",
+    "Discord 用户 id 是 17 到 20 位数字。",
   ],
   channelBaseUrl: ["Gateway address", "网关地址"],
   channelBaseUrlHint: [

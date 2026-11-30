@@ -29,6 +29,7 @@ import type { Database } from "bun:sqlite";
 import type { SiteLimits } from "./artifacts/files";
 import type { ChannelFile } from "./channels/adapter";
 import type { PromptIn } from "./channels/decisions";
+import type { DiscordOptions } from "./channels/discord";
 import type { ChannelFetch } from "./channels/service";
 import type { StoredTarget } from "./channels/store";
 import type { DaemonBuilds } from "./machines/builds";
@@ -73,6 +74,7 @@ import { CaptainStore } from "./captain/store";
 import { CaptainSupervisor } from "./captain/supervisor";
 import { captainSessionTools } from "./captain/tools";
 import { createDecisions } from "./channels/decisions";
+import { createDiscordAdapter } from "./channels/discord";
 import { channelsPlugin } from "./channels/plugin";
 import { ChannelService } from "./channels/service";
 import { ChannelStore } from "./channels/store";
@@ -223,6 +225,8 @@ export interface ChannelsTuning {
   apiBase?: string | undefined;
   /** Deadlines of the WeChat reader: its long poll, and the first check of a token. */
   weixin?: { longPollMs?: number | undefined; probeMs?: number | undefined };
+  /** The Discord reader: how its Gateway connection is opened, and its waits. */
+  discord?: DiscordOptions | undefined;
   /** The deadline of one request of a WeChat QR login. */
   weixinLoginPollMs?: number | undefined;
   allowPrivateNetwork?: boolean | undefined;
@@ -1260,6 +1264,7 @@ export function createProduct(options: {
         apiBase: options.channels?.apiBase,
       }),
       createWeixinAdapter(options.channels?.weixin),
+      createDiscordAdapter(options.channels?.discord),
     ],
     group: (id) => {
       const conversation = conversations.get(id);

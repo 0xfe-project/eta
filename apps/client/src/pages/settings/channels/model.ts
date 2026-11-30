@@ -17,12 +17,13 @@ import { problemText } from "../../../services/problem-text";
 type MessageKey = Parameters<typeof uiText>[0];
 
 /** The platforms a channel can be on, in the order the form offers them. */
-export const platforms: ChannelPlatform[] = ["telegram", "weixin"];
+export const platforms: ChannelPlatform[] = ["telegram", "weixin", "discord"];
 
 /** What each platform is called. */
 export const platformLabel = {
   telegram: "channelPlatformTelegram",
   weixin: "channelPlatformWeixin",
+  discord: "channelPlatformDiscord",
 } as const satisfies Record<ChannelPlatform, MessageKey>;
 
 /** The words of the form that depend on the platform. */
@@ -30,18 +31,22 @@ export const platformText = {
   namePlaceholder: {
     telegram: "channelNamePlaceholder",
     weixin: "channelNamePlaceholderWeixin",
+    discord: "channelNamePlaceholderDiscord",
   },
   tokenHint: {
     telegram: "channelTokenHint",
     weixin: "channelTokenHintWeixin",
+    discord: "channelTokenHintDiscord",
   },
   sendersHint: {
     telegram: "channelSendersHint",
     weixin: "channelSendersHintWeixin",
+    discord: "channelSendersHintDiscord",
   },
   senderPlaceholder: {
     telegram: "channelSenderPlaceholder",
     weixin: "channelSenderPlaceholderWeixin",
+    discord: "channelSenderPlaceholderDiscord",
   },
 } as const satisfies Record<string, Record<ChannelPlatform, MessageKey>>;
 
@@ -49,6 +54,7 @@ export const platformText = {
 export const groupPrefix = {
   telegram: "Telegram",
   weixin: "WeChat",
+  discord: "Discord",
 } as const satisfies Record<ChannelPlatform, string>;
 
 /** The gateway a WeChat channel starts with: where the QR login hands out tokens. */
@@ -205,13 +211,14 @@ const senderFormat = {
     format: /^[\w.=-]+@im\.wechat$/,
     problem: "channelSenderInvalidWeixin",
   },
+  discord: { format: /^\d{17,20}$/, problem: "channelSenderInvalidDiscord" },
 } as const satisfies Record<
   ChannelPlatform,
   { format: RegExp; problem: MessageKey }
 >;
 
 /**
- * A Telegram user id is a number, a WeChat user id ends in `@im.wechat`. Several can be pasted at
+ * A Telegram user id is a number, a Discord user id a number of 17 to 20 digits, a WeChat user id ends in `@im.wechat`. Several can be pasted at
  * once, split by commas, spaces or lines; one that is not an id refuses them all, and one already
  * on the list is not added twice.
  */
