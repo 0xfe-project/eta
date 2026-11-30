@@ -53,6 +53,7 @@ import { uiText } from "../../i18n";
 import { clock, follow, useHost } from "../../services/host";
 import { PictureModes } from "../../services/picture-mode";
 import { problemReason } from "../../services/problem-text";
+import { ProcessDetails } from "../../services/process-detail";
 import { Card, Popover } from "../../ui";
 import { subtasksOf, TaskSummary } from "../tasks/status";
 import { Proposal, Question } from "./approvals";
@@ -62,7 +63,7 @@ import { cardOpen, setCardOpen } from "./card-folds";
 import { DeliveryLine } from "./composer-delivery";
 import { activeReply } from "./member-status";
 import { messageTime } from "./message-time";
-import { ProcessStep, ProcessWindow } from "./process-step";
+import { ProcessStep, ProcessTally, ProcessWindow } from "./process-step";
 import { MemberRun } from "./run/member-run";
 import { RunPanel } from "./run/run-panel";
 import { draftTitle } from "./task-draft-detail";
@@ -266,6 +267,9 @@ export function Message(props: {
   const process = signal(false);
   /** The live process window can be collapsed by the reader. */
   const processCollapsed = signal(false);
+  /** Brief: the live process window is its count row and the words written so far, with nothing to open. */
+  const processDetail = ProcessDetails();
+  const brief = () => processDetail.detail() === "brief";
   const item = () => props.item;
   let action: ViewRef | undefined;
   let reply: ViewRef | undefined;
@@ -317,9 +321,27 @@ export function Message(props: {
       runFromOf(item().data),
     );
   };
+  /**
+   * The steps the live window lists. Brief lists only the words: while the reply works they are
+   * in the window (nobody can tell yet which are the answer), so without them Brief would show
+   * nothing written until the end.
+   */
+  const shownSteps = () =>
+    brief() ? steps().filter((step) => step.type === "text") : steps();
+  const stepsShown = () =>
+    brief() ? shownSteps().length > 0 : !processCollapsed();
   /** The steps a count says: a trace of an insert is not one. */
   const stepCount = () =>
     steps().filter((step) => step.type !== "steer").length;
+  const liveCount = () =>
+    stepCount() === 1
+      ? uiText("processOneStep")
+      : uiText("processSteps", { length: stepCount() });
+  const finishedCount = () =>
+    `${props.phone ? "· " : ""}${uiText(
+      stepCount() === 1 ? "oneProcessStep" : "processStepCount",
+      { count: stepCount() },
+    )}`;
   /** The answer: the reply's text once it is over, nothing while it works (it is in the window). */
   const answer = () => {
     if (active() || item().status === "failed") return undefined;
@@ -851,20 +873,36 @@ export function Message(props: {
                   text={uiText("thinkingProcess")}
                   style={{ color: c().faint }}
                 />
-                <View style={{ flex: 1 }} />
-                <Caption
-                  style={{ color: c().faint }}
-                  text={`${props.phone ? "· " : ""}${uiText(
-                    stepCount() === 1 ? "oneProcessStep" : "processStepCount",
-                    { count: stepCount() },
-                  )}`}
-                />
+                <If
+                  when={brief()}
+                  else={
+                    <>
+                      <View style={{ flex: 1 }} />
+                      <Caption
+                        style={{ color: c().faint }}
+                        text={finishedCount()}
+                      />
+                    </>
+                  }
+                >
+                  <ProcessTally
+                    count={finishedCount()}
+                    steps={steps()}
+                    align="flex-end"
+                    // Tool names read as their step rows write them: not in capitals.
+                    line={(text) => (
+                      <Label variant="caption" tone="faint" lines={1}>
+                        {text}
+                      </Label>
+                    )}
+                  />
+                </If>
               </View>
             </If>
           }
         >
           {/* The reply at work: the whole run in a collapsible window, words included, with the
-           * member's Stop. Its 176px body is kept from the start (unless collapsed), so what comes
+           * member's Stop. Its 176px body is kept from the start (unless collapsed; Brief lists only the words, at their height), so what comes
            * in moves nothing below it. */}
           <View
             testID="process-window"
@@ -877,40 +915,61 @@ export function Message(props: {
                 height: space[24],
                 paddingLeft: space[12],
                 justifyContent: "space-between",
-                borderBottomWidth: !processCollapsed() ? 1 : 0,
+                borderBottomWidth: stepsShown() ? 1 : 0,
                 borderColor: c().border,
               }}
             >
               <View
-                role="button"
+                role={brief() ? undefined : "button"}
                 accessibilityLabel={uiText("thinkingProcess")}
-                accessibilityState={{ expanded: !processCollapsed() }}
-                onPress={() => processCollapsed.set(!processCollapsed())}
+                accessibilityState={
+                  brief() ? undefined : { expanded: !processCollapsed() }
+                }
+                onPress={
+                  brief()
+                    ? undefined
+                    : () => processCollapsed.set(!processCollapsed())
+                }
                 style={{
                   ...row,
                   gap: space[4],
                   paddingRight: space[8],
                   flex: 1,
                   minWidth: 0,
-                  cursor: "pointer",
+                  cursor: brief() ? undefined : "pointer",
                 }}
               >
-                <Icon
-                  name={processCollapsed() ? "right" : "down"}
-                  size={icon.sm}
-                  tone="muted"
-                />
-                <Label variant="caption" tone="muted" lines={1}>
-                  {stepCount()
-                    ? stepCount() === 1
-                      ? uiText("processOneStep")
-                      : uiText("processSteps", { length: stepCount() })
-                    : item().status === "queued"
-                      ? uiText("queued")
-                      : item().status === "stopping"
-                        ? uiText("stopping")
-                        : uiText("working")}
-                </Label>
+                <If when={!brief()}>
+                  <Icon
+                    name={processCollapsed() ? "right" : "down"}
+                    size={icon.sm}
+                    tone="muted"
+                  />
+                </If>
+                <If
+                  when={brief() && stepCount()}
+                  else={
+                    <Label variant="caption" tone="muted" lines={1}>
+                      {stepCount()
+                        ? liveCount()
+                        : item().status === "queued"
+                          ? uiText("queued")
+                          : item().status === "stopping"
+                            ? uiText("stopping")
+                            : uiText("working")}
+                    </Label>
+                  }
+                >
+                  <ProcessTally
+                    count={liveCount()}
+                    steps={steps()}
+                    line={(text) => (
+                      <Label variant="caption" tone="muted" lines={1}>
+                        {text}
+                      </Label>
+                    )}
+                  />
+                </If>
               </View>
               <Button
                 label={uiText("stop")}
@@ -944,12 +1003,22 @@ export function Message(props: {
                 }}
               />
             </View>
-            <If when={!processCollapsed()}>
-              <ProcessWindow height={processWindowHeight}>
-                <Each of={steps()} key={(step) => step.id}>
-                  {(step) => <ProcessStep value={step()} />}
-                </Each>
-              </ProcessWindow>
+            <If
+              when={brief()}
+              else={
+                <If when={stepsShown()}>
+                  <ProcessWindow height={processWindowHeight}>
+                    <Each of={steps()} key={(step) => step.id}>
+                      {(step) => <ProcessStep value={step()} />}
+                    </Each>
+                  </ProcessWindow>
+                </If>
+              }
+            >
+              {/* Brief: the words as they come, at their own height. */}
+              <Each of={shownSteps()} key={(step) => step.id}>
+                {(step) => <ProcessStep value={step()} />}
+              </Each>
             </If>
           </View>
           {/* The whole run, in the panel a task run is read in. Before the
