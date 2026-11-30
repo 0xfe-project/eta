@@ -3,7 +3,11 @@ import type { KnipConfig } from "knip";
 // Dead code check for the workspaces (`turbo run knip`).
 export default {
   // System tools the code runs at run time: eta-mcp resolves `uvx` MCP servers through uv.
-  ignoreBinaries: ["uv"],
+  // `xmas` is the runtime the scripts run on; nothing installs it from npm.
+  ignoreBinaries: ["uv", "xmas"],
+  // The runtime's own modules: `xmas:test`, `xmas:sqlite` and the rest, and the WinterTC
+  // `sockets` module. Builtins, not packages.
+  ignoreDependencies: ["xmas", "sockets"],
   // `packages/TOBEREFR` holds plugins parked until the ESM rework is done (TODO.md there).
   ignore: ["**/test/**/fixtures/**", "packages/TOBEREFR/**"],
   // CSS files are part of the module graph: their @imports reference
@@ -35,9 +39,19 @@ export default {
         "scripts/nsh-host-bootstrap.ts",
         "scripts/host-launcher/test/*.test.ts",
         "scripts/test/*.test.ts",
+        // `xmas scripts/format.ts` and `xmas scripts/lint.ts` in package.json.
+        "scripts/format.ts",
+        "scripts/lint.ts",
       ],
-      // Installed by that workflow for its run, to press the real button.
-      ignoreDependencies: ["playwright-core"],
+      ignoreDependencies: [
+        "xmas",
+        "sockets",
+        // Installed by that workflow for its run, to press the real button.
+        "playwright-core",
+        // scripts/oxc.ts reads their versions to download the release binaries.
+        "oxfmt",
+        "oxlint",
+      ],
     },
     // `apps/eta/scripts/embed.ts` writes the import of this into a compiled host's entry.
     "apps/daemon": {
