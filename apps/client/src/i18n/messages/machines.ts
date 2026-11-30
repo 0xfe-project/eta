@@ -64,12 +64,73 @@ export const machinesMessages = {
   generateCode: ["Generate code", "生成配对码"],
   generatingTheCode: ["Generating the code…", "正在生成配对码…"],
   inEtaOnYourPhoneTap: [
-    "In Eta on your phone, tap “Scan the code on your computer”. The code holds your access token, so keep it to yourself.",
-    "在手机的 Eta 里点「扫电脑上的二维码」。二维码里有访问令牌，别给别人看。",
+    "In Eta on your phone, tap “Scan the code on your computer”.",
+    "在手机的 Eta 里点「扫电脑上的二维码」。",
   ],
   phoneCantReachThisAddress: [
-    "This host only listens locally, so a phone can't reach it yet.",
-    "当前主机仅监听本机地址，手机还无法直接连接。",
+    "This host listens only on {{address}}, so your phone can't reach it.",
+    "主机只监听本机地址 {{address}}，手机连不上。",
+  ],
+  phoneTailscaleNotInstalled: [
+    "Install Tailscale to reach this host from your phone",
+    "安装 Tailscale，让手机连到这台主机",
+  ],
+  phoneTailscaleNotRunning: [
+    "Tailscale is installed but not connected",
+    "Tailscale 已安装，但没有连上",
+  ],
+  phoneStepInstall: [
+    "Install Tailscale on this computer and on your phone, signed in to the same account.",
+    "在这台电脑和手机上都安装 Tailscale，并登录同一个账号。",
+  ],
+  phoneStepConnect: [
+    "Connect this computer: open the Tailscale app, or run tailscale up.",
+    "让这台电脑连上：打开 Tailscale 应用，或运行 tailscale up。",
+  ],
+  phoneStepDns: [
+    "In the Tailscale admin DNS page, turn on MagicDNS and HTTPS Certificates.",
+    "在 Tailscale 管理后台的 DNS 页面开启 MagicDNS 和 HTTPS 证书。",
+  ],
+  phoneStepCheck: ["Then press Check again.", "完成后点「重新检查」。"],
+  phoneDownloadTailscale: ["Download Tailscale", "下载 Tailscale"],
+  phoneTailscaleDnsSettings: ["Tailscale DNS settings", "Tailscale DNS 设置"],
+  phoneServeExplain: [
+    "Tailscale HTTPS gives this host an HTTPS address on your tailnet and turns on the access token. Your phone needs Tailscale on, in the same tailnet.",
+    "开启 Tailscale HTTPS 后，主机会在你的 tailnet 里获得一个 HTTPS 地址，并启用访问令牌。手机需要打开 Tailscale，并在同一个 tailnet 里。",
+  ],
+  phoneListenHint: [
+    "Running eta-host yourself? Restart it with --host tailscale or --host 0.0.0.0 to listen beyond this computer.",
+    "自己运行 eta-host？用 --host tailscale 或 --host 0.0.0.0 重启，让它监听本机以外的地址。",
+  ],
+  phoneRouteNoteLan: [
+    "LAN address: works only while your phone is on the same Wi-Fi or network as this computer. On mobile data or another network, it can't connect.",
+    "局域网地址：手机必须和这台电脑在同一个 Wi-Fi 或网络里。用移动数据或在别的网络时连不上。",
+  ],
+  phoneRouteNoteTailnet: [
+    "Tailscale address over HTTP: works only while Tailscale is on in your phone, in the same tailnet. With the VPN off, it can't connect.",
+    "Tailscale 地址（HTTP）：手机必须打开 Tailscale，并在同一个 tailnet 里。VPN 没开时连不上。",
+  ],
+  phoneRouteNoteTailscaleHttps: [
+    "Works while Tailscale is on in your phone, in the same tailnet.",
+    "手机打开 Tailscale 并在同一个 tailnet 里时可用。",
+  ],
+  phoneRouteNoteCustom: [
+    "Enter an address that already forwards to this host, such as your own domain or reverse proxy. The host can't verify it for you.",
+    "填一个已经转发到这台主机的地址，比如你自己的域名或反向代理。主机无法替你验证它。",
+  ],
+  phoneTokenIncluded: [
+    "The link carries the access token from ~/.eta/access-token. Keep the code to yourself.",
+    "链接里带有访问令牌（来自 ~/.eta/access-token），别给别人看。",
+  ],
+  phoneTokenMissing: [
+    "The link carries no access token. This host listens only on this computer with Tailscale HTTPS off, so it has no token gate and ~/.eta/access-token isn't created: anyone who reaches this address gets in. The token is created once the host listens beyond this computer or Tailscale HTTPS is on.",
+    "链接里没有访问令牌：主机只监听本机且没开 Tailscale HTTPS，所以没有令牌门禁，也不会生成 ~/.eta/access-token，能访问这个地址的人都能进来。主机监听本机以外的地址或开启 Tailscale HTTPS 后才会生成令牌。",
+  ],
+  phoneCheckAgain: ["Check again", "重新检查"],
+  phoneChecking: ["Checking…", "正在检查…"],
+  phoneAddressesFailed: [
+    "Couldn't read this host's addresses: {{problem}}",
+    "读取主机地址失败：{{problem}}",
   ],
   phoneCodeFailed: [
     "The code couldn't be generated. Check the host address and retry.",
@@ -81,7 +142,6 @@ export const machinesMessages = {
   phoneRouteLan: ["LAN", "局域网"],
   phoneRouteCustom: ["Custom URL", "自定义地址"],
   phoneRoutePlaceholder: ["https://eta.example.com", "https://eta.example.com"],
-  phoneCustomUrlLabel: ["Or enter a reachable address", "或输入可访问的地址"],
   phoneCustomUrlInvalid: [
     "Enter a valid http:// or https:// address.",
     "请输入有效的 http:// 或 https:// 地址。",
