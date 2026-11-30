@@ -326,7 +326,7 @@ When something goes wrong, check these:
 | host output    | `~/.eta/service/io.eta.host.log`                                                         |
 | Upgrade output | `~/.eta/service/io.eta.host-upgrade.log`                                                 |
 | Service config | `~/.eta/service/io.eta.host.json`: command to run, environment variables, stop wait time |
-| Run status     | `~/.eta/service/io.eta.host.state.json`, `sc query io.eta.host`                          |
+| Run status     | `~/.eta/service/io.eta.host.state.json`, `sc.exe query io.eta.host`                      |
 | Windows logs   | Event Viewer: Windows Logs → System, Source Service Control Manager                      |
 
 ## Upgrade
