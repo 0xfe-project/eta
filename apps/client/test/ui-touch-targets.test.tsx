@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 
-const pluginsPhone = "./fixtures/plugins-phone.tsx";
+const pluginsPhone = "./fixtures/plugins-composio-phone.tsx";
 const triggerFixture = "./fixtures/routine-triggers.tsx";
 
 /**
