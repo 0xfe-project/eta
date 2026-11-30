@@ -15,7 +15,7 @@ export function PluginSettingsButton(props: {
       icon="settings"
       iconOnly
       iconSize={icon.md}
-      size={control.lg}
+      size={control.touch}
       onPress={props.onPress}
     />
   ) : props.layout === "tablet" ? (

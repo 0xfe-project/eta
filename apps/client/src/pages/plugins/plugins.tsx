@@ -348,14 +348,14 @@ export function Plugins(props: {
                         busy={refreshing()}
                         iconOnly
                         iconSize={icon.md}
-                        size={control.lg}
+                        size={control.touch}
                         onPress={() => void refreshPlugins()}
                       />
                       <Button
                         label={uiText("addFromGit")}
                         icon="plus"
                         iconSize={icon.md}
-                        size={control.lg}
+                        size={control.touch}
                         style={{ gap: space[4], paddingHorizontal: space[12] }}
                         onPress={() => add.set(true)}
                       />
