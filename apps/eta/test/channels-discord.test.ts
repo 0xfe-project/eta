@@ -44,10 +44,13 @@ import type { DiscordSocket } from "../src/channels/discord";
 import type { ChannelFetch } from "../src/channels/service";
 import type { ChannelsTuning } from "../src/product";
 import { Buffer } from "node:buffer";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createDiscordAdapter } from "../src/channels/discord";
 import { until } from "./support/client";
-import { gate, say, scriptedModels } from "./support/models";
+import { tempDir } from "./support/host";
+import { call, gate, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
 // Built from parts so that no line of the file looks like a real bot token to a secret scanner.
@@ -1520,9 +1523,12 @@ describe("a sender's picture and name", () => {
 function bot(token = "123456:TG-token_abc") {
   const updates: { update_id: number; message: unknown }[] = [];
   const said: { chat_id: number; text: string }[] = [];
+  /** The files sent: the method and the chat, read from the form. */
+  const files: { method: string; chat_id: string }[] = [];
   return {
     updates,
     said,
+    files,
     token,
     fetch: (async (url, init) => {
       const method = /\/bot[^/]+\/(\w+)$/.exec(url)![1]!;
@@ -1542,6 +1548,16 @@ function bot(token = "123456:TG-token_abc") {
         said.push({ chat_id: params.chat_id, text: params.text });
         return ok({ message_id: said.length });
       }
+      if (method === "sendPhoto" || method === "sendDocument")
+        files.push({
+          method,
+          chat_id:
+            /name="chat_id"\r\n\r\n(\d+)/.exec(
+              typeof init.body === "string" || init.body === undefined
+                ? ""
+                : Buffer.from(init.body).toString("latin1"),
+            )?.[1] ?? "",
+        });
       return ok(true);
     }) as ChannelFetch,
   };
@@ -1863,26 +1879,150 @@ describe("server channels", () => {
     }
   });
 
-  it("sends a file an agent makes for a server-triggered turn to the sender's direct chat, never to the channel", async () => {
-    const t = await setup();
-    const { group, channel } = await t.withMembers(["Ada"], { guilds: true });
-    t.gw.push(guild(1, ANN, `<@${BOT}> hello`));
+  /** A group working in a directory with these files, a channel for the listed sender writing there, and a model that makes these calls in turn. */
+  async function filed(
+    steps: ReturnType<typeof say>[],
+    files: Record<string, Uint8Array | string>,
+    fields: Partial<ChannelArgs["add"]> = {},
+  ) {
+    const results: string[] = [];
+    let next = 0;
+    const { models } = scriptedModels((request) => {
+      if (request.lastRole === "toolResult") results.push(request.last);
+      return steps[Math.min(next++, steps.length - 1)]!;
+    });
+    const t = await setup(discord(), {}, { models });
+    const dir = await tempDir("eta-project-");
+    for (const [name, content] of Object.entries(files))
+      await writeFile(join(dir, name), content);
+    const project = await t.w.project({ path: dir });
+    const ada = await t.w.agent("Ada");
+    const group = await t.w.group(project.id, [ada.id], "login");
+    await t.w.watch(group.id);
+    const channel = await t.add({
+      target: { kind: "group", id: group.id },
+      guilds: true,
+      ...fields,
+    });
     await t.channels.tick();
-    await until(() => t.external(group.id).length === 1);
-    await until(() => t.gw.sent().length === 1);
-    const outcome = await t.channels.sendFile(
-      { kind: "group", id: group.id },
-      { channelId: channel.id, senderId: ANN },
-      { name: "chart.png", contentType: "image/png", bytes: PNG },
-      "the chart",
+    return { t, results, channel };
+  }
+  const uploads = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.gw.of("send").filter((sent) => sent.raw !== undefined);
+  const sentPaths = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.gw.of("send").map((sent) => sent.path);
+
+  it("sends a picture and a plain file an agent makes for a server-triggered turn to the channel that asked, not to a direct chat, and says so", async () => {
+    const { t, results } = await filed(
+      [
+        call("send_file", { path: "chart.png", caption: "the chart" }),
+        call("send_file", { path: "notes.txt" }),
+        say("Here."),
+      ],
+      { "chart.png": PNG, "notes.txt": "some notes" },
     );
-    expect(outcome).toEqual({ sent: true, via: "Discord" });
-    const upload = t.gw.of("send").find((call) => call.raw !== undefined)!;
-    expect(upload.path).toBe(`/channels/dm-${ANN}/messages`);
-    expect(t.gw.of("send").map((call) => call.path)).toEqual([
+    t.gw.push(guild(1, ANN, `<@${BOT}> show me`));
+    await t.channels.tick();
+    await until(() => t.gw.of("send").length === 3 && results.length === 2);
+    expect(sentPaths(t)).toEqual(
+      Array.from({ length: 3 }).fill("/channels/chan-1/messages"),
+    );
+    expect(t.gw.of("chat")).toEqual([]);
+    const [picture, plain] = uploads(t).map((sent) =>
+      Buffer.from(sent.raw!).toString("latin1"),
+    );
+    expect(picture).toContain(
+      '{"content":"the chart","allowed_mentions":{"parse":[]}}',
+    );
+    expect(picture).toContain('name="files[0]"; filename="chart.png"');
+    expect(plain).toContain('{"allowed_mentions":{"parse":[]}}');
+    expect(plain).toContain('name="files[0]"; filename="notes.txt"');
+    expect(plain).toContain("some notes");
+    for (const result of results) {
+      expect(result).toContain(
+        "Also sent to the channel it came from on Discord.",
+      );
+      expect(result).not.toContain("direct chat");
+      expect(result).not.toContain(TOKEN);
+    }
+  });
+
+  it("still sends a file an agent makes for a turn started in a direct chat to that direct chat, with the channel's switch on", async () => {
+    const { t, results } = await filed(
+      [call("send_file", { path: "chart.png" }), say("Here.")],
+      { "chart.png": PNG },
+    );
+    t.gw.push(dm(1, ANN, "show me"));
+    await t.channels.tick();
+    await until(() => t.gw.of("send").length === 2 && results.length === 1);
+    expect(sentPaths(t)).toEqual(
+      Array.from({ length: 2 }).fill(`/channels/dm-${ANN}/messages`),
+    );
+    expect(results[0]).toContain(
+      "Also sent to the sender's direct chat on Discord.",
+    );
+  });
+
+  it("does not send a file that reached the channel to that sender's direct chat again, with mirror on", async () => {
+    const { t, results } = await filed(
+      [call("send_file", { path: "chart.png" }), say("Here.")],
+      { "chart.png": PNG },
+      { mirror: true },
+    );
+    t.gw.push(guild(1, ANN, `<@${BOT}> show me`));
+    await t.channels.tick();
+    await until(() => t.gw.of("send").length === 2 && results.length === 1);
+    await pause();
+    expect(sentPaths(t)).toEqual(
+      Array.from({ length: 2 }).fill("/channels/chan-1/messages"),
+    );
+    expect(uploads(t)).toHaveLength(1);
+    expect(t.gw.of("chat")).toEqual([]);
+    expect(results[0]).toContain("Also sent to the channel it came from");
+    expect(results[0]).not.toContain("Mirrored");
+  });
+
+  it("tells the agent a refusal of the channel's upload (the bot may not attach files there), and the mirror sends the file to the sender's direct chat instead", async () => {
+    const { t, results, channel } = await filed(
+      [call("send_file", { path: "chart.png" }), say("Here.")],
+      { "chart.png": PNG },
+      { mirror: true },
+    );
+    t.gw.fail.set("send", () => {
+      const last = t.gw.calls.at(-1)!;
+      return last.raw !== undefined && last.path === "/channels/chan-1/messages"
+        ? json({ code: 50013, message: "Missing Permissions" }, 403)
+        : undefined;
+    });
+    t.gw.push(guild(1, ANN, `<@${BOT}> show me`));
+    await t.channels.tick();
+    await until(() => results.length === 1);
+    await until(() => t.gw.of("send").length === 3);
+    expect(sentPaths(t)).toEqual([
       "/channels/chan-1/messages",
       `/channels/dm-${ANN}/messages`,
+      "/channels/chan-1/messages",
     ]);
+    expect(t.gw.of("send").map((sent) => sent.raw !== undefined)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(results[0]).toContain(
+      "Not sent to the chat app: Discord send file failed (HTTP 403, code 50013): Missing Permissions.",
+    );
+    expect(results[0]).toContain("Mirrored to 1 chat account.");
+    expect(results[0]).not.toContain(TOKEN);
+    expect(
+      t.warnings.some(
+        (warning) =>
+          warning.includes("sending a file failed") &&
+          warning.includes("Missing Permissions"),
+      ),
+    ).toBe(true);
+    expect(t.warnings.join("\n")).not.toContain(TOKEN);
+    // The channel goes on: the file in the direct chat and the text in the channel went through.
+    expect(t.view(channel.id)).toMatchObject({ status: "connected" });
   });
 
   it("shows a disallowed intent as the missing Message Content Intent, and tries again after the backoff", async () => {
@@ -1918,7 +2058,10 @@ describe("mirroring a conversation between a Discord account and a Telegram bot"
           : gw.fetch(url, init)) as ChannelFetch,
     };
     const t = await setup(joined as Gateway, {}, { models });
-    const { group } = await t.withMembers(["Ada"], { mirror: true, ...fields });
+    const { group, channel } = await t.withMembers(["Ada"], {
+      mirror: true,
+      ...fields,
+    });
     await t.call("add", {
       platform: "telegram",
       name: "TG",
@@ -1929,7 +2072,7 @@ describe("mirroring a conversation between a Discord account and a Telegram bot"
       enabled: true,
     });
     await t.channels.tick();
-    return { t, tg, gw, group };
+    return { t, tg, gw, group, channel };
   }
   const tgText = (id: number, from: number, text: string) => ({
     update_id: id,
@@ -2001,6 +2144,31 @@ describe("mirroring a conversation between a Discord account and a Telegram bot"
     expect(texts(gw.sent().slice(dc)).sort()).toEqual(
       ["You (eta):\ntyped in eta", "on it"].sort(),
     );
+  });
+
+  it("sends a file to the channel it came from, and the mirror sends it to the other accounts and not to that sender's direct chat", async () => {
+    const { t, tg, gw, group, channel } = await both({ guilds: true });
+    const target = { kind: "group", id: group.id } as const;
+    const file = { name: "chart.png", contentType: "image/png", bytes: PNG };
+    const outcome = await t.channels.sendFile(
+      target,
+      { channelId: channel.id, senderId: ANN, chat: "chan-1" },
+      file,
+      "the chart",
+      undefined,
+      "m-1:file",
+    );
+    expect(outcome).toEqual({ sent: true, via: "Discord" });
+    expect(
+      await t.channels.mirrorFile(target, "m-1:file", file, "the chart"),
+    ).toBe(2);
+    expect(gw.of("send").map((sent) => sent.path)).toEqual([
+      "/channels/chan-1/messages",
+    ]);
+    expect(gw.of("chat")).toEqual([]);
+    expect(
+      tg.files.map((sent) => `${sent.method} ${sent.chat_id}`).sort(),
+    ).toEqual(["sendPhoto 42", "sendPhoto 43"]);
   });
 
   it("still sends what the other account says to the sender's direct chat when the sender wrote in a server", async () => {

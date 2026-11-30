@@ -1016,7 +1016,9 @@ export function createProduct(options: {
         block,
       );
       said = outcome.sent
-        ? `Also sent to the sender's direct chat on ${outcome.via}.`
+        ? via.to.chat === undefined
+          ? `Also sent to the sender's direct chat on ${outcome.via}.`
+          : `Also sent to the channel it came from on ${outcome.via}.`
         : `Not sent to the chat app: ${outcome.reason}.`;
     }
     const target = channelTargetOf(run.conversationId);

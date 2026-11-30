@@ -1438,8 +1438,8 @@ export class ChannelService {
   }
 
   /**
-   * A file an agent sends, to the sender whose message started its turn, under the same rules as
-   * `reply` (the reader connected, the sender still listed, the channel still writing into
+   * A file an agent sends, to the sender whose message started its turn (to the server channel it came
+   * from, when `to.chat` says so), under the same rules as `reply` (the reader connected, the sender still listed, the channel still writing into
    * `target`) and in the same queue, so it arrives where the agent put it among its words. The
    * caption is plain text, with the speaker's name in front in a group of two or more agents (alone
    * when there is no caption). A platform that cannot send files gets one line saying so, in the
@@ -1448,7 +1448,7 @@ export class ChannelService {
    */
   async sendFile(
     target: StoredTarget,
-    to: { channelId: string; senderId: string },
+    to: { channelId: string; senderId: string; chat?: string | undefined },
     file: ChannelFile,
     caption: string,
     speaker?: string,
@@ -1468,7 +1468,7 @@ export class ChannelService {
           file: nameOf(file.name, MAX_NAME),
         });
       await this.#enqueue(reader, () =>
-        this.#sendParts(reader, session, to.senderId, [notice]),
+        this.#sendParts(reader, session, to.senderId, [notice], to.chat),
       );
       // The line said where the file is; `mirror` does not say it again.
       this.#delivered(block, to);
@@ -1480,7 +1480,7 @@ export class ChannelService {
     }
     const failure = await this.#enqueue(reader, () =>
       this.#deliver(reader, "file", () =>
-        send(to.senderId, file, (lead + caption).trimEnd()),
+        send(to.senderId, file, (lead + caption).trimEnd(), to.chat),
       ),
     );
     if (failure === undefined) this.#delivered(block, to);

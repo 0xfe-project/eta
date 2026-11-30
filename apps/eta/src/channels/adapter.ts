@@ -134,13 +134,19 @@ interface ChannelPollSession {
     | ((to: string, chat?: string | undefined) => Promise<void>)
     | undefined;
   /**
-   * A file to a sender's direct chat, with a plain-text `caption` (empty for none): a picture shown
-   * as one when the platform can, otherwise a file. Throws, saying why and never repeating the
-   * token, when the platform refuses it or it is over the platform's size. A platform that cannot
-   * send files leaves it out.
+   * A file to a sender's direct chat, or to `chat`, the server channel their message came from, when
+   * the platform has one and the message carries it. It has a plain-text `caption` (empty for none):
+   * a picture shown as one when the platform can, otherwise a file. Throws, saying why and never
+   * repeating the token, when the platform refuses it or it is over the platform's size. A platform
+   * that cannot send files leaves it out.
    */
   sendFile?:
-    | ((to: string, file: ChannelFile, caption: string) => Promise<void>)
+    | ((
+        to: string,
+        file: ChannelFile,
+        caption: string,
+        chat?: string | undefined,
+      ) => Promise<void>)
     | undefined;
 }
 

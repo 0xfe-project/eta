@@ -395,13 +395,13 @@ export function createDiscordAdapter(
             },
           );
         },
-        sendFile: async (to, file, caption) => {
+        sendFile: async (to, file, caption, chat) => {
           const size = file.bytes.byteLength;
           if (size > MAX_UPLOAD_BYTES)
             throw new Error(
               `${Math.ceil(size / (1024 * 1024))} MB is over the ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB Discord takes in one request`,
             );
-          const channelId = await chatOf(to);
+          const channelId = chat ?? (await chatOf(to));
           const form = new FormData();
           form.append(
             "payload_json",
