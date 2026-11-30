@@ -613,6 +613,8 @@ describe("reading", () => {
     );
     await t.channels.tick();
     await until(() => t.external().length === 1);
+    // Wait for the answer first: under load it can come after a fixed pause, and then there is nothing to count.
+    await until(() => t.gw.sent().length > 0);
     await pause();
     expect(t.external().map(lastLine)).toEqual(["the one that counts"]);
     // Only the one text that was written is answered.
