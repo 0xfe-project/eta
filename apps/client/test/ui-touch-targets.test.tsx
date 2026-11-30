@@ -32,7 +32,10 @@ test("the trigger section's buttons are touch-sized on a phone sheet", async () 
   });
   await app.waitFor("label:New routine");
   await app.press("label:New routine");
-  await app.waitFor("text:Refresh triggers");
+  // The trigger section only shows once the routine listens for events.
+  await app.waitFor("label:Event trigger");
+  await app.press("label:Event trigger");
+  await app.waitFor("label:Refresh triggers");
   expect(app.layout("label:Refresh triggers")?.height).toBe(44);
 });
 
@@ -45,6 +48,8 @@ test("the desktop keeps the small controls", async () => {
   });
   await desktop.waitFor("label:New routine");
   await desktop.press("label:New routine");
-  await desktop.waitFor("text:Refresh triggers");
+  await desktop.waitFor("label:Event trigger");
+  await desktop.press("label:Event trigger");
+  await desktop.waitFor("label:Refresh triggers");
   expect(desktop.layout("label:Refresh triggers")?.height).toBe(24);
 });
