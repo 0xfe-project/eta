@@ -276,6 +276,8 @@ export interface AddForm {
   language: ChannelLanguage;
   /** Absent is off. */
   mirror?: boolean | undefined;
+  /** Discord only; absent is off. */
+  guilds?: boolean | undefined;
   enabled: boolean;
 }
 
@@ -307,6 +309,7 @@ export function addArgs(form: AddForm): ChannelArgs["add"] {
     ...(target ? { target } : {}),
     language: form.language,
     ...(form.mirror ? { mirror: true } : {}),
+    ...(platform === "discord" && form.guilds ? { guilds: true } : {}),
     enabled: form.enabled,
   };
 }
@@ -323,6 +326,7 @@ export interface EditForm {
   target: TargetChoice;
   language: ChannelLanguage;
   mirror?: boolean | undefined;
+  guilds?: boolean | undefined;
 }
 
 export function editProblem(
@@ -362,6 +366,11 @@ export function updateArgs(
     ...(form.language !== channel.language ? { language: form.language } : {}),
     ...(form.mirror !== undefined && form.mirror !== channel.mirror
       ? { mirror: form.mirror }
+      : {}),
+    ...(channel.platform === "discord" &&
+    form.guilds !== undefined &&
+    form.guilds !== channel.guilds
+      ? { guilds: form.guilds }
       : {}),
   };
   return Object.keys(args).length > 1 ? args : undefined;

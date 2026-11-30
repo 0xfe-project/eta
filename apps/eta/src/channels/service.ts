@@ -306,6 +306,7 @@ export class ChannelService {
       senderNames: record.senderNames,
       ...(record.baseUrl === null ? {} : { baseUrl: record.baseUrl }),
       mirror: record.mirror,
+      guilds: record.guilds,
       enabled: record.enabled,
       tokenSet: true,
       status: !record.enabled ? "disabled" : (reader?.standing ?? "connecting"),
@@ -345,6 +346,7 @@ export class ChannelService {
     language?: string | undefined;
     baseUrl?: string | undefined;
     mirror?: boolean | undefined;
+    guilds?: boolean | undefined;
     enabled: boolean;
   }): Promise<ChannelView> {
     const adapter = this.#adapter(input.platform);
@@ -355,6 +357,7 @@ export class ChannelService {
     const name = this.#name(input.name);
     const token = adapter.parseToken(input.token);
     const baseUrl = this.#baseUrl(adapter, input.baseUrl);
+    const guilds = this.#guilds(adapter, input.guilds);
     const given =
       input.target === undefined
         ? undefined
@@ -377,6 +380,7 @@ export class ChannelService {
       language: this.#language(input.language) ?? "en",
       baseUrl,
       mirror: input.mirror ?? false,
+      guilds: guilds ?? false,
       enabled: input.enabled,
     });
     this.#sync();
@@ -395,6 +399,7 @@ export class ChannelService {
       language?: string | undefined;
       baseUrl?: string | undefined;
       mirror?: boolean | undefined;
+      guilds?: boolean | undefined;
     },
   ): Promise<ChannelView> {
     const current = this.#existing(id);
@@ -428,6 +433,7 @@ export class ChannelService {
         : this.#baseUrl(adapter, patch.baseUrl);
     // An address it already has is not a change, so it does not start the reader over.
     const baseUrl = given === current.baseUrl ? undefined : given;
+    const guilds = this.#guilds(adapter, patch.guilds);
     const record = this.#store.update(id, {
       ...(patch.name === undefined ? {} : { name: this.#name(patch.name) }),
       ...(token === undefined ? {} : { token }),
@@ -437,17 +443,19 @@ export class ChannelService {
       ...(language === undefined ? {} : { language }),
       ...(baseUrl === undefined ? {} : { baseUrl }),
       ...(patch.mirror === undefined ? {} : { mirror: patch.mirror }),
+      ...(guilds === undefined ? {} : { guilds }),
     })!;
     // A new token or gateway is another account: its reader starts over.
     if (token !== undefined || baseUrl !== undefined) {
       this.#drop(id);
       this.#forgetAvatars(id);
     }
-    // A new target has other members and a new language other words: the reader connects again,
-    // which sets the command menu again.
+    // A new target has other members, a new language other words, and the server channels are asked
+    // for (the intents, the command contexts) when the reader connects: it connects again.
     else if (
       target !== undefined ||
-      (language !== undefined && language !== current.language)
+      (language !== undefined && language !== current.language) ||
+      (guilds !== undefined && guilds !== current.guilds)
     ) {
       const reader = this.#readers.get(id);
       if (reader !== undefined) this.#release(reader);
@@ -573,6 +581,16 @@ export class ChannelService {
       return undefined;
     }
     return adapter.parseBaseUrl(raw);
+  }
+
+  /** `guilds` from untrusted JSON: a platform that has no server channels refuses it being turned on. */
+  #guilds(
+    adapter: ChannelAdapter,
+    raw: boolean | undefined,
+  ): boolean | undefined {
+    if (raw === true && adapter.guilds !== true)
+      throw new Error(`${adapter.name} has no server channels to answer in`);
+    return raw;
   }
 
   #name(raw: string): string {
@@ -841,6 +859,7 @@ export class ChannelService {
         const session = await this.#adapter(record.platform).open({
           token,
           baseUrl: record.baseUrl ?? undefined,
+          guilds: record.guilds,
           cursor: record.cursor,
           http: this.#httpFor(reader),
           warn: (message) =>

@@ -187,6 +187,8 @@ export interface ChannelAdapter {
    * has no address, and the service refuses one.
    */
   readonly parseBaseUrl?: ((raw: string | undefined) => string) | undefined;
+  /** True when the platform has server channels the bot can answer in: `guilds` may be turned on. Absent is false. */
+  readonly guilds?: boolean | undefined;
   /** The token as the platform wants it; throws saying what is wrong, never repeating the token. */
   parseToken: (raw: string) => string;
   /** A sender id as the platform writes it; throws saying what is wrong. */
@@ -220,6 +222,8 @@ export interface ChannelAdapter {
     token: string;
     /** The channel's gateway address, for a platform that has one. */
     baseUrl?: string | undefined;
+    /** The channel's `guilds` switch: also read the server channels where the bot is mentioned. */
+    guilds?: boolean | undefined;
     /** The saved read position; null when there is none, so the backlog is still to be dropped. */
     cursor?: string | null | undefined;
     http: ChannelHttp;

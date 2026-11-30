@@ -145,8 +145,8 @@ export const channelsMessages = {
     "例如：我的 Discord",
   ],
   channelTokenHintDiscord: [
-    "From the Bot page of your application in the Discord Developer Portal (Reset Token). No privileged intent needs switching on. It is sealed on the host and never shown again.",
-    "在 Discord 开发者门户里你的应用的 Bot 页获得（Reset Token）。不需要开启任何特权 intent。它在 host 上加密保存，之后不再显示。",
+    "From the Bot page of your application in the Discord Developer Portal (Reset Token). No privileged intent needs switching on unless you turn on server channels. It is sealed on the host and never shown again.",
+    "在 Discord 开发者门户里你的应用的 Bot 页获得（Reset Token）。不开启服务器频道就不需要开启任何特权 intent。它在 host 上加密保存，之后不再显示。",
   ],
   channelSendersHintDiscord: [
     "Only direct messages from these Discord user ids are read. To find your id, turn on Developer Mode (Settings, Advanced), then right-click your profile and choose Copy User ID. The bot must be in a server you are in before you can message it.",
@@ -233,6 +233,11 @@ export const channelsMessages = {
   channelMirrorHint: [
     "Also sends the conversation's agent replies, agent files, Captain posts and your messages to every allowed sender, plus messages from other channels. A channel never gets its own messages back. Only new content is sent.",
     "开启后，对话里 agent 的回复和文件、Captain 的发言、你的消息和其他渠道的消息，都会发给白名单里的每个账号。渠道自己的消息不会发回给它。只发送开启之后的内容。",
+  ],
+  channelGuilds: ["Answer in server channels", "在服务器频道里回答"],
+  channelGuildsHint: [
+    "Also answers when an allowed sender @-mentions the bot in a server channel. Turn on Message Content Intent for the bot in the Discord Developer Portal first: without it Discord disconnects the bot, direct messages included. The reply goes to the channel and everyone there sees it, so use this only in a private server.",
+    "允许名单里的人在服务器频道里 @ 机器人时，机器人也会回答。需要先在 Discord 开发者后台为机器人打开 Message Content Intent，否则 Discord 会断开机器人的连接，私信也一并不能用。回复会发在频道里，频道里所有人都看得到，只建议用在私人服务器。",
   ],
   channelEnableNow: ["Enable now", "立即启用"],
   channelEnableNeedsSenders: [

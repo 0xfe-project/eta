@@ -56,6 +56,7 @@ const channel = (patch: Partial<ChannelView> = {}): ChannelView => ({
   allowedSenders: ["111"],
   senderNames: {},
   mirror: false,
+  guilds: false,
   enabled: false,
   tokenSet: true,
   status: "disabled",
@@ -418,6 +419,30 @@ test("adding a Discord channel sends the platform and no gateway address", () =>
     allowedSenders: ["123456789012345678"],
   });
   expect("baseUrl" in added).toBe(false);
+});
+
+test("server channels are Discord only: sent when on, and an edit sends them only when they changed", () => {
+  const discord = {
+    ...form,
+    platform: "discord" as const,
+    senders: ["123456789012345678"],
+  };
+  expect("guilds" in addArgs(discord)).toBe(false);
+  expect(addArgs({ ...discord, guilds: true }).guilds).toBe(true);
+  expect("guilds" in addArgs({ ...form, guilds: true })).toBe(false);
+  const saved = channel({ platform: "discord" });
+  expect(updateArgs(saved, { ...edit, guilds: false })).toBeUndefined();
+  expect(updateArgs(saved, { ...edit, guilds: true })).toEqual({
+    channelId: "c1",
+    guilds: true,
+  });
+  expect(
+    updateArgs(channel({ platform: "discord", guilds: true }), {
+      ...edit,
+      guilds: false,
+    }),
+  ).toEqual({ channelId: "c1", guilds: false });
+  expect(updateArgs(channel(), { ...edit, guilds: true })).toBeUndefined();
 });
 
 test("a WeChat sender is an id that ends in @im.wechat, and a Telegram one is still a number", () => {
