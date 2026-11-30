@@ -8,6 +8,7 @@
     "types": ["node", "bun-types"],
     "strict": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
     "verbatimModuleSyntax": true,
@@ -17,6 +18,7 @@
   "include": [
     "scripts/*.ts",
     "scripts/host-launcher/**/*.ts",
-    "scripts/test/**/*.ts"
+    "scripts/test/**/*.ts",
+    "types/xmas.d.ts"
   ]
 }

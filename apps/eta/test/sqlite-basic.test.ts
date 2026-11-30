@@ -41,8 +41,8 @@ describe("xmas:sqlite basic", () => {
   it("creates a table and inserts rows", () => {
     const db = tempDb();
     db.exec("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT)");
-    db.run("INSERT INTO users (name) VALUES (?)", "Alice");
-    db.run("INSERT INTO users (name) VALUES (?)", "Bob");
+    db.run("INSERT INTO users (name) VALUES (?)", ["Alice"]);
+    db.run("INSERT INTO users (name) VALUES (?)", ["Bob"]);
 
     const count = db.prepare("SELECT COUNT(*) as n FROM users").get() as {
       n: number;
@@ -69,7 +69,7 @@ describe("xmas:sqlite basic", () => {
     db.exec("CREATE TABLE log (msg TEXT)");
 
     const trans = db.transaction((msg: string) => {
-      db.run("INSERT INTO log VALUES (?)", msg);
+      db.run("INSERT INTO log VALUES (?)", [msg]);
     });
 
     trans("hello");
@@ -83,7 +83,7 @@ describe("xmas:sqlite basic", () => {
     const db = new Database(":memory:", { safeIntegers: true });
     dbs.push(db);
     db.exec("CREATE TABLE nums (val INTEGER)");
-    db.run("INSERT INTO nums VALUES (?)", 9007199254740992n);
+    db.run("INSERT INTO nums VALUES (?)", [9007199254740992n]);
 
     const row = db.query("SELECT val FROM nums").get() as { val: bigint };
     expect(typeof row.val).toBe("bigint");
