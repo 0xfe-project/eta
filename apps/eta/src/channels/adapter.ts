@@ -29,6 +29,11 @@ export interface ChannelMessage {
   images?: ChannelImage[] | undefined;
   /** Set when the text is a `/command`: its name (no slash, no bot suffix) and what follows it. */
   command?: { name: string; args: string } | undefined;
+  /**
+   * Set when the platform made this message of a menu command it wants answered (Discord's slash
+   * command): the service gives it to `answer` once the sender is let in, as it does a button's.
+   */
+  callbackId?: string | undefined;
 }
 
 /** A file's bytes: a picture a sender sent, as the service hands it to the conversation, or a file an agent sends to a sender. */
@@ -144,7 +149,7 @@ interface ChannelHttpResponse {
 export type ChannelHttp = (
   url: string,
   init?: {
-    method?: "GET" | "POST";
+    method?: "GET" | "POST" | "PUT";
     headers?: Record<string, string>;
     /** Text, or the bytes of a file upload (the caller's `content-type` says what they are). */
     body?: string | Uint8Array;

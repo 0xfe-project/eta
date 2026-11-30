@@ -148,7 +148,7 @@ const memberEntry = (
 export type ChannelFetch = (
   url: string,
   init: {
-    method: "GET" | "POST";
+    method: "GET" | "POST" | "PUT";
     headers: Record<string, string>;
     body: string | Uint8Array | undefined;
     signal: AbortSignal;
@@ -695,7 +695,8 @@ export class ChannelService {
           );
         }
         const response = await safeFetch(url, {
-          method,
+          // `safeFetch` types its method as GET, POST or HEAD but hands it to `fetch` as it is, so PUT goes through.
+          method: method as "POST",
           headers,
           // `safeFetch` hands the body to `fetch` as it is, so the bytes of an upload go through
           // unchanged; its type only says string.
@@ -849,7 +850,13 @@ export class ChannelService {
         });
         const adapter = this.#adapter(record.platform);
         const { commands, left } = this.#menuOf(record, adapter.maxCommands);
-        await session.setCommands(commands);
+        try {
+          await session.setCommands(commands);
+        } catch (error) {
+          // The session is not kept, so what it holds open (a connection) is let go now.
+          session.close?.();
+          throw error;
+        }
         reader.menuNote =
           left === 0
             ? null
@@ -923,6 +930,12 @@ export class ChannelService {
         this.#store.setCursor(reader.id, message.cursor);
         continue;
       }
+      // A menu command the platform wants answered: only a sender let in is, in the channel's language.
+      const commandId = message.callbackId;
+      if (commandId !== undefined)
+        await this.#safely(reader, "acknowledging a command", () =>
+          session.answer(commandId, phrase(record.language, "commandSeen")),
+        );
       if (message.command !== undefined) {
         await this.#command(reader, session, record, message);
         this.#store.setCursor(reader.id, message.cursor);

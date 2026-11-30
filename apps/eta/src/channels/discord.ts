@@ -24,13 +24,21 @@
  *   sits on to have no buttons (the host's HTTP client has no PATCH, so that is the way to take them
  *   off), and shows the toast as an ephemeral follow-up. Discord wants the first answer within 3
  *   seconds of the press; a press decided later keeps its buttons, and the service warns.
- * - There is no command menu: a command is text that starts with `/`, read from the message.
+ * - The command menu is set on every connect with `PUT /applications/{id}/commands`, which replaces
+ *   ALL the global commands of the application: a bot token that another program uses as well loses
+ *   that program's commands. Each command is for direct chats only (`contexts: [1]`) and has one
+ *   optional text box, where the words after the command go. A command typed as text (`/pending`)
+ *   still reads as before. Picking one from the menu arrives as an interaction (type 2); the
+ *   service answers it with a short note only the sender sees (callback type 4), because Discord
+ *   wants an answer within 3 seconds, and the real reply goes as a message. A menu that cannot be
+ *   set is warned about and the connection stays: the typed commands work without it.
  * - Errors this file makes never carry a request URL: an interaction's token is in its URL.
  */
 import type {
   ChannelAdapter,
   ChannelButton,
   ChannelCallback,
+  ChannelCommand,
   ChannelEvent,
   ChannelHttp,
   ChannelImage,
@@ -49,6 +57,12 @@ const CDN = "https://cdn.discordapp.com";
 const USER_AGENT = "DiscordBot (https://github.com/0xfe-project/eta, 1)";
 /** Where Discord's Gateway lives: the address it gives is not followed anywhere else. */
 const GATEWAY_HOST = /^(?:[\w-]+\.)*discord\.gg$/;
+/** What Discord allows a command to be called (lowercase, 1 to 32 characters), from its documentation. */
+const COMMAND_NAME = /^[-_\p{L}\p{N}\p{sc=Deva}\p{sc=Thai}]{1,32}$/u;
+/** The longest description of a command or its option. */
+const MAX_COMMAND_DESCRIPTION = 100;
+/** Starts the callback id of a menu command, to tell it from a button's: the two are answered differently. */
+const COMMAND_CALLBACK = "command:";
 /** `DIRECT_MESSAGES`. */
 const INTENTS = 1 << 12;
 const DEFAULT_LONG_POLL_MS = 25_000;
@@ -138,13 +152,17 @@ interface DiscordMessage {
 interface DiscordInteraction {
   id: string;
   token: string;
-  /** 3 is a press of a message component. */
+  /** 2 is a command from the menu, 3 a press of a message component. */
   type: number;
   channel_id?: string;
   guild_id?: string;
   user?: DiscordUser;
   member?: { user?: DiscordUser };
-  data?: { custom_id?: string };
+  data?: {
+    custom_id?: string;
+    name?: string;
+    options?: { name: string; type: number; value?: unknown }[];
+  };
   message?: { id: string };
 }
 
@@ -183,9 +201,8 @@ export function createDiscordAdapter(
     platform: "discord",
     name: "Discord",
     maxText: MAX_TEXT,
-    // There is no menu to fill; the number only has to be larger than the commands there are.
+    // The most global chat input commands an application has.
     maxCommands: 100,
-    commandMenu: false,
     parseToken: (raw) => {
       const token = raw.trim();
       // The message never repeats the token.
@@ -256,7 +273,7 @@ export function createDiscordAdapter(
             if (event !== undefined) push(event, message.channel_id);
           } else if (type === "INTERACTION_CREATE") {
             const press = data as DiscordInteraction;
-            const event = pressOf(press);
+            const event = press.type === 2 ? commandOf(press) : pressOf(press);
             if (event !== undefined) push(event, press.channel_id);
           }
         },
@@ -309,8 +326,24 @@ export function createDiscordAdapter(
             if (BigInt(event.cursor) > next) next = BigInt(event.cursor);
           return { events, cursor: String(next) };
         },
-        // The service sets a menu on every connect; there is none here.
-        setCommands: async () => {},
+        setCommands: async (commands) => {
+          try {
+            await call<unknown>(
+              http,
+              token,
+              "command menu",
+              "PUT",
+              `/applications/${gateway.applicationId}/commands`,
+              menuOf(commands, warn),
+            );
+          } catch (error) {
+            // A wrong token is the channel's error; anything else leaves the chat working without the menu.
+            if (error instanceof ChannelAuthError) throw error;
+            warn(
+              `The command menu was not set: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        },
         send: async (to, text, buttons) => {
           const channelId = await chatOf(to);
           await call<unknown>(
@@ -360,10 +393,22 @@ export function createDiscordAdapter(
         },
         // The interaction is answered here, the ephemeral note after it. Neither needs the bot token.
         answer: async (callbackId, text) => {
-          const [id, interactionToken] = callbackId.split("/") as [
-            string,
-            string,
-          ];
+          const command = callbackId.startsWith(COMMAND_CALLBACK);
+          const [id, interactionToken] = callbackId
+            .slice(command ? COMMAND_CALLBACK.length : 0)
+            .split("/") as [string, string];
+          if (command) {
+            // A note only the sender sees, in place of the "thinking" the menu command would show.
+            await call<unknown>(
+              http,
+              undefined,
+              "interaction response",
+              "POST",
+              `/interactions/${id}/${interactionToken}/callback`,
+              { type: 4, data: { content: text ?? "", flags: 64 } },
+            );
+            return;
+          }
           await call<unknown>(
             http,
             undefined,
@@ -696,6 +741,65 @@ function messageOf(
   };
 }
 
+/** What a menu command in a direct chat is to a channel: the same message as the typed `/command words`, which also asks to be answered. */
+function commandOf(
+  interaction: DiscordInteraction,
+): ChannelMessage | undefined {
+  if (interaction.type !== 2 || interaction.guild_id !== undefined)
+    return undefined;
+  const user = interaction.user ?? interaction.member?.user;
+  const name = interaction.data?.name;
+  if (user === undefined || user.bot === true || name === undefined)
+    return undefined;
+  const words = interaction.data?.options?.find(
+    (option) => option.name === "text",
+  )?.value;
+  const args = typeof words === "string" ? words.trim() : "";
+  return {
+    kind: "message",
+    id: interaction.id,
+    cursor: interaction.id,
+    senderId: user.id,
+    senderName: user.global_name ?? user.username ?? user.id,
+    text: `/${name}${args === "" ? "" : ` ${args}`}`,
+    command: { name: name.toLowerCase(), args },
+    callbackId: `${COMMAND_CALLBACK}${interaction.id}/${interaction.token}`,
+  };
+}
+
+/** The body of the menu Discord is given: the commands it takes, each for direct chats and with one optional text box. */
+function menuOf(
+  commands: readonly ChannelCommand[],
+  warn: (message: string) => void,
+): object[] {
+  const seen = new Set<string>();
+  const menu: object[] = [];
+  for (const command of commands) {
+    const name = command.name.toLowerCase();
+    if (!COMMAND_NAME.test(name)) {
+      warn(
+        `Discord takes no command named "${command.name}" in its menu; typed as text it still works`,
+      );
+      continue;
+    }
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const description = (command.description || name).slice(
+      0,
+      MAX_COMMAND_DESCRIPTION,
+    );
+    menu.push({
+      name,
+      description,
+      type: 1,
+      // BOT_DM: direct chats with the bot.
+      contexts: [1],
+      options: [{ type: 3, name: "text", description, required: false }],
+    });
+  }
+  return menu;
+}
+
 /** The press of a button in a direct chat, or undefined when the interaction is anything else. */
 function pressOf(press: DiscordInteraction): ChannelCallback | undefined {
   if (press.type !== 3 || press.guild_id !== undefined) return undefined;
@@ -785,9 +889,9 @@ async function call<T>(
   http: ChannelHttp,
   token: string | undefined,
   what: string,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PUT",
   path: string,
-  params?: Record<string, unknown> | FormData,
+  params?: Record<string, unknown> | unknown[] | FormData,
   timeoutMs?: number,
 ): Promise<T> {
   const request: {

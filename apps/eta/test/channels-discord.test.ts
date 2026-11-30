@@ -4,6 +4,7 @@ import type {
   ChannelView,
   MessageView,
 } from "@eta/client-contracts";
+import type { ChannelHttp } from "../src/channels/adapter";
 import type { DiscordSocket } from "../src/channels/discord";
 /**
  * The Discord channel. Everything runs against a fake Gateway (a WebSocket that says Hello, takes
@@ -24,6 +25,10 @@ import type { DiscordSocket } from "../src/channels/discord";
  *   a refusal is the channel's error; "typing" is shown while an agent works.
  * - Buttons: a task draft is offered as components; a press accepts it, edits the buttons off with
  *   an interaction callback and tells the presser in an ephemeral note; others' presses do nothing.
+ * - Command menu: the menu is set on connect for direct chats, each command with one optional text
+ *   box; a command picked from it is the same message as the typed one and is answered with a note
+ *   only the sender sees; a sender off the list, a server and a bot are left out; a menu that
+ *   cannot be set does not fail the connection, but a wrong token does.
  * - Files: a picture sent to the bot is written as an attachment; a file an agent sends is uploaded.
  * - Faces and names: the avatar comes from the CDN, kept by the host; none is null; the name is the
  *   display name, else the username.
@@ -34,6 +39,7 @@ import type { ChannelFetch } from "../src/channels/service";
 import type { ChannelsTuning } from "../src/product";
 import { Buffer } from "node:buffer";
 import { describe, expect, it, vi } from "vitest";
+import { createDiscordAdapter } from "../src/channels/discord";
 import { until } from "./support/client";
 import { gate, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
@@ -79,6 +85,7 @@ const json = (body: unknown, status = 200): Response =>
 function routeOf(host: string, path: string): string {
   if (host === "cdn.discordapp.com") return "cdn";
   if (path === "/gateway/bot") return "gateway";
+  if (/^\/applications\/\d+\/commands$/.test(path)) return "menu";
   if (path === "/users/@me/channels") return "chat";
   if (/^\/users\/\d+$/.test(path)) return "user";
   if (/^\/channels\/[^/]+\/messages$/.test(path)) return "send";
@@ -245,6 +252,29 @@ function discord(token = TOKEN) {
         message: { id: messageId },
       });
     },
+    /** A person picks a command from the menu, with the words in its text box (when there are any). */
+    command(
+      id: number,
+      from: string,
+      name: string,
+      text?: string,
+      extra: Record<string, unknown> = {},
+    ) {
+      dispatch("INTERACTION_CREATE", {
+        id: snow(id),
+        token: `itoken-${id}`,
+        type: 2,
+        channel_id: `dm-${from}`,
+        user: { id: from, username: "ann", global_name: "Ann" },
+        data: {
+          name,
+          ...(text === undefined
+            ? {}
+            : { options: [{ name: "text", type: 3, value: text }] }),
+        },
+        ...extra,
+      });
+    },
     connect: (url: string): DiscordSocket => {
       const socket = new FakeSocket(url, received);
       sockets.push(socket);
@@ -289,12 +319,13 @@ function discord(token = TOKEN) {
           : new Response(bytes, { status: 200 });
       }
       if (
-        ["gateway", "chat", "user", "send", "typing"].includes(route) &&
+        ["gateway", "chat", "user", "send", "typing", "menu"].includes(route) &&
         init.headers.authorization !== `Bot ${token}`
       )
         return json({ message: "401: Unauthorized", code: 0 }, 401);
       if (route === "gateway") return json({ url: state.url, shards: 1 });
       if (route === "chat") return json({ id: `dm-${body.recipient_id}` });
+      if (route === "menu") return json([]);
       if (route === "user") {
         const user = users.get(path.slice("/users/".length));
         return user === undefined
@@ -1091,15 +1122,8 @@ describe("deciding a task draft by buttons", () => {
     expect(t.gw.of("callback")).toEqual([]);
   });
 
-  it("leaves out presses that are not a button's: a slash command, a press in a server", async () => {
+  it("leaves out a press in a server", async () => {
     const { t, buttons } = await offered();
-    t.gw.dispatch("INTERACTION_CREATE", {
-      id: snow(12),
-      token: "x",
-      type: 2,
-      user: { id: ANN },
-      data: { name: "x" },
-    });
     t.gw.dispatch("INTERACTION_CREATE", {
       id: snow(13),
       token: "y",
@@ -1112,6 +1136,217 @@ describe("deciding a task draft by buttons", () => {
     await t.channels.tick();
     await pause();
     expect(taskCount(t)).toBe(0);
+  });
+});
+
+describe("the command menu", () => {
+  const ack = "Got it. The answer comes as a message in this chat.";
+  const entry = (name: string, description: string) => ({
+    name,
+    description,
+    type: 1,
+    contexts: [1],
+    options: [{ type: 3, name: "text", description, required: false }],
+  });
+  const menu = (t: Awaited<ReturnType<typeof setup>>) =>
+    t.gw.of("menu").map((put) => put.body as unknown as { name: string }[]);
+
+  it("is set on connect for direct chats only, each command with one optional text box, with the bot token", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    const [put] = t.gw.of("menu");
+    expect(put).toMatchObject({
+      method: "PUT",
+      path: `/applications/${BOT}/commands`,
+    });
+    expect(put!.headers.authorization).toBe(`Bot ${TOKEN}`);
+    expect(menu(t)).toEqual([
+      [
+        entry("help", "List what this bot can do"),
+        entry("pending", "Show what is waiting for your decision in eta"),
+      ],
+    ]);
+  });
+
+  it("holds a command for each member of the group, and sets the menu again on a new connection", async () => {
+    const t = await setup();
+    await t.withMembers(["Ada", "Forge"]);
+    expect(menu(t)[0]!.map((command) => command.name)).toEqual([
+      "help",
+      "pending",
+      "to_ada",
+      "to_forge",
+    ]);
+    // A connection that cannot be mended ends the session; the one opened after the backoff sets the same menu.
+    t.gw.state.connect = "refuse";
+    t.gw.sockets.at(-1)!.drop(1006);
+    await t.channels.tick();
+    t.gw.state.connect = "ok";
+    t.clock.now += 1_001;
+    await t.channels.tick();
+    expect(t.gw.of("menu")).toHaveLength(2);
+    expect(menu(t)[1]).toEqual(menu(t)[0]);
+  });
+
+  it("leaves out a command Discord has no name for, lowercases the others, and sends each name once", async () => {
+    const gw = discord();
+    const warnings: string[] = [];
+    const http: ChannelHttp = async (url, init = {}) => {
+      const response = await gw.fetch(url, {
+        method: init.method ?? "GET",
+        headers: init.headers ?? {},
+        body: init.body,
+        signal: new AbortController().signal,
+      });
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      return {
+        status: response.status,
+        text: new TextDecoder().decode(bytes),
+        bytes,
+        headers: response.headers,
+      };
+    };
+    const session = await createDiscordAdapter({
+      connect: gw.connect,
+      longPollMs: 50,
+      reconnectDelayMs: 5,
+      connectTimeoutMs: 1_000,
+    }).open({
+      token: TOKEN,
+      baseUrl: undefined,
+      cursor: null,
+      http,
+      warn: (message) => warnings.push(message),
+    });
+    await session.setCommands([
+      { name: "Help", description: "One" },
+      { name: "has space", description: "Two" },
+      { name: "help", description: "Three" },
+      { name: "x".repeat(33), description: "Four" },
+      { name: "ok_1", description: "y".repeat(150) },
+    ]);
+    const [put] = gw.of("menu");
+    const sent = put!.body as unknown as {
+      name: string;
+      description: string;
+    }[];
+    expect(sent.map((command) => command.name)).toEqual(["help", "ok_1"]);
+    expect(sent[1]!.description).toHaveLength(100);
+    expect(warnings).toHaveLength(2);
+    expect(warnings.join("\n")).not.toContain(TOKEN);
+    session.close?.();
+  });
+
+  it("is a command from a listed sender, answered with a note only they see, and the real answer is a message", async () => {
+    const t = await setup();
+    await t.add();
+    await t.channels.tick();
+    t.gw.command(20, ANN, "pending");
+    await t.channels.tick();
+    await until(
+      () => t.gw.sent().length === 1 && t.gw.of("callback").length === 1,
+    );
+    const [callback] = t.gw.of("callback");
+    expect(callback).toMatchObject({
+      method: "POST",
+      path: `/interactions/${snow(20)}/itoken-20/callback`,
+    });
+    expect(callback!.body).toEqual({
+      type: 4,
+      data: { content: ack, flags: 64 },
+    });
+    // The interaction's own token is the credential: the bot token is not sent along.
+    expect(callback!.headers).not.toHaveProperty("authorization");
+    expect(t.gw.sent()[0]).toMatchObject({
+      to: `dm-${ANN}`,
+      text: "Nothing is waiting for you.",
+    });
+    expect(t.external()).toEqual([]);
+  });
+
+  it("answers the note in the channel's language", async () => {
+    const t = await setup();
+    await t.add({ language: "zh" });
+    await t.channels.tick();
+    t.gw.command(21, ANN, "pending");
+    await t.channels.tick();
+    await until(() => t.gw.of("callback").length === 1);
+    expect(t.gw.of("callback")[0]!.body.data.content).toBe(
+      "收到,回复会以消息发在这个聊天里。",
+    );
+  });
+
+  it("carries the words of the text box as the command's arguments, like `/to_forge words` typed", async () => {
+    const { models } = scriptedModels(() => say("on it"));
+    const t = await setup(discord(), {}, { models });
+    const { agents, group } = await t.withMembers(["Ada", "Forge"]);
+    t.gw.command(22, ANN, "to_forge", "  fix the login ");
+    await t.channels.tick();
+    await until(() => t.external(group.id).length === 1);
+    const [row] = t.external(group.id);
+    expect(lastLine(row!)).toBe("fix the login");
+    expect(row!.mentions).toEqual([agents[1]!.id]);
+    expect(row!.data.channel).toMatchObject({ senderId: ANN });
+    expect(t.gw.of("callback")).toHaveLength(1);
+    // With no words the command is answered with its usage and nothing is written.
+    t.gw.command(23, ANN, "to_forge");
+    await t.channels.tick();
+    await until(() =>
+      t.gw.sent().some((sent) => sent.text.includes("/to_forge")),
+    );
+    expect(t.external(group.id)).toHaveLength(1);
+  });
+
+  it("leaves out a sender who is not listed, a command in a server and one from a bot", async () => {
+    const t = await setup();
+    const channel = await t.add();
+    await t.channels.tick();
+    t.gw.command(30, BO, "pending");
+    t.gw.command(31, ANN, "pending", undefined, { guild_id: "777" });
+    t.gw.command(32, ANN, "pending", undefined, {
+      user: { id: ANN, bot: true },
+    });
+    await t.channels.tick();
+    await pause();
+    expect(t.gw.of("callback")).toEqual([]);
+    expect(t.gw.sent()).toEqual([]);
+    expect(t.view(channel.id).droppedCount).toBe(1);
+  });
+
+  it("keeps the connection when the menu cannot be set, warns without the token, and still reads typed commands", async () => {
+    const t = await setup();
+    t.gw.fail.set("menu", () =>
+      json({ code: 30032, message: "Maximum number of commands reached" }, 400),
+    );
+    const channel = await t.add();
+    await t.channels.tick();
+    expect(t.view(channel.id)).toMatchObject({
+      status: "connected",
+      lastError: null,
+    });
+    expect(t.warnings.join("\n")).toMatch(
+      /command menu was not set: Discord command menu failed \(HTTP 400, code 30032\)/,
+    );
+    expect(JSON.stringify([t.view(channel.id), t.warnings])).not.toContain(
+      "SECRET0123",
+    );
+    t.gw.push(dm(1, ANN, "/pending"));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 1);
+  });
+
+  it("is the channel's wrong-token error when Discord refuses the token for the menu, and the connection is closed", async () => {
+    const t = await setup();
+    t.gw.fail.set("menu", () => json({ message: "401: Unauthorized" }, 401));
+    const channel = await t.add();
+    await t.channels.tick();
+    expect(t.view(channel.id)).toMatchObject({ status: "needs_reauth" });
+    expect(t.view(channel.id).lastError).toMatch(/rejected the bot token/);
+    expect(JSON.stringify([t.view(channel.id), t.warnings])).not.toContain(
+      "SECRET0123",
+    );
+    expect(t.gw.sockets.every((socket) => !socket.live)).toBe(true);
   });
 });
 
