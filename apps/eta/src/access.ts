@@ -31,6 +31,7 @@ import { dirname, join } from "node:path";
  * upstream repository (scripts/dev/gateway.ts) moved into the host.
  */
 import {
+  AUTH_SESSION_PATH,
   DAEMON_DOWNLOAD_PATH,
   ENROLL_PATH,
   INSTALL_DOWNLOAD_PATH,
@@ -194,6 +195,18 @@ function isWellKnownHost(request: Request, pathname: string): boolean {
   );
 }
 
+function sessionCookieHeader(request: Request, cookieValue: string): string {
+  const secure = askedFor(request).origin.startsWith("https:");
+  return `${secure ? SECURE_COOKIE : COOKIE}=${cookieValue}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${COOKIE_MAX_AGE}${secure ? "; Secure" : ""}`;
+}
+
+function bearerToken(request: Request): string | undefined {
+  const auth = request.headers.get("authorization");
+  if (auth === null) return undefined;
+  const match = /^Bearer[ \t]+(\S.*)$/i.exec(auth);
+  return match?.[1];
+}
+
 const refuse = (status: number, message: string): Response =>
   new Response(message, {
     status,
@@ -301,6 +314,31 @@ export function createAccess(options: AccessOptions): Access {
       )
         return undefined;
 
+      if (request.method === "POST" && url.pathname === AUTH_SESSION_PATH) {
+        if (request.headers.get("origin") !== null && !originAllowed(request)) {
+          return refuse(403, "origin not allowed");
+        }
+        if (gate === undefined) {
+          return new Response(null, {
+            status: 204,
+            headers: { "cache-control": "no-store" },
+          });
+        }
+        if (
+          !matches(bearerToken(request), gate.token) &&
+          !matches(request.headers.get("x-eta-token"), gate.token)
+        ) {
+          return refuse(401, "unauthorized");
+        }
+        return new Response(null, {
+          status: 204,
+          headers: {
+            "set-cookie": sessionCookieHeader(request, gate.cookie),
+            "cache-control": "no-store",
+          },
+        });
+      }
+
       if (url.pathname === "/ws" && !originAllowed(request)) {
         return refuse(403, "origin not allowed");
       }
@@ -314,13 +352,12 @@ export function createAccess(options: AccessOptions): Access {
       if (offered !== null && url.pathname !== "/ws") {
         if (!matches(offered, gate.token)) return refuse(401, "unauthorized");
         url.searchParams.delete("token");
-        const secure = askedFor(request).origin.startsWith("https:");
         return new Response(null, {
           status: 303,
           headers: {
             // One leading slash: `//host` would be a redirect to another site.
             location: `/${url.pathname.replace(/^\/+/, "")}${url.search}`,
-            "set-cookie": `${secure ? SECURE_COOKIE : COOKIE}=${gate.cookie}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${COOKIE_MAX_AGE}${secure ? "; Secure" : ""}`,
+            "set-cookie": sessionCookieHeader(request, gate.cookie),
             "cache-control": "no-store",
           },
         });

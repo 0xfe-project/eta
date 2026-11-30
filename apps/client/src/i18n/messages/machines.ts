@@ -171,6 +171,10 @@ export const machinesMessages = {
     "Copy Tailscale HTTPS URL",
     "复制 Tailscale HTTPS 地址",
   ],
+  tailscaleHttpsTokenHint: [
+    "Token protection is active and this local session is signed in automatically (other local browsers can use ~/.eta/access-token). Turning Tailscale HTTPS off pauses remote access without rotating the token, so paired devices reconnect when turned back on.",
+    "访问令牌保护已开启，当前本机会话已自动认证（其他本机浏览器可使用 ~/.eta/access-token）。关闭 Tailscale HTTPS 会暂停远程访问但不会轮换令牌，重新开启后已配对设备会自动重连。",
+  ],
   tailscaleDiagNotInstalled: [
     "Install Tailscale on this host to enable one-click HTTPS.",
     "请先在此主机安装 Tailscale 才能一键开启 HTTPS。",

@@ -39,6 +39,8 @@ export const TAILSCALE_PROBE_TIMEOUT_MS = 8_000;
 export const TAILSCALE_PROBE_ATTEMPTS = 5;
 export const TAILSCALE_PROBE_RETRY_DELAY_MS = 1_000;
 const LISTENER_PROBE_TIMEOUT_MS = 500;
+const LISTENER_PROBE_ATTEMPTS = 3;
+const LISTENER_PROBE_RETRY_DELAY_MS = 250;
 const MAX_PROBE_BODY_BYTES = 16 * 1024;
 const MAX_STDOUT_BYTES = 16 * 1024 * 1024;
 const MAX_STDERR_BYTES = 64 * 1024;
@@ -592,76 +594,6 @@ function decodeServeStatusJson(
 }
 
 /**
- * The Serve routes that forward to the server bound at `target`, or undefined when the status
- * cannot be read.
- */
-export function parseTailscaleServeRoutesTo(
-  rawServeStatusJson: string,
-  target: { readonly host: string; readonly port: number },
-): TailscaleServeRoute[] | undefined {
-  const status = decodeServeStatusJson(rawServeStatusJson);
-  if (status === undefined) return undefined;
-
-  const routesIn = (config: unknown, owner?: string): TailscaleServeRoute[] => {
-    if (!isRecord(config)) return [];
-    const scope = owner === undefined ? {} : { owner };
-    const reached = (url: string) => {
-      const found = reachesTarget(url, target);
-      if (found === undefined) return undefined;
-      return found.reach === "either" ? { ambiguous: found.hostname } : {};
-    };
-
-    const tcp: TailscaleServeRoute[] = [];
-    if (isRecord(config.TCP)) {
-      for (const [port, handler] of Object.entries(config.TCP)) {
-        if (!isRecord(handler) || typeof handler.TCPForward !== "string")
-          continue;
-        if (handler.TCPForward.startsWith("unix:")) continue;
-        const reach = reached(`tcp://${handler.TCPForward}`);
-        const servePort = Number(port);
-        if (reach !== undefined && Number.isInteger(servePort)) {
-          tcp.push({ servePort, ...reach, ...scope });
-        }
-      }
-    }
-
-    const web: TailscaleServeRoute[] = [];
-    if (isRecord(config.Web)) {
-      for (const [hostPort, site] of Object.entries(config.Web)) {
-        if (!isRecord(site) || !isRecord(site.Handlers)) continue;
-        const separator = hostPort.lastIndexOf(":");
-        if (separator === -1) continue;
-        const servePort = Number(hostPort.slice(separator + 1));
-        if (!Number.isInteger(servePort)) continue;
-        const host = hostPort.slice(0, separator);
-        for (const [mount, handler] of Object.entries(site.Handlers)) {
-          if (!isRecord(handler) || typeof handler.Proxy !== "string") continue;
-          const reach = reached(expandProxy(handler.Proxy));
-          if (reach !== undefined) {
-            web.push({ servePort, mount, host, ...reach, ...scope });
-          }
-        }
-      }
-    }
-
-    return [...tcp, ...web];
-  };
-
-  const routes: TailscaleServeRoute[] = [...routesIn(status)];
-  if (status !== null && isRecord(status.Services)) {
-    for (const [name, service] of Object.entries(status.Services)) {
-      routes.push(...routesIn(service, name));
-    }
-  }
-  if (status !== null && isRecord(status.Foreground)) {
-    for (const session of Object.values(status.Foreground)) {
-      routes.push(...routesIn(session, "foreground"));
-    }
-  }
-  return routes;
-}
-
-/**
  * What answers at the root of `servePort` outside any Tailscale Service, where
  * `ensureServe` publishes, or undefined when the status cannot be read.
  */
@@ -1035,6 +967,7 @@ export class Tailscale {
   readonly #binary: string | null;
   readonly #run: TailscaleRunner | undefined;
   readonly #hasListener: (port: number, host: string) => Promise<boolean>;
+  readonly #sleep: (ms: number) => Promise<void>;
 
   constructor(
     options: {
@@ -1043,6 +976,7 @@ export class Tailscale {
       hasListener?:
         | ((port: number, host: string) => Promise<boolean>)
         | undefined;
+      sleep?: ((ms: number) => Promise<void>) | undefined;
     } = {},
   ) {
     this.#run = options.run;
@@ -1051,6 +985,7 @@ export class Tailscale {
         ? (options.binary ?? resolveTailscaleBinary())
         : null;
     this.#hasListener = options.hasListener ?? hasListenerOnHost;
+    this.#sleep = options.sleep ?? defaultSleep;
   }
 
   /** Whether there is a `tailscale` command at all. */
@@ -1221,28 +1156,6 @@ export class Tailscale {
     return { node: who.node };
   }
 
-  /** The Serve routes that forward to the server bound at `target` on this machine. */
-  async readServeRoutesTo(target: {
-    readonly host: string;
-    readonly port: number;
-  }): Promise<TailscaleServeRoute[]> {
-    const stdout = await this.#exec(["serve", "status", "--json"], {
-      timeoutMs: TAILSCALE_STATUS_TIMEOUT_MS,
-      captureStdout: true,
-    });
-    const routes = parseTailscaleServeRoutesTo(stdout, target);
-    if (routes === undefined) {
-      throw new TailscaleError(
-        "parse",
-        "Failed to decode tailscale serve status JSON.",
-        {
-          subcommand: "serve",
-        },
-      );
-    }
-    return routes;
-  }
-
   /**
    * Who holds the root of `servePort`: nobody, the server at `target`, only dead loopback ports
    * (an unclean exit leaves one), or another live server or app, whose route must be left alone.
@@ -1266,15 +1179,29 @@ export class Tailscale {
       );
     }
     if (holders.length === 0) return "none";
+    // Returning "ours" when any Web entry for servePort points at our target is safe today because
+    // ensureServe writes the default host, even if another hostname/Service entry exists on the
+    // same port.
     if (holders.some((holder) => holder.ours)) return "ours";
-    const live = await Promise.all(
-      holders.map((holder) =>
-        holder.ours || holder.loopback === undefined
-          ? Promise.resolve(true)
-          : this.#hasListener(holder.loopback.port, holder.loopback.host),
-      ),
-    );
-    return live.includes(true) ? "other" : "dead";
+    if (
+      holders.some((holder) => !holder.ours && holder.loopback === undefined)
+    ) {
+      return "other";
+    }
+    for (let attempt = 0; attempt < LISTENER_PROBE_ATTEMPTS; attempt += 1) {
+      const live = await Promise.all(
+        holders.map((holder) =>
+          holder.ours || holder.loopback === undefined
+            ? Promise.resolve(true)
+            : this.#hasListener(holder.loopback.port, holder.loopback.host),
+        ),
+      );
+      if (live.includes(true)) return "other";
+      if (attempt + 1 < LISTENER_PROBE_ATTEMPTS) {
+        await this.#sleep(LISTENER_PROBE_RETRY_DELAY_MS);
+      }
+    }
+    return "dead";
   }
 
   /**

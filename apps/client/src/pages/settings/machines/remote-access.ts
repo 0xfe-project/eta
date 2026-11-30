@@ -4,11 +4,87 @@ import type {
   MachineRouteView,
   TailscaleServeStatusView,
 } from "@eta/client-contracts";
+import type { HostAddress } from "../../../services/host";
+import { AUTH_SESSION_PATH } from "@eta/client-contracts";
+import { platform, UrlScheme } from "nsh";
 import { uiText } from "../../../i18n";
 import { addressFrom } from "../../../services/host";
 
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;
 const FALLBACK_TAILSCALE_SERVE_PORT = 8443;
+const SESSION_SYNC_ATTEMPTS = 3;
+const SESSION_SYNC_RETRY_DELAY_MS = 200;
+
+export interface LocalSessionAuthHost {
+  address: () => HostAddress | null;
+  setToken: (token: string) => void;
+}
+
+export interface SyncLocalSessionAuthOptions {
+  os?: string;
+  origin?: string;
+  fetchFn?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+  attempts?: number;
+  retryDelayMs?: number;
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function resolveWebOrigin(
+  host: Pick<LocalSessionAuthHost, "address">,
+  override?: string,
+): string | undefined {
+  if (override) return override;
+  const hostOrigin = host.address()?.origin;
+  if (hostOrigin) return hostOrigin;
+  const currentUrl = UrlScheme.url();
+  if (!currentUrl) return undefined;
+  try {
+    return new URL(currentUrl).origin;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function syncLocalSessionAuth(
+  host: LocalSessionAuthHost,
+  accessToken: string | undefined,
+  options: SyncLocalSessionAuthOptions = {},
+): Promise<boolean> {
+  if (!accessToken) return false;
+  const os = options.os ?? platform.os;
+  if (os !== "web") {
+    host.setToken(accessToken);
+    return true;
+  }
+  const origin = resolveWebOrigin(host, options.origin);
+  if (!origin) return false;
+  const fetchFn = options.fetchFn ?? globalThis.fetch;
+  if (typeof fetchFn !== "function") return false;
+  const sleep = options.sleep ?? defaultSleep;
+  const maxAttempts = Math.max(1, options.attempts ?? SESSION_SYNC_ATTEMPTS);
+  const retryDelayMs = options.retryDelayMs ?? SESSION_SYNC_RETRY_DELAY_MS;
+  const url = `${origin}${AUTH_SESSION_PATH}`;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const response = await fetchFn(url, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (response.ok) return true;
+    } catch {
+      // Transient network error; retry below.
+    }
+    if (attempt + 1 < maxAttempts) {
+      await sleep(retryDelayMs);
+    }
+  }
+  return false;
+}
 
 /**
  * Tailscale Serve setup (`readStatus`, `readServeRootHolder`, `ensureServe`, up to 44s HTTPS
@@ -108,7 +184,8 @@ export function alternateTailscalePort(
   status: TailscaleServeStatusView | undefined,
 ): number | undefined {
   if (!status || status.diagnostic !== "port-occupied") return undefined;
-  return status.port === FALLBACK_TAILSCALE_SERVE_PORT
+  const port = status.attemptedPort ?? status.port;
+  return port === FALLBACK_TAILSCALE_SERVE_PORT
     ? undefined
     : FALLBACK_TAILSCALE_SERVE_PORT;
 }
@@ -131,11 +208,14 @@ export function tailscaleDiagnosticText(
     case "permission-denied":
       return uiText("tailscaleDiagPermissionDenied");
     case "port-occupied":
-      return uiText("tailscaleDiagPortOccupied", { port: status.port });
+      return uiText("tailscaleDiagPortOccupied", {
+        port: status.attemptedPort ?? status.port,
+      });
     case "unsupported-target":
       return uiText("tailscaleDiagUnsupportedTarget");
     case "probe-failed": {
-      const port = status.port || DEFAULT_TAILSCALE_SERVE_PORT;
+      const port =
+        (status.attemptedPort ?? status.port) || DEFAULT_TAILSCALE_SERVE_PORT;
       return isTailscaleServeStillActive(status)
         ? uiText("tailscaleDiagProbeFailedActive", { port })
         : uiText("tailscaleDiagProbeFailed", { port });

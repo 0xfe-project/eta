@@ -8,14 +8,17 @@ import type { AddressInfo } from "node:net";
 import type { NetworkInterfaceInfo } from "node:os";
 import type { HttpsRequestFn } from "../src/machines/tailscale";
 import { Buffer } from "node:buffer";
+import { execFile } from "node:child_process";
 import { lookup } from "node:dns/promises";
 import { EventEmitter } from "node:events";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import https from "node:https";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
   buildTailscaleHttpsBaseUrl,
@@ -24,7 +27,6 @@ import {
   isTailscaleIpv4Address,
   isTailscaleIpv6Address,
   parseTailscaleServeRootHolders,
-  parseTailscaleServeRoutesTo,
   parseTailscaleStatus,
   probeHttpsEndpoint,
   stderrDiagnosticOf,
@@ -344,137 +346,6 @@ describe("parseTailscaleStatus and Tailscale.status", () => {
   });
 });
 
-describe("parseTailscaleServeRoutesTo", () => {
-  it("finds Serve routes that forward to the bound address, including Go proxy shorthands", () => {
-    const status = JSON.stringify({
-      TCP: {
-        "443": { HTTPS: true },
-        "7000": { TCPForward: "127.0.0.1:3773" },
-        "7001": { TCPForward: "127.0.0.2:3773" },
-        "80": { TCPForward: "unix:/run/app.sock" },
-      },
-      Web: {
-        "box.tailnet.ts.net:443": {
-          Handlers: {
-            "/eta": { Proxy: "http://127.0.0.1:3773" },
-            "/dashboard": { Proxy: "http://127.0.0.1:9000" },
-          },
-        },
-        "box.tailnet.ts.net:8443": {
-          Handlers: { "/": { Proxy: "http://127.0.0.1:5173" } },
-        },
-        "box.tailnet.ts.net:10000": {
-          Handlers: {
-            "/a": { Proxy: "http://127.0.0.2:3773" },
-            "/b": { Proxy: "http://[::1]:3773" },
-            "/c": { Proxy: "http://192.168.1.5:3773" },
-            "/d": { Proxy: "http://0.0.0.0:3773" },
-            "/e": { Proxy: "http://[::ffff:127.0.0.1]:3773" },
-            "/f": { Proxy: "http://localhost:3773" },
-            "/g": { Proxy: "3773" },
-            "/h": { Proxy: "localhost:3773" },
-            "/i": { Proxy: "http://[::]:3773" },
-            "/j": { Proxy: "http://ip6-localhost:3773" },
-            "/k": { Proxy: "http://box.1:3773" },
-            "/l": { Proxy: "http://127.1:3773" },
-            "/m": { Proxy: "unix:/run/app.sock" },
-            "/n": { Proxy: "http://user:pass@127.0.0.1:3773" },
-            "/o": { Proxy: "http://[0:0:0:0:0:ffff:7f00:1]:3773" },
-            "/p": { Proxy: "http://127.0.0.1:03773" },
-          },
-        },
-      },
-      Services: {
-        "svc:eta": {
-          Web: {
-            "eta.tailnet.ts.net:443": {
-              Handlers: { "/": { Proxy: "http://127.0.0.1:3773" } },
-            },
-          },
-        },
-      },
-      Foreground: {
-        session1: { TCP: { "9000": { TCPForward: "localhost:3773" } } },
-      },
-    });
-
-    expect(
-      parseTailscaleServeRoutesTo(status, { host: "127.0.0.1", port: 3773 }),
-    ).toEqual([
-      { servePort: 7000 },
-      { servePort: 443, mount: "/eta", host: "box.tailnet.ts.net" },
-      ...(
-        [
-          ["/d", undefined],
-          ["/e", undefined],
-          ["/f", "localhost"],
-          ["/g", undefined],
-          ["/h", "localhost"],
-          ["/i", "[::]"],
-          ["/j", "ip6-localhost"],
-          ["/k", "box.1"],
-          ["/l", "127.1"],
-          ["/n", undefined],
-          ["/o", undefined],
-          ["/p", undefined],
-        ] as const
-      ).map(([mount, ambiguous]) => ({
-        servePort: 10000,
-        mount,
-        host: "box.tailnet.ts.net",
-        ...(ambiguous === undefined ? {} : { ambiguous }),
-      })),
-      {
-        servePort: 443,
-        mount: "/",
-        host: "eta.tailnet.ts.net",
-        owner: "svc:eta",
-      },
-      { servePort: 9000, ambiguous: "localhost", owner: "foreground" },
-    ]);
-
-    expect(
-      parseTailscaleServeRoutesTo(
-        JSON.stringify({
-          Web: {
-            "box:443": { Handlers: { "/": { Proxy: "http://127.0.0.1" } } },
-          },
-        }),
-        { host: "127.0.0.1", port: 80 },
-      ),
-    ).toEqual([{ servePort: 443, mount: "/", host: "box" }]);
-
-    expect(
-      parseTailscaleServeRoutesTo(
-        JSON.stringify({
-          Web: {
-            "box:443": {
-              Handlers: { "/": { Proxy: "https+insecure://127.0.0.1" } },
-            },
-          },
-        }),
-        { host: "127.0.0.1", port: 443 },
-      ),
-    ).toEqual([{ servePort: 443, mount: "/", host: "box" }]);
-
-    expect(
-      parseTailscaleServeRoutesTo("{}", { host: "127.0.0.1", port: 3773 }),
-    ).toEqual([]);
-    expect(
-      parseTailscaleServeRoutesTo("null", { host: "127.0.0.1", port: 3773 }),
-    ).toEqual([]);
-    expect(
-      parseTailscaleServeRoutesTo("not json", {
-        host: "127.0.0.1",
-        port: 3773,
-      }),
-    ).toBeUndefined();
-    expect(
-      parseTailscaleServeRoutesTo("[]", { host: "127.0.0.1", port: 3773 }),
-    ).toBeUndefined();
-  });
-});
-
 describe("parseTailscaleServeRootHolders and readServeRootHolder", () => {
   it("parses root holders across web, static, non-loopback, and TCP forwards", () => {
     const target = { host: "127.0.0.1", port: 3773 };
@@ -583,6 +454,7 @@ describe("parseTailscaleServeRootHolders and readServeRootHolder", () => {
             },
           },
         }),
+      sleep: async () => {},
     });
     expect(await deadTs.readServeRootHolder(443, target)).toBe("dead");
 
@@ -604,6 +476,51 @@ describe("parseTailscaleServeRootHolders and readServeRootHolder", () => {
     });
     expect(await staticTs.readServeRootHolder(443, target)).toBe("other");
     expect(probed).toBe(false);
+  });
+
+  it("retries loopback listener probes up to 3 attempts before classifying as dead", async () => {
+    const target = { host: "127.0.0.1", port: 3773 };
+    const otherServeStatus = JSON.stringify({
+      Web: {
+        "box.tail.ts.net:443": {
+          Handlers: { "/": { Proxy: "http://127.0.0.1:4001" } },
+        },
+      },
+    });
+
+    // Fails twice, succeeds on the 3rd attempt -> "other".
+    let flakyAttempts = 0;
+    const flakySleeps: number[] = [];
+    const flakyTs = new Tailscale({
+      run: async () => otherServeStatus,
+      hasListener: async () => {
+        flakyAttempts += 1;
+        return flakyAttempts === 3;
+      },
+      sleep: async (ms) => {
+        flakySleeps.push(ms);
+      },
+    });
+    expect(await flakyTs.readServeRootHolder(443, target)).toBe("other");
+    expect(flakyAttempts).toBe(3);
+    expect(flakySleeps).toEqual([250, 250]);
+
+    // Fails all 3 attempts -> "dead", without sleeping after the final attempt.
+    let deadAttempts = 0;
+    const deadSleeps: number[] = [];
+    const deadTs = new Tailscale({
+      run: async () => otherServeStatus,
+      hasListener: async () => {
+        deadAttempts += 1;
+        return false;
+      },
+      sleep: async (ms) => {
+        deadSleeps.push(ms);
+      },
+    });
+    expect(await deadTs.readServeRootHolder(443, target)).toBe("dead");
+    expect(deadAttempts).toBe(3);
+    expect(deadSleeps).toEqual([250, 250]);
   });
 });
 
@@ -1162,30 +1079,86 @@ describe("probeHttpsEndpoint", () => {
   });
 });
 
+const exec = promisify(execFile);
+const isWin = process.platform === "win32";
+
+/**
+ * The fake `tailscale` the subprocess test spawns. Production spawns the binary without a shell,
+ * and libuv on Windows cannot start a `#!/bin/sh` script (EFTYPE), so Windows gets this program
+ * compiled into a real `.exe` with `bun build --compile`; POSIX keeps the quicker shell script.
+ */
+const FAKE_TAILSCALE_PROGRAM = `import { writeSync } from "node:fs";
+const args = process.argv.slice(2);
+if (args[0] === "status") {
+  writeSync(1, '{"BackendState":"Running","Self":{"DNSName":"box.tail.ts.net.","CapMap":{"https":null}}}');
+} else if (args[0] === "serve" && args[1] === "--bg") {
+  // Emit >256KB to stdout to prove an unread pipe cannot deadlock exit. Synchronous, so the
+  // whole block is written before the process ends.
+  const block = Buffer.alloc(260 * 1024, "x");
+  for (let off = 0; off < block.length; ) off += writeSync(1, block, off);
+} else {
+  writeSync(2, "not logged in tskey-auth-real-subprocess-secret\\n");
+  process.exitCode = 9;
+}
+`;
+
+async function compileFakeTailscale(dir: string): Promise<string> {
+  const script = path.join(dir, "fake-tailscale.js");
+  const binary = path.join(dir, "fake-tailscale.exe");
+  writeFileSync(script, FAKE_TAILSCALE_PROGRAM);
+  await exec("bun", ["build", "--compile", script, "--outfile", binary]);
+  return binary;
+}
+
+function writeFakeTailscaleScript(dir: string): string {
+  const script = path.join(dir, "fake-tailscale.sh");
+  writeFileSync(
+    script,
+    [
+      "#!/bin/sh",
+      'if [ "$1" = "status" ]; then',
+      '  printf \'{"BackendState":"Running","Self":{"DNSName":"box.tail.ts.net.","CapMap":{"https":null}}}\'',
+      "  exit 0",
+      "fi",
+      'if [ "$1" = "serve" ] && [ "$2" = "--bg" ]; then',
+      "  # Emit >256KB to stdout to prove an unread pipe cannot deadlock exit.",
+      "  dd if=/dev/zero bs=1024 count=260 2>/dev/null | LC_ALL=C tr '\\0' 'x'",
+      "  exit 0",
+      "fi",
+      'echo "not logged in tskey-auth-real-subprocess-secret" >&2',
+      "exit 9",
+    ].join("\n"),
+  );
+  chmodSync(script, 0o755);
+  return script;
+}
+
+/** Retries brief locks Windows leaves on a just-exited child's executable. */
+async function removeWithRetry(target: string): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rm(target, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (
+        !isWin ||
+        (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY") ||
+        attempt >= 20
+      )
+        throw error;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+}
+
 describe("subprocess execution", () => {
   it("drains large serve stdout and strips raw stderr secrets on non-zero exit", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "eta-ts-test-"));
-    const script = path.join(dir, "fake-tailscale.sh");
-    writeFileSync(
-      script,
-      [
-        "#!/bin/sh",
-        'if [ "$1" = "status" ]; then',
-        '  printf \'{"BackendState":"Running","Self":{"DNSName":"box.tail.ts.net.","CapMap":{"https":null}}}\'',
-        "  exit 0",
-        "fi",
-        'if [ "$1" = "serve" ] && [ "$2" = "--bg" ]; then',
-        "  # Emit >256KB to stdout to prove an unread pipe cannot deadlock exit.",
-        "  dd if=/dev/zero bs=1024 count=260 2>/dev/null | LC_ALL=C tr '\\0' 'x'",
-        "  exit 0",
-        "fi",
-        'echo "not logged in tskey-auth-real-subprocess-secret" >&2',
-        "exit 9",
-      ].join("\n"),
-    );
-    chmodSync(script, 0o755);
-
     try {
+      const script = isWin
+        ? await compileFakeTailscale(dir)
+        : writeFakeTailscaleScript(dir);
       const ts = new Tailscale({ binary: script });
       expect(ts.installed).toBe(true);
       await ts.ensureServe({ localPort: 4444 });
@@ -1203,7 +1176,8 @@ describe("subprocess execution", () => {
       expect(err.diagnostic).toBe("not-logged-in");
       assertCarriesNoSecret(err, "tskey-auth-real-subprocess-secret");
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      await removeWithRetry(dir);
     }
-  });
+    // `bun build --compile` takes a while on a cold Windows runner.
+  }, 120_000);
 });
