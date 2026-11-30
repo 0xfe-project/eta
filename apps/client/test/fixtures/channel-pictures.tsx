@@ -39,7 +39,7 @@ function row(fields: Partial<MessageView>): MessageView {
 
 const rows: MessageView[] = [
   row({
-    text: '> telegram · account Home bot · from "Ada L" (id 42)\n\nthe wiring photo',
+    text: '> telegram · account Home bot · from "Ada L"\n\nthe wiring photo',
     data: {
       channel,
       attachments: [
@@ -48,7 +48,7 @@ const rows: MessageView[] = [
     },
   }),
   row({
-    text: '> telegram · account Home bot · from "Ada L" (id 42)\n\ntext only',
+    text: '> telegram · account Home bot · from "Ada L"\n\ntext only',
     data: { channel },
   }),
   row({

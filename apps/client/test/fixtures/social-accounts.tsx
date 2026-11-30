@@ -106,7 +106,7 @@ const written: MessageView = {
   status: "done",
   revision: 1,
   agentId: null,
-  text: '> telegram · account c1 · from "Ann Lee" (id 42)\n\nhello',
+  text: '> telegram · account c1 · from "Ann Lee"\n\nhello',
   thinking: "",
   rootMessageId: null,
   replyToId: null,
@@ -128,7 +128,7 @@ const capWritten: MessageView = {
   ...written,
   id: "row-2",
   conversationId: "captain",
-  text: '> telegram · account c3 · from "Cy Lee" (id 51)\n\nhi Captain',
+  text: '> telegram · account c3 · from "Cy Lee"\n\nhi Captain',
   data: {
     channel: {
       channelId: "c3",
