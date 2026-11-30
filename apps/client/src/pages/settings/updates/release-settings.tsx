@@ -85,6 +85,8 @@ export function ReleaseSettings(props: { update: HostUpdate; phone: boolean }) {
     editable,
     channelEditable,
     connected,
+    canRead,
+    error,
     save,
     edit,
   } = props.update;
@@ -97,6 +99,13 @@ export function ReleaseSettings(props: { update: HostUpdate; phone: boolean }) {
       : source()?.source === "setting"
         ? uiText("updateSettingsSource")
         : uiText("updateDefaultSource");
+  /** Where the Host looks, or until it answers, why that is not known yet. */
+  const sourceDetail = () => {
+    const upstream = source();
+    return upstream
+      ? `${upstream.label} · ${sourceKind()}`
+      : error() || uiText("updateChecking");
+  };
   const tokenKind = () =>
     token()?.from === "Settings"
       ? uiText("updateTokenSaved")
@@ -150,7 +159,7 @@ export function ReleaseSettings(props: { update: HostUpdate; phone: boolean }) {
           <ClientChannelSelect />
         </ChannelRow>
       </If>
-      <If when={check()}>
+      <If when={canRead() || check()}>
         <GroupHeading
           title={uiText("whereUpdatesComeFrom")}
           phone={props.phone}
@@ -182,25 +191,22 @@ export function ReleaseSettings(props: { update: HostUpdate; phone: boolean }) {
             </View>
           )}
         </GroupHeading>
-        <If when={advancedOpen() ? source() : undefined}>
-          {(upstream) => (
-            <SettingBand
-              title={uiText("updatesFrom")}
-              detail={`${upstream().label} · ${sourceKind()}`}
+        <If when={advancedOpen()}>
+          <SettingBand title={uiText("updatesFrom")} detail={sourceDetail()}>
+            <If
+              when={
+                source() &&
+                source()?.source !== "env" &&
+                host.can("upgrade.setUpstream")
+              }
             >
-              <If
-                when={
-                  upstream().source !== "env" && host.can("upgrade.setUpstream")
-                }
-              >
-                <Button
-                  label={uiText("change")}
-                  disabled={!editable()}
-                  onPress={() => edit("upstream")}
-                />
-              </If>
-            </SettingBand>
-          )}
+              <Button
+                label={uiText("change")}
+                disabled={!editable()}
+                onPress={() => edit("upstream")}
+              />
+            </If>
+          </SettingBand>
         </If>
         <If when={advancedOpen() && token()?.host}>
           <SettingBand
