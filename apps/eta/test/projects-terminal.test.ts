@@ -76,8 +76,14 @@ const gone = (pid: number) => {
   }
 };
 
+/** The shell's process id: Git's sh on Windows says its own (MSYS) one, and Windows' in `/proc`. */
+const PID_LINE =
+  process.platform === "win32"
+    ? "printf 'pid:%s\\n' \"$(cat /proc/$$/winpid)\"\n"
+    : "printf 'pid:%s\\n' \"$$\"\n";
+
 async function pidOf(client: Client, terminalId: string): Promise<number> {
-  await send(client, terminalId, "printf 'pid:%s\\n' \"$$\"\n");
+  await send(client, terminalId, PID_LINE);
   let pid = 0;
   await until(() => {
     const found = /pid:(\d+)/.exec(output(client, terminalId));
@@ -97,11 +103,21 @@ async function exercise(w: World, projectId: string, path: string) {
   await send(w.client, id, "printf 'hello-%s\\n' pty\n");
   await until(() => output(w.client, id).includes("hello-pty"));
 
+  // Git's sh writes `/c/...`; `pwd -W` is the same directory as Windows writes it, with `/`.
+  const same = (text: string) => text.replaceAll("\\", "/").toLowerCase();
   const cwd = realpathSync(path);
-  await send(w.client, id, "printf 'cwd:%s\\n' \"$PWD\"\n");
+  await send(
+    w.client,
+    id,
+    process.platform === "win32"
+      ? "printf 'cwd:%s\\n' \"$(pwd -W)\"\n"
+      : "printf 'cwd:%s\\n' \"$PWD\"\n",
+  );
   await until(() => {
-    const text = output(w.client, id);
-    return text.includes(`cwd:${path}`) || text.includes(`cwd:${cwd}`);
+    const text = same(output(w.client, id));
+    return (
+      text.includes(same(`cwd:${path}`)) || text.includes(same(`cwd:${cwd}`))
+    );
   });
 
   expect(

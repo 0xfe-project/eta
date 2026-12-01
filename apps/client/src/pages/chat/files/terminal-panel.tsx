@@ -299,19 +299,29 @@ function Shell(props: { projectId: string }) {
         when={problem()}
         else={
           <View style={grow}>
-            <Terminal
-              ref={(node) => {
-                term = node ?? undefined;
+            {/* Room around the text, as the file list has: the cells do not touch the panel's edge. */}
+            <View
+              style={{
+                ...grow,
+                minHeight: 0,
+                paddingHorizontal: space[12],
+                paddingTop: space[8],
               }}
-              fontFamily={monoFontFamily(fonts())}
-              accessibilityLabel={uiText("terminalLabel")}
-              cursorStyle={{ backgroundColor: c().ink }}
-              onData={({ data }) => send(data)}
-              onResize={({ cols: nextCols, rows: nextRows }) =>
-                resize(nextCols, nextRows)
-              }
-              style={grow}
-            />
+            >
+              <Terminal
+                ref={(node) => {
+                  term = node ?? undefined;
+                }}
+                fontFamily={monoFontFamily(fonts())}
+                accessibilityLabel={uiText("terminalLabel")}
+                cursorStyle={{ backgroundColor: c().ink }}
+                onData={({ data }) => send(data)}
+                onResize={({ cols: nextCols, rows: nextRows }) =>
+                  resize(nextCols, nextRows)
+                }
+                style={grow}
+              />
+            </View>
             <If when={ended()}>
               <View
                 style={{
