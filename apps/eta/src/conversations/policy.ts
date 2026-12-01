@@ -21,7 +21,7 @@ interface RouteInput {
   steward: string | null;
 }
 
-/** What an agent's `conversation_info` says about the room, beyond its name, goal and members. */
+/** What an agent's `conversation_info` says about the room, beyond its name and members. */
 interface Description {
   /** Said after the conversation's name, in parentheses. */
   note?: string | undefined;
@@ -39,7 +39,7 @@ export interface ConversationPolicy {
   /** What the caller is told when `canChangeMembers` says no. */
   readonly membersFixed?: string | undefined;
   /**
-   * Why `conversations.update` may not change it (its name, goal, decisions, or whether it is put
+   * Why `conversations.update` may not change it (its name, decisions, or whether it is put
    * away), or undefined when it may. `archived` is what the update asks for.
    */
   updateRefusal: (

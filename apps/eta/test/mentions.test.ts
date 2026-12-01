@@ -205,7 +205,6 @@ describe("the conversation_info tool", () => {
     const { group, project } = await pair(w);
     await w.client.call("conversations", "update", {
       conversationId: group.id,
-      goal: "ship friday",
       decided: "no new features",
     });
     const sent = await w.send(group.id, "where are we?");
@@ -213,7 +212,6 @@ describe("the conversation_info tool", () => {
     const info = requests[1]!.last;
     expect(info).toContain("Conversation: plans");
     expect(info).toContain(`Project: ${project.name}, at ${project.path}`);
-    expect(info).toContain("Goal: ship friday");
     expect(info).toContain("Decided so far: no new features");
     expect(info).toContain("Ada (you, steward)");
     expect(info).toContain("Bob");

@@ -191,7 +191,6 @@ export interface ConversationInfo {
   projectId: string;
   kind: ConversationKind;
   name: string;
-  goal: string;
   decided: string;
   archived: boolean;
   /** A member, or null for none (see `ConversationSummary.stewardId`). */
@@ -932,7 +931,6 @@ export interface ConversationArgs {
   update: {
     conversationId: string;
     name?: string;
-    goal?: string;
     decided?: string;
     archived?: boolean;
   };

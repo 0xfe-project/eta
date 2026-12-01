@@ -1211,7 +1211,6 @@ export class Engine {
     return [
       `Conversation: ${conversation.name}${described.note === undefined ? "" : ` (${described.note})`}`,
       `Project: ${project === undefined ? "(gone)" : `${project.name}, at ${project.path}`}`,
-      `Goal: ${conversation.goal === "" ? "(not set)" : conversation.goal}`,
       `Decided so far: ${conversation.decided === "" ? "(nothing yet)" : conversation.decided}`,
       `Members: ${members.join(", ")}`,
       ...described.lines,
@@ -1223,7 +1222,7 @@ export class Engine {
   /**
    * Start every member's context over. After many compactions a session's context decays, and
    * the way out is a new session. Refused while a reply is in flight: the run holds its session.
-   * What the members are told next is only what is said after this; the conversation's goal and
+   * What the members are told next is only what is said after this; the conversation's
    * decisions still reach them through `conversation_info`.
    */
   resetContext(conversationId: string): number {

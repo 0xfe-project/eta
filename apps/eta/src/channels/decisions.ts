@@ -132,7 +132,7 @@ export interface ChannelDecisionDeps {
 const MAX_DESCRIPTION = 2_500;
 const MAX_QUESTION = 2_500;
 const MAX_LABEL = 60;
-/** A proposal's brief or goal on the card: the start of it, not a page. */
+/** A proposal's brief on the card: the start of it, not a page. */
 const MAX_DETAIL = 300;
 /** An option as a line of words: nothing here is a button, so more room than a label has. */
 const MAX_OPTION_LINE = 120;
@@ -236,7 +236,6 @@ export function createDecisions(deps: ChannelDecisionDeps): ChannelDecisions {
           : [];
         return [
           ...line("detailMembers", members.join(", ") || undefined),
-          ...line("detailGoal", text(stored.goal, MAX_DETAIL)),
           ...line("detailProject", text(stored.projectName)),
         ];
       }
