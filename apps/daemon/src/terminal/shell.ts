@@ -138,7 +138,10 @@ function argsFor(file: string, windows: boolean): string[] {
 function posixShell(probe: ShellProbe): TerminalShell {
   const given = [probe.env.SHELL, probe.loginShell()].filter(
     (path): path is string =>
-      typeof path === "string" && isAbsolute(path) && !path.endsWith("/nologin") && !path.endsWith("/false"),
+      typeof path === "string" &&
+      isAbsolute(path) &&
+      !path.endsWith("/nologin") &&
+      !path.endsWith("/false"),
   );
   const chosen = probe.env.ETA_TERMINAL_SHELL;
   const file =

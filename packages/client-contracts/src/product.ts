@@ -942,7 +942,12 @@ export interface ProjectResults {
   readFile: ProjectFileContent;
   terminalOpen: { terminalId: string };
   terminalList: { terminals: ProjectTerminalInfo[] };
-  terminalAttach: { text: string; end: number; open: boolean; code: number | null };
+  terminalAttach: {
+    text: string;
+    end: number;
+    open: boolean;
+    code: number | null;
+  };
   /** `ok` is false when that shell is not open. */
   terminalInput: { ok: boolean };
   terminalResize: { ok: boolean };

@@ -150,7 +150,9 @@ async function write(
   if (
     group === undefined ||
     file === undefined ||
-    path.some((segment) => segment === "" || segment === "." || segment === "..")
+    path.some(
+      (segment) => segment === "" || segment === "." || segment === "..",
+    )
   )
     throw new Error(`cannot unpack ${name}`);
   if (digest === undefined) throw new Error(`no digest for ${group}`);

@@ -48,8 +48,7 @@ describe("a POSIX terminal's shell", () => {
 
   it("is zsh, then bash, then sh, when neither says one", () => {
     expect(
-      findShell(posix({ have: ["/usr/bin/zsh", "/bin/bash", "/bin/sh"] }))
-        .file,
+      findShell(posix({ have: ["/usr/bin/zsh", "/bin/bash", "/bin/sh"] })).file,
     ).toBe("/usr/bin/zsh");
     expect(findShell(posix({ have: ["/bin/bash", "/bin/sh"] })).file).toBe(
       "/bin/bash",
@@ -163,8 +162,6 @@ describe("a Windows terminal's shell", () => {
     expect(sh.env.PATH).toBeUndefined();
     expect(sh.env.CHERE_INVOKING).toBe("1");
 
-    expect(findShell(windows({})).file).toBe(
-      "C:\\Windows\\System32\\cmd.exe",
-    );
+    expect(findShell(windows({})).file).toBe("C:\\Windows\\System32\\cmd.exe");
   });
 });

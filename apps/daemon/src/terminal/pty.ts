@@ -47,8 +47,7 @@ export type NodePtySpawn = (
 export type WindowsPtyLoader = () => Promise<NodePtySpawn>;
 
 export const nodeModulesPty: WindowsPtyLoader = async () =>
-  (createRequire(import.meta.url)("node-pty") as { spawn: NodePtySpawn })
-    .spawn;
+  (createRequire(import.meta.url)("node-pty") as { spawn: NodePtySpawn }).spawn;
 
 export async function openPty(
   input: OpenPty,

@@ -163,9 +163,9 @@ describe("projects terminal", () => {
     const { terminals } = (await next.call("projects", "terminalList", {
       projectId: project.id,
     })) as { terminals: { terminalId: string; open: boolean }[] };
-    expect(terminals.map(({ terminalId, open }) => ({ terminalId, open }))).toEqual([
-      { terminalId: id, open: true },
-    ]);
+    expect(
+      terminals.map(({ terminalId, open }) => ({ terminalId, open })),
+    ).toEqual([{ terminalId: id, open: true }]);
     expect(gone(pid)).toBe(false);
 
     next.subscribe(`projects.terminals.${id}`);

@@ -71,9 +71,7 @@ export class ProjectTerminals {
       onExit: (id, code) => this.#exited(id, code),
       windowsPty: options.windowsPty,
     });
-    this.#offs.push(
-      this.#hub.onReady((link) => this.#listen(link)),
-    );
+    this.#offs.push(this.#hub.onReady((link) => this.#listen(link)));
   }
 
   async open(
@@ -91,13 +89,18 @@ export class ProjectTerminals {
   }
 
   /** The project's terminals on its machine, newest first. */
-  async list(project: ProjectRecord): Promise<{ terminals: MachineTerminal[] }> {
+  async list(
+    project: ProjectRecord,
+  ): Promise<{ terminals: MachineTerminal[] }> {
     const machine = this.#machineOf(project);
     const terminals =
       machine.kind === "primary"
         ? this.#local.list(project.id)
-        : (await this.#link(machine).daemon("terminalList", { tag: project.id }))
-            .terminals;
+        : (
+            await this.#link(machine).daemon("terminalList", {
+              tag: project.id,
+            })
+          ).terminals;
     for (const info of terminals) this.#learn(info, machine.id);
     // What this host knew of the project there and the machine does not have any more.
     const there = new Set(terminals.map((info) => info.terminalId));
@@ -172,7 +175,8 @@ export class ProjectTerminals {
     if (known === undefined) return { closed: false };
     const machine = this.#machine(known.machineId);
     let closed = false;
-    if (machine?.kind === "primary") closed = this.#local.close(terminalId).closed;
+    if (machine?.kind === "primary")
+      closed = this.#local.close(terminalId).closed;
     else if (machine !== undefined) {
       closed = (
         await this.#link(machine).daemon("terminalClose", { terminalId })
