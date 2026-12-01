@@ -109,7 +109,13 @@ function mountSteady() {
     host.state.update((state) => ({
       ...state,
       status: "open",
-      ops: ["projects.terminalOpen", "projects.directory", "projects.readFile"],
+      ops: [
+        "projects.terminalOpen",
+        "projects.terminalList",
+        "projects.terminalAttach",
+        "projects.directory",
+        "projects.readFile",
+      ],
       targets: {
         ...state.targets,
         conversations: list([summary]),
@@ -155,7 +161,10 @@ function mountSteady() {
           truncated: false,
         };
       }
+      if (action === "terminalList") return { terminals: [] };
       if (action === "terminalOpen") return { terminalId: "term-1" };
+      if (action === "terminalAttach")
+        return { text: "", end: 0, open: true, code: null };
       return undefined;
     }) as typeof host.call;
     const layout = (): Layout =>

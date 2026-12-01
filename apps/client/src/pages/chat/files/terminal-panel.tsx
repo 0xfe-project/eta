@@ -1,4 +1,9 @@
-import type { MachineView, ProjectView } from "@eta/client-contracts";
+import type {
+  MachineView,
+  ProjectResults,
+  ProjectTerminalData,
+  ProjectView,
+} from "@eta/client-contracts";
 import type { TerminalRef } from "nsh/base";
 import { cleanup, computed, effect, signal, untracked, View } from "nsh";
 import { Terminal } from "nsh/base";
@@ -7,6 +12,7 @@ import {
   colors,
   Fonts,
   grow,
+  Label,
   monoFontFamily,
   row,
 } from "../../../components";
@@ -16,41 +22,45 @@ import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 
 /**
- * The shell under a project's files. Keys go straight to one PTY (`terminalInput`);
- * there is no command to submit. A project that is not on this computer has no
- * shell here, and no one-shot run in its place.
+ * The shell in a project's directory, on the project's machine: this computer's host, or a
+ * daemon's. Keys go straight to one PTY (`terminalInput`); there is no command to submit.
  *
- * The view is NSH's `Terminal` (web and native). It draws the shell's own bytes;
- * this panel only carries them.
+ * Nothing starts until this tab is open. The shell is the machine's, not this view's: leaving the
+ * tab, closing the app or losing the connection leaves it running, and coming back attaches to it
+ * again (`terminalList`, `terminalAttach`) and draws what it kept. The view is NSH's `Terminal`
+ * (web and native); it draws the shell's own bytes.
  */
 export function ProjectTerminal(props: { project: ProjectView }) {
   const host = useHost();
-  // Booleans, not the machine row. `list` and `can` read the host snapshot, a
-  // new object on every push. `<If>` keeps `<Shell>` until one of these flips,
-  // so a push cannot unmount the terminal and open another.
-  const local = computed(() => {
-    const machine = host
+  // Strings and booleans, not the machine row: `list` reads the host snapshot, a new object on
+  // every push, and `<If>` keeps `<Shell>` only until one of these flips.
+  const machine = computed(() =>
+    host
       .list<MachineView>("machines")
-      .find((item) => item.id === props.project.machineId);
-    return machine?.kind === "primary" && !host.disconnected();
-  });
+      .find((item) => item.id === props.project.machineId),
+  );
+  const kind = computed(() => machine()?.kind);
+  const name = computed(() => machine()?.name ?? "");
+  const online = computed(
+    () => kind() === "primary" || machine()?.status === "online",
+  );
   const canOpen = computed(() => host.can("projects.terminalOpen"));
+  const projectId = computed(() => props.project.id);
   return (
     <View style={grow}>
-      <If when={local() && canOpen()} else={<Unavailable local={local()} />}>
-        <Shell projectId={props.project.id} />
+      <If
+        when={canOpen() && (kind() === "primary" || kind() === "daemon")}
+        else={<Unavailable supported={canOpen()} />}
+      >
+        <If when={online()} else={<Offline name={name()} />}>
+          <Shell projectId={projectId()} />
+        </If>
       </If>
     </View>
   );
 }
 
-function Unavailable(props: { local: boolean }) {
-  const title = props.local
-    ? uiText("terminalUnsupported")
-    : uiText("terminalUnavailable");
-  const description = props.local
-    ? uiText("terminalUnsupportedDetail")
-    : uiText("terminalUnavailableDetail");
+function Unavailable(props: { supported: boolean }) {
   return (
     <EmptyState
       size="page"
@@ -58,10 +68,41 @@ function Unavailable(props: { local: boolean }) {
       status="empty"
       loading={null}
       error={null}
-      empty={{ title, description }}
+      empty={{
+        title: props.supported
+          ? uiText("terminalUnavailable")
+          : uiText("terminalUnsupported"),
+        description: props.supported
+          ? uiText("terminalUnavailableDetail")
+          : uiText("terminalUnsupportedDetail"),
+      }}
     />
   );
 }
+
+function Offline(props: { name: string }) {
+  return (
+    <EmptyState
+      size="page"
+      width="narrow"
+      status="empty"
+      loading={null}
+      error={null}
+      empty={{
+        title: uiText("terminalOffline", { name: props.name }),
+        description: uiText("terminalOfflineDetail"),
+      }}
+    />
+  );
+}
+
+/**
+ * The terminal this app last showed for each project, so leaving the tab and coming back attaches
+ * to the same one. A new run of the app has none and takes the project's newest open terminal.
+ */
+const shownTerminals = new Map<string, string>();
+
+type Ended = { reason: "exit"; code: number | null } | { reason: "gone" };
 
 function Shell(props: { projectId: string }) {
   const host = useHost();
@@ -69,28 +110,77 @@ function Shell(props: { projectId: string }) {
   const c = colors();
   const terminalId = signal<string | undefined>(undefined);
   const problem = signal("");
-  const exited = signal(false);
-  const attempt = signal(0);
+  const ended = signal<Ended | undefined>(undefined);
+  /** Bumped to start over: `fresh` opens a new shell instead of finding one. */
+  const attempt = signal({ fresh: false });
   let term: TerminalRef | undefined;
+  /** Keys typed before there was a shell to send them to. */
   let pending = "";
   let cols = 0;
   let rows = 0;
+  /** How far into the shell's output the screen has drawn (`ProjectTerminalData.end`). */
+  let shown = 0;
+  /** Events that came while an attach was on its way, drawn after what it brings. */
+  let held: ProjectTerminalData[] | undefined;
+  /** Each attach has a number; an answer to an older one is dropped. */
+  let attaches = 0;
 
-  // `props.projectId` follows the project row through the host snapshot, so an
-  // effect that reads it closes this terminal and opens another on every push.
-  // The id string changes only when the project does.
-  const projectId = computed(() => props.projectId);
+  const draw = (data: ProjectTerminalData) => {
+    if (data.end <= shown) return;
+    const start = data.end - data.text.length;
+    term?.write(data.text.slice(Math.max(0, shown - start)));
+    shown = data.end;
+  };
 
-  // The listener is registered before `follow` subscribes. A subscribe replays
-  // output that already happened, and that replay has to find the listener.
+  /** Draw the terminal again from what it kept, then whatever came meanwhile. */
+  const attach = (id: string) => {
+    const mine = ++attaches;
+    held ??= [];
+    void host
+      .call<ProjectResults["terminalAttach"]>("projects", "terminalAttach", {
+        terminalId: id,
+      })
+      .then((replay) => {
+        if (mine !== attaches || untracked(terminalId) !== id) return;
+        const waiting = held ?? [];
+        held = undefined;
+        term?.reset();
+        shown = 0;
+        draw({ text: replay.text, end: replay.end });
+        for (const data of waiting) draw(data);
+        ended.set(
+          replay.open ? undefined : { reason: "exit", code: replay.code },
+        );
+      })
+      .catch(() => {
+        if (mine !== attaches || untracked(terminalId) !== id) return;
+        held = undefined;
+        // Its machine started again since: the shell is gone, and the screen shows what it was.
+        if (shownTerminals.get(props.projectId) === id)
+          shownTerminals.delete(props.projectId);
+        ended.set({ reason: "gone" });
+      });
+  };
+
+  // The listener is registered before `follow` subscribes: a subscribe replays the target's
+  // recent events, and they are dropped by `end` like any other already drawn.
   effect(() => {
     const id = terminalId();
     if (id === undefined) return;
-    const target = `projects.terminals.${id}`;
-    return host.onEvent(target, (event) => {
-      if (event.name === "data" && typeof event.data === "string")
-        term?.write(event.data);
-      else if (event.name === "exit") exited.set(true);
+    return host.onEvent(`projects.terminals.${id}`, (event) => {
+      if (event.name === "data") {
+        const data = event.data as ProjectTerminalData;
+        if (typeof data?.text !== "string" || typeof data.end !== "number")
+          return;
+        if (held !== undefined) held.push(data);
+        else draw(data);
+      } else if (event.name === "exit") {
+        const code = (event.data as { code?: number | null } | null)?.code;
+        ended.set({ reason: "exit", code: code ?? null });
+      } else if (event.name === "reattach") {
+        // A daemon's link was down: what it printed meanwhile never came as events.
+        attach(id);
+      }
     });
   });
   follow(() => {
@@ -98,45 +188,69 @@ function Shell(props: { projectId: string }) {
     return id === undefined ? undefined : `projects.terminals.${id}`;
   });
 
+  // Back from a lost connection: the events of the gap are gone, what the shell kept is not.
+  let wasOpen = untracked(() => host.state().status === "open");
   effect(() => {
-    const id = projectId();
-    attempt();
+    const open = host.state().status === "open";
+    const back = open && !wasOpen;
+    wasOpen = open;
+    const id = untracked(terminalId);
+    if (back && id !== undefined) untracked(() => attach(id));
+  });
+
+  effect(() => {
+    const { fresh } = attempt();
+    const projectId = props.projectId;
     let alive = true;
     cleanup(() => {
+      // Leaving the tab leaves the shell running; only this view of it goes.
       alive = false;
-      term?.reset();
-      const id = untracked(terminalId);
+      attaches += 1;
+      held = undefined;
       terminalId.set(undefined);
-      if (id !== undefined)
-        void host.call("projects", "terminalClose", { terminalId: id });
     });
     pending = "";
-    exited.set(false);
     problem.set("");
-    void host
-      .call<{ terminalId: string }>("projects", "terminalOpen", {
-        projectId: id,
-        ...(cols >= 1 && rows >= 1 ? { cols, rows } : {}),
-      })
-      .then((opened) => {
-        if (!alive) {
-          void host.call("projects", "terminalClose", {
-            terminalId: opened.terminalId,
-          });
-          return;
-        }
-        terminalId.set(opened.terminalId);
+    ended.set(undefined);
+    const size = cols >= 1 && rows >= 1 ? { cols, rows } : {};
+    const find = async (): Promise<string> => {
+      const known = fresh ? undefined : shownTerminals.get(projectId);
+      if (known !== undefined) return known;
+      if (!fresh) {
+        const { terminals } = await host.call<ProjectResults["terminalList"]>(
+          "projects",
+          "terminalList",
+          { projectId },
+        );
+        const running = terminals.find((each) => each.open);
+        if (running !== undefined) return running.terminalId;
+      }
+      const opened = await host.call<ProjectResults["terminalOpen"]>(
+        "projects",
+        "terminalOpen",
+        { projectId, ...size },
+      );
+      return opened.terminalId;
+    };
+    void find()
+      .then((id) => {
+        if (!alive) return;
+        shownTerminals.set(projectId, id);
+        term?.reset();
+        shown = 0;
+        terminalId.set(id);
+        attach(id);
         term?.focus();
         const queued = pending;
         pending = "";
         if (queued !== "")
           void host.call("projects", "terminalInput", {
-            terminalId: opened.terminalId,
+            terminalId: id,
             data: queued,
           });
         if (cols >= 1 && rows >= 1)
           void host.call("projects", "terminalResize", {
-            terminalId: opened.terminalId,
+            terminalId: id,
             cols,
             rows,
           });
@@ -148,7 +262,7 @@ function Shell(props: { projectId: string }) {
   });
 
   function send(data: string) {
-    if (untracked(exited)) return;
+    if (untracked(ended) !== undefined) return;
     const id = untracked(terminalId);
     if (id === undefined) {
       pending += data;
@@ -162,13 +276,22 @@ function Shell(props: { projectId: string }) {
     cols = nextCols;
     rows = nextRows;
     const id = untracked(terminalId);
-    if (id === undefined || untracked(exited)) return;
+    if (id === undefined || untracked(ended) !== undefined) return;
     void host.call("projects", "terminalResize", {
       terminalId: id,
       cols: nextCols,
       rows: nextRows,
     });
   }
+
+  const endedText = () => {
+    const end = ended();
+    if (end === undefined) return "";
+    if (end.reason === "gone") return uiText("terminalGone");
+    return end.code === null
+      ? uiText("terminalExitedPlain")
+      : uiText("terminalExited", { code: end.code });
+  };
 
   return (
     <View style={grow}>
@@ -189,20 +312,26 @@ function Shell(props: { projectId: string }) {
               }
               style={grow}
             />
-            <If when={exited()}>
+            <If when={ended()}>
               <View
                 style={{
                   ...row,
                   alignItems: "center",
-                  justifyContent: "flex-end",
+                  justifyContent: "space-between",
+                  gap: space[8],
                   paddingHorizontal: space[12],
                   paddingVertical: space[8],
+                  borderTopWidth: 1,
+                  borderColor: c().border,
                 }}
               >
+                <Label variant="small" tone="muted">
+                  {endedText()}
+                </Label>
                 <Button
                   label={uiText("terminalRestart")}
                   tone="ghost"
-                  onPress={() => attempt.set(attempt() + 1)}
+                  onPress={() => attempt.set({ fresh: true })}
                 />
               </View>
             </If>
@@ -218,7 +347,7 @@ function Shell(props: { projectId: string }) {
             title: uiText("terminalFailed"),
             description: problem(),
             tone: "quiet",
-            retry: () => attempt.set(attempt() + 1),
+            retry: () => attempt.set({ fresh: false }),
           }}
           empty={{ title: uiText("terminalFailed") }}
         />

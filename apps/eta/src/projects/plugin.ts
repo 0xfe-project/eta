@@ -6,11 +6,13 @@
  * the one that exists. A project has no steward: that is each group's own (`conversations`).
  */
 import type { ProjectView } from "@eta/client-contracts";
+import type { WindowsPtyLoader } from "@eta/daemon";
 import type { MachineHub } from "../machines/hub";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { MachinePlaces } from "../places/on-machine";
 import type { PlaceStore } from "../places/store";
 import type { ProjectRecord, ProjectStore } from "./store";
+import { terminalSize } from "@eta/daemon";
 import { PlaceError } from "@eta/places";
 import { transportOn } from "../machines/shell";
 import { wireFailure } from "../places/on-machine";
@@ -22,8 +24,6 @@ import {
   listProjectFiles,
   readProjectFile,
 } from "./files";
-import type { WindowsPtyLoader } from "@eta/daemon";
-import { terminalSize } from "@eta/daemon";
 import { ProjectTerminals } from "./terminals";
 
 export interface ProjectsDeps {
@@ -220,9 +220,7 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
           "projects",
           "terminalAttach",
           async (call) => ({
-            result: await terminals.attach(
-              new Args(call).string("terminalId"),
-            ),
+            result: await terminals.attach(new Args(call).string("terminalId")),
           }),
           { unordered: true },
         ),

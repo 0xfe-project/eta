@@ -17,8 +17,8 @@ import type {
   DaemonInstall,
   DaemonRunEvent,
   DaemonServiceParams,
-  DaemonTerminalNotices,
   DaemonServiceResults,
+  DaemonTerminalNotices,
   MachineActionArgs,
   MachineActionResults,
   OpenSessionArgs,
@@ -78,8 +78,8 @@ import {
 } from "./plugin-launch";
 import { loadPlugin } from "./plugin-package";
 import { Reports } from "./reports";
-import { TerminalSet } from "./terminal/set";
 import { lastSeq, runAndWait } from "./run";
+import { TerminalSet } from "./terminal/set";
 import { proxyTools } from "./tools";
 import { daemonPlatform, installKind } from "./upgrade";
 

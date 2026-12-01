@@ -124,9 +124,9 @@ import { CatalogCache } from "./plugins/market-cache";
 import { pluginsPlugin } from "./plugins/plugin";
 import { Plugins } from "./plugins/service";
 import { pluginSessionTools } from "./plugins/tools";
-import { windowsPty } from "./projects/windows-pty";
 import { projectsPlugin } from "./projects/plugin";
 import { ProjectStore } from "./projects/store";
+import { windowsPty } from "./projects/windows-pty";
 import {
   EtaEventBus,
   EtaEventsTriggerProvider,

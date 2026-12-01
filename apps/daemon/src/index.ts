@@ -85,11 +85,10 @@ export {
   sweepPrevious,
   tryBuild,
 } from "./swap";
-export { daemonPlatform } from "./upgrade";
 export {
   type LivePty,
-  type NodePtySpawn,
   nodeModulesPty,
+  type NodePtySpawn,
   openPty,
   type WindowsPtyLoader,
 } from "./terminal/pty";
@@ -107,3 +106,4 @@ export {
   type ShellProbe,
   type TerminalShell,
 } from "./terminal/shell";
+export { daemonPlatform } from "./upgrade";

@@ -38,7 +38,13 @@ import { PanelTask } from "./panel-task";
 import { ContextTasks, TasksTab } from "./panel-tasks";
 import { Pending } from "./pending";
 
-export type PanelTab = "Context" | "Tasks" | "Pending" | "Artifacts" | "Files";
+export type PanelTab =
+  | "Context"
+  | "Tasks"
+  | "Pending"
+  | "Artifacts"
+  | "Files"
+  | "Terminal";
 
 const basePanelTabs = [
   ["Context", "context", "chatContext"],
@@ -48,6 +54,8 @@ const basePanelTabs = [
 ] as const;
 
 const filesPanelTab = ["Files", "folder", "chatFiles"] as const;
+/** The shell in the project's directory. It starts when this tab is opened, not before. */
+const terminalPanelTab = ["Terminal", "terminal", "terminalLabel"] as const;
 
 /** How many things in a conversation wait for the user: the Pending tab count. */
 export function panelAttention(host: ReturnType<typeof useHost>, id: string) {
@@ -103,10 +111,18 @@ export function ConversationPanel(props: {
   const phone = () => props.layout === "phone";
   const canBrowseFiles = () =>
     !props.captain && Boolean(props.project) && host.can("projects.directory");
-  const panelTabs = () =>
-    canBrowseFiles() ? [...basePanelTabs, filesPanelTab] : [...basePanelTabs];
+  const canOpenTerminal = () =>
+    !props.captain &&
+    Boolean(props.project) &&
+    host.can("projects.terminalOpen");
+  const panelTabs = () => [
+    ...basePanelTabs,
+    ...(canBrowseFiles() ? [filesPanelTab] : []),
+    ...(canOpenTerminal() ? [terminalPanelTab] : []),
+  ];
   effect(() => {
     if (!canBrowseFiles() && panel() === "Files") panel.set("Context");
+    if (!canOpenTerminal() && panel() === "Terminal") panel.set("Context");
   });
   const remoteMachineName = () => {
     const project = props.project;
@@ -237,7 +253,11 @@ export function ConversationPanel(props: {
             else={
               <If when={!props.taskId}>
                 <If
-                  when={panel() === "Files" ? props.project?.id : undefined}
+                  when={
+                    panel() === "Files" || panel() === "Terminal"
+                      ? props.project?.id
+                      : undefined
+                  }
                   else={
                     <If
                       when={panel() === "Artifacts"}
@@ -375,29 +395,21 @@ export function ConversationPanel(props: {
                   }
                 >
                   {() => (
-                    // The id above is stable across host pushes, so this view is not
-                    // remounted when the project row is replaced. Directory browser
-                    // above; a shell under it on this computer.
-                    <View style={grow}>
-                      <View style={{ ...grow, minHeight: 0 }}>
+                    // The id above is stable across host pushes, so neither view is
+                    // remounted when the project row is replaced.
+                    <If
+                      when={panel() === "Terminal"}
+                      else={
                         <ConversationFiles
                           project={props.project!}
                           machineName={remoteMachineName()}
                           phone={phone()}
                           onOpenFile={(path) => props.onOpenFile?.(path)}
                         />
-                      </View>
-                      <View
-                        style={{
-                          ...grow,
-                          minHeight: 0,
-                          borderTopWidth: 1,
-                          borderColor: c().border,
-                        }}
-                      >
-                        <ProjectTerminal project={props.project!} />
-                      </View>
-                    </View>
+                      }
+                    >
+                      <ProjectTerminal project={props.project!} />
+                    </If>
                   )}
                 </If>
               </If>

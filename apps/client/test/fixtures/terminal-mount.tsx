@@ -54,12 +54,15 @@ const project: ProjectView = {
   updatedAt: 0,
 };
 
-function machine(kind: MachineView["kind"]): MachineView {
+function machine(
+  kind: MachineView["kind"],
+  status: MachineView["status"],
+): MachineView {
   return {
     id: "machine",
     kind,
     name: kind === "primary" ? "This Mac" : "gpu-box",
-    status: "online",
+    status,
     fingerprint: null,
     home: "/Users/ada",
     os: kind === "primary" ? "darwin" : "linux",
@@ -80,10 +83,14 @@ function machine(kind: MachineView["kind"]): MachineView {
 const calls = signal<string[]>([]);
 
 /**
- * Files tab with a shell under the list. `primary` may open one. `daemon` is
- * another machine: the panel says so and does not open a terminal.
+ * A conversation whose project is on a `primary`, `daemon` or `ssh` machine, with a Terminal tab.
+ * `running` is a terminal the project already has on its machine (another window opened it, or
+ * this app before it was closed): the tab attaches to it instead of opening another.
  */
-export function mountTerminal(kind: "primary" | "daemon") {
+export function mountTerminal(
+  kind: MachineView["kind"],
+  options: { status?: MachineView["status"]; running?: boolean } = {},
+) {
   function Fixture() {
     const host = createHost();
     const list = <T,>(items: T[]) => ({
@@ -94,15 +101,18 @@ export function mountTerminal(kind: "primary" | "daemon") {
     host.state.update((state) => ({
       ...state,
       status: "open",
-      ops:
-        kind === "primary"
-          ? ["projects.terminalOpen", "projects.directory", "projects.readFile"]
-          : ["projects.directory", "projects.readFile"],
+      ops: [
+        "projects.terminalOpen",
+        "projects.terminalList",
+        "projects.terminalAttach",
+        "projects.directory",
+        "projects.readFile",
+      ],
       targets: {
         ...state.targets,
         conversations: list([summary]),
         projects: list([project]),
-        machines: list([machine(kind)]),
+        machines: list([machine(kind, options.status ?? "online")]),
         agents: list([]),
         tasks: list([]),
         artifacts: list([]),
@@ -122,7 +132,15 @@ export function mountTerminal(kind: "primary" | "daemon") {
       calls.update((prev) => [...prev, `${action} ${JSON.stringify(args)}`]);
       if (action === "directory")
         return { path: "", entries: [], truncated: false };
+      if (action === "terminalList")
+        return {
+          terminals: options.running
+            ? [{ terminalId: "term-0", open: true, code: null, startedAt: 0 }]
+            : [],
+        };
       if (action === "terminalOpen") return { terminalId: "term-1" };
+      if (action === "terminalAttach")
+        return { text: "$ ", end: 2, open: true, code: null };
       return undefined;
     }) as typeof host.call;
     const layout = (): Layout =>
