@@ -13,7 +13,7 @@ import {
   damageIndexPages,
   indexPagesNamed,
   scrambleIndexCells,
-  walIsSettled,
+  settleWal,
 } from "./support/search-world";
 import { world } from "./support/world";
 
@@ -34,6 +34,21 @@ function indexedRows(dataDir: string): number {
       .get()!.n;
   } finally {
     index.close();
+  }
+}
+
+async function walSettled(indexPath: string): Promise<void> {
+  let left = "";
+  try {
+    await until(() => {
+      const outcome = settleWal(indexPath);
+      left = outcome.left;
+      return outcome.settled;
+    });
+  } catch (error) {
+    throw new Error(`the index's WAL was not emptied: ${left}`, {
+      cause: error,
+    });
   }
 }
 
@@ -193,7 +208,7 @@ describe("a damaged index in a running host", () => {
       });
     await w.send(group.id, "a message that starts the first sync");
     await until(() => indexedRows(dataDir) >= 300);
-    await until(() => walIsSettled(indexPath));
+    await walSettled(indexPath);
 
     const pages = indexPagesNamed(indexPath, ["f_data"]);
     damageIndexPages(indexPath, pages.slice(Math.floor(pages.length / 2)));
@@ -221,7 +236,7 @@ describe("a damaged index in a running host", () => {
       });
     await w.send(group.id, "a message that starts the first sync");
     await until(() => indexedRows(dataDir) >= 300);
-    await until(() => walIsSettled(indexPath));
+    await walSettled(indexPath);
 
     damageFtsVersion(indexPath);
     await w.send(group.id, "afterdamage zebrafish");
@@ -250,7 +265,7 @@ describe("a damaged index in a running host", () => {
     })();
     await w.send(group.id, "a message that starts the first sync");
     await until(() => indexedRows(dataDir) >= 1500);
-    await until(() => walIsSettled(indexPath));
+    await walSettled(indexPath);
 
     scrambleIndexCells(indexPath, indexPagesNamed(indexPath, ["f_data"])[12]!);
     await search(w, { query: "zebrafish" });

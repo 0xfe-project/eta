@@ -343,6 +343,34 @@ export function walIsSettled(path: string): boolean {
   }
 }
 
+/**
+ * Moves what the index's WAL holds into the index file and empties the WAL, so that bytes written
+ * into the file afterwards are the bytes a reader sees. Whether the WAL is emptied when the last
+ * connection closes depends on the platform and on which connection happens to close last; this
+ * does not. `left` says what was in the way when it could not be done.
+ */
+export function settleWal(path: string): { settled: boolean; left: string } {
+  const db = new Database(path);
+  try {
+    db.run("PRAGMA busy_timeout = 1000");
+    const row = db
+      .query<{ busy: number; log: number; checkpointed: number }, []>(
+        "PRAGMA wal_checkpoint(TRUNCATE)",
+      )
+      .get();
+    if (row?.busy === 0 && walIsSettled(path))
+      return { settled: true, left: "" };
+    return { settled: false, left: JSON.stringify(row) };
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string" && code.startsWith("SQLITE_BUSY"))
+      return { settled: false, left: code };
+    throw error;
+  } finally {
+    db.close();
+  }
+}
+
 function assertNoWal(path: string): void {
   if (!walIsSettled(path))
     throw new Error("close the index before damaging its pages");
