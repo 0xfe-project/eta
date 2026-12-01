@@ -13,7 +13,7 @@ import {
   isPossiblyDamaged,
 } from "./corruption";
 import { decodeCursor, encodeCursor } from "./cursor";
-import { codePointOfFolded, fold } from "./fold";
+import { fold, foldMapped } from "./fold";
 import {
   ARCHIVED,
   BUDGET_MS,
@@ -203,7 +203,8 @@ export class SearchIndexReader {
       )
       .get(rowid, segment);
     if (row === null) return undefined;
-    const at = fold(row.text).indexOf(needle);
+    const folded = foldMapped(row.text);
+    const at = folded.text.indexOf(needle);
     if (at === -1) return undefined;
     return {
       conversationId: row.conversationId,
@@ -213,7 +214,7 @@ export class SearchIndexReader {
       ...(row.agentId === null ? {} : { agentId: row.agentId }),
       createdAt: row.createdAt,
       archived: segment === ARCHIVED,
-      snippet: snippetAt(row.text, codePointOfFolded(row.text, at)),
+      snippet: snippetAt(row.text, folded.originalOffsetOf(at)),
     };
   }
 
