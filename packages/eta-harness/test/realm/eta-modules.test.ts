@@ -209,6 +209,51 @@ describe("eta module imports", () => {
     expect(result.value).toBe("from global");
   });
 
+  it("resolves a bare package from a project layer subdirectory on Windows", async () => {
+    const pkg = join(projectDir, "node_modules", "layer-only-package");
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(
+      join(pkg, "package.json"),
+      JSON.stringify({
+        name: "layer-only-package",
+        main: "index.js",
+        type: "module",
+      }),
+    );
+    writeFileSync(
+      join(pkg, "index.js"),
+      `export default "from project package";\n`,
+    );
+
+    mkdirSync(join(projectDir, "sub"), { recursive: true });
+    writeFileSync(
+      join(projectDir, "sub", "value.js"),
+      `import value from "layer-only-package";\nexport default value;\n`,
+    );
+    writeFileSync(
+      join(projectDir, "env.js"),
+      `import value from "./sub/value.js";\n` +
+        `// @capabilities [{"name":"projectPackage","source":"() => value","meta":{}}]\n` +
+        `import eta from "eta";\n\n` +
+        `eta.define("projectPackage", () => value, {});\n`,
+    );
+    writeFileSync(
+      join(selfDir, "env.js"),
+      `// @capabilities []\nimport eta from "eta";\n\n// eta:generated\n\n// eta:by hand\n`,
+    );
+
+    const agent = new Agent({
+      root: selfDir,
+      project: projectDir,
+      hooks: {
+        authorize: ({ name }) =>
+          name === "packages.install" ? "no installs here" : undefined,
+      },
+    });
+    const result = await agent.run(`export default "ok";`);
+    expect(result.value).toBe("ok");
+  });
+
   it("cache key includes layer name, so one name in two layers stays two modules", async () => {
     const define = (value: string) =>
       `// @capabilities [{"name":"shout","source":"(text) => \\"${value}\\"","meta":{}}]\n` +
