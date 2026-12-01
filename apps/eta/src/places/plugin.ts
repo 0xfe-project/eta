@@ -79,6 +79,8 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
     for (const machine of machines.list()) {
       const rules = onMachine.rules(machine);
       const projectAt = projectsOn(machine);
+      const fold = rules.flavor === "win32";
+      const key = (path: string) => (fold ? path.toLowerCase() : path);
       const seen = new Set<string>();
       const mine: RecentPlace[] = [];
       const parentOf = (path: string): PlaceRef | null => {
@@ -88,8 +90,9 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
           : { path: parent, display: rules.display(parent) };
       };
       for (const row of rows) {
-        if (row.machineId !== machine.id || seen.has(row.path)) continue;
-        seen.add(row.path);
+        const rowKey = key(row.path);
+        if (row.machineId !== machine.id || seen.has(rowKey)) continue;
+        seen.add(rowKey);
         mine.push({
           machineId: machine.id,
           path: row.path,
@@ -101,14 +104,15 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
       }
       // The projects never used from a picker still are places to go back to.
       for (const project of projects.list()) {
+        const projectKey = key(project.path);
         if (
           project.machineId !== machine.id ||
           project.archived ||
           project.kind !== "project" ||
-          seen.has(project.path)
+          seen.has(projectKey)
         )
           continue;
-        seen.add(project.path);
+        seen.add(projectKey);
         mine.push({
           machineId: machine.id,
           path: project.path,
