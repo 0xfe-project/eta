@@ -365,16 +365,6 @@ function discord(token = TOKEN) {
 
 type Gateway = ReturnType<typeof discord>;
 
-/** Ticks until the channel is in error: the tries to mend a connection outlast one poll. */
-const failed = async (
-  t: Awaited<ReturnType<typeof setup>>,
-  channelId: string,
-) =>
-  await until(async () => {
-    await t.channels.tick();
-    return t.view(channelId).status === "error";
-  });
-
 /** A direct text from a person. */
 const dm = (
   n: number,
@@ -796,7 +786,12 @@ describe("keeping the connection", () => {
     const { t, channel } = await reading();
     t.gw.state.connect = "refuse";
     t.gw.sockets[0]!.drop(1006);
-    await failed(t, channel.id);
+    // The gateway tries a few times before it gives up, so the error comes on a later round.
+    await until(async () => {
+      await t.channels.tick();
+      return t.view(channel.id).status === "error";
+    });
+    expect(t.view(channel.id)).toMatchObject({ status: "error" });
     expect(t.view(channel.id).lastError).toMatch(
       /connection lost \(code 1006\)/,
     );
@@ -1201,7 +1196,11 @@ describe("the command menu", () => {
     // A connection that cannot be mended ends the session; the one opened after the backoff sets the same menu.
     t.gw.state.connect = "refuse";
     t.gw.sockets.at(-1)!.drop(1006);
-    await failed(t, channel.id);
+    // The gateway tries a few times before it gives up, so the session ends on a later round.
+    await until(async () => {
+      await t.channels.tick();
+      return t.view(channel.id).status === "error";
+    });
     t.gw.state.connect = "ok";
     t.clock.now += 1_001;
     await t.channels.tick();
