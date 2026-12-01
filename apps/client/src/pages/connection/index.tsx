@@ -131,7 +131,8 @@ export function Connection(props: {
       !host.hasConnected() &&
       host.failures() === 0);
   const localBusy = () => starting() || props.resuming;
-  const busy = () => connecting() || localBusy();
+  const upgradeLock = () => host.localUpgradeActive();
+  const busy = () => connecting() || localBusy() || upgradeLock();
   const failure = () => {
     const next = problem();
     return next && next !== "token"
@@ -297,6 +298,18 @@ export function Connection(props: {
     begin(address);
   }
 
+  const updateNotice = () => (
+    <If when={upgradeLock()}>
+      <Label
+        variant="small"
+        tone="muted"
+        style={{ paddingHorizontal: space[16], paddingTop: space[8] }}
+      >
+        {uiText("hostsPausedForUpdate")}
+      </Label>
+    </If>
+  );
+
   const savedSection = (boxed: boolean) => (
     <If when={savedHosts.hosts().length}>
       <If
@@ -320,7 +333,8 @@ export function Connection(props: {
               activeOrigin={props.activeOrigin}
               activeConnected={props.activeConnected}
               phone
-              busy={Boolean(busy())}
+              busy={Boolean(connecting() || localBusy())}
+              connectDisabled={upgradeLock()}
               onConnect={connectSaved}
               onRename={(origin, name) => savedHosts.rename(origin, name)}
               onRemove={(origin) => savedHosts.remove(origin)}
@@ -334,7 +348,8 @@ export function Connection(props: {
           activeConnected={props.activeConnected}
           phone={false}
           boxed
-          busy={Boolean(busy())}
+          busy={Boolean(connecting() || localBusy())}
+          connectDisabled={upgradeLock()}
           onConnect={connectSaved}
           onRename={(origin, name) => savedHosts.rename(origin, name)}
           onRemove={(origin) => savedHosts.remove(origin)}
@@ -453,7 +468,12 @@ export function Connection(props: {
             </If>
             <If when={phone()}>
               <PhoneConnectionForm
-                saved={savedSection(false)}
+                saved={
+                  <View>
+                    {updateNotice()}
+                    {savedSection(false)}
+                  </View>
+                }
                 address={draft()}
                 remoteFailure={remoteFailure()}
                 remoteTitle={remoteTitle()}
@@ -487,6 +507,7 @@ export function Connection(props: {
                   gap: tablet() ? space[16] : space[12],
                 }}
               >
+                {updateNotice()}
                 {savedSection(true)}
                 <If
                   when={desktop()}
@@ -605,13 +626,13 @@ export function Connection(props: {
                           ? {
                               paddingHorizontal: space[24],
                               opacity:
-                                !draft().trim() || localBusy()
+                                !draft().trim() || localBusy() || upgradeLock()
                                   ? opacity.disabled
                                   : 1,
                             }
                           : { paddingHorizontal: space[12] }
                       }
-                      disabled={!draft().trim() || localBusy()}
+                      disabled={!draft().trim() || localBusy() || upgradeLock()}
                       busy={connecting()}
                       onPress={connect}
                     />

@@ -38,9 +38,10 @@ export function HostSwitcher(props: {
     return origin ? (normalizeHostOrigin(origin) ?? origin) : undefined;
   };
   const connected = () => host.state().status === "open";
+  const updateLock = () => host.localUpgradeActive();
   const currentName = () => savedHosts.displayName(host.address()?.origin);
   const choose = (item: SavedHost) => {
-    if (item.origin === activeOrigin()) return;
+    if (updateLock() || item.origin === activeOrigin()) return;
     props.onSwitchHost?.(toHostAddress(item));
   };
   const rowStyle = {
@@ -101,6 +102,11 @@ export function HostSwitcher(props: {
         <Label variant="caption" tone="muted" tracking="caps">
           {uiText("savedHosts")}
         </Label>
+        <If when={updateLock()}>
+          <Label variant="small" tone="muted" style={{ paddingTop: space[4] }}>
+            {uiText("hostUpdateInProgress")}
+          </Label>
+        </If>
       </View>
       <Each of={savedHosts.hosts()} key={(item) => item.origin}>
         {(item) => {
@@ -109,6 +115,7 @@ export function HostSwitcher(props: {
             <MenuRow
               role="menuitemradio"
               checked={current()}
+              disabled={updateLock()}
               label={hostDisplayName(item())}
               description={item().origin}
               style={rowStyle}
@@ -164,6 +171,7 @@ export function HostSwitcher(props: {
       >
         <MenuRow
           label={uiText("addHostMenu")}
+          disabled={updateLock()}
           style={{ ...rowStyle, alignItems: "center" }}
           onSelect={props.onAddHost}
         >

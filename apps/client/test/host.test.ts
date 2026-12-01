@@ -56,3 +56,50 @@ test("host.setToken updates address and subsequent reconnects open with the new 
 
   host.start(null);
 });
+
+test("upgrade.start stays pending until the watcher sees its status", async () => {
+  const sent: string[] = [];
+  let events: WireSocketEvents | undefined;
+  const host = createHost({
+    openSocket: (_address, socketEvents) => {
+      events = socketEvents;
+      return {
+        send: (text) => sent.push(text),
+        close: () => {},
+      };
+    },
+  });
+
+  host.start({ origin: "http://127.0.0.1:8787", local: true });
+  events?.open();
+  events?.message(
+    JSON.stringify({ type: "hello", ops: [], mounted: [], state: {} }),
+  );
+
+  const call = host.call("upgrade", "start", {});
+  expect(host.upgradePending()).toBe("starting");
+  const frame = JSON.parse(sent.at(-1)!) as { requestId: string };
+  events?.message(
+    JSON.stringify({
+      type: "reply",
+      requestId: frame.requestId,
+      ok: true,
+      result: { id: "u1" },
+    }),
+  );
+  await call;
+  expect(host.upgradePending()).toBe("u1");
+  expect(host.localUpgradeActive()).toBe(true);
+
+  host.upgrade.set({
+    id: "u1",
+    state: "running",
+    phase: "waiting",
+    from: "1.0.0",
+    startedAt: Date.now(),
+    log: [],
+  });
+  expect(host.upgradePending()).toBeUndefined();
+  expect(host.localUpgradeActive()).toBe(true);
+  host.start(null);
+});

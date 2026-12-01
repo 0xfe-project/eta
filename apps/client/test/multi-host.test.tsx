@@ -97,6 +97,63 @@ test("desktop: connection screen shows saved hosts, supports one-click connect, 
   expect(app.shows("label:newbox.example.com")).toBe(true);
 });
 
+test("desktop: a running local host update locks host switching", async () => {
+  const localHosts = JSON.stringify([
+    {
+      origin: "http://127.0.0.1:54321",
+      name: "This Mac",
+      token: "local-token",
+      local: true,
+      lastConnectedAt: 2_000,
+    },
+    {
+      origin: "https://prod.example.com",
+      name: "Prod VPS",
+      token: "prod-token",
+      lastConnectedAt: 1_000,
+    },
+  ]);
+  const app = await open(fixture, {
+    width: 1440,
+    height: 900,
+    locale: "en-US",
+    platform: "macos",
+    storage: {
+      autoConnect: "true",
+      updateLock: "running",
+      [LEGACY_HOST_KEY]: JSON.stringify({
+        origin: "http://127.0.0.1:54321",
+        token: "local-token",
+        local: true,
+      }),
+      [SAVED_HOSTS_KEY]: localHosts,
+    },
+  });
+
+  await app.waitFor("text:Group on 127.0.0.1:54321");
+  await app.press("label:Lock update");
+  await app.press("label:Open chooser");
+  await app.waitFor(
+    "text:Host switching is paused while this computer's host updates.",
+  );
+  await app.type("label:Host address", "https://prod.example.com");
+  expect(app.accessibility("label:Connect")?.disabled).toBe(true);
+  expect(app.accessibility("label:Prod VPS")?.disabled).toBe(true);
+  await app.press("label:Cancel");
+  await app.waitFor("text:Group on 127.0.0.1:54321");
+
+  await app.press("label:Switch host, current: This Mac");
+  await app.waitFor("text:Host update in progress");
+  expect(app.accessibility("label:Prod VPS")?.disabled).toBe(true);
+  expect(app.accessibility("label:Add host…")?.disabled).toBe(true);
+  await app.press("label:Manage hosts…");
+  await app.waitFor(
+    "text:Host switching is paused while this computer's host updates.",
+  );
+  expect(app.accessibility("label:Add host")?.disabled).toBe(true);
+  expect(app.accessibility("label:Prod VPS")?.disabled).toBe(true);
+});
+
 test("phone: migrates legacy eta.host, switches via More -> Hosts, and allows canceling Add host", async () => {
   const app = await open(fixture, {
     width: 390,

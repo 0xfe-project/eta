@@ -32,6 +32,7 @@ export function HostSettings(props: {
     return origin ? (normalizeHostOrigin(origin) ?? origin) : undefined;
   };
   const activeConnected = () => host.state().status === "open";
+  const updateLock = () => host.localUpgradeActive();
   const activeUnsaved = () => {
     const origin = activeOrigin();
     if (!origin) return undefined;
@@ -39,13 +40,26 @@ export function HostSettings(props: {
       ? undefined
       : activeAddress()!;
   };
+  const openConnection = () => {
+    if (!updateLock()) props.onConnect();
+  };
   const switchHost = (address: HostAddress) => {
+    if (updateLock()) return;
     if (props.onSwitchHost) props.onSwitchHost(address);
-    else props.onConnect();
+    else openConnection();
   };
 
   return (
     <SmoothScroll style={grow} scrollbar={false}>
+      <If when={updateLock()}>
+        <Label
+          variant="small"
+          tone="muted"
+          style={{ paddingHorizontal: space[16], paddingTop: space[12] }}
+        >
+          {uiText("hostsPausedForUpdate")}
+        </Label>
+      </If>
       <If when={activeUnsaved()}>
         {(address) => (
           <View
@@ -114,7 +128,7 @@ export function HostSettings(props: {
                 {
                   label: uiText("addHost"),
                   icon: "plus",
-                  onPress: props.onConnect,
+                  onPress: openConnection,
                 },
               ],
             }}
@@ -126,6 +140,7 @@ export function HostSettings(props: {
           activeOrigin={activeOrigin()}
           activeConnected={activeConnected()}
           phone={props.phone}
+          connectDisabled={updateLock()}
           onConnect={switchHost}
           onRename={(origin, name) => savedHosts.rename(origin, name)}
           onRemove={(origin) => savedHosts.remove(origin)}

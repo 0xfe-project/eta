@@ -102,6 +102,10 @@ export const connectionMessages = {
     "Switch between saved Eta hosts or connect to a new host on this device.",
     "在此设备上切换已保存的 Eta 主机，或连接新主机。",
   ],
+  hostsPausedForUpdate: [
+    "Host switching is paused while this computer's host updates.",
+    "本机主机更新期间已暂停切换主机。",
+  ],
   hostToken: ["Host token", "主机令牌"],
   hostUpdateInProgress: ["Host update in progress", "主机正在更新"],
   lastOnline: [

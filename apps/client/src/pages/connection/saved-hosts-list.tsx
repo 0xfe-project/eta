@@ -34,6 +34,8 @@ export interface SavedHostsListProps {
   /** Compact bordered section inside the Connection dialog card; full-bleed rows otherwise. */
   boxed?: boolean;
   busy?: boolean;
+  /** Disable only choosing a host; rename and remove stay available. */
+  connectDisabled?: boolean;
   onConnect: (address: HostAddress) => void;
   onRename: (origin: string, name: string) => void;
   onRemove: (origin: string) => void;
@@ -71,6 +73,7 @@ export function SavedHostsList(props: SavedHostsListProps) {
           boxed={Boolean(props.boxed)}
           last={index() === props.hosts.length - 1}
           busy={Boolean(props.busy)}
+          connectDisabled={Boolean(props.connectDisabled)}
           onConnect={() => props.onConnect(toHostAddress(item()))}
           onRename={() => openRename(item())}
           onRemove={() => props.onRemove(item().origin)}
@@ -150,6 +153,7 @@ function SavedHostRow(props: {
   boxed: boolean;
   last: boolean;
   busy: boolean;
+  connectDisabled: boolean;
   onConnect: () => void;
   onRename: () => void;
   onRemove: () => void;
@@ -190,7 +194,9 @@ function SavedHostRow(props: {
   return (
     <View
       hoverStyle={
-        !props.busy && canHover ? { backgroundColor: c().selected } : undefined
+        !props.busy && !props.connectDisabled && canHover
+          ? { backgroundColor: c().selected }
+          : undefined
       }
       style={{
         borderBottomWidth: props.boxed && props.last ? 0 : 1,
@@ -202,12 +208,12 @@ function SavedHostRow(props: {
         role="button"
         accessibilityLabel={title()}
         accessibilityState={{
-          disabled: props.busy,
+          disabled: props.busy || props.connectDisabled,
           selected: props.current,
         }}
         focusVisibleStyle={focusRing(c(), "inset")}
         onPress={() => {
-          if (!props.busy) props.onConnect();
+          if (!props.busy && !props.connectDisabled) props.onConnect();
         }}
         style={{
           ...row,
@@ -216,7 +222,7 @@ function SavedHostRow(props: {
           paddingLeft: inset(),
           paddingRight: inset() + triggerSize() + space[8],
           paddingVertical: space[8],
-          cursor: props.busy ? "default" : "pointer",
+          cursor: props.busy || props.connectDisabled ? "default" : "pointer",
         }}
       >
         <View

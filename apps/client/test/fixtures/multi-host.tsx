@@ -23,7 +23,7 @@ import {
   canReturnToWorkspace,
   showsWorkspace,
 } from "../../src/app/workspace-gate";
-import { Screen } from "../../src/components";
+import { Button, Screen } from "../../src/components";
 import { Connection } from "../../src/pages/connection";
 import { createHost, Host } from "../../src/services/host";
 
@@ -50,6 +50,7 @@ function Fixture(props: {
   autoConnect: boolean;
   unconfigured: boolean;
   canStartLocal: boolean;
+  updateLock: string | null;
 }) {
   const layout = (): Layout =>
     windowSize().width < 600
@@ -118,6 +119,19 @@ function Fixture(props: {
       host.start(active);
     }
   });
+
+  function lockUpdate() {
+    if (props.updateLock === "running")
+      host.upgrade.set({
+        id: "u1",
+        state: "running",
+        phase: "waiting",
+        from: "1.0.0",
+        startedAt: Date.now(),
+        log: [],
+      });
+    if (props.updateLock === "pending") host.upgradePending.set("u1");
+  }
 
   effect(() => {
     const current = host.address();
@@ -193,6 +207,13 @@ function Fixture(props: {
               {`Active: ${host.address()?.origin ?? "none"}`}
             </Text>
             <Text>{`Local launches: ${localLaunches()}`}</Text>
+            <Button
+              label="Open chooser"
+              onPress={() => forcedConnect.set(true)}
+            />
+            <If when={props.updateLock}>
+              <Button label="Lock update" onPress={lockUpdate} />
+            </If>
             <If
               when={showsWorkspace(gate())}
               else={
@@ -247,12 +268,14 @@ void Promise.all([
   Storage.getItem("autoConnect"),
   Storage.getItem("unconfigured"),
   Storage.getItem("canStartLocal"),
-]).then(([autoConnect, unconfigured, canStartLocal]) =>
+  Storage.getItem("updateLock"),
+]).then(([autoConnect, unconfigured, canStartLocal, updateLock]) =>
   mount(() => (
     <Fixture
       autoConnect={autoConnect === "true"}
       unconfigured={unconfigured === "true"}
       canStartLocal={canStartLocal === "true"}
+      updateLock={updateLock}
     />
   )),
 );

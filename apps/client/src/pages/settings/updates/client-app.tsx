@@ -76,7 +76,7 @@ export function ClientUpdateConfirm(props: { onClose: () => void }) {
   const host = useHost();
   const update = clientUpdate;
   const local = () => !!host.address()?.local;
-  const hostUpdating = () => local() && host.upgrade()?.state === "running";
+  const hostUpdating = () => host.localUpgradeActive();
   effect(() => {
     // The list of running work comes with the Host's update check.
     if (local() && host.state().status === "open" && host.can("upgrade.check"))

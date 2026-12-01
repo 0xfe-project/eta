@@ -149,6 +149,7 @@ function App() {
   const dismissedPhoneSetup = signal<string | undefined>(undefined);
   const dismissCompatibility = signal(false);
   const applicationVersion = appInfo().version ?? undefined;
+  const hostUpdateLock = () => host.localUpgradeActive();
   let localLaunchGeneration = 0;
 
   async function resumeLocalHost(
@@ -209,7 +210,7 @@ function App() {
       })
       .catch(() => {});
   function connect(address: HostAddress) {
-    if (openingWeb()) return;
+    if (openingWeb() || hostUpdateLock()) return;
     if (
       sameHostAddress(address, host.address()) &&
       host.hasConnected() &&
@@ -233,7 +234,7 @@ function App() {
   }
 
   function switchHost(address: HostAddress) {
-    if (openingWeb() || startingLocal()) return;
+    if (openingWeb() || startingLocal() || hostUpdateLock()) return;
     if (
       sameHostAddress(address, host.address()) &&
       host.hasConnected() &&

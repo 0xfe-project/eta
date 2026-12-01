@@ -83,6 +83,7 @@ export function Settings(
 ) {
   const host = useHost();
   const savedHosts = useSavedHosts();
+  const hostUpdateLock = () => host.localUpgradeActive();
   const c = colors();
   const text = useText();
   const sectionTitle = (name: SettingsSection) =>
@@ -219,6 +220,7 @@ export function Settings(
           size={actionSize()}
           style={actionStyle()}
           icon="plus"
+          disabled={hostUpdateLock()}
           onPress={props.onConnect}
         />
       </If>

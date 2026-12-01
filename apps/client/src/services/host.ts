@@ -178,6 +178,35 @@ export function createHost(options: HostOptions = {}) {
   const lastOnline = signal<number | null>(null);
   const upgrades = createUpgradeWatch();
   const upgradeCheck = signal<UpgradeCheckView>();
+  /** An upgrade.start answer whose status has not reached the watcher yet. */
+  const upgradePending = signal<string>();
+  let upgradePendingTimer: ReturnType<typeof setTimeout> | undefined;
+  function clearUpgradePending() {
+    clearTimeout(upgradePendingTimer);
+    upgradePendingTimer = undefined;
+    upgradePending.set(undefined);
+  }
+  function markUpgradePending(id: string) {
+    upgradePending.set(id);
+    clearTimeout(upgradePendingTimer);
+    upgradePendingTimer = setTimeout(() => {
+      upgradePendingTimer = undefined;
+      if (untracked(upgradePending) === id) upgradePending.set(undefined);
+    }, 20_000);
+  }
+  effect(() => {
+    const pending = upgradePending();
+    if (pending && upgrades.status()?.id === pending) clearUpgradePending();
+  });
+  /** The connected local Host is upgrading, or an upgrade answer is still landing. */
+  const localUpgradeActive = signal(false);
+  effect(() => {
+    localUpgradeActive.set(
+      !!address()?.local &&
+        (upgrades.status()?.state === "running" ||
+          upgradePending() !== undefined),
+    );
+  });
   let wire: Wire | undefined;
   const subscriptionWire = signal<Wire | undefined>(undefined);
 
@@ -224,6 +253,13 @@ export function createHost(options: HostOptions = {}) {
     next: HostAddress | null,
     options: { keepWorkspace?: boolean } = {},
   ) {
+    const previous = untracked(address);
+    const sameHost =
+      previous &&
+      next &&
+      previous.origin === next.origin &&
+      (previous.token ?? "") === (next.token ?? "");
+    if (!sameHost) clearUpgradePending();
     wire?.close();
     wire = undefined;
     if (!options.keepWorkspace) everConnected.set(false);
@@ -285,6 +321,7 @@ export function createHost(options: HostOptions = {}) {
     if (!current || current.token === token) return;
     const updated = { ...current, token };
     address.set(updated);
+    clearUpgradePending();
     upgrades.start(updated);
   }
 
@@ -362,7 +399,20 @@ export function createHost(options: HostOptions = {}) {
     options?: { timeoutMs?: number },
   ): Promise<T> {
     if (!wire) throw new Error("Connect to an Eta host first.");
-    return wire.call<T>(target, action, args, options);
+    const upgradeStart = target === "upgrade" && action === "start";
+    if (upgradeStart) markUpgradePending("starting");
+    try {
+      const result = await wire.call<T>(target, action, args, options);
+      if (upgradeStart) {
+        const id = (result as { id?: unknown } | null)?.id;
+        if (typeof id === "string" && id) markUpgradePending(id);
+        else clearUpgradePending();
+      }
+      return result;
+    } catch (problem) {
+      if (upgradeStart) clearUpgradePending();
+      throw problem;
+    }
   }
 
   async function action<T>(work: () => Promise<T>): Promise<T | undefined> {
@@ -413,6 +463,8 @@ export function createHost(options: HostOptions = {}) {
     action,
     optimistic,
     upgrade: upgrades.status,
+    upgradePending,
+    localUpgradeActive,
     upgradeUnreachable: upgrades.unreachable,
     upgradeCheck,
     checkUpgrade,
