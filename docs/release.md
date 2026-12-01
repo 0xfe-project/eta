@@ -326,7 +326,7 @@ When something goes wrong, check these:
 | host output    | `~/.eta/service/io.eta.host.log`                                                         |
 | Upgrade output | `~/.eta/service/io.eta.host-upgrade.log`                                                 |
 | Service config | `~/.eta/service/io.eta.host.json`: command to run, environment variables, stop wait time |
-| Run status     | `~/.eta/service/io.eta.host.state.json`, `sc query io.eta.host`                          |
+| Run status     | `~/.eta/service/io.eta.host.state.json`, `sc.exe query io.eta.host`                      |
 | Windows logs   | Event Viewer: Windows Logs → System, Source Service Control Manager                      |
 
 ## Upgrade
@@ -491,14 +491,14 @@ rm -f ~/.eta/eta.sqlite-wal ~/.eta/eta.sqlite-shm
 systemctl --user start io.eta.host
 ```
 
-On macOS, replace the first and last lines with `launchctl bootout gui/$(id -u)/io.eta.host` and `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.eta.host.plist`. On Windows, use `sc stop io.eta.host` and `sc start io.eta.host`, swapping the files in between:
+On macOS, replace the first and last lines with `launchctl bootout gui/$(id -u)/io.eta.host` and `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.eta.host.plist`. On Windows, use `sc.exe stop io.eta.host` and `sc.exe start io.eta.host`, swapping the files in between:
 
 ```powershell
-sc stop io.eta.host
+sc.exe stop io.eta.host
 Move-Item -Force eta-host.exe.prev eta-host.exe
 Copy-Item -Force "$HOME\.eta\backups\upgrade-<time>-<old version>.sqlite" "$HOME\.eta\eta.sqlite"
 Remove-Item -Force "$HOME\.eta\eta.sqlite-wal", "$HOME\.eta\eta.sqlite-shm" -ErrorAction SilentlyContinue
-sc start io.eta.host
+sc.exe start io.eta.host
 ```
 
 Data written after the upgrade is not in the backup and will be lost on manual rollback.

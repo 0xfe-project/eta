@@ -165,7 +165,7 @@ export interface ChannelServiceOptions {
   /** Captain's own conversation, made if it is missing or put back if it is archived; undefined when Captain is off. */
   captain: () => Promise<string | undefined>;
   /** Make a group with Captain as its only member, and return its id. Throws when it cannot (Captain is off, the name is taken). */
-  makeGroup: (input: { name: string; goal: string }) => Promise<string>;
+  makeGroup: (input: { name: string }) => Promise<string>;
   /** The members of a group, in the order they joined; empty when there is no such group. */
   members: (groupId: string) => GroupMember[];
   /** Write one message into a conversation, with its pictures as attachments. The same `clientId` is the same message. */
@@ -375,7 +375,6 @@ export class ChannelService {
       kind: "group",
       id: await this.#options.makeGroup({
         name: `${adapter.name} · ${name}`,
-        goal: `Direct messages sent to the ${adapter.name} account "${name}" are written here.`,
       }),
     };
     const record = this.#store.create({

@@ -5348,7 +5348,7 @@ describe("what Captain proposes, offered to the senders of the channel", () => {
   ) =>
     captain(t).proposals.propose(
       captain(t).propose.group,
-      { name, path: await tempDir(), memberIds, goal: "Make the clone work" },
+      { name, path: await tempDir(), memberIds },
       conversationId,
     );
   const routines = (t: Awaited<ReturnType<typeof setup>>) =>
@@ -5402,7 +5402,6 @@ describe("what Captain proposes, offered to the senders of the channel", () => {
     expect(said[2]).toContain("Captain proposes: a new group.");
     expect(said[2]).toContain("Clone");
     expect(said[2]).toContain("Members: Ada");
-    expect(said[2]).toContain("Goal: Make the clone work");
     // Nothing was made by offering.
     expect(routines(t)).toEqual([]);
   });

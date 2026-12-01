@@ -1,7 +1,7 @@
 /**
  * Captain proposes a group (`propose_group`); confirming it adds the directory as a project when it
- * is not one, then makes the group with the steward Captain chose among its members (or none), its
- * goal and the line that says who made it (`createGroup`, the dialog's own rules).
+ * is not one, then makes the group with the steward Captain chose among its members (or none) and
+ * the line that says who made it (`createGroup`, the dialog's own rules).
  */
 import type {
   CaptainGroupProposal,
@@ -26,7 +26,6 @@ export interface GroupProposalInput {
   memberIds: readonly string[];
   /** One of `memberIds`, or null for none; left out, the first of them. */
   stewardId?: string | null | undefined;
-  goal?: string | undefined;
 }
 
 /** A group proposal as it is stored, without where it was proposed. */
@@ -151,7 +150,6 @@ export function groupProposals(
         );
       return {
         name,
-        goal: input.goal?.trim() || null,
         memberIds,
         stewardId,
         projectId: project?.id ?? null,
@@ -170,7 +168,6 @@ export function groupProposals(
         : { projectId: proposal.projectId }),
       memberIds: proposal.memberIds,
       stewardId: proposal.stewardId,
-      goal: proposal.goal ?? undefined,
     }),
 
     async apply(proposal, operation) {
@@ -188,7 +185,6 @@ export function groupProposals(
         agentIds: proposal.memberIds,
         stewardId: proposal.stewardId,
         name: proposal.name,
-        goal: proposal.goal ?? undefined,
       });
       deps.timeline.system(group.id, "Created by Captain.", {
         event: "captain_created",

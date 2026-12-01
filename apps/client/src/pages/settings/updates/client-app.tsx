@@ -76,6 +76,7 @@ export function ClientUpdateConfirm(props: { onClose: () => void }) {
   const host = useHost();
   const update = clientUpdate;
   const local = () => !!host.address()?.local;
+  const hostUpdating = () => local() && host.upgrade()?.state === "running";
   effect(() => {
     // The list of running work comes with the Host's update check.
     if (local() && host.state().status === "open" && host.can("upgrade.check"))
@@ -110,6 +111,11 @@ export function ClientUpdateConfirm(props: { onClose: () => void }) {
                 label={uiText("theRestartWouldStop")}
               />
             </If>
+            <If when={hostUpdating()}>
+              <Label variant="small" tone="mutedInk">
+                {uiText("waitForHostUpdateBeforeRestart")}
+              </Label>
+            </If>
             <If when={update.failure()}>
               <Label variant="small" tone="red">
                 {update.failure()}
@@ -127,7 +133,10 @@ export function ClientUpdateConfirm(props: { onClose: () => void }) {
             label={uiText("restartNow")}
             tone="primary"
             busy={update.restarting()}
-            onPress={() => void update.restart()}
+            disabled={hostUpdating()}
+            onPress={() => {
+              if (!hostUpdating()) void update.restart();
+            }}
           />
         </View>
       </View>

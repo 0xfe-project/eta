@@ -2219,7 +2219,7 @@ describe("deciding what Captain proposes by command", () => {
   ) =>
     captain(t).proposals.propose(
       captain(t).propose.group,
-      { name, path: await tempDir(), memberIds, goal: "Make the clone work" },
+      { name, path: await tempDir(), memberIds },
       conversationId,
     );
   const routines = (t: Awaited<ReturnType<typeof setup>>) =>

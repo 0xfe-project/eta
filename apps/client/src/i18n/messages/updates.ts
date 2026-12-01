@@ -262,6 +262,10 @@ export const updatesMessages = {
     "Repository or release server",
     "仓库或发布服务器",
   ],
+  waitForHostUpdateBeforeRestart: [
+    "Wait for the local Host update to finish before restarting the app.",
+    "请等待本地主机更新完成后再重启应用。",
+  ],
   restartNow: ["Restart now", "现在重启"],
   restartToUpdate: ["Restart to update", "重启并更新"],
   set: ["Set", "已设置"],

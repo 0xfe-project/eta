@@ -337,11 +337,27 @@ describe("briefing", () => {
       row(131, { text: "now" }),
     ];
     const told = tell(rows, 131);
-    expect(told.text).toContain("(30 earlier messages left out)");
+    expect(told.text).toContain(
+      "30 earlier messages left out, seq 1–30; use history",
+    );
     expect(told.text).not.toContain("- the user: line 30\n");
     expect(told.text).toContain("- the user: line 31\n");
     expect(told.text).toContain("- the user: line 130\n");
     expect(told.seen).toBe(131);
+  });
+
+  it("reports actual omitted sequence numbers when its own messages are skipped", () => {
+    const rows = [
+      row(1, { author: "agent", agentId: "a", text: "mine" }),
+      ...Array.from({ length: 101 }, (_, index) =>
+        row(index + 3, { text: `line ${index}` }),
+      ),
+      row(104, { text: "now" }),
+    ];
+    const told = tell(rows, 104);
+    expect(told.text).toContain(
+      "1 earlier messages left out, seq 3–3; use history",
+    );
   });
 
   it("clips a very long message", () => {
@@ -353,7 +369,9 @@ describe("briefing", () => {
       .split("\n")
       .find((l) => l.startsWith("- the user:"))!;
     expect(line.length).toBeLessThan(2_100);
-    expect(line.endsWith("...")).toBe(true);
+    expect(line).toContain(
+      `${"x".repeat(2_000)}... (seq 1; use history to read the full message)`,
+    );
   });
 
   it("delivers a trigger it was already shown, without moving the mark back", () => {
