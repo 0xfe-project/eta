@@ -4,14 +4,19 @@ import type {
   InteractionView,
   MessageView,
 } from "@eta/client-contracts";
+import type { MessageAnchor } from "../../src/pages/chat/history-window";
 import { mount, signal, Text, UrlScheme, View } from "nsh";
+import { Button } from "../../src/components";
 import { Conversation } from "../../src/pages/chat/conversation";
+import { anchorAt } from "../../src/pages/chat/history-window";
 import { createHost, Host } from "../../src/services/host";
 
 /*
  * A group conversation with 40 messages (Ada replies to each of the user's) and questions waiting,
  * picked by the opening URL:
  * eta://fixture/end   the question is on the last reply, on screen when the conversation opens;
+ * eta://fixture/detached the question is on the last reply, the loaded window is m21 on, and `Open 10`
+ *                     then opens the page around seq 10, so the list is detached from the latest rows;
  * eta://fixture/early the question is on an early reply, far above what is on screen;
  * eta://fixture/older the question is on a reply older than the loaded window, one page back;
  * eta://fixture/task  the question comes from a task's run (no reply here); the task opens in the
@@ -85,13 +90,13 @@ const question = (
 function Fixture() {
   const host = createHost();
   const scenario = UrlScheme.url()?.replace("eta://fixture/", "") ?? "";
-  // The loaded window starts at m11 when there is an older page, else at m1.
-  const first = scenario === "older" ? 11 : 1;
+  // The loaded window starts at m11 when there is an older page, at m21 for `detached`, else at m1.
+  const first = scenario === "older" ? 11 : scenario === "detached" ? 21 : 1;
   const messages = Array.from({ length: 41 - first }, (_, i) =>
     message(first + i),
   );
   const questions: InteractionView[] =
-    scenario === "end"
+    scenario === "end" || scenario === "detached"
       ? [question("q-end", "m40", "Ship rc.9 today?", 1)]
       : scenario === "early"
         ? [question("q-early", "m4", "Bring the IME fix along?", 1)]
@@ -198,15 +203,28 @@ function Fixture() {
       answered.set(id);
       seed(questions.filter((item) => item.id !== id));
     }
-    if (target === "conversations" && op === "history")
+    if (target === "conversations" && op === "history") {
+      const around = (input as { aroundSeq?: number }).aroundSeq;
+      if (around !== undefined)
+        return {
+          conversationId: "group",
+          messages: Array.from({ length: 10 }, (_, i) =>
+            message(around - 4 + i),
+          ),
+          hasMore: true,
+          hasNewer: true,
+        } satisfies HistoryResult as T;
       return {
         conversationId: "group",
         messages: Array.from({ length: 10 }, (_, i) => message(i + 1)),
         hasMore: false,
+        hasNewer: false,
       } satisfies HistoryResult as T;
+    }
     return undefined as T;
   };
   const opened = signal("");
+  const anchor = signal<MessageAnchor | undefined>(undefined);
   const noop = () => {};
   return (
     <Host.Provider value={host}>
@@ -215,9 +233,14 @@ function Fixture() {
         <Text>
           {answered() ? `Answered ${answered()}` : "Nothing answered"}
         </Text>
+        <Button
+          label="Open 10"
+          onPress={() => anchor.set(anchorAt("group", 10))}
+        />
         <Conversation
           id="group"
           layout="desktop"
+          anchor={anchor()}
           taskId={opened() || undefined}
           onTask={opened.set}
           onRelatedTask={noop}

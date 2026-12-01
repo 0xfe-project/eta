@@ -9,6 +9,7 @@ import type { Layout } from "../components";
 import type { MotionFrom } from "../components/motion";
 import type { Flavor, PaletteId } from "../components/palettes";
 import type { Page } from "../navigation/routes";
+import type { MessageAnchor } from "../pages/chat/history-window";
 import type { PluginsTab } from "../pages/plugins/plugins";
 import type { ChatWidth, Theme } from "../pages/settings/appearance";
 import type { SettingsSection } from "../pages/settings/overview";
@@ -30,12 +31,14 @@ import { useModels } from "../components/model-select";
 import { fadeIn, motion, passing, pushed } from "../components/motion";
 import { SystemNotifications } from "../components/system-notifications";
 import { ChatList } from "../navigation/chat-list";
+import { chatSearchOf } from "../navigation/chat-search";
 import { link, workspaceLocation } from "../navigation/location";
 import { PhoneNavigation } from "../navigation/phone-tabs";
 import { DesktopSidebar } from "../navigation/sidebar";
 import { TabletRail } from "../navigation/tablet-rail";
 import { Conversation } from "../pages/chat/conversation";
 import { ConversationEmpty } from "../pages/chat/conversation-empty";
+import { anchorAt } from "../pages/chat/history-window";
 import { Pending } from "../pages/chat/pending";
 import { ReconnectingBanner } from "../pages/connection/reconnecting-banner";
 import { More } from "../pages/more";
@@ -89,6 +92,8 @@ export function Workspace(props: {
   onDismissPhoneSetup?: (origin: string) => void;
 }) {
   const host = useHost();
+  const search = chatSearchOf(host);
+  cleanup(() => search.dispose());
   const c = colors();
   const start = workspaceLocation();
   const page = signal<Page>(
@@ -106,6 +111,7 @@ export function Workspace(props: {
   let focusListToggle = false;
   function toggleList() {
     focusListToggle = true;
+    if (!listFolded()) search.hide();
     listFolded.set(!listFolded());
   }
   function attachListToggle(node: ViewRef | null) {
@@ -152,6 +158,8 @@ export function Workspace(props: {
   /** A task changed in the layer it opened in: it comes in over the page under it, or another
    * takes its place. On the Tasks page the page itself does the same. */
   const taskLayer = () => phone() && page() !== "tasks";
+  const taskCovers = () => Boolean(task() && taskLayer());
+  const listShown = () => settings() === undefined && !taskCovers();
   const taskBackStack: string[] = [];
   function openTask(id: string) {
     taskBackStack.length = 0;
@@ -279,7 +287,7 @@ export function Workspace(props: {
         const action = backAction({
           overlay: topDismissable(),
           settings: settings(),
-          task: Boolean(task() && taskLayer()),
+          task: taskCovers(),
           phone: phone(),
           page: page(),
           conversation: mobileOpen(),
@@ -318,6 +326,11 @@ export function Workspace(props: {
     conversation.set(id);
     showConversation(true);
     link("chat", id);
+  }
+  const anchor = signal<MessageAnchor | undefined>(undefined);
+  function openMessage(conversationId: string, seq: number) {
+    open(conversationId);
+    anchor.set(anchorAt(conversationId, seq));
   }
   function back() {
     showConversation(false);
@@ -525,6 +538,7 @@ export function Workspace(props: {
             rail={props.chatRail}
             taskId={task()}
             onCloseTask={closeTask}
+            anchor={anchor()}
           />
         </If>
       }
@@ -549,6 +563,7 @@ export function Workspace(props: {
             taskId={task()}
             onCloseTask={closeTask}
             onBack={phone() && page() === "chat" ? back : undefined}
+            anchor={anchor()}
           />
         )}
       </Each>
@@ -590,6 +605,9 @@ export function Workspace(props: {
             onConversation={open}
             onCreate={() => newGroup.set(true)}
             onArchived={leaveArchived}
+            onMessage={openMessage}
+            search={search}
+            shown={listShown}
             collapsed={collapsed()}
             onToggle={() => collapsed.set(!collapsed())}
             onSwitchHost={props.onSwitchHost}
@@ -640,8 +658,11 @@ export function Workspace(props: {
               onConversation={open}
               onCreate={() => newGroup.set(true)}
               onArchived={leaveArchived}
+              onMessage={openMessage}
+              search={search}
               onFold={props.layout === "tablet" ? toggleList : undefined}
               attachFold={attachListToggle}
+              shown={listShown}
             />
           </If>
           <If
