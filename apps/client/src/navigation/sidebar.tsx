@@ -1,5 +1,6 @@
 import type { ViewRef } from "nsh";
 import type { Layout } from "../components";
+import type { HostAddress } from "../services/host";
 import type { ChatListProps } from "./chat-list";
 import type { Destination, Navigation } from "./routes";
 import { View } from "nsh";
@@ -19,6 +20,7 @@ import { useText } from "../i18n";
 import { useHost } from "../services/host";
 import { CaptainCard, RailCaptain } from "./captain";
 import { ChatList } from "./chat-list";
+import { HostSwitcher } from "./host-switcher";
 import { RailButton } from "./rail-controls";
 import { sections } from "./routes";
 
@@ -38,8 +40,6 @@ const badgeHeight = 16;
 const footerHeight = 36;
 /** Negative right margin to align a centered icon-only button's glyph with `space[16]`. */
 const collapseButtonRightInset = -(control.md - icon.md) / 2;
-/** The wordmark's own spacing, not a caption's. */
-const wordmarkTracking = 3.2;
 
 export function NavItem(props: {
   item: Destination;
@@ -153,6 +153,9 @@ export function DesktopSidebar(
     Omit<ChatListProps, "layout"> & {
       collapsed: boolean;
       onToggle: () => void;
+      onSwitchHost?: (address: HostAddress) => void;
+      onAddHost: () => void;
+      onManageHosts: () => void;
     },
 ) {
   const text = useText();
@@ -212,13 +215,11 @@ export function DesktopSidebar(
               justifyContent: "space-between",
             }}
           >
-            <Label
-              variant="subtitle"
-              tone="ink"
-              style={{ letterSpacing: wordmarkTracking }}
-            >
-              ETA
-            </Label>
+            <HostSwitcher
+              onSwitchHost={props.onSwitchHost}
+              onAddHost={props.onAddHost}
+              onManageHosts={props.onManageHosts}
+            />
             <RailButton
               label={text("collapseSidebar")}
               icon="sidebar"
