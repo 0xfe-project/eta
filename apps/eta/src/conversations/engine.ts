@@ -1191,6 +1191,36 @@ export class Engine {
     return await this.#attachments.image(record, limits);
   }
 
+  /** Read the timeline of the room this agent belongs to. */
+  history(
+    conversationId: string,
+    agentId: string,
+    beforeSeq?: number,
+    limit = 50,
+  ): string {
+    this.#requireConversation(conversationId);
+    if (
+      !this.#conversations
+        .participants(conversationId)
+        .some((member) => member.agentId === agentId)
+    )
+      throw new Error("You are no longer a member of this conversation.");
+    const page = this.#timeline.page(conversationId, beforeSeq, limit);
+    return JSON.stringify({
+      messages: page.messages.map((row) => ({
+        seq: row.seq,
+        author:
+          row.author === "agent"
+            ? (this.#agents.get(row.agentId ?? "")?.name ?? "(deleted)")
+            : row.author,
+        text: row.text,
+        status: row.status,
+      })),
+      hasMore: page.hasMore,
+      ...(page.hasMore ? { nextBeforeSeq: page.messages[0]!.seq } : {}),
+    });
+  }
+
   /** The room an agent is in, as the `conversation_info` tool tells it. */
   describe(conversationId: string, me: string): string {
     const conversation = this.#requireConversation(conversationId);
