@@ -16,6 +16,7 @@ import { Buffer } from "node:buffer";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { win32 } from "node:path";
 import process from "node:process";
 
 const PROGRAM_FILES_SHELL = "C:\\Program Files\\Git\\usr\\bin\\sh.exe";
@@ -27,11 +28,11 @@ export interface WindowsShellProbe {
   gitExecPath: () => string | undefined;
 }
 
-const parentDir = (path: string, levels = 1): string =>
-  path
-    .split(/[\\/]+/)
-    .slice(0, -levels)
-    .join("\\");
+const parentDir = (path: string, levels = 1): string => {
+  let dir = path;
+  for (let level = 0; level < levels; level++) dir = win32.dirname(dir);
+  return win32.normalize(dir);
+};
 
 /**
  * Bun on Windows cannot execute the POSIX literal `/bin/sh`. Git for Windows ships the same

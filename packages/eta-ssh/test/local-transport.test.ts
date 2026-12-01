@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { windowsChildEnv, windowsShell } from "../src/local-transport";
 
 const SCOOP = "D:\\Library\\scoop\\apps\\git\\current";
+const UNC_GIT = String.raw`\\server\share\Git`;
 const probe = (
   existing: string[],
   env: Record<string, string | undefined> = {},
@@ -38,6 +39,19 @@ describe("windowsShell", () => {
     ).toBe(sh.replaceAll("\\", "/").replaceAll("/", "\\"));
   });
 
+  it("keeps the UNC root when deriving Git from git --exec-path", () => {
+    const sh = `${UNC_GIT}\\usr\\bin\\sh.exe`;
+    expect(
+      windowsShell(
+        probe(
+          [sh],
+          {},
+          `${UNC_GIT.replaceAll("\\", "/")}/mingw64/libexec/git-core\n`,
+        ),
+      ),
+    ).toBe(sh);
+  });
+
   it("derives the root from git.exe on PATH", () => {
     const sh = "E:\\Git\\usr\\bin\\sh.exe";
     expect(
@@ -58,6 +72,12 @@ describe("windowsShell", () => {
 });
 
 describe("windowsChildEnv", () => {
+  it("keeps the UNC root in the child PATH", () => {
+    expect(windowsChildEnv(`${UNC_GIT}\\usr\\bin\\sh.exe`, "C:\\p")).toEqual({
+      PATH: `${UNC_GIT}\\usr\\bin;${UNC_GIT}\\bin;C:\\p`,
+    });
+  });
+
   it("prepends the shell's usr\\bin and sibling bin", () => {
     expect(windowsChildEnv("E:\\Git\\usr\\bin\\sh.exe", "C:\\p")).toEqual({
       PATH: "E:\\Git\\usr\\bin;E:\\Git\\bin;C:\\p",
