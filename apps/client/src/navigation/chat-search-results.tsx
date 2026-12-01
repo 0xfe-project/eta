@@ -10,7 +10,7 @@ import { highlightParts } from "../pages/chat/artifacts/filter";
 import { relativeTime, useHost } from "../services/host";
 import { groupRowHeight } from "./chat-list-rows";
 
-export const sectionHeight = 36;
+const sectionHeight = 36;
 
 export function SectionHeading(props: { text: string }) {
   const c = colors();
@@ -46,7 +46,7 @@ function speakerOf(
   }
 }
 
-export function SearchHitRow(props: {
+function SearchHitRow(props: {
   hit: SearchHit;
   groupName: string;
   query: string;

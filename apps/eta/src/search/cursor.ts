@@ -9,7 +9,7 @@ export interface Position {
 
 const CURSOR_SHAPE = /^([01]):([1-9]\d*)$/;
 
-export function startPosition(): Position {
+function startPosition(): Position {
   return { segment: UNARCHIVED, upper: Number.MAX_SAFE_INTEGER };
 }
 

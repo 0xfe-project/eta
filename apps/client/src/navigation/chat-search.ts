@@ -11,7 +11,7 @@ const maxQueryUnits = 200;
 const pauseMs = 200;
 const maxEmptyPages = 20;
 
-export type SearchPhase =
+type SearchPhase =
   | "none"
   | "waiting"
   | "loading"
@@ -20,7 +20,7 @@ export type SearchPhase =
   | "long"
   | "off";
 
-export interface SearchIndexing {
+interface SearchIndexing {
   indexed: number;
   total: number;
 }

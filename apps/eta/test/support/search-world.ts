@@ -164,7 +164,7 @@ const PIECES: readonly string[] = [
   "䷿",
 ];
 
-export function randomText(rng: () => number): string {
+function randomText(rng: () => number): string {
   const shape = rng();
   const count =
     shape < 0.1
@@ -313,7 +313,7 @@ export function indexPagesNamed(
   }
 }
 
-export const DAMAGEABLE_COUNT = 1500;
+const DAMAGEABLE_COUNT = 1500;
 
 export function addDamageableMessages(
   world: SearchWorld,
