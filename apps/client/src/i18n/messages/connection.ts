@@ -6,6 +6,35 @@ export const connectionMessages = {
   ],
   connectWrongHost: ["That isn't an eta host", "这不是 Eta 主机"],
   connectCheckPort: ["Check the address and the port.", "请检查地址和端口。"],
+  connectUnreachableDetail: [
+    "Nothing answered at this address. Check it, and that the host is running and reachable from this phone.",
+    "这个地址没有响应。请检查地址，并确认主机在运行、这台手机能连到它。",
+  ],
+  connectNoToken: [
+    "This host asks for an access token",
+    "这台主机需要访问令牌",
+  ],
+  connectNoTokenDetail: [
+    "The link had no token and the token field is empty. Scan a new code, or paste the token.",
+    "链接里没有令牌，令牌栏也是空的。请重新扫码，或粘贴令牌。",
+  ],
+  connectTokenRefused: ["The host refused this token", "主机拒绝了这个令牌"],
+  connectTokenRefusedDetail: [
+    "It doesn't match the host's token. Scan a new code, or paste the current token.",
+    "它和主机的令牌不一致。请重新扫码，或粘贴当前的令牌。",
+  ],
+  connectNotOpened: [
+    "The host answered, but the connection didn't open",
+    "主机有响应，但连接没有建立",
+  ],
+  connectNotOpenedDetail: [
+    "Its reply is below. Retry, or check the host's log.",
+    "主机的答复如下。请重试，或查看主机日志。",
+  ],
+  connectNotAConnectCode: [
+    "That isn't an Eta connect code.",
+    "这不是 Eta 的连接二维码。",
+  ],
   connectStartFailed: ["eta couldn't start the host", "Eta 无法启动主机"],
   connectFixOrSwitch: [
     "Fix it and retry, or connect to an existing host.",
@@ -34,7 +63,6 @@ export const connectionMessages = {
     "此设备无法扫码。请粘贴连接链接，或填写表单。",
   ],
   addHost: ["Add host", "添加主机"],
-  cantReachThisHost: ["Can't reach this host", "无法连接此主机"],
   changeConnection: ["Change connection", "更改连接"],
   connecting: ["Connecting", "正在连接…"],
   connectToAnExistingHost: ["Connect to an existing host", "连接现有主机"],
@@ -92,6 +120,11 @@ export const connectionMessages = {
   ],
   runOnThisComputer: ["Run on this computer", "在本机运行"],
   savedHosts: ["Saved hosts", "已保存的主机"],
+  scanAgain: ["Scan again", "重新扫描"],
+  scanTheCodeOnYourComputer: [
+    "Scan the code on your computer",
+    "扫电脑上的二维码",
+  ],
   startingTheNewVersion: ["Starting the new version", "正在启动新版本"],
   switchHost: ["Switch host", "切换主机"],
   switchHostCurrent: [
@@ -115,6 +148,10 @@ export const connectionMessages = {
   thisComputerIsOnlyAScreen: [
     "This computer is only a screen. Data stays on that host.",
     "此电脑仅用于访问，数据保留在主机上。",
+  ],
+  tokenFromComputer: [
+    "The token comes with the code on your computer: Settings → Machines → Connect phone.",
+    "令牌包含在电脑上的二维码里：设置 → 机器 → 连接手机。",
   ],
   updatingTheHost: ["Updating the host", "正在更新主机"],
   updatingTo: ["Updating to {{to}}", "正在更新到 {{to}}"],
