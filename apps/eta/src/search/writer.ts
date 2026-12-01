@@ -234,7 +234,9 @@ export class SearchIndexWriter {
       const rows = this.#docWalk(upper, width);
       if (rows.length === 0) return 0;
       const live = rows.findIndex((row) => row.live);
-      this.#forgetRows(live === -1 ? rows : rows.slice(0, live), onBatch);
+      const stale = live === -1 ? rows : rows.slice(0, live);
+      this.#forgetRows(stale);
+      if (stale.length > 0) onBatch?.();
       if (live !== -1) return rows[live]!.rowid;
       upper = rows[rows.length - 1]!.rowid;
       width = Math.min(width * 2, BATCH_ROWS);
@@ -246,25 +248,19 @@ export class SearchIndexWriter {
     for (;;) {
       const rows = this.#docWalk(upper, BATCH_ROWS);
       if (rows.length === 0) return;
-      this.#forgetRows(
-        rows.filter((row) => !row.live),
-        onBatch,
-      );
+      this.#forgetRows(rows.filter((row) => !row.live));
+      onBatch?.();
       upper = rows[rows.length - 1]!.rowid;
     }
   }
 
-  #forgetRows(
-    rows: readonly DocWalkRow[],
-    onBatch: (() => void) | undefined,
-  ): void {
+  #forgetRows(rows: readonly DocWalkRow[]): void {
     if (rows.length === 0) return;
     this.#index
       .transaction(() => {
         for (const row of rows) this.#forget(row.rowid, row.state);
       })
       .immediate();
-    onBatch?.();
   }
 
   #docWalk(upper: number, limit: number): DocWalkRow[] {
@@ -299,7 +295,8 @@ export class SearchIndexWriter {
       );
       if (rowids.length === 0) return processed;
       const missing = rowids.filter((rowid) => this.#docOf(rowid) === null);
-      if (missing.length > 0) processed += this.#batch(missing, onBatch);
+      if (missing.length > 0) processed += this.#batch(missing);
+      onBatch?.();
       upper = rowids[rowids.length - 1]!;
     }
   }
@@ -317,7 +314,8 @@ export class SearchIndexWriter {
           .map((row) => row.rowid),
       );
       if (rowids.length === 0) return processed;
-      processed += this.#batch(rowids, onBatch);
+      processed += this.#batch(rowids);
+      onBatch?.();
       after = rowids[rowids.length - 1]!;
     }
   }
@@ -331,11 +329,13 @@ export class SearchIndexWriter {
           .query<KeyRow, [string, number, number]>(KEYSET_SQL)
           .all(cursor.conversation, cursor.seq, BATCH_ROWS),
       );
+      if (rows.length === 0) return processed;
       const rowids = rows
         .filter((row) => isMismatched(row, this.#docOf(row.rowid)))
         .map((row) => row.rowid)
         .sort((a, b) => a - b);
-      if (rowids.length > 0) processed += this.#batch(rowids, onBatch);
+      if (rowids.length > 0) processed += this.#batch(rowids);
+      onBatch?.();
       if (rows.length < BATCH_ROWS) return processed;
       const last = rows[rows.length - 1]!;
       cursor = { conversation: last.conversation, seq: last.seq };
@@ -353,21 +353,20 @@ export class SearchIndexWriter {
         .all(after, BATCH_ROWS)
         .map((row) => row.rowid);
       if (rowids.length === 0) return processed;
-      processed += this.#batch(rowids, onBatch);
+      processed += this.#batch(rowids);
+      onBatch?.();
       after = rowids[rowids.length - 1]!;
     }
   }
 
-  #batch(rowids: readonly number[], onBatch: (() => void) | undefined): number {
-    const changed = this.#index
+  #batch(rowids: readonly number[]): number {
+    return this.#index
       .transaction(() => {
         let count = 0;
         for (const rowid of rowids) if (this.#reindex(rowid)) count += 1;
         return count;
       })
       .immediate();
-    onBatch?.();
-    return changed;
   }
 
   #reindex(rowid: number): boolean {

@@ -3,7 +3,9 @@ import type { SyncTarget } from "../src/search/sync-loop";
 import { describe, expect, it } from "vitest";
 import { SuspectDamageError } from "../src/search/corruption";
 import { SyncLoop } from "../src/search/sync-loop";
+import { SearchIndexWriter } from "../src/search/writer";
 import { FakeClock } from "./support/search-fakes";
+import { searchWorld } from "./support/search-world";
 
 const IDLE_MS = 30_000;
 
@@ -169,5 +171,50 @@ describe("the search thread's sync loop", () => {
     expect(h.reports).toEqual([]);
     expect(h.events).toEqual(["close", "exit"]);
     expect(h.counts.gcs).toBe(2);
+  });
+});
+
+describe("the search thread's sync loop over the real writer", () => {
+  it("ends a full sync on a built index at its first batch when a stop was asked for, without reporting done", () => {
+    const world = searchWorld();
+    try {
+      const conversationId = world.group("g");
+      for (let i = 1; i <= 450; i++)
+        world.timeline.append({
+          conversationId,
+          kind: "message",
+          author: "user",
+          text: `停止 stopword${i}`,
+        });
+      const built = new SearchIndexWriter(world.indexPath, world.mainPath);
+      built.sync({ full: true });
+      built.close();
+
+      const reports: WorkerReport[] = [];
+      let batches = 0;
+      let exits = 0;
+      let stopping = false;
+      const loop = new SyncLoop({
+        open: (rebuild) =>
+          new SearchIndexWriter(world.indexPath, world.mainPath, { rebuild }),
+        afterBatch() {
+          batches += 1;
+          stopping = true;
+        },
+        stopRequested: () => stopping,
+        report: (report) => reports.push(report),
+        exit: () => {
+          exits += 1;
+        },
+        idleMs: IDLE_MS,
+        clock: new FakeClock(),
+      });
+      loop.handle({ type: "sync", full: true });
+      expect(batches).toBe(1);
+      expect(reports).toEqual([]);
+      expect(exits).toBe(1);
+    } finally {
+      world.close();
+    }
   });
 });
