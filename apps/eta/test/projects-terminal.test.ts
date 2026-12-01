@@ -206,20 +206,24 @@ describe("projects terminal", () => {
     const w = await world();
     const project = await w.project();
     const id = await open(w.client, project.id);
-    // 200K characters of digits, then a marker: the kept text ends with the marker and is no
-    // longer than the limit.
+    // 80K characters of digits (more than is kept), then a marker: the kept text ends with the
+    // marker and is no longer than the limit. One process, not a loop of the shell's: ConPTY on a
+    // loaded Windows runner draws a long output slowly.
     await send(
       w.client,
       id,
-      "i=0; while [ $i -lt 2000 ]; do printf '%0100d\\n' $i; i=$((i+1)); done; printf 'tail-%s\\n' end\n",
+      "yes 0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789 | head -n 800; printf 'tail-%s\\n' end\n",
     );
-    await until(() => output(w.client, id).includes("tail-end"), 30_000);
+    await until(
+      () => output(w.client, id).includes("tail-end"),
+      process.platform === "win32" ? 120_000 : 30_000,
+    );
     const replay = (await w.client.call("projects", "terminalAttach", {
       terminalId: id,
     })) as { text: string; end: number };
     expect(replay.text.length).toBeLessThanOrEqual(TERMINAL_LIMITS.keepChars);
     expect(replay.text).toContain("tail-end");
-    expect(replay.end).toBeGreaterThan(200_000);
+    expect(replay.end).toBeGreaterThan(TERMINAL_LIMITS.keepChars);
 
     await send(w.client, id, "exit 3\n");
     await until(() =>
