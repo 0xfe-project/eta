@@ -33,9 +33,7 @@ import {
   agentThinking,
   isAgentRuntime,
   isExternalRuntime,
-  levelSupport,
 } from "@eta/client-contracts";
-import { THINKING_LEVELS } from "@eta/core";
 import { Args, productPlugin, publish } from "../wire";
 import {
   checkExternalMachineChange,
@@ -53,6 +51,12 @@ import { deleteAgent } from "./delete";
 import { homeOf } from "./home";
 import { checkModel, requireModel } from "./model";
 import { agentHome } from "./store";
+import {
+  modelThinkingFromLevels,
+  refuseLevel,
+  settleLevel,
+  thinkingLevelField,
+} from "./thinking";
 
 export interface AgentsDeps {
   dataDir: string;
@@ -223,7 +227,7 @@ export function agentsPlugin(deps: AgentsDeps, applied: () => void) {
             nextMachineId,
           );
           checkPlugins(plugins, id, fields.plugins);
-          const thinkingCleared = await settleLevel(before, fields);
+          const thinkingCleared = await settleLevel(before, fields, thinkingOf);
           const { agent, sessions } = deps.engine.saveAgent(before, {
             ...fields,
             ...(avatarSeed === undefined ? {} : { avatarSeed }),
@@ -327,12 +331,10 @@ export function agentsPlugin(deps: AgentsDeps, applied: () => void) {
     model: string | null,
     machineId: string | null,
   ): Promise<ModelThinking> {
-    if (runtime === "eta") {
-      const levels = model === null ? undefined : deps.modelLevels?.(model);
-      return levels === undefined
-        ? agentThinking(runtime, null, {})
-        : { basis: "declared", levels };
-    }
+    if (runtime === "eta")
+      return modelThinkingFromLevels(
+        model === null ? undefined : deps.modelLevels?.(model),
+      );
     const machine = machineId === null ? undefined : machines.get(machineId);
     try {
       const runtimes =
@@ -347,41 +349,6 @@ export function agentsPlugin(deps: AgentsDeps, applied: () => void) {
     }
   }
 
-  /**
-   * An update's level, settled against the model the agent ends up on. A level the call names
-   * that the model does not take is refused; a level the agent kept that its new model does not
-   * take is cleared, and said back (`thinkingCleared`). Nothing is checked when neither the level
-   * nor where the agent runs changes.
-   */
-  async function settleLevel(
-    before: AgentRecord,
-    fields: ReturnType<typeof fieldsOf>,
-  ): Promise<ThinkingLevel | undefined> {
-    const runtime = fields.runtime ?? before.runtime;
-    const model = fields.model === undefined ? before.model : fields.model;
-    const machineId =
-      fields.machineId === undefined ? before.machineId : fields.machineId;
-    if (fields.thinkingLevel !== undefined) {
-      if (fields.thinkingLevel !== null)
-        refuseLevel(
-          fields.thinkingLevel,
-          model,
-          await thinkingOf(runtime, model, machineId),
-        );
-      return undefined;
-    }
-    const kept = before.thinkingLevel;
-    const moved =
-      runtime !== before.runtime ||
-      model !== before.model ||
-      machineId !== before.machineId;
-    if (kept === null || !moved) return undefined;
-    const thinking = await thinkingOf(runtime, model, machineId);
-    if (levelSupport(thinking, kept) !== "unsupported") return undefined;
-    fields.thinkingLevel = null;
-    return kept;
-  }
-
   /** The home project carries the agent's name, and so may conversations; a rename follows them. */
   function renameHome(agent: AgentRecord): void {
     const home = homeOf(deps, agent);
@@ -389,21 +356,6 @@ export function agentsPlugin(deps: AgentsDeps, applied: () => void) {
     projects.update(home.id, { name: agent.name });
     deps.policies.agentRenamed(agent);
   }
-}
-
-/** Refuse a level the model is known not to take, naming the ones it does. */
-function refuseLevel(
-  level: ThinkingLevel,
-  model: string | null,
-  thinking: ModelThinking,
-): void {
-  if (levelSupport(thinking, level) !== "unsupported") return;
-  const name = model ?? "the runtime's default model";
-  throw new Error(
-    thinking.levels.length === 0
-      ? `${name} takes no thinking level: leave it on the model's default`
-      : `${name} does not take thinking level ${level}; it takes ${thinking.levels.join(", ")}`,
-  );
 }
 
 /** The fields of an agent a call carries; `create` needs a name, `update` takes what is sent. */
@@ -435,9 +387,9 @@ function fieldsOf(
   if (name !== undefined && name.trim() === "")
     throw new Error("an agent needs a name");
   const model = args.nullableString("model");
-  const level = args.nullableString("thinkingLevel");
-  if (typeof level === "string" && !THINKING_LEVELS.includes(level as never))
-    throw new Error(`unknown thinking level: ${level}`);
+  const thinkingLevel = thinkingLevelField(
+    args.nullableString("thinkingLevel"),
+  );
   const machineId = args.nullableString("machineId");
   const instructions = args.optionalString("instructions");
   const persona = args.optionalString("persona");
@@ -447,9 +399,7 @@ function fieldsOf(
     ...(persona === undefined ? {} : { persona }),
     ...(runtime === undefined ? {} : { runtime }),
     ...(model === undefined ? {} : { model: model === "" ? null : model }),
-    ...(level === undefined
-      ? {}
-      : { thinkingLevel: level === "" ? null : (level as ThinkingLevel) }),
+    ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
     ...(machineId === undefined
       ? {}
       : { machineId: machineId === "" ? null : machineId }),

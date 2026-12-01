@@ -1,4 +1,5 @@
 import type { CallFrame } from "@eta/client-wire-proto";
+import type { ThinkingLevel } from "./data";
 import type { AgentRuntime, ConversationSummary, MessageView } from "./product";
 import type { RoutineSchedule, RoutineTrigger } from "./routines";
 import type { BoardTaskDetail, BoardTaskStatus } from "./tasks";
@@ -377,7 +378,7 @@ export interface CaptainAssignInput {
 export interface CaptainArgs {
   ensure: Record<string, never>;
   direct: Record<string, never>;
-  setModel: { model: string };
+  setModel: { model: string; thinkingLevel?: ThinkingLevel | null };
   assign: CaptainAssignInput;
   decideOperation: {
     operationId: string;
@@ -422,7 +423,11 @@ export interface CaptainArgs {
 export interface CaptainResults {
   ensure: { identity: CaptainIdentityView; created: boolean };
   direct: { identity: CaptainIdentityView; conversationId: string };
-  setModel: { identity: CaptainIdentityView };
+  setModel: {
+    identity: CaptainIdentityView;
+    /** The level cleared because the new model does not take it. */
+    thinkingCleared?: ThinkingLevel;
+  };
   assign: {
     assignment: CaptainAssignmentView;
     messageId: string;

@@ -1209,6 +1209,13 @@ export function createProduct(options: {
     },
     routines: routineService,
     channels: () => made.channels,
+    modelLevels: (model) => {
+      const models = running?.models;
+      if (models === undefined) return undefined;
+      const { provider, modelId } = parseModelId(model);
+      const found = models.getModel(provider, modelId);
+      return found === undefined ? undefined : thinkingLevelsFor(found);
+    },
   });
   made.captain = captain;
   made.engine = engine;
