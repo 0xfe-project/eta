@@ -833,8 +833,8 @@ function runTools(
   const groupInfo = defineTool({
     name: "conversation_info",
     description:
-      "Read the goal, decisions and members of the group currently linked to this task. " +
-      "This does not include the conversation transcript.",
+      "Who is in the group currently linked to this task, what has been decided, and the " +
+      "project directory it works in. This does not include the conversation transcript.",
     parameters: Type.Object({}, { additionalProperties: false }),
     execute() {
       try {
