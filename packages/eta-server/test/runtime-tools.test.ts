@@ -9,8 +9,11 @@
  */
 import type { KernelTool, RunDelegate, ToolCallInfo } from "@eta/core";
 import type { SessionRuntimes } from "../src/runtimes";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fakeModels } from "@eta/core/testing";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { SessionManager } from "../src/manager";
 import { MemorySessionStore } from "../src/memory-store";
 
@@ -18,6 +21,12 @@ const userMsg = (text: string) => ({
   role: "user" as const,
   content: [{ type: "text" as const, text }],
   timestamp: 0,
+});
+
+const roots: string[] = [];
+afterEach(async () => {
+  for (const root of roots.splice(0))
+    await rm(root, { recursive: true, force: true });
 });
 
 async function until(
@@ -69,6 +78,40 @@ function runtimes(): { runtimes: SessionRuntimes; results: unknown[] } {
 }
 
 describe("a session on an external runtime", () => {
+  it("points the runtime at the project's AGENTS.md without injecting it", async () => {
+    const root = await mkdtemp(join(tmpdir(), "eta-runtime-agents-"));
+    roots.push(root);
+    const project = join(root, "project");
+    const cwd = join(project, "src");
+    const agents = join(project, "AGENTS.md");
+    await mkdir(join(project, ".git"), { recursive: true });
+    await mkdir(cwd, { recursive: true });
+    await writeFile(agents, "PROJECT-SECRET\n", "utf8");
+
+    let prompt: string | undefined;
+    const hosted: SessionRuntimes = {
+      open: (input) => {
+        prompt = input.agentPrompt();
+        return {
+          models: fakeModels([]) as never,
+          delegate: {
+            run: async () => ({ status: "completed" }),
+          } as RunDelegate,
+          dispose: async () => undefined,
+        };
+      },
+    };
+    const sessions = new SessionManager({
+      store: new MemorySessionStore(),
+      modelsFor: () => fakeModels([]) as never,
+      runtimes: hosted,
+    });
+    await sessions.create({ cwd, runtime: "claude" });
+    expect(prompt).toContain(`Project conventions: read \`${agents}\``);
+    expect(prompt).not.toContain("PROJECT-SECRET");
+    await sessions.closeAll();
+  });
+
   it("runs the host's tools, and installs none of eta's file tools", async () => {
     const seen: unknown[] = [];
     const { runtimes: hosted, results } = runtimes();

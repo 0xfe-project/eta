@@ -62,6 +62,34 @@ describe("the platform briefing", () => {
     expect(platform?.text).toContain("<platform>");
   });
 
+  it("points a local session at the project's AGENTS.md without injecting it", async () => {
+    const root = await scratch();
+    const project = join(root, "project");
+    const cwd = join(project, "src");
+    const agents = join(project, "AGENTS.md");
+    await mkdir(join(project, ".git"), { recursive: true });
+    await mkdir(cwd, { recursive: true });
+    await writeFile(agents, "PROJECT-SECRET\n", "utf8");
+
+    const sessions = manager({
+      platformFor: (meta) => ({
+        home: root,
+        cwd: meta.cwd,
+        sessionDir: join(root, "sessions", meta.id),
+        memoryTarget: join(meta.cwd, ".eta", "MEMORY.md"),
+        memoryExists: false,
+      }),
+    });
+    const created = await sessions.create({ cwd });
+    const prompt = await created.session.promptSections();
+    const platform = prompt.sections.find(
+      (section) => section.name === "platform",
+    );
+    expect(platform?.text).toContain(`Project conventions: read \`${agents}\``);
+    expect(platform?.text).not.toContain("PROJECT-SECRET");
+    await sessions.closeAll();
+  });
+
   it("says nothing about the app when the host supplies no facts", async () => {
     const sessions = manager();
     const created = await sessions.create({ cwd: "/work/eta" });
