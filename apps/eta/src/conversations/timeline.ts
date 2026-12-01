@@ -17,7 +17,7 @@ import type {
 import type { Database } from "bun:sqlite";
 
 /** Statuses of a reply that has not ended. */
-const IN_FLIGHT: readonly MessageStatus[] = [
+export const IN_FLIGHT: readonly MessageStatus[] = [
   "queued",
   "working",
   "waiting_for_input",
@@ -101,6 +101,17 @@ export interface NewRow {
   rootMessageId?: string | null | undefined;
   replyToId?: string | null | undefined;
   data?: Record<string, unknown> | undefined;
+}
+
+export type HistoryAnchor =
+  | { kind: "newest" }
+  | { kind: "before" | "around" | "after"; seq: number };
+
+export interface HistoryPage {
+  messages: MessageView[];
+  hasMore: boolean;
+  hasNewer: boolean;
+  held: MessageView[];
 }
 
 export class Timeline {
@@ -356,19 +367,144 @@ export class Timeline {
     beforeSeq: number | undefined,
     limit: number,
   ): { messages: MessageView[]; hasMore: boolean; held: MessageView[] } {
-    const rows = this.#db
+    const { messages, hasMore, held } = this.history(
+      conversationId,
+      beforeSeq === undefined
+        ? { kind: "newest" }
+        : { kind: "before", seq: beforeSeq },
+      limit,
+    );
+    return { messages, hasMore, held };
+  }
+
+  history(
+    conversationId: string,
+    anchor: HistoryAnchor,
+    limit: number,
+  ): HistoryPage {
+    const messages = this.#pageRows(conversationId, anchor, limit);
+    const { hasMore, hasNewer } = this.#flags(conversationId, anchor, messages);
+    return { messages, hasMore, hasNewer, held: this.held(conversationId) };
+  }
+
+  #flags(
+    conversationId: string,
+    anchor: HistoryAnchor,
+    messages: MessageView[],
+  ): { hasMore: boolean; hasNewer: boolean } {
+    const first = messages[0];
+    const last = messages.at(-1);
+    if (first === undefined || last === undefined)
+      return this.#emptyFlags(conversationId, anchor);
+    return {
+      hasMore: this.#hasVisible(conversationId, "<", first.seq),
+      hasNewer: this.#hasVisible(conversationId, ">", last.seq),
+    };
+  }
+
+  #emptyFlags(
+    conversationId: string,
+    anchor: HistoryAnchor,
+  ): { hasMore: boolean; hasNewer: boolean } {
+    switch (anchor.kind) {
+      case "newest":
+        return { hasMore: false, hasNewer: false };
+      case "before":
+        return {
+          hasMore: false,
+          hasNewer: this.#hasVisible(conversationId, ">=", anchor.seq),
+        };
+      case "after":
+        return {
+          hasMore: this.#hasVisible(conversationId, "<=", anchor.seq),
+          hasNewer: false,
+        };
+      case "around":
+        return {
+          hasMore: this.#hasVisible(conversationId, "<", anchor.seq),
+          hasNewer: this.#hasVisible(conversationId, ">", anchor.seq),
+        };
+    }
+  }
+
+  #pageRows(
+    conversationId: string,
+    anchor: HistoryAnchor,
+    limit: number,
+  ): MessageView[] {
+    switch (anchor.kind) {
+      case "newest":
+        return this.#rowsBefore(conversationId, Number.MAX_SAFE_INTEGER, limit);
+      case "before":
+        return this.#rowsBefore(conversationId, anchor.seq, limit);
+      case "after":
+        return this.#rowsAfter(conversationId, anchor.seq, limit);
+      case "around": {
+        const before = Math.floor((limit - 1) / 2);
+        const center = this.#visibleRow(conversationId, anchor.seq);
+        return [
+          ...this.#rowsBefore(conversationId, anchor.seq, before),
+          ...(center === undefined ? [] : [center]),
+          ...this.#rowsAfter(conversationId, anchor.seq, limit - 1 - before),
+        ];
+      }
+    }
+  }
+
+  #rowsBefore(
+    conversationId: string,
+    seq: number,
+    limit: number,
+  ): MessageView[] {
+    return this.#db
       .query<Row, [string, number, number]>(
         `SELECT * FROM message WHERE conversation_id = ? AND seq < ?
           AND json_extract(data, '$.held') IS NULL
           ORDER BY seq DESC LIMIT ?`,
       )
-      .all(conversationId, beforeSeq ?? Number.MAX_SAFE_INTEGER, limit + 1);
-    return {
-      messages: rows.slice(0, limit).reverse().map(viewOf),
-      hasMore: rows.length > limit,
-      // Written, but not in the conversation yet: the composer draws these above its box.
-      held: this.held(conversationId),
-    };
+      .all(conversationId, seq, limit)
+      .map(viewOf)
+      .reverse();
+  }
+
+  #rowsAfter(
+    conversationId: string,
+    seq: number,
+    limit: number,
+  ): MessageView[] {
+    return this.#db
+      .query<Row, [string, number, number]>(
+        `SELECT * FROM message WHERE conversation_id = ? AND seq > ?
+          AND json_extract(data, '$.held') IS NULL
+          ORDER BY seq ASC LIMIT ?`,
+      )
+      .all(conversationId, seq, limit)
+      .map(viewOf);
+  }
+
+  #visibleRow(conversationId: string, seq: number): MessageView | undefined {
+    const row = this.#db
+      .query<Row, [string, number]>(
+        `SELECT * FROM message WHERE conversation_id = ? AND seq = ?
+          AND json_extract(data, '$.held') IS NULL`,
+      )
+      .get(conversationId, seq);
+    return row === null ? undefined : viewOf(row);
+  }
+
+  #hasVisible(
+    conversationId: string,
+    comparison: "<" | "<=" | ">" | ">=",
+    seq: number,
+  ): boolean {
+    return (
+      this.#db
+        .query<{ seq: number }, [string, number]>(
+          `SELECT seq FROM message WHERE conversation_id = ? AND seq ${comparison} ?
+            AND json_extract(data, '$.held') IS NULL LIMIT 1`,
+        )
+        .get(conversationId, seq) !== null
+    );
   }
 
   /**

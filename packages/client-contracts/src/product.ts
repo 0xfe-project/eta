@@ -15,6 +15,7 @@
 import type { CallFrame } from "@eta/client-wire-proto";
 import type { ThinkingLevel } from "./data";
 import type { DaemonInstall } from "./link";
+import type { SearchArgs, SearchResult } from "./search";
 
 /* ------------------------------------------------------------------ views */
 
@@ -985,6 +986,7 @@ export const CONVERSATION_ACTIONS = [
   "attach",
   "unattach",
   "attachment",
+  "search",
 ] as const;
 export type ConversationAction = (typeof CONVERSATION_ACTIONS)[number];
 
@@ -1076,8 +1078,19 @@ export interface ConversationArgs {
   stop: { conversationId: string; messageId?: string };
   /** Moves the user's read mark forward to `seq` (never back, never past the newest row). */
   read: { conversationId: string; seq: number };
-  /** The page of rows before `beforeSeq` (the newest when omitted), oldest first. */
-  history: { conversationId: string; beforeSeq?: number; limit?: number };
+  /**
+   * A page of rows, oldest first. With no anchor, the newest rows; with `beforeSeq`, the rows before
+   * it; with `aroundSeq`, rows centred on it (`floor((limit - 1) / 2)` before, the rest after, and the
+   * row itself when it is visible); with `afterSeq`, the rows after it. At most one anchor.
+   */
+  history: {
+    conversationId: string;
+    beforeSeq?: number;
+    aroundSeq?: number;
+    afterSeq?: number;
+    limit?: number;
+  };
+  search: SearchArgs;
 }
 
 /** A file attached to a message (`data.attachments` of the user's row lists them). */
@@ -1129,7 +1142,10 @@ export interface SendResult {
 export interface HistoryResult {
   conversationId: string;
   messages: MessageView[];
+  /** A visible row lies before the page: before its first row, or, when the page is empty, at or before `afterSeq` / before `aroundSeq`. */
   hasMore: boolean;
+  /** A visible row lies after the page: after its last row, or, when the page is empty, at or after `beforeSeq` / after `aroundSeq`. */
+  hasNewer: boolean;
 }
 
 export interface ConversationResults {
@@ -1143,6 +1159,7 @@ export interface ConversationResults {
   stop: { stopped: MessageView[] };
   read: { conversation: ConversationSummary };
   history: HistoryResult;
+  search: SearchResult;
   attach: { attachment: AttachmentView | null };
   unattach: { removed: boolean };
   attachment: { contentType: string; data: string };
