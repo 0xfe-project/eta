@@ -489,7 +489,6 @@ function proposalFields(
         ["proposalDirectory", text("path") || text("projectName")],
         ["proposalMembers", names(payload.memberIds)],
         ["proposalSteward", names([payload.stewardId])],
-        ["proposalGoal", text("goal")],
       ];
     case "create_agent":
       return [

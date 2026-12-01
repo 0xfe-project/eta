@@ -2,6 +2,7 @@
  * Integration tests for managed `cloudflared` tunnel wiring across `startHost`, `access.ts`,
  * `machines/plugin.ts`, and `main.ts` CLI flags.
  */
+import type { MachineResults } from "@eta/client-contracts";
 import type { TunnelChild, TunnelSpawn } from "../src/machines/tunnel";
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -11,6 +12,7 @@ import process from "node:process";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { Tailscale } from "../src/machines/tailscale";
 import { connect, until } from "./support/client";
 import { fakeWeb, tempDir, testHost } from "./support/host";
 
@@ -71,6 +73,7 @@ describe("host with Quick Tunnel on loopback", () => {
     const host = await testHost({
       webDir: await fakeWeb(),
       tunnel: { mode: "quick", spawn },
+      onCloudVm: false,
     });
 
     // Server bound an ephemeral loopback port before spawning cloudflared against it.
@@ -148,8 +151,37 @@ describe("host with Quick Tunnel on loopback", () => {
     });
     await client.hello();
 
-    const addresses = await client.call("machines", "addresses", {});
-    expect(addresses).toEqual({ tailnet: null, tunnel: tunnelUrl });
+    const addresses = (await client.call(
+      "machines",
+      "addresses",
+      {},
+    )) as MachineResults["addresses"];
+    expect(addresses.tailnet).toBeNull();
+    expect(addresses.tunnel).toBe(tunnelUrl);
+    expect(addresses.preferredUrl).toBe(tunnelUrl);
+    expect(addresses.listeningHost).toBe("127.0.0.1");
+    expect(addresses.port).toBe(host.port);
+    expect(addresses.routes).toEqual([
+      {
+        kind: "public",
+        url: tunnelUrl,
+        label: "Cloudflare Tunnel",
+        reachable: true,
+      },
+      {
+        kind: "loopback",
+        url: `http://127.0.0.1:${host.port}`,
+        label: "Localhost",
+        reachable: false,
+      },
+    ]);
+
+    const enrolled = (await client.call(
+      "machines",
+      "enroll",
+      {},
+    )) as MachineResults["enroll"];
+    expect(enrolled.url).toBe(tunnelUrl);
 
     const phone = (await client.call("machines", "phoneLink", {})) as {
       link: string;
@@ -190,6 +222,7 @@ describe("host with Quick Tunnel on loopback", () => {
     const host = await testHost({
       publicUrl,
       tunnel: { mode: "quick", spawn },
+      onCloudVm: false,
       warn: (message) => warnings.push(message),
     });
 
@@ -238,17 +271,218 @@ describe("host with Quick Tunnel on loopback", () => {
       }),
     ).toBe("open");
 
-    // machines.addresses and machines.phoneLink no longer advertise the dead tunnel URL.
+    // machines.addresses and machines.phoneLink no longer advertise the dead tunnel URL, while preserving --public-url.
     const client = await connect(wsUrl, { "x-eta-token": token });
     await client.hello();
-    expect(await client.call("machines", "addresses", {})).toEqual({
-      tailnet: null,
-    });
+    const afterCrash = (await client.call(
+      "machines",
+      "addresses",
+      {},
+    )) as MachineResults["addresses"];
+    expect(afterCrash.tailnet).toBeNull();
+    expect("tunnel" in afterCrash).toBe(false);
+    expect(afterCrash.preferredUrl).toBe(publicUrl);
+    expect(afterCrash.routes).toEqual([
+      {
+        kind: "public",
+        url: publicUrl,
+        label: "Public URL",
+        reachable: true,
+      },
+      {
+        kind: "loopback",
+        url: `http://127.0.0.1:${host.port}`,
+        label: "Localhost",
+        reachable: false,
+      },
+    ]);
     const phone = (await client.call("machines", "phoneLink", {})) as {
       link: string;
       url: string;
     };
+    expect(phone.url).toBe(publicUrl);
+    client.close();
+  });
+
+  it("drops preferredUrl and falls back phoneLink to loopback after unexpected exit without --public-url", async () => {
+    const tunnelUrl = "https://ephemeral-only-44.trycloudflare.com";
+    const child = new ScriptedTunnelChild();
+    const spawn: TunnelSpawn = () => {
+      queueMicrotask(() => {
+        child.stderr.write(`INF |  ${tunnelUrl}  |\n`);
+      });
+      return child;
+    };
+
+    const host = await testHost({
+      tunnel: { mode: "quick", spawn },
+      onCloudVm: false,
+      warn: () => undefined,
+    });
+    const token = (await readFile(host.tokenFile!, "utf8")).trim();
+
+    child.finish(1, null);
+    await until(() => host.tunnelUrl === undefined);
+
+    const client = await connect(`ws://127.0.0.1:${host.port}/ws`, {
+      "x-eta-token": token,
+    });
+    await client.hello();
+    const addresses = (await client.call(
+      "machines",
+      "addresses",
+      {},
+    )) as MachineResults["addresses"];
+    expect("tunnel" in addresses).toBe(false);
+    expect(addresses.preferredUrl).toBeNull();
+    expect(addresses.routes).toEqual([
+      {
+        kind: "loopback",
+        url: `http://127.0.0.1:${host.port}`,
+        label: "Localhost",
+        reachable: false,
+      },
+    ]);
+    const phone = (await client.call(
+      "machines",
+      "phoneLink",
+      {},
+    )) as MachineResults["phoneLink"];
     expect(phone.url).toBe(`http://127.0.0.1:${host.port}`);
+    client.close();
+  });
+
+  it("keeps token gate, Quick Tunnel WS origin, and tunnel route intact when Tailscale Serve is turned off", async () => {
+    const tunnelUrl = "https://steady-tunnel-77.trycloudflare.com";
+    const child = new ScriptedTunnelChild();
+    const spawn: TunnelSpawn = () => {
+      queueMicrotask(() => {
+        child.stderr.write(`INF |  ${tunnelUrl}  |\n`);
+      });
+      return child;
+    };
+    const fakeTailscale = new Tailscale({
+      run: async (args) => {
+        if (args[0] === "status") {
+          return JSON.stringify({
+            BackendState: "Running",
+            Self: {
+              ID: "nSELF",
+              HostName: "box",
+              DNSName: "box.tail1234.ts.net.",
+              TailscaleIPs: ["100.64.0.10"],
+              OS: "linux",
+              Online: true,
+              UserID: 1,
+              CapMap: { https: [] },
+            },
+            Peer: {},
+            User: { 1: { LoginName: "me@example.com" } },
+          });
+        }
+        if (args[0] === "serve" && args[1] === "status") return "{}";
+        if (args[0] === "serve" && args.includes("off")) return "";
+        throw new Error(`unexpected tailscale ${args.join(" ")}`);
+      },
+    });
+
+    const host = await testHost({
+      tailscale: fakeTailscale,
+      tunnel: { mode: "quick", spawn },
+      onCloudVm: false,
+    });
+    const token = (await readFile(host.tokenFile!, "utf8")).trim();
+    const wsUrl = `ws://127.0.0.1:${host.port}/ws`;
+    const client = await connect(wsUrl, {
+      "x-eta-token": token,
+      origin: tunnelUrl,
+    });
+    await client.hello();
+
+    const disabled = (await client.call("machines", "setTailscaleServe", {
+      enabled: false,
+    })) as MachineResults["setTailscaleServe"];
+    expect(disabled.ok).toBe(true);
+    expect(disabled.preferredUrl).toBe(tunnelUrl);
+    expect(disabled.accessToken).toBe(token);
+    expect(host.tokenFile).toBe(join(host.dataDir, "access-token"));
+    expect((await fetch(`http://127.0.0.1:${host.port}/version`)).status).toBe(
+      401,
+    );
+    expect(
+      await handshake(wsUrl, {
+        authorization: `Bearer ${token}`,
+        origin: tunnelUrl,
+      }),
+    ).toBe("open");
+
+    const addresses = (await client.call(
+      "machines",
+      "addresses",
+      {},
+    )) as MachineResults["addresses"];
+    expect(addresses.tunnel).toBe(tunnelUrl);
+    expect(addresses.preferredUrl).toBe(tunnelUrl);
+    client.close();
+  });
+
+  it("preserves direct tailnet HTTP for machines.enroll on 0.0.0.0 even when tunnel is active", async () => {
+    const tunnelUrl = "https://wildcard-host-11.trycloudflare.com";
+    const child = new ScriptedTunnelChild();
+    const spawn: TunnelSpawn = () => {
+      queueMicrotask(() => {
+        child.stderr.write(`INF |  ${tunnelUrl}  |\n`);
+      });
+      return child;
+    };
+    const fakeTailscale = new Tailscale({
+      run: async (args) => {
+        if (args[0] === "status") {
+          return JSON.stringify({
+            BackendState: "Running",
+            Self: {
+              ID: "nSELF",
+              HostName: "box",
+              DNSName: "box.tail1234.ts.net.",
+              TailscaleIPs: ["100.64.0.10"],
+              OS: "linux",
+              Online: true,
+              UserID: 1,
+              CapMap: { https: [] },
+            },
+            Peer: {},
+            User: { 1: { LoginName: "me@example.com" } },
+          });
+        }
+        if (args[0] === "serve" && args[1] === "status") return "{}";
+        throw new Error(`unexpected tailscale ${args.join(" ")}`);
+      },
+    });
+
+    const host = await testHost({
+      hostname: "0.0.0.0",
+      tailscale: fakeTailscale,
+      tunnel: { mode: "quick", spawn },
+      onCloudVm: false,
+    });
+    const token = (await readFile(host.tokenFile!, "utf8")).trim();
+    const client = await connect(`ws://127.0.0.1:${host.port}/ws`, {
+      "x-eta-token": token,
+    });
+    await client.hello();
+
+    const enrolled = (await client.call(
+      "machines",
+      "enroll",
+      {},
+    )) as MachineResults["enroll"];
+    expect(enrolled.url).toBe(`http://box.tail1234.ts.net:${host.port}`);
+    const phone = (await client.call(
+      "machines",
+      "phoneLink",
+      {},
+    )) as MachineResults["phoneLink"];
+    expect(phone.url).toBe(tunnelUrl);
     client.close();
   });
 });
@@ -271,6 +505,7 @@ describe("host with Named Tunnel and --public-url", () => {
     const host = await testHost({
       publicUrl: "https://eta.example.com/ignored-path",
       tunnel: { mode: "named", token: secret, spawn },
+      onCloudVm: false,
     });
 
     expect(seenArgs).toEqual(["tunnel", "--no-autoupdate", "run"]);
@@ -298,10 +533,28 @@ describe("host with Named Tunnel and --public-url", () => {
 
     const client = await connect(wsUrl, { "x-eta-token": token });
     await client.hello();
-    expect(await client.call("machines", "addresses", {})).toEqual({
-      tailnet: null,
-      tunnel: "https://eta.example.com",
-    });
+    const namedAddresses = (await client.call(
+      "machines",
+      "addresses",
+      {},
+    )) as MachineResults["addresses"];
+    expect(namedAddresses.tailnet).toBeNull();
+    expect(namedAddresses.tunnel).toBe("https://eta.example.com");
+    expect(namedAddresses.preferredUrl).toBe("https://eta.example.com");
+    expect(namedAddresses.routes).toEqual([
+      {
+        kind: "public",
+        url: "https://eta.example.com",
+        label: "Public URL",
+        reachable: true,
+      },
+      {
+        kind: "loopback",
+        url: `http://127.0.0.1:${host.port}`,
+        label: "Localhost",
+        reachable: false,
+      },
+    ]);
     const phone = (await client.call("machines", "phoneLink", {})) as {
       link: string;
       url: string;
@@ -370,14 +623,27 @@ describe("host with Named Tunnel and --public-url", () => {
   });
 
   it("leaves loopback ungated and omits tunnel from addresses when tunnel is off", async () => {
-    const host = await testHost();
+    const host = await testHost({ onCloudVm: false });
     expect(host.tokenFile).toBeUndefined();
     expect(host.tunnelUrl).toBeUndefined();
     const client = await connect(`ws://127.0.0.1:${host.port}/ws`);
     await client.hello();
-    expect(await client.call("machines", "addresses", {})).toEqual({
-      tailnet: null,
-    });
+    const addresses = (await client.call(
+      "machines",
+      "addresses",
+      {},
+    )) as MachineResults["addresses"];
+    expect(addresses.tailnet).toBeNull();
+    expect("tunnel" in addresses).toBe(false);
+    expect(addresses.preferredUrl).toBeNull();
+    expect(addresses.routes).toEqual([
+      {
+        kind: "loopback",
+        url: `http://127.0.0.1:${host.port}`,
+        label: "Localhost",
+        reachable: false,
+      },
+    ]);
     client.close();
   });
 });

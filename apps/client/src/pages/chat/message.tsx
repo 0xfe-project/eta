@@ -20,15 +20,7 @@ import {
 } from "@eta/client-contracts";
 import { pasteBlocksOf } from "@eta/client-contracts/composer-draft";
 import { mentionLabel } from "@eta/client-contracts/composer-target";
-import {
-  cleanup,
-  Clipboard,
-  createMotion,
-  effect,
-  reduceMotion,
-  signal,
-  View,
-} from "nsh";
+import { Clipboard, effect, signal, View } from "nsh";
 import {
   Button,
   Caption,
@@ -61,6 +53,7 @@ import { uiText } from "../../i18n";
 import { clock, follow, useHost } from "../../services/host";
 import { PictureModes } from "../../services/picture-mode";
 import { problemReason } from "../../services/problem-text";
+import { ProcessDetails } from "../../services/process-detail";
 import { Card, Popover } from "../../ui";
 import { subtasksOf, TaskSummary } from "../tasks/status";
 import { Proposal, Question } from "./approvals";
@@ -70,7 +63,7 @@ import { cardOpen, setCardOpen } from "./card-folds";
 import { DeliveryLine } from "./composer-delivery";
 import { activeReply } from "./member-status";
 import { messageTime } from "./message-time";
-import { ProcessStep, ProcessWindow } from "./process-step";
+import { ProcessStep, ProcessTally, ProcessWindow } from "./process-step";
 import { MemberRun } from "./run/member-run";
 import { RunPanel } from "./run/run-panel";
 import { draftTitle } from "./task-draft-detail";
@@ -78,45 +71,10 @@ import { Widget, widgetFrom } from "./widgets/widget";
 
 /** Every block of a reply (process, text, widget, artifact, question, time)
  * sits this far from the next, on every screen size. */
-const replyBlockGap = 8;
+export const replyBlockGap = 8;
 
 /** A reply at work keeps this height, however much it writes. */
 const processWindowHeight = 176;
-/** Streaming caret blink period. */
-const CARET_BLINK_MS = 900;
-
-/** 2px accent caret shown at the end of a streaming AI answer (steady under reduced motion). */
-function StreamingCaret() {
-  const c = colors();
-  const blink = createMotion();
-  effect(() => {
-    if (reduceMotion()) {
-      blink.stop();
-      blink.reset();
-      return;
-    }
-    void blink.play({
-      keyframes: { opacity: [1, 0.2, 1] },
-      duration: CARET_BLINK_MS,
-      easing: "easeInOut",
-      iterations: "infinite",
-    });
-  });
-  cleanup(() => blink.stop());
-  return (
-    <View
-      testID="streaming-caret"
-      style={{
-        width: space[2],
-        height: space[16],
-        backgroundColor: c().blue,
-        marginTop: space[2],
-        ...(reduceMotion() ? {} : blink.style),
-      }}
-    />
-  );
-}
-
 /** How wide your message's bubble runs, and on phones the least room a task draft's title keeps. A
  * draft's card has no width of its own: like a task's card it fills the column, whose width is
  * the appearance setting's. */
@@ -307,10 +265,11 @@ export function Message(props: {
   const c = colors();
   /** The reply's whole run is open in the run panel. */
   const process = signal(false);
-  /** The live process window above the streaming answer can be collapsed by the reader. */
+  /** The live process window can be collapsed by the reader. */
   const processCollapsed = signal(false);
-  /** Downward-only minimum height reservation while the answer streams so height never jumps up. */
-  const minAnswerHeight = signal(0);
+  /** Brief: the live process window is its count row and the words written so far, with nothing to open. */
+  const processDetail = ProcessDetails();
+  const brief = () => processDetail.detail() === "brief";
   const item = () => props.item;
   let action: ViewRef | undefined;
   let reply: ViewRef | undefined;
@@ -333,7 +292,6 @@ export function Message(props: {
     if (id !== previousId) {
       process.set(false);
       processCollapsed.set(false);
-      minAnswerHeight.set(0);
     }
     previousId = id;
   });
@@ -349,6 +307,11 @@ export function Message(props: {
     props.members.find((member) => member.agentId === item().agentId)
       ?.sessionId;
   follow(target);
+  /**
+   * While it works, every step is the process, the words too: nobody can tell yet whether the words
+   * being written are the answer or a note before the next call. Only once it is over is the text
+   * at the end the answer (the row's text), the way `splitReply` says.
+   */
   const steps = () => {
     const id = target();
     if (!id) return savedSteps(item());
@@ -358,27 +321,43 @@ export function Message(props: {
       runFromOf(item().data),
     );
   };
-  /** While streaming, the trailing assistant text block renders directly in the answer area. */
-  const streamingBlock = () => {
-    if (!active()) return undefined;
-    const last = steps().at(-1);
-    return last?.type === "text" && last.text ? last : undefined;
-  };
-  const processSteps = () =>
-    streamingBlock() ? steps().slice(0, -1) : steps();
+  /**
+   * The steps the live window lists. Brief lists only the words: while the reply works they are
+   * in the window (nobody can tell yet which are the answer), so without them Brief would show
+   * nothing written until the end.
+   */
+  const shownSteps = () =>
+    brief() ? steps().filter((step) => step.type === "text") : steps();
+  const stepsShown = () =>
+    brief() ? shownSteps().length > 0 : !processCollapsed();
   /** The steps a count says: a trace of an insert is not one. */
   const stepCount = () =>
-    processSteps().filter((step) => step.type !== "steer").length;
-  /** The answer text: streams live as it arrives, or shows the final saved reply text. */
+    steps().filter((step) => step.type !== "steer").length;
+  const liveCount = () =>
+    stepCount() === 1
+      ? uiText("processOneStep")
+      : uiText("processSteps", { length: stepCount() });
+  const finishedCount = () =>
+    `${props.phone ? "· " : ""}${uiText(
+      stepCount() === 1 ? "oneProcessStep" : "processStepCount",
+      { count: stepCount() },
+    )}`;
+  /** The answer: the reply's text once it is over, nothing while it works (it is in the window). */
   const answer = () => {
-    if (item().status === "failed") return undefined;
-    if (active()) return streamingBlock()?.text;
+    if (active() || item().status === "failed") return undefined;
     return item().text || undefined;
   };
   const attached = () =>
     Array.isArray(item().data.attachments)
       ? (item().data.attachments as AttachmentView[])
       : [];
+  /** What a finished reply shows: its words, or only its files (a `send_file` with no caption). */
+  const shownAnswer = () => {
+    if (active() || item().status === "failed") return undefined;
+    return item().text || attached().length > 0
+      ? { text: item().text }
+      : undefined;
+  };
   /** The members as a message's text names them (`@label`), for its mentions. */
   const mentionRefs = () => {
     const named = props.members.map((member) => ({
@@ -894,21 +873,37 @@ export function Message(props: {
                   text={uiText("thinkingProcess")}
                   style={{ color: c().faint }}
                 />
-                <View style={{ flex: 1 }} />
-                <Caption
-                  style={{ color: c().faint }}
-                  text={`${props.phone ? "· " : ""}${uiText(
-                    stepCount() === 1 ? "oneProcessStep" : "processStepCount",
-                    { count: stepCount() },
-                  )}`}
-                />
+                <If
+                  when={brief()}
+                  else={
+                    <>
+                      <View style={{ flex: 1 }} />
+                      <Caption
+                        style={{ color: c().faint }}
+                        text={finishedCount()}
+                      />
+                    </>
+                  }
+                >
+                  <ProcessTally
+                    count={finishedCount()}
+                    steps={steps()}
+                    align="flex-end"
+                    // Tool names read as their step rows write them: not in capitals.
+                    line={(text) => (
+                      <Label variant="caption" tone="faint" lines={1}>
+                        {text}
+                      </Label>
+                    )}
+                  />
+                </If>
               </View>
             </If>
           }
         >
-          {/* Collapsible live steps window above the streaming answer, preserving per-member Stop.
-           * The 176px body is reserved from the start (unless collapsed) so the first step does
-           * not jump the streaming answer or composer below it. */}
+          {/* The reply at work: the whole run in a collapsible window, words included, with the
+           * member's Stop. Its 176px body is kept from the start (unless collapsed; Brief lists only the words, at their height), so what comes
+           * in moves nothing below it. */}
           <View
             testID="process-window"
             style={{ borderWidth: 1, borderColor: c().border }}
@@ -920,40 +915,61 @@ export function Message(props: {
                 height: space[24],
                 paddingLeft: space[12],
                 justifyContent: "space-between",
-                borderBottomWidth: !processCollapsed() ? 1 : 0,
+                borderBottomWidth: stepsShown() ? 1 : 0,
                 borderColor: c().border,
               }}
             >
               <View
-                role="button"
+                role={brief() ? undefined : "button"}
                 accessibilityLabel={uiText("thinkingProcess")}
-                accessibilityState={{ expanded: !processCollapsed() }}
-                onPress={() => processCollapsed.set(!processCollapsed())}
+                accessibilityState={
+                  brief() ? undefined : { expanded: !processCollapsed() }
+                }
+                onPress={
+                  brief()
+                    ? undefined
+                    : () => processCollapsed.set(!processCollapsed())
+                }
                 style={{
                   ...row,
                   gap: space[4],
                   paddingRight: space[8],
                   flex: 1,
                   minWidth: 0,
-                  cursor: "pointer",
+                  cursor: brief() ? undefined : "pointer",
                 }}
               >
-                <Icon
-                  name={processCollapsed() ? "right" : "down"}
-                  size={icon.sm}
-                  tone="muted"
-                />
-                <Label variant="caption" tone="muted" lines={1}>
-                  {stepCount()
-                    ? stepCount() === 1
-                      ? uiText("processOneStep")
-                      : uiText("processSteps", { length: stepCount() })
-                    : item().status === "queued"
-                      ? uiText("queued")
-                      : item().status === "stopping"
-                        ? uiText("stopping")
-                        : uiText("working")}
-                </Label>
+                <If when={!brief()}>
+                  <Icon
+                    name={processCollapsed() ? "right" : "down"}
+                    size={icon.sm}
+                    tone="muted"
+                  />
+                </If>
+                <If
+                  when={brief() && stepCount()}
+                  else={
+                    <Label variant="caption" tone="muted" lines={1}>
+                      {stepCount()
+                        ? liveCount()
+                        : item().status === "queued"
+                          ? uiText("queued")
+                          : item().status === "stopping"
+                            ? uiText("stopping")
+                            : uiText("working")}
+                    </Label>
+                  }
+                >
+                  <ProcessTally
+                    count={liveCount()}
+                    steps={steps()}
+                    line={(text) => (
+                      <Label variant="caption" tone="muted" lines={1}>
+                        {text}
+                      </Label>
+                    )}
+                  />
+                </If>
               </View>
               <Button
                 label={uiText("stop")}
@@ -987,12 +1003,22 @@ export function Message(props: {
                 }}
               />
             </View>
-            <If when={!processCollapsed()}>
-              <ProcessWindow height={processWindowHeight}>
-                <Each of={processSteps()} key={(step) => step.id}>
-                  {(step) => <ProcessStep value={step()} />}
-                </Each>
-              </ProcessWindow>
+            <If
+              when={brief()}
+              else={
+                <If when={stepsShown()}>
+                  <ProcessWindow height={processWindowHeight}>
+                    <Each of={steps()} key={(step) => step.id}>
+                      {(step) => <ProcessStep value={step()} />}
+                    </Each>
+                  </ProcessWindow>
+                </If>
+              }
+            >
+              {/* Brief: the words as they come, at their own height. */}
+              <Each of={shownSteps()} key={(step) => step.id}>
+                {(step) => <ProcessStep value={step()} />}
+              </Each>
             </If>
           </View>
           {/* The whole run, in the panel a task run is read in. Before the
@@ -1050,32 +1076,22 @@ export function Message(props: {
         <If
           when={review()}
           else={
-            <If when={answer()}>
-              {(text) => (
+            <If when={shownAnswer()}>
+              {(finished) => (
                 <View
                   testID="reply-answer"
                   ref={(node) => {
                     reply = node;
                   }}
-                  onLayout={(event) => {
-                    if (
-                      active() &&
-                      event.bounds.size.height > minAnswerHeight()
-                    )
-                      minAnswerHeight.set(event.bounds.size.height);
-                  }}
-                  style={{
-                    paddingHorizontal: space[2],
-                    minHeight:
-                      active() && minAnswerHeight() > 0
-                        ? minAnswerHeight()
-                        : undefined,
-                  }}
+                  style={{ paddingHorizontal: space[2] }}
                 >
                   <chatText.View
-                    text={{ text: text(), mentions: mentionRefs() }}
+                    text={{
+                      text: finished().text,
+                      mentions: mentionRefs(),
+                      files: attached(),
+                    }}
                     plugins={shown}
-                    streaming={active()}
                     label={uiText("replyOf", {
                       name: host.agent(item().agentId)?.name ?? uiText("agent"),
                     })}
@@ -1083,9 +1099,6 @@ export function Message(props: {
                       props.onSelectionChange?.(event, reply)
                     }
                   />
-                  <If when={active()}>
-                    <StreamingCaret />
-                  </If>
                 </View>
               )}
             </If>

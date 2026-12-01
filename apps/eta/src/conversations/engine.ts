@@ -29,6 +29,7 @@ import type { SshTransport } from "@eta/ssh";
  */
 import type { Database } from "bun:sqlite";
 import type { AgentInput, AgentRecord, AgentStore } from "../agents/store";
+import type { ChannelFile } from "../channels/adapter";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { AttachmentRecord, AttachmentStore } from "./attachments";
@@ -48,12 +49,12 @@ import { heldFor } from "@eta/client-contracts/routing";
 import { kernelOn } from "@eta/core";
 import { lastSeq, LinkError, listen } from "@eta/daemon";
 import { imageLimitsFor } from "@eta/harness";
-import { parseModelId } from "@eta/server";
 import { externalAgentProjectError } from "../agents/bounds";
 import { explainRunError, missingModel } from "../agents/model";
 import { heldIn } from "../session-owner";
 import { viewOf as attachmentView } from "./attachments";
 import { briefing } from "./briefing";
+import { readOutgoing } from "./outgoing";
 import { LocalPlace, messageOf } from "./places";
 import { judgeMention, resolveNamed, WAKE_BUDGET } from "./routing";
 import { conversationTools } from "./tools";
@@ -90,6 +91,11 @@ export interface RunInfo {
  * can fail a reply: an error is reported and the run goes on as if the hook had nothing to say.
  */
 export interface RunHooks {
+  /**
+   * The reply's run is starting. Not waited for. Every run that starts ends with `afterRun`
+   * (unlike `beforeRun`, a stop that came while that hook asked ends the wake before this one).
+   */
+  started?: (run: RunInfo) => void;
   /** Words put ahead of the briefing for this run. Waited for, so it must be quick. */
   beforeRun?: (
     run: RunInfo,
@@ -106,6 +112,17 @@ export interface RunHooks {
  */
 export function combineRunHooks(hooks: readonly RunHooks[]): RunHooks {
   return {
+    started: (run) => {
+      const failed: unknown[] = [];
+      for (const hook of hooks) {
+        try {
+          hook.started?.(run);
+        } catch (error) {
+          failed.push(error);
+        }
+      }
+      if (failed.length > 0) throw failed[0];
+    },
     beforeRun: async (run) => {
       const words = (
         await Promise.all(hooks.map((hook) => hook.beforeRun?.(run)))
@@ -126,6 +143,27 @@ export function combineRunHooks(hooks: readonly RunHooks[]): RunHooks {
 
 export interface EngineOptions {
   runHooks?: RunHooks | undefined;
+  /**
+   * A file an agent sent with `send_file`, to be passed on to the chat the turn came from. Says in
+   * a sentence what became of it (sent, or why not), which is the tool's result for the agent.
+   */
+  channelFile?:
+    | ((input: {
+        replyId: string;
+        conversationId: string;
+        /** The message of the conversation the file is attached to. */
+        messageId: string;
+        file: ChannelFile;
+        caption: string;
+      }) => Promise<string>)
+    | undefined;
+  /**
+   * A message has become a message of the conversation: it was written and no lane was busy, or it
+   * was held and has now reached one. Told for every author (the host decides which it cares
+   * about), once per message, and never for a held one while it waits. Not waited for, and it
+   * cannot fail the send: an error is reported.
+   */
+  messaged?: ((message: MessageView) => void | Promise<void>) | undefined;
   /** What an agent's plugins add to the stamp of its sessions: a change reopens them. */
   pluginStamp?: ((agent: AgentRecord) => string) | undefined;
   /** Look at the plugins on disk again; waited for before a session is brought in line. */
@@ -189,6 +227,8 @@ export class Engine {
   readonly #changed: EngineOptions["changed"];
   readonly #warn: (message: string) => void;
   readonly #hooks: RunHooks;
+  readonly #channelFile: EngineOptions["channelFile"];
+  readonly #messaged: EngineOptions["messaged"];
   readonly #local: LocalPlace;
   readonly #remote: SessionPlace | undefined;
   readonly #pluginStamp: EngineOptions["pluginStamp"];
@@ -227,6 +267,8 @@ export class Engine {
     this.#changed = options.changed;
     this.#warn = options.warn;
     this.#hooks = options.runHooks ?? {};
+    this.#channelFile = options.channelFile;
+    this.#messaged = options.messaged;
     this.#remote = options.remote;
     this.#pluginStamp = options.pluginStamp;
     this.#pluginsRead = options.pluginsRead;
@@ -770,6 +812,9 @@ export class Engine {
     for (const reply of replies)
       this.#schedule(conversation.id, reply.agentId!, reply.id);
 
+    // A held message is told when a lane takes it (`#execute`), not now.
+    const written = this.#timeline.get(message.id)!;
+    if (written.data.held === undefined) this.#tellMessaged(written);
     this.#changed([conversation.id]);
     return {
       message: this.#timeline.get(message.id)!,
@@ -1049,6 +1094,75 @@ export class Engine {
   }
 
   /**
+   * A file an agent hands to the user (`send_file`): written into the conversation as a message of
+   * the agent's, with the file as its attachment, and passed on to the chat the turn came from when
+   * there is one. Throws a sentence for the agent when the file cannot be sent. Only files on this
+   * machine can; a relative path is read from the project's directory when the agent works in it.
+   */
+  async sendFile(input: {
+    conversationId: string;
+    agentId: string;
+    path: string;
+    caption: string;
+  }): Promise<string> {
+    const running = this.#running.get(
+      keyOf(input.conversationId, input.agentId),
+    );
+    const reply =
+      running === undefined ? undefined : this.#timeline.get(running.replyId);
+    if (running === undefined || reply === undefined)
+      throw new Error(
+        "You can only send a file while you are answering a message.",
+      );
+    if (running.machine.remote)
+      throw new Error(
+        `You run on ${running.machine.name}, not on the machine eta runs on: send_file can only send files from the eta machine.`,
+      );
+    const conversation = this.#requireConversation(input.conversationId);
+    const project = this.#projects.get(conversation.projectId);
+    // The agent works in the project's directory only when its session is on the project's machine.
+    const here =
+      project !== undefined &&
+      project.machineId === running.machine.id &&
+      this.#machines.get(project.machineId)?.kind === "primary";
+    const file = await readOutgoing({
+      path: input.path,
+      base: here ? project.path : undefined,
+    });
+    const caption = input.caption.trim();
+    const saved = await this.#attachments.save(
+      { conversationId: conversation.id },
+      file,
+    );
+    let messageId = "";
+    this.#db.transaction(() => {
+      const message = this.#timeline.append({
+        conversationId: conversation.id,
+        kind: "message",
+        author: "agent",
+        agentId: input.agentId,
+        text: caption,
+        rootMessageId: reply.rootMessageId,
+        data: { attachments: [saved] },
+      });
+      messageId = message.id;
+      this.#attachments.claim([saved.id], message.id);
+    })();
+    this.#changed([conversation.id]);
+    const chat =
+      this.#channelFile === undefined
+        ? "Not sent to a chat app: this turn was not started by a message from one."
+        : await this.#channelFile({
+            replyId: running.replyId,
+            conversationId: conversation.id,
+            messageId,
+            file: { ...file, name: saved.name },
+            caption,
+          });
+    return `${saved.name} is in the conversation. ${chat}`;
+  }
+
+  /**
    * An image of this conversation for the `read_image` tool. `ref` is an attachment id or the
    * path the agent was told, which starts with the id; only this conversation's files can be named.
    */
@@ -1060,10 +1174,14 @@ export class Engine {
     const running = this.#running.get(keyOf(conversationId, agentId));
     const limits =
       running === undefined
-        ? undefined
+        ? "unknown"
         : await this.#imageLimits(running.handle);
-    if (limits === undefined)
-      throw new Error("The model you run on does not support images.");
+    if (typeof limits === "string")
+      throw new Error(
+        limits === "unknown"
+          ? "Eta cannot tell whether the model you run on supports images."
+          : "The model you run on does not support images.",
+      );
     const id = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.exec(
       ref.split(/[\\/]/).pop()!,
     )?.[0];
@@ -1071,6 +1189,36 @@ export class Engine {
     if (record === undefined || record.conversationId !== conversationId)
       throw new Error(`No such attachment in this conversation: ${ref}`);
     return await this.#attachments.image(record, limits);
+  }
+
+  /** Read the timeline of the room this agent belongs to. */
+  history(
+    conversationId: string,
+    agentId: string,
+    beforeSeq?: number,
+    limit = 50,
+  ): string {
+    this.#requireConversation(conversationId);
+    if (
+      !this.#conversations
+        .participants(conversationId)
+        .some((member) => member.agentId === agentId)
+    )
+      throw new Error("You are no longer a member of this conversation.");
+    const page = this.#timeline.page(conversationId, beforeSeq, limit);
+    return JSON.stringify({
+      messages: page.messages.map((row) => ({
+        seq: row.seq,
+        author:
+          row.author === "agent"
+            ? (this.#agents.get(row.agentId ?? "")?.name ?? "(deleted)")
+            : row.author,
+        text: row.text,
+        status: row.status,
+      })),
+      hasMore: page.hasMore,
+      ...(page.hasMore ? { nextBeforeSeq: page.messages[0]!.seq } : {}),
+    });
   }
 
   /** The room an agent is in, as the `conversation_info` tool tells it. */
@@ -1093,7 +1241,6 @@ export class Engine {
     return [
       `Conversation: ${conversation.name}${described.note === undefined ? "" : ` (${described.note})`}`,
       `Project: ${project === undefined ? "(gone)" : `${project.name}, at ${project.path}`}`,
-      `Goal: ${conversation.goal === "" ? "(not set)" : conversation.goal}`,
       `Decided so far: ${conversation.decided === "" ? "(nothing yet)" : conversation.decided}`,
       `Members: ${members.join(", ")}`,
       ...described.lines,
@@ -1105,7 +1252,7 @@ export class Engine {
   /**
    * Start every member's context over. After many compactions a session's context decays, and
    * the way out is a new session. Refused while a reply is in flight: the run holds its session.
-   * What the members are told next is only what is said after this; the conversation's goal and
+   * What the members are told next is only what is said after this; the conversation's
    * decisions still reach them through `conversation_info`.
    */
   resetContext(conversationId: string): number {
@@ -1405,8 +1552,13 @@ export class Engine {
     if (reply === undefined || reply.status !== "queued") return;
     // The message this reply answers reached its lane, so it is a message now. Idempotent: a
     // message that was never held is not `queued` and this touches nothing.
-    if (reply.rootMessageId !== null)
+    if (reply.rootMessageId !== null) {
+      const held = this.#timeline.get(reply.rootMessageId);
       this.#timeline.deliver(reply.rootMessageId);
+      // It became a message of the conversation just now; a replay or a second reply finds it delivered.
+      if (held?.data.held !== undefined)
+        this.#tellMessaged(this.#timeline.get(held.id)!);
+    }
     const { conversationId } = reply;
     const fail = (code: string, text: string): void => {
       this.#timeline.finish(replyId, {
@@ -1559,6 +1711,7 @@ export class Engine {
       this.#timeline.setData(replyId, { ...reply.data, runFrom });
     this.#timeline.transition(replyId, ["queued"], "working");
     this.#changed([conversationId]);
+    this.#started(info);
 
     try {
       const run = handle.run(prompt, () => !this.#closing, told.images);
@@ -1640,6 +1793,26 @@ export class Engine {
       this.#warn(`[eta] beforeRun failed: ${messageOf(error)}`);
       return undefined;
     }
+  }
+
+  /** Tell the hook the run is starting; a hook that fails does not stop the run. */
+  #started(info: RunInfo): void {
+    try {
+      this.#hooks.started?.(info);
+    } catch (error) {
+      this.#warn(`[eta] started hook failed: ${messageOf(error)}`);
+    }
+  }
+
+  /** Tell the host a message is part of the conversation, without waiting or letting it fail the send. */
+  #tellMessaged(message: MessageView): void {
+    const told = this.#messaged;
+    if (told === undefined) return;
+    void Promise.resolve()
+      .then(() => told(message))
+      .catch((error: unknown) =>
+        this.#warn(`[eta] messaged failed: ${messageOf(error)}`),
+      );
   }
 
   /** Tell the hook how the reply ended, without waiting for it or letting it fail the reply. */
@@ -1727,7 +1900,7 @@ export class Engine {
     const placed = await this.#place(files, machine);
     const limits = await this.#imageLimits(handle);
     const prepared =
-      limits === undefined
+      typeof limits === "string"
         ? { images: [], omitted: new Map<string, string>() }
         : await this.#attachments.images(
             files.filter((file) => placed.paths.has(file.id)),
@@ -1742,9 +1915,11 @@ export class Engine {
           ? undefined
           : !image
             ? undefined
-            : limits === undefined
+            : limits === "unseen"
               ? "the model you run on does not support images"
-              : prepared.omitted.get(file.id);
+              : typeof limits === "string"
+                ? "whether the model you run on supports images is unknown"
+                : prepared.omitted.get(file.id);
       if (note !== undefined) unseen = true;
       lines.set(
         file.id,
@@ -1779,17 +1954,32 @@ export class Engine {
     return this.#shell(machine);
   }
 
-  /** The image limits of the session's model, or undefined when it does not accept images. */
-  async #imageLimits(handle: SessionHandle): Promise<ImageLimits | undefined> {
+  /**
+   * The image limits of the session's model. `"unseen"` when the model is declared not to take
+   * images, `"unknown"` when neither the session's layer nor this one can say — `read_image`
+   * tells the two apart, a briefing just drops the images.
+   */
+  async #imageLimits(
+    handle: SessionHandle,
+  ): Promise<ImageLimits | "unseen" | "unknown"> {
     try {
-      const id = await handle.model();
-      if (id === undefined) return undefined;
-      const { provider, modelId } = parseModelId(id);
-      const model = this.#models?.()?.getModel(provider, modelId);
-      if (model?.input?.includes("image") !== true) return undefined;
-      return imageLimitsFor({ provider, modelId });
+      // The session's own model layer first: a runtime session's models are its runtime's
+      // catalogue, which this process's provider catalogue knows nothing about. Only when that
+      // layer cannot say does the host's catalogue answer.
+      const session = await handle.modelInput();
+      if (session === undefined) return "unknown";
+      const host =
+        session.input === undefined
+          ? this.#models?.()?.getModel(session.id.provider, session.id.modelId)
+          : undefined;
+      const input =
+        session.input ??
+        (host === undefined ? undefined : (host.input ?? ["text"]));
+      if (input === undefined) return "unknown";
+      if (input.includes("image") !== true) return "unseen";
+      return imageLimitsFor(session.id);
     } catch {
-      return undefined;
+      return "unknown";
     }
   }
 

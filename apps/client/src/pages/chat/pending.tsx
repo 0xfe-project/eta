@@ -571,11 +571,11 @@ export function Pending(props: {
               <PendingRow
                 title={entry().prompt}
                 detail={uiText("questionFrom", {
-                  value1: host.agent(entry().agentId)?.name ?? "Agent",
+                  value1: host.agent(entry().agentId)?.name ?? uiText("agent"),
                   value2: entry().conversationId
                     ? ` · ${
                         host.conversation(entry().conversationId)?.name ??
-                        "Conversation"
+                        uiText("conversation")
                       }`
                     : "",
                 })}
@@ -615,11 +615,15 @@ export function Pending(props: {
             {(item, index) => (
               <PendingRow
                 title={`#${item().number} ${item().title}`}
-                detail={`${item().status === "blocked" ? "Needs your decision" : "For you to check"}${
+                detail={`${
+                  item().status === "blocked"
+                    ? uiText("taskNeedsDecision")
+                    : uiText("forYouToCheck2")
+                }${
                   item().conversationId
                     ? ` · ${
                         host.conversation(item().conversationId)?.name ??
-                        "Conversation"
+                        uiText("conversation")
                       }`
                     : ""
                 }`}

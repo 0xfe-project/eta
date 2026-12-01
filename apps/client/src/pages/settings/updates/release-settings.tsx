@@ -1,14 +1,7 @@
 import type { JSX } from "nsh";
 import type { HostUpdate } from "./host-update";
 import { View } from "nsh";
-import {
-  Button,
-  colors,
-  focusRing,
-  Icon,
-  Label,
-  row,
-} from "../../../components";
+import { Button, colors, Icon, Label, row } from "../../../components";
 import { control, icon, space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { clientPlatform } from "../../../services/client-update";
@@ -83,7 +76,6 @@ function ChannelRow(props: {
 }
 
 export function ReleaseSettings(props: { update: HostUpdate; phone: boolean }) {
-  const c = colors();
   const host = useHost();
   const {
     advanced,
@@ -93,6 +85,8 @@ export function ReleaseSettings(props: { update: HostUpdate; phone: boolean }) {
     editable,
     channelEditable,
     connected,
+    canRead,
+    error,
     save,
     edit,
   } = props.update;
@@ -105,6 +99,13 @@ export function ReleaseSettings(props: { update: HostUpdate; phone: boolean }) {
       : source()?.source === "setting"
         ? uiText("updateSettingsSource")
         : uiText("updateDefaultSource");
+  /** Where the Host looks, or until it answers, why that is not known yet. */
+  const sourceDetail = () => {
+    const upstream = source();
+    return upstream
+      ? `${upstream.label} · ${sourceKind()}`
+      : error() || uiText("updateChecking");
+  };
   const tokenKind = () =>
     token()?.from === "Settings"
       ? uiText("updateTokenSaved")
@@ -158,54 +159,54 @@ export function ReleaseSettings(props: { update: HostUpdate; phone: boolean }) {
           <ClientChannelSelect />
         </ChannelRow>
       </If>
-      <If when={check()}>
+      <If when={canRead() || check()}>
         <GroupHeading
           title={uiText("whereUpdatesComeFrom")}
           phone={props.phone}
+          expanded={advancedOpen}
+          onPress={() => advanced.set(!advancedOpen())}
         >
-          <View
-            role="button"
-            accessibilityLabel={uiText("advanced")}
-            accessibilityState={{ expanded: advancedOpen() }}
-            onPress={() => advanced.set(!advancedOpen())}
-            hoverStyle={{ backgroundColor: c().selected }}
-            focusVisibleStyle={focusRing(c(), "inset")}
-            style={{
-              ...row,
-              height: props.phone ? control.md : space[24],
-              width: space[24],
-              justifyContent: "center",
-              cursor: "pointer",
-            }}
-          >
+          {(hovered) => (
             <View
               style={{
-                transform: advancedOpen() ? [{ rotate: "180deg" }] : undefined,
+                ...row,
+                height: props.phone ? control.md : space[24],
+                width: space[24],
+                justifyContent: "center",
               }}
             >
-              <Icon name="down" size={icon.sm} tone="muted" />
-            </View>
-          </View>
-        </GroupHeading>
-        <If when={advancedOpen() ? source() : undefined}>
-          {(upstream) => (
-            <SettingBand
-              title={uiText("updatesFrom")}
-              detail={`${upstream().label} · ${sourceKind()}`}
-            >
-              <If
-                when={
-                  upstream().source !== "env" && host.can("upgrade.setUpstream")
-                }
+              <View
+                style={{
+                  transform: advancedOpen()
+                    ? [{ rotate: "180deg" }]
+                    : undefined,
+                }}
               >
-                <Button
-                  label={uiText("change")}
-                  disabled={!editable()}
-                  onPress={() => edit("upstream")}
+                <Icon
+                  name="down"
+                  size={icon.sm}
+                  tone={hovered() ? "ink" : "muted"}
                 />
-              </If>
-            </SettingBand>
+              </View>
+            </View>
           )}
+        </GroupHeading>
+        <If when={advancedOpen()}>
+          <SettingBand title={uiText("updatesFrom")} detail={sourceDetail()}>
+            <If
+              when={
+                source() &&
+                source()?.source !== "env" &&
+                host.can("upgrade.setUpstream")
+              }
+            >
+              <Button
+                label={uiText("change")}
+                disabled={!editable()}
+                onPress={() => edit("upstream")}
+              />
+            </If>
+          </SettingBand>
         </If>
         <If when={advancedOpen() && token()?.host}>
           <SettingBand

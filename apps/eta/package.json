@@ -8,6 +8,7 @@
   "scripts": {
     "//": "Not `build`: turbo would run it on every check. One file with everything inside, as a release ships it.",
     "build:host": "bun scripts/build-host.ts",
+    "check:web-fetch": "bun scripts/check-web-fetch.ts",
     "dev": "bun --watch src/main.ts --allow-origin http://127.0.0.1:${ETA_WEB_PORT:-3000}",
     "start": "bun src/main.ts",
     "typecheck": "bun check",
@@ -16,8 +17,8 @@
     "test:changed": "bun --bun vitest --run --passWithNoTests --changed HEAD"
   },
   "dependencies": {
-    "@cpajs/codex-auth": "0.1.0-rc.9",
-    "@cpajs/cpa": "0.1.0-rc.9",
+    "@cpajs/codex-auth": "0.1.0",
+    "@cpajs/cpa-lite": "0.1.0",
     "@earendil-works/pi-ai": "0.85.1",
     "@eta/client-contracts": "*",
     "@eta/client-wire-proto": "*",

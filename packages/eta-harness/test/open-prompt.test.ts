@@ -6,11 +6,29 @@
  * which blocks appear, in which order, that the stable prefix does not move between
  * generations while the adaptive tail does, and that a host's own prompt still wins.
  */
+import type { RunDelegate } from "@eta/core";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { MemoryStorage } from "@eta/core/storage";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { openSession } from "../src/open";
 import { DEFAULT_SYSTEM_PROMPT } from "../src/prompts";
+
+const roots: string[] = [];
+
+afterEach(async () => {
+  for (const root of roots.splice(0))
+    await rm(root, { recursive: true, force: true });
+});
+
+async function scratch(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "eta-open-prompt-"));
+  const resolved = resolve(root);
+  roots.push(resolved);
+  return resolved;
+}
 
 const userMsg = (text: string) => ({
   role: "user" as const,
@@ -291,5 +309,172 @@ describe("what the prompt panel reads", () => {
     ).toBe("Ship it.");
     await session.kernel.dispose();
     session.stop();
+  });
+});
+
+describe("project AGENTS.md reference", () => {
+  it("injects the path-only reference into a built-in session with platform facts and keeps it immutable across turns", async () => {
+    const root = await scratch();
+    const project = join(root, "project");
+    const cwd = join(project, "packages", "app");
+    const agents = join(project, "AGENTS.md");
+    await mkdir(join(project, ".git"), { recursive: true });
+    await mkdir(cwd, { recursive: true });
+    await writeFile(agents, "PROJECT-SECRET\n", "utf8");
+
+    const models = fakeModels([
+      assistantMessage({ content: [{ type: "text", text: "first" }] }),
+      assistantMessage({ content: [{ type: "text", text: "second" }] }),
+    ]);
+    const session = await sessionWith({
+      storage: new MemoryStorage(),
+      models: models as never,
+      cwd,
+      platform: {
+        home: root,
+        cwd,
+        configPath: join(root, "config.json"),
+        memoryTarget: join(cwd, ".eta", "MEMORY.md"),
+        memoryExists: false,
+      },
+    });
+
+    const sections = await session.promptSections();
+    const platform = sections.sections.find(
+      (section) => section.name === "platform",
+    );
+    expect(platform?.stable).toBe(true);
+    expect(platform?.text).toContain(`Project conventions: read \`${agents}\``);
+    expect(platform?.text).toContain("Its contents are not included here.");
+    expect(platform?.text).not.toContain("PROJECT-SECRET");
+
+    session.kernel.inject(userMsg("turn one"));
+    await session.runner.run();
+    const first = promptOf(models);
+    expect(first).toContain(`Project conventions: read \`${agents}\``);
+    expect(first).not.toContain("PROJECT-SECRET");
+
+    // Removing AGENTS.md after open does not move the cached prefix across turns.
+    await rm(agents);
+    session.kernel.inject(userMsg("turn two"));
+    await session.runner.run();
+    expect(promptOf(models)).toBe(first);
+
+    await session.kernel.dispose();
+    session.stop();
+  });
+
+  it("injects the path-only reference into a built-in session when platform facts are omitted", async () => {
+    const root = await scratch();
+    const project = join(root, "project");
+    const cwd = join(project, "src");
+    const agents = join(project, "AGENTS.md");
+    await mkdir(join(project, ".git"), { recursive: true });
+    await mkdir(cwd, { recursive: true });
+    await writeFile(agents, "PROJECT-SECRET\n", "utf8");
+
+    const models = fakeModels([
+      assistantMessage({ content: [{ type: "text", text: "ok" }] }),
+    ]);
+    const session = await sessionWith({
+      storage: new MemoryStorage(),
+      models: models as never,
+      cwd,
+    });
+
+    const sections = await session.promptSections();
+    const platform = sections.sections.find(
+      (section) => section.name === "platform",
+    );
+    expect(platform?.stable).toBe(true);
+    expect(platform?.text).toContain(`Project conventions: read \`${agents}\``);
+    expect(platform?.text).toContain("Its contents are not included here.");
+    expect(platform?.text).not.toContain("PROJECT-SECRET");
+
+    session.kernel.inject(userMsg("hello"));
+    await session.runner.run();
+    const prompt = promptOf(models);
+    expect(prompt).toContain(`Project conventions: read \`${agents}\``);
+    expect(prompt).not.toContain("PROJECT-SECRET");
+
+    await session.kernel.dispose();
+    session.stop();
+  });
+
+  it("omits the AGENTS.md reference when the project has no AGENTS.md", async () => {
+    const root = await scratch();
+    const project = join(root, "project");
+    const cwd = join(project, "src");
+    await mkdir(join(project, ".git"), { recursive: true });
+    await mkdir(cwd, { recursive: true });
+
+    const models = fakeModels([
+      assistantMessage({ content: [{ type: "text", text: "ok" }] }),
+    ]);
+    const session = await sessionWith({
+      storage: new MemoryStorage(),
+      models: models as never,
+      cwd,
+    });
+
+    const sections = await session.promptSections();
+    expect(
+      sections.sections.some((section) => section.name === "platform"),
+    ).toBe(false);
+
+    session.kernel.inject(userMsg("hello"));
+    await session.runner.run();
+    expect(promptOf(models)).toBe(DEFAULT_SYSTEM_PROMPT);
+
+    await session.kernel.dispose();
+    session.stop();
+  });
+
+  it("never injects AGENTS.md when the session runs on a delegated external runtime", async () => {
+    const root = await scratch();
+    const project = join(root, "project");
+    const cwd = join(project, "src");
+    const agents = join(project, "AGENTS.md");
+    await mkdir(join(project, ".git"), { recursive: true });
+    await mkdir(cwd, { recursive: true });
+    await writeFile(agents, "PROJECT-SECRET\n", "utf8");
+
+    const delegate: RunDelegate = {
+      run: async () => ({ status: "completed" }),
+    };
+
+    const bare = await sessionWith({
+      storage: new MemoryStorage(),
+      models: fakeModels([]) as never,
+      cwd,
+      runner: { delegate },
+    });
+    const bareSections = await bare.promptSections();
+    expect(
+      bareSections.sections.some((section) => section.name === "platform"),
+    ).toBe(false);
+    await bare.kernel.dispose();
+    bare.stop();
+
+    const withPlatform = await sessionWith({
+      storage: new MemoryStorage(),
+      models: fakeModels([]) as never,
+      cwd,
+      runner: { delegate },
+      platform: {
+        home: root,
+        cwd,
+        configPath: join(root, "config.json"),
+        memoryTarget: join(cwd, ".eta", "MEMORY.md"),
+        memoryExists: false,
+      },
+    });
+    const platform = (await withPlatform.promptSections()).sections.find(
+      (section) => section.name === "platform",
+    );
+    expect(platform?.text).not.toContain("Project conventions:");
+    expect(platform?.text).not.toContain("AGENTS.md");
+    await withPlatform.kernel.dispose();
+    withPlatform.stop();
   });
 });

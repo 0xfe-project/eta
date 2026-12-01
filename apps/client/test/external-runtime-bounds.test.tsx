@@ -170,6 +170,23 @@ test("NewConversation drops incompatible selections when switching directory mac
   expect(app.enabled("label:Start")).toBe(false);
 });
 
+test("NewConversation can go back and close via the header from directory creation", async () => {
+  const app = await openPage("new-conv");
+  await app.waitFor("text:studio");
+  await app.press("text:studio");
+  await app.waitUntil(() => app.enabled("label:New directory"));
+  await app.press("label:New directory");
+  await app.waitFor("label:New directory");
+  expect(app.shows("text:How do you want to add it?")).toBe(false);
+
+  await app.press("label:Close");
+  await app.waitFor("text:How do you want to add it?");
+  await app.press("label:Close");
+  await app.waitFor("text:gpu-box");
+  await app.press("label:Close");
+  await app.waitUntil(() => !app.shows("label:Close"));
+});
+
 test("InviteAgents disables cross-machine external agents with Only on <machine>", async () => {
   const app = await openPage("invite");
   await app.waitFor("label:PrimaryClaude");
@@ -196,6 +213,27 @@ test("task comment @ mentions exclude cross-machine external agents", async () =
   expect(app.shows("label:Mention Ada")).toBe(true);
   expect(app.shows("label:Mention PrimaryClaude")).toBe(true);
   expect(app.shows("label:Mention DaemonAcp")).toBe(false);
+});
+
+// DaemonAcp, on gpu-box, owns a home on studio: it stays, guests are judged by studio.
+test("a home group's invite, executor and @ lists keep the owner and judge guests by machine", async () => {
+  const invite = await openPage("invite-home");
+  await invite.waitFor("label:GpuGuest");
+  expect(invite.enabled("label:ExtMissingModel")).toBe(true);
+  expect(invite.enabled("label:GpuGuest")).toBe(false);
+  expect(invite.texts()).toContain("Only on gpu-box");
+  const task = await openPage("new-task-home");
+  await task.waitFor("label:Executor");
+  await task.press("label:Executor");
+  await task.waitFor("label:PrimaryClaude");
+  expect(task.shows("label:DaemonAcp")).toBe(true);
+  const detail = await openPage("task-detail-home");
+  await detail.waitFor("label:Comment");
+  await detail.type("label:Comment", "@");
+  await detail.waitFor("label:Mention Ada");
+  expect(detail.shows("label:Mention DaemonAcp")).toBe(true);
+  expect(detail.shows("label:Mention PrimaryClaude")).toBe(true);
+  expect(detail.shows("label:Mention GpuGuest")).toBe(false);
 });
 
 test("modelWarning shows See it in Runtimes instead of Go to model services for external runtimes", async () => {

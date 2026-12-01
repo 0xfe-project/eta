@@ -208,9 +208,7 @@ export function InviteAgents(props: {
     const project = conversation
       ? host.projects().find((entry) => entry.id === conversation.projectId)
       : undefined;
-    return project && project.kind !== "agent_home"
-      ? project.machineId
-      : undefined;
+    return project?.machineId;
   };
   const machines = () => host.list<MachineView>("machines");
   const candidates = () =>

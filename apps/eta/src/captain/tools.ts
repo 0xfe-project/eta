@@ -528,7 +528,6 @@ export function captainSessionTools(
               "The member who takes messages that name nobody, or null for none. Default: the first member.",
           }),
         ),
-        goal: Type.Optional(Type.String()),
       }),
       execute: async (args) => {
         try {
@@ -1340,15 +1339,28 @@ export function captainSessionTools(
     const post = defineTool({
       name: "post_in_group",
       description:
-        "Post a plain message in a group conversation, as Captain, without waking anyone: no agent is named and no reply is started. Use it to share something (a routine's result the brief says to send there, a notice). To get work done, use dispatch_task (to create a tracked task) or assign_in_group (to wake members in chat) instead. Only groups; not your own conversation with the user.",
+        "Post a plain message in a group conversation as Captain, waking no one. Use it to share a result or a notice. To get work done, use dispatch_task or assign_in_group instead. " +
+        "To also send it to one chat-app account (Telegram, WeChat, Discord), for something the user should hear about, give channelId (a channel's id or name) or senderId (an account's id or name); without either, nothing goes to a chat app. A channel with one account needs only channelId. An id or name that matches nothing or more than one fails and lists the candidates to retry with. A channel bound to a group needs that group as conversationId. A channel bound to your own conversation with the user takes none, and the message is only sent, not written anywhere.",
       parameters: Type.Object({
-        conversationId: Type.String(),
+        conversationId: Type.Optional(Type.String()),
         text: Type.String({ minLength: 1 }),
+        channelId: Type.Optional(Type.String({ minLength: 1 })),
+        senderId: Type.Optional(Type.String({ minLength: 1 })),
       }),
       execute: async (args) => {
         try {
           const result = await deps.service.post(args);
-          return text(`Posted (message ${result.messageId}).`, result);
+          if (result.messageId === null)
+            return text(
+              `Sent to the account's direct chat on ${result.via}. It was not written into any conversation.`,
+              result,
+            );
+          return text(
+            result.via === undefined
+              ? `Posted (message ${result.messageId}).`
+              : `Posted (message ${result.messageId}) and sent to the account's direct chat on ${result.via}.`,
+            result,
+          );
         } catch (error) {
           return toolError(
             error instanceof Error ? error.message : String(error),
@@ -1392,7 +1404,7 @@ export function captainSessionTools(
       {
         provider: Type.String({
           description:
-            "Trigger provider id (e.g. 'composio' or 'rss'). Discover via list_triggers.",
+            "Trigger provider id (e.g. 'composio', 'rss', 'webhook', 'web-monitor', 'file-watch', or 'eta-events'). Discover via list_triggers.",
         }),
         source: Type.String({
           description: "External toolkit or source slug (e.g. 'github').",
@@ -1435,11 +1447,12 @@ export function captainSessionTools(
     const listTriggers = defineTool({
       name: "list_triggers",
       description:
-        "List available external event triggers from registered providers (such as Composio and built-in RSS). Shows provider status and triggers with source toolkit, trigger slug, configSchema, payloadSchema, and active connected accounts. Call this before proposing a triggered routine.",
+        "List available external and internal event triggers from registered providers (such as Composio, built-in RSS, built-in Inbound Webhook, built-in Web Monitor, built-in File Watch, and built-in eta internal events). Shows provider status and triggers with source toolkit, trigger slug, configSchema, payloadSchema, and active connected accounts. Call this before proposing a triggered routine.",
       parameters: Type.Object({
         provider: Type.Optional(
           Type.String({
-            description: "Filter by provider id, e.g. 'composio' or 'rss'",
+            description:
+              "Filter by provider id, e.g. 'composio', 'rss', 'webhook', 'web-monitor', 'file-watch', or 'eta-events'",
           }),
         ),
         source: Type.Optional(

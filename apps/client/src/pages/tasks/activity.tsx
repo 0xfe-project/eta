@@ -253,6 +253,12 @@ type ThreadItem =
 const sameActor = (a: TaskActor, b: TaskActor) =>
   a.kind === b.kind && (a.agentId ?? null) === (b.agentId ?? null);
 
+/** A timeline row's key: a comment's client id when it has one (`task-detail-state`'s `post`). */
+const rowKey = (entry: TaskActivityView) =>
+  entry.kind === "comment" && typeof entry.data.clientId === "string"
+    ? `client-${entry.data.clientId}`
+    : entry.id;
+
 /** The entries of a task's timeline as the thread lays them out, oldest first. */
 function taskThread(
   entries: TaskActivityView[],
@@ -669,8 +675,9 @@ export function TaskActivity(props: {
           item.kind === "updates"
             ? `u-${item.entries[0]!.id}`
             : // A row is drawn once per key: a comment the host later says more about (its
-              // pictures were not shown to an agent) is drawn again.
-              `${item.entry.id}:${unseenCount(item.entry)}`
+              // pictures were not shown to an agent) is drawn again. A comment sent from here is
+              // keyed by its client id, so the host's row takes the place of the one on its way.
+              `${rowKey(item.entry)}:${unseenCount(item.entry)}`
         }
       >
         {(item) => {

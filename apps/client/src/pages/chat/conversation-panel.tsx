@@ -2,13 +2,20 @@ import type {
   ArtifactView,
   CaptainOperationView,
   ConversationInfo,
+  MachineView,
   MemberView,
+  ModelThinking,
+  ProjectView,
+  ThinkingLevel,
 } from "@eta/client-contracts";
 import type { Signal } from "nsh";
 import type { Layout } from "../../components";
 import type { ArtifactFilters } from "./artifacts/filter";
-import { signal, View } from "nsh";
+import { agentThinking, keptLevel, levelSupport } from "@eta/client-contracts";
+import { effect, signal, View } from "nsh";
 import {
+  ActionItem,
+  ActionMenu,
   Button,
   Caption,
   colors,
@@ -21,27 +28,31 @@ import {
   SmoothScroll,
 } from "../../components";
 import { EmptyState } from "../../components/empty-state";
-import { ModelSelect } from "../../components/model-select";
+import { ModelSelect, useModels } from "../../components/model-select";
 import { CloseButton } from "../../components/navigation-buttons";
 import { icon, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { WarningLine } from "../../ui";
 import { taskNeedsAttention } from "../tasks/status";
 import { Proposal } from "./approvals";
 import { ConversationArtifacts } from "./artifacts/conversation-artifacts";
+import { ConversationFiles } from "./files/conversation-files";
 import { ConversationMembers } from "./member-list";
 import { PanelTask } from "./panel-task";
 import { ContextTasks, TasksTab } from "./panel-tasks";
 import { Pending } from "./pending";
 
-export type PanelTab = "Context" | "Tasks" | "Pending" | "Artifacts";
+export type PanelTab = "Context" | "Tasks" | "Pending" | "Artifacts" | "Files";
 
-const panelTabs = [
+const basePanelTabs = [
   ["Context", "context", "chatContext"],
   ["Tasks", "tasks", "tasks2"],
   ["Pending", "bell", "pending"],
   ["Artifacts", "panel", "chatArtifacts"],
 ] as const;
+
+const filesPanelTab = ["Files", "folder", "chatFiles"] as const;
 
 /** How many things in a conversation wait for the user: the Pending tab count. */
 export function panelAttention(host: ReturnType<typeof useHost>, id: string) {
@@ -72,6 +83,7 @@ export function ConversationPanel(props: {
   artifactFilters: Signal<ArtifactFilters>;
   model: Signal<string>;
   info?: ConversationInfo;
+  project?: ProjectView;
   members: MemberView[];
   group: boolean;
   memberSteps: string;
@@ -85,14 +97,100 @@ export function ConversationPanel(props: {
   onCloseDrawer: () => void;
   onRoutines: (id?: string) => void;
   onArtifact: (artifact: ArtifactView, version?: number) => void;
+  onOpenFile?: (path: string) => void;
   reloadArtifacts: () => void;
 }) {
   const host = useHost();
   const c = colors();
   const panel = props.tab;
   const model = props.model;
+  const models = useModels();
   const savingModel = signal(false);
+  /** Undefined until the menu is touched: the stored level shows, and a save sends that. */
+  const thinking = signal<ThinkingLevel | null | undefined>(undefined);
+  /** The level the last model change cleared, because the new model does not take it. */
+  const thinkingCleared = signal<ThinkingLevel | undefined>(undefined);
+  const savedModel = () => host.captain()?.model ?? "";
+  const savedThinking = () => host.captain()?.thinkingLevel ?? null;
+  const draftModel = () => model() || savedModel();
+  const shownThinking = () =>
+    thinking() === undefined ? savedThinking() : thinking()!;
+  /** The levels the model in the menu declares (`etaModelThinking`), via the model list. */
+  function thinkingOf(chosen: string): ModelThinking {
+    const found = models().find((entry) => entry.id === chosen.trim());
+    if (found !== undefined) return found.thinking;
+    return agentThinking("eta", chosen, {});
+  }
+  const levels = () => thinkingOf(draftModel());
+  function chooseModel(next: string) {
+    // The first pick of the model already stored still counts: saving it pushes the model again.
+    if (next === draftModel() && model() !== "") return;
+    const level = shownThinking();
+    model.set(next);
+    const kept = keptLevel(levels(), level);
+    thinkingCleared.set(kept === level ? undefined : (level ?? undefined));
+    thinking.set(kept);
+  }
+  function chooseThinking(next: ThinkingLevel | null) {
+    thinkingCleared.set(undefined);
+    thinking.set(next);
+  }
+  const thinkingDirty = () =>
+    thinking() !== undefined && thinking() !== savedThinking();
+  // A model pick (even the one already stored) or a level change. Nothing chosen yet stays disabled.
+  const canSaveModel = () =>
+    Boolean(draftModel()) && (model() !== "" || thinkingDirty());
+  /**
+   * What the level menu has to say: a level the last model change cleared, a kept level the
+   * model does not take, else why the model offers what it does.
+   */
+  function thinkingHint() {
+    const level = shownThinking();
+    const warning = thinkingCleared()
+      ? uiText("thinkingCleared", { level: thinkingCleared()! })
+      : level && levelSupport(levels(), level) === "unsupported"
+        ? uiText("thinkingUnsupported", { level })
+        : undefined;
+    const basis = levels().basis;
+    const note =
+      basis === "unknown"
+        ? uiText("thinkingUnknown")
+        : basis === "undeclared"
+          ? uiText("thinkingUndeclared")
+          : basis === "none"
+            ? uiText("thinkingNone")
+            : undefined;
+    return (
+      <If
+        when={warning}
+        else={
+          <If when={note}>
+            <Label variant="caption" tone="muted">
+              {note}
+            </Label>
+          </If>
+        }
+      >
+        <WarningLine outline text={warning!} />
+      </If>
+    );
+  }
   const phone = () => props.layout === "phone";
+  const canBrowseFiles = () =>
+    !props.captain && Boolean(props.project) && host.can("projects.directory");
+  const panelTabs = () =>
+    canBrowseFiles() ? [...basePanelTabs, filesPanelTab] : [...basePanelTabs];
+  effect(() => {
+    if (!canBrowseFiles() && panel() === "Files") panel.set("Context");
+  });
+  const remoteMachineName = () => {
+    const project = props.project;
+    if (!project) return undefined;
+    const machine = host
+      .list<MachineView>("machines")
+      .find((entry) => entry.id === project.machineId);
+    return machine && machine.kind !== "primary" ? machine.name : undefined;
+  };
   const tasks = () =>
     host.tasks().filter((entry) => entry.conversationId === props.id);
   const needsAttention = () => panelAttention(host, props.id);
@@ -132,7 +230,7 @@ export function ConversationPanel(props: {
                 backgroundColor: c().selected,
               }}
             >
-              <Each of={panelTabs}>
+              <Each of={panelTabs()}>
                 {(tab) => {
                   const selected = () =>
                     props.taskId ? tab()[0] === "Tasks" : panel() === tab()[0];
@@ -214,133 +312,175 @@ export function ConversationPanel(props: {
             else={
               <If when={!props.taskId}>
                 <If
-                  when={panel() === "Artifacts"}
+                  when={panel() === "Files" ? props.project : undefined}
                   else={
-                    <SmoothScroll style={grow} scrollbar={false}>
-                      <If when={props.captain && panel() === "Context"}>
-                        <View
-                          style={{
-                            padding: space[12],
-                            gap: space[4],
-                            borderBottomWidth: 1,
-                            borderColor: c().border,
-                          }}
-                        >
-                          <Caption text={uiText("captainModel")} />
-                          <View style={{ ...row, gap: space[8] }}>
-                            <View style={{ flex: 1 }}>
-                              <ModelSelect
-                                value={model() || host.captain()?.model || ""}
-                                onChange={model.set}
-                              />
-                            </View>
-                            <Button
-                              label={uiText("saveModel")}
-                              tone="primary"
-                              disabled={!model()}
-                              busy={savingModel()}
-                              onPress={() => {
-                                if (savingModel() || !model()) return;
-                                savingModel.set(true);
-                                void host
-                                  .action(async () => {
-                                    await host.call("captain", "setModel", {
-                                      model: model(),
-                                    });
-                                    model.set("");
-                                  })
-                                  .finally(() => savingModel.set(false));
+                    <If
+                      when={panel() === "Artifacts"}
+                      else={
+                        <SmoothScroll style={grow} scrollbar={false}>
+                          <If when={props.captain && panel() === "Context"}>
+                            <View
+                              style={{
+                                padding: space[12],
+                                gap: space[4],
+                                borderBottomWidth: 1,
+                                borderColor: c().border,
                               }}
-                            />
-                          </View>
-                          <Label variant="caption" tone="muted">
-                            {uiText("chooseTheModelUsedForCaptains")}
-                          </Label>
-                        </View>
-                        <View
-                          style={{
-                            padding: space[12],
-                            gap: space[4],
-                            borderBottomWidth: 1,
-                            borderColor: c().border,
-                          }}
-                        >
-                          <Caption
-                            text={uiText("pendingApprovals", {
-                              count: approvals().length,
-                            })}
-                          />
-                          <If
-                            when={approvals().length}
-                            else={
-                              <EmptyState
-                                size="row"
-                                status="empty"
-                                loading={null}
-                                error={null}
-                                empty={{
-                                  title: uiText("nothingIsWaitingForApproval"),
-                                }}
-                                style={{ paddingHorizontal: 0 }}
+                            >
+                              <Caption text={uiText("captainModel")} />
+                              <View style={{ ...row, gap: space[8] }}>
+                                <View style={{ flex: 1 }}>
+                                  <ModelSelect
+                                    value={draftModel()}
+                                    onChange={chooseModel}
+                                  />
+                                </View>
+                                <Button
+                                  label={uiText("saveModel")}
+                                  tone="primary"
+                                  disabled={!canSaveModel()}
+                                  busy={savingModel()}
+                                  onPress={() => {
+                                    if (savingModel() || !canSaveModel())
+                                      return;
+                                    savingModel.set(true);
+                                    void host
+                                      .action(async () => {
+                                        await host.call("captain", "setModel", {
+                                          model: draftModel(),
+                                          thinkingLevel: shownThinking(),
+                                        });
+                                        model.set("");
+                                        thinking.set(undefined);
+                                      })
+                                      .finally(() => savingModel.set(false));
+                                  }}
+                                />
+                              </View>
+                              <Caption text={uiText("thinkingLevel")} />
+                              <ActionMenu
+                                label={uiText("thinkingLevel")}
+                                value={
+                                  shownThinking() ?? uiText("modelDefault")
+                                }
+                              >
+                                <ActionItem
+                                  label={uiText("modelDefault")}
+                                  checked={!shownThinking()}
+                                  onSelect={() => chooseThinking(null)}
+                                />
+                                <Each of={levels().levels}>
+                                  {(option) => (
+                                    <ActionItem
+                                      label={option()}
+                                      checked={shownThinking() === option()}
+                                      onSelect={() => chooseThinking(option())}
+                                    />
+                                  )}
+                                </Each>
+                              </ActionMenu>
+                              {thinkingHint()}
+                              <Label variant="caption" tone="muted">
+                                {uiText("chooseTheModelUsedForCaptains")}
+                              </Label>
+                            </View>
+                            <View
+                              style={{
+                                padding: space[12],
+                                gap: space[4],
+                                borderBottomWidth: 1,
+                                borderColor: c().border,
+                              }}
+                            >
+                              <Caption
+                                text={uiText("pendingApprovals", {
+                                  count: approvals().length,
+                                })}
                               />
-                            }
-                          >
-                            <Each of={approvals()} key={(op) => op.id}>
-                              {(op) => <Proposal operation={op()} />}
-                            </Each>
+                              <If
+                                when={approvals().length}
+                                else={
+                                  <EmptyState
+                                    size="row"
+                                    status="empty"
+                                    loading={null}
+                                    error={null}
+                                    empty={{
+                                      title: uiText(
+                                        "nothingIsWaitingForApproval",
+                                      ),
+                                    }}
+                                    style={{ paddingHorizontal: 0 }}
+                                  />
+                                }
+                              >
+                                <Each of={approvals()} key={(op) => op.id}>
+                                  {(op) => <Proposal operation={op()} />}
+                                </Each>
+                              </If>
+                            </View>
                           </If>
-                        </View>
-                      </If>
-                      <If when={panel() === "Context" && !props.captain}>
-                        <ContextTasks
-                          tasks={tasks()}
-                          onTask={props.onTask}
-                          onViewAll={() => panel.set("Tasks")}
-                        />
-                      </If>
-                      <If when={panel() === "Tasks"}>
-                        <TasksTab
-                          conversationId={props.id}
-                          onTask={props.onTask}
-                        />
-                      </If>
-                      <If when={panel() === "Context"}>
-                        <ConversationArtifacts
-                          conversationId={props.id}
-                          tab={panel()}
-                          filters={props.artifactFilters}
-                          onViewAll={() => panel.set("Artifacts")}
-                          phone={phone()}
-                          onOpen={props.onArtifact}
-                          onTask={props.onTask}
-                          reload={props.reloadArtifacts}
-                        />
-                      </If>
-                      <If when={panel() === "Context"}>
-                        <ConversationMembers
-                          members={props.members}
-                          group={props.group}
-                          info={props.info}
-                          expandedSession={props.memberSteps}
-                          onToggleSteps={props.onToggleSteps}
-                          onInspect={props.onInspect}
-                          onInvite={props.onInvite}
-                          onRemove={props.onRemove}
-                        />
-                      </If>
-                    </SmoothScroll>
+                          <If when={panel() === "Context" && !props.captain}>
+                            <ContextTasks
+                              tasks={tasks()}
+                              onTask={props.onTask}
+                              onViewAll={() => panel.set("Tasks")}
+                            />
+                          </If>
+                          <If when={panel() === "Tasks"}>
+                            <TasksTab
+                              conversationId={props.id}
+                              onTask={props.onTask}
+                            />
+                          </If>
+                          <If when={panel() === "Context"}>
+                            <ConversationArtifacts
+                              conversationId={props.id}
+                              tab={panel()}
+                              filters={props.artifactFilters}
+                              onViewAll={() => panel.set("Artifacts")}
+                              phone={phone()}
+                              onOpen={props.onArtifact}
+                              onTask={props.onTask}
+                              reload={props.reloadArtifacts}
+                            />
+                          </If>
+                          <If when={panel() === "Context"}>
+                            <ConversationMembers
+                              members={props.members}
+                              group={props.group}
+                              info={props.info}
+                              expandedSession={props.memberSteps}
+                              onToggleSteps={props.onToggleSteps}
+                              onInspect={props.onInspect}
+                              onInvite={props.onInvite}
+                              onRemove={props.onRemove}
+                            />
+                          </If>
+                        </SmoothScroll>
+                      }
+                    >
+                      {/* The Artifacts tab scrolls its list between the filters and the pages. */}
+                      <ConversationArtifacts
+                        conversationId={props.id}
+                        tab={panel()}
+                        filters={props.artifactFilters}
+                        phone={phone()}
+                        onOpen={props.onArtifact}
+                        onTask={props.onTask}
+                        reload={props.reloadArtifacts}
+                      />
+                    </If>
                   }
                 >
-                  {/* The Artifacts tab scrolls its list between the filters and the pages. */}
-                  <ConversationArtifacts
-                    conversationId={props.id}
-                    tab={panel()}
-                    filters={props.artifactFilters}
-                    phone={phone()}
-                    onOpen={props.onArtifact}
-                    onTask={props.onTask}
-                    reload={props.reloadArtifacts}
-                  />
+                  {(project) => (
+                    <ConversationFiles
+                      project={project()}
+                      machineName={remoteMachineName()}
+                      phone={phone()}
+                      onOpenFile={(path) => props.onOpenFile?.(path)}
+                    />
+                  )}
                 </If>
               </If>
             }

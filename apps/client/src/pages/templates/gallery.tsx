@@ -103,6 +103,19 @@ interface GalleryEntry {
   draft?: ImportedBotDraft;
 }
 
+/** A stable avatar seed the host accepts, without changing a template's navigation id. */
+export function avatarSeedFor(templateId: string): string {
+  const normalized = templateId.replace(/[^\w-]/g, "-").slice(0, 64) || "agent";
+  if (normalized === templateId) return templateId;
+  // Keep punctuation and the suffix of a long id from giving unrelated templates the same face.
+  let hash = 2166136261;
+  for (const char of templateId) {
+    hash = Math.imul(hash ^ char.codePointAt(0)!, 16777619);
+  }
+  const suffix = `-${(hash >>> 0).toString(36)}`;
+  return `${normalized.slice(0, 64 - suffix.length).replace(/-+$/, "")}${suffix}`;
+}
+
 /** Convert a plugin-bundled agent definition into an `ImportedBotDraft` for `TemplateGallery`. */
 export function pluginBundledAgentDraft(
   pluginName: string,
@@ -709,7 +722,7 @@ export function TemplateGallery(props: TemplateGalleryProps) {
         ...(thinkingLevel() ? { thinkingLevel: thinkingLevel() } : {}),
         ...(machineId() ? { machineId: machineId() } : {}),
         ...(plugins.length ? { plugins } : {}),
-        avatarSeed: template.id,
+        avatarSeed: avatarSeedFor(template.id),
       };
       const { agent } = await host.call<AgentResults["create"]>(
         "agents",
@@ -856,7 +869,10 @@ export function TemplateGallery(props: TemplateGalleryProps) {
                   cursor: "pointer",
                 }}
               >
-                <AgentFace id={entry().template.id} size={avatar.md} />
+                <AgentFace
+                  id={avatarSeedFor(entry().template.id)}
+                  size={avatar.md}
+                />
                 <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
                   <Label variant="small" weight={500} lines={1}>
                     {entry().template.name}
@@ -1200,7 +1216,7 @@ export function TemplateGallery(props: TemplateGalleryProps) {
         contentStyle={{ padding: space[16], gap: space[12] }}
       >
         <View style={{ ...row, gap: space[12] }}>
-          <AgentFace id={template.id} size={avatar.xl} />
+          <AgentFace id={avatarSeedFor(template.id)} size={avatar.xl} />
           <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
             <View style={{ ...row, flexWrap: "wrap", gap: space[8] }}>
               <Label variant="subtitle" weight={weight.strong}>

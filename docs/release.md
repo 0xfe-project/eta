@@ -42,9 +42,10 @@ Pipeline order:
 1. `prepare`: read the version from the tag, open a draft Release.
 2. `check`: runs alongside the build, the full `bun run check`, not `--affected`. If it fails nothing is published and the draft stays.
    `migrations` runs alongside it too: every migration in the previous `v*` tag (pre-release tags included) must be unchanged, see "Pre-releases".
-3. `build`: each platform on its own runner, clean checkout, frozen lockfile build. The host is run separately once to check `--version`, `/up` and the page, and only then uploaded to the draft. The Linux one also writes `eta-host.json` (`eta-host --version --json`) and uploads it too.
-4. `cross`: `upgrade-cross.yml` upgrades from the previous stable release to this draft on Linux — and, for a pre-release tag, from the pre-release before it as well — see "Cross-version upgrade test" below. With no previous release, or if the previous one is older than the earliest seed (e.g. v0.1.0, which cannot self-upgrade), it is skipped and noted in the run summary; a skipped `cross` publishes nothing, so an rc with no seed for its predecessor is the one case worth checking by hand.
-5. `publish`: only runs if everything before it succeeded, computes `SHA256SUMS` from the draft, then publishes. If any step fails the Release stays a draft and users cannot see it.
+3. `daemons`: builds `eta-daemon` for every platform once (`bun run --cwd apps/daemon build:release`), uploads each as `eta-daemon-<platform>.gz` to the draft, and hands its `manifest.json` to the builds. Hosts do not carry daemons: a machine downloads its own from the release, with the hash from this manifest.
+4. `build`: each platform on its own runner, clean checkout, frozen lockfile build. The host is run separately once to check `--version`, `/up` and the page, and only then uploaded to the draft. The Linux one also writes `eta-host.json` (`eta-host --version --json`) and uploads it too.
+5. `cross`: `upgrade-cross.yml` upgrades from the previous stable release to this draft on Linux — and, for a pre-release tag, from the pre-release before it as well — see "Cross-version upgrade test" below. With no previous release, or if the previous one is older than the earliest seed (e.g. v0.1.0, which cannot self-upgrade), it is skipped and noted in the run summary; a skipped `cross` publishes nothing, so an rc with no seed for its predecessor is the one case worth checking by hand.
+6. `publish`: only runs if everything before it succeeded, checks the daemons in the draft against the manifest the hosts were built with, computes `SHA256SUMS` from the draft, then publishes. If any step fails the Release stays a draft and users cannot see it.
 
 The desktop app is no longer built and WebKit and Xvfb are no longer installed, so host releases are no longer slowed down by the Ubuntu image.
 
@@ -60,15 +61,18 @@ gh workflow run release.yml --ref v0.2.0
 
 Releases for `v*`:
 
-| File                       | Platform    | What it is                                                                    |
-| -------------------------- | ----------- | ----------------------------------------------------------------------------- |
-| `eta-host-linux-x64`       | Linux x64   | host                                                                          |
-| `eta-host-darwin-arm64`    | macOS arm64 | host                                                                          |
-| `eta-host-windows-x64.exe` | Windows x64 | host                                                                          |
-| `eta-host.json`            |             | `{"version","commit","minDesktop"}`, see "Desktop app and host compatibility" |
-| `SHA256SUMS`               |             | Checksums of everything above                                                 |
+| File                       | Platform                       | What it is                                                                    |
+| -------------------------- | ------------------------------ | ----------------------------------------------------------------------------- |
+| `eta-host-linux-x64`       | Linux x64                      | host                                                                          |
+| `eta-host-darwin-arm64`    | macOS arm64                    | host                                                                          |
+| `eta-host-windows-x64.exe` | Windows x64                    | host                                                                          |
+| `eta-daemon-<platform>.gz` | Linux and macOS, x64 and arm64 | the daemon, gzipped; what a new machine downloads                             |
+| `eta-host.json`            |                                | `{"version","commit","minDesktop"}`, see "Desktop app and host compatibility" |
+| `SHA256SUMS`               |                                | Checksums of everything above                                                 |
 
-The host is a single uncompressed file containing the pages, database migrations, CLIProxyAPI and the daemons for every platform. It is uncompressed because zstd would save only about a third (the daemons inside are already compressed) while requiring the downloading machine to have zstd, and the checksum would no longer cover the file that actually runs.
+The host is a single file containing the page, database migrations and CLIProxyAPI (zstd-compressed inside, unpacked on first start), and the manifest of the daemons released with it. The daemons are separate files: a machine downloads the one for its platform itself. They are gzip rather than zstd or xz because a bare Linux or macOS can open gzip with nothing installed (linux-x64: 111 MB as built, 46 MB gzipped, 41 MB with zstd -9, 36 MB with xz).
+
+`bun apps/eta/scripts/build-host.ts` on its own builds a host no release knows: it builds the daemons too and lays them out in `daemon/` beside the executable, where that host serves them from.
 
 Build the same file locally with `bun run --cwd apps/client package:web && bun apps/eta/scripts/build-host.ts`; the artifact is in `apps/eta/out/host/`.
 
@@ -104,7 +108,7 @@ flatpak install --user eta-desktop-linux-x64.flatpak
 flatpak run dev.eta.client
 ```
 
-The bundle runs on `org.gnome.Platform//49` (with Flathub runtime-repo metadata embedded), so GTK 4 and WebKitGTK 6.0 come from the Flatpak runtime rather than the host OS.
+The bundle runs on `org.gnome.Platform//49` (with Flathub runtime-repo metadata embedded), so GTK 4 and WebKitGTK 6.0 come from the Flatpak runtime rather than the host OS. The Linux package is built on Ubuntu 24.04: `nsh-directories` is compiled into the shell, and a newer runner's glibc (2.43 on the current `ubuntu-latest`) is not in that runtime.
 
 - **Sandbox permissions**: uses Native Shell's minimal defaults (`--share=ipc`, `--socket=wayland`, `--socket=fallback-x11`, `--device=dri`, `--share=network`).
 - **Connecting to a host**: works seamlessly with **Connect to an existing host**, including an `eta-host` running on this machine (`http://127.0.0.1:8787`) or a remote/Tailscale host. Inside Flatpak, Eta detects the sandbox (`FLATPAK_ID` / `/app/`), disables **Run on this computer** in the connection screen, and prompts you to install `eta-host` directly on the host OS (see [Self-hosting](self-hosting.md)) so agents can reach your real workspaces, tools, and systemd user services.
@@ -112,7 +116,7 @@ The bundle runs on `org.gnome.Platform//49` (with Flathub runtime-repo metadata 
 
 ### Phone packages
 
-The phone apps get the same version as the desktop app; their build number (Android's version code) is the workflow's run number, which only grows, so a newer APK installs over an older one signed with the same key.
+The phone apps get the same version as the desktop app, except an iOS pre-release: App Store Connect rejects a hyphen in `CFBundleShortVersionString`, so `desktop-v0.1.1-rc.2` packages the IPA as `0.1.1`. Their build number (Android's version code, and the iOS build) is the workflow's run number, which only grows, so a newer APK installs over an older one signed with the same key, and each pre-release is a new TestFlight build of that short version.
 
 The packages are signed with what the repository's Actions secrets provide. Missing secrets don't fail the release; the package is built anyway and a note at the top of the release notes says how it was signed:
 
@@ -322,7 +326,7 @@ When something goes wrong, check these:
 | host output    | `~/.eta/service/io.eta.host.log`                                                         |
 | Upgrade output | `~/.eta/service/io.eta.host-upgrade.log`                                                 |
 | Service config | `~/.eta/service/io.eta.host.json`: command to run, environment variables, stop wait time |
-| Run status     | `~/.eta/service/io.eta.host.state.json`, `sc query io.eta.host`                          |
+| Run status     | `~/.eta/service/io.eta.host.state.json`, `sc.exe query io.eta.host`                      |
 | Windows logs   | Event Viewer: Windows Logs → System, Source Service Control Manager                      |
 
 ## Upgrade
@@ -487,14 +491,14 @@ rm -f ~/.eta/eta.sqlite-wal ~/.eta/eta.sqlite-shm
 systemctl --user start io.eta.host
 ```
 
-On macOS, replace the first and last lines with `launchctl bootout gui/$(id -u)/io.eta.host` and `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.eta.host.plist`. On Windows, use `sc stop io.eta.host` and `sc start io.eta.host`, swapping the files in between:
+On macOS, replace the first and last lines with `launchctl bootout gui/$(id -u)/io.eta.host` and `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.eta.host.plist`. On Windows, use `sc.exe stop io.eta.host` and `sc.exe start io.eta.host`, swapping the files in between:
 
 ```powershell
-sc stop io.eta.host
+sc.exe stop io.eta.host
 Move-Item -Force eta-host.exe.prev eta-host.exe
 Copy-Item -Force "$HOME\.eta\backups\upgrade-<time>-<old version>.sqlite" "$HOME\.eta\eta.sqlite"
 Remove-Item -Force "$HOME\.eta\eta.sqlite-wal", "$HOME\.eta\eta.sqlite-shm" -ErrorAction SilentlyContinue
-sc start io.eta.host
+sc.exe start io.eta.host
 ```
 
 Data written after the upgrade is not in the backup and will be lost on manual rollback.

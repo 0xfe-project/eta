@@ -5,6 +5,7 @@ import type {
 import type { ConversationPolicies } from "../conversations/policy";
 import type { ConversationStore } from "../conversations/store";
 import type { CaptainService } from "./service";
+import { thinkingLevelField } from "../agents/thinking";
 import { Args, productPlugin, publish } from "../wire";
 import { captainPolicy } from "./policy";
 
@@ -57,10 +58,17 @@ export function captainPlugin(deps: CaptainPluginDeps, applied: () => void) {
         })),
 
         wire.handle("captain", "setModel", async (call) => {
-          const model = new Args(call).string("model");
+          const args = new Args(call);
+          const saved = await service.setModel(
+            args.string("model"),
+            thinkingLevelField(args.nullableString("thinkingLevel")),
+          );
           return {
             result: {
-              identity: await service.setModel(model),
+              identity: saved.identity,
+              ...(saved.thinkingCleared === undefined
+                ? {}
+                : { thinkingCleared: saved.thinkingCleared }),
             },
           };
         }),

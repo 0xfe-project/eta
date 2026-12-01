@@ -17,20 +17,26 @@ import type {
 import type { Database } from "bun:sqlite";
 import type { SiteLimits } from "./artifacts/files";
 import type { LlmOptions, LlmRuntime } from "./llm/runtime";
+import type { DaemonBuilds } from "./machines/builds";
 import type { SshRunner } from "./machines/install";
+import type { TailscaleProbe } from "./machines/remote-access";
 import type {
   ManagedTunnel,
   TunnelConfig,
   TunnelSpawn,
 } from "./machines/tunnel";
 import type {
+  ChannelsTuning,
   ComposioTuning,
+  FileWatchTuning,
   McpTuning,
   Product,
   RepliesOptions,
   RoutinesOptions,
   RssTuning,
   TasksOptions,
+  WebhookTuning,
+  WebMonitorTuning,
 } from "./product";
 import type { UpgradePluginOptions } from "./upgrade/plugin";
 import type { WebOptions } from "./web/service";
@@ -53,6 +59,10 @@ import { GatewayModels } from "./llm/models";
 import { llmPlugin } from "./llm/plugin";
 import { openLlm } from "./llm/runtime";
 import { buildsIn, defaultBuilds } from "./machines/builds";
+import {
+  readTailscaleServePreference,
+  tailscaleServeNeedsGate,
+} from "./machines/remote-access";
 import { Tailscale } from "./machines/tailscale";
 import {
   normalizeTunnelPublicUrl,
@@ -62,6 +72,7 @@ import { clearMigrationInput, stageMigrationInput } from "./model-backfill";
 import { createProduct } from "./product";
 import { COMPILED } from "./resources";
 import { localOrigin } from "./running";
+import { SettingStore } from "./settings/store";
 
 interface TunnelRunnerOverrides {
   binary?: string | undefined;
@@ -109,6 +120,14 @@ export interface HostOptions {
   composio?: ComposioTuning;
   /** Test tuning for built-in RSS / Atom / JSON Feed polling triggers. */
   rss?: RssTuning;
+  /** Test tuning for the chat channels. */
+  channels?: ChannelsTuning;
+  /** Test tuning for built-in inbound webhook triggers. */
+  webhook?: WebhookTuning;
+  /** Test tuning for built-in webpage / JSON API change-monitoring triggers. */
+  webMonitor?: WebMonitorTuning;
+  /** Test tuning for built-in local file & directory change-monitoring triggers. */
+  fileWatch?: FileWatchTuning;
   /** What a published site may hold; the defaults are for real use, a test makes them small. */
   artifactLimits?: Partial<SiteLimits> | undefined;
   /**
@@ -151,13 +170,26 @@ export interface HostOptions {
    * default; `main.ts` turns it on.
    */
   tailscale?: boolean | Tailscale;
+  /** Enable Tailscale HTTPS (`tailscale serve`) on startup; forces the token gate on. */
+  tailscaleServe?: boolean;
+  /** HTTPS port for Tailscale Serve (default 443). */
+  tailscaleServePort?: number;
+  /** Tests only: override the HTTPS probe used to verify Tailscale Serve reachability. */
+  tailscaleProbe?: TailscaleProbe;
+  /** Tests only: override cloud VM detection for direct endpoint discovery. */
+  onCloudVm?: boolean;
+  /** Called whenever the dynamic token gate turns on or off at runtime. */
+  onGateChange?: (state: {
+    tokenFile: string | undefined;
+    token: string | undefined;
+  }) => void;
   /**
-   * The daemon builds this primary carries (`apps/daemon/scripts/build.ts`): `true` looks where
-   * they are kept (the checkout's `apps/daemon/out/dist`, or inside a compiled host), a string is
-   * a directory of them. Off by default, so a host made for a test leaves daemons at whatever
+   * This primary's daemon builds (`apps/daemon/scripts/build.ts`): `true` looks where they are
+   * (the checkout's `apps/daemon/out/dist`, beside a compiled host, or in its release), a string
+   * is a directory of them. Off by default, so a host made for a test leaves daemons at whatever
    * build they are; `main.ts` turns it on.
    */
-  daemonBuilds?: boolean | string;
+  daemonBuilds?: boolean | string | DaemonBuilds;
   /**
    * Managed `cloudflared` tunnel for Tailscale-free remote HTTPS access: `true` starts a Quick
    * Tunnel, or pass `{ mode: "quick" | "named", ... }` (with optional test overrides). Enabling
@@ -227,6 +259,8 @@ export async function startHost(options: HostOptions): Promise<Host> {
     tokenFile: options.tokenFile,
     requireToken: tunnelOption !== undefined,
     allowOrigins: options.allowOrigins,
+    forceGate: options.tailscaleServe === true,
+    onGateChange: options.onGateChange,
   });
   if (options.publicUrl !== undefined) access.allowOrigin(options.publicUrl);
   if (tunnelOption?.mode === "named" && tunnelOption.publicUrl !== undefined) {
@@ -251,6 +285,19 @@ export async function startHost(options: HostOptions): Promise<Host> {
     } finally {
       clearMigrationInput(db);
     }
+    const persistedTailscaleServe = readTailscaleServePreference(
+      new SettingStore(db),
+    );
+    const startupTailscaleServe =
+      options.tailscaleServe === true || persistedTailscaleServe.enabled;
+    const startupTailscaleServePort =
+      options.tailscaleServePort ?? persistedTailscaleServe.port;
+    // Security invariant: if Tailscale HTTPS is enabled (via CLI or persisted preference), or a
+    // route this host published may still be live, turn on the Token Gate BEFORE opening the HTTP
+    // listener so traffic proxied from Tailscale Serve is never unauthenticated.
+    if (startupTailscaleServe || tailscaleServeNeedsGate(new SettingStore(db)))
+      access.setDynamicGate(true);
+
     const warn = options.warn ?? ((message: string) => console.warn(message));
     const acp =
       options.acp === false
@@ -294,7 +341,13 @@ export async function startHost(options: HostOptions): Promise<Host> {
       artifactLimits: options.artifactLimits,
       publicUrl: options.publicUrl,
       tunnelUrl: () => activeTunnelUrl,
-      accessToken: access.token,
+      access,
+      tailscaleServe: {
+        enabled: startupTailscaleServe,
+        port: startupTailscaleServePort,
+        probe: options.tailscaleProbe,
+      },
+      onCloudVm: options.onCloudVm,
       ...(options.web === undefined || options.web === false
         ? {}
         : { web: options.web === true ? {} : options.web }),
@@ -321,13 +374,23 @@ export async function startHost(options: HostOptions): Promise<Host> {
             daemonBuilds:
               options.daemonBuilds === true
                 ? defaultBuilds(options.dataDir)
-                : buildsIn(options.daemonBuilds),
+                : typeof options.daemonBuilds === "string"
+                  ? buildsIn(options.daemonBuilds)
+                  : options.daemonBuilds,
           }),
       ...(options.ssh === undefined ? {} : { ssh: options.ssh }),
       ...(options.upgrade === undefined ? {} : { upgrade: options.upgrade }),
       ...(options.mcp === undefined ? {} : { mcp: options.mcp }),
       ...(options.composio === undefined ? {} : { composio: options.composio }),
       ...(options.rss === undefined ? {} : { rss: options.rss }),
+      ...(options.channels === undefined ? {} : { channels: options.channels }),
+      ...(options.webhook === undefined ? {} : { webhook: options.webhook }),
+      ...(options.webMonitor === undefined
+        ? {}
+        : { webMonitor: options.webMonitor }),
+      ...(options.fileWatch === undefined
+        ? {}
+        : { fileWatch: options.fileWatch }),
     });
     const web = createWebRoutes(options.webDir);
     server = await assembleServer({
@@ -378,6 +441,16 @@ export async function startHost(options: HostOptions): Promise<Host> {
     });
     try {
       await product.mount(server);
+      // Not awaited: the gate is already on, and a failing reconcile (a certificate still being
+      // issued, an unreachable tailnet) can take over a minute; the host must not wait for it.
+      // `product.remoteAccess.idle()` settles when it is done.
+      product.remoteAccess
+        .reconcileStartup({ persist: options.tailscaleServe === true })
+        .catch((error: unknown) =>
+          warn(
+            `[eta] Tailscale HTTPS reconcile failed: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        );
       // Start the tunnel once the HTTP server is listening and mounted so the bound port (including
       // `--port 0`) is live and ready to receive forwarded traffic.
       if (tunnelOption !== undefined) {
@@ -433,6 +506,9 @@ export async function startHost(options: HostOptions): Promise<Host> {
       }
     } catch (error) {
       await tunnel?.stop();
+      activeTunnelUrl = undefined;
+      revokeQuickTunnelOrigin?.();
+      revokeQuickTunnelOrigin = undefined;
       await llm?.close();
       await product.close();
       await server.close();
@@ -449,7 +525,9 @@ export async function startHost(options: HostOptions): Promise<Host> {
     hostname,
     dataDir: options.dataDir,
     webDir: options.webDir,
-    tokenFile: access.tokenFile,
+    get tokenFile() {
+      return access.tokenFile;
+    },
     get tunnelUrl() {
       return activeTunnelUrl;
     },

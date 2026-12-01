@@ -10,6 +10,8 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type {
   AgentRuntimeAccount,
   AgentRuntimeInfo,
+  InteractionView,
+  MessageView,
   PrivateNetworkConfig,
   RoutinesStatus,
 } from "@eta/client-contracts";
@@ -25,22 +27,35 @@ import type {
   WireService,
 } from "@eta/server";
 import type { Database } from "bun:sqlite";
+import type { Access } from "./access";
 import type { SiteLimits } from "./artifacts/files";
+import type { ChannelFile } from "./channels/adapter";
+import type { PromptIn } from "./channels/decisions";
+import type { DiscordOptions } from "./channels/discord";
+import type { ChannelFetch } from "./channels/service";
+import type { StoredTarget } from "./channels/store";
 import type { DaemonBuilds } from "./machines/builds";
 import type { SshRunner } from "./machines/install";
+import type { TailscaleProbe } from "./machines/remote-access";
 import type { MachineRecord } from "./machines/store";
 import type { Tailscale } from "./machines/tailscale";
+import type { FileWatchFn, FileWatchFs } from "./routines/file-watch-triggers";
 import type { RssFetch } from "./routines/rss-triggers";
+import type { WebMonitorFetch } from "./routines/web-monitor-triggers";
 import type { SessionHooks } from "./session-hooks";
+import type { TaskRecord } from "./tasks/store";
 import type { UpgradePluginOptions } from "./upgrade/plugin";
 import type { WebOptions } from "./web/service";
+import { readFile } from "node:fs/promises";
 import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
+import { WELL_KNOWN_HOST_PATH } from "@eta/client-contracts";
 import { kernelOn, thinkingLevelsFor } from "@eta/core";
 import { parseModelId, peerAddressOf, redactionMiddleware } from "@eta/server";
 import { acpPlugin } from "./acp/plugin";
 import { AcpService } from "./acp/service";
 import { deleteAgent } from "./agents/delete";
+import { ensureHome } from "./agents/home";
 import { agentsPlugin } from "./agents/plugin";
 import { AgentStore } from "./agents/store";
 import { approvalMiddleware } from "./approval-middleware";
@@ -56,11 +71,19 @@ import { CaptainAudit } from "./captain/audit";
 import { CaptainMemory } from "./captain/memory";
 import { repairCaptainToolPin } from "./captain/pin";
 import { captainPlugin } from "./captain/plugin";
+import { CAPTAIN_KIND } from "./captain/policy";
 import { redactToolResult } from "./captain/redact";
 import { CaptainService } from "./captain/service";
 import { CaptainStore } from "./captain/store";
 import { CaptainSupervisor } from "./captain/supervisor";
 import { captainSessionTools } from "./captain/tools";
+import { createDecisions } from "./channels/decisions";
+import { createDiscordAdapter } from "./channels/discord";
+import { channelsPlugin } from "./channels/plugin";
+import { ChannelService } from "./channels/service";
+import { ChannelStore } from "./channels/store";
+import { createTelegramAdapter } from "./channels/telegram";
+import { createWeixinAdapter } from "./channels/weixin";
 import {
   AttachmentStore,
   createAttachmentRoutes,
@@ -72,6 +95,7 @@ import {
   RESTART_TEXT,
 } from "./conversations/engine";
 import { groupPolicy } from "./conversations/group-policy";
+import { createGroup, groupNamed } from "./conversations/groups";
 import { conversationsPlugin } from "./conversations/plugin";
 import { ConversationPolicies } from "./conversations/policy";
 import { ConversationStore } from "./conversations/store";
@@ -84,6 +108,7 @@ import { MachineHub } from "./machines/hub";
 import { sshRunner } from "./machines/install";
 import { SessionMirrors } from "./machines/mirror";
 import { machinesPlugin } from "./machines/plugin";
+import { RemoteAccess } from "./machines/remote-access";
 import { RemotePlace } from "./machines/remote-place";
 import { RemoteSessionsRouter } from "./machines/remote-sessions";
 import { previewRemoveMachine, removeMachine } from "./machines/remove";
@@ -92,6 +117,7 @@ import { transportOn } from "./machines/shell";
 import { MachineStore } from "./machines/store";
 import { mcpPlugin } from "./mcp/plugin";
 import { McpService } from "./mcp/service";
+import { notificationsPlugin } from "./notifications/plugin";
 import { MachinePlaces, wireFailure } from "./places/on-machine";
 import { placesPlugin } from "./places/plugin";
 import { PlaceStore } from "./places/store";
@@ -106,6 +132,13 @@ import { Plugins } from "./plugins/service";
 import { pluginSessionTools } from "./plugins/tools";
 import { projectsPlugin } from "./projects/plugin";
 import { ProjectStore } from "./projects/store";
+import {
+  EtaEventBus,
+  EtaEventsTriggerProvider,
+  TASK_RUN_FINISHED_TRIGGER,
+  TASK_STATUS_CHANGED_TRIGGER,
+} from "./routines/eta-events-triggers";
+import { FileWatchTriggerProvider } from "./routines/file-watch-triggers";
 import { routinesPlugin } from "./routines/plugin";
 import { RssTriggerProvider } from "./routines/rss-triggers";
 import { INTERRUPTED, RoutineRunner } from "./routines/runner";
@@ -113,6 +146,8 @@ import { Scheduler } from "./routines/scheduler";
 import { RoutineService } from "./routines/service";
 import { RoutineStore } from "./routines/store";
 import { TriggerHub } from "./routines/triggers";
+import { WebMonitorTriggerProvider } from "./routines/web-monitor-triggers";
+import { WebhookTriggerProvider } from "./routines/webhook-triggers";
 import { loadSecretKey } from "./secret";
 import { combineSessionHooks } from "./session-hooks";
 import { conversationOf, ownerOf, sessionKeyOf } from "./session-owner";
@@ -133,7 +168,7 @@ import { taskSessionTools } from "./tasks/tools";
 import { TaskUsageStore } from "./tasks/usage";
 import { workspaceChooser } from "./tasks/workspace";
 import { busyAgents } from "./upgrade/database";
-import { upgradePlugin, upgradeRoutes } from "./upgrade/plugin";
+import { upgradePlugin, upgradeRoutes, upstreamOf } from "./upgrade/plugin";
 import { usagePlugin } from "./usage/plugin";
 import { entryOf } from "./usage/recorder";
 import { UsageStore } from "./usage/store";
@@ -189,6 +224,59 @@ export interface RssTuning {
   backoffMaxMs?: number | undefined;
 }
 
+/** Test-only overrides for the chat channels' HTTP transport and readers. */
+export interface ChannelsTuning {
+  fetch?: ChannelFetch | undefined;
+  /** Another server in place of Telegram's. */
+  apiBase?: string | undefined;
+  /** Deadlines of the WeChat reader: its long poll, and the first check of a token. */
+  weixin?: { longPollMs?: number | undefined; probeMs?: number | undefined };
+  /** The Discord reader: how its Gateway connection is opened, and its waits. */
+  discord?: DiscordOptions | undefined;
+  /** The deadline of one request of a WeChat QR login. */
+  weixinLoginPollMs?: number | undefined;
+  allowPrivateNetwork?: boolean | undefined;
+  timeoutMs?: number | undefined;
+  now?: (() => number) | undefined;
+  timer?: boolean | undefined;
+  backoffBaseMs?: number | undefined;
+  backoffMaxMs?: number | undefined;
+  longPollSeconds?: number | undefined;
+}
+
+/** Test-only overrides for `WebhookTriggerProvider` inbound limits and clock. */
+export interface WebhookTuning {
+  now?: (() => number) | undefined;
+  maxBodyBytes?: number | undefined;
+  rateLimitMax?: number | undefined;
+  rateLimitWindowMs?: number | undefined;
+}
+
+/** Test-only overrides for `WebMonitorTriggerProvider` polling and HTTP transport. */
+export interface WebMonitorTuning {
+  fetch?: WebMonitorFetch | undefined;
+  allowPrivateNetwork?: boolean | undefined;
+  timeoutMs?: number | undefined;
+  maxBytes?: number | undefined;
+  now?: (() => number) | undefined;
+  timer?: boolean | undefined;
+  backoffBaseMs?: number | undefined;
+  backoffMaxMs?: number | undefined;
+}
+
+/** Test-only overrides for `FileWatchTriggerProvider` filesystem watching and fallback polling. */
+export interface FileWatchTuning {
+  now?: (() => number) | undefined;
+  timer?: boolean | undefined;
+  home?: string | undefined;
+  platform?: NodeJS.Platform | undefined;
+  maxFiles?: number | undefined;
+  watch?: FileWatchFn | false | undefined;
+  fs?: FileWatchFs | undefined;
+  backoffBaseMs?: number | undefined;
+  backoffMaxMs?: number | undefined;
+}
+
 /** What a test sets to move a reply's stop along; a real host leaves it alone. */
 export interface RepliesOptions {
   /** How long a run told to stop has before its reply is stopped without it (5 seconds). */
@@ -212,9 +300,13 @@ export interface Product {
   readonly draftExpirer: TaskDraftExpirer;
   /** The links to other machines. */
   readonly hub: MachineHub;
+  /** Remote access & Tailscale HTTPS controller for this primary host. */
+  readonly remoteAccess: RemoteAccess;
   /** El Capitan's product service and its supervisor. */
   readonly captain: CaptainService;
   readonly captainSupervisor: CaptainSupervisor;
+  /** The chat channels; `tick()` runs one round of their readers. */
+  readonly channels: ChannelService;
   /** The routines' clock; `tick()` makes it look. */
   readonly scheduler: Scheduler;
   /** The routines: their rows and rules (`service.store`), trigger hub, and the runs Captain does. */
@@ -285,8 +377,20 @@ export function createProduct(options: {
   publicUrl?: string | undefined;
   /** The host's active managed tunnel HTTPS URL, when running and known. */
   tunnelUrl?: (() => string | undefined) | undefined;
-  /** The token the gate asks for, when there is a gate. */
+  /** The host's access gate, when managed by `startHost`. */
+  access?: Access | undefined;
+  /** The token the gate asks for, when there is a gate (fallback when `access` is omitted). */
   accessToken?: string | undefined;
+  /** Initial Tailscale Serve preference/overrides from CLI flags or tests. */
+  tailscaleServe?:
+    | {
+        enabled?: boolean | undefined;
+        port?: number | undefined;
+        probe?: TailscaleProbe | undefined;
+      }
+    | undefined;
+  /** Tests only: override cloud VM detection for direct endpoint discovery. */
+  onCloudVm?: boolean | undefined;
   /**
    * `web_fetch` and `web_search`, run in this process. Absent means neither tool; `{}` is both,
    * searching with the SearXNG the host runs itself where a prebuilt one exists.
@@ -320,6 +424,14 @@ export function createProduct(options: {
   composio?: ComposioTuning | undefined;
   /** Test tuning for built-in RSS / Atom / JSON Feed polling triggers. */
   rss?: RssTuning | undefined;
+  /** Test tuning for the chat channels. */
+  channels?: ChannelsTuning | undefined;
+  /** Test tuning for built-in inbound webhook triggers. */
+  webhook?: WebhookTuning | undefined;
+  /** Test tuning for built-in webpage / JSON API change-monitoring triggers. */
+  webMonitor?: WebMonitorTuning | undefined;
+  /** Test tuning for built-in local file & directory change-monitoring triggers. */
+  fileWatch?: FileWatchTuning | undefined;
 }): Product {
   const { db, dataDir, warn } = options;
   const captainOn = options.captain !== false;
@@ -392,7 +504,11 @@ export function createProduct(options: {
   };
   // Routines are Captain's: a run is a new Captain session, and with Captain off nothing runs.
   // Captain and the engine are made further down; they are read from here when a run needs them.
-  const made: { captain?: CaptainService; engine?: Engine } = {};
+  const made: {
+    captain?: CaptainService;
+    engine?: Engine;
+    channels?: ChannelService;
+  } = {};
   const routineStatus = (): RoutinesStatus => {
     const identity = captainOn ? made.captain?.identity() : undefined;
     if (identity === undefined)
@@ -524,6 +640,7 @@ export function createProduct(options: {
       ? {}
       : { maxBatch: options.routines.maxBatch }),
   });
+  const secretKey = loadSecretKey(dataDir);
   const rssTriggers = new RssTriggerProvider({
     settings: new SettingStore(db),
     now: options.rss?.now ?? now,
@@ -546,7 +663,84 @@ export function createProduct(options: {
       ? {}
       : { backoffMaxMs: options.rss.backoffMaxMs }),
   });
+  const webhookTriggers = new WebhookTriggerProvider({
+    settings: new SettingStore(db),
+    secretKey,
+    publicUrl: options.publicUrl,
+    now: options.webhook?.now ?? now,
+    warn,
+    ...(options.webhook?.maxBodyBytes === undefined
+      ? {}
+      : { maxBodyBytes: options.webhook.maxBodyBytes }),
+    ...(options.webhook?.rateLimitMax === undefined
+      ? {}
+      : { rateLimitMax: options.webhook.rateLimitMax }),
+    ...(options.webhook?.rateLimitWindowMs === undefined
+      ? {}
+      : { rateLimitWindowMs: options.webhook.rateLimitWindowMs }),
+  });
+  const webMonitorTriggers = new WebMonitorTriggerProvider({
+    settings: new SettingStore(db),
+    now: options.webMonitor?.now ?? now,
+    timer: options.webMonitor?.timer ?? options.routines?.timer ?? true,
+    warn,
+    ...(options.webMonitor?.fetch === undefined
+      ? {}
+      : { fetch: options.webMonitor.fetch }),
+    ...(options.webMonitor?.allowPrivateNetwork === undefined
+      ? {}
+      : { allowPrivateNetwork: options.webMonitor.allowPrivateNetwork }),
+    ...(options.webMonitor?.timeoutMs === undefined
+      ? {}
+      : { timeoutMs: options.webMonitor.timeoutMs }),
+    ...(options.webMonitor?.maxBytes === undefined
+      ? {}
+      : { maxBytes: options.webMonitor.maxBytes }),
+    ...(options.webMonitor?.backoffBaseMs === undefined
+      ? {}
+      : { backoffBaseMs: options.webMonitor.backoffBaseMs }),
+    ...(options.webMonitor?.backoffMaxMs === undefined
+      ? {}
+      : { backoffMaxMs: options.webMonitor.backoffMaxMs }),
+  });
+  const fileWatchTriggers = new FileWatchTriggerProvider({
+    settings: new SettingStore(db),
+    now: options.fileWatch?.now ?? now,
+    timer: options.fileWatch?.timer ?? options.routines?.timer ?? true,
+    home: options.fileWatch?.home ?? options.home,
+    warn,
+    ...(options.fileWatch?.platform === undefined
+      ? {}
+      : { platform: options.fileWatch.platform }),
+    ...(options.fileWatch?.maxFiles === undefined
+      ? {}
+      : { maxFiles: options.fileWatch.maxFiles }),
+    ...(options.fileWatch?.watch === undefined
+      ? {}
+      : { watch: options.fileWatch.watch }),
+    ...(options.fileWatch?.fs === undefined
+      ? {}
+      : { fs: options.fileWatch.fs }),
+    ...(options.fileWatch?.backoffBaseMs === undefined
+      ? {}
+      : { backoffBaseMs: options.fileWatch.backoffBaseMs }),
+    ...(options.fileWatch?.backoffMaxMs === undefined
+      ? {}
+      : { backoffMaxMs: options.fileWatch.backoffMaxMs }),
+  });
+  const etaEventBus = new EtaEventBus({ warn });
+  const etaEventsTriggers = new EtaEventsTriggerProvider({
+    bus: etaEventBus,
+    conversations,
+    agents,
+    now,
+    warn,
+  });
   triggerHub.register(rssTriggers);
+  triggerHub.register(webhookTriggers);
+  triggerHub.register(webMonitorTriggers);
+  triggerHub.register(fileWatchTriggers);
+  triggerHub.register(etaEventsTriggers);
   runner.setRunFinishedListener((routineId) =>
     triggerHub.onRunFinished(routineId),
   );
@@ -561,6 +755,22 @@ export function createProduct(options: {
   // Other machines. What the primary does for them needs the server (its models) and the
   // product's own hooks and tables, none of which exist yet, so it reads them when asked.
   let running: AssembledServer | undefined;
+  const remoteAccess = new RemoteAccess({
+    settings: new SettingStore(db),
+    hostname: options.hostname ?? "127.0.0.1",
+    port: () => running?.server.port ?? 0,
+    hostId: () => machines.primary()?.id,
+    publicUrl: options.publicUrl,
+    tunnelUrl: options.tunnelUrl,
+    tailscale: options.tailscale,
+    access: options.access,
+    initialEnabled: options.tailscaleServe?.enabled,
+    initialPort: options.tailscaleServe?.port,
+    probe: options.tailscaleServe?.probe,
+    onCloudVm: options.onCloudVm,
+    changed: () => wire?.pushNow("machines"),
+    warn,
+  });
   const later: {
     taskRunner?: TaskRunner;
     captainSupervisor?: CaptainSupervisor;
@@ -570,6 +780,9 @@ export function createProduct(options: {
     mcp?: McpService;
   } = {};
   const placeStore = new PlaceStore(db);
+  // A released host sends machines to its release for the daemon: the one the settings name.
+  const upgradeSettings = new SettingStore(db);
+  options.daemonBuilds?.follow(() => upstreamOf(upgradeSettings));
   const hub = new MachineHub({
     machines,
     changed: () => {
@@ -633,7 +846,6 @@ export function createProduct(options: {
     ...(options.places === undefined ? {} : { local: options.places }),
   });
   const mirrors = new SessionMirrors(hub, (id) => machines.get(id)?.name);
-  const secretKey = loadSecretKey(dataDir);
   const mcp = new McpService({
     db,
     key: secretKey,
@@ -718,6 +930,7 @@ export function createProduct(options: {
     agents,
     artifactsOf,
     changed,
+    warn,
   });
   const inbox = new Inbox({
     interactions,
@@ -725,6 +938,8 @@ export function createProduct(options: {
     timeline,
     changed: () => {
       wire?.pushNow("inbox");
+      // The notifications are the same questions, said for outside the app: they move with them.
+      wire?.pushNow("notifications");
       captainChangeObserver?.();
     },
     warn,
@@ -741,10 +956,199 @@ export function createProduct(options: {
   // Reading the web: pages and searches, for every session that has the tools.
   const web =
     options.web === undefined ? undefined : new Web({ ...options.web, warn });
+  // Where a channel that writes into this conversation is bound: Captain's own, or the group.
+  const channelTargetOf = (
+    conversationId: string | null,
+  ): StoredTarget | undefined => {
+    const conversation =
+      conversationId === null ? undefined : conversations.get(conversationId);
+    if (conversation === undefined) return undefined;
+    return conversation.kind === "captain"
+      ? { kind: "captain" }
+      : { kind: "group", id: conversation.id };
+  };
+  // The name of the agent that wrote a reply, as it is now when the words go out; with none, they go unnamed.
+  const speakerOf = (replyId: string): string | undefined => {
+    const agentId = timeline.get(replyId)?.agentId;
+    return (
+      (agentId == null ? undefined : agents.get(agentId)?.name.trim()) ||
+      undefined
+    );
+  };
+  // A reply that answers a message a channel wrote (its thread's root carries `data.channel`, which
+  // only the host writes) goes back to that message's sender. Anything else goes nowhere.
+  const channelOf = (run: {
+    replyId: string;
+    conversationId: string;
+  }):
+    | {
+        target: StoredTarget;
+        to: { channelId: string; senderId: string; chat?: string };
+        speaker: string | undefined;
+      }
+    | undefined => {
+    const reply = timeline.get(run.replyId);
+    const root =
+      reply?.rootMessageId == null
+        ? undefined
+        : timeline.get(reply.rootMessageId);
+    const mark = root?.author === "system" ? root.data.channel : undefined;
+    const target = channelTargetOf(run.conversationId);
+    if (typeof mark !== "object" || mark === null || target === undefined)
+      return undefined;
+    const { channelId, senderId, chat } = mark as {
+      channelId?: unknown;
+      senderId?: unknown;
+      chat?: unknown;
+    };
+    if (typeof channelId !== "string" || typeof senderId !== "string")
+      return undefined;
+    return {
+      target,
+      to: {
+        channelId,
+        senderId,
+        ...(typeof chat === "string" ? { chat } : {}),
+      },
+      speaker: speakerOf(run.replyId),
+    };
+  };
+  // An agent's words go back to the sender they answer, and to every sender of the channels that
+  // mirror this conversation (the sender they answer has them already, and is skipped there).
+  const sayToChannels = async (run: {
+    replyId: string;
+    conversationId: string;
+    said: string;
+  }): Promise<void> => {
+    const channels = made.channels;
+    if (channels === undefined) return;
+    const block = `${run.replyId}:text`;
+    const via = channelOf(run);
+    if (via !== undefined)
+      await channels.reply(via.target, via.to, run.said, via.speaker, block);
+    const target = channelTargetOf(run.conversationId);
+    if (target !== undefined)
+      await channels.mirrorText(
+        target,
+        block,
+        run.said,
+        speakerOf(run.replyId),
+      );
+  };
+  // A file an agent sent: to the sender its words would go to; and to every sender of the channels
+  // that mirror this conversation, which also makes up for a send to that sender that did not work.
+  const channelFile = async (run: {
+    replyId: string;
+    conversationId: string;
+    messageId: string;
+    file: ChannelFile;
+    caption: string;
+  }): Promise<string> => {
+    const channels = made.channels;
+    const block = `${run.messageId}:file`;
+    const via = channelOf(run);
+    let said =
+      "Not sent to a chat app: this turn was not started by a message from one.";
+    if (via !== undefined && channels !== undefined) {
+      const outcome = await channels.sendFile(
+        via.target,
+        via.to,
+        run.file,
+        run.caption,
+        via.speaker,
+        block,
+      );
+      said = outcome.sent
+        ? via.to.chat === undefined
+          ? `Also sent to the sender's direct chat on ${outcome.via}.`
+          : `Also sent to the channel it came from on ${outcome.via}.`
+        : `Not sent to the chat app: ${outcome.reason}.`;
+    }
+    const target = channelTargetOf(run.conversationId);
+    const mirrored =
+      channels === undefined || target === undefined
+        ? 0
+        : await channels.mirrorFile(
+            target,
+            block,
+            run.file,
+            run.caption,
+            speakerOf(run.replyId),
+          );
+    return mirrored === 0
+      ? said
+      : `${said} Mirrored to ${mirrored} chat account${mirrored === 1 ? "" : "s"}.`;
+  };
+  // What a person wrote goes to every sender of the channels that mirror this conversation: the
+  // words, then each file. A person is the user in eta (author "user") or a sender of a channel (a
+  // "system" row with `data.channel`, which only the host writes); a channel's own sender is not
+  // sent it back. Other rows (cards, Captain's, reviews) are not. A held message gets here when a
+  // lane takes it, not when it is written.
+  const userSaid = async (message: MessageView): Promise<void> => {
+    const channels = made.channels;
+    const target = channelTargetOf(message.conversationId);
+    if (channels === undefined || target === undefined) return;
+    const mark = message.author === "system" ? message.data.channel : undefined;
+    const via =
+      typeof mark === "object" && mark !== null
+        ? (mark as {
+            channelId?: unknown;
+            platform?: unknown;
+            senderName?: unknown;
+          })
+        : undefined;
+    const from =
+      message.author === "user"
+        ? ({ eta: true } as const)
+        : typeof via?.channelId === "string" &&
+            typeof via.platform === "string" &&
+            typeof via.senderName === "string"
+          ? {
+              channelId: via.channelId,
+              platform: via.platform,
+              name: via.senderName,
+            }
+          : undefined;
+    if (from === undefined) return;
+    // A channel's text starts with the host's header line and an empty line; the words follow.
+    const body =
+      "eta" in from
+        ? message.text
+        : message.text.slice(
+            message.text.includes("\n\n")
+              ? message.text.indexOf("\n\n") + 2
+              : 0,
+          );
+    const files = attachments.carried(message.data).map((record) => {
+      // Read once, however many senders it goes to; a file that is gone fails each of them alike.
+      let bytes: Promise<ChannelFile> | undefined;
+      return {
+        name: record.name,
+        load: () =>
+          (bytes ??= readFile(attachments.pathOf(record)).then((data) => ({
+            name: record.name,
+            contentType: record.contentType,
+            bytes: new Uint8Array(data),
+          }))),
+      };
+    });
+    await channels.mirrorUser(target, message.id, from, body, files);
+  };
+  // The sender of a channel message sees "typing" from when its reply starts until it ends, whatever way.
+  const typing = new Map<string, () => void>();
   const runHooks = combineRunHooks([
     {
+      started: (run) => {
+        const via = channelOf(run);
+        if (via === undefined || made.channels === undefined) return;
+        typing.set(run.replyId, made.channels.typing(via.target, via.to));
+      },
       afterRun: (run) => {
-        if (run.status === "done") made.captain?.replyEnded(run.replyId);
+        typing.get(run.replyId)?.();
+        typing.delete(run.replyId);
+        if (run.status !== "done") return;
+        made.captain?.replyEnded(run.replyId);
+        return sayToChannels(run);
       },
     },
   ]);
@@ -770,6 +1174,8 @@ export function createProduct(options: {
         captainStore.latestPrompt("global", "base")?.version ?? 0
       }`,
     runHooks,
+    channelFile,
+    messaged: userSaid,
   });
   // The executors of tasks: a fresh session of the agent that made a task for each run, on the
   // machine of the task's project.
@@ -842,6 +1248,14 @@ export function createProduct(options: {
       }
     },
     routines: routineService,
+    channels: () => made.channels,
+    modelLevels: (model) => {
+      const models = running?.models;
+      if (models === undefined) return undefined;
+      const { provider, modelId } = parseModelId(model);
+      const found = models.getModel(provider, modelId);
+      return found === undefined ? undefined : thinkingLevelsFor(found);
+    },
   });
   made.captain = captain;
   made.engine = engine;
@@ -863,6 +1277,121 @@ export function createProduct(options: {
     changed: () => wire?.pushNow("captain"),
   });
   later.captainSupervisor = captainSupervisor;
+  // Chat channels: direct messages from people on a channel's list, written into a conversation
+  // as rows of the system (never of the user) that say where they came from.
+  const answerCaptainInbox: Parameters<
+    typeof captainSessionTools
+  >[0]["answerInbox"] = async (interactionId, response) =>
+    await inbox.answerWith(
+      interactionId,
+      response,
+      async (sessionId, questionId, value) => {
+        const machine = router.machineOf(sessionId);
+        if (machine !== undefined) {
+          const result = (await router.forward("answer", {
+            session: sessionId,
+            questionId,
+            response: value,
+          })) as { answered?: unknown } | undefined;
+          return result?.answered === true;
+        }
+        const managed = await running?.sessions.session(sessionId);
+        return managed?.session.ask?.answer(questionId, value) === true;
+      },
+    );
+
+  const channelDecisions = createDecisions({
+    board,
+    timeline,
+    inbox,
+    proposals: {
+      pending: (conversationId) => captain.pendingProposals(conversationId),
+      decide: async (operationId, decision) =>
+        await captain.decideOperation(operationId, decision),
+    },
+    agentName: (agentId) => agents.get(agentId)?.name,
+    answer: async (interactionId, response) =>
+      await answerCaptainInbox(interactionId, response),
+  });
+  const channels = new ChannelService({
+    store: new ChannelStore(db, secretKey, options.channels?.now ?? now),
+    adapters: [
+      createTelegramAdapter({
+        longPollSeconds: options.channels?.longPollSeconds,
+        apiBase: options.channels?.apiBase,
+      }),
+      createWeixinAdapter(options.channels?.weixin),
+      createDiscordAdapter(options.channels?.discord),
+    ],
+    group: (id) => {
+      const conversation = conversations.get(id);
+      return conversation === undefined || conversation.kind !== "group"
+        ? undefined
+        : { name: conversation.name, usable: !conversation.archived };
+    },
+    captain: async () =>
+      captainOn ? (await captain.conversation()).conversationId : undefined,
+    // The group of a channel nobody gave a target: Captain alone, in Captain's own project, which
+    // always exists. With Captain the only member it is the steward, so what is written there wakes it.
+    makeGroup: async ({ name }) => {
+      if (!captainOn)
+        throw new Error(
+          "Captain is off, so a group for the channel cannot be made; choose a group",
+        );
+      const { agent } = await captain.conversation();
+      const project = ensureHome({ dataDir, machines, projects }, agent);
+      if (groupNamed(conversations, project.id, name) !== undefined)
+        throw new Error(
+          `a group named "${name}" already exists; choose it as the target, or give the channel another name`,
+        );
+      const group = createGroup(
+        { agents, machines, projects, conversations },
+        { projectId: project.id, agentIds: [agent.id], name },
+      );
+      created(group.id);
+      changed([group.id]);
+      return group.id;
+    },
+    members: (groupId) =>
+      conversations.participants(groupId).flatMap((participant) => {
+        const agent = agents.get(participant.agentId);
+        return agent === undefined ? [] : [{ id: agent.id, name: agent.name }];
+      }),
+    deliver: async (input) => {
+      const files: string[] = [];
+      for (const image of input.images)
+        files.push(
+          (
+            await attachments.save(
+              { conversationId: input.conversationId },
+              image,
+            )
+          ).id,
+        );
+      await engine.send({
+        conversationId: input.conversationId,
+        text: input.text,
+        author: "system",
+        data: input.data,
+        mentions: input.mentions,
+        mode: "queue",
+        clientId: input.clientId,
+        attachments: files,
+      });
+    },
+    decisions: channelDecisions,
+    changed: () => wire?.pushNow("channels"),
+    warn,
+    now: options.channels?.now ?? now,
+    timer: options.channels?.timer ?? options.routines?.timer ?? true,
+    fetch: options.channels?.fetch,
+    allowPrivateNetwork: options.channels?.allowPrivateNetwork,
+    timeoutMs: options.channels?.timeoutMs,
+    backoffBaseMs: options.channels?.backoffBaseMs,
+    backoffMaxMs: options.channels?.backoffMaxMs,
+    weixinLoginPollMs: options.channels?.weixinLoginPollMs,
+  });
+  made.channels = channels;
   captainChangeObserver = () => {
     captainSupervisor.requestTick();
     triggerHub.captainChanged();
@@ -871,6 +1400,84 @@ export function createProduct(options: {
     captain.refreshAssignments();
     captainSupervisor.requestTick();
     wire?.pushNow("captain");
+  });
+  // Where a task was proposed and who made it, for the events the routines filter on.
+  const taskOriginOf = (task: TaskRecord | undefined) => {
+    const originId = task?.originConversationId ?? null;
+    const group = originId === null ? undefined : conversations.get(originId);
+    const creator = task?.createdBy.agentId ?? null;
+    return {
+      groupId: group?.id ?? null,
+      groupName: group?.name ?? null,
+      groupKind:
+        group === undefined
+          ? null
+          : group.kind === CAPTAIN_KIND
+            ? ("captain" as const)
+            : ("group" as const),
+      creator,
+      creatorName:
+        creator === null ? null : (agents.get(creator)?.name ?? null),
+    };
+  };
+  board.onStatusChange((change) => {
+    const assigneeId = executorOf(change.task);
+    const assigneeName =
+      assigneeId === null ? null : (agents.get(assigneeId)?.name ?? null);
+    const occurredAt = now();
+    etaEventBus.emit({
+      type: TASK_STATUS_CHANGED_TRIGGER,
+      eventId: `task-status:${change.task.id}:${crypto.randomUUID()}`,
+      occurredAt,
+      payload: {
+        taskId: change.task.id,
+        number: change.task.number,
+        title: change.task.title,
+        from: change.from,
+        to: change.to,
+        assignee: assigneeId,
+        assigneeName,
+        ...taskOriginOf(change.task),
+        actor: change.actor,
+        reason: change.reason,
+        occurredAt,
+      },
+    });
+  });
+  taskRunner.onRunFinished(({ run, task }) => {
+    if (
+      run.status !== "completed" &&
+      run.status !== "failed" &&
+      run.status !== "interrupted"
+    ) {
+      return;
+    }
+    const assigneeId =
+      run.agentId ?? (task === undefined ? null : executorOf(task));
+    const assigneeName =
+      assigneeId === null ? null : (agents.get(assigneeId)?.name ?? null);
+    const occurredAt = run.finishedAt ?? now();
+    etaEventBus.emit({
+      type: TASK_RUN_FINISHED_TRIGGER,
+      eventId: `task-run:${run.id}:finished`,
+      occurredAt,
+      payload: {
+        taskId: run.taskId,
+        number: task?.number ?? 0,
+        title: task?.title ?? "",
+        runId: run.id,
+        status: run.status,
+        reason: run.error,
+        errorCode: run.errorCode,
+        agentId: run.agentId,
+        assignee: assigneeId,
+        assigneeName,
+        ...taskOriginOf(task),
+        startedAt: run.startedAt,
+        finishedAt: run.finishedAt,
+        occurredAt,
+      },
+    });
   });
   // Nothing is running yet, so the runs the last process left going cannot be.
   taskRunner.recover();
@@ -911,27 +1518,6 @@ export function createProduct(options: {
   const artifactRoutes = createArtifactRoutes(artifacts);
   const attachmentRoutes = createAttachmentRoutes(attachments);
 
-  const answerCaptainInbox: Parameters<
-    typeof captainSessionTools
-  >[0]["answerInbox"] = async (interactionId, response) =>
-    await inbox.answerWith(
-      interactionId,
-      response,
-      async (sessionId, questionId, value) => {
-        const machine = router.machineOf(sessionId);
-        if (machine !== undefined) {
-          const result = (await router.forward("answer", {
-            session: sessionId,
-            questionId,
-            response: value,
-          })) as { answered?: unknown } | undefined;
-          return result?.answered === true;
-        }
-        const managed = await running?.sessions.session(sessionId);
-        return managed?.session.ask?.answer(questionId, value) === true;
-      },
-    );
-
   const taskAsks = new TaskAsks({
     tasks: taskRows,
     runs: runRows,
@@ -950,6 +1536,33 @@ export function createProduct(options: {
     timeoutMs: options.tasks?.askTimeoutMs,
   });
   inbox.onOpened((interaction) => taskAsks.opened(interaction));
+  // What waits on a person is offered, with buttons, to the channels that write into its conversation.
+  const announceToChannels = (
+    conversationId: string | null,
+    prompt: PromptIn,
+  ) => {
+    const target = channelTargetOf(conversationId);
+    if (target !== undefined) void channels.announce(target, prompt);
+  };
+  board.onDrafted((draft) =>
+    announceToChannels(
+      draft.conversationId,
+      channelDecisions.draftPrompt(draft),
+    ),
+  );
+  inbox.onOpened((interaction) =>
+    announceToChannels(
+      interaction.conversationId,
+      channelDecisions.questionPrompt(interaction),
+    ),
+  );
+  // What Captain proposes waits on the person too: it goes where the conversation it came from is bound.
+  captain.proposals.onProposed((proposed) =>
+    announceToChannels(
+      proposed.originConversationId,
+      channelDecisions.proposalPrompt(proposed.operation),
+    ),
+  );
 
   // Each feature that adds tools, tool middleware or a question observer to sessions is one entry
   // here; the order is the order its tools and middleware are installed in.
@@ -1077,8 +1690,10 @@ export function createProduct(options: {
     archiver,
     draftExpirer,
     hub,
+    remoteAccess,
     captain,
     captainSupervisor,
+    channels,
     scheduler,
     routines: {
       store: routines,
@@ -1093,23 +1708,50 @@ export function createProduct(options: {
     skillDirsFor: (meta) => plugins.skillDirsFor(meta),
     runtimeExtrasFor: (meta) => plugins.runtimeExtrasFor(meta),
     mcp,
-    fetch: async (request) =>
-      (await hub.route(request)) ??
-      (await mcp.route(request)) ??
-      (await artifactRoutes(request)) ??
-      (await attachmentRoutes(request)) ??
-      upgradeRoutes(request, dataDir),
+    fetch: async (request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === WELL_KNOWN_HOST_PATH) {
+        if (request.method !== "GET" && request.method !== "HEAD")
+          return new Response("method not allowed", { status: 405 });
+        const hostId = machines.primary()?.id;
+        if (hostId === undefined)
+          return new Response("not ready", { status: 503 });
+        return new Response(
+          request.method === "HEAD" ? null : JSON.stringify({ hostId }),
+          {
+            status: 200,
+            headers: {
+              "content-type": "application/json; charset=utf-8",
+              "cache-control": "no-store",
+            },
+          },
+        );
+      }
+      return (
+        (await hub.route(request)) ??
+        (await mcp.route(request)) ??
+        (await artifactRoutes(request)) ??
+        (await attachmentRoutes(request)) ??
+        (await webhookTriggers.route(request)) ??
+        upgradeRoutes(request, dataDir)
+      );
+    },
     remote: router,
     endpoints: [hub.endpoint],
     setPrivateNetwork: (privateNetwork) => {
       web?.setPrivateNetwork(privateNetwork);
       rssTriggers.setPrivateNetwork(privateNetwork);
+      webMonitorTriggers.setPrivateNetwork(privateNetwork);
+      channels.setPrivateNetwork(privateNetwork);
     },
     close: async () => {
+      // Before anything closes: a startup reconcile still running must not publish a route now.
+      remoteAccess.close();
       // The runs stop first: they work through the links and the session host.
       archiver.stop();
       draftExpirer.stop();
       captainSupervisor.stop();
+      await channels.stop();
       await triggerHub.stop();
       taskSteps.stop();
       await taskRunner.detach();
@@ -1145,9 +1787,11 @@ export function createProduct(options: {
         "conversations",
         ...(captainOn ? ["captain"] : []),
         "routines",
+        "channels",
         "tasks",
         "artifacts",
         "inbox",
+        "notifications",
         "usage",
         "plugins",
         "mcp",
@@ -1396,24 +2040,15 @@ export function createProduct(options: {
               // The limit may have moved: runs that were waiting for a slot can start.
               taskRunner.pump();
             },
-            defaultUrl: async () =>
-              await defaultDaemonUrl(
-                options.hostname ?? "127.0.0.1",
-                server.server.port,
-                options.tailscale,
-                options.tunnelUrl?.(),
-              ),
-            tailnetUrl: async () =>
-              await tailnetDaemonUrl(
-                options.hostname ?? "127.0.0.1",
-                server.server.port,
-                options.tailscale,
-              ),
-            tunnelUrl: options.tunnelUrl,
+            defaultUrl: async () => await remoteAccess.defaultDaemonUrl(),
+            phoneUrl: async () => await remoteAccess.defaultPhoneUrl(),
+            addresses: async () => await remoteAccess.addresses(),
+            setTailscaleServe: async (input) =>
+              await remoteAccess.setTailscaleServe(input),
             tailscale: options.tailscale,
             builds: options.daemonBuilds,
             ssh: options.ssh ?? sshRunner(join(dataDir, "run")),
-            accessToken: options.accessToken,
+            accessToken: () => options.access?.token ?? options.accessToken,
           },
           applied("machines"),
         ),
@@ -1470,11 +2105,16 @@ export function createProduct(options: {
             runner,
             scheduler,
             triggers: triggerHub,
+            webhook: webhookTriggers,
             now,
             changed: routinesChanged,
           },
           applied("routines"),
         ),
+      );
+      server.mount(
+        "channels",
+        channelsPlugin({ service: channels }, applied("channels")),
       );
       server.mount(
         "tasks",
@@ -1499,17 +2139,27 @@ export function createProduct(options: {
         "artifacts",
         artifactsPlugin({ artifacts, board }, applied("artifacts")),
       );
+      // The questions the user may answer where they stand; the others are somebody else's to
+      // answer, and a banner for them would point at something that does not open.
+      const questionIsVisible = (interaction: InteractionView) =>
+        interaction.status !== "pending" ||
+        (captain.assignmentForInbox(interaction) === undefined &&
+          !taskAsks.holds(interaction));
       server.mount(
         "inbox",
         inboxPlugin(
           {
             inbox,
-            visible: (interaction) =>
-              interaction.status !== "pending" ||
-              (captain.assignmentForInbox(interaction) === undefined &&
-                !taskAsks.holds(interaction)),
+            visible: questionIsVisible,
           },
           applied("inbox"),
+        ),
+      );
+      server.mount(
+        "notifications",
+        notificationsPlugin(
+          { inbox, visible: questionIsVisible },
+          applied("notifications"),
         ),
       );
       server.mount("usage", usagePlugin(usage, applied("usage")));
@@ -1557,39 +2207,4 @@ export function createProduct(options: {
       if (captainOn) captainSupervisor.start();
     },
   };
-}
-
-/**
- * The address a new machine is told to dial when the user does not say. On a host that listens on
- * its tailnet address (or on every interface) and is on a tailnet, its MagicDNS name: what every
- * node of the tailnet can reach. Otherwise the interface it listens on, or the computer's name
- * when that is every interface.
- */
-async function defaultDaemonUrl(
-  bound: string,
-  port: number,
-  tailscale: Tailscale | undefined,
-  tunnelUrl?: string | undefined,
-): Promise<string> {
-  const tailnet = await tailnetDaemonUrl(bound, port, tailscale);
-  if (tailnet !== undefined) return tailnet;
-  if (tunnelUrl !== undefined) return tunnelUrl;
-  if (bound === "0.0.0.0" || bound === "::")
-    return `http://${hostname()}:${port}`;
-  return `http://${bound.includes(":") ? `[${bound}]` : bound}:${port}`;
-}
-
-/** This host on its tailnet, by MagicDNS name, when it is on one and listens there. */
-async function tailnetDaemonUrl(
-  bound: string,
-  port: number,
-  tailscale: Tailscale | undefined,
-): Promise<string | undefined> {
-  const every = bound === "0.0.0.0" || bound === "::";
-  const status = await tailscale?.status();
-  if (status === undefined || !(every || status.self.addresses.includes(bound)))
-    return undefined;
-  const name = status.self.dnsName || status.self.addresses[0];
-  if (name === undefined || name === "") return undefined;
-  return `http://${name.includes(":") ? `[${name}]` : name}:${port}`;
 }

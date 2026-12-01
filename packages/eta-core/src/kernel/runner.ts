@@ -858,6 +858,9 @@ export class Runner {
             message: structuredClone(message),
             event: structuredClone(event),
           });
+          // Most sessions run without a generation guard: skip cloning the
+          // growing message a second time per token when nobody is listening.
+          if (this.guards.length === 0) return undefined;
           return this.askGuards({
             runId,
             turnId,

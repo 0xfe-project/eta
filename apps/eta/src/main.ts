@@ -48,6 +48,7 @@ import { upgradeCommand } from "./upgrade/command";
 import { takeDesktopShell } from "./upgrade/desktop";
 import { HOST_UNIT, hostManager } from "./upgrade/service";
 import { VERSION, VERSION_JSON, VERSION_LINE } from "./version";
+import { webFetchCommand } from "./web/command";
 
 // Capture and scrub before any subcommand or helper can spawn a child process.
 const envTunnelToken = process.env.ETA_TUNNEL_TOKEN;
@@ -61,6 +62,9 @@ if (command === "mcp-bridge") {
     process.on(signal, () => controller.abort(signal));
   process.exit(await runMcpBridge({ args: rest, signal: controller.signal }));
 }
+
+// One page as web_fetch reads it, for checking a build (`web/command.ts`). Not in the usage.
+if (command === "web-fetch") process.exit(await webFetchCommand(rest));
 
 // Before anything can start a process that would inherit it.
 takeDesktopShell();
@@ -134,6 +138,19 @@ if (
   process.exit(2);
 }
 
+const tailscaleServe = values["tailscale-serve"] === true;
+let tailscaleServePort: number | undefined;
+if (values["tailscale-serve-port"] !== undefined) {
+  const parsed = Number(values["tailscale-serve-port"]);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65_535) {
+    console.error(
+      `--tailscale-serve-port: not a port: ${values["tailscale-serve-port"]}`,
+    );
+    process.exit(2);
+  }
+  tailscaleServePort = parsed;
+}
+
 if (serviceCommand !== undefined) {
   // How this process was started, for a service that has to start it again: a compiled host is
   // its own program; from source it is bun and this file. The flags were checked above.
@@ -163,7 +180,8 @@ if (serviceCommand !== undefined) {
           : join(homedir(), ".eta", "access-token");
       console.log(`Installed ${definition.name} (${definition.path}).`);
       console.log(
-        !serviceHasTunnel &&
+        !tailscaleServe &&
+          !serviceHasTunnel &&
           values["token-file"] === undefined &&
           (values.host === "127.0.0.1" || values.host === "localhost")
           ? `It listens on http://127.0.0.1:${port}.`
@@ -210,12 +228,17 @@ const tunnel: HostTunnelOption | undefined =
       ? { mode: "quick" }
       : undefined;
 
+let updateRunningToken: ((tokenFile: string | undefined) => void) | undefined;
+
 const host = await startHost({
   dataDir,
   port,
   hostname: listen,
   // The tailnet's computers can be found and added as machines, and the user's own let in.
   tailscale: true,
+  ...(tailscaleServe ? { tailscaleServe: true } : {}),
+  ...(tailscaleServePort === undefined ? {} : { tailscaleServePort }),
+  onGateChange: ({ tokenFile }) => updateRunningToken?.(tokenFile),
   // The daemon builds this host carries (or the checkout's): daemons are kept at them.
   daemonBuilds: true,
   ...(values["web-dir"] === undefined
@@ -240,7 +263,7 @@ const host = await startHost({
 });
 
 // Said where another start looks before it opens the same database (`running.ts`).
-const forget = recordRunning(dataDir, {
+let forget = recordRunning(dataDir, {
   pid: process.pid,
   hostname: host.hostname,
   port: host.port,
@@ -248,7 +271,17 @@ const forget = recordRunning(dataDir, {
   ...(host.tunnelUrl === undefined ? {} : { tunnelUrl: host.tunnelUrl }),
   version: VERSION,
 });
-process.on("exit", forget);
+updateRunningToken = (tokenFile) => {
+  forget = recordRunning(dataDir, {
+    pid: process.pid,
+    hostname: host.hostname,
+    port: host.port,
+    tokenFile: tokenFile ?? null,
+    ...(host.tunnelUrl === undefined ? {} : { tunnelUrl: host.tunnelUrl }),
+    version: VERSION,
+  });
+};
+process.on("exit", () => forget());
 
 /**
  * A signal is a shutdown, not a crash: the sessions flush, the files close. Handled before the

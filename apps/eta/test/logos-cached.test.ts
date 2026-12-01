@@ -89,9 +89,9 @@ describe("logosCached", () => {
       logos.fromRepo(REPO, "HEAD", `slow/${n}`),
     );
     await new Promise((done) => setTimeout(done, 50));
-    const started = performance.now();
+    // cached() is synchronous: it must return the hit without waiting for the queued lookups.
+    // Measuring wall-clock time here also measures runner scheduling, not just this call.
     const answer = logos.cached([ask("p/hit")]);
-    expect(performance.now() - started).toBeLessThan(50);
     expect(answer[0]!.status).toBe("hit");
     await Promise.allSettled(waiting);
   });

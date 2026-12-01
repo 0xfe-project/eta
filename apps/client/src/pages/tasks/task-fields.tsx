@@ -2,6 +2,7 @@ import type { BoardTaskDetail } from "@eta/client-contracts";
 import type { JSX, TextStyle } from "nsh";
 import type { TaskDetailState } from "./task-detail-state";
 import { MAX_ATTACHMENTS } from "@eta/client-contracts";
+import { isBlankDoc } from "@eta/client-contracts/composer-doc";
 import { mentionLabel } from "@eta/client-contracts/composer-target";
 import { cleanup, effect, signal, View } from "nsh";
 import {
@@ -39,7 +40,7 @@ import {
   weight,
 } from "../../components/tokens";
 import { uiText } from "../../i18n";
-import { agentAllowedOnMachine } from "../../services/agent-machine";
+import { agentAllowedInProject } from "../../services/agent-machine";
 import { relativeTime, useHost } from "../../services/host";
 import { openCommentFiles } from "./comment-files";
 import { ActorName } from "./creator";
@@ -97,8 +98,6 @@ function useCommentEditor(state: TaskDetailState, origin: string | undefined) {
     const project = projectId
       ? host.projects().find((entry) => entry.id === projectId)
       : undefined;
-    const projectMachineId =
-      project && project.kind !== "agent_home" ? project.machineId : undefined;
     const own = new Set<string>();
     if (item?.assigneeAgentId) own.add(item.assigneeAgentId);
     for (const run of item?.runs ?? []) if (run.agentId) own.add(run.agentId);
@@ -106,7 +105,7 @@ function useCommentEditor(state: TaskDetailState, origin: string | undefined) {
       if (entry.actor.agentId) own.add(entry.actor.agentId);
     const agents = host
       .agents()
-      .filter((agent) => agentAllowedOnMachine(agent, projectMachineId));
+      .filter((agent) => agentAllowedInProject(agent, project));
     const ordered = [
       ...agents.filter((agent) => own.has(agent.id)),
       ...agents.filter((agent) => !own.has(agent.id)),
@@ -142,23 +141,63 @@ function useCommentEditor(state: TaskDetailState, origin: string | undefined) {
   cleanup(() => {
     alive = false;
   });
+  /**
+   * Posts what is in the box, and empties it as the comment goes (its draft and files with it):
+   * the comment is on the timeline then, so its words are not left in the box too. If the host
+   * refuses it, the box takes it back as it was (words, mentions, files): alone if the box is
+   * still empty, else above what was written since, which stays. The toast's Retry posts it again
+   * and, if the box holds just what came back, empties the box again.
+   */
   async function submit() {
     if (disabled()) return;
     const sent = out.read();
-    const sentIds = sent.attachments.map((file) => file.id);
-    const sentText = sent.text.trim();
-    await post(sent.text, sent.mentions, sent.attachments, () => {
-      if (!alive) return;
-      const current = out.read();
-      const currentIds = current.attachments.map((file) => file.id);
-      if (
-        current.text.trim() === sentText &&
-        currentIds.length === sentIds.length &&
-        currentIds.every((id, index) => id === sentIds[index])
-      ) {
-        files.sent(host, state.id, sentIds);
+    const doc = editor.doc();
+    // Whether the comment's words are in the box, and how the box was when they came back: a
+    // retry takes them out again only if the box is as it came back (else they are being edited).
+    let inBox = true;
+    let returned: string | undefined;
+    await post(sent.text, sent.mentions, sent.attachments, {
+      sent() {
+        if (!inBox) return;
+        if (!alive) {
+          // The box is gone, and its draft still holds the comment that came back: it goes.
+          if (JSON.stringify(store.doc()) === JSON.stringify(doc)) {
+            store.save({ type: "doc", content: [{ type: "paragraph" }] });
+            inBox = false;
+          }
+          return;
+        }
+        if (returned !== undefined && JSON.stringify(editor.doc()) !== returned)
+          return;
         editor.clear();
-      }
+        inBox = false;
+      },
+      failed() {
+        if (inBox) return;
+        inBox = true;
+        if (!alive) {
+          // The box is gone: its draft takes the comment back, for when it opens again.
+          const saved = store.doc();
+          if (!saved || isBlankDoc(saved)) store.save(doc);
+          return;
+        }
+        if (isBlankDoc(editor.doc())) editor.setDoc(doc);
+        else editor.insert(doc.content ?? [], 0);
+        returned = JSON.stringify(editor.doc());
+      },
+      done() {
+        if (!alive) return;
+        // The uploads it carried are its own now; ones added to the box since stay there (and
+        // while one of those is still uploading the queue is left as it is).
+        const now = out.state();
+        if (now.uploading > 0 || now.failed > 0) return;
+        files.sent(
+          host,
+          state.id,
+          sent.attachments.map((file) => file.id),
+          out.read().attachments,
+        );
+      },
     });
   }
   /** ＋: pick files from the device. */
@@ -226,6 +265,7 @@ function CommentBox(props: {
   const type = textFaces();
   const { editor, submit, disabled, limits, pick, takesFiles } =
     useCommentEditor(props.state, props.origin);
+  const { posting } = props.state;
   // In the conversation panel (compact): small text and a 28px foot; on a task's page the regular
   // body text and a 32px foot, the chat composer's. The button is 24 in both, 32 on a phone.
   const density = densityDefaults();
@@ -302,9 +342,11 @@ function CommentBox(props: {
             label={uiText("comment")}
             accessibilityLabel={uiText("sendComment")}
             size={props.phone ? control.lg : control.sm}
-            labelTone={disabled() ? "muted" : "ink"}
-            dimDisabled={props.state.posting()}
-            disabled={disabled()}
+            labelTone={disabled() && !posting() ? "muted" : "ink"}
+            // While a comment is on its way the button is busy (#380: a spinner after a moment,
+            // shown for a while at least) and takes no press; ⏎ waits the same (`disabled`).
+            busy={posting()}
+            disabled={disabled() && !posting()}
             style={{ paddingHorizontal: props.phone ? space[16] : space[12] }}
             onPress={() => void submit()}
           />

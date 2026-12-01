@@ -3,8 +3,14 @@ import type { HostAddress } from "../../services/host";
 import type { ConnectionFailure } from "./diagnostics";
 import { parseConnectLink } from "@eta/client-contracts/connect-link";
 import { cleanup, effect, platform, signal, View } from "nsh";
+import {
+  needsLocalHostStart,
+  normalizeHostOrigin,
+  useSavedHosts,
+} from "../../app/saved-hosts";
 import { Button, colors, grow, Header, Label, row } from "../../components";
-import { control, opacity, space } from "../../components/tokens";
+import { CloseButton } from "../../components/navigation-buttons";
+import { control, icon, opacity, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { isFlatpak } from "../../services/flatpak";
 import { addressFrom, useHost } from "../../services/host";
@@ -21,6 +27,7 @@ import {
   startLocalHost,
 } from "./local-host";
 import { PhoneConnectionForm } from "./phone-form";
+import { SavedHostsList } from "./saved-hosts-list";
 import { Scanner } from "./scanner";
 import { cardWidth, ConnectionMessage, LocationOption } from "./visuals";
 import { WorkspaceSkeleton } from "./workspace-skeleton";
@@ -29,16 +36,30 @@ export { WorkspaceSkeleton } from "./workspace-skeleton";
 const failureText = {
   address: ["connectCannotReach", "connectCheckAddress"],
   "not-eta": ["connectWrongHost", "connectCheckPort"],
+  unknown: ["connectNotOpened", "connectNotOpenedDetail"],
   local: ["connectStartFailed", "connectFixOrSwitch"],
   offline: ["connectDownloadOffline", "connectRetryNetwork"],
   checksum: ["connectChecksumFailure", "connectChecksumDetails"],
   lost: ["connectLostTitle", "connectAgentsContinue"],
 } as const;
 
+/** What a phone or tablet says when the host it was given doesn't let it in. */
+const remoteText = {
+  address: ["connectCannotReach", "connectUnreachableDetail"],
+  "no-token": ["connectNoToken", "connectNoTokenDetail"],
+  token: ["connectTokenRefused", "connectTokenRefusedDetail"],
+  "not-eta": ["connectWrongHost", "connectCheckPort"],
+  unknown: ["connectNotOpened", "connectNotOpenedDetail"],
+} as const;
+
 function shownAddress(origin?: string) {
   if (!origin) return "";
-  const url = new URL(origin);
-  return url.protocol === "http:" ? url.host : origin;
+  try {
+    const url = new URL(origin);
+    return url.protocol === "http:" ? url.host : origin;
+  } catch {
+    return origin;
+  }
 }
 
 export function Connection(props: {
@@ -47,43 +68,68 @@ export function Connection(props: {
   resuming: boolean;
   openingWeb?: boolean;
   flatpak?: boolean;
+  choosingHost?: boolean;
+  activeOrigin?: string;
+  activeConnected?: boolean;
+  onCancel?: () => void;
   onConnect: (address: HostAddress) => void;
 }) {
   const c = colors();
   const host = useHost();
+  const savedHosts = useSavedHosts();
   const inFlatpak = props.flatpak ?? isFlatpak;
   const allowLocalHost = canStartHost && !inFlatpak;
   const draft = signal(shownAddress(props.initial?.origin));
   const token = signal(props.initial?.token ?? "");
-  const remote = signal(Boolean(props.initial?.origin) || !allowLocalHost);
+  const remote = signal(
+    Boolean(props.initial?.origin) ||
+      Boolean(props.choosingHost) ||
+      !allowLocalHost,
+  );
   const scanned = signal(false);
   const scanFailure = signal<"unavailable" | "invalid" | undefined>(undefined);
   const unavailable = () => uiText("connectScannerUnavailable");
   const starting = signal(false);
   const error = signal("");
   const problem = signal<ConnectionFailure | undefined>(
-    host.paused() ? "lost" : undefined,
+    host.paused() && !props.choosingHost ? "lost" : undefined,
   );
+  /** What the host or the network answered on the failed attempt, as received. */
+  const detail = signal("");
   const attempt = signal<HostAddress | undefined>(
-    host.paused() ? (host.address() ?? undefined) : undefined,
+    host.paused() && !props.choosingHost
+      ? (host.address() ?? undefined)
+      : undefined,
   );
   const phone = () => props.layout === "phone" && !isDesktopPlatform;
   const desktop = () => props.layout === "desktop" || isDesktopPlatform;
   const tablet = () => !phone() && !desktop();
   const remoteFailure = () =>
-    !desktop() && ["token", "address", "not-eta"].includes(problem() ?? "");
-  const remoteReason = () =>
-    problem() === "token"
-      ? "The token is wrong."
-      : problem() === "not-eta"
-        ? "That address does not belong to an Eta host."
-        : "The network connection failed.";
+    !desktop() &&
+    ["token", "address", "not-eta", "unknown"].includes(problem() ?? "");
+  /** A 401 to an attempt that carried no token is a missing token, not a wrong one. */
+  const remoteMessage = () => {
+    const next = problem();
+    return remoteText[
+      next === "token" && !attempt()?.token
+        ? "no-token"
+        : next === "token" || next === "not-eta" || next === "unknown"
+          ? next
+          : "address"
+    ];
+  };
+  const remoteTitle = () => uiText(remoteMessage()[0]);
+  const remoteReason = () => uiText(remoteMessage()[1]);
   const scanNotice = () =>
     scanFailure() === "invalid"
-      ? "That isn't an Eta connect code."
+      ? uiText("connectNotAConnectCode")
       : unavailable();
   const connecting = () =>
-    props.openingWeb || (!!host.address() && host.failures() === 0);
+    props.openingWeb ||
+    (!props.choosingHost &&
+      !!host.address() &&
+      !host.hasConnected() &&
+      host.failures() === 0);
   const localBusy = () => starting() || props.resuming;
   const busy = () => connecting() || localBusy();
   const failure = () => {
@@ -105,7 +151,7 @@ export function Connection(props: {
     const next = host.address();
     if (host.failures() !== 1 || !next || host.hasConnected()) return;
     const revision = ++generation;
-    void diagnose(next).then((reason) => {
+    void diagnose(next).then(({ failure, detail: answer }) => {
       if (
         revision !== generation ||
         host.address() !== next ||
@@ -113,8 +159,9 @@ export function Connection(props: {
       )
         return;
       attempt.set(next);
-      problem.set(reason);
-      if (reason === "token") host.start(null);
+      detail.set(answer);
+      problem.set(failure);
+      if (failure === "token") host.start(null);
     });
   });
 
@@ -126,8 +173,8 @@ export function Connection(props: {
       if (waiting) return;
       waiting = true;
       void diagnose(address)
-        .then((reason) => {
-          if (reason !== "address" && problem() === "lost") begin(address);
+        .then(({ failure }) => {
+          if (failure !== "address" && problem() === "lost") begin(address);
         })
         .finally(() => {
           waiting = false;
@@ -141,6 +188,7 @@ export function Connection(props: {
     error.set("");
     scanFailure.set(undefined);
     problem.set(undefined);
+    detail.set("");
     attempt.set(address);
     props.onConnect(address);
   }
@@ -225,7 +273,78 @@ export function Connection(props: {
     token.set("");
   }
 
-  const scanLabel = "Scan the code on your computer";
+  const activeOrigin = () =>
+    props.activeOrigin
+      ? (normalizeHostOrigin(props.activeOrigin) ?? props.activeOrigin)
+      : undefined;
+
+  function connectSaved(address: HostAddress) {
+    if (busy()) return;
+    draft.set(shownAddress(address.origin));
+    token.set(address.token ?? "");
+    remote.set(true);
+    if (
+      needsLocalHostStart({
+        address,
+        activeOrigin: activeOrigin(),
+        activeOpen: Boolean(props.activeConnected),
+        canStartHost: allowLocalHost,
+      })
+    ) {
+      void launch();
+      return;
+    }
+    begin(address);
+  }
+
+  const savedSection = (boxed: boolean) => (
+    <If when={savedHosts.hosts().length}>
+      <If
+        when={boxed}
+        else={
+          <View style={{ paddingBottom: space[16] }}>
+            <Label
+              variant="caption"
+              tone="muted"
+              tracking="caps"
+              style={{
+                paddingHorizontal: space[16],
+                paddingTop: space[12],
+                paddingBottom: space[8],
+              }}
+            >
+              {uiText("savedHosts")}
+            </Label>
+            <SavedHostsList
+              hosts={savedHosts.hosts()}
+              activeOrigin={props.activeOrigin}
+              activeConnected={props.activeConnected}
+              phone
+              busy={Boolean(busy())}
+              onConnect={connectSaved}
+              onRename={(origin, name) => savedHosts.rename(origin, name)}
+              onRemove={(origin) => savedHosts.remove(origin)}
+            />
+          </View>
+        }
+      >
+        <SavedHostsList
+          hosts={savedHosts.hosts()}
+          activeOrigin={props.activeOrigin}
+          activeConnected={props.activeConnected}
+          phone={false}
+          boxed
+          busy={Boolean(busy())}
+          onConnect={connectSaved}
+          onRename={(origin, name) => savedHosts.rename(origin, name)}
+          onRemove={(origin) => savedHosts.remove(origin)}
+        />
+      </If>
+    </If>
+  );
+
+  const scanLabel = () =>
+    remoteFailure() ? uiText("scanAgain") : uiText("scanTheCodeOnYourComputer");
   return (
     <View style={{ ...grow, backgroundColor: c().canvas }}>
       <If when={!phone()}>
@@ -246,7 +365,7 @@ export function Connection(props: {
             message={failure()!}
             problem={problem()}
             address={attempt()}
-            error={error()}
+            error={error() || detail()}
             lastOnline={host.lastOnline()}
             onRetry={retryConnection}
             onChange={
@@ -286,35 +405,67 @@ export function Connection(props: {
           >
             <If when={desktop()}>
               <Header
-                title={uiText("whereShouldEtaRun")}
+                title={
+                  props.onCancel
+                    ? uiText("switchHost")
+                    : uiText("whereShouldEtaRun")
+                }
                 layout={props.layout}
                 inset={space[16]}
+                end={space[12]}
                 dialog
-              />
+              >
+                <If when={props.onCancel}>
+                  <View style={grow} />
+                  <CloseButton
+                    size={control.sm}
+                    iconSize={icon.md}
+                    style={{ paddingHorizontal: 0 }}
+                    onPress={props.onCancel!}
+                  />
+                </If>
+              </Header>
             </If>
             <If when={tablet()}>
               <Header
                 title={
                   remoteFailure()
-                    ? uiText("cantReachThisHost")
-                    : uiText("connectToOneHostReachEvery")
+                    ? remoteTitle()
+                    : props.onCancel
+                      ? uiText("switchHost")
+                      : uiText("connectToOneHostReachEvery")
                 }
                 layout={props.layout}
                 inset={space[16]}
+                end={space[12]}
                 dialog
-              />
+              >
+                <If when={props.onCancel}>
+                  <View style={grow} />
+                  <CloseButton
+                    size={control.sm}
+                    iconSize={icon.md}
+                    style={{ paddingHorizontal: 0 }}
+                    onPress={props.onCancel!}
+                  />
+                </If>
+              </Header>
             </If>
             <If when={phone()}>
               <PhoneConnectionForm
+                saved={savedSection(false)}
                 address={draft()}
                 remoteFailure={remoteFailure()}
+                remoteTitle={remoteTitle()}
                 remoteReason={remoteReason()}
+                remoteDetail={detail()}
                 connecting={Boolean(connecting())}
                 busy={Boolean(busy())}
                 scanFailure={Boolean(scanFailure())}
                 scanNotice={scanNotice()}
-                scanLabel={scanLabel}
+                scanLabel={scanLabel()}
                 error={error()}
+                onCancel={props.onCancel}
                 onConnect={connect}
                 onDismissScan={() => scanFailure.set(undefined)}
                 onScan={scan}
@@ -336,14 +487,22 @@ export function Connection(props: {
                   gap: tablet() ? space[16] : space[12],
                 }}
               >
+                {savedSection(true)}
                 <If
                   when={desktop()}
                   else={
-                    <Label tone="mutedInk">
-                      {remoteFailure()
-                        ? remoteReason()
-                        : uiText("thePhoneIsOnlyAScreen")}
-                    </Label>
+                    <View style={{ gap: space[4] }}>
+                      <Label tone="mutedInk">
+                        {remoteFailure()
+                          ? remoteReason()
+                          : uiText("thePhoneIsOnlyAScreen")}
+                      </Label>
+                      <If when={remoteFailure() && detail()}>
+                        <Label variant="caption" tone="muted" lines={3}>
+                          {detail()}
+                        </Label>
+                      </If>
+                    </View>
                   }
                 >
                   <View style={{ gap: space[8] }}>
@@ -407,9 +566,9 @@ export function Connection(props: {
                   paddingHorizontal: space[16],
                 }}
               >
-                <If when={tablet() && !remoteFailure()}>
+                <If when={tablet()}>
                   <Button
-                    label={scanLabel}
+                    label={scanLabel()}
                     size={control.touch}
                     labelVariant="body"
                     style={{ flex: 1, paddingHorizontal: space[12] }}
@@ -425,32 +584,39 @@ export function Connection(props: {
                       : uiText("theTwoKeepSeparateDataSwitching")}
                   </Label>
                 </If>
-                <If when={tablet() && remoteFailure()}>
-                  <View style={{ flex: 1 }} />
-                </If>
-                <If when={remote() || !desktop()}>
-                  <Button
-                    label={
-                      remoteFailure() ? uiText("retry") : uiText("connect")
-                    }
-                    tone="primary"
-                    size={tablet() ? control.touch : undefined}
-                    style={
-                      tablet()
-                        ? {
-                            paddingHorizontal: space[24],
-                            opacity:
-                              !draft().trim() || localBusy()
-                                ? opacity.disabled
-                                : 1,
-                          }
-                        : { paddingHorizontal: space[12] }
-                    }
-                    disabled={!draft().trim() || localBusy()}
-                    busy={connecting()}
-                    onPress={connect}
-                  />
-                </If>
+                <View style={{ ...row, gap: space[8] }}>
+                  <If when={props.onCancel}>
+                    <Button
+                      label={uiText("cancel")}
+                      size={tablet() ? control.touch : undefined}
+                      style={{ paddingHorizontal: space[12] }}
+                      onPress={props.onCancel!}
+                    />
+                  </If>
+                  <If when={remote() || !desktop()}>
+                    <Button
+                      label={
+                        remoteFailure() ? uiText("retry") : uiText("connect")
+                      }
+                      tone="primary"
+                      size={tablet() ? control.touch : undefined}
+                      style={
+                        tablet()
+                          ? {
+                              paddingHorizontal: space[24],
+                              opacity:
+                                !draft().trim() || localBusy()
+                                  ? opacity.disabled
+                                  : 1,
+                            }
+                          : { paddingHorizontal: space[12] }
+                      }
+                      disabled={!draft().trim() || localBusy()}
+                      busy={connecting()}
+                      onPress={connect}
+                    />
+                  </If>
+                </View>
               </View>
             </If>
           </View>

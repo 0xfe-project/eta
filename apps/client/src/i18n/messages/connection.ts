@@ -6,6 +6,35 @@ export const connectionMessages = {
   ],
   connectWrongHost: ["That isn't an eta host", "这不是 Eta 主机"],
   connectCheckPort: ["Check the address and the port.", "请检查地址和端口。"],
+  connectUnreachableDetail: [
+    "Nothing answered at this address. Check it, and that the host is running and reachable from this phone.",
+    "这个地址没有响应。请检查地址，并确认主机在运行、这台手机能连到它。",
+  ],
+  connectNoToken: [
+    "This host asks for an access token",
+    "这台主机需要访问令牌",
+  ],
+  connectNoTokenDetail: [
+    "The link had no token and the token field is empty. Scan a new code, or paste the token.",
+    "链接里没有令牌，令牌栏也是空的。请重新扫码，或粘贴令牌。",
+  ],
+  connectTokenRefused: ["The host refused this token", "主机拒绝了这个令牌"],
+  connectTokenRefusedDetail: [
+    "It doesn't match the host's token. Scan a new code, or paste the current token.",
+    "它和主机的令牌不一致。请重新扫码，或粘贴当前的令牌。",
+  ],
+  connectNotOpened: [
+    "The host answered, but the connection didn't open",
+    "主机有响应，但连接没有建立",
+  ],
+  connectNotOpenedDetail: [
+    "Its reply is below. Retry, or check the host's log.",
+    "主机的答复如下。请重试，或查看主机日志。",
+  ],
+  connectNotAConnectCode: [
+    "That isn't an Eta connect code.",
+    "这不是 Eta 的连接二维码。",
+  ],
   connectStartFailed: ["eta couldn't start the host", "Eta 无法启动主机"],
   connectFixOrSwitch: [
     "Fix it and retry, or connect to an existing host.",
@@ -33,7 +62,7 @@ export const connectionMessages = {
     "This device can't scan. Paste the connect link or fill in the form.",
     "此设备无法扫码。请粘贴连接链接，或填写表单。",
   ],
-  cantReachThisHost: ["Can't reach this host", "无法连接此主机"],
+  addHost: ["Add host", "添加主机"],
   changeConnection: ["Change connection", "更改连接"],
   connecting: ["Connecting", "正在连接…"],
   connectToAnExistingHost: ["Connect to an existing host", "连接现有主机"],
@@ -55,7 +84,24 @@ export const connectionMessages = {
     "Get a new link from the host: Settings → Machines → Connect a phone.",
     "从主机获取新链接：设置 → 机器 → 连接手机。",
   ],
+  hostActions: ["Actions for {{name}}", "{{name}} 的操作"],
   hostAddressOrEtaLink: ["Host address or Eta link", "主机地址或 Eta 链接"],
+  hostCurrent: ["Connected", "已连接"],
+  hostLastConnected: ["Last used {{time}}", "上次使用 {{time}}"],
+  hostLocal: ["This computer", "本机"],
+  hostMenuRemove: ["Remove", "移除"],
+  hostMenuRename: ["Rename", "重命名"],
+  hostReconnecting: ["Reconnecting", "重连中"],
+  hostRenameHint: [
+    "Leave blank to use the host address.",
+    "留空将显示主机地址。",
+  ],
+  hostRenameLabel: ["Host name", "主机名称"],
+  hostRenameTitle: ["Rename {{name}}", "重命名 {{name}}"],
+  hostsHint: [
+    "Switch between saved Eta hosts or connect to a new host on this device.",
+    "在此设备上切换已保存的 Eta 主机，或连接新主机。",
+  ],
   hostToken: ["Host token", "主机令牌"],
   hostUpdateInProgress: ["Host update in progress", "主机正在更新"],
   lastOnline: [
@@ -63,12 +109,30 @@ export const connectionMessages = {
     " · 上次在线 {{toLocaleTimeString}}",
   ],
   loadingEta: ["Loading Eta", "正在加载 Eta"],
+  noSavedHosts: ["No saved hosts yet", "还没有保存的主机"],
+  noSavedHostsHint: [
+    "Connect to a host and it will be saved here for quick switching.",
+    "连接主机后会自动保存在这里，方便随时切换。",
+  ],
   onlyTheFirstTimeAfterThis: [
     "Only the first time. After this the host updates on its own from Settings.",
     "仅首次需要下载。之后可在设置中更新主机。",
   ],
   runOnThisComputer: ["Run on this computer", "在本机运行"],
+  savedHosts: ["Saved hosts", "已保存的主机"],
+  scanAgain: ["Scan again", "重新扫描"],
+  scanTheCodeOnYourComputer: [
+    "Scan the code on your computer",
+    "扫电脑上的二维码",
+  ],
   startingTheNewVersion: ["Starting the new version", "正在启动新版本"],
+  switchHost: ["Switch host", "切换主机"],
+  switchHostCurrent: [
+    "Switch host, current: {{name}}",
+    "切换主机，当前：{{name}}",
+  ],
+  addHostMenu: ["Add host…", "添加主机…"],
+  manageHosts: ["Manage hosts…", "管理主机…"],
   theHostAndItsDataStay: [
     "The host and its data stay on this computer.",
     "主机和数据保留在这台电脑上。",
@@ -84,6 +148,10 @@ export const connectionMessages = {
   thisComputerIsOnlyAScreen: [
     "This computer is only a screen. Data stays on that host.",
     "此电脑仅用于访问，数据保留在主机上。",
+  ],
+  tokenFromComputer: [
+    "The token comes with the code on your computer: Settings → Machines → Connect phone.",
+    "令牌包含在电脑上的二维码里：设置 → 机器 → 连接手机。",
   ],
   updatingTheHost: ["Updating the host", "正在更新主机"],
   updatingTo: ["Updating to {{to}}", "正在更新到 {{to}}"],

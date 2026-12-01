@@ -13,6 +13,7 @@ import type {
   MachineInstallView,
   MachineRemovePreview,
   MachineRemoveResult,
+  MachineResults,
   MachineView,
   TailnetPeerView,
 } from "@eta/client-contracts";
@@ -21,7 +22,6 @@ import type { MachineHub } from "./hub";
 import type { SshRunner } from "./install";
 import type { MachineRecord, MachineStore } from "./store";
 import type { Tailscale } from "./tailscale";
-import { isLoopback } from "../access";
 import { Args, productPlugin, publish } from "../wire";
 import { installDaemon } from "./install";
 import { installCommand } from "./install-script";
@@ -32,20 +32,27 @@ export interface MachinesDeps {
   removePreview: (machineId: string) => MachineRemovePreview;
   remove: (machineId: string) => Promise<MachineRemoveResult>;
   changed: () => void;
-  /** Where a daemon should dial when the caller does not say: this host's own address. */
+  /** Where a daemon should dial when the caller does not say: best daemon-reachable address. */
   defaultUrl: () => Promise<string>;
-  /** This host's tailnet address, when it listens there. */
-  tailnetUrl: () => Promise<string | undefined>;
-  /** This host's active tunnel HTTPS URL, when a managed tunnel is active and known. */
-  tunnelUrl?: (() => string | undefined) | undefined;
+  /** Where a phone should dial when the caller does not say; defaults to `defaultUrl`. */
+  phoneUrl?: (() => Promise<string>) | undefined;
+  /** All reachable addresses & Tailscale HTTPS status for this host. */
+  addresses: () => Promise<MachineResults["addresses"]>;
+  /** Toggle Tailscale HTTPS (`tailscale serve`) on this host. */
+  setTailscaleServe?:
+    | ((input: {
+        enabled: boolean;
+        port?: number;
+      }) => Promise<MachineResults["setTailscaleServe"]>)
+    | undefined;
   /** Tailscale on this host, for discovery; without it the tailnet is never looked at. */
   tailscale?: Tailscale | undefined;
   /** The daemon builds carried, what `install` sends. */
   builds?: DaemonBuilds | undefined;
   /** How `install` reaches a computer. */
   ssh: SshRunner;
-  /** The token a client needs, when the host asks for one. */
-  accessToken?: string | undefined;
+  /** The live token a client needs, when the host asks for one. */
+  accessToken?: string | (() => string | undefined) | undefined;
   now?: (() => number) | undefined;
 }
 
@@ -71,10 +78,14 @@ export function machinesPlugin(deps: MachinesDeps, applied: () => void) {
     build: deps.hub.buildOf(machine),
   });
 
-  const urlFor = async (asked: string | undefined, action: string) =>
+  const urlFor = async (
+    asked: string | undefined,
+    action: string,
+    fallback: () => Promise<string> = deps.defaultUrl,
+  ) =>
     originOf(
       asked === undefined || asked.trim() === ""
-        ? await deps.defaultUrl()
+        ? await fallback()
         : asked.trim(),
       action,
     );
@@ -129,28 +140,18 @@ export function machinesPlugin(deps: MachinesDeps, applied: () => void) {
         }),
         // The token goes to a client that is already in: this socket can do all the token can.
         wire.handle("machines", "phoneLink", async (call) => {
-          const asked = new Args(call).optionalString("url");
-          let base: string;
-          if (asked !== undefined && asked.trim() !== "") {
-            base = asked.trim();
-          } else {
-            const fallback = await deps.defaultUrl();
-            const tunnel = deps.tunnelUrl?.();
-            base = fallback;
-            if (tunnel !== undefined) {
-              try {
-                if (isLoopback(new URL(fallback).hostname)) base = tunnel;
-              } catch {
-                // Leave fallback for originOf to validate.
-              }
-            }
-          }
-          const url = originOf(base, "phoneLink");
+          const url = await urlFor(
+            new Args(call).optionalString("url"),
+            "phoneLink",
+            deps.phoneUrl ?? deps.defaultUrl,
+          );
+          const token =
+            typeof deps.accessToken === "function"
+              ? deps.accessToken()
+              : deps.accessToken;
           const query = new URLSearchParams({
             address: url,
-            ...(deps.accessToken === undefined
-              ? {}
-              : { token: deps.accessToken }),
+            ...(token === undefined ? {} : { token }),
           });
           return { result: { link: `eta://connect?${query}`, url } };
         }),
@@ -227,11 +228,25 @@ export function machinesPlugin(deps: MachinesDeps, applied: () => void) {
             },
           };
         }),
-        wire.handle("machines", "addresses", async () => {
-          const tailnet = (await deps.tailnetUrl()) ?? null;
-          const tunnel = deps.tunnelUrl?.();
+        wire.handle("machines", "addresses", async () => ({
+          result: await deps.addresses(),
+        })),
+        wire.handle("machines", "setTailscaleServe", async (call) => {
+          const args = new Args(call);
+          const enabled = args.optionalBoolean("enabled");
+          if (enabled === undefined)
+            throw new Error("machines.setTailscaleServe needs enabled");
+          const port = args.optionalInteger("port");
+          if (port !== undefined && (port < 1 || port > 65_535))
+            throw new Error(
+              "machines.setTailscaleServe: port must be between 1 and 65535",
+            );
+          if (deps.setTailscaleServe === undefined)
+            throw new Error("Tailscale Serve is not available on this host");
           return {
-            result: tunnel === undefined ? { tailnet } : { tailnet, tunnel },
+            result: await deps.setTailscaleServe(
+              port === undefined ? { enabled } : { enabled, port },
+            ),
           };
         }),
         wire.handle("machines", "install", async (call) => {

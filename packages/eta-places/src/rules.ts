@@ -150,4 +150,19 @@ export class PathRules {
   validName(name: string): boolean {
     return isValidFilename(name);
   }
+
+  /**
+   * Canonical comparison key for a path on this machine: normalized (with any trailing non-root
+   * separator stripped) and case-folded on Windows. For equality checks, lookup maps, and
+   * deduplication only — not for display or storage.
+   */
+  key(path: string): string {
+    const normalized = this.#p.normalize(path);
+    const { root } = this.#p.parse(normalized);
+    const stripped =
+      normalized.length > root.length && normalized.endsWith(this.#p.sep)
+        ? normalized.slice(0, -1)
+        : normalized;
+    return this.flavor === "win32" ? stripped.toLowerCase() : stripped;
+  }
 }

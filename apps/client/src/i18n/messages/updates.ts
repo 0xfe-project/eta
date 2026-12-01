@@ -188,7 +188,6 @@ export const updatesMessages = {
     "此主机不支持修改通道",
   ],
   updateToVersion: ["Update to {{version}}", "更新到 {{version}}"],
-  advanced: ["Advanced", "高级"],
   cancelUpdate: ["Cancel update", "取消更新"],
   changeWhereUpdatesComeFrom: [
     "Change where updates come from",
@@ -262,6 +261,10 @@ export const updatesMessages = {
   repositoryOrReleaseServer: [
     "Repository or release server",
     "仓库或发布服务器",
+  ],
+  waitForHostUpdateBeforeRestart: [
+    "Wait for the local Host update to finish before restarting the app.",
+    "请等待本地主机更新完成后再重启应用。",
   ],
   restartNow: ["Restart now", "现在重启"],
   restartToUpdate: ["Restart to update", "重启并更新"],

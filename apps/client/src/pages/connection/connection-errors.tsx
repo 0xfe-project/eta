@@ -16,12 +16,13 @@ import { control, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { cardWidth } from "./visuals";
 
-function Mono(props: { children?: string }) {
+function Mono(props: { children?: string; lines?: number }) {
   const fonts = Fonts();
   return (
     <Label
       variant="small"
       tone="muted"
+      lines={props.lines}
       style={{ fontFamily: monoFontFamily(fonts()) }}
     >
       {props.children}
@@ -100,8 +101,15 @@ export function ConnectionError(
         <Label tone="mutedInk">
           {lost() ? uiText("agentsKeepRunningOnTheHost") : props.message[1]}
         </Label>
-        <If when={props.problem === "local" && props.error}>
-          <Mono>{props.error}</Mono>
+        <If
+          when={
+            (props.problem === "local" || props.problem === "unknown") &&
+            props.error
+          }
+        >
+          <Mono lines={props.problem === "unknown" ? 3 : undefined}>
+            {props.error}
+          </Mono>
         </If>
       </View>
       <View

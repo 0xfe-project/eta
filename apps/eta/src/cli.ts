@@ -14,6 +14,8 @@ export const RUN_OPTIONS = {
   "token-file": { type: "string" },
   "allow-origin": { type: "string", multiple: true },
   "public-url": { type: "string" },
+  "tailscale-serve": { type: "boolean", default: false },
+  "tailscale-serve-port": { type: "string" },
   tunnel: { type: "boolean", default: false },
   "tunnel-token": { type: "string" },
   "no-llm": { type: "boolean", default: false },
@@ -48,6 +50,10 @@ Flags:
   --token-file <path>     turn the token gate on with this file (created if missing)
   --allow-origin <o>      another page origin that may open the socket, repeatable
   --public-url <url>      the address the browser reaches this host at
+  --tailscale-serve       publish this host over Tailscale HTTPS (persists in settings, turns
+                          the token gate on; disable from Settings -> Machines)
+  --tailscale-serve-port <n>
+                          HTTPS port for Tailscale Serve, default 443
   --tunnel                expose this host via a managed cloudflared Quick Tunnel (forces token auth)
   --tunnel-token <tok>    run a managed cloudflared Named Tunnel (or ETA_TUNNEL_TOKEN; implies
                           --tunnel, forces token auth; pair with --public-url)
