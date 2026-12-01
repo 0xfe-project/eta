@@ -60,17 +60,16 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
 
   /** Which project a path on a machine is, by the machine's own idea of equal paths. */
   const projectsOn = (machine: MachineRecord) => {
-    const fold = onMachine.rules(machine).flavor === "win32";
-    const key = (path: string) => (fold ? path.toLowerCase() : path);
+    const rules = onMachine.rules(machine);
     const byPath = new Map(
       projects
         .list()
         .filter(
           (project) => project.machineId === machine.id && !project.archived,
         )
-        .map((project) => [key(project.path), project.id]),
+        .map((project) => [rules.key(project.path), project.id]),
     );
-    return (path: string): string | null => byPath.get(key(path)) ?? null;
+    return (path: string): string | null => byPath.get(rules.key(path)) ?? null;
   };
 
   const recent = (): RecentPlace[] => {
@@ -79,8 +78,6 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
     for (const machine of machines.list()) {
       const rules = onMachine.rules(machine);
       const projectAt = projectsOn(machine);
-      const fold = rules.flavor === "win32";
-      const key = (path: string) => (fold ? path.toLowerCase() : path);
       const seen = new Set<string>();
       const mine: RecentPlace[] = [];
       const parentOf = (path: string): PlaceRef | null => {
@@ -90,8 +87,9 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
           : { path: parent, display: rules.display(parent) };
       };
       for (const row of rows) {
-        const rowKey = key(row.path);
-        if (row.machineId !== machine.id || seen.has(rowKey)) continue;
+        if (row.machineId !== machine.id) continue;
+        const rowKey = rules.key(row.path);
+        if (seen.has(rowKey)) continue;
         seen.add(rowKey);
         mine.push({
           machineId: machine.id,
@@ -104,14 +102,14 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
       }
       // The projects never used from a picker still are places to go back to.
       for (const project of projects.list()) {
-        const projectKey = key(project.path);
         if (
           project.machineId !== machine.id ||
           project.archived ||
-          project.kind !== "project" ||
-          seen.has(projectKey)
+          project.kind !== "project"
         )
           continue;
+        const projectKey = rules.key(project.path);
+        if (seen.has(projectKey)) continue;
         seen.add(projectKey);
         mine.push({
           machineId: machine.id,
