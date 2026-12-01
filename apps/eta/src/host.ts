@@ -19,6 +19,7 @@ import type { SiteLimits } from "./artifacts/files";
 import type { LlmOptions, LlmRuntime } from "./llm/runtime";
 import type { DaemonBuilds } from "./machines/builds";
 import type { SshRunner } from "./machines/install";
+import type { TailscaleProbe } from "./machines/remote-access";
 import type {
   ChannelsTuning,
   ComposioTuning,
@@ -53,10 +54,15 @@ import { GatewayModels } from "./llm/models";
 import { llmPlugin } from "./llm/plugin";
 import { openLlm } from "./llm/runtime";
 import { buildsIn, defaultBuilds } from "./machines/builds";
+import {
+  readTailscaleServePreference,
+  tailscaleServeNeedsGate,
+} from "./machines/remote-access";
 import { Tailscale } from "./machines/tailscale";
 import { clearMigrationInput, stageMigrationInput } from "./model-backfill";
 import { createProduct } from "./product";
 import { COMPILED } from "./resources";
+import { SettingStore } from "./settings/store";
 
 export interface HostOptions {
   /** Everything the host owns: the database, the sessions, the providers config. */
@@ -145,6 +151,19 @@ export interface HostOptions {
    * default; `main.ts` turns it on.
    */
   tailscale?: boolean | Tailscale;
+  /** Enable Tailscale HTTPS (`tailscale serve`) on startup; forces the token gate on. */
+  tailscaleServe?: boolean;
+  /** HTTPS port for Tailscale Serve (default 443). */
+  tailscaleServePort?: number;
+  /** Tests only: override the HTTPS probe used to verify Tailscale Serve reachability. */
+  tailscaleProbe?: TailscaleProbe;
+  /** Tests only: override cloud VM detection for direct endpoint discovery. */
+  onCloudVm?: boolean;
+  /** Called whenever the dynamic token gate turns on or off at runtime. */
+  onGateChange?: (state: {
+    tokenFile: string | undefined;
+    token: string | undefined;
+  }) => void;
   /**
    * This primary's daemon builds (`apps/daemon/scripts/build.ts`): `true` looks where they are
    * (the checkout's `apps/daemon/out/dist`, beside a compiled host, or in its release), a string
@@ -187,6 +206,8 @@ export async function startHost(options: HostOptions): Promise<Host> {
     dataDir: options.dataDir,
     tokenFile: options.tokenFile,
     allowOrigins: options.allowOrigins,
+    forceGate: options.tailscaleServe === true,
+    onGateChange: options.onGateChange,
   });
 
   const db = openDatabase(databasePath(options.dataDir));
@@ -203,6 +224,19 @@ export async function startHost(options: HostOptions): Promise<Host> {
     } finally {
       clearMigrationInput(db);
     }
+    const persistedTailscaleServe = readTailscaleServePreference(
+      new SettingStore(db),
+    );
+    const startupTailscaleServe =
+      options.tailscaleServe === true || persistedTailscaleServe.enabled;
+    const startupTailscaleServePort =
+      options.tailscaleServePort ?? persistedTailscaleServe.port;
+    // Security invariant: if Tailscale HTTPS is enabled (via CLI or persisted preference), or a
+    // route this host published may still be live, turn on the Token Gate BEFORE opening the HTTP
+    // listener so traffic proxied from Tailscale Serve is never unauthenticated.
+    if (startupTailscaleServe || tailscaleServeNeedsGate(new SettingStore(db)))
+      access.setDynamicGate(true);
+
     const warn = options.warn ?? ((message: string) => console.warn(message));
     const acp =
       options.acp === false
@@ -245,7 +279,13 @@ export async function startHost(options: HostOptions): Promise<Host> {
       ...(options.captain === undefined ? {} : { captain: options.captain }),
       artifactLimits: options.artifactLimits,
       publicUrl: options.publicUrl,
-      accessToken: access.token,
+      access,
+      tailscaleServe: {
+        enabled: startupTailscaleServe,
+        port: startupTailscaleServePort,
+        probe: options.tailscaleProbe,
+      },
+      onCloudVm: options.onCloudVm,
       ...(options.web === undefined || options.web === false
         ? {}
         : { web: options.web === true ? {} : options.web }),
@@ -339,6 +379,16 @@ export async function startHost(options: HostOptions): Promise<Host> {
     });
     try {
       await product.mount(server);
+      // Not awaited: the gate is already on, and a failing reconcile (a certificate still being
+      // issued, an unreachable tailnet) can take over a minute; the host must not wait for it.
+      // `product.remoteAccess.idle()` settles when it is done.
+      product.remoteAccess
+        .reconcileStartup({ persist: options.tailscaleServe === true })
+        .catch((error: unknown) =>
+          warn(
+            `[eta] Tailscale HTTPS reconcile failed: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        );
       // After the server: it has applied the network settings, which the gateway's own
       // requests to the providers then inherit.
       if (options.llm !== undefined && options.llm !== false) {
@@ -374,7 +424,9 @@ export async function startHost(options: HostOptions): Promise<Host> {
     hostname,
     dataDir: options.dataDir,
     webDir: options.webDir,
-    tokenFile: access.tokenFile,
+    get tokenFile() {
+      return access.tokenFile;
+    },
     db,
     product,
     server,

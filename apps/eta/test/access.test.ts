@@ -5,8 +5,10 @@
  * it, which is the whole point of checking it; a script that sets its own is not who the check
  * is for, and passes anyway when it sends none.
  */
+import { existsSync } from "node:fs";
 import { chmod, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { AUTH_SESSION_PATH } from "@eta/client-contracts";
 import { describe, expect, it } from "vitest";
 import { createAccess, isLoopback } from "../src/access";
 import { connect } from "./support/client";
@@ -281,6 +283,208 @@ describe("the token gate", () => {
         origin: "https://evil.example",
       }),
     ).toBe("refused");
+  });
+
+  it("exempts read-only GET/HEAD /.well-known/eta/host from the token gate, but not POST", async () => {
+    const host = await testHost({ tokenFile: await tokenFile() });
+    const base = `http://127.0.0.1:${host.port}/.well-known/eta/host`;
+    const get = await fetch(base);
+    expect(get.status).toBe(200);
+    expect(await get.json()).toEqual({
+      hostId: host.product.hub ? expect.any(String) : expect.any(String),
+    });
+    const head = await fetch(base, { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+    const post = await fetch(base, { method: "POST" });
+    expect(post.status).toBe(401);
+  });
+
+  it("supports forceGate, dynamic gate toggling, and extra allowed origins on loopback", async () => {
+    const dataDir = await tempDir();
+    const events: Array<string | undefined> = [];
+    const access = createAccess({
+      hostname: "127.0.0.1",
+      dataDir,
+      onGateChange: ({ tokenFile }) => events.push(tokenFile),
+    });
+    expect(access.gated).toBe(false);
+    expect(access.token).toBeUndefined();
+    expect(
+      access.authorize(new Request("http://127.0.0.1:8787/")),
+    ).toBeUndefined();
+
+    // Enabling dynamic gate turns on the Token Gate immediately and creates ~/.eta/access-token.
+    const token = access.setDynamicGate(true);
+    expect(token).toBeDefined();
+    expect(access.gated).toBe(true);
+    expect(access.tokenFile).toBe(join(dataDir, "access-token"));
+    expect(events).toEqual([join(dataDir, "access-token")]);
+    expect(
+      access.authorize(new Request("http://127.0.0.1:8787/"))?.status,
+    ).toBe(401);
+    expect(
+      access.authorize(
+        new Request("http://127.0.0.1:8787/", {
+          headers: { authorization: `Bearer ${token}` },
+        }),
+      ),
+    ).toBeUndefined();
+
+    // Extra allowed origin permits Tailscale HTTPS Origin on /ws even when Host is 127.0.0.1.
+    access.setExtraAllowedOrigins(["https://box.tail1234.ts.net"]);
+    expect(
+      access.authorize(
+        new Request("http://127.0.0.1:8787/ws", {
+          headers: {
+            host: "127.0.0.1:8787",
+            origin: "https://box.tail1234.ts.net",
+            authorization: `Bearer ${token}`,
+          },
+        }),
+      ),
+    ).toBeUndefined();
+    expect(
+      access.authorize(
+        new Request("http://127.0.0.1:8787/ws", {
+          headers: {
+            host: "127.0.0.1:8787",
+            origin: "https://other.tail1234.ts.net",
+            authorization: `Bearer ${token}`,
+          },
+        }),
+      )?.status,
+    ).toBe(403);
+
+    // Disabling dynamic gate restores ungated loopback access while preserving access-token on disk.
+    access.setExtraAllowedOrigins([]);
+    expect(access.setDynamicGate(false)).toBeUndefined();
+    expect(access.gated).toBe(false);
+    expect(access.token).toBeUndefined();
+    expect(events).toEqual([join(dataDir, "access-token"), undefined]);
+    expect(existsSync(join(dataDir, "access-token"))).toBe(true);
+    expect((await readFile(join(dataDir, "access-token"), "utf8")).trim()).toBe(
+      token,
+    );
+    // Re-enabling dynamic gate reuses the preserved token from disk.
+    expect(access.setDynamicGate(true)).toBe(token);
+    expect(access.setDynamicGate(false)).toBeUndefined();
+
+    // A host with an explicit tokenFile stays gated even when dynamic gate is turned off.
+    const gated = createAccess({
+      hostname: "127.0.0.1",
+      dataDir,
+      tokenFile: await tokenFile(),
+      forceGate: true,
+    });
+    expect(gated.gated).toBe(true);
+    expect(gated.setDynamicGate(false)).toBe(TOKEN);
+    expect(gated.gated).toBe(true);
+  });
+
+  it("exchanges a Bearer or X-Eta-Token for a session cookie via POST /auth/session", async () => {
+    const host = await testHost({
+      webDir: await fakeWeb(),
+      tokenFile: await tokenFile(),
+    });
+    const origin = `http://127.0.0.1:${host.port}`;
+
+    // HTTP exchange with Bearer token returns 204 + eta_session cookie + no-store.
+    const httpRes = await fetch(`${origin}${AUTH_SESSION_PATH}`, {
+      method: "POST",
+      headers: {
+        origin,
+        authorization: `Bearer ${TOKEN}`,
+      },
+    });
+    expect(httpRes.status).toBe(204);
+    expect(httpRes.headers.get("cache-control")).toBe("no-store");
+    const httpSetCookie = httpRes.headers.get("set-cookie") ?? "";
+    expect(httpSetCookie).toMatch(/^eta_session=/);
+    expect(httpSetCookie).toMatch(/HttpOnly/);
+    expect(httpSetCookie).toMatch(/SameSite=Strict/);
+    expect(httpSetCookie).toMatch(/Path=\//);
+    expect(httpSetCookie).not.toMatch(/Secure/);
+    const httpCookie = (httpSetCookie.split(";")[0] ?? "").trim();
+    expect(httpCookie).not.toContain(TOKEN);
+
+    // Issued cookie unlocks subsequent HTTP and WebSocket requests.
+    const page = await fetch(`${origin}/version`, {
+      headers: { cookie: httpCookie },
+    });
+    expect(page.status).toBe(200);
+    expect(
+      await handshake(`ws://127.0.0.1:${host.port}/ws`, {
+        cookie: httpCookie,
+        origin,
+      }),
+    ).toBe("open");
+
+    // HTTPS exchange (behind TLS-terminating proxy) issues __Secure-eta_session; Secure.
+    const httpsRes = await fetch(`${origin}${AUTH_SESSION_PATH}`, {
+      method: "POST",
+      headers: {
+        origin: `https://127.0.0.1:${host.port}`,
+        "x-forwarded-proto": "https",
+        "x-eta-token": TOKEN,
+      },
+    });
+    expect(httpsRes.status).toBe(204);
+    expect(httpsRes.headers.get("cache-control")).toBe("no-store");
+    const httpsSetCookie = httpsRes.headers.get("set-cookie") ?? "";
+    expect(httpsSetCookie).toMatch(/^__Secure-eta_session=/);
+    expect(httpsSetCookie).toMatch(/; Secure/);
+
+    // Bad or missing token returns 401 with no cookie.
+    for (const headers of [
+      {} as Record<string, string>,
+      { authorization: `Bearer ${TOKEN}x` },
+      { authorization: "Bearer " },
+      { authorization: TOKEN },
+      { "x-eta-token": "wrong" },
+    ]) {
+      const bad = await fetch(`${origin}${AUTH_SESSION_PATH}`, {
+        method: "POST",
+        headers,
+      });
+      expect(bad.status).toBe(401);
+      expect(bad.headers.get("set-cookie")).toBeNull();
+    }
+
+    // Disallowed Origin returns 403 even with a valid Bearer token.
+    const badOrigin = await fetch(`${origin}${AUTH_SESSION_PATH}`, {
+      method: "POST",
+      headers: {
+        origin: "https://evil.example",
+        authorization: `Bearer ${TOKEN}`,
+      },
+    });
+    expect(badOrigin.status).toBe(403);
+    expect(badOrigin.headers.get("set-cookie")).toBeNull();
+
+    // Non-POST requests fall through to normal authorize() checks (401 when unauthenticated).
+    const getRes = await fetch(`${origin}${AUTH_SESSION_PATH}`);
+    expect(getRes.status).toBe(401);
+    expect(getRes.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("returns 204 no-store from POST /auth/session when ungated, still enforcing Origin", async () => {
+    const host = await testHost({ webDir: await fakeWeb() });
+    const origin = `http://127.0.0.1:${host.port}`;
+
+    const ok = await fetch(`${origin}${AUTH_SESSION_PATH}`, {
+      method: "POST",
+      headers: { origin },
+    });
+    expect(ok.status).toBe(204);
+    expect(ok.headers.get("cache-control")).toBe("no-store");
+    expect(ok.headers.get("set-cookie")).toBeNull();
+
+    const badOrigin = await fetch(`${origin}${AUTH_SESSION_PATH}`, {
+      method: "POST",
+      headers: { origin: "https://evil.example" },
+    });
+    expect(badOrigin.status).toBe(403);
   });
 });
 
