@@ -61,6 +61,7 @@ import type {
   ChannelAdapter,
   ChannelCallback,
   ChannelCommand,
+  ChannelContextTokens,
   ChannelFile,
   ChannelHttp,
   ChannelMessage,
@@ -78,6 +79,7 @@ import {
   ChannelConflictError,
   ChannelFileUnavailableError,
   ChannelRateLimitedError,
+  ChannelSenderNotReachableError,
   ChannelTimeoutError,
 } from "./adapter";
 import { memberCommands } from "./members";
@@ -284,6 +286,8 @@ export class ChannelService {
 
   #view(record: ChannelRecord): ChannelView {
     const reader = record.enabled ? this.#readers.get(record.id) : undefined;
+    const reach =
+      reader?.standing === "connected" ? reader.session?.canReach : undefined;
     const retrying =
       reader !== undefined &&
       (reader.standing === "error" ||
@@ -304,6 +308,10 @@ export class ChannelService {
       language: record.language,
       allowedSenders: record.allowedSenders,
       senderNames: record.senderNames,
+      unreachableSenders:
+        reach === undefined
+          ? []
+          : record.allowedSenders.filter((sender) => !reach(sender)),
       ...(record.baseUrl === null ? {} : { baseUrl: record.baseUrl }),
       mirror: record.mirror,
       guilds: record.guilds,
@@ -567,6 +575,34 @@ export class ChannelService {
     const adapter = this.#adapters.get(platform);
     if (adapter === undefined) throw new Error(`unknown platform: ${platform}`);
     return adapter;
+  }
+
+  /**
+   * What the adapter keeps a platform's per-sender tokens with (WeChat's `context_token`): the sealed
+   * ones saved, and a way to save or drop one. Only a sender on the list is answered, so only theirs are
+   * kept. A write that fails is warned about (the token cut out) and does not stop the reader: the token
+   * still serves from memory.
+   */
+  #contextTokens(id: string, token: string): ChannelContextTokens {
+    const guarded = (what: string, work: () => void) => {
+      try {
+        work();
+      } catch (error) {
+        this.#options.warn(
+          `[eta] channel ${id}: a context token was not ${what}: ${scrub(error instanceof Error ? error.message : String(error), token)}`,
+        );
+      }
+    };
+    return {
+      saved: this.#store.contextTokens(id),
+      save: (senderId, contextToken) =>
+        guarded("saved", () => {
+          if (this.#store.get(id)?.allowedSenders.includes(senderId))
+            this.#store.saveContextToken(id, senderId, contextToken);
+        }),
+      forget: (senderId) =>
+        guarded("dropped", () => this.#store.forgetContextToken(id, senderId)),
+    };
   }
 
   /** `baseUrl` from untrusted JSON: the address as the platform wants it; a platform with no address refuses one. */
@@ -860,6 +896,7 @@ export class ChannelService {
           baseUrl: record.baseUrl ?? undefined,
           guilds: record.guilds,
           cursor: record.cursor,
+          contextTokens: this.#contextTokens(reader.id, token),
           http: this.#httpFor(reader),
           warn: (message) =>
             this.#options.warn(
@@ -984,6 +1021,11 @@ export class ChannelService {
     // The name the user gave comes before the one the platform reports.
     const senderName =
       record.senderNames[message.senderId] ?? message.senderName;
+    // With no name but the id (WeChat's default, or a Telegram sender with no name) the id is written bare.
+    const sender =
+      senderName === message.senderId || senderName.trim() === ""
+        ? message.senderId
+        : JSON.stringify(nameOf(senderName));
     await this.#options.deliver({
       conversationId,
       clientId: `channel-${reader.id}-${message.id}`,
@@ -992,8 +1034,7 @@ export class ChannelService {
       text: externalText(
         record.platform,
         record.name,
-        message.senderId,
-        senderName,
+        sender,
         input.text,
         message.chat !== undefined,
       ),
@@ -1250,8 +1291,11 @@ export class ChannelService {
       if (!sameTarget(record.target, target)) continue;
       const buttons = this.#adapter(record.platform).buttons !== false;
       const said = prompt(record.language, buttons, !buttons);
-      for (const sender of record.allowedSenders)
+      for (const sender of record.allowedSenders) {
+        // A sender the platform cannot reach yet is left out, not a failure.
+        if (session.canReach?.(sender) === false) continue;
         await this.#say(reader, session, sender, said.text, said.buttons);
+      }
     }
   }
 
@@ -1510,7 +1554,7 @@ export class ChannelService {
         const parts = this.#pieces(record, target, text, speaker);
         if (parts.length === 0) return "none";
         const failure = await this.#enqueue(reader, () =>
-          this.#sendParts(reader, session, to, parts),
+          this.#sendParts(reader, session, to, parts, undefined, true),
         );
         return failure === undefined ? "sent" : "none";
       },
@@ -1569,7 +1613,7 @@ export class ChannelService {
                 `${this.#byline(record, from)}\n${text}`,
               );
               const failure = await this.#enqueue(reader, () =>
-                this.#sendParts(reader, session, to, parts),
+                this.#sendParts(reader, session, to, parts, undefined, true),
               );
               return failure === undefined ? "sent" : "none";
             },
@@ -1620,9 +1664,14 @@ export class ChannelService {
         const name = nameOf(fileName, MAX_NAME);
         const said = (key: "fileUnsupported" | "fileNotSent") =>
           this.#enqueue(reader, () =>
-            this.#sendParts(reader, session, to, [
-              lead + phrase(record.language, key, { file: name }),
-            ]),
+            this.#sendParts(
+              reader,
+              session,
+              to,
+              [lead + phrase(record.language, key, { file: name })],
+              undefined,
+              true,
+            ),
           );
         const send = session.sendFile;
         if (send === undefined) {
@@ -1638,8 +1687,11 @@ export class ChannelService {
           return "noted";
         }
         const failure = await this.#enqueue(reader, () =>
-          this.#deliver(reader, "file", () =>
-            send(to, file, (lead + caption).trimEnd()),
+          this.#deliver(
+            reader,
+            "file",
+            () => send(to, file, (lead + caption).trimEnd()),
+            true,
           ),
         );
         if (failure === undefined) return "sent";
@@ -1671,6 +1723,8 @@ export class ChannelService {
           if (this.#told.has(told(block, to))) continue;
           const audience = this.#audience(target, to);
           if (typeof audience === "string") break;
+          // A sender the platform cannot reach yet is skipped: it is not the channel's failure.
+          if (audience.session.canReach?.(senderId) === false) continue;
           const outcome = await send(
             audience.reader,
             audience.record,
@@ -1832,23 +1886,32 @@ export class ChannelService {
     to: string,
     parts: readonly string[],
     chat?: string | undefined,
+    skipUnreachable = false,
   ): Promise<string | undefined> {
-    return await this.#deliver(reader, "reply", async () => {
-      for (const part of parts) {
-        if (reader.abort.signal.aborted) return;
-        await session.send(to, part, undefined, chat);
-      }
-    });
+    return await this.#deliver(
+      reader,
+      "reply",
+      async () => {
+        for (const part of parts) {
+          if (reader.abort.signal.aborted) return;
+          await session.send(to, part, undefined, chat);
+        }
+      },
+      skipUnreachable,
+    );
   }
 
   /**
    * Run one send. A platform's refusal becomes the reader's `sendError` (the token cut out), is
-   * warned about, and is returned; a send that works clears an earlier one. Never throws.
+   * warned about, and is returned; a send that works clears an earlier one. Never throws. With
+   * `skipUnreachable` (what is sent on eta's own initiative), a sender the platform cannot reach
+   * yet is only returned as not sent: it is not the channel's error and is not warned about.
    */
   async #deliver(
     reader: Reader,
     noun: "reply" | "file",
     work: () => Promise<void>,
+    skipUnreachable = false,
   ): Promise<string | undefined> {
     let failure: string | undefined;
     try {
@@ -1857,6 +1920,8 @@ export class ChannelService {
       reader.sendError = null;
     } catch (error) {
       if (reader.abort.signal.aborted) return "the channel was stopped";
+      if (skipUnreachable && error instanceof ChannelSenderNotReachableError)
+        return "the sender cannot be reached yet";
       failure = scrub(
         error instanceof Error ? error.message : String(error),
         this.#store.token(reader.id),
@@ -2016,17 +2081,16 @@ function nameOf(raw: string, max = MAX_SENDER_NAME): string {
 
 /**
  * What the agent reads. The first line is the host's, a Markdown quote: the platform, the channel
- * (the account's name as the user gave it), and who sent it, by the name they chose (quoted, it is
- * theirs to make up) and the platform's id. A platform that gives no name but the id (WeChat) has the
- * id once, with no name before it. An empty line follows, so the header stays apart from the text,
+ * (the account's name as the user gave it), and who sent it, as one name: the one the user or the
+ * platform gave (quoted, it is theirs to make up), or the platform's id when there is no name
+ * (WeChat's default). An empty line follows, so the header stays apart from the text,
  * which comes after it as the sender wrote it. A line in the text made to look like this header is not the first line, and `data.channel`,
  * which only the host writes, names the channel.
  */
 function externalText(
   platform: string,
   channelName: string,
-  senderId: string,
-  senderName: string,
+  sender: string,
   text: string,
   inServer: boolean,
 ): string {
@@ -2034,12 +2098,8 @@ function externalText(
     .split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/)
     .map((line) => line.replaceAll(/\p{Cc}/gu, " "))
     .join("\n");
-  const from =
-    senderName === senderId
-      ? senderId
-      : `${JSON.stringify(nameOf(senderName))} (id ${senderId})`;
   const where = inServer ? " · in a server channel" : "";
-  return `> ${platform} · account ${nameOf(channelName, MAX_NAME)}${where} · from ${from}\n\n${body}`;
+  return `> ${platform} · account ${nameOf(channelName, MAX_NAME)}${where} · from ${sender}\n\n${body}`;
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {

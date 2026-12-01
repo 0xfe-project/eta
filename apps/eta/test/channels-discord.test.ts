@@ -566,11 +566,9 @@ describe("reading", () => {
     const [row] = t.external();
     expect(row!.author).toBe("system");
     expect(row!.text).toBe(
-      [
-        `> discord · account My Discord · from "Ann" (id ${ANN})`,
-        "",
-        "plain text",
-      ].join("\n"),
+      [`> discord · account My Discord · from "Ann"`, "", "plain text"].join(
+        "\n",
+      ),
     );
     expect(row!.data.channel).toMatchObject({
       channelId: channel.id,
@@ -600,7 +598,7 @@ describe("reading", () => {
     await until(() => t.external().length === 2);
     const [one, two] = t.external();
     expect(one!.text.split("\n")[0]).toBe(
-      `> discord · account My Discord · from "ann" (id ${ANN})`,
+      `> discord · account My Discord · from "ann"`,
     );
     expect(two!.text.split("\n")[0]).toBe(
       `> discord · account My Discord · from ${BO}`,
@@ -1683,7 +1681,7 @@ describe("server channels", () => {
     const [row] = t.external();
     expect(row!.text).toBe(
       [
-        `> discord · account My Discord · in a server channel · from "Annie" (id ${ANN})`,
+        `> discord · account My Discord · in a server channel · from "Annie"`,
         "",
         "what is on my plate?",
       ].join("\n"),
@@ -1720,11 +1718,11 @@ describe("server channels", () => {
     await until(() => t.external().length === 2);
     const [one, two] = t.external();
     expect(one!.text.split("\n")[0]).toBe(
-      `> discord · account My Discord · in a server channel · from "Ann" (id ${ANN})`,
+      `> discord · account My Discord · in a server channel · from "Ann"`,
     );
     expect(one!.text.split("\n").slice(2).join("\n")).toBe("hey  one");
     expect(two!.text.split("\n")[0]).toBe(
-      `> discord · account My Discord · in a server channel · from "ann" (id ${ANN})`,
+      `> discord · account My Discord · in a server channel · from "ann"`,
     );
   });
 

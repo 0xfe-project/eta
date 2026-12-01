@@ -86,6 +86,8 @@ export interface ChannelView {
   allowedSenders: string[];
   /** The names the user gave to some of `allowedSenders`, by id. A sender with none is shown by the name the platform gives, else by the id. */
   senderNames: Record<string, string>;
+  /** The ones of `allowedSenders` that eta cannot send to now: a platform that only answers a sender who wrote first (WeChat) has not heard from them since eta started. What eta sends on its own (a mirror, a prompt) skips them; it does not make the channel fail. Empty for a platform that can always send, and while the channel is not connected. */
+  unreachableSenders: string[];
   /** The gateway address the token goes with, for a platform that has one (WeChat); absent for the others. Not a secret. */
   baseUrl?: string;
   /** What is said in the conversation the channel writes into, from the moment this was turned on, also goes to every sender on `allowedSenders`: an agent's words and files, and what Captain posts. What the user writes, and what a channel brought in, does not. */

@@ -25,6 +25,7 @@ const saved: ChannelView = {
   language: "zh",
   allowedSenders: ["42"],
   senderNames: { "42": "Ann Lee" },
+  unreachableSenders: [],
   mirror: false,
   guilds: false,
   enabled: false,

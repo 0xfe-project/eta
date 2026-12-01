@@ -72,11 +72,32 @@ export class EncryptedCredentialTable {
       );
   }
 
+  /** Every value stored under this owner as `[kind, value]`, the one written to longest ago first; a row that does not open is left out. */
+  list(integration: string, owner: string): [string, unknown][] {
+    const values: [string, unknown][] = [];
+    for (const row of this.#db
+      .query<{ kind: string }, [string, string]>(
+        "SELECT kind FROM credential WHERE integration = ? AND key = ? ORDER BY updated_at, kind",
+      )
+      .all(integration, owner)) {
+      const value = this.read(integration, owner, row.kind);
+      if (value !== undefined) values.push([row.kind, value]);
+    }
+    return values;
+  }
+
   erase(integration: string, owner: string, kind: string): void {
     this.#db
       .query(
         "DELETE FROM credential WHERE integration = ? AND key = ? AND kind = ?",
       )
       .run(integration, owner, kind);
+  }
+
+  /** Every row of this owner. */
+  eraseAll(integration: string, owner: string): void {
+    this.#db
+      .query("DELETE FROM credential WHERE integration = ? AND key = ?")
+      .run(integration, owner);
   }
 }
