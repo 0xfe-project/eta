@@ -3,11 +3,33 @@
  * conversation yet: it waits, it is shown above the box, and it can be taken back. Until the lane
  * picks it up nothing about it is in the record.
  */
+import type { AttachmentView } from "@eta/client-contracts";
 import type { World } from "./support/world";
+import { Buffer } from "node:buffer";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { until } from "./support/client";
 import { gate, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
+
+async function upload(
+  w: World,
+  conversationId: string,
+  text: string,
+  name = "notes.txt",
+): Promise<AttachmentView> {
+  const result = (await w.client.call("conversations", "attach", {
+    conversationId,
+    uploadId: crypto.randomUUID(),
+    name,
+    contentType: "text/plain",
+    index: 0,
+    last: true,
+    data: Buffer.from(text, "utf8").toString("base64"),
+  })) as { attachment: AttachmentView | null };
+  return result.attachment!;
+}
 
 /** One agent who is the project's steward, and a conversation she is in. */
 async function ada(w: World) {
@@ -116,5 +138,176 @@ describe("一条消息在送达之前", () => {
     expect(w.rows(group.id).some((row) => row.id === sent.message.id)).toBe(
       true,
     );
+  });
+
+  it("拉回带附件的等待消息后，可以用同一个附件重新发送", async () => {
+    const first = gate();
+    const { models, requests } = scriptedModels(async (request) => {
+      if (request.index === 0) {
+        await first.opened;
+        return say("on it");
+      }
+      return say("got the file");
+    });
+    const w = await world({ models });
+    const { group } = await ada(w);
+
+    const one = await w.send(group.id, "write the report");
+    await w.settled(group.id, one.replies[0]!.id, ["working"]);
+
+    try {
+      const file = await upload(w, group.id, "quarterly numbers", "report.txt");
+      const held = await w.send(group.id, "read this", {
+        clientId: crypto.randomUUID(),
+        attachments: [file.id],
+      });
+      await until(() => w.held(group.id).length === 1);
+
+      const recalled = (await w.client.call("conversations", "recall", {
+        conversationId: group.id,
+        messageId: held.message.id,
+      })) as { recalled: boolean };
+      expect(recalled.recalled).toBe(true);
+
+      // Pulled back into the composer and sent again with a new clientId, naming the same attachment.
+      const resent = await w.send(group.id, "read this carefully", {
+        clientId: crypto.randomUUID(),
+        attachments: [file.id],
+      });
+      await until(() => w.held(group.id).length === 1);
+
+      first.open();
+      await w.settled(group.id, resent.replies[0]!.id, ["done"]);
+      expect(requests).toHaveLength(2);
+      expect(requests[1]!.transcript.join("\n")).toContain("report.txt");
+      expect(w.row(group.id, resent.message.id)?.data.attachments).toEqual([
+        expect.objectContaining({ id: file.id, name: "report.txt" }),
+      ]);
+    } finally {
+      first.open();
+    }
+  });
+
+  it("拉回带附件的等待消息后，可以从未发送列表移除该附件", async () => {
+    const first = gate();
+    const { models } = scriptedModels(async (request) => {
+      if (request.index === 0) {
+        await first.opened;
+        return say("on it");
+      }
+      return say("done");
+    });
+    const w = await world({ models });
+    const { group } = await ada(w);
+
+    const one = await w.send(group.id, "write the report");
+    await w.settled(group.id, one.replies[0]!.id, ["working"]);
+
+    try {
+      const file = await upload(w, group.id, "temporary note", "draft.txt");
+      const stored = join(
+        w.host.dataDir,
+        "attachments",
+        group.id,
+        `${file.id}-draft.txt`,
+      );
+      expect(existsSync(stored)).toBe(true);
+
+      const held = await w.send(group.id, "ignore later", {
+        attachments: [file.id],
+      });
+      await until(() => w.held(group.id).length === 1);
+
+      const recalled = (await w.client.call("conversations", "recall", {
+        conversationId: group.id,
+        messageId: held.message.id,
+      })) as { recalled: boolean };
+      expect(recalled.recalled).toBe(true);
+
+      const removed = (await w.client.call("conversations", "unattach", {
+        conversationId: group.id,
+        attachmentId: file.id,
+      })) as { removed: boolean };
+      expect(removed.removed).toBe(true);
+      expect(existsSync(stored)).toBe(false);
+
+      first.open();
+      await w.settled(group.id, one.replies[0]!.id, ["done"]);
+    } finally {
+      first.open();
+    }
+  });
+
+  it("已送达消息或跨会话召回失败时，不会释放附件", async () => {
+    const first = gate();
+    const { models } = scriptedModels(async (request) => {
+      if (request.index === 0) {
+        await first.opened;
+        return say("on it");
+      }
+      return say("done");
+    });
+    const w = await world({ models });
+    const { agent, project, group } = await ada(w);
+    const other = await w.group(project.id, [agent.id], "Other");
+    await w.watch(other.id);
+
+    const deliveredFile = await upload(w, group.id, "sent already", "sent.txt");
+    const one = await w.send(group.id, "write the report", {
+      attachments: [deliveredFile.id],
+    });
+    await w.settled(group.id, one.replies[0]!.id, ["working"]);
+
+    try {
+      const heldFile = await upload(w, group.id, "still waiting", "queued.txt");
+      const two = await w.send(group.id, "queued message", {
+        attachments: [heldFile.id],
+      });
+      await until(() => w.held(group.id).length === 1);
+
+      // Recalling a delivered message fails and leaves its attachment claimed.
+      const recalledDelivered = (await w.client.call(
+        "conversations",
+        "recall",
+        {
+          conversationId: group.id,
+          messageId: one.message.id,
+        },
+      )) as { recalled: boolean };
+      expect(recalledDelivered.recalled).toBe(false);
+      expect(
+        (
+          (await w.client.call("conversations", "unattach", {
+            conversationId: group.id,
+            attachmentId: deliveredFile.id,
+          })) as { removed: boolean }
+        ).removed,
+      ).toBe(false);
+
+      // Recalling with the wrong conversationId fails and leaves the held message and attachment intact.
+      const recalledWrongConversation = (await w.client.call(
+        "conversations",
+        "recall",
+        {
+          conversationId: other.id,
+          messageId: two.message.id,
+        },
+      )) as { recalled: boolean };
+      expect(recalledWrongConversation.recalled).toBe(false);
+      expect(w.held(group.id)).toHaveLength(1);
+      expect(
+        (
+          (await w.client.call("conversations", "unattach", {
+            conversationId: group.id,
+            attachmentId: heldFile.id,
+          })) as { removed: boolean }
+        ).removed,
+      ).toBe(false);
+
+      first.open();
+      await w.settled(group.id, two.replies[0]!.id, ["done"]);
+    } finally {
+      first.open();
+    }
   });
 });
