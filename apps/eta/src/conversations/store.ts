@@ -18,7 +18,6 @@ export interface ConversationRecord {
   /** What kind of conversation it is: `group`, or a kind another module registered (`policy.ts`). */
   kind: string;
   name: string;
-  goal: string;
   decided: string;
   /** Who takes a user message that names nobody: a member, or null for none. */
   stewardId: string | null;
@@ -44,7 +43,6 @@ interface ConversationRow {
   project_id: string;
   kind: string;
   name: string;
-  goal: string;
   decided: string;
   steward_id: string | null;
   archived: number;
@@ -68,7 +66,6 @@ const conversationOf = (row: ConversationRow): ConversationRecord => ({
   projectId: row.project_id,
   kind: row.kind,
   name: row.name,
-  goal: row.goal,
   decided: row.decided,
   stewardId: row.steward_id,
   archived: row.archived === 1,
@@ -166,7 +163,6 @@ export class ConversationStore {
     id: string,
     patch: {
       name?: string | undefined;
-      goal?: string | undefined;
       decided?: string | undefined;
       archived?: boolean | undefined;
     },
@@ -175,12 +171,11 @@ export class ConversationStore {
     if (current === undefined) return undefined;
     this.#db
       .query(
-        `UPDATE conversation SET name = ?, goal = ?, decided = ?, archived = ?, updated_at = ?
+        `UPDATE conversation SET name = ?, decided = ?, archived = ?, updated_at = ?
           WHERE id = ?`,
       )
       .run(
         patch.name ?? current.name,
-        patch.goal ?? current.goal,
         patch.decided ?? current.decided,
         (patch.archived ?? current.archived) ? 1 : 0,
         Date.now(),
