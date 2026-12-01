@@ -3,8 +3,9 @@
  * window finds it; and on Windows the best of what is installed.
  */
 import type { ShellProbe } from "../src/terminal/shell";
+import { userInfo } from "node:os";
 import { describe, expect, it } from "vitest";
-import { findShell } from "../src/terminal/shell";
+import { accountShell, findShell } from "../src/terminal/shell";
 
 function posix(
   fields: Partial<ShellProbe> & { have?: string[] } = {},
@@ -163,5 +164,37 @@ describe("a Windows terminal's shell", () => {
     expect(sh.env.CHERE_INVOKING).toBe("1");
 
     expect(findShell(windows({})).file).toBe("C:\\Windows\\System32\\cmd.exe");
+  });
+});
+
+describe("the account's login shell", () => {
+  const fail = () => {
+    throw new Error("not here");
+  };
+  it("is what the user database says, not $SHELL", () => {
+    expect(
+      accountShell("linux", () => "ada:x:1000:1000::/home/ada:/usr/bin/fish\n"),
+    ).toBe("/usr/bin/fish");
+    expect(
+      accountShell("darwin", () => "UserShell: /opt/homebrew/bin/bash\n"),
+    ).toBe("/opt/homebrew/bin/bash");
+  });
+
+  it("is read from /etc/passwd when there is no getent", () => {
+    const uid = String(userInfo().uid);
+    expect(
+      accountShell(
+        "linux",
+        fail,
+        () =>
+          `root:x:0:0::/root:/bin/sh\nada:x:${uid}:${uid}::/home/ada:/bin/bash\n`,
+      ),
+    ).toBe("/bin/bash");
+  });
+
+  it("is nothing on Windows, or when nothing answers", () => {
+    expect(accountShell("win32")).toBeUndefined();
+    expect(accountShell("darwin", fail)).toBeUndefined();
+    expect(accountShell("linux", fail, fail)).toBeUndefined();
   });
 });

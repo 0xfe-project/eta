@@ -6,12 +6,13 @@
  * shell eta runs its own scripts with (`/bin/sh`, or Git's `sh.exe` on Windows): those are
  * scripts, and want the same shell everywhere.
  *
- * POSIX: `$SHELL`, then the account's login shell (`getpwuid`, which is what `os.userInfo` reads,
- * on Linux and macOS alike), then zsh, bash, and `/bin/sh`. Windows: PowerShell 7 (`pwsh`),
+ * POSIX: `$SHELL`, then the account's login shell (the user database: `getent passwd`, or
+ * `/etc/passwd`, on Linux; `dscl` on macOS), then zsh, bash, and `/bin/sh`. Windows: PowerShell 7 (`pwsh`),
  * Windows PowerShell, Git's `sh.exe`, then `cmd.exe`. `ETA_TERMINAL_SHELL`, a full path, comes
  * before all of them.
  */
-import { accessSync, constants, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
 import { isAbsolute } from "node:path";
 import process from "node:process";
@@ -46,17 +47,56 @@ const runnable = (path: string): boolean => {
   }
 };
 
+/**
+ * The account's login shell, from the user database. Not `os.userInfo().shell`: Bun answers that
+ * from `$SHELL` (and `unknown` without it), which is exactly what a service does not have.
+ */
+export function accountShell(
+  platform: NodeJS.Platform = process.platform,
+  run: (file: string, args: string[]) => string = (file, args) =>
+    execFileSync(file, args, { encoding: "utf8", timeout: 3_000 }),
+  passwd: () => string = () => readFileSync("/etc/passwd", "utf8"),
+): string | undefined {
+  if (platform === "win32") return undefined;
+  const { uid, username } = userInfo();
+  const fromLine = (line: string | undefined) => {
+    const shell = line?.trim().split(":")[6];
+    return shell !== undefined && shell !== "" ? shell : undefined;
+  };
+  if (platform === "darwin") {
+    try {
+      // `UserShell: /bin/zsh`
+      const found = /UserShell:\s*(\S+)/.exec(
+        run("dscl", [".", "-read", `/Users/${username}`, "UserShell"]),
+      );
+      if (found?.[1] !== undefined) return found[1];
+    } catch {
+      // No directory service answer: what the defaults give.
+    }
+    return undefined;
+  }
+  try {
+    // NSS, so an account from LDAP or systemd-homed is found too.
+    const shell = fromLine(run("getent", ["passwd", String(uid)]));
+    if (shell !== undefined) return shell;
+  } catch {
+    // No getent (a minimal image): the file.
+  }
+  try {
+    return fromLine(
+      passwd()
+        .split("\n")
+        .find((line) => line.split(":")[2] === String(uid)),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
 export const localShellProbe: ShellProbe = {
   platform: process.platform,
   env: process.env,
-  loginShell: () => {
-    try {
-      const shell = userInfo().shell;
-      return typeof shell === "string" && shell !== "" ? shell : undefined;
-    } catch {
-      return undefined;
-    }
-  },
+  loginShell: () => accountShell(),
   runnable,
   gitShell: () => {
     try {
