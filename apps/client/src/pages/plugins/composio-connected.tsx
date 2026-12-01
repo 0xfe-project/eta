@@ -95,8 +95,9 @@ export function ComposioConnected(props: {
       )
       .catch(() => undefined);
     // A host that cannot be asked leaves the toolkits as they were; one that answers "no" empties them.
+    // An error is no answer at all: the toolkits stay as they were, not that none is connected.
     const connected =
-      answer === undefined
+      answer === undefined || answer.status === "error"
         ? shown()
             .filter((one) => one.added !== true)
             .map((one) => one.slug)
@@ -107,7 +108,12 @@ export function ComposioConnected(props: {
       .call<PluginResults["composioAdded"]>("plugins", "composioAdded", {})
       .catch(() => undefined);
     const added = (
-      Array.isArray(addedAnswer?.slugs) ? addedAnswer.slugs : []
+      Array.isArray(addedAnswer?.slugs)
+        ? addedAnswer.slugs
+        : // A host that cannot say what was added leaves the added toolkits as they were.
+          shown()
+            .filter((one) => one.added === true)
+            .map((one) => one.slug)
     ).filter((slug) => !connected.includes(slug));
     if (connected.length + added.length === 0) {
       shown.set([]);
@@ -116,7 +122,8 @@ export function ComposioConnected(props: {
     const status = await host
       .call<PluginResults["composioStatus"]>("plugins", "composioStatus", {})
       .catch(() => undefined);
-    manage.set(status?.enabled === true);
+    // A host that cannot say whether the source is on leaves the buttons as they were.
+    if (status) manage.set(status.enabled === true);
     const kept = await host
       .call<PluginResults["composioToolkits"]>("plugins", "composioToolkits", {
         slugs: [...connected, ...added],
@@ -128,11 +135,14 @@ export function ComposioConnected(props: {
         item,
       ]),
     );
+    // What the cards said before: a toolkit the host cannot name keeps the name it had.
+    const previous = new Map(shown().map((one) => [one.slug, one]));
     shown.set(
       [...connected, ...added].map((slug) => ({
         slug,
-        name: known.get(slug)?.name ?? slug,
-        description: known.get(slug)?.description ?? "",
+        name: known.get(slug)?.name ?? previous.get(slug)?.name ?? slug,
+        description:
+          known.get(slug)?.description ?? previous.get(slug)?.description ?? "",
         ...(added.includes(slug) ? { added: true } : {}),
       })),
     );

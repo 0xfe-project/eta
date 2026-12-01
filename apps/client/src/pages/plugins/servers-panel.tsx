@@ -4,7 +4,7 @@ import type {
   PluginView,
 } from "@eta/client-contracts";
 import { CURSOR_AUTH_HEADER } from "@eta/client-contracts";
-import { openUrl, signal, View } from "nsh";
+import { cleanup, openUrl, signal, View } from "nsh";
 import {
   Button,
   colors,
@@ -74,6 +74,12 @@ function createTest(props: { item: PluginView; server: string }) {
   /** Sign in to a Cursor account in the browser (unofficial); the host saves the credential, then test again. */
   const cursorId = signal<string | undefined>(undefined);
   const cursorNote = signal<string | undefined>(undefined);
+  let disposed = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => {
+    disposed = true;
+    clearTimeout(timer);
+  });
   function cursorLogin(header: string) {
     void host.action(async () => {
       cursorNote.set(undefined);
@@ -82,44 +88,45 @@ function createTest(props: { item: PluginView; server: string }) {
         "cursorLoginStart",
         { name: props.item.name, server: props.server, header },
       );
+      if (disposed) return;
       cursorId.set(started.id);
       // The page opens on its own; the wait below does not depend on it.
       void openUrl(started.url).catch(() => undefined);
-      void (async () => {
-        while (cursorId() === started.id) {
-          const status: {
+      const poll = async () => {
+        if (disposed || cursorId() !== started.id) return;
+        const status: {
+          state: string;
+          reason?: string;
+          validForSeconds?: number;
+        } = await host
+          .call<{
             state: string;
             reason?: string;
             validForSeconds?: number;
-          } = await host
-            .call<{
-              state: string;
-              reason?: string;
-              validForSeconds?: number;
-            }>("plugins", "cursorLoginStatus", { id: started.id })
-            .catch((error: unknown) => ({
-              state: "failed",
-              reason: problemText(error),
-            }));
-          if (cursorId() !== started.id) return;
-          if (status.state !== "waiting") {
-            cursorId.set(undefined);
-            if (status.state === "done") {
-              cursorNote.set(
-                status.validForSeconds === undefined
-                  ? uiText("cursorLoginDone")
-                  : `${uiText("cursorLoginDone")} · ${uiText("cursorLoginValid", { days: String(Math.round(status.validForSeconds / 86400)) })}`,
-              );
-              run();
-            } else if (status.state === "failed" || status.state === "expired")
-              cursorNote.set(
-                uiText("cursorLoginFailed", { reason: status.reason ?? "" }),
-              );
-            return;
-          }
-          await new Promise((resolve) => setTimeout(resolve, 1000));
+          }>("plugins", "cursorLoginStatus", { id: started.id })
+          .catch((error: unknown) => ({
+            state: "failed",
+            reason: problemText(error),
+          }));
+        if (disposed || cursorId() !== started.id) return;
+        if (status.state !== "waiting") {
+          cursorId.set(undefined);
+          if (status.state === "done") {
+            cursorNote.set(
+              status.validForSeconds === undefined
+                ? uiText("cursorLoginDone")
+                : `${uiText("cursorLoginDone")} · ${uiText("cursorLoginValid", { days: String(Math.round(status.validForSeconds / 86400)) })}`,
+            );
+            run();
+          } else if (status.state === "failed" || status.state === "expired")
+            cursorNote.set(
+              uiText("cursorLoginFailed", { reason: status.reason ?? "" }),
+            );
+          return;
         }
-      })();
+        timer = setTimeout(() => void poll(), 1000);
+      };
+      void poll();
     });
   }
   function cursorCancel() {

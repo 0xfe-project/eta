@@ -105,6 +105,7 @@ export const pluginsMessages = {
   marketReading: ["Reading…", "正在读取…"],
   marketServers: ["MCP servers", "MCP 服务器"],
   pluginSwitch: ["Enabled", "已启用"],
+  pluginSwitchFor: ["Enabled: {{name}}", "已启用:{{name}}"],
   pluginSwitchHint: [
     "Off means no agent gets this plugin's skills or MCP servers, even one that enabled it. Each agent's own choice is kept.",
     "关闭后，所有智能体都不会获得此插件的技能和 MCP 服务器，即使它们已启用。各智能体自己的选择会保留。",
@@ -303,7 +304,9 @@ export const pluginsMessages = {
   headerValue: ["Value", "值"],
   headerToken: ["Token (sent as Bearer)", "令牌（以 Bearer 发送）"],
   headerSecret: ["Secret", "机密"],
+  headerSecretFor: ["Secret: {{name}}", "机密:{{name}}"],
   headerPlainOk: ["Allow plain http", "允许明文 http"],
+  headerPlainOkFor: ["Allow plain http: {{name}}", "允许明文 http:{{name}}"],
   headerRemove: ["Remove header", "移除标头"],
   headerAddBearer: [
     "Add Authorization (Bearer token)",
