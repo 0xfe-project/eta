@@ -34,8 +34,9 @@ export function channelMarkOf(
  * The host writes the text as a quoted header line (platform, channel, sender, a note that it is
  * external), an empty line, then the sender's words. The header is the host's, the body is not:
  * they are drawn apart. A text without that header gets a header from `data.channel`. The sender's id
- * is not drawn: the header's closing ` (id …)`, or the id that stands as the name when the platform
- * gave nothing else, is cut from its end, and only there, so the body is left as written.
+ * is not drawn: when the platform gave nothing but the id as the name (what WeChat gives), the header's
+ * closing ` · from <id>` is cut, and only there, so the body is left as written. A header the host wrote
+ * before it stopped adding ` (id …)` is drawn as it was written.
  */
 function partsOf(text: string, mark: ChannelMessageMark) {
   const end = text.indexOf("\n\n");
@@ -54,9 +55,8 @@ function partsOf(text: string, mark: ChannelMessageMark) {
 }
 
 function withoutId(source: string, mark: ChannelMessageMark): string {
-  for (const tail of [` (id ${mark.senderId})`, ` · from ${mark.senderId}`])
-    if (source.endsWith(tail)) return source.slice(0, -tail.length);
-  return source;
+  const tail = ` · from ${mark.senderId}`;
+  return source.endsWith(tail) ? source.slice(0, -tail.length) : source;
 }
 
 /**

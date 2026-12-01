@@ -567,4 +567,22 @@ export const settingsMessages = {
     "Add servers to ~/.eta/mcp.json or a project’s .mcp.json.",
     "在 ~/.eta/mcp.json 或项目的 .mcp.json 里添加。",
   ],
+  notifyWhenWaiting: ["Tell me when something waits", "有东西等着我时告诉我"],
+  notifyWhenWaitingHint: [
+    "Eta raises a system notification when a question waits and eta is not in front of you.",
+    "有提问在等你、且 eta 不在前台时，eta 会发一条系统通知。",
+  ],
+  allowNotifications: ["Allow notifications", "允许通知"],
+  allowNotificationsHint: [
+    "The system asks for its permission here, not when eta starts.",
+    "系统在这里请求许可，而不是在 eta 启动时。",
+  ],
+  notificationsDenied: [
+    "The system will not show notifications. Allow them in the system's settings.",
+    "系统不会显示通知。请在系统设置里允许。",
+  ],
+  notificationsUnavailable: [
+    "This build has no system notifications yet, so eta will not raise them.",
+    "此版本还没有系统通知，eta 不会弹出通知。",
+  ],
 } as const;

@@ -11,6 +11,7 @@ import type {
 import type { Database } from "bun:sqlite";
 import type { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
+import { EncryptedCredentialTable } from "../credentials/table";
 import { seal, unseal } from "../secret";
 
 /** Where a channel writes: a group by its id, or Captain's own conversation (never stored as an id). */
@@ -60,6 +61,9 @@ interface Row {
   updated_at: number;
 }
 
+/** The `credential` rows of the senders' `context_token`s of a channel: `key` is the channel, `kind` the sender. */
+const CONTEXT_TOKEN = "weixin";
+
 const COLUMNS = `id, platform, name, target_kind, target_group_id, language, allowed_senders, sender_names, base_url, mirror, guilds, enabled, cursor,
   last_message_at, dropped_count, created_at, updated_at`;
 
@@ -88,11 +92,13 @@ const recordOf = (row: Row): ChannelRecord => ({
 export class ChannelStore {
   readonly #db: Database;
   readonly #key: Buffer;
+  readonly #credentials: EncryptedCredentialTable;
   readonly #now: () => number;
 
   constructor(db: Database, key: Buffer, now: () => number = Date.now) {
     this.#db = db;
     this.#key = key;
+    this.#credentials = new EncryptedCredentialTable(db, key);
     this.#now = now;
   }
 
@@ -198,10 +204,20 @@ export class ChannelStore {
       this.#db
         .query("UPDATE channel SET secret = ? WHERE id = ?")
         .run(seal(this.#key, patch.token), id);
+    // The tokens of another account, or of a sender who left the list, are of no use.
+    if (patch.token !== undefined || patch.baseUrl !== undefined)
+      this.clearContextTokens(id);
+    else if (patch.allowedSenders !== undefined) {
+      const listed = new Set(patch.allowedSenders);
+      for (const [senderId] of this.#credentials.list(CONTEXT_TOKEN, id))
+        if (!listed.has(senderId)) this.forgetContextToken(id, senderId);
+    }
     return this.get(id);
   }
 
+  /** The `credential` rows hold no reference to the channel, so its tokens are deleted here. */
   delete(id: string): void {
+    this.clearContextTokens(id);
     this.#db.query("DELETE FROM channel WHERE id = ?").run(id);
   }
 
@@ -213,6 +229,27 @@ export class ChannelStore {
       )
       .get(id);
     return row === null ? undefined : unseal(this.#key, row.secret);
+  }
+
+  /** The `context_token` of each sender who has one, the one written to longest ago first. */
+  contextTokens(id: string): [string, string][] {
+    return this.#credentials
+      .list(CONTEXT_TOKEN, id)
+      .filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string",
+      );
+  }
+
+  saveContextToken(id: string, senderId: string, token: string): void {
+    this.#credentials.write(CONTEXT_TOKEN, id, senderId, token);
+  }
+
+  forgetContextToken(id: string, senderId: string): void {
+    this.#credentials.erase(CONTEXT_TOKEN, id, senderId);
+  }
+
+  clearContextTokens(id: string): void {
+    this.#credentials.eraseAll(CONTEXT_TOKEN, id);
   }
 
   setCursor(id: string, cursor: string): void {

@@ -10,6 +10,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type {
   AgentRuntimeAccount,
   AgentRuntimeInfo,
+  InteractionView,
   MessageView,
   PrivateNetworkConfig,
   RoutinesStatus,
@@ -112,6 +113,7 @@ import { transportOn } from "./machines/shell";
 import { MachineStore } from "./machines/store";
 import { mcpPlugin } from "./mcp/plugin";
 import { McpService } from "./mcp/service";
+import { notificationsPlugin } from "./notifications/plugin";
 import { MachinePlaces, wireFailure } from "./places/on-machine";
 import { placesPlugin } from "./places/plugin";
 import { PlaceStore } from "./places/store";
@@ -900,6 +902,8 @@ export function createProduct(options: {
     timeline,
     changed: () => {
       wire?.pushNow("inbox");
+      // The notifications are the same questions, said for outside the app: they move with them.
+      wire?.pushNow("notifications");
       captainChangeObserver?.();
     },
     warn,
@@ -1209,6 +1213,13 @@ export function createProduct(options: {
     },
     routines: routineService,
     channels: () => made.channels,
+    modelLevels: (model) => {
+      const models = running?.models;
+      if (models === undefined) return undefined;
+      const { provider, modelId } = parseModelId(model);
+      const found = models.getModel(provider, modelId);
+      return found === undefined ? undefined : thinkingLevelsFor(found);
+    },
   });
   made.captain = captain;
   made.engine = engine;
@@ -1286,7 +1297,7 @@ export function createProduct(options: {
       captainOn ? (await captain.conversation()).conversationId : undefined,
     // The group of a channel nobody gave a target: Captain alone, in Captain's own project, which
     // always exists. With Captain the only member it is the steward, so what is written there wakes it.
-    makeGroup: async ({ name, goal }) => {
+    makeGroup: async ({ name }) => {
       if (!captainOn)
         throw new Error(
           "Captain is off, so a group for the channel cannot be made; choose a group",
@@ -1299,7 +1310,7 @@ export function createProduct(options: {
         );
       const group = createGroup(
         { agents, machines, projects, conversations },
-        { projectId: project.id, agentIds: [agent.id], name, goal },
+        { projectId: project.id, agentIds: [agent.id], name },
       );
       created(group.id);
       changed([group.id]);
@@ -1733,6 +1744,7 @@ export function createProduct(options: {
         "tasks",
         "artifacts",
         "inbox",
+        "notifications",
         "usage",
         "plugins",
         "mcp",
@@ -2087,17 +2099,27 @@ export function createProduct(options: {
         "artifacts",
         artifactsPlugin({ artifacts, board }, applied("artifacts")),
       );
+      // The questions the user may answer where they stand; the others are somebody else's to
+      // answer, and a banner for them would point at something that does not open.
+      const questionIsVisible = (interaction: InteractionView) =>
+        interaction.status !== "pending" ||
+        (captain.assignmentForInbox(interaction) === undefined &&
+          !taskAsks.holds(interaction));
       server.mount(
         "inbox",
         inboxPlugin(
           {
             inbox,
-            visible: (interaction) =>
-              interaction.status !== "pending" ||
-              (captain.assignmentForInbox(interaction) === undefined &&
-                !taskAsks.holds(interaction)),
+            visible: questionIsVisible,
           },
           applied("inbox"),
+        ),
+      );
+      server.mount(
+        "notifications",
+        notificationsPlugin(
+          { inbox, visible: questionIsVisible },
+          applied("notifications"),
         ),
       );
       server.mount("usage", usagePlugin(usage, applied("usage")));

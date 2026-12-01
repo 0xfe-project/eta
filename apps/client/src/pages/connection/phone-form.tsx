@@ -21,7 +21,10 @@ export function PhoneConnectionForm(props: {
   saved?: JSX.Element;
   address: string;
   remoteFailure: boolean;
+  remoteTitle: string;
   remoteReason: string;
+  /** The reply as received, shown under the reason. */
+  remoteDetail: string;
   connecting: boolean;
   busy: boolean;
   scanFailure: boolean;
@@ -69,8 +72,13 @@ export function PhoneConnectionForm(props: {
                 </>
               }
             >
-              <Label variant="title">{uiText("cantReachThisHost")}</Label>
+              <Label variant="title">{props.remoteTitle}</Label>
               <Label tone="mutedInk">{props.remoteReason}</Label>
+              <If when={props.remoteDetail}>
+                <Label variant="caption" tone="muted" lines={3}>
+                  {props.remoteDetail}
+                </Label>
+              </If>
             </If>
           </View>
         </If>
@@ -82,13 +90,25 @@ export function PhoneConnectionForm(props: {
               gap: space[4],
             }}
           >
-            <Label variant="title">{uiText("cantReachThisHost")}</Label>
+            <Label variant="title">{props.remoteTitle}</Label>
             <Label tone="mutedInk">{props.remoteReason}</Label>
+            <If when={props.remoteDetail}>
+              <Label variant="caption" tone="muted" lines={3}>
+                {props.remoteDetail}
+              </Label>
+            </If>
           </View>
         </If>
         <View>
           {props.saved}
           {props.children}
+          <Label
+            variant="caption"
+            tone="muted"
+            style={{ paddingHorizontal: space[16], paddingTop: space[8] }}
+          >
+            {uiText("tokenFromComputer")}
+          </Label>
           <ConnectionMessage error={props.error} />
           <View
             style={{
@@ -112,7 +132,7 @@ export function PhoneConnectionForm(props: {
                 busy={props.connecting}
                 onPress={props.onConnect}
               />
-              <If when={props.scanFailure && !props.remoteFailure}>
+              <If when={props.scanFailure}>
                 <View
                   role="alert"
                   onPress={props.onDismissScan}
@@ -134,15 +154,13 @@ export function PhoneConnectionForm(props: {
                 </View>
               </If>
             </View>
-            <If when={!props.remoteFailure}>
-              <Button
-                label={props.scanLabel}
-                size={control.touch}
-                labelVariant="body"
-                disabled={props.busy}
-                onPress={props.onScan}
-              />
-            </If>
+            <Button
+              label={props.scanLabel}
+              size={control.touch}
+              labelVariant="body"
+              disabled={props.busy}
+              onPress={props.onScan}
+            />
           </View>
         </View>
       </SmoothScroll>

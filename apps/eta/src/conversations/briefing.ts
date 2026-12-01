@@ -51,7 +51,7 @@ export function briefing(input: {
   filesOf?: (message: MessageView) => readonly string[];
 }): Briefing {
   const filesOf = input.filesOf ?? (() => []);
-  const earlier: string[] = [];
+  const earlier: { seq: number; text: string }[] = [];
   let seen = input.lastSeq;
   // A reply still being written is not readable yet, and the mark must not move past it, or its
   // text would never be shown once it lands. Everything after it is shown now and shown again.
@@ -69,13 +69,14 @@ export function briefing(input: {
       // message as this one: that is not an earlier message.
       if (row.replyToId === input.trigger.id) continue;
       const to = input.rows.find((other) => other.id === row.replyToId);
-      earlier.push(
-        `- ${input.nameOf(row)} is still writing a reply${
+      earlier.push({
+        seq: row.seq,
+        text: `- ${input.nameOf(row)} is still writing a reply${
           to === undefined
             ? ""
             : ` to ${possessive(input.nameOf(to))} message above`
         }`,
-      );
+      });
       continue;
     }
     if (!blocked) seen = Math.max(seen, row.seq);
@@ -83,12 +84,13 @@ export function briefing(input: {
     const files = filesOf(row);
     if (row.text.trim() === "" && files.length === 0) continue;
     const to = addressee(row, input);
-    earlier.push(
-      [
-        `- ${input.nameOf(row)}: ${clip(row.text)}${to === "" ? "" : ` ${to}`}`,
+    earlier.push({
+      seq: row.seq,
+      text: [
+        `- ${input.nameOf(row)}: ${clip(row.text, row.seq)}${to === "" ? "" : ` ${to}`}`,
         ...files,
       ].join("\n"),
-    );
+    });
   }
 
   const omitted = Math.max(0, earlier.length - MAX_EARLIER);
@@ -97,8 +99,12 @@ export function briefing(input: {
   if (lines.length > 0) {
     parts.push(
       "Since you last looked:",
-      ...(omitted > 0 ? [`(${omitted} earlier messages left out)`] : []),
-      ...lines,
+      ...(omitted > 0
+        ? [
+            `(${omitted} earlier messages left out, seq ${earlier[0]!.seq}–${earlier[omitted - 1]!.seq}; use history to read them)`,
+          ]
+        : []),
+      ...lines.map((line) => line.text),
       BACKGROUND,
       "",
     );
@@ -176,6 +182,8 @@ function possessive(name: string): string {
   return name.endsWith("s") ? `${name}'` : `${name}'s`;
 }
 
-function clip(text: string): string {
-  return text.length <= MAX_TEXT ? text : `${text.slice(0, MAX_TEXT)}...`;
+function clip(text: string, seq: number): string {
+  return text.length <= MAX_TEXT
+    ? text
+    : `${text.slice(0, MAX_TEXT)}... (seq ${seq}; use history to read the full message)`;
 }

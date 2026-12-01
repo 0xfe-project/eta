@@ -168,10 +168,7 @@ test("a channel message's source line does not show the sender's id, and the bod
     height: 1400,
     locale: "en-US",
   });
-  // A Telegram header loses its "(id 42)", a WeChat header its "from <id>".
-  expect(
-    app.shows('text:telegram · account Home bot · from "Ada L" (id 42)'),
-  ).toBe(false);
+  // A WeChat header that names the sender only by id loses its "from <id>".
   expect(app.shows("text:weixin · account Home WeChat")).toBe(true);
   expect(
     app.shows("text:weixin · account Home WeChat · from ann@im.wechat"),

@@ -36,10 +36,20 @@ export { WorkspaceSkeleton } from "./workspace-skeleton";
 const failureText = {
   address: ["connectCannotReach", "connectCheckAddress"],
   "not-eta": ["connectWrongHost", "connectCheckPort"],
+  unknown: ["connectNotOpened", "connectNotOpenedDetail"],
   local: ["connectStartFailed", "connectFixOrSwitch"],
   offline: ["connectDownloadOffline", "connectRetryNetwork"],
   checksum: ["connectChecksumFailure", "connectChecksumDetails"],
   lost: ["connectLostTitle", "connectAgentsContinue"],
+} as const;
+
+/** What a phone or tablet says when the host it was given doesn't let it in. */
+const remoteText = {
+  address: ["connectCannotReach", "connectUnreachableDetail"],
+  "no-token": ["connectNoToken", "connectNoTokenDetail"],
+  token: ["connectTokenRefused", "connectTokenRefusedDetail"],
+  "not-eta": ["connectWrongHost", "connectCheckPort"],
+  unknown: ["connectNotOpened", "connectNotOpenedDetail"],
 } as const;
 
 function shownAddress(origin?: string) {
@@ -84,6 +94,8 @@ export function Connection(props: {
   const problem = signal<ConnectionFailure | undefined>(
     host.paused() && !props.choosingHost ? "lost" : undefined,
   );
+  /** What the host or the network answered on the failed attempt, as received. */
+  const detail = signal("");
   const attempt = signal<HostAddress | undefined>(
     host.paused() && !props.choosingHost
       ? (host.address() ?? undefined)
@@ -93,16 +105,24 @@ export function Connection(props: {
   const desktop = () => props.layout === "desktop" || isDesktopPlatform;
   const tablet = () => !phone() && !desktop();
   const remoteFailure = () =>
-    !desktop() && ["token", "address", "not-eta"].includes(problem() ?? "");
-  const remoteReason = () =>
-    problem() === "token"
-      ? "The token is wrong."
-      : problem() === "not-eta"
-        ? "That address does not belong to an Eta host."
-        : "The network connection failed.";
+    !desktop() &&
+    ["token", "address", "not-eta", "unknown"].includes(problem() ?? "");
+  /** A 401 to an attempt that carried no token is a missing token, not a wrong one. */
+  const remoteMessage = () => {
+    const next = problem();
+    return remoteText[
+      next === "token" && !attempt()?.token
+        ? "no-token"
+        : next === "token" || next === "not-eta" || next === "unknown"
+          ? next
+          : "address"
+    ];
+  };
+  const remoteTitle = () => uiText(remoteMessage()[0]);
+  const remoteReason = () => uiText(remoteMessage()[1]);
   const scanNotice = () =>
     scanFailure() === "invalid"
-      ? "That isn't an Eta connect code."
+      ? uiText("connectNotAConnectCode")
       : unavailable();
   const connecting = () =>
     props.openingWeb ||
@@ -131,7 +151,7 @@ export function Connection(props: {
     const next = host.address();
     if (host.failures() !== 1 || !next || host.hasConnected()) return;
     const revision = ++generation;
-    void diagnose(next).then((reason) => {
+    void diagnose(next).then(({ failure, detail: answer }) => {
       if (
         revision !== generation ||
         host.address() !== next ||
@@ -139,8 +159,9 @@ export function Connection(props: {
       )
         return;
       attempt.set(next);
-      problem.set(reason);
-      if (reason === "token") host.start(null);
+      detail.set(answer);
+      problem.set(failure);
+      if (failure === "token") host.start(null);
     });
   });
 
@@ -152,8 +173,8 @@ export function Connection(props: {
       if (waiting) return;
       waiting = true;
       void diagnose(address)
-        .then((reason) => {
-          if (reason !== "address" && problem() === "lost") begin(address);
+        .then(({ failure }) => {
+          if (failure !== "address" && problem() === "lost") begin(address);
         })
         .finally(() => {
           waiting = false;
@@ -167,6 +188,7 @@ export function Connection(props: {
     error.set("");
     scanFailure.set(undefined);
     problem.set(undefined);
+    detail.set("");
     attempt.set(address);
     props.onConnect(address);
   }
@@ -321,7 +343,8 @@ export function Connection(props: {
     </If>
   );
 
-  const scanLabel = "Scan the code on your computer";
+  const scanLabel = () =>
+    remoteFailure() ? uiText("scanAgain") : uiText("scanTheCodeOnYourComputer");
   return (
     <View style={{ ...grow, backgroundColor: c().canvas }}>
       <If when={!phone()}>
@@ -342,7 +365,7 @@ export function Connection(props: {
             message={failure()!}
             problem={problem()}
             address={attempt()}
-            error={error()}
+            error={error() || detail()}
             lastOnline={host.lastOnline()}
             onRetry={retryConnection}
             onChange={
@@ -407,7 +430,7 @@ export function Connection(props: {
               <Header
                 title={
                   remoteFailure()
-                    ? uiText("cantReachThisHost")
+                    ? remoteTitle()
                     : props.onCancel
                       ? uiText("switchHost")
                       : uiText("connectToOneHostReachEvery")
@@ -433,12 +456,14 @@ export function Connection(props: {
                 saved={savedSection(false)}
                 address={draft()}
                 remoteFailure={remoteFailure()}
+                remoteTitle={remoteTitle()}
                 remoteReason={remoteReason()}
+                remoteDetail={detail()}
                 connecting={Boolean(connecting())}
                 busy={Boolean(busy())}
                 scanFailure={Boolean(scanFailure())}
                 scanNotice={scanNotice()}
-                scanLabel={scanLabel}
+                scanLabel={scanLabel()}
                 error={error()}
                 onCancel={props.onCancel}
                 onConnect={connect}
@@ -466,11 +491,18 @@ export function Connection(props: {
                 <If
                   when={desktop()}
                   else={
-                    <Label tone="mutedInk">
-                      {remoteFailure()
-                        ? remoteReason()
-                        : uiText("thePhoneIsOnlyAScreen")}
-                    </Label>
+                    <View style={{ gap: space[4] }}>
+                      <Label tone="mutedInk">
+                        {remoteFailure()
+                          ? remoteReason()
+                          : uiText("thePhoneIsOnlyAScreen")}
+                      </Label>
+                      <If when={remoteFailure() && detail()}>
+                        <Label variant="caption" tone="muted" lines={3}>
+                          {detail()}
+                        </Label>
+                      </If>
+                    </View>
                   }
                 >
                   <View style={{ gap: space[8] }}>
@@ -534,9 +566,9 @@ export function Connection(props: {
                   paddingHorizontal: space[16],
                 }}
               >
-                <If when={tablet() && !remoteFailure()}>
+                <If when={tablet()}>
                   <Button
-                    label={scanLabel}
+                    label={scanLabel()}
                     size={control.touch}
                     labelVariant="body"
                     style={{ flex: 1, paddingHorizontal: space[12] }}
@@ -551,9 +583,6 @@ export function Connection(props: {
                       ? uiText("flatpakLocalHostFooter")
                       : uiText("theTwoKeepSeparateDataSwitching")}
                   </Label>
-                </If>
-                <If when={tablet() && remoteFailure()}>
-                  <View style={{ flex: 1 }} />
                 </If>
                 <View style={{ ...row, gap: space[8] }}>
                   <If when={props.onCancel}>
