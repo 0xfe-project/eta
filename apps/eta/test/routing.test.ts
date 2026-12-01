@@ -503,16 +503,15 @@ describe("conversations", () => {
     const { conversation } = (await w.client.call("conversations", "update", {
       conversationId: group.id,
       name: "roadmap",
-      goal: "ship it",
       decided: "friday",
     })) as { conversation: ConversationSummary };
     expect(conversation.name).toBe("roadmap");
     await until(
       () =>
-        w.client.section<{ goal: string; decided: string }>(
+        w.client.section<{ decided: string }>(
           `conversations.${group.id}`,
           "info",
-        )?.goal === "ship it",
+        )?.decided === "friday",
     );
     await expect(
       w.client.call("conversations", "update", {

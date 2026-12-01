@@ -19,11 +19,13 @@ import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { ConfirmDialog } from "../../../ui";
+import { accountName, senderName } from "../../chat/social-face";
 import { emptyStyle, LetterBox, WarningLine } from "../section";
 import { ChannelForm } from "./channel-form";
 import {
   canEnable,
   channelProblem,
+  distinctNames,
   formatTime,
   hintFor,
   mentionsPrivateNetwork,
@@ -94,6 +96,21 @@ export function ChannelSettings(props: {
   }
 
   const time = (at: number) => formatTime(at, formatLocale());
+  /** The accounts eta cannot send to yet, by the names the rest of the app gives them, never their ids. */
+  const unreachable = (item: ChannelView) =>
+    distinctNames(
+      item.unreachableSenders.map((id) =>
+        senderName(
+          host,
+          item.id,
+          item.platform,
+          id,
+          undefined,
+          item.senderNames[id],
+          accountName(item.platform),
+        ),
+      ),
+    ).join(uiText("channelNameSeparator"));
   const meta = (item: ChannelView) =>
     [
       uiText(platformLabel[item.platform]),
@@ -183,6 +200,13 @@ export function ChannelSettings(props: {
                   <If when={item().droppedCount > 0}>
                     <Label variant="small" tone="muted">
                       {uiText("channelDropped", { count: item().droppedCount })}
+                    </Label>
+                  </If>
+                  <If when={item().unreachableSenders.length > 0}>
+                    <Label variant="small" tone="muted">
+                      {uiText("channelUnreachable", {
+                        names: unreachable(item()),
+                      })}
                     </Label>
                   </If>
                   <If when={hintFor(item().status)}>

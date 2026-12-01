@@ -397,12 +397,14 @@ describe("a session for a connected toolkit", () => {
   it("is dropped, and its kept id erased, when the toolkit is no longer connected", async () => {
     const { composio, stored } = open();
     await composio.sync(["gmail", "notion"]);
-    const kept = stored("notion");
-    expect(kept).toBeDefined();
-    expect(stored("gmail")).toBeDefined();
+    const gmailId = stored("gmail");
+    const notionId = stored("notion");
+    expect(gmailId).toMatch(/^sess-/);
+    expect(notionId).toMatch(/^sess-/);
+    expect(notionId).not.toBe(gmailId);
     await composio.sync(["notion"]);
     expect(stored("gmail")).toBeUndefined();
-    expect(stored("notion")).toBe(kept);
+    expect(stored("notion")).toBe(notionId);
     expect(composio.virtuals().map((one) => one.slug)).toEqual(["notion"]);
   });
 

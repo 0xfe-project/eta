@@ -110,7 +110,6 @@ const PHRASES = {
   detailTimezone: { en: "Time zone: {value}", zh: "时区:{value}" },
   detailBrief: { en: "Brief: {value}", zh: "内容:{value}" },
   detailMembers: { en: "Members: {value}", zh: "成员:{value}" },
-  detailGoal: { en: "Goal: {value}", zh: "目标:{value}" },
   detailProject: { en: "Project: {value}", zh: "项目:{value}" },
   detailRuntime: { en: "Runtime: {value}", zh: "运行时:{value}" },
   detailModel: { en: "Model: {value}", zh: "模型:{value}" },

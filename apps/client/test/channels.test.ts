@@ -15,6 +15,7 @@ import {
   canEnable,
   channelProblem,
   choiceOf,
+  distinctNames,
   editProblem,
   formatTime,
   groupOptions,
@@ -55,6 +56,7 @@ const channel = (patch: Partial<ChannelView> = {}): ChannelView => ({
   language: "en",
   allowedSenders: ["111"],
   senderNames: {},
+  unreachableSenders: [],
   mirror: false,
   guilds: false,
   enabled: false,
@@ -570,4 +572,14 @@ test("a login is over once it is confirmed or failed", () => {
   expect(loginEnded(view("failed"))).toBe(true);
   for (const state of ["wait", "scanned", "verify"] as const)
     expect(loginEnded(view(state))).toBe(false);
+});
+
+test("names that more than one account has are numbered in order, the others left alone", () => {
+  expect(distinctNames([])).toEqual([]);
+  expect(distinctNames(["Ann", "Bo"])).toEqual(["Ann", "Bo"]);
+  expect(distinctNames(["WeChat account", "Ann", "WeChat account"])).toEqual([
+    "WeChat account 1",
+    "Ann",
+    "WeChat account 2",
+  ]);
 });

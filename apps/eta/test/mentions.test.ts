@@ -4,6 +4,7 @@
  */
 import type { World } from "./support/world";
 import { describe, expect, it } from "vitest";
+import { Timeline } from "../src/conversations/timeline";
 import { until } from "./support/client";
 import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
@@ -17,6 +18,51 @@ async function pair(w: World) {
   await w.watch(group.id);
   return { ada, bob, project, group };
 }
+
+describe("the history tool", () => {
+  it("reads full older messages from this conversation with a cursor", async () => {
+    let beforeSeq = 0;
+    const { models, requests } = scriptedModels((request) =>
+      request.lastRole === "toolResult"
+        ? say("Read it.")
+        : call("history", { beforeSeq, limit: 1 }),
+    );
+    const w = await world({ models });
+    const { ada, project, group } = await pair(w);
+    const other = await w.group(project.id, [ada.id], "other");
+    const timeline = new Timeline(w.host.db);
+    timeline.append({
+      conversationId: group.id,
+      kind: "message",
+      author: "user",
+      text: "older",
+    });
+    const long = "x".repeat(5_000);
+    const target = timeline.append({
+      conversationId: group.id,
+      kind: "message",
+      author: "user",
+      text: long,
+    });
+    timeline.append({
+      conversationId: other.id,
+      kind: "message",
+      author: "user",
+      text: "private to other",
+    });
+    beforeSeq = target.seq + 1;
+    const sent = await w.send(group.id, "read the history");
+    await w.settled(group.id, sent.replies[0]!.id);
+    expect(requests[0]!.tools).toContain("history");
+    const result = JSON.parse(requests[1]!.last);
+    expect(result.messages).toEqual([
+      { seq: target.seq, author: "user", text: long, status: "done" },
+    ]);
+    expect(result.hasMore).toBe(true);
+    expect(result.nextBeforeSeq).toBe(target.seq);
+    expect(requests[1]!.last).not.toContain("private to other");
+  });
+});
 
 describe("the mention tool", () => {
   it("wakes the member it names, who is told who is speaking", async () => {
@@ -205,7 +251,6 @@ describe("the conversation_info tool", () => {
     const { group, project } = await pair(w);
     await w.client.call("conversations", "update", {
       conversationId: group.id,
-      goal: "ship friday",
       decided: "no new features",
     });
     const sent = await w.send(group.id, "where are we?");
@@ -213,7 +258,6 @@ describe("the conversation_info tool", () => {
     const info = requests[1]!.last;
     expect(info).toContain("Conversation: plans");
     expect(info).toContain(`Project: ${project.name}, at ${project.path}`);
-    expect(info).toContain("Goal: ship friday");
     expect(info).toContain("Decided so far: no new features");
     expect(info).toContain("Ada (you, steward)");
     expect(info).toContain("Bob");

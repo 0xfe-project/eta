@@ -116,7 +116,6 @@ export interface CaptainGroupProposal {
   /** The card's row in that conversation. */
   messageId: string;
   name: string;
-  goal: string | null;
   memberIds: string[];
   /** One of `memberIds`, or null: the group has no steward. */
   stewardId: string | null;
