@@ -1152,6 +1152,180 @@ describe("deciding a task draft by buttons", () => {
   });
 });
 
+describe("answering questions by buttons", () => {
+  interface ButtonComponent {
+    type: number;
+    style: number;
+    label: string;
+    custom_id: string;
+  }
+  interface ActionRow {
+    type: number;
+    components: ButtonComponent[];
+  }
+
+  const rowsOf = (sent: { body: Record<string, unknown> }): ActionRow[] =>
+    (sent.body.components as ActionRow[] | undefined) ?? [];
+
+  it("packs a 5-option question into valid Discord button rows and delivers the clicked answer", async () => {
+    const options = ["m1", "m2", "m3", "m4", "m5"];
+    const { models } = scriptedModels((request) =>
+      request.lastRole === "toolResult"
+        ? say(`Chose: ${request.last}`)
+        : call(
+            "ask_user",
+            {
+              question: "Which model?",
+              options: options.map((title) => ({ title })),
+            },
+            "q-5",
+          ),
+    );
+    const t = await setup(discord(), {}, { models });
+    const { group } = await t.withMembers(["Ada"], { allowedSenders: [ANN] });
+    const sent = await t.w.send(group.id, "pick a model");
+    await until(() => t.gw.sent().length === 1);
+
+    const rows = rowsOf(t.gw.sent()[0]!);
+    expect(rows.length).toBeLessThanOrEqual(5);
+    expect(rows.map((row) => row.components.length)).toEqual([2, 2, 2]);
+    const buttons = rows.flatMap((row) => row.components);
+    expect(buttons.map((button) => button.label)).toEqual([
+      ...options,
+      "No answer",
+    ]);
+
+    t.gw.press(20, ANN, buttons[4]!.custom_id, "m-1");
+    await t.channels.tick();
+    await t.w.settled(group.id, sent.replies[0]!.id, ["done"]);
+    expect(t.w.row(group.id, sent.replies[0]!.id)?.text).toContain("m5");
+    expect(t.warnings).toEqual([]);
+  });
+
+  it("packs a 12-option question for both announcements and /pending, and answers on click", async () => {
+    const options = Array.from(
+      { length: 12 },
+      (_, index) => `opt-${index + 1}`,
+    );
+    const { models } = scriptedModels((request) =>
+      request.lastRole === "toolResult"
+        ? say(`Chose: ${request.last}`)
+        : call(
+            "ask_user",
+            {
+              question: "Pick one of twelve",
+              options: options.map((title) => ({ title })),
+            },
+            "q-12",
+          ),
+    );
+    const t = await setup(discord(), {}, { models });
+    const { group } = await t.withMembers(["Ada"], { allowedSenders: [ANN] });
+    const sent = await t.w.send(group.id, "ask twelve");
+    await until(() => t.gw.sent().length === 1);
+
+    const announcedRows = rowsOf(t.gw.sent()[0]!);
+    expect(announcedRows.map((row) => row.components.length)).toEqual([
+      3, 3, 3, 3, 1,
+    ]);
+    expect(
+      announcedRows.flatMap((row) => row.components.map((b) => b.label)),
+    ).toEqual([...options, "No answer"]);
+
+    t.gw.push(dm(21, ANN, "/pending"));
+    await t.channels.tick();
+    await until(() => t.gw.sent().length === 2);
+    const pendingRows = rowsOf(t.gw.sent()[1]!);
+    expect(pendingRows.map((row) => row.components.length)).toEqual([
+      3, 3, 3, 3, 1,
+    ]);
+
+    const twelfth = pendingRows[3]!.components[2]!;
+    expect(twelfth.label).toBe("opt-12");
+    t.gw.press(22, ANN, twelfth.custom_id, "m-2");
+    await t.channels.tick();
+    await t.w.settled(group.id, sent.replies[0]!.id, ["done"]);
+    expect(t.w.row(group.id, sent.replies[0]!.id)?.text).toContain("opt-12");
+    expect(t.warnings).toEqual([]);
+  });
+
+  it("keeps the original row layout when a question already fits within 5 rows", async () => {
+    const options = ["a", "b", "c", "d"];
+    const { models } = scriptedModels((request) =>
+      request.lastRole === "toolResult"
+        ? say(`Chose: ${request.last}`)
+        : call(
+            "ask_user",
+            {
+              question: "Four options",
+              options: options.map((title) => ({ title })),
+            },
+            "q-4",
+          ),
+    );
+    const t = await setup(discord(), {}, { models });
+    const { group } = await t.withMembers(["Ada"], { allowedSenders: [ANN] });
+    const sent = await t.w.send(group.id, "ask four");
+    await until(() => t.gw.sent().length === 1);
+
+    const rows = rowsOf(t.gw.sent()[0]!);
+    expect(rows.map((row) => row.components.length)).toEqual([1, 1, 1, 1, 1]);
+    t.gw.press(23, ANN, rows[0]!.components[0]!.custom_id, "m-1");
+    await t.channels.tick();
+    await t.w.settled(group.id, sent.replies[0]!.id, ["done"]);
+  });
+
+  it("packs up to 25 buttons across 5 rows and refuses more than 25", async () => {
+    const gw = discord();
+    const http: ChannelHttp = async (url, init) => {
+      const response = await gw.fetch(url, {
+        method: init?.method ?? "GET",
+        headers: init?.headers ?? {},
+        body: init?.body,
+        signal: new AbortController().signal,
+      });
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      return {
+        status: response.status,
+        text: new TextDecoder().decode(bytes),
+        bytes,
+        headers: response.headers,
+      };
+    };
+    const adapter = createDiscordAdapter({
+      connect: gw.connect,
+      longPollMs: 50,
+      reconnectDelayMs: 5,
+      connectTimeoutMs: 1_000,
+    });
+    const session = await adapter.open({
+      token: TOKEN,
+      http,
+      warn: () => {},
+    });
+    try {
+      const make = (count: number) =>
+        Array.from({ length: count }, (_, index) => [
+          { label: `b${index + 1}`, data: `id:${index + 1}` },
+        ]);
+      await session.send(ANN, "twenty-five", make(25));
+      const rows = rowsOf(gw.sent()[0]!);
+      expect(rows.map((row) => row.components.length)).toEqual([5, 5, 5, 5, 5]);
+      await session.send(ANN, "wide-row", [make(6).flat()]);
+      expect(rowsOf(gw.sent()[1]!).map((row) => row.components.length)).toEqual(
+        [2, 2, 2],
+      );
+      await session.send(ANN, "empty-rows", [[]]);
+      expect(gw.sent()[2]!.body).not.toHaveProperty("components");
+      await expect(session.send(ANN, "twenty-six", make(26))).rejects.toThrow(
+        "Discord holds at most 5 rows of 5 buttons under a message",
+      );
+    } finally {
+      session.close?.();
+    }
+  });
+});
+
 describe("the command menu", () => {
   const ack = "Got it. The answer comes as a message in this chat.";
   const entry = (name: string, description: string) => ({
