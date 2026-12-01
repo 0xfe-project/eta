@@ -28,6 +28,7 @@ import { BackHandler } from "nsh/mobile";
 import { colors, fill, grow, keyboardShown, row, sizes } from "../components";
 import { useModels } from "../components/model-select";
 import { fadeIn, motion, passing, pushed } from "../components/motion";
+import { SystemNotifications } from "../components/system-notifications";
 import { ChatList } from "../navigation/chat-list";
 import { link, workspaceLocation } from "../navigation/location";
 import { PhoneNavigation } from "../navigation/phone-tabs";
@@ -76,6 +77,11 @@ export function Workspace(props: {
   chatRail: boolean;
   onChatRail: (on: boolean) => void;
   onFonts: (fonts: { interface: string; mono: string }) => void;
+  /** Whether eta tells the user what waits, and how to change that. */
+  notifications?: {
+    enabled: () => boolean;
+    changeEnabled: (on: boolean) => void;
+  };
   onConnect: () => void;
   onSwitchHost?: (address: HostAddress) => void;
   /** Host origin whose phone setup gate was dismissed by the parent app (survives Connection round-trips). */
@@ -548,8 +554,22 @@ export function Workspace(props: {
       </Each>
     </If>
   );
+  function openNotification(id: string) {
+    if (id === captain()) {
+      navigate("captain");
+      return;
+    }
+    settings.set(undefined);
+    settingsPush.settle();
+    open(id);
+  }
   const workspace = () => (
     <View style={grow}>
+      <SystemNotifications
+        captain={() => captain()}
+        onOpen={openNotification}
+        enabled={() => props.notifications?.enabled() ?? false}
+      />
       <If
         when={
           host.disconnected() &&
@@ -757,6 +777,7 @@ export function Workspace(props: {
                 chatRail={props.chatRail}
                 onChatRail={props.onChatRail}
                 onFonts={props.onFonts}
+                notifications={props.notifications}
                 onTask={(id) => {
                   navigate("tasks");
                   openTask(id);

@@ -10,6 +10,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type {
   AgentRuntimeAccount,
   AgentRuntimeInfo,
+  InteractionView,
   MessageView,
   PrivateNetworkConfig,
   RoutinesStatus,
@@ -112,6 +113,7 @@ import { transportOn } from "./machines/shell";
 import { MachineStore } from "./machines/store";
 import { mcpPlugin } from "./mcp/plugin";
 import { McpService } from "./mcp/service";
+import { notificationsPlugin } from "./notifications/plugin";
 import { MachinePlaces, wireFailure } from "./places/on-machine";
 import { placesPlugin } from "./places/plugin";
 import { PlaceStore } from "./places/store";
@@ -900,6 +902,8 @@ export function createProduct(options: {
     timeline,
     changed: () => {
       wire?.pushNow("inbox");
+      // The notifications are the same questions, said for outside the app: they move with them.
+      wire?.pushNow("notifications");
       captainChangeObserver?.();
     },
     warn,
@@ -1727,6 +1731,7 @@ export function createProduct(options: {
         "tasks",
         "artifacts",
         "inbox",
+        "notifications",
         "usage",
         "plugins",
         "mcp",
@@ -2081,17 +2086,27 @@ export function createProduct(options: {
         "artifacts",
         artifactsPlugin({ artifacts, board }, applied("artifacts")),
       );
+      // The questions the user may answer where they stand; the others are somebody else's to
+      // answer, and a banner for them would point at something that does not open.
+      const questionIsVisible = (interaction: InteractionView) =>
+        interaction.status !== "pending" ||
+        (captain.assignmentForInbox(interaction) === undefined &&
+          !taskAsks.holds(interaction));
       server.mount(
         "inbox",
         inboxPlugin(
           {
             inbox,
-            visible: (interaction) =>
-              interaction.status !== "pending" ||
-              (captain.assignmentForInbox(interaction) === undefined &&
-                !taskAsks.holds(interaction)),
+            visible: questionIsVisible,
           },
           applied("inbox"),
+        ),
+      );
+      server.mount(
+        "notifications",
+        notificationsPlugin(
+          { inbox, visible: questionIsVisible },
+          applied("notifications"),
         ),
       );
       server.mount("usage", usagePlugin(usage, applied("usage")));

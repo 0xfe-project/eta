@@ -28,6 +28,7 @@ export const sections = [
   ["Runtimes", "cpu", "runtimes"],
   ["Network", "globe", "network"],
   ["Archived", "archive", "archived"],
+  ["Notifications", "bell", "notifications"],
   ["Appearance", "palette", "appearance"],
   ["Hosts", "link", "hosts"],
   ["Update", "arrowCircleUp", "update"],
@@ -166,6 +167,8 @@ export function useSettingsOverview(theme: () => AppearanceProps["theme"]) {
               host.list<BoardTaskView>("tasks", "archived").length,
           ),
         };
+      case "Notifications":
+        return { text: "" };
       case "Appearance":
         return {
           text: text(theme()),
