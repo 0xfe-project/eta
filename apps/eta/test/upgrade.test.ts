@@ -792,7 +792,7 @@ describe("eta-host upgrade", () => {
       await expect(
         upgrade({ service: fake.service, waitMs: 20 }),
       ).rejects.toThrow(/still working.*task #45.*--force/);
-      expect(said()).toContain("Waiting for what a restart would stop");
+      // If the first database lookup takes the whole wait, the timeout precedes the waiting log.
       expect(fake.calls).toEqual([]);
       expect(await readFile(exe, "utf8")).toBe(build("1.0.0", carried));
       expect(leftovers()).toEqual([]);

@@ -786,7 +786,11 @@ describe("keeping the connection", () => {
     const { t, channel } = await reading();
     t.gw.state.connect = "refuse";
     t.gw.sockets[0]!.drop(1006);
-    await t.channels.tick();
+    // The gateway tries a few times before it gives up, so the error comes on a later round.
+    await until(async () => {
+      await t.channels.tick();
+      return t.view(channel.id).status === "error";
+    });
     expect(t.view(channel.id)).toMatchObject({ status: "error" });
     expect(t.view(channel.id).lastError).toMatch(
       /connection lost \(code 1006\)/,
@@ -1182,7 +1186,7 @@ describe("the command menu", () => {
 
   it("holds a command for each member of the group, and sets the menu again on a new connection", async () => {
     const t = await setup();
-    await t.withMembers(["Ada", "Forge"]);
+    const { channel } = await t.withMembers(["Ada", "Forge"]);
     expect(menu(t)[0]!.map((command) => command.name)).toEqual([
       "help",
       "pending",
@@ -1192,7 +1196,11 @@ describe("the command menu", () => {
     // A connection that cannot be mended ends the session; the one opened after the backoff sets the same menu.
     t.gw.state.connect = "refuse";
     t.gw.sockets.at(-1)!.drop(1006);
-    await t.channels.tick();
+    // The gateway tries a few times before it gives up, so the session ends on a later round.
+    await until(async () => {
+      await t.channels.tick();
+      return t.view(channel.id).status === "error";
+    });
     t.gw.state.connect = "ok";
     t.clock.now += 1_001;
     await t.channels.tick();
