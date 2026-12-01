@@ -572,6 +572,9 @@ export function Workspace(props: {
             onArchived={leaveArchived}
             collapsed={collapsed()}
             onToggle={() => collapsed.set(!collapsed())}
+            onSwitchHost={props.onSwitchHost}
+            onAddHost={props.onConnect}
+            onManageHosts={() => showSettings("Hosts")}
           />
         </If>
         <If when={props.layout === "tablet"}>

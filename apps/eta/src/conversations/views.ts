@@ -74,7 +74,6 @@ export function infoOf(
     projectId: conversation.projectId,
     kind: conversation.kind as ConversationKind,
     name: conversation.name,
-    goal: conversation.goal,
     decided: conversation.decided,
     archived: conversation.archived,
     stewardId: conversation.stewardId,

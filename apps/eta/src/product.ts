@@ -1287,7 +1287,7 @@ export function createProduct(options: {
       captainOn ? (await captain.conversation()).conversationId : undefined,
     // The group of a channel nobody gave a target: Captain alone, in Captain's own project, which
     // always exists. With Captain the only member it is the steward, so what is written there wakes it.
-    makeGroup: async ({ name, goal }) => {
+    makeGroup: async ({ name }) => {
       if (!captainOn)
         throw new Error(
           "Captain is off, so a group for the channel cannot be made; choose a group",
@@ -1300,7 +1300,7 @@ export function createProduct(options: {
         );
       const group = createGroup(
         { agents, machines, projects, conversations },
-        { projectId: project.id, agentIds: [agent.id], name, goal },
+        { projectId: project.id, agentIds: [agent.id], name },
       );
       created(group.id);
       changed([group.id]);

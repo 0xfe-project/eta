@@ -139,7 +139,6 @@ export function conversationsPlugin(
           if (refused !== undefined) throw new Error(refused);
           const conversation = conversations.update(id, {
             name,
-            goal: args.optionalString("goal"),
             decided: args.optionalString("decided"),
             archived,
           })!;

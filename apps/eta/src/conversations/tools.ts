@@ -45,10 +45,31 @@ export function conversationTools(
   const info = defineTool({
     name: "conversation_info",
     description:
-      "Who is in this conversation, its goal and what has been decided, and the project directory it works in.",
+      "Who is in this conversation, what has been decided, and the project directory it works in.",
     parameters: Type.Object({}),
     execute() {
       return text(engine.describe(conversationId, agentId));
+    },
+  });
+
+  const history = defineTool({
+    name: "history",
+    description:
+      "Read full messages from this conversation, newest page first. Use beforeSeq to read older messages.",
+    parameters: Type.Object({
+      beforeSeq: Type.Optional(Type.Integer({ minimum: 1 })),
+      limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+    }),
+    execute(args) {
+      try {
+        return text(
+          engine.history(conversationId, agentId, args.beforeSeq, args.limit),
+        );
+      } catch (error) {
+        return toolError(
+          error instanceof Error ? error.message : String(error),
+        );
+      }
     },
   });
 
@@ -123,6 +144,7 @@ export function conversationTools(
   return [
     toKernelTool(mention, () => undefined),
     toKernelTool(info, () => undefined),
+    toKernelTool(history, () => undefined),
     toKernelTool(readImage, () => undefined),
     toKernelTool(sendFile, () => undefined),
   ] as KernelTool[];

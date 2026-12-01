@@ -528,7 +528,6 @@ export function captainSessionTools(
               "The member who takes messages that name nobody, or null for none. Default: the first member.",
           }),
         ),
-        goal: Type.Optional(Type.String()),
       }),
       execute: async (args) => {
         try {
