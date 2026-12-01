@@ -104,6 +104,18 @@ const shownTerminals = new Map<string, string>();
 
 type Ended = { reason: "exit"; code: number | null } | { reason: "gone" };
 
+/**
+ * What an emulator sends back on its own when the output asks it something: device attributes
+ * (`ESC [ ? 62 ; 22 c`), a cursor or status report (`ESC [ 24 ; 80 R`, `ESC [ 0 n`), a mode or
+ * window report, an OSC or DCS answer. Drawing kept output again asks the same questions again
+ * (tmux, htop and vim ask at start), and the shell must not get the answers a second time as keys.
+ */
+const REPLY =
+  // eslint-disable-next-line no-control-regex -- escape sequences are what it matches
+  /^(?:\x1B\[[?>=]?[\d;]*\$?[cnRty]|\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)|\x1BP[^\x1B]*\x1B\\)+$/;
+/** How long after drawing kept output a reply is taken for one to that output. */
+const REPLAY_ANSWERS_MS = 500;
+
 function Shell(props: { projectId: string }) {
   const host = useHost();
   const fonts = Fonts();
@@ -124,6 +136,10 @@ function Shell(props: { projectId: string }) {
   let held: ProjectTerminalData[] | undefined;
   /** Each attach has a number; an answer to an older one is dropped. */
   let attaches = 0;
+  /** Until when the emulator's replies are to kept output drawn again, not to the shell. */
+  let replayedAt = Number.NEGATIVE_INFINITY;
+  /** What the shell called its window (`ESC ] 0 ;`), shown above the screen. */
+  const title = signal("");
 
   const draw = (data: ProjectTerminalData) => {
     if (data.end <= shown) return;
@@ -145,7 +161,9 @@ function Shell(props: { projectId: string }) {
         const waiting = held ?? [];
         held = undefined;
         term?.reset();
+        title.set("");
         shown = 0;
+        replayedAt = Date.now();
         draw({ text: replay.text, end: replay.end });
         for (const data of waiting) draw(data);
         ended.set(
@@ -263,6 +281,7 @@ function Shell(props: { projectId: string }) {
 
   function send(data: string) {
     if (untracked(ended) !== undefined) return;
+    if (Date.now() - replayedAt < REPLAY_ANSWERS_MS && REPLY.test(data)) return;
     const id = untracked(terminalId);
     if (id === undefined) {
       pending += data;
@@ -299,6 +318,19 @@ function Shell(props: { projectId: string }) {
         when={problem()}
         else={
           <View style={grow}>
+            <If when={title()}>
+              <View
+                style={{
+                  ...row,
+                  paddingHorizontal: space[12],
+                  paddingTop: space[8],
+                }}
+              >
+                <Label variant="small" tone="muted" lines={1}>
+                  {title()}
+                </Label>
+              </View>
+            </If>
             {/* Room around the text, as the file list has: the cells do not touch the panel's edge. */}
             <View
               style={{
@@ -314,8 +346,10 @@ function Shell(props: { projectId: string }) {
                 }}
                 fontFamily={monoFontFamily(fonts())}
                 accessibilityLabel={uiText("terminalLabel")}
+                scrollback={5000}
                 cursorStyle={{ backgroundColor: c().ink }}
                 onData={({ data }) => send(data)}
+                onTitleChange={({ title: next }) => title.set(next)}
                 onResize={({ cols: nextCols, rows: nextRows }) =>
                   resize(nextCols, nextRows)
                 }

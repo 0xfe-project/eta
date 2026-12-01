@@ -89,7 +89,12 @@ const calls = signal<string[]>([]);
  */
 export function mountTerminal(
   kind: MachineView["kind"],
-  options: { status?: MachineView["status"]; running?: boolean } = {},
+  options: {
+    status?: MachineView["status"];
+    running?: boolean;
+    /** What the terminal kept, as `terminalAttach` gives it back. */
+    replay?: string;
+  } = {},
 ) {
   function Fixture() {
     const host = createHost();
@@ -140,7 +145,12 @@ export function mountTerminal(
         };
       if (action === "terminalOpen") return { terminalId: "term-1" };
       if (action === "terminalAttach")
-        return { text: "$ ", end: 2, open: true, code: null };
+        return {
+          text: options.replay ?? "$ ",
+          end: (options.replay ?? "$ ").length,
+          open: true,
+          code: null,
+        };
       return undefined;
     }) as typeof host.call;
     const layout = (): Layout =>

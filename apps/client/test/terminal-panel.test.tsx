@@ -60,3 +60,12 @@ test("a project on an SSH machine has no terminal", async () => {
   await app.waitFor("text:No terminal on this machine");
   expect(calls(app)).not.toMatch(/terminal(List|Open)/);
 });
+
+test("drawing kept output again does not answer its old questions to the shell", async () => {
+  const app = await open("./fixtures/terminal-replay-query.tsx", openOptions);
+  await app.press("label:Terminal");
+  await app.waitUntil(() => calls(app).includes("terminalAttach"));
+  // Whatever the emulator would answer has had time to go out.
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  expect(calls(app)).not.toContain("terminalInput");
+});
