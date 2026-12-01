@@ -1,6 +1,5 @@
 import type { SearchHit } from "@eta/client-contracts";
 import {
-  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -301,6 +300,7 @@ export function indexPagesNamed(
 ): number[] {
   const db = new Database(indexPath, { readonly: true });
   try {
+    db.run("PRAGMA busy_timeout = 5000");
     const marks = names.map(() => "?").join(", ");
     return db
       .query<{ pageno: number }, string[]>(
@@ -334,9 +334,17 @@ export function addDamageableMessages(
   })();
 }
 
+export function walIsSettled(path: string): boolean {
+  try {
+    return statSync(`${path}-wal`).size === 0;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+    throw error;
+  }
+}
+
 function assertNoWal(path: string): void {
-  const walPath = `${path}-wal`;
-  if (existsSync(walPath) && statSync(walPath).size > 0)
+  if (!walIsSettled(path))
     throw new Error("close the index before damaging its pages");
 }
 

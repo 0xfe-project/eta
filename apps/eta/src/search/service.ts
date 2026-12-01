@@ -14,6 +14,7 @@ export interface SearchTiming {
   idleMs: number;
   backoffBaseMs: number;
   backoffMaxMs: number;
+  closeDeadlineMs: number;
 }
 
 const DEFAULT_TIMING: SearchTiming = {
@@ -21,7 +22,13 @@ const DEFAULT_TIMING: SearchTiming = {
   idleMs: 30_000,
   backoffBaseMs: 1_000,
   backoffMaxMs: 300_000,
+  closeDeadlineMs: 2_000,
 };
+
+interface LastThread {
+  readonly thread: SearchThread;
+  readonly exited: Promise<void>;
+}
 
 export interface SearchServiceOptions {
   indexPath: string;
@@ -57,7 +64,7 @@ export class SearchService {
   #begun = false;
   #cancelStart: (() => void) | undefined;
   #thread: SearchThread | undefined;
-  #lastExit: Promise<void> | undefined;
+  #lastThread: LastThread | undefined;
   #busy = false;
   #pending = false;
   #synced = false;
@@ -137,8 +144,25 @@ export class SearchService {
     this.#cancelRetry = undefined;
     Atomics.store(this.#flag, 0, 1);
     this.#thread?.postMessage({ type: "stop" });
-    await this.#lastExit;
+    if (this.#lastThread !== undefined)
+      await this.#untilExitedOrTerminated(this.#lastThread);
     this.#reader.close();
+  }
+
+  async #untilExitedOrTerminated(last: LastThread): Promise<void> {
+    let cancelDeadline!: () => void;
+    const deadline = new Promise<false>((resolve) => {
+      cancelDeadline = this.#clock.schedule(
+        () => resolve(false),
+        this.#timing.closeDeadlineMs,
+      );
+    });
+    const exitedInTime = await Promise.race([
+      last.exited.then(() => true),
+      deadline,
+    ]);
+    cancelDeadline();
+    if (!exitedInTime) last.thread.terminate();
   }
 
   #attach(): void {
@@ -157,9 +181,12 @@ export class SearchService {
       return;
     }
     let exited!: () => void;
-    this.#lastExit = new Promise<void>((resolve) => {
-      exited = resolve;
-    });
+    this.#lastThread = {
+      thread,
+      exited: new Promise<void>((resolve) => {
+        exited = resolve;
+      }),
+    };
     this.#thread = thread;
     this.#busy = false;
     thread.on("message", (report) => {

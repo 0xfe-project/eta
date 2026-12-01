@@ -26,6 +26,7 @@ export interface SearchThread {
     listener: ThreadEvents[E],
   ) => unknown;
   postMessage: (request: WorkerRequest) => void;
+  terminate: () => void;
 }
 
 export function messageOf(error: unknown): string {

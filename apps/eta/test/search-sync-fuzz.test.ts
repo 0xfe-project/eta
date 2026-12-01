@@ -1,5 +1,5 @@
 import type { SearchWorld } from "./support/search-world";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { Database } from "bun:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { fold } from "../src/search/fold";
@@ -10,6 +10,7 @@ import {
   pick,
   searchWorld,
   seededRandom,
+  walIsSettled,
 } from "./support/search-world";
 
 const CASES = [
@@ -414,9 +415,7 @@ function runRestore(seed: number, deletes: boolean): void {
       sync(h, h.rng() < 0.5, true);
       if (round % 2 === 0) {
         search.close();
-        expect(existsSync(`${world.indexPath}-wal`), `seed ${seed} wal`).toBe(
-          false,
-        );
+        expect(walIsSettled(world.indexPath), `seed ${seed} wal`).toBe(true);
         snapshots.push(readFileSync(world.indexPath));
         search = openSearch(world, now);
         h.search = search;

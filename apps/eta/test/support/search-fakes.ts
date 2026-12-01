@@ -78,6 +78,7 @@ export class FakeClock implements Clock {
 
 export class FakeThread implements SearchThread {
   readonly requests: WorkerRequest[] = [];
+  terminations = 0;
   readonly #listeners: { [E in keyof ThreadEvents]: ThreadEvents[E][] } = {
     message: [],
     error: [],
@@ -109,5 +110,9 @@ export class FakeThread implements SearchThread {
 
   exit(code = 0): void {
     for (const listener of this.#listeners.exit) listener(code);
+  }
+
+  terminate(): void {
+    this.terminations += 1;
   }
 }

@@ -13,6 +13,7 @@ import {
   damageIndexPages,
   indexPagesNamed,
   scrambleIndexCells,
+  walIsSettled,
 } from "./support/search-world";
 import { world } from "./support/world";
 
@@ -192,7 +193,7 @@ describe("a damaged index in a running host", () => {
       });
     await w.send(group.id, "a message that starts the first sync");
     await until(() => indexedRows(dataDir) >= 300);
-    await until(() => !existsSync(`${indexPath}-wal`));
+    await until(() => walIsSettled(indexPath));
 
     const pages = indexPagesNamed(indexPath, ["f_data"]);
     damageIndexPages(indexPath, pages.slice(Math.floor(pages.length / 2)));
@@ -220,7 +221,7 @@ describe("a damaged index in a running host", () => {
       });
     await w.send(group.id, "a message that starts the first sync");
     await until(() => indexedRows(dataDir) >= 300);
-    await until(() => !existsSync(`${indexPath}-wal`));
+    await until(() => walIsSettled(indexPath));
 
     damageFtsVersion(indexPath);
     await w.send(group.id, "afterdamage zebrafish");
@@ -249,7 +250,7 @@ describe("a damaged index in a running host", () => {
     })();
     await w.send(group.id, "a message that starts the first sync");
     await until(() => indexedRows(dataDir) >= 1500);
-    await until(() => !existsSync(`${indexPath}-wal`));
+    await until(() => walIsSettled(indexPath));
 
     scrambleIndexCells(indexPath, indexPagesNamed(indexPath, ["f_data"])[12]!);
     await search(w, { query: "zebrafish" });

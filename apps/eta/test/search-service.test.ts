@@ -323,6 +323,73 @@ describe("closing the search service", () => {
   });
 });
 
+describe("closing a thread that does not exit in time", () => {
+  const settledBy = (closing: Promise<void>) =>
+    Promise.race([
+      closing.then(() => "closed" as const),
+      new Promise<"open">((resolve) => setTimeout(resolve, 0, "open")),
+    ]);
+
+  it("does not terminate a thread that exits before the deadline, and leaves no deadline pending", async () => {
+    const h = harness();
+    h.begin();
+    const closing = h.service.close();
+    h.clock.advance(1_999);
+    h.last().exit(0);
+    await closing;
+    expect(h.last().terminations).toBe(0);
+    expect(h.clock.pending).toBe(0);
+  });
+
+  it("terminates a thread still running two seconds after close, and resolves then", async () => {
+    const h = harness();
+    h.begin();
+    h.clock.advance(10_000);
+    const closing = h.service.close();
+    h.clock.advance(1_999);
+    expect(await settledBy(closing)).toBe("open");
+    expect(h.last().terminations).toBe(0);
+    h.clock.advance(1);
+    await closing;
+    expect(h.last().terminations).toBe(1);
+  });
+
+  it("goes through the shutdown once when close is called twice", async () => {
+    const h = harness();
+    h.begin();
+    const first = h.service.close();
+    const second = h.service.close();
+    expect(second).toBe(first);
+    expect(
+      h.last().requests.filter((request) => request.type === "stop"),
+    ).toHaveLength(1);
+    expect(h.clock.pending).toBe(1);
+    h.clock.advance(2_000);
+    await first;
+    expect(h.last().terminations).toBe(1);
+  });
+
+  it.each([
+    ["reported idle", (thread: FakeThread) => thread.report({ type: "idle" })],
+    [
+      "reported a failure",
+      (thread: FakeThread) =>
+        thread.report({ type: "failed", message: "boom" }),
+    ],
+  ])(
+    "terminates a thread that %s and has not exited by the deadline",
+    async (_, end) => {
+      const h = harness();
+      h.begin();
+      end(h.last());
+      const closing = h.service.close();
+      h.clock.advance(2_000);
+      await closing;
+      expect(h.last().terminations).toBe(1);
+    },
+  );
+});
+
 describe("which thread makes the full sync", () => {
   it("leaves a thread started after a sync finished to make only incremental ones", () => {
     const h = harness();
