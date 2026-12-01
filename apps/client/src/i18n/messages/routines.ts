@@ -203,6 +203,7 @@ export const routinesMessages = {
   triggerDeprecated: ["Deprecated", "已弃用"],
   triggerFieldRequired: ["Required", "必填"],
   triggerFieldOptional: ["Optional", "选填"],
+  triggerFieldClear: ["Clear {{title}}", "清除{{title}}"],
   triggerFieldEnterValue: ["Enter a value.", "请填写此项。"],
   triggerFieldMinLength: [
     "Minimum {{count}} characters",

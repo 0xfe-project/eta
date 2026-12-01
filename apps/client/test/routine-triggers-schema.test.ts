@@ -191,6 +191,10 @@ test("validateTriggerField and buildTriggerConfigPayload enforce schema constrai
   expect(validateTriggerField(ratio, {}, { ratio: "0.5" })).toBeUndefined();
 
   expect(enumSelectionValue(mode, "full")).toBe("opt:1");
+  expect(validateTriggerField(mode, { mode: "full" }, {})).toBeUndefined();
+  expect(validateTriggerField(mode, { mode: "retired" }, {})).toBe(
+    "Select from the allowed options.",
+  );
   expect(validateTriggerField(tags, {}, { tags: "[invalid" })).toBe(
     "Enter valid JSON.",
   );

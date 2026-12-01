@@ -26,6 +26,7 @@ type CatalogScenario =
   | "empty"
   | "partial_empty"
   | "stale_catalog"
+  | "poll_only"
   | "origin_filters";
 
 const catalogItems: TriggerCatalogItem[] = [
@@ -61,6 +62,11 @@ const catalogItems: TriggerCatalogItem[] = [
           type: "boolean",
           title: "Include bot commits",
           default: true,
+        },
+        retired_scope: {
+          type: "string",
+          title: "Retired scope",
+          enum: ["current"],
         },
         legacy_secret: {
           type: "string",
@@ -557,6 +563,7 @@ const initialRoutines: RoutineSummary[] = [
         max_commits: 5,
         branch_mode: "default",
         include_bots: false,
+        retired_scope: "retired",
       },
       instanceId: "ti_commit_1",
       mode: "webhook",
@@ -957,6 +964,7 @@ function Fixture() {
           { provider: "webhook", status: "ready" },
         ],
         stale_catalog: [{ provider: "composio", status: "ready" }],
+        poll_only: [{ provider: "composio", status: "ready" }],
         origin_filters: [{ provider: "eta-events", status: "ready" }],
       };
       return {
@@ -967,9 +975,15 @@ function Fixture() {
               ? catalogItems.filter((item) => item.provider === "webhook")
               : mode === "stale_catalog"
                 ? catalogItems.filter((item) => item.source === "slack")
-                : mode === "origin_filters"
-                  ? originFilterItems
-                  : [],
+                : mode === "poll_only"
+                  ? catalogItems.map((item) =>
+                      item.trigger === "GITHUB_COMMIT_EVENT"
+                        ? { ...item, modes: ["poll" as const] }
+                        : item,
+                    )
+                  : mode === "origin_filters"
+                    ? originFilterItems
+                    : [],
         providers: providers[mode],
       };
     }
@@ -1148,6 +1162,10 @@ function Fixture() {
               <Button
                 label="Scenario: stale_catalog"
                 onPress={() => scenario.set("stale_catalog")}
+              />
+              <Button
+                label="Scenario: poll_only"
+                onPress={() => scenario.set("poll_only")}
               />
               <Button
                 label="Scenario: origin_filters"

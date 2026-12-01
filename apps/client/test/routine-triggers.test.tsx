@@ -12,6 +12,12 @@ test("list rows and details render event-only, event+schedule, fallbackReason, a
     locale: "en-US",
   });
   await app.waitFor("text:Commit Watcher");
+  const row = app.accessibility("label:Commit Watcher");
+  expect(row?.role).toBe("button");
+  expect(row?.selected).toBe(false);
+  expect(row?.description).toBe(
+    "composio / github / GITHUB_COMMIT_EVENT · webhook · Active · Last event 10 minutes ago",
+  );
 
   // Pure event-only routine shows trigger summary and listening state instead of "No upcoming run".
   expect(app.shows("text:composio / github / GITHUB_COMMIT_EVENT")).toBe(true);
@@ -29,13 +35,17 @@ test("list rows and details render event-only, event+schedule, fallbackReason, a
   // Errored trigger routine shows Error and lastError.
   expect(app.shows("text:Error")).toBe(true);
   expect(app.shows("text:Webhook registration failed (403)")).toBe(true);
+  expect(app.accessibility("label:Broken Hook")?.description).toContain(
+    "Webhook registration failed (403)",
+  );
 
   // Detail & Run history distinguish startedBy === "trigger" vs "user" vs "schedule".
   await app.press("label:Commit Watcher");
   await app.waitFor("text:Listening for external events");
+  expect(app.accessibility("label:Commit Watcher")?.selected).toBe(true);
   expect(
     app.shows(
-      "text:owner=eta-dev, repo=eta, max_commits=5, branch_mode=default, include_bots=false",
+      "text:owner=eta-dev, repo=eta, max_commits=5, branch_mode=default, include_bots=false, retired_scope=retired",
     ),
   ).toBe(true);
   expect(app.shows("text:Event trigger")).toBe(true);
@@ -194,6 +204,11 @@ test("editor creates event + schedule routine and edits/clears existing trigger"
   await app.waitFor("label:Owner");
   expect(app.value("label:Owner")).toBe("eta-dev");
   expect(app.value("label:Repository")).toBe("eta");
+  expect(app.accessibility("label:Clear Branch scope")?.role).toBe("button");
+  await app.waitFor("text:Select from the allowed options.");
+  expect(app.accessibility("label:Clear Retired scope")?.role).toBe("button");
+  await app.press("label:Clear Retired scope");
+  expect(app.shows("text:Select from the allowed options.")).toBe(false);
 
   // Switch to Event + schedule and save with both schedule and trigger.
   await app.press("label:Event + schedule");
@@ -218,6 +233,41 @@ test("editor creates event + schedule routine and edits/clears existing trigger"
       '"trigger":null',
     ),
   );
+});
+
+test("refreshing the catalog reconciles an unsupported delivery mode", async () => {
+  const app = await open(fixture, {
+    platform: "macos",
+    width: 1280,
+    height: 860,
+    locale: "en-US",
+  });
+
+  await app.press("label:Commit Watcher");
+  await app.press("label:Routine actions");
+  await app.press("label:Edit");
+  await app.waitFor("label:Owner");
+  expect(app.shows("label:Delivery mode")).toBe(true);
+  expect(app.shows("label:Polling interval (minutes)")).toBe(false);
+
+  await app.press("label:Scenario: poll_only");
+  await app.press("label:Refresh triggers");
+  await app.waitFor("label:Polling interval (minutes)");
+  expect(app.shows("label:Delivery mode")).toBe(false);
+
+  await app.press("label:Clear Retired scope");
+  await app.press("label:Save");
+  await app.waitUntil(() =>
+    (app.texts().find((t) => t.startsWith("Update:")) ?? "").includes(
+      '"mode":"poll"',
+    ),
+  );
+  const line = app.texts().find((t) => t.startsWith("Update:")) ?? "";
+  const payload = JSON.parse(line.slice("Update:".length)) as {
+    trigger: { mode: string; pollingIntervalMinutes: number | null };
+  };
+  expect(payload.trigger.mode).toBe("poll");
+  expect(payload.trigger.pollingIntervalMinutes).toBeNull();
 });
 
 test("editor renders provider status errors and empty state with Plugins guidance", async () => {

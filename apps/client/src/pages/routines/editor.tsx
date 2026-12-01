@@ -294,7 +294,12 @@ export function RoutineEditor(props: {
         if (!untracked(triggerAccountId) && matched.accounts.length === 1) {
           triggerAccountId.set(matched.accounts[0]!.id);
         }
-        if (!untracked(triggerMode) && matched.modes.length > 0) {
+        const currentMode = untracked(triggerMode);
+        if (currentMode && !matched.modes.includes(currentMode)) {
+          const nextMode = matched.modes[0] ?? null;
+          triggerMode.set(nextMode);
+          if (nextMode !== "poll") pollingIntervalText.set("");
+        } else if (!currentMode && matched.modes.length > 0) {
           triggerMode.set(matched.modes[0]!);
         }
       } else if (!untracked(triggerProvider)) {

@@ -1,6 +1,6 @@
 import type { RoutineSummary } from "@eta/client-contracts";
 import { View } from "nsh";
-import { colors, Label, row } from "../../components";
+import { colors, focusRing, Label, row } from "../../components";
 import { space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { Badge } from "../../ui";
@@ -56,11 +56,37 @@ export function RoutineRow(props: {
     trigger()?.status === "error"
       ? ("red" as const)
       : ("muted" as const);
+  const descriptionText = () => {
+    const activeTrigger = trigger();
+    const parts = [
+      props.item.schedule !== null
+        ? scheduleLabel(props.item.schedule)
+        : activeTrigger
+          ? triggerTargetLabel(activeTrigger)
+          : scheduleLabel(null),
+    ];
+    if (activeTrigger) {
+      parts.push(
+        triggerModeLabel(
+          activeTrigger.mode,
+          activeTrigger.pollingIntervalMinutes,
+        ),
+        triggerStatusMeta(activeTrigger.status).label,
+      );
+      if (activeTrigger.status === "error" && activeTrigger.lastError)
+        parts.push(activeTrigger.lastError);
+    }
+    parts.push(rightStatus());
+    return parts.filter(Boolean).join(" · ");
+  };
   return (
     <View
       role="button"
       accessibilityLabel={props.item.name}
+      accessibilityDescription={descriptionText()}
+      accessibilityState={{ selected: props.selected }}
       onPress={props.onOpen}
+      focusVisibleStyle={focusRing(c(), "inset")}
       // Hover is the selected fill at half strength, so the open row still stands out.
       hoverStyle={{
         backgroundColor: props.selected ? c().selected : c().selectedSoft,

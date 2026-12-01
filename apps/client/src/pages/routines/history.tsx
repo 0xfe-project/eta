@@ -369,7 +369,7 @@ export function EarlierReportCard(props: {
           if (props.canRetry) props.onRetry();
         }}
         style={{
-          alignSelf: props.compact ? undefined : "flex-start",
+          alignSelf: props.compact ? "center" : "flex-start",
           flexShrink: 0,
           cursor: props.canRetry ? "pointer" : "default",
         }}
@@ -389,77 +389,86 @@ export function EarlierReportCard(props: {
       .find((part) => part && !part.startsWith("#")) ?? "";
   return (
     <View
-      role="button"
-      accessibilityLabel={runTitle(props.run)}
-      onPress={props.onOpen}
-      hoverStyle={{ backgroundColor: c().surface }}
-      focusVisibleStyle={focusRing(c(), "inset")}
       style={{
         flex: 1,
         minWidth: 0,
-        gap: props.compact && missed() ? space[2] : space[4],
+        gap: props.compact && missed() ? space[8] : space[4],
+        flexDirection: props.compact && missed() ? "row" : "column",
+        alignItems: props.compact && missed() ? "center" : "stretch",
+        height: missed() && !props.compact ? missedCardHeight : undefined,
         paddingVertical: space[12],
         paddingHorizontal: space[12],
         borderWidth: 1,
         borderColor: c().border,
-        cursor: "pointer",
-        height: missed() && !props.compact ? missedCardHeight : undefined,
       }}
     >
       <View
+        role="button"
+        accessibilityLabel={runTitle(props.run)}
+        onPress={props.onOpen}
+        hoverStyle={{ backgroundColor: c().surface }}
+        focusVisibleStyle={focusRing(c(), "inset")}
         style={{
-          ...row,
-          gap: space[8],
-          flexWrap: "wrap",
-          alignItems: "center",
+          flex: 1,
+          minWidth: 0,
+          gap: props.compact && missed() ? space[2] : space[4],
+          cursor: "pointer",
         }}
       >
-        <Label variant="small" tone="muted">
-          {feedTime(props.run.startedAt)}
-        </Label>
-        <RunSourceBadge startedBy={props.run.startedBy} />
-      </View>
-      <If
-        when={missed()}
-        else={
-          <>
-            <Label weight={weight.strong} lines={1}>
-              {runTitle(props.run)}
-            </Label>
-            <Label
-              lines={props.compact ? undefined : 2}
-              style={props.compact ? undefined : { height: control.touch }}
-            >
-              {summary()}
-            </Label>
-          </>
-        }
-      >
-        <If when={props.compact}>
-          <View style={{ ...row, gap: space[8] }}>
-            <StatusDot color={c().red} />
-            <Label weight={weight.strong} tone="muted">
-              {uiText("noReport")}
-            </Label>
-            <Label tone="muted" lines={1} style={{ flex: 1, minWidth: 0 }}>
+        <View
+          style={{
+            ...row,
+            gap: space[8],
+            flexWrap: "wrap",
+            alignItems: "center",
+          }}
+        >
+          <Label variant="small" tone="muted">
+            {feedTime(props.run.startedAt)}
+          </Label>
+          <RunSourceBadge startedBy={props.run.startedBy} />
+        </View>
+        <If
+          when={missed()}
+          else={
+            <>
+              <Label weight={weight.strong} lines={1}>
+                {runTitle(props.run)}
+              </Label>
+              <Label
+                lines={props.compact ? undefined : 2}
+                style={props.compact ? undefined : { height: control.touch }}
+              >
+                {summary()}
+              </Label>
+            </>
+          }
+        >
+          <If when={props.compact}>
+            <View style={{ ...row, gap: space[8] }}>
+              <StatusDot color={c().red} />
+              <Label weight={weight.strong} tone="muted">
+                {uiText("noReport")}
+              </Label>
+              <Label tone="muted" lines={1} style={{ flex: 1, minWidth: 0 }}>
+                {problemText(props.run.error ?? "")}
+              </Label>
+            </View>
+          </If>
+          <If when={!props.compact}>
+            <View style={{ ...row, gap: space[8] }}>
+              <StatusDot color={c().red} />
+              <Label weight={weight.strong} tone="muted">
+                {uiText("noReport")}
+              </Label>
+            </View>
+            <Label tone="muted" lines={1} style={{ flex: 1 }}>
               {problemText(props.run.error ?? "")}
             </Label>
-            {retry()}
-          </View>
+          </If>
         </If>
-        <If when={!props.compact}>
-          <View style={{ ...row, gap: space[8] }}>
-            <StatusDot color={c().red} />
-            <Label weight={weight.strong} tone="muted">
-              {uiText("noReport")}
-            </Label>
-          </View>
-          <Label tone="muted" lines={1} style={{ flex: 1 }}>
-            {problemText(props.run.error ?? "")}
-          </Label>
-          {retry()}
-        </If>
-      </If>
+      </View>
+      {retry()}
     </View>
   );
 }
