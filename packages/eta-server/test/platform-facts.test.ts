@@ -9,7 +9,7 @@
 import type { SessionManagerOptions } from "../src/manager";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import { SessionManager } from "../src/manager";
@@ -20,8 +20,9 @@ const roots: string[] = [];
 
 async function scratch(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "eta-platform-"));
-  roots.push(root);
-  return root;
+  const resolved = resolve(root);
+  roots.push(resolved);
+  return resolved;
 }
 
 afterEach(async () => {
@@ -86,6 +87,7 @@ describe("the platform briefing", () => {
       (section) => section.name === "platform",
     );
     expect(platform?.text).toContain(`Project conventions: read \`${agents}\``);
+    expect(platform?.text).toContain("Its contents are not included here.");
     expect(platform?.text).not.toContain("PROJECT-SECRET");
     await sessions.closeAll();
   });

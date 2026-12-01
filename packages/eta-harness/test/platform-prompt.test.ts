@@ -83,13 +83,15 @@ describe("the platform briefing", () => {
       agentsFile: "/work/0xts/AGENTS.md",
       memoryExists: true,
     });
-    expect(text).toContain("Project conventions: read `/work/0xts/AGENTS.md`");
-    expect(text).toContain("Its contents are not included here.");
+    expect(text).toContain(
+      "\n\nProject conventions: read `/work/0xts/AGENTS.md` before starting work and whenever it is relevant. Its contents are not included here.\n\n",
+    );
   });
 
   it("leaves the AGENTS.md reference out when there is no file", () => {
     const text = renderPlatformBlock({ ...base, memoryExists: true });
     expect(text).not.toContain("Project conventions:");
+    expect(text).not.toContain("AGENTS.md");
   });
 
   it("leaves the session directory out when nothing is persisted", () => {
@@ -156,13 +158,13 @@ describe("the runtime briefing", () => {
     expect(text).not.toContain("board");
   });
 
-  it("points an external runtime at AGENTS.md even when it has no board tools", () => {
+  it("does not include AGENTS.md or project conventions", () => {
     const text = renderRuntimePlatformBlock({
-      agentsFile: "/work/0xts/AGENTS.md",
-      tools: [],
+      ...paths,
+      tools: ["draft_task", "comment_task"],
     });
-    expect(text).toContain("Project conventions: read `/work/0xts/AGENTS.md`");
-    expect(text).toContain("Its contents are not included here.");
+    expect(text).not.toContain("Project conventions:");
+    expect(text).not.toContain("AGENTS.md");
   });
 
   it("renders nothing when it has nothing to say", () => {

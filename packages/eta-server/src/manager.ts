@@ -58,7 +58,6 @@ import {
 import { forkWrites } from "./fork";
 import { parseModelId } from "./model-id";
 import { resolvePersona } from "./personas";
-import { agentsFileOf } from "./project";
 import { runtimeIdlePolicyFromEnv } from "./runtime-idle";
 import { attachSessionContext } from "./session-context";
 
@@ -501,14 +500,7 @@ export class SessionManager {
     if (meta.runtime !== undefined)
       return await this.openRuntimeSession(meta, meta.runtime);
     const models = await this.modelsFor(meta);
-    const suppliedPlatform = this.platformFor?.(meta);
-    const platform =
-      suppliedPlatform === undefined
-        ? undefined
-        : {
-            ...suppliedPlatform,
-            agentsFile: suppliedPlatform.agentsFile ?? agentsFileOf(meta.cwd),
-          };
+    const platform = this.platformFor?.(meta);
     const memoryEnabled = this.memoryEnabledFor?.(meta) ?? true;
     const wiring = memoryEnabled ? this.memoryFor?.(meta) : undefined;
     const skills = await this.skillsFor?.(meta);
@@ -677,7 +669,6 @@ export class SessionManager {
           renderRuntimePlatformBlock({
             configPath: platform?.configPath,
             sessionDir: platform?.sessionDir,
-            agentsFile: platform?.agentsFile ?? agentsFileOf(meta.cwd),
             tools: tools.names,
           }),
           ...(extras?.skills === undefined ? [] : [extras.skills]),

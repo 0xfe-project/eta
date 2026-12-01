@@ -13,18 +13,34 @@ afterEach(async () => {
 
 async function scratch(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "eta-project-"));
-  roots.push(root);
-  return resolve(root);
+  const resolved = resolve(root);
+  roots.push(resolved);
+  return resolved;
 }
 
 describe("the project root", () => {
   it("uses the nearest git checkout above cwd", async () => {
     const root = await scratch();
-    const repo = join(root, "repo");
+    const outer = join(root, "outer");
+    const repo = join(outer, "repo");
     const cwd = join(repo, "packages", "eta", "src");
+    await mkdir(join(outer, ".git"), { recursive: true });
     await mkdir(join(repo, ".git"), { recursive: true });
     await mkdir(cwd, { recursive: true });
     expect(projectRootOf(cwd)).toBe(repo);
+  });
+
+  it("recognizes a git worktree whose .git entry is a file", async () => {
+    const root = await scratch();
+    const worktree = join(root, "worktree");
+    const cwd = join(worktree, "packages", "eta");
+    await mkdir(cwd, { recursive: true });
+    await writeFile(
+      join(worktree, ".git"),
+      "gitdir: /somewhere/else/.git/worktrees/wt\n",
+      "utf8",
+    );
+    expect(projectRootOf(cwd)).toBe(worktree);
   });
 
   it("uses cwd outside a checkout", async () => {
@@ -49,5 +65,31 @@ describe("agents.md", () => {
     await rm(agents);
     await mkdir(agents);
     expect(agentsFileOf(cwd)).toBeUndefined();
+  });
+
+  it("resolves AGENTS.md in a git worktree with a .git file", async () => {
+    const root = await scratch();
+    const worktree = join(root, "worktree");
+    const cwd = join(worktree, "src");
+    const agents = join(worktree, "AGENTS.md");
+    await mkdir(cwd, { recursive: true });
+    await writeFile(
+      join(worktree, ".git"),
+      "gitdir: /somewhere/else/.git/worktrees/wt\n",
+      "utf8",
+    );
+    await writeFile(agents, "WORKTREE-RULES\n", "utf8");
+    expect(agentsFileOf(cwd)).toBe(agents);
+  });
+
+  it("resolves AGENTS.md directly under cwd outside a git checkout", async () => {
+    const root = await scratch();
+    const cwd = join(root, "plain");
+    const agents = join(cwd, "AGENTS.md");
+    await mkdir(cwd, { recursive: true });
+    expect(agentsFileOf(cwd)).toBeUndefined();
+
+    await writeFile(agents, "PLAIN-RULES\n", "utf8");
+    expect(agentsFileOf(cwd)).toBe(agents);
   });
 });
