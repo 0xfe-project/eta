@@ -215,6 +215,27 @@ describe("edit", () => {
     expect(newContent).not.toContain("timeout = 5000");
   });
 
+  it("writes the replacement as it was given, dollar sequences included", async () => {
+    const filePath = join(testDir, "literal.ts");
+    await writeFile(filePath, "const price = old;");
+
+    await edit(filePath, "old", "cost = $& and $$ and $` and $'");
+
+    const { readFile } = await import("node:fs/promises");
+    expect(await readFile(filePath, "utf-8")).toBe(
+      "const price = cost = $& and $$ and $` and $';",
+    );
+  });
+
+  it("refuses an empty text to replace", async () => {
+    const filePath = join(testDir, "empty.ts");
+    await writeFile(filePath, "const x = 1;");
+
+    await expect(edit(filePath, "", "replacement")).rejects.toThrow(
+      "oldText must not be empty",
+    );
+  });
+
   it("throws error on multiple matches", async () => {
     const filePath = join(testDir, "multiple.ts");
     await writeFile(

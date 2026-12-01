@@ -1,8 +1,14 @@
-import type { ConversationResults, MessageView } from "@eta/client-contracts";
+import type {
+  AttachmentView,
+  ConversationResults,
+  MessageView,
+} from "@eta/client-contracts";
 import type { Outgoing } from "./composer-draft";
 import type { Delivery } from "./outbox";
+import { fileSize } from "@eta/client-contracts/composer-draft";
 import { effect, keymap, signal, View } from "nsh";
 import { colors, Label, row } from "../../components";
+import { Chip } from "../../components/eta-editor/chip";
 import { StatusDot } from "../../components/status-dot";
 import { opacity, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
@@ -32,6 +38,67 @@ function waitingNames(
 
 const reason = (error: unknown) => problemText(error);
 
+/** The files that came with a held message (the row's `data.attachments`). */
+export function attachmentsOf(message: MessageView): AttachmentView[] {
+  const files = message.data.attachments;
+  return Array.isArray(files) ? (files as AttachmentView[]) : [];
+}
+
+/** The cards' spoken names, which say what the message carries. */
+type Spoken =
+  | "queueLabel"
+  | "queuePullBackLabel"
+  | "queueDropLabel"
+  | "sendFailedLabel"
+  | "sendingQueuedLabel";
+
+/** A card's spoken name, naming the files it carries when it has any. */
+function spoken(key: Spoken, text: string, files: readonly AttachmentView[]) {
+  const label = uiText(key, { text });
+  return files.length
+    ? label +
+        uiText("queueFiles", {
+          files: files.map((file) => file.name).join(uiText("queueSeparator")),
+        })
+    : label;
+}
+
+/**
+ * The files a message carries, as the box's own chips: one line each, its name and size, no
+ * thumbnail (what the reader is about to send again, not a picture to look at).
+ *
+ * A message in this lane has been through the host already, so every file it lists is uploaded:
+ * its chip names a file the host still serves (`GET /attachments/<id>`). Nothing half-uploaded
+ * reaches here, and a chip that cannot be opened is never drawn.
+ */
+function MessageFiles(props: { files: readonly AttachmentView[] }) {
+  return (
+    <View
+      style={{
+        ...row,
+        gap: space[4],
+        flexWrap: "wrap",
+        paddingHorizontal: space[12],
+        paddingTop: space[4],
+      }}
+    >
+      <Each of={props.files}>
+        {(file) => (
+          <Chip
+            icon="file"
+            label={file().name}
+            detail={fileSize(file().size)}
+            accessibilityLabel={uiText("queueFile", {
+              name: file().name,
+              size: fileSize(file().size),
+            })}
+          />
+        )}
+      </Each>
+    </View>
+  );
+}
+
 /**
  * Messages that are written but not in the conversation yet, over the member strip and the box
  * that would have sent them: one bordered block each, as wide as the box, the text cut at two lines
@@ -51,8 +118,8 @@ const reason = (error: unknown) => problemText(error);
 export function HeldMessages(props: {
   messages: MessageView[];
   conversationId: string;
-  /** Put the message's text back above whatever is being typed. */
-  onPullBack: (text: string) => void;
+  /** Put the message back above whatever is being typed: its words and its files. */
+  onPullBack: (message: MessageView) => void;
   phone: boolean;
   /**
    * The reader's messages on their way that will wait here: every agent they go to was answering
@@ -92,7 +159,7 @@ export function HeldMessages(props: {
         notice.set(
           uiText("queueTaken", { names: waitingNames(message, nameOf) }),
         );
-      else if (kind === "pull") props.onPullBack(message.text);
+      else if (kind === "pull") props.onPullBack(message);
     } catch (error) {
       notice.set(
         uiText(kind === "pull" ? "queuePullFailed" : "queueDropFailed", {
@@ -129,6 +196,7 @@ export function HeldMessages(props: {
                 ? busy()!.kind
                 : (undefined as Busy | undefined);
             const names = () => waitingNames(message(), nameOf);
+            const files = () => attachmentsOf(message());
             effect(() => {
               if (!focused()) return;
               return keymap.bind(
@@ -178,9 +246,11 @@ export function HeldMessages(props: {
                 focusable
                 onFocus={() => focused.set(true)}
                 onBlur={() => focused.set(false)}
-                accessibilityLabel={uiText("queueLabel", {
-                  text: message().text,
-                })}
+                accessibilityLabel={spoken(
+                  "queueLabel",
+                  message().text,
+                  files(),
+                )}
                 accessibilityState={{ busy: !!mine() }}
                 hoverStyle={{ borderColor: c().strong }}
                 focusVisibleStyle={{ borderColor: c().blue }}
@@ -231,6 +301,9 @@ export function HeldMessages(props: {
                 >
                   <Label lines={2}>{message().text}</Label>
                 </View>
+                <If when={files().length > 0}>
+                  <MessageFiles files={files()} />
+                </If>
                 <View
                   style={{
                     ...row,
@@ -242,13 +315,13 @@ export function HeldMessages(props: {
                 >
                   {action(
                     uiText("queuePullBack"),
-                    uiText("queuePullBackLabel", { text: message().text }),
+                    spoken("queuePullBackLabel", message().text, files()),
                     () => void take(message(), "pull"),
                   )}
                   <View style={{ flex: 1 }} />
                   {action(
                     uiText("queueDrop"),
-                    uiText("queueDropLabel", { text: message().text }),
+                    spoken("queueDropLabel", message().text, files()),
                     () => void take(message(), "drop"),
                   )}
                 </View>
@@ -271,13 +344,14 @@ export function HeldMessages(props: {
                 : `${uiText("sendingQueued")} · ${uiText("sendingWillQueue", { names: names() })}`;
             return (
               <View
-                accessibilityLabel={uiText(
+                accessibilityLabel={spoken(
                   entry().failure
                     ? "sendFailedLabel"
                     : entry().landed
                       ? "queueLabel"
                       : "sendingQueuedLabel",
-                  { text: entry().message.text },
+                  entry().message.text,
+                  entry().message.attachments,
                 )}
                 style={{
                   borderWidth: 1,
@@ -294,21 +368,22 @@ export function HeldMessages(props: {
                 </View>
                 <View
                   style={{
-                    paddingHorizontal: space[12],
-                    paddingTop: space[2],
                     paddingBottom: entry().failure ? space[2] : space[8],
                     opacity:
                       entry().failure || entry().landed ? 1 : opacity.muted,
                   }}
                 >
-                  <Label lines={2}>
-                    {[
-                      entry().message.text,
-                      ...entry().message.attachments.map((file) => file.name),
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </Label>
+                  <View
+                    style={{
+                      paddingHorizontal: space[12],
+                      paddingTop: space[2],
+                    }}
+                  >
+                    <Label lines={2}>{entry().message.text}</Label>
+                  </View>
+                  <If when={entry().message.attachments.length > 0}>
+                    <MessageFiles files={entry().message.attachments} />
+                  </If>
                 </View>
                 <If when={entry().failure}>
                   <View

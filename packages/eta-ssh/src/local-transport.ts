@@ -16,6 +16,7 @@ import { Buffer } from "node:buffer";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { win32 } from "node:path";
 import process from "node:process";
 
 const PROGRAM_FILES_SHELL = "C:\\Program Files\\Git\\usr\\bin\\sh.exe";
@@ -27,11 +28,20 @@ export interface WindowsShellProbe {
   gitExecPath: () => string | undefined;
 }
 
-const parentDir = (path: string, levels = 1): string =>
-  path
-    .split(/[\\/]+/)
-    .slice(0, -levels)
-    .join("\\");
+/**
+ * The directory `levels` up from a Windows path. Only the Windows branch below
+ * (`process.platform === "win32"`) calls this, so on Linux and macOS it never runs; the
+ * tests feed it Windows paths on every OS, which is why it uses node:path's `win32`
+ * functions rather than the host's `path`. `win32.dirname` stops at a UNC root
+ * (`\\server\share`) or a drive root (`C:\`) instead of breaking it; splitting on
+ * separators turned `\\server\share` into `\server\share`. `normalize` makes every
+ * separator a backslash before more is joined on.
+ */
+const winParentDir = (path: string, levels = 1): string => {
+  let dir = path;
+  for (let level = 0; level < levels; level++) dir = win32.dirname(dir);
+  return win32.normalize(dir);
+};
 
 /**
  * Bun on Windows cannot execute the POSIX literal `/bin/sh`. Git for Windows ships the same
@@ -44,9 +54,9 @@ export function windowsShell(probe: WindowsShellProbe): string {
   const roots: string[] = [];
   const execPath = probe.gitExecPath();
   // <root>\mingw64\libexec\git-core
-  if (execPath) roots.push(parentDir(execPath.trim(), 3));
+  if (execPath) roots.push(winParentDir(execPath.trim(), 3));
   for (const dir of (probe.env.PATH ?? "").split(";")) {
-    if (dir && probe.exists(`${dir}\\git.exe`)) roots.push(parentDir(dir));
+    if (dir && probe.exists(`${dir}\\git.exe`)) roots.push(winParentDir(dir));
   }
   const candidates = [
     ...roots.map((root) => `${root}\\usr\\bin\\sh.exe`),
@@ -64,8 +74,8 @@ export function windowsChildEnv(
   shell: string,
   path: string | undefined,
 ): { PATH: string } {
-  const usrBin = parentDir(shell);
-  const bin = `${parentDir(usrBin, 2)}\\bin`;
+  const usrBin = winParentDir(shell);
+  const bin = `${winParentDir(usrBin, 2)}\\bin`;
   return { PATH: `${usrBin};${bin};${path ?? ""}` };
 }
 

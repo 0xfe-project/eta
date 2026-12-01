@@ -32,6 +32,10 @@ const PHRASES = {
     en: "This chat has no command menu: type a command, like /pending, as a message.",
     zh: "这个聊天没有命令菜单:把命令当作消息直接输入,例如 /pending。",
   },
+  commandSeen: {
+    en: "Got it. The answer comes as a message in this chat.",
+    zh: "收到,回复会以消息发在这个聊天里。",
+  },
   anythingElse: {
     en: "Anything else you write here goes to {name} in eta, for its agent to read.",
     zh: "你在这里写的其他内容会写进 eta 的 {name},供 agent 阅读。",

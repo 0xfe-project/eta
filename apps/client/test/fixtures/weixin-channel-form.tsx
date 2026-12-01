@@ -26,6 +26,7 @@ const saved: ChannelView = {
   allowedSenders: ["42"],
   senderNames: { "42": "Ann Lee" },
   mirror: false,
+  guilds: false,
   enabled: false,
   tokenSet: true,
   status: "disabled",

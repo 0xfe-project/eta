@@ -20,25 +20,32 @@
  */
 import { createHash } from "node:crypto";
 import {
-  copyFileSync,
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
-
-/** Past 9 the daemons shrink by a tenth at thirty times the time, for every `host:install`. */
-const ZSTD_LEVEL = 9;
+import process from "node:process";
 
 /** The directories whose files are unpacked; `resources.ts` names their directories by digest. */
-const UNPACKED = ["cpa", "daemon"];
+const UNPACKED = ["cpa"];
+
+/**
+ * CLIProxyAPI is 78 MB of Go and comes to 20.3 MB at 19 (22.8 at 9, 20.0 at 22). It takes 40
+ * seconds, so a file is compressed once and kept by its hash; unpacking it takes a fifth of one.
+ */
+const ZSTD_LEVEL = 19;
 
 /** One embedded file: its name in the table, and the file to read at build time. */
 export interface EmbeddedFile {
   name: string;
   path: string;
+  /** What a compressed file (`.zst`) unpacks to. */
+  unpacked?: { size: number; sha256: string };
 }
 
 const isDotfile = (segment: string): boolean => segment.startsWith(".");
@@ -89,6 +96,44 @@ const WORKERS: Readonly<
   },
 };
 
+/**
+ * A file compressed for the executable, named `<prefix>/<its name>.zst`, with what it has to unpack
+ * to. `cache` keeps the compressed file from one build to the next, by the hash of the original.
+ */
+export async function compressed(
+  path: string,
+  prefix: string,
+  cache: string,
+): Promise<EmbeddedFile> {
+  const bytes = readFileSync(path);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const packed = join(cache, `${sha256}-${ZSTD_LEVEL}.zst`);
+  if (!existsSync(packed)) {
+    mkdirSync(cache, { recursive: true });
+    const part = `${packed}.${process.pid}.part`;
+    writeFileSync(part, await Bun.zstdCompress(bytes, { level: ZSTD_LEVEL }));
+    renameSync(part, packed);
+  }
+  return {
+    name: `${prefix}/${path.split(sep).at(-1) ?? path}.zst`,
+    path: packed,
+    unpacked: { size: bytes.length, sha256 },
+  };
+}
+
+/**
+ * The page's files without their `.gz` copies. The build writes each compressible file three
+ * times, as it is, `.gz` and `.br`; the host serves the `.br` to whoever takes it and makes the
+ * gzip itself for whoever only takes that (`apps/eta/src/http.ts`).
+ */
+function pageFiles(dir: string): EmbeddedFile[] {
+  const files = filesIn(dir, "web");
+  const names = new Set(files.map(({ name }) => name));
+  return files.filter(
+    ({ name }) => !(name.endsWith(".gz") && names.has(name.slice(0, -3))),
+  );
+}
+
 /** The text of `embedded.ts`. */
 export function embeddedModule(
   files: readonly EmbeddedFile[],
@@ -119,36 +164,17 @@ export function embeddedModule(
         `    ${JSON.stringify(name)}: new URL(${JSON.stringify(`./${WORKERS[name]?.file ?? name}`)}, import.meta.url).href,`,
     ),
     "  },",
+    `  unpacked: ${JSON.stringify(
+      Object.fromEntries(
+        sorted.flatMap(({ name, unpacked }) =>
+          unpacked === undefined ? [] : [[name, unpacked]],
+        ),
+      ),
+    )},`,
     "});",
     "",
   ];
   return lines.join("\n");
-}
-
-/** Each daemon build compressed into `out`, with the manifest as it was: it describes the builds. */
-async function compressDaemons(
-  daemons: string,
-  out: string,
-): Promise<EmbeddedFile[]> {
-  mkdirSync(out, { recursive: true });
-  const manifest = JSON.parse(
-    readFileSync(join(daemons, "manifest.json"), "utf8"),
-  ) as { builds: Record<string, { file: string }> };
-  const copied = join(out, "manifest.json");
-  copyFileSync(join(daemons, "manifest.json"), copied);
-  const builds = await Promise.all(
-    Object.values(manifest.builds).map(async ({ file }) => {
-      const path = join(out, `${file}.zst`);
-      writeFileSync(
-        path,
-        await Bun.zstdCompress(readFileSync(join(daemons, file)), {
-          level: ZSTD_LEVEL,
-        }),
-      );
-      return { name: `daemon/${file}.zst`, path };
-    }),
-  );
-  return [{ name: "daemon/manifest.json", path: copied }, ...builds];
 }
 
 /** Write the modules to `out`; returns the entries to compile, the host's first. */
@@ -156,26 +182,31 @@ export async function writeEmbedded(options: {
   out: string;
   /** The directory of the built frontend. */
   web: string;
-  /** The daemon builds and their manifest, `apps/daemon/out/dist`. */
-  daemons: string;
-  /** CLIProxyAPI for this platform, and `cpa-launcher` where there is one. */
+  /**
+   * The manifest of the daemon builds made with this host. The builds are not embedded: a machine
+   * downloads its own (`apps/eta/src/machines/builds.ts`).
+   */
+  daemonManifest: string;
+  /** CLIProxyAPI for this platform, and `cpa-launcher` where there is one; embedded compressed. */
   cpa: readonly string[];
+  /** Where compressed files are kept between builds; beside `out` by default. */
+  cache?: string;
 }): Promise<string[]> {
   const { out } = options;
   const eta = resolve(import.meta.dirname, "..");
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
 
-  const cpa = options.cpa.map((path) => ({
-    name: `cpa/${path.split(sep).at(-1) ?? path}`,
-    path,
-  }));
-  const daemons = await compressDaemons(options.daemons, join(out, "daemon"));
+  const cpa = await Promise.all(
+    options.cpa.map((path) =>
+      compressed(path, "cpa", options.cache ?? join(out, "..", "zst")),
+    ),
+  );
   const files = [
     ...filesIn(join(eta, "src", "migrations"), "migrations"),
-    ...filesIn(options.web, "web"),
+    ...pageFiles(options.web),
     ...cpa,
-    ...daemons,
+    { name: "daemon/manifest.json", path: options.daemonManifest },
   ];
   const digests = Object.fromEntries(
     UNPACKED.map((dir) => [

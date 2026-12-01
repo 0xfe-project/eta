@@ -1341,7 +1341,7 @@ export function captainSessionTools(
       name: "post_in_group",
       description:
         "Post a plain message in a group conversation as Captain, waking no one. Use it to share a result or a notice. To get work done, use dispatch_task or assign_in_group instead. " +
-        "To also send it to one chat-app account (Telegram, WeChat), for something the user should hear about, give channelId (a channel's id or name) or senderId (an account's id or name); without either, nothing goes to a chat app. A channel with one account needs only channelId. An id or name that matches nothing or more than one fails and lists the candidates to retry with. A channel bound to a group needs that group as conversationId. A channel bound to your own conversation with the user takes none, and the message is only sent, not written anywhere.",
+        "To also send it to one chat-app account (Telegram, WeChat, Discord), for something the user should hear about, give channelId (a channel's id or name) or senderId (an account's id or name); without either, nothing goes to a chat app. A channel with one account needs only channelId. An id or name that matches nothing or more than one fails and lists the candidates to retry with. A channel bound to a group needs that group as conversationId. A channel bound to your own conversation with the user takes none, and the message is only sent, not written anywhere.",
       parameters: Type.Object({
         conversationId: Type.Optional(Type.String()),
         text: Type.String({ minLength: 1 }),

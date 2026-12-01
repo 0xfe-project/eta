@@ -56,6 +56,7 @@ const channel = (patch: Partial<ChannelView> = {}): ChannelView => ({
   allowedSenders: ["111"],
   senderNames: {},
   mirror: false,
+  guilds: false,
   enabled: false,
   tokenSet: true,
   status: "disabled",
@@ -368,8 +369,8 @@ const weixin = (patch: Partial<ChannelView> = {}) =>
     ...patch,
   });
 
-test("both platforms are offered, each with words in both languages", () => {
-  expect(platforms).toEqual(["telegram", "weixin"]);
+test("every platform is offered, each with words in both languages", () => {
+  expect(platforms).toEqual(["telegram", "weixin", "discord"]);
   for (const key of [
     ...Object.values(platformLabel),
     ...Object.values(platformText).flatMap((texts) => Object.values(texts)),
@@ -379,6 +380,69 @@ test("both platforms are offered, each with words in both languages", () => {
     expect(zh).not.toBe("");
   }
   expect(clientMessages[platformLabel.weixin]).toEqual(["WeChat", "微信"]);
+  expect(clientMessages[platformLabel.discord]).toEqual(["Discord", "Discord"]);
+});
+
+test("a Discord sender is a number of 17 to 20 digits, and nothing else is let in", () => {
+  expect(
+    addSenders([], "123456789012345678, 98765432109876543", "discord"),
+  ).toEqual({ senders: ["123456789012345678", "98765432109876543"] });
+  expect(
+    addSenders(["123456789012345678"], "123456789012345678", "discord"),
+  ).toEqual({ senders: ["123456789012345678"] });
+  for (const bad of [
+    "123",
+    "1234567890123456789012",
+    "ann#1234",
+    "ann@im.wechat",
+  ])
+    expect(addSenders([], bad, "discord").problem).toBe(
+      "channelSenderInvalidDiscord",
+    );
+});
+
+test("adding a Discord channel sends the platform and no gateway address", () => {
+  const added = addArgs({
+    platform: "discord",
+    baseUrl: "https://example.com",
+    name: " My Discord ",
+    token: " tok ",
+    senders: ["123456789012345678"],
+    target: { kind: "captain" },
+    language: "en",
+    enabled: false,
+  });
+  expect(added).toMatchObject({
+    platform: "discord",
+    name: "My Discord",
+    token: "tok",
+    allowedSenders: ["123456789012345678"],
+  });
+  expect("baseUrl" in added).toBe(false);
+});
+
+test("server channels are Discord only: sent when on, and an edit sends them only when they changed", () => {
+  const discord = {
+    ...form,
+    platform: "discord" as const,
+    senders: ["123456789012345678"],
+  };
+  expect("guilds" in addArgs(discord)).toBe(false);
+  expect(addArgs({ ...discord, guilds: true }).guilds).toBe(true);
+  expect("guilds" in addArgs({ ...form, guilds: true })).toBe(false);
+  const saved = channel({ platform: "discord" });
+  expect(updateArgs(saved, { ...edit, guilds: false })).toBeUndefined();
+  expect(updateArgs(saved, { ...edit, guilds: true })).toEqual({
+    channelId: "c1",
+    guilds: true,
+  });
+  expect(
+    updateArgs(channel({ platform: "discord", guilds: true }), {
+      ...edit,
+      guilds: false,
+    }),
+  ).toEqual({ channelId: "c1", guilds: false });
+  expect(updateArgs(channel(), { ...edit, guilds: true })).toBeUndefined();
 });
 
 test("a WeChat sender is an id that ends in @im.wechat, and a Telegram one is still a number", () => {

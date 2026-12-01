@@ -272,6 +272,8 @@ export const chatMessages = {
   ],
   processSteps: ["Process · {{length}} steps", "过程 · {{length}} 步"],
   processOneStep: ["Process · 1 step", "过程 · 1 步"],
+  processToolCount: ["{{name}} ×{{count}}", "{{count}} 次 {{name}}"],
+  processToolMore: ["+{{count}} more", "等 {{count}} 项"],
   processNote: ["Note", "说明"],
   processViewMore: ["View more", "查看全部"],
   processOf: ["{{name}} process", "{{name}} 的过程"],
@@ -313,6 +315,9 @@ export const chatMessages = {
   queueThem: ["them", "他们"],
   queueSeparator: [", ", "、"],
   queueLabel: ["Queued message: {{text}}", "排队中的消息：{{text}}"],
+  /** After a card's name, the files the message carries. */
+  queueFiles: [" · attached: {{files}}", " · 附件：{{files}}"],
+  queueFile: ["Attachment {{name}} · {{size}}", "附件 {{name}} · {{size}}"],
   queuePullBack: ["Pull back to edit", "撤回到输入框"],
   queuePullBackLabel: [
     "Pull back into the box: {{text}}",

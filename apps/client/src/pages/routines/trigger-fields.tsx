@@ -488,6 +488,8 @@ function TriggerSearchSelect(props: {
 
 function ProviderStatusNotice(props: {
   provider: TriggerProviderStatus;
+  /** The phone sheet: its buttons are touch-sized, as the selects beside them are. */
+  sheet: boolean;
   onOpenPlugins?: () => void;
   onOpenPluginSettings?: () => void;
 }) {
@@ -558,7 +560,7 @@ function ProviderStatusNotice(props: {
             info().onAction && info().actionLabel ? (
               <Button
                 label={info().actionLabel!}
-                size={control.sm}
+                size={props.sheet ? control.touch : control.sm}
                 onPress={info().onAction!}
               />
             ) : undefined
@@ -835,7 +837,7 @@ export function TriggerSection(props: {
           icon="refresh"
           spinIcon
           busy={props.catalogLoading}
-          size={control.sm}
+          size={props.sheet ? control.touch : control.sm}
           tone="ghost"
           onPress={props.onRefresh}
         />
@@ -861,7 +863,7 @@ export function TriggerSection(props: {
           actions={
             <Button
               label={uiText("retry")}
-              size={control.sm}
+              size={props.sheet ? control.touch : control.sm}
               onPress={props.onRefresh}
             />
           }
@@ -872,6 +874,7 @@ export function TriggerSection(props: {
         {(item) => (
           <ProviderStatusNotice
             provider={item()}
+            sheet={props.sheet}
             onOpenPlugins={props.onOpenPlugins}
             onOpenPluginSettings={props.onOpenPluginSettings}
           />
@@ -888,7 +891,7 @@ export function TriggerSection(props: {
             pluginsAction() ? (
               <Button
                 label={uiText("openPlugins")}
-                size={control.sm}
+                size={props.sheet ? control.touch : control.sm}
                 onPress={pluginsAction()!}
               />
             ) : undefined
