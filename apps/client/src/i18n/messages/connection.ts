@@ -94,6 +94,12 @@ export const connectionMessages = {
   savedHosts: ["Saved hosts", "已保存的主机"],
   startingTheNewVersion: ["Starting the new version", "正在启动新版本"],
   switchHost: ["Switch host", "切换主机"],
+  switchHostCurrent: [
+    "Switch host, current: {{name}}",
+    "切换主机，当前：{{name}}",
+  ],
+  addHostMenu: ["Add host…", "添加主机…"],
+  manageHosts: ["Manage hosts…", "管理主机…"],
   theHostAndItsDataStay: [
     "The host and its data stay on this computer.",
     "主机和数据保留在这台电脑上。",
