@@ -265,6 +265,7 @@ describe("/plugins", () => {
       Ada: [],
     });
     await openDetail(r, 0, "The alpha-tools plugin.");
+    await r.waitFor("[ ] Ada");
     await r.press(LIST_KEYS.space);
     await r.waitFor("[x] Ada");
     await r.press("\r\r");
