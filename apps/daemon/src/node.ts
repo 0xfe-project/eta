@@ -17,6 +17,7 @@ import type {
   DaemonInstall,
   DaemonRunEvent,
   DaemonServiceParams,
+  DaemonTerminalNotices,
   DaemonServiceResults,
   MachineActionArgs,
   MachineActionResults,
@@ -77,6 +78,7 @@ import {
 } from "./plugin-launch";
 import { loadPlugin } from "./plugin-package";
 import { Reports } from "./reports";
+import { TerminalSet } from "./terminal/set";
 import { lastSeq, runAndWait } from "./run";
 import { proxyTools } from "./tools";
 import { daemonPlatform, installKind } from "./upgrade";
@@ -179,6 +181,17 @@ export class DaemonNode {
   readonly #fibers: { dispose: () => Promise<void> }[] = [];
   #sessions: SessionsService | undefined;
   #peer: Peer | undefined;
+  /**
+   * The shells a person opened on this machine. They outlive the link: one that drops and comes
+   * back finds them running, and only what they printed while it was down goes untold (the
+   * primary attaches again for that).
+   */
+  readonly #terminals = new TerminalSet({
+    onData: (terminalId, text, end) =>
+      this.#tell("terminal.data", { terminalId, text, end }),
+    onExit: (terminalId, code) =>
+      this.#tell("terminal.exit", { terminalId, code }),
+  });
   #current:
     | { socket: Socket; connection: ReturnType<typeof createConnection> }
     | undefined;
@@ -474,6 +487,7 @@ export class DaemonNode {
       const { agent } = raw as DaemonServiceParams["acpTest"];
       return await this.#acpAdmin().test(agent);
     });
+    this.#serveTerminals(peer);
     // What the questions did while nobody was listening.
     this.#reports.attach(peer);
     return {
@@ -487,8 +501,53 @@ export class DaemonNode {
     };
   }
 
+  /** The primary's calls about this machine's terminals. Each is quick: no handler waits. */
+  #serveTerminals(peer: Peer): void {
+    const terminals = this.#terminals;
+    peer.handle("terminalOpen", async (raw) => {
+      const args = raw as DaemonServiceParams["terminalOpen"];
+      return await terminals.open(args);
+    });
+    peer.handle("terminalList", (raw) => {
+      const { tag } = raw as DaemonServiceParams["terminalList"];
+      return { terminals: terminals.list(tag) };
+    });
+    peer.handle("terminalAttach", (raw) => {
+      const { terminalId } = raw as DaemonServiceParams["terminalAttach"];
+      return terminals.attach(terminalId) ?? null;
+    });
+    peer.handle("terminalInput", (raw) => {
+      const { terminalId, data } = raw as DaemonServiceParams["terminalInput"];
+      return terminals.input(terminalId, data);
+    });
+    peer.handle("terminalResize", (raw) => {
+      const { terminalId, cols, rows } =
+        raw as DaemonServiceParams["terminalResize"];
+      return terminals.resize(terminalId, cols, rows);
+    });
+    peer.handle("terminalClose", (raw) => {
+      const { terminalId } = raw as DaemonServiceParams["terminalClose"];
+      return terminals.close(terminalId);
+    });
+  }
+
+  /** Tell the primary something about a terminal, if there is a link to tell it on. */
+  #tell<M extends keyof DaemonTerminalNotices>(
+    method: M,
+    params: DaemonTerminalNotices[M],
+  ): void {
+    const peer = this.#peer;
+    if (peer === undefined || peer.lost) return;
+    try {
+      peer.notify(method, params);
+    } catch (error) {
+      this.#warn(`[terminal] ${messageOf(error)}`);
+    }
+  }
+
   /** Close the sessions and let go of the files. */
   async close(): Promise<void> {
+    this.#terminals.dispose();
     for (const fiber of this.#fibers.splice(0).reverse()) await fiber.dispose();
     await this.#manager.closeAll();
     await this.#mcp.close();

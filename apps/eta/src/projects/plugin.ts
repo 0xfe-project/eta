@@ -22,7 +22,9 @@ import {
   listProjectFiles,
   readProjectFile,
 } from "./files";
-import { ProjectTerminals, terminalSize } from "./terminals";
+import type { WindowsPtyLoader } from "@eta/daemon";
+import { terminalSize } from "@eta/daemon";
+import { ProjectTerminals } from "./terminals";
 
 export interface ProjectsDeps {
   machines: MachineStore;
@@ -33,6 +35,8 @@ export interface ProjectsDeps {
   /** Paths are the machine's: `~`, drives and backslashes are answered there. */
   onMachine: MachinePlaces;
   changed: () => void;
+  /** Where `node-pty` comes from on Windows (`./windows-pty.ts`). */
+  windowsPty?: WindowsPtyLoader | undefined;
 }
 
 export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
@@ -70,7 +74,12 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
     "projects",
     ({ wire }) => {
       // A person's shell, not a session tool: nothing an agent can call.
-      const terminals = new ProjectTerminals(wire);
+      const terminals = new ProjectTerminals({
+        wire,
+        hub: deps.hub,
+        machine: (id) => machines.get(id),
+        windowsPty: deps.windowsPty,
+      });
       const offs = [
         publish(
           wire,
@@ -181,36 +190,46 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
           };
         }),
 
-        // A person at the keyboard, not an agent. All four stay out of the
-        // queue so a key is not stuck behind another call. Only this host's
-        // own machine has a PTY; a daemon or SSH project is refused in `open`.
+        // A person at the keyboard, not an agent. These stay out of the queue so a key is not
+        // stuck behind another call. The shell runs on the project's machine: this one, or a
+        // daemon's; an SSH machine has none (`ProjectTerminals`).
         wire.handle(
           "projects",
           "terminalOpen",
-          (call) => {
+          async (call) => {
             const args = new Args(call);
             const project = existing(args.string("projectId"));
-            const machine = machines.get(project.machineId);
-            if (machine === undefined) throw new Error("no such machine");
             const size = terminalSize(
               args.optionalInteger("cols"),
               args.optionalInteger("rows"),
             );
-            return {
-              result: terminals.open({
-                kind: machine.kind,
-                cwd: project.path,
-                cols: size.cols,
-                rows: size.rows,
-              }),
-            };
+            return { result: await terminals.open(project, size) };
           },
           { unordered: true },
         ),
         wire.handle(
           "projects",
+          "terminalList",
+          async (call) => {
+            const project = existing(new Args(call).string("projectId"));
+            return { result: await terminals.list(project) };
+          },
+          { unordered: true },
+        ),
+        wire.handle(
+          "projects",
+          "terminalAttach",
+          async (call) => ({
+            result: await terminals.attach(
+              new Args(call).string("terminalId"),
+            ),
+          }),
+          { unordered: true },
+        ),
+        wire.handle(
+          "projects",
           "terminalInput",
-          (call) => {
+          async (call) => {
             const args = new Args(call);
             // `string` rejects a blank value, and Enter is a newline. The field
             // has to be present; what it contains, including whitespace, is the key.
@@ -218,7 +237,7 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
             if (data === undefined)
               throw new Error("projects.terminalInput needs data");
             return {
-              result: terminals.input(args.string("terminalId"), data),
+              result: await terminals.input(args.string("terminalId"), data),
             };
           },
           { unordered: true },
@@ -226,13 +245,17 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
         wire.handle(
           "projects",
           "terminalResize",
-          (call) => {
+          async (call) => {
             const args = new Args(call);
+            const size = terminalSize(
+              args.integer("cols"),
+              args.integer("rows"),
+            );
             return {
-              result: terminals.resize(
+              result: await terminals.resize(
                 args.string("terminalId"),
-                args.integer("cols"),
-                args.integer("rows"),
+                size.cols,
+                size.rows,
               ),
             };
           },
@@ -241,8 +264,8 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
         wire.handle(
           "projects",
           "terminalClose",
-          (call) => ({
-            result: terminals.close(new Args(call).string("terminalId")),
+          async (call) => ({
+            result: await terminals.close(new Args(call).string("terminalId")),
           }),
           { unordered: true },
         ),

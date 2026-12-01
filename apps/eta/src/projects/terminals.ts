@@ -1,232 +1,286 @@
 /**
- * An interactive shell in a project directory, on this host's own machine.
+ * A person's shell in a project directory, on the project's machine.
  *
- * A person opens it. It is not a session tool and not a one-shot command: keys
- * go in with `terminalInput`, and what the shell prints is an event on
- * `projects.terminals.<id>` (`data` is the text, `exit` is `{ code }` once the
- * process has gone). The section `status` says whether it is still open, which
- * is what lets a subscriber catch up on events that already happened.
+ * A person opens it. It is not a session tool and not a one-shot command: keys go in with
+ * `terminalInput`, and what the shell prints is an event on `projects.terminals.<id>` (`data` is
+ * `{ text, end }`, `exit` is `{ code }` once the process has gone). The section `status` says
+ * whether it is still open.
  *
- * A project on another machine is refused. That link returns a whole script at
- * the end and has no PTY, and this does not pretend otherwise.
+ * The shell runs on the project's machine: this host's own (`TerminalSet` here) or a daemon's
+ * (the same `TerminalSet` there, asked over the link, which tells its output back as
+ * notifications). Either way it belongs to that machine, not to a client: a client that goes away
+ * leaves it running, and one that comes back lists the project's terminals and attaches, which
+ * hands over what the shell kept of its output. `end` (characters since the shell started) is how
+ * a client joins that to the events that follow without drawing anything twice.
+ *
+ * When this host stops, its own shells end with it. A daemon's go on, and are found again when
+ * the host is back. When a daemon's link comes back, its terminals' targets are told `reattach`:
+ * what they printed while it was down never came, and attaching again draws it.
+ *
+ * An SSH machine is refused: that link runs a whole script at a time and has no PTY.
  */
+import type {
+  DaemonTerminalNotices,
+  MachineTerminal,
+} from "@eta/client-contracts";
+import type { WindowsPtyLoader } from "@eta/daemon";
 import type { WireService } from "@eta/server";
-import type { LivePty } from "./pty";
-import { Buffer } from "node:buffer";
-import process from "node:process";
-import { localWindowsProbe, windowsChildEnv, windowsShell } from "@eta/ssh";
-import { openPty } from "./pty";
+import type { MachineHub, MachineLink } from "../machines/hub";
+import type { MachineRecord } from "../machines/store";
+import type { ProjectRecord } from "./store";
+import { TerminalSet } from "@eta/daemon";
 
-export const TERMINAL_LIMITS = {
-  /** Shells open at once. Past this, a new one is refused. */
-  maxOpen: 8,
-  /** Bytes of one `terminalInput`. A larger paste is the caller's error. */
-  maxInputBytes: 1024 * 1024,
-  minSize: 1,
-  maxSize: 500,
-  defaultCols: 80,
-  defaultRows: 24,
-  /** Output is one event per burst, not one event per PTY read. */
-  flushMs: 16,
-  flushBytes: 16 * 1024,
-} as const;
-
-export interface OpenTerminal {
-  /** The project's machine. Only `primary` may open a shell. */
-  kind: string;
-  /** The project directory, already absolute on this machine. */
-  cwd: string;
-  cols: number | undefined;
-  rows: number | undefined;
-}
-
-interface LiveTerminal {
-  pty: LivePty;
+export interface TerminalReplayView {
+  text: string;
+  end: number;
   open: boolean;
-  exited: boolean;
+  code: number | null;
+}
+
+interface Known {
+  machineId: string;
+  projectId: string;
+  open: boolean;
+  code: number | null;
   off: () => void;
-  pending: string;
-  timer: ReturnType<typeof setTimeout> | undefined;
-  flush: () => void;
 }
 
-/** The shell `LocalTransport` already runs scripts with. No second set of rules. */
-function localShell(): { file: string; env: Record<string, string> } {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (typeof value === "string") env[key] = value;
-  }
-  env.TERM = "xterm-256color";
-  if (process.platform !== "win32") return { file: "/bin/sh", env };
-  const file = windowsShell(localWindowsProbe);
-  env.PATH = windowsChildEnv(file, process.env.PATH).PATH;
-  return { file, env };
-}
-
-/** A terminal size from a call. Out of range is the caller's error. */
-export function terminalSize(
-  cols: number | undefined,
-  rows: number | undefined,
-) {
-  const width = cols ?? TERMINAL_LIMITS.defaultCols;
-  const height = rows ?? TERMINAL_LIMITS.defaultRows;
-  const fit = (name: string, value: number) => {
-    if (
-      !Number.isInteger(value) ||
-      value < TERMINAL_LIMITS.minSize ||
-      value > TERMINAL_LIMITS.maxSize
-    ) {
-      throw new Error(
-        `terminal size: ${name} must be from ${TERMINAL_LIMITS.minSize} to ${TERMINAL_LIMITS.maxSize}`,
-      );
-    }
-    return value;
-  };
-  return { cols: fit("cols", width), rows: fit("rows", height) };
-}
-
-/** Keep `room` bytes of `buf` without splitting a UTF-8 sequence. */
-function clip(buf: Buffer, room: number): string {
-  let end = room;
-  while (end > 0 && (buf[end]! & 0xc0) === 0x80) end -= 1;
-  return buf.subarray(0, end).toString("utf8");
-}
+const targetOf = (terminalId: string): string =>
+  `projects.terminals.${terminalId}`;
 
 export class ProjectTerminals {
   readonly #wire: WireService;
-  readonly #terms = new Map<string, LiveTerminal>();
+  readonly #hub: MachineHub;
+  readonly #machine: (id: string) => MachineRecord | undefined;
+  readonly #local: TerminalSet;
+  readonly #known = new Map<string, Known>();
+  readonly #offs: (() => void)[] = [];
   #disposed = false;
 
-  constructor(wire: WireService) {
-    this.#wire = wire;
-  }
-
-  open(input: OpenTerminal): { terminalId: string } {
-    if (this.#disposed) throw new Error("terminals are closed");
-    if (input.kind !== "primary")
-      throw new Error("no terminal on this machine");
-    if (this.#terms.size >= TERMINAL_LIMITS.maxOpen)
-      throw new Error("too many terminals are open");
-    const size = terminalSize(input.cols, input.rows);
-    const terminalId = crypto.randomUUID();
-    const target = `projects.terminals.${terminalId}`;
-    const shell = localShell();
-    const live: LiveTerminal = {
-      pty: undefined as unknown as LivePty,
-      open: true,
-      exited: false,
-      off: () => undefined,
-      pending: "",
-      timer: undefined,
-      flush: () => undefined,
-    };
-    live.flush = () => {
-      if (live.timer !== undefined) {
-        clearTimeout(live.timer);
-        live.timer = undefined;
-      }
-      while (live.pending !== "") {
-        const buf = Buffer.from(live.pending);
-        const text =
-          buf.length <= TERMINAL_LIMITS.flushBytes
-            ? live.pending
-            : clip(buf, TERMINAL_LIMITS.flushBytes);
-        if (text === "") break;
-        live.pending = live.pending.slice(text.length);
-        this.#wire.event(target, "data", text);
-      }
-    };
-    live.off = this.#wire.stateOf(target, {
-      project: () => ({
-        sections: { status: { open: live.open } },
-        revisions: { status: live.open ? "1" : "0" },
-      }),
+  constructor(options: {
+    wire: WireService;
+    hub: MachineHub;
+    machine: (id: string) => MachineRecord | undefined;
+    windowsPty?: WindowsPtyLoader | undefined;
+  }) {
+    this.#wire = options.wire;
+    this.#hub = options.hub;
+    this.#machine = options.machine;
+    this.#local = new TerminalSet({
+      onData: (id, text, end) => this.#data(id, text, end),
+      onExit: (id, code) => this.#exited(id, code),
+      windowsPty: options.windowsPty,
     });
-    this.#terms.set(terminalId, live);
-    try {
-      live.pty = openPty({
-        file: shell.file,
-        cwd: input.cwd,
-        env: shell.env,
-        cols: size.cols,
-        rows: size.rows,
-        onData: (text) => this.#output(terminalId, text),
-        onExit: (code) => this.#exited(terminalId, code),
-      });
-    } catch (error) {
-      this.#drop(terminalId);
-      throw error;
+    this.#offs.push(
+      this.#hub.onReady((link) => this.#listen(link)),
+    );
+  }
+
+  async open(
+    project: ProjectRecord,
+    size: { cols: number; rows: number },
+  ): Promise<{ terminalId: string }> {
+    const machine = this.#machineOf(project);
+    const args = { tag: project.id, cwd: project.path, ...size };
+    const info =
+      machine.kind === "primary"
+        ? await this.#local.open(args)
+        : await this.#link(machine).daemon("terminalOpen", args);
+    this.#learn(info, machine.id);
+    return { terminalId: info.terminalId };
+  }
+
+  /** The project's terminals on its machine, newest first. */
+  async list(project: ProjectRecord): Promise<{ terminals: MachineTerminal[] }> {
+    const machine = this.#machineOf(project);
+    const terminals =
+      machine.kind === "primary"
+        ? this.#local.list(project.id)
+        : (await this.#link(machine).daemon("terminalList", { tag: project.id }))
+            .terminals;
+    for (const info of terminals) this.#learn(info, machine.id);
+    // What this host knew of the project there and the machine does not have any more.
+    const there = new Set(terminals.map((info) => info.terminalId));
+    for (const [id, known] of this.#known) {
+      if (
+        known.projectId === project.id &&
+        known.machineId === machine.id &&
+        !there.has(id)
+      )
+        this.#forget(id);
     }
-    return { terminalId };
+    return { terminals };
   }
 
-  input(terminalId: string, data: string): { ok: boolean } {
-    const live = this.#live(terminalId);
-    if (live === undefined) return { ok: false };
-    if (Buffer.byteLength(data) > TERMINAL_LIMITS.maxInputBytes)
-      throw new Error("terminal input is too large");
-    if (data !== "") live.pty.write(data);
-    return { ok: true };
+  /** What the terminal kept of its output; an error when it is not there any more. */
+  async attach(terminalId: string): Promise<TerminalReplayView> {
+    const known = this.#knownOf(terminalId);
+    const machine = this.#machine(known.machineId);
+    const replay =
+      machine === undefined
+        ? undefined
+        : machine.kind === "primary"
+          ? this.#local.attach(terminalId)
+          : ((await this.#link(machine).daemon("terminalAttach", {
+              terminalId,
+            })) ?? undefined);
+    if (replay === undefined) {
+      this.#forget(terminalId);
+      throw new Error("that terminal has ended");
+    }
+    if (known.open !== replay.open) {
+      known.open = replay.open;
+      known.code = replay.code;
+      this.#wire.pushNow(targetOf(terminalId));
+    }
+    return replay;
   }
 
-  resize(terminalId: string, cols: number, rows: number): { ok: boolean } {
-    const live = this.#live(terminalId);
-    if (live === undefined) return { ok: false };
-    const size = terminalSize(cols, rows);
-    live.pty.resize(size.cols, size.rows);
-    return { ok: true };
+  async input(terminalId: string, data: string): Promise<{ ok: boolean }> {
+    const known = this.#known.get(terminalId);
+    if (known === undefined) return { ok: false };
+    const machine = this.#machine(known.machineId);
+    if (machine === undefined) return { ok: false };
+    if (machine.kind === "primary") return this.#local.input(terminalId, data);
+    return await this.#link(machine).daemon("terminalInput", {
+      terminalId,
+      data,
+    });
+  }
+
+  async resize(
+    terminalId: string,
+    cols: number,
+    rows: number,
+  ): Promise<{ ok: boolean }> {
+    const known = this.#known.get(terminalId);
+    if (known === undefined) return { ok: false };
+    const machine = this.#machine(known.machineId);
+    if (machine === undefined) return { ok: false };
+    if (machine.kind === "primary")
+      return this.#local.resize(terminalId, cols, rows);
+    return await this.#link(machine).daemon("terminalResize", {
+      terminalId,
+      cols,
+      rows,
+    });
   }
 
   /** End the shell. False when it was not open. */
-  close(terminalId: string): { closed: boolean } {
-    const live = this.#terms.get(terminalId);
-    if (live === undefined) return { closed: false };
-    if (!live.exited) live.pty.kill();
-    this.#drop(terminalId);
-    return { closed: true };
+  async close(terminalId: string): Promise<{ closed: boolean }> {
+    const known = this.#known.get(terminalId);
+    if (known === undefined) return { closed: false };
+    const machine = this.#machine(known.machineId);
+    let closed = false;
+    if (machine?.kind === "primary") closed = this.#local.close(terminalId).closed;
+    else if (machine !== undefined) {
+      closed = (
+        await this.#link(machine).daemon("terminalClose", { terminalId })
+      ).closed;
+    }
+    this.#forget(terminalId);
+    return { closed };
   }
 
+  /** This host is going: its own shells end with it. A daemon's are the daemon's. */
   dispose(): void {
     this.#disposed = true;
-    for (const id of [...this.#terms.keys()]) this.close(id);
+    this.#local.dispose();
+    for (const off of this.#offs.splice(0)) off();
+    for (const id of [...this.#known.keys()]) this.#forget(id);
   }
 
-  #live(terminalId: string): LiveTerminal | undefined {
-    const live = this.#terms.get(terminalId);
-    if (live === undefined || live.exited || this.#disposed) return undefined;
-    return live;
+  #machineOf(project: ProjectRecord): MachineRecord {
+    if (this.#disposed) throw new Error("terminals are closed");
+    const machine = this.#machine(project.machineId);
+    if (machine === undefined) throw new Error("no such machine");
+    if (machine.kind !== "primary" && machine.kind !== "daemon")
+      throw new Error(`${machine.name} has no terminal`);
+    return machine;
   }
 
-  #output(terminalId: string, text: string): void {
-    const live = this.#terms.get(terminalId);
-    if (live === undefined || this.#disposed || text === "") return;
-    live.pending += text;
-    if (Buffer.byteLength(live.pending) >= TERMINAL_LIMITS.flushBytes) {
-      live.flush();
+  #link(machine: MachineRecord): MachineLink {
+    const link = this.#hub.link(machine.id);
+    if (link === undefined)
+      throw new Error(`${machine.name} is ${machine.status}`);
+    return link;
+  }
+
+  #knownOf(terminalId: string): Known {
+    const known = this.#known.get(terminalId);
+    if (known === undefined) throw new Error("that terminal has ended");
+    return known;
+  }
+
+  /** A terminal this host has heard of: give it a target, or bring the one it has up to date. */
+  #learn(info: MachineTerminal, machineId: string): void {
+    const existing = this.#known.get(info.terminalId);
+    if (existing !== undefined) {
+      if (existing.open !== info.open) {
+        existing.open = info.open;
+        existing.code = info.code;
+        this.#wire.pushNow(targetOf(info.terminalId));
+      }
       return;
     }
-    if (live.timer !== undefined) return;
-    const timer = setTimeout(() => live.flush(), TERMINAL_LIMITS.flushMs);
-    timer.unref();
-    live.timer = timer;
+    const known: Known = {
+      machineId,
+      projectId: info.tag,
+      open: info.open,
+      code: info.code,
+      off: () => undefined,
+    };
+    known.off = this.#wire.stateOf(targetOf(info.terminalId), {
+      project: () => ({
+        sections: { status: { open: known.open, code: known.code } },
+        revisions: { status: known.open ? "open" : `exit:${known.code}` },
+      }),
+    });
+    this.#known.set(info.terminalId, known);
+  }
+
+  #forget(terminalId: string): void {
+    const known = this.#known.get(terminalId);
+    if (known === undefined) return;
+    this.#known.delete(terminalId);
+    known.off();
+    this.#wire.forget(targetOf(terminalId));
+  }
+
+  #data(terminalId: string, text: string, end: number): void {
+    if (this.#disposed || !this.#known.has(terminalId)) return;
+    this.#wire.event(targetOf(terminalId), "data", { text, end });
   }
 
   #exited(terminalId: string, code: number | null): void {
-    const live = this.#terms.get(terminalId);
-    if (live === undefined || live.exited || this.#disposed) return;
-    live.exited = true;
-    live.open = false;
-    live.flush();
-    const target = `projects.terminals.${terminalId}`;
-    this.#wire.event(target, "exit", { code });
-    this.#wire.pushNow(target);
+    const known = this.#known.get(terminalId);
+    if (known === undefined || this.#disposed) return;
+    known.open = false;
+    known.code = code;
+    this.#wire.event(targetOf(terminalId), "exit", { code });
+    this.#wire.pushNow(targetOf(terminalId));
   }
 
-  #drop(terminalId: string): void {
-    const live = this.#terms.get(terminalId);
-    if (live === undefined) return;
-    if (live.timer !== undefined) clearTimeout(live.timer);
-    live.off();
-    this.#terms.delete(terminalId);
+  /** A daemon's link came up: hear its terminals, and have whoever watches one catch up. */
+  #listen(link: MachineLink): void {
+    const notices = <M extends keyof DaemonTerminalNotices>(
+      method: M,
+      handle: (params: DaemonTerminalNotices[M]) => void,
+    ) =>
+      link.peer.onNotify(method, (raw) =>
+        handle(raw as DaemonTerminalNotices[M]),
+      );
+    const mine = (terminalId: string) =>
+      this.#known.get(terminalId)?.machineId === link.machineId;
+    notices("terminal.data", ({ terminalId, text, end }) => {
+      if (mine(terminalId)) this.#data(terminalId, text, end);
+    });
+    notices("terminal.exit", ({ terminalId, code }) => {
+      if (mine(terminalId)) this.#exited(terminalId, code);
+    });
+    for (const [id, known] of this.#known) {
+      if (known.machineId === link.machineId)
+        this.#wire.event(targetOf(id), "reattach", null);
+    }
   }
 }

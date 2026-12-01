@@ -49,7 +49,7 @@ import process from "node:process";
 import { parseUpstream } from "@eta/releases";
 import { $ } from "bun";
 import { bunExecutable } from "./bun-executable";
-import { writeEmbedded } from "./embed";
+import { ptyFiles, writeEmbedded } from "./embed";
 import { thirdPartyNotices } from "./notices";
 
 const root = resolve(import.meta.dir, "../../..");
@@ -117,11 +117,27 @@ const server = (await import(
 const cpa = server.resolveBinary().path;
 const launcher = join(dirname(cpa), "cpa-launcher");
 
+// A Windows terminal runs in ConPTY through `node-pty`, which a compiled host carries and
+// unpacks: there is no `node_modules` beside it to load the addon from. POSIX uses Bun's own PTY.
+const pty =
+  process.platform === "win32"
+    ? ptyFiles(
+        dirname(
+          Bun.resolveSync(
+            "node-pty/package.json",
+            resolve(app, "..", "daemon"),
+          ),
+        ),
+        `${process.platform}-${process.arch}`,
+      )
+    : [];
+
 const entries = await writeEmbedded({
   out: join(app, "out", "embed"),
   web,
   daemonManifest: join(daemons, "manifest.json"),
   cpa: existsSync(launcher) ? [cpa, launcher] : [cpa],
+  pty,
 });
 
 const externals = [

@@ -113,7 +113,7 @@ const unpacking = new Map<string, Promise<string>>();
 /**
  * An embedded file as a real one, written the first time it is needed, and the path to it.
  * `<dir>/<file>` lands in `<dataDir>/unpacked/<dir>-<digest>/`, without the `.zst` of a compressed
- * one. The directory is named after the content, so another build of the host has one of its
+ * one, and `<dir>/<sub>/<file>` in `<sub>` under that. The directory is named after the content, so another build of the host has one of its
  * own, and it is the one left: the others under `<dir>-` go. Deleted, it is simply written again.
  *
  * Hosts may start together on one data directory: each writes a file of its own and renames it
@@ -144,25 +144,32 @@ async function write(
   name: string,
   expected: { size: number; sha256: string } | undefined,
 ): Promise<string> {
-  const [group, file, ...deeper] = name.split("/");
+  const [group, ...path] = name.split("/");
   const digest = embedded?.digests[group ?? ""];
-  if (group === undefined || file === undefined || deeper.length > 0)
+  const file = path.at(-1);
+  if (
+    group === undefined ||
+    file === undefined ||
+    path.some((segment) => segment === "" || segment === "." || segment === "..")
+  )
     throw new Error(`cannot unpack ${name}`);
   if (digest === undefined) throw new Error(`no digest for ${group}`);
   const source = Bun.file(resource(name));
   const compressed = file.endsWith(".zst");
   const root = join(dataDir, "unpacked");
   const dir = join(root, `${group}-${digest}`);
-  const target = join(dir, compressed ? file.slice(0, -4) : file);
+  // A file deeper down keeps its place under the group: a package unpacks as it was laid out.
+  const parent = join(dir, ...path.slice(0, -1));
+  const target = join(parent, compressed ? file.slice(0, -4) : file);
   const size = expected?.size ?? source.size;
 
   if (sizeOf(target) !== size) {
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(parent, { recursive: true });
     // Whatever the umask made of them.
     chmodSync(root, 0o755);
     chmodSync(dir, 0o755);
     const part = join(
-      dir,
+      parent,
       `.${basename(target)}.${process.pid}.${randomBytes(4).toString("hex")}.part`,
     );
     const hash = createHash("sha256");

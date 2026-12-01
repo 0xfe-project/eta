@@ -1,136 +1,265 @@
 /**
- * An interactive shell in a project directory on this machine. Keys go in as
- * they are (a newline is a key, not a blank field), and what the shell prints
- * comes back as events. A project on another machine is refused.
+ * An interactive shell in a project directory, on the project's machine: this host's, or a
+ * daemon's over the link. Keys go in as they are (a newline is a key, not a blank field), and what
+ * the shell prints comes back as events. The shell is the machine's, not the client's: a client
+ * that leaves finds it again, with what it printed meanwhile.
  */
+import type { ProjectTerminalData } from "@eta/client-contracts";
+import type { Client } from "./support/client";
 import type { World } from "./support/world";
 import { Buffer } from "node:buffer";
 import { realpathSync } from "node:fs";
-import { describe, expect, it } from "vitest";
-import { TERMINAL_LIMITS } from "../src/projects/terminals";
-import { until } from "./support/client";
+import process from "node:process";
+import { TERMINAL_LIMITS } from "@eta/daemon";
+import { localWindowsProbe, windowsShell } from "@eta/ssh";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { connect, until } from "./support/client";
+import { approve, dropLink, startDaemon } from "./support/daemon";
 import { world } from "./support/world";
 
-function output(w: World, terminalId: string): string {
+// The shell is the person's login shell. Here it is `/bin/sh` (Git's `sh.exe` on Windows), so a
+// profile on the machine that runs the tests (a slow prompt, a banner) or PowerShell's syntax is
+// not part of them; which shell is found is `apps/daemon/test/terminal-shell.test.ts`.
+let chosen: string | undefined;
+beforeAll(() => {
+  chosen = process.env.ETA_TERMINAL_SHELL;
+  process.env.ETA_TERMINAL_SHELL =
+    process.platform === "win32" ? windowsShell(localWindowsProbe) : "/bin/sh";
+});
+afterAll(() => {
+  if (chosen === undefined) delete process.env.ETA_TERMINAL_SHELL;
+  else process.env.ETA_TERMINAL_SHELL = chosen;
+});
+
+/** What the client was shown of a terminal, joined by `end` the way the app joins it. */
+function output(client: Client, terminalId: string): string {
   const target = `projects.terminals.${terminalId}`;
   let text = "";
-  for (const frame of w.client.frames) {
+  let shown = 0;
+  for (const frame of client.frames) {
     if (
-      frame.type === "event" &&
-      frame.target === target &&
-      frame.name === "data" &&
-      typeof frame.data === "string"
+      frame.type !== "event" ||
+      frame.target !== target ||
+      frame.name !== "data"
     )
-      text += frame.data;
+      continue;
+    const data = frame.data as ProjectTerminalData;
+    if (data.end <= shown) continue;
+    const start = data.end - data.text.length;
+    text += data.text.slice(Math.max(0, shown - start));
+    shown = data.end;
   }
   return text;
 }
 
-async function open(w: World, projectId: string, ids: string[]) {
-  const { terminalId } = (await w.client.call("projects", "terminalOpen", {
+async function open(client: Client, projectId: string) {
+  const { terminalId } = (await client.call("projects", "terminalOpen", {
     projectId,
   })) as { terminalId: string };
-  ids.push(terminalId);
-  w.client.subscribe(`projects.terminals.${terminalId}`);
+  client.subscribe(`projects.terminals.${terminalId}`);
   return terminalId;
 }
 
-async function send(w: World, terminalId: string, data: string) {
-  return (await w.client.call("projects", "terminalInput", {
+async function send(client: Client, terminalId: string, data: string) {
+  return (await client.call("projects", "terminalInput", {
     terminalId,
     data,
   })) as { ok: boolean };
 }
 
-async function closeAll(w: World, ids: string[]) {
-  for (const terminalId of ids)
-    await w.client.call("projects", "terminalClose", { terminalId });
+const gone = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch {
+    return true;
+  }
+};
+
+async function pidOf(client: Client, terminalId: string): Promise<number> {
+  await send(client, terminalId, "printf 'pid:%s\\n' \"$$\"\n");
+  let pid = 0;
+  await until(() => {
+    const found = /pid:(\d+)/.exec(output(client, terminalId));
+    if (found === null) return false;
+    pid = Number(found[1]);
+    return true;
+  });
+  return pid;
+}
+
+/** Drive one terminal through a line, the directory, a resize and a Ctrl-C. */
+async function exercise(w: World, projectId: string, path: string) {
+  const id = await open(w.client, projectId);
+  // Enter is a newline. `string` would reject it as blank; this must not.
+  expect(await send(w.client, id, "\n")).toEqual({ ok: true });
+
+  await send(w.client, id, "printf 'hello-%s\\n' pty\n");
+  await until(() => output(w.client, id).includes("hello-pty"));
+
+  const cwd = realpathSync(path);
+  await send(w.client, id, "printf 'cwd:%s\\n' \"$PWD\"\n");
+  await until(() => {
+    const text = output(w.client, id);
+    return text.includes(`cwd:${path}`) || text.includes(`cwd:${cwd}`);
+  });
+
+  expect(
+    await w.client.call("projects", "terminalResize", {
+      terminalId: id,
+      cols: 100,
+      rows: 40,
+    }),
+  ).toEqual({ ok: true });
+  await send(w.client, id, "stty size\n");
+  await until(() => output(w.client, id).includes("40 100"));
+
+  // `ready-go` is the command's output, not the echo of what was typed.
+  await send(w.client, id, "printf 'ready-%s\\n' go; sleep 30\n");
+  await until(() => output(w.client, id).includes("ready-go"));
+  const started = Date.now();
+  await send(w.client, id, "\x03");
+  await send(w.client, id, "printf 'marker-%s\\n' ok\n");
+  await until(() => output(w.client, id).includes("marker-ok"));
+  expect(Date.now() - started).toBeLessThan(10_000);
+  return id;
 }
 
 describe("projects terminal", () => {
   it("runs a line, stays in the project, resizes, and takes a Ctrl-C", async () => {
     const w = await world();
     const project = await w.project();
-    const ids: string[] = [];
-    try {
-      const id = await open(w, project.id, ids);
-      // Enter is a newline. `string` would reject it as blank; this must not.
-      expect(await send(w, id, "\n")).toEqual({ ok: true });
-
-      await send(w, id, "printf 'hello-%s\\n' pty\n");
-      await until(() => output(w, id).includes("hello-pty"));
-
-      const cwd = realpathSync(project.path);
-      await send(w, id, "printf 'cwd:%s\\n' \"$PWD\"\n");
-      await until(() => {
-        const text = output(w, id);
-        return (
-          text.includes(`cwd:${project.path}`) || text.includes(`cwd:${cwd}`)
-        );
-      });
-
-      expect(
-        await w.client.call("projects", "terminalResize", {
-          terminalId: id,
-          cols: 100,
-          rows: 40,
-        }),
-      ).toEqual({ ok: true });
-      await send(w, id, "stty size\n");
-      await until(() => output(w, id).includes("40 100"));
-
-      // `ready-go` is the command's output, not the echo of what was typed.
-      await send(w, id, "printf 'ready-%s\\n' go; sleep 30\n");
-      await until(() => output(w, id).includes("ready-go"));
-      const started = Date.now();
-      await send(w, id, "\x03");
-      await send(w, id, "printf 'marker-%s\\n' ok\n");
-      await until(() => output(w, id).includes("marker-ok"));
-      expect(Date.now() - started).toBeLessThan(10_000);
-    } finally {
-      await closeAll(w, ids);
-    }
+    const id = await exercise(w, project.id, project.path);
+    await w.client.call("projects", "terminalClose", { terminalId: id });
   });
 
   it("kills the shell when the terminal closes", async () => {
     const w = await world();
     const project = await w.project();
-    const ids: string[] = [];
-    try {
-      const id = await open(w, project.id, ids);
-      await send(w, id, "printf 'pid:%s\\n' \"$$\"\n");
-      let pid = 0;
-      await until(() => {
-        const found = /pid:(\d+)/.exec(output(w, id));
-        if (found === null) return false;
-        pid = Number(found[1]);
-        return true;
-      });
-      expect(
-        await w.client.call("projects", "terminalClose", { terminalId: id }),
-      ).toEqual({ closed: true });
-      ids.pop();
-      await until(() => {
-        try {
-          process.kill(pid, 0);
-          return false;
-        } catch {
-          return true;
-        }
-      });
-    } finally {
-      await closeAll(w, ids);
-    }
+    const id = await open(w.client, project.id);
+    const pid = await pidOf(w.client, id);
+    expect(
+      await w.client.call("projects", "terminalClose", { terminalId: id }),
+    ).toEqual({ closed: true });
+    await until(() => gone(pid));
+    expect(
+      await w.client.call("projects", "terminalList", {
+        projectId: project.id,
+      }),
+    ).toEqual({ terminals: [] });
   });
 
-  it("refuses a project that is not on this machine", async () => {
+  it("keeps the shell for a client that leaves, and draws it again for the next", async () => {
+    const w = await world();
+    const project = await w.project();
+    const id = await open(w.client, project.id);
+    const pid = await pidOf(w.client, id);
+    await send(w.client, id, "printf 'before-%s\\n' leaving\n");
+    await until(() => output(w.client, id).includes("before-leaving"));
+    w.client.close();
+
+    const next = await connect(`ws://127.0.0.1:${w.host.port}/ws`);
+    await next.hello();
+    const { terminals } = (await next.call("projects", "terminalList", {
+      projectId: project.id,
+    })) as { terminals: { terminalId: string; open: boolean }[] };
+    expect(terminals.map(({ terminalId, open }) => ({ terminalId, open }))).toEqual([
+      { terminalId: id, open: true },
+    ]);
+    expect(gone(pid)).toBe(false);
+
+    next.subscribe(`projects.terminals.${id}`);
+    const replay = (await next.call("projects", "terminalAttach", {
+      terminalId: id,
+    })) as { text: string; end: number; open: boolean };
+    expect(replay.open).toBe(true);
+    expect(replay.text).toContain("before-leaving");
+    // The same shell, still there: what it prints now comes after what was kept.
+    await send(next, id, "printf 'after-%s\\n' back\n");
+    await until(() => output(next, id).includes("after-back"));
+    await next.call("projects", "terminalClose", { terminalId: id });
+    await until(() => gone(pid));
+    next.close();
+  });
+
+  it("keeps only the tail of a long output, and says when a shell exits", async () => {
+    const w = await world();
+    const project = await w.project();
+    const id = await open(w.client, project.id);
+    // 200K characters of digits, then a marker: the kept text ends with the marker and is no
+    // longer than the limit.
+    await send(
+      w.client,
+      id,
+      "i=0; while [ $i -lt 2000 ]; do printf '%0100d\\n' $i; i=$((i+1)); done; printf 'tail-%s\\n' end\n",
+    );
+    await until(() => output(w.client, id).includes("tail-end"), 30_000);
+    const replay = (await w.client.call("projects", "terminalAttach", {
+      terminalId: id,
+    })) as { text: string; end: number };
+    expect(replay.text.length).toBeLessThanOrEqual(TERMINAL_LIMITS.keepChars);
+    expect(replay.text).toContain("tail-end");
+    expect(replay.end).toBeGreaterThan(200_000);
+
+    await send(w.client, id, "exit 3\n");
+    await until(() =>
+      w.client.frames.some(
+        (frame) =>
+          frame.type === "event" &&
+          frame.target === `projects.terminals.${id}` &&
+          frame.name === "exit",
+      ),
+    );
+    const listed = (await w.client.call("projects", "terminalList", {
+      projectId: project.id,
+    })) as { terminals: { open: boolean; code: number | null }[] };
+    expect(listed.terminals).toMatchObject([{ open: false, code: 3 }]);
+    expect(await send(w.client, id, "\n")).toEqual({ ok: false });
+  });
+
+  it("has no limit on how many are open", async () => {
+    const w = await world();
+    const project = await w.project();
+    const ids: string[] = [];
+    for (let i = 0; i < 12; i += 1) ids.push(await open(w.client, project.id));
+    const { terminals } = (await w.client.call("projects", "terminalList", {
+      projectId: project.id,
+    })) as { terminals: unknown[] };
+    expect(terminals).toHaveLength(12);
+    for (const terminalId of ids)
+      await w.client.call("projects", "terminalClose", { terminalId });
+  });
+
+  it("refuses an unknown id and a paste that is too large", async () => {
+    const w = await world();
+    const project = await w.project();
+    expect(await send(w.client, "missing", "\n")).toEqual({ ok: false });
+    expect(
+      await w.client.call("projects", "terminalClose", {
+        terminalId: "missing",
+      }),
+    ).toEqual({ closed: false });
+    await expect(
+      w.client.call("projects", "terminalAttach", { terminalId: "missing" }),
+    ).rejects.toThrow(/ended/);
+
+    const id = await open(w.client, project.id);
+    const huge = "x".repeat(TERMINAL_LIMITS.maxInputBytes + 1);
+    await expect(send(w.client, id, huge)).rejects.toThrow(/too large/);
+    expect(Buffer.byteLength(huge)).toBeGreaterThan(
+      TERMINAL_LIMITS.maxInputBytes,
+    );
+    await w.client.call("projects", "terminalClose", { terminalId: id });
+  });
+
+  it("refuses an SSH machine's project", async () => {
     const w = await world();
     const machineId = crypto.randomUUID();
     const projectId = crypto.randomUUID();
     const now = Date.now();
     w.host.db
       .query(
-        "INSERT INTO machine (id, kind, name, created_at) VALUES (?, 'daemon', 'gpu-box', ?)",
+        "INSERT INTO machine (id, kind, name, created_at) VALUES (?, 'ssh', 'gpu-box', ?)",
       )
       .run(machineId, now);
     w.host.db
@@ -141,34 +270,67 @@ describe("projects terminal", () => {
       .run(projectId, machineId, now, now);
     await expect(
       w.client.call("projects", "terminalOpen", { projectId }),
-    ).rejects.toThrow(/no terminal/);
+    ).rejects.toThrow(/has no terminal/);
+  });
+});
+
+describe("a daemon's terminal", () => {
+  it("runs on the daemon's machine, through its link", async () => {
+    const w = await world();
+    const daemon = await startDaemon(w.host, w.client, { name: "gpu-box" });
+    await approve(w.client, daemon);
+    const project = await w.project({ machineId: daemon.machineId });
+    const id = await exercise(w, project.id, project.path);
+    const pid = await pidOf(w.client, id);
+    expect(
+      await w.client.call("projects", "terminalClose", { terminalId: id }),
+    ).toEqual({ closed: true });
+    await until(() => gone(pid));
   });
 
-  it("refuses a ninth terminal, an unknown id, and a paste that is too large", async () => {
+  it("keeps running while the link is down, and catches up when it is back", async () => {
     const w = await world();
-    const project = await w.project();
-    const ids: string[] = [];
-    try {
-      expect(await send(w, "missing", "\n")).toEqual({ ok: false });
-      expect(
-        await w.client.call("projects", "terminalClose", {
-          terminalId: "missing",
-        }),
-      ).toEqual({ closed: false });
+    const daemon = await startDaemon(w.host, w.client, { name: "gpu-box" });
+    await approve(w.client, daemon);
+    const project = await w.project({ machineId: daemon.machineId });
+    const id = await open(w.client, project.id);
+    const pid = await pidOf(w.client, id);
 
-      for (let i = 0; i < TERMINAL_LIMITS.maxOpen; i += 1)
-        await open(w, project.id, ids);
-      await expect(
-        w.client.call("projects", "terminalOpen", { projectId: project.id }),
-      ).rejects.toThrow(/too many/);
+    // Printed while the link is down: no event can carry it, the kept output does.
+    const from = w.client.frames.length;
+    await send(w.client, id, "sleep 0.3; printf 'while-%s\\n' away\n");
+    await dropLink(w.host, w.client, daemon);
+    await until(() =>
+      w.client.frames
+        .slice(from)
+        .some(
+          (frame) =>
+            frame.type === "event" &&
+            frame.target === `projects.terminals.${id}` &&
+            frame.name === "reattach",
+        ),
+    );
+    expect(gone(pid)).toBe(false);
+    await until(async () => {
+      const replay = (await w.client.call("projects", "terminalAttach", {
+        terminalId: id,
+      })) as { text: string };
+      return replay.text.includes("while-away");
+    });
+    await send(w.client, id, "printf 'still-%s\\n' here\n");
+    await until(() => output(w.client, id).includes("still-here"));
+    await w.client.call("projects", "terminalClose", { terminalId: id });
+  });
 
-      const huge = "x".repeat(TERMINAL_LIMITS.maxInputBytes + 1);
-      await expect(send(w, ids[0]!, huge)).rejects.toThrow(/too large/);
-      expect(Buffer.byteLength(huge)).toBeGreaterThan(
-        TERMINAL_LIMITS.maxInputBytes,
-      );
-    } finally {
-      await closeAll(w, ids);
-    }
+  it("ends with its daemon", async () => {
+    const w = await world();
+    const daemon = await startDaemon(w.host, w.client, { name: "gpu-box" });
+    await approve(w.client, daemon);
+    const project = await w.project({ machineId: daemon.machineId });
+    const id = await open(w.client, project.id);
+    const pid = await pidOf(w.client, id);
+
+    await daemon.stop();
+    await until(() => gone(pid));
   });
 });

@@ -1,13 +1,12 @@
 /**
- * A pseudo-terminal running this machine's shell.
+ * A pseudo-terminal running a shell on this machine.
  *
- * POSIX hosts use Bun's PTY, which is part of the runtime the compiled host
- * already ships. Windows has no Bun PTY, so the same shell is started with
- * `@lydell/node-pty` (ConPTY) instead, loaded only then: importing it starts
- * its native addon, which a POSIX host does not have to ship. The shell itself
- * is chosen by the caller (`localShell`): `/bin/sh`, or Git's `sh.exe`.
+ * POSIX uses Bun's PTY, part of the runtime the compiled host and daemon already are. Windows has
+ * none, so the shell runs in ConPTY through Microsoft's `node-pty`, loaded only then: it is a
+ * native addon, which a POSIX build neither ships nor needs. A compiled host has no
+ * `node_modules` to find it in and hands its own unpacked copy over (`WindowsPtyLoader`).
  */
-import type { IPty } from "@lydell/node-pty";
+import type { IPty } from "node-pty";
 import { createRequire } from "node:module";
 import process from "node:process";
 
@@ -20,6 +19,7 @@ export interface LivePty {
 
 export interface OpenPty {
   file: string;
+  args: string[];
   cwd: string;
   env: Record<string, string>;
   cols: number;
@@ -29,14 +29,40 @@ export interface OpenPty {
   onExit: (code: number | null) => void;
 }
 
-export function openPty(input: OpenPty): LivePty {
-  return process.platform === "win32" ? openWindows(input) : openPosix(input);
+/** `node-pty`'s `spawn`, the one thing used of it. */
+export type NodePtySpawn = (
+  file: string,
+  args: string[],
+  options: {
+    name?: string;
+    cols?: number;
+    rows?: number;
+    cwd?: string;
+    env?: Record<string, string>;
+    useConptyDll?: boolean;
+  },
+) => IPty;
+
+/** Where `node-pty` comes from on Windows: `node_modules`, unless a compiled build says. */
+export type WindowsPtyLoader = () => Promise<NodePtySpawn>;
+
+export const nodeModulesPty: WindowsPtyLoader = async () =>
+  (createRequire(import.meta.url)("node-pty") as { spawn: NodePtySpawn })
+    .spawn;
+
+export async function openPty(
+  input: OpenPty,
+  windows: WindowsPtyLoader = nodeModulesPty,
+): Promise<LivePty> {
+  return process.platform === "win32"
+    ? openWindows(input, await windows())
+    : openPosix(input);
 }
 
 function openPosix(input: OpenPty): LivePty {
   let killed = false;
   const decoder = new TextDecoder();
-  const proc = Bun.spawn([input.file], {
+  const proc = Bun.spawn([input.file, ...input.args], {
     cwd: input.cwd,
     env: input.env,
     terminal: {
@@ -51,7 +77,7 @@ function openPosix(input: OpenPty): LivePty {
   const terminal = proc.terminal;
   if (terminal === null || terminal === undefined) {
     proc.kill("SIGKILL");
-    throw new Error("this host cannot open a terminal");
+    throw new Error("this machine cannot open a terminal");
   }
   void proc.exited.then((code) => {
     const rest = decoder.decode();
@@ -68,8 +94,8 @@ function openPosix(input: OpenPty): LivePty {
     kill() {
       if (killed) return;
       killed = true;
-      // Closing the PTY hangs up the shell (SIGHUP). A shell that ignores that
-      // is killed outright so a closed panel does not leave it running.
+      // Closing the PTY hangs up the shell (SIGHUP). A shell that ignores that is killed
+      // outright, so a closed terminal does not leave it running.
       terminal.close();
       const timer = setTimeout(() => {
         try {
@@ -84,30 +110,18 @@ function openPosix(input: OpenPty): LivePty {
   };
 }
 
-function openWindows(input: OpenPty): LivePty {
+function openWindows(input: OpenPty, spawn: NodePtySpawn): LivePty {
   let killed = false;
-  // Loaded here, not at import: the addon is the Windows build's, and a POSIX
-  // host never asks for it. The type import above is erased; it does not load
-  // the addon.
-  const { spawn } = createRequire(import.meta.url)("@lydell/node-pty") as {
-    spawn: (
-      file: string,
-      args: string[],
-      options: {
-        name?: string;
-        cols?: number;
-        rows?: number;
-        cwd?: string;
-        env?: Record<string, string>;
-      },
-    ) => IPty;
-  };
-  const pty = spawn(input.file, [], {
+  const pty = spawn(input.file, input.args, {
     name: "xterm-256color",
     cols: input.cols,
     rows: input.rows,
     cwd: input.cwd,
     env: input.env,
+    // The ConPTY the package carries (`conpty/conpty.dll` beside the addon), not the system's.
+    // Without it, ending a shell forks a Node script to list the console's processes, and a
+    // compiled host forked like that starts another host instead.
+    useConptyDll: true,
   });
   pty.onData((data) => {
     if (data !== "") input.onData(data);

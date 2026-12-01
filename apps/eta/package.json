@@ -33,7 +33,6 @@
     "@eta/runtime-oar": "*",
     "@eta/server": "*",
     "@eta/ssh": "*",
-    "@lydell/node-pty": "^1.2.0-beta.18",
     "@searxng-js/searxng": "0.1.0",
     "@searxng-js/sex-egress": "0.2.0",
     "@searxng-js/sex-page": "0.2.0",
