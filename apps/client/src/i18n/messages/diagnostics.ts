@@ -206,4 +206,14 @@ export const diagnosticsMessages = {
     "同时更换访问令牌，并清除登录信息。",
   ],
   dataCopyReset: ["Copy command", "复制命令"],
+  diagnosticsOverview: ["Overview", "概览"],
+  overviewProblems: ["Problems in the last 24 hours", "近 24 小时的问题"],
+  overviewNoProblems: ["None", "没有"],
+  overviewErrors: ["Different errors: {{count}}", "不同的错误：{{count}} 种"],
+  overviewChecked: ["Whole when checked {{at}}", "{{at}} 检查时完好"],
+  overviewBackup: ["Newest {{at}}", "最新一份 {{at}}"],
+  overviewBackupOld: [
+    "Newest {{at}}: none in the last two days",
+    "最新一份 {{at}}：近两天没有新的备份",
+  ],
 } as const;

@@ -18,6 +18,7 @@ async function saveAddress(app: App, address: string) {
 
 test("the entries are listed and one opens in place to all it says", async () => {
   const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Logs]");
   await app.waitFor("text:host started");
   await app.press("text:slow page");
   await app.waitFor("label:Copy as JSON");
@@ -27,6 +28,7 @@ test("the entries are listed and one opens in place to all it says", async () =>
 
 test("an opened entry shows its detail and its attributes", async () => {
   const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Logs]");
   await app.waitFor("text:host started");
   await app.press("label:Level");
   await app.press("label:Errors");
@@ -41,6 +43,7 @@ test("an opened entry shows its detail and its attributes", async () => {
 
 test("the level menu keeps that level and the ones above it", async () => {
   const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Logs]");
   await app.waitFor("text:host started");
   await app.press("label:Level");
   await app.press("label:Warnings and errors");
@@ -50,6 +53,7 @@ test("the level menu keeps that level and the ones above it", async () => {
 
 test("a search that matches nothing says so and can be undone", async () => {
   const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Logs]");
   await app.waitFor("text:host started");
   await app.type("label:Search logs", "no such words");
   await app.waitFor("text:No entries match");
@@ -59,6 +63,7 @@ test("a search that matches nothing says so and can be undone", async () => {
 
 test("the late answer of an earlier search is dropped", async () => {
   const app = await open(FIXTURE, at("held"));
+  await app.press("role:tab[Logs]");
   await app.waitFor("text:host started");
   await app.type("label:Search logs", "slow");
   await app.waitFor("text:search held");
@@ -74,6 +79,7 @@ test("the late answer of an earlier search is dropped", async () => {
 
 test("a problem narrows the log to its entries, and removing the chip shows all again", async () => {
   const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Logs]");
   await app.waitFor("text:host started");
   await app.press("role:tab[Problems]");
   await app.waitFor("text:2 times");
@@ -93,6 +99,7 @@ test("no problems says that nothing has gone wrong", async () => {
 
 test("Load more appends older entries and goes away with the last of them", async () => {
   const app = await open(FIXTURE, at("many"));
+  await app.press("role:tab[Logs]");
   await app.waitFor("text:entry 103");
   await app.scroll("text:entry 103", 4000);
   await app.waitFor("label:Load more");
@@ -103,6 +110,7 @@ test("Load more appends older entries and goes away with the last of them", asyn
 
 test("a new entry appears by itself and an opened one stays open", async () => {
   const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Logs]");
   await app.waitFor("text:slow page");
   await app.press("text:slow page");
   await app.waitFor("label:Copy as JSON");
@@ -113,6 +121,7 @@ test("a new entry appears by itself and an opened one stays open", async () => {
 
 test("a new entry does not move what a reader further down is looking at", async () => {
   const app = await open(FIXTURE, at("many"));
+  await app.press("role:tab[Logs]");
   await app.waitFor("text:entry 103");
   await app.scroll("text:entry 103", 600);
   await app.waitFor("text:entry 78");
@@ -148,6 +157,7 @@ test("a run that took no time still has a timeline", async () => {
 
 test("an entry opens the run it was written about, and back returns to the log", async () => {
   const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Logs]");
   await app.waitFor("text:host started");
   await app.type("label:Search logs", "refused");
   await app.waitFor("text:host started", { state: "gone" });
@@ -167,6 +177,7 @@ test("Copy report puts the host's report on the clipboard", async () => {
 
 test("Clear asks first, and then the log is empty", async () => {
   const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Logs]");
   await app.waitFor("text:host started");
   await app.press("label:Log actions");
   await app.press("label:Clear…");
@@ -248,6 +259,7 @@ test("a test shows the collector's own answer", async () => {
 
 test("on a phone the log and a run open too", async () => {
   const app = await open(FIXTURE, PHONE);
+  await app.press("role:tab[Logs]");
   await app.waitFor("text:host started");
   await app.press("role:tab[Runs]");
   await app.waitFor("text:Bo");
@@ -284,4 +296,12 @@ test("the daily backups keep as many as chosen", async () => {
   await app.press("label:Keep");
   await app.press("label:14 backups");
   await app.waitFor("text:14 backups");
+});
+
+test("the overview opens first, and a line leads to its tab", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await app.waitFor("text:Different errors: 1");
+  await app.waitFor("text:Not checked yet");
+  await app.press("label:Backups");
+  await app.waitFor("label:Back up now");
 });
