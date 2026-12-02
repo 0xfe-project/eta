@@ -156,7 +156,7 @@ export function HostRestartScreen(props: { onConnect: () => void }) {
               received: megabytes(now.download.received),
             })
         : now.phase === "waiting"
-          ? uiText("updateWaiting")
+          ? uiText("updateWaitingDetail")
           : uiText("updatePreparing");
     const onCancel = host.can("upgrade.cancel")
       ? () => {
