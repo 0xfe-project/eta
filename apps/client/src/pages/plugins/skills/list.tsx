@@ -13,6 +13,7 @@ import {
   ActionMenu,
   Button,
   colors,
+  focusRing,
   grow,
   Header,
   Icon,
@@ -278,6 +279,7 @@ export function Skills(props: {
               )}
               accessibilityState={{ selected: scope() === item() }}
               onPress={() => changeScope(item())}
+              focusVisibleStyle={focusRing(c(), "inset")}
               style={{
                 paddingHorizontal: space[12],
                 paddingVertical: space[4],
@@ -466,6 +468,7 @@ export function Skills(props: {
                     selected: selectedPath() === entry().path,
                   }}
                   onPress={() => selectedPath.set(entry().path)}
+                  focusVisibleStyle={focusRing(c(), "inset")}
                   hoverStyle={{ backgroundColor: c().selected }}
                   style={{
                     ...(tablet()

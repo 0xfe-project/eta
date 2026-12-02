@@ -9,6 +9,7 @@ import {
   Button,
   colors,
   dialogWidth,
+  focusRing,
   Label,
   Modal,
   row,
@@ -322,12 +323,14 @@ function TextLink(props: {
   testID?: string;
   onPress: () => void;
 }) {
+  const c = colors();
   return (
     <View
       testID={props.testID}
       role="button"
       accessibilityLabel={props.label}
       onPress={props.onPress}
+      focusVisibleStyle={focusRing(c(), "inset")}
       style={{ alignSelf: "flex-end", cursor: "pointer" }}
     >
       <Label

@@ -455,6 +455,7 @@ function ActionRow(props: {
       accessibilityLabel={props.label}
       disabled={props.disabled}
       onPress={props.onPress}
+      focusVisibleStyle={focusRing(c(), "inset")}
       hoverStyle={{ backgroundColor: c().selected }}
       style={{
         ...row,

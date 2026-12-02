@@ -4,6 +4,7 @@ import { View } from "nsh";
 import {
   Button,
   colors,
+  focusRing,
   grow,
   Icon,
   Label,
@@ -76,6 +77,7 @@ export function SkillFileTree(props: {
                     props.onRead(path());
                   }
                 }}
+                focusVisibleStyle={focusRing(c(), "inset")}
                 hoverStyle={{ backgroundColor: c().selected }}
                 style={{
                   ...row,

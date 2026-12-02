@@ -12,6 +12,7 @@ import {
   Button,
   colors,
   DetailSkeleton,
+  focusRing,
   grow,
   Header,
   Icon,
@@ -315,6 +316,7 @@ export function SkillDetail(props: {
               accessibilityLabel={uiText("metadata")}
               accessibilityState={{ expanded: metadata() }}
               onPress={() => metadata.set(!metadata())}
+              focusVisibleStyle={focusRing(c(), "inset")}
               style={{
                 ...row,
                 gap: space[4],
@@ -527,6 +529,7 @@ export function SkillDetail(props: {
             accessibilityLabel={uiText("files")}
             accessibilityState={{ expanded: showFiles() }}
             onPress={toggleFiles}
+            focusVisibleStyle={focusRing(c(), "inset")}
             style={{
               ...row,
               height: control.md,
