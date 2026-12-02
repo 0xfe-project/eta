@@ -39,6 +39,7 @@ import { installedEnv } from "@eta/daemon";
 import { runMcpBridge } from "@eta/runtime-oar";
 import { parseFailure, RUN_OPTIONS, USAGE } from "./cli";
 import { loadMigrations } from "./db";
+import { openDiagnostics } from "./diagnostics/store";
 import { startHost } from "./host";
 import { Tailscale } from "./machines/tailscale";
 import { COMPILED, embeddedFiles } from "./resources";
@@ -228,10 +229,14 @@ const tunnel: HostTunnelOption | undefined =
       ? { mode: "quick" }
       : undefined;
 
+// Opened here, so that the stop is logged after the host has closed.
+const diagnostics = openDiagnostics(dataDir);
+
 let updateRunningToken: ((tokenFile: string | undefined) => void) | undefined;
 
 const host = await startHost({
   dataDir,
+  diagnostics,
   port,
   hostname: listen,
   // The tailnet's computers can be found and added as machines, and the user's own let in.
@@ -294,9 +299,25 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     if (closing) return;
     closing = true;
     forget();
-    void host.close().then(() => process.exit(0));
+    void host.close().then(() => {
+      diagnostics.log({
+        level: "info",
+        source: "host",
+        message: `stopped (${signal})`,
+      });
+      diagnostics.close();
+      process.exit(0);
+    });
   });
 }
+
+// Before the summary: whoever reads that may end the process at once.
+diagnostics.log({
+  level: "info",
+  source: "host",
+  message: `${VERSION_LINE} listening on ${host.hostname}:${String(host.port)}`,
+  attributes: { pid: process.pid },
+});
 
 console.log(
   JSON.stringify({

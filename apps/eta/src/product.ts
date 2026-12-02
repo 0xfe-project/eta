@@ -34,6 +34,7 @@ import type { PromptIn } from "./channels/decisions";
 import type { DiscordOptions } from "./channels/discord";
 import type { ChannelFetch } from "./channels/service";
 import type { StoredTarget } from "./channels/store";
+import type { DiagnosticsStore } from "./diagnostics/store";
 import type { DaemonBuilds } from "./machines/builds";
 import type { SshRunner } from "./machines/install";
 import type { TailscaleProbe } from "./machines/remote-access";
@@ -47,7 +48,7 @@ import type { TaskRecord } from "./tasks/store";
 import type { UpgradePluginOptions } from "./upgrade/plugin";
 import type { WebOptions } from "./web/service";
 import { readFile } from "node:fs/promises";
-import { homedir, hostname, platform } from "node:os";
+import { arch, homedir, hostname, platform, release } from "node:os";
 import { join } from "node:path";
 import { WELL_KNOWN_HOST_PATH } from "@eta/client-contracts";
 import { kernelOn, thinkingLevelsFor } from "@eta/core";
@@ -101,6 +102,9 @@ import { ConversationPolicies } from "./conversations/policy";
 import { ConversationStore } from "./conversations/store";
 import { ConversationTargets } from "./conversations/targets";
 import { Timeline } from "./conversations/timeline";
+import { EncryptedCredentialTable } from "./credentials/table";
+import { diagnosticsPlugin } from "./diagnostics/plugin";
+import { hostSecrets } from "./diagnostics/secrets";
 import { Inbox } from "./inbox/inbox";
 import { inboxPlugin } from "./inbox/plugin";
 import { InteractionStore } from "./inbox/store";
@@ -173,6 +177,7 @@ import { upgradePlugin, upgradeRoutes, upstreamOf } from "./upgrade/plugin";
 import { usagePlugin } from "./usage/plugin";
 import { entryOf } from "./usage/recorder";
 import { UsageStore } from "./usage/store";
+import { VERSION_LINE } from "./version";
 import { Web } from "./web/service";
 import { webSessionTools } from "./web/tools";
 import { widgetSessionTools } from "./widget/tools";
@@ -360,6 +365,8 @@ const MOUNT_TIMEOUT_MS = 10_000;
 export function createProduct(options: {
   db: Database;
   dataDir: string;
+  /** The host's log; whoever opened it closes it. */
+  diagnostics: DiagnosticsStore;
   warn: (message: string) => void;
   /** The interface the host listens on, for the address a new machine is told to dial. */
   hostname?: string | undefined;
@@ -434,7 +441,7 @@ export function createProduct(options: {
   /** Test tuning for built-in local file & directory change-monitoring triggers. */
   fileWatch?: FileWatchTuning | undefined;
 }): Product {
-  const { db, dataDir, warn } = options;
+  const { db, dataDir, diagnostics, warn } = options;
   const captainOn = options.captain !== false;
   const agents = new AgentStore(db);
   const machines = new MachineStore(db);
@@ -882,6 +889,17 @@ export function createProduct(options: {
     fetchFn: mcp.refreshFetch,
   });
   later.plugins = plugins;
+  const storedSecrets = hostSecrets(
+    new EncryptedCredentialTable(db, secretKey),
+    join(dataDir, "config.json"),
+  );
+  diagnostics.setSecrets(() => [
+    ...[options.access?.token ?? options.accessToken].filter(
+      (token) => token !== undefined,
+    ),
+    ...plugins.redactionsFor(undefined).map(({ value }) => value),
+    ...storedSecrets(),
+  ]);
   const router = new RemoteSessionsRouter({
     conversations,
     runs: runRows,
@@ -1820,6 +1838,7 @@ export function createProduct(options: {
         "inbox",
         "notifications",
         "usage",
+        "diagnostics",
         "plugins",
         "mcp",
         "skills",
@@ -2197,6 +2216,30 @@ export function createProduct(options: {
         ),
       );
       server.mount("usage", usagePlugin(usage, applied("usage")));
+      server.mount(
+        "diagnostics",
+        diagnosticsPlugin(
+          {
+            store: diagnostics,
+            about: () => [
+              VERSION_LINE,
+              `${platform()} ${release()} ${arch()}, Bun ${Bun.version}`,
+              ...server
+                .mounted()
+                .flatMap((plugin) =>
+                  plugin.error === undefined
+                    ? []
+                    : [
+                        diagnostics.scrub(
+                          `plugin ${plugin.name}: ${plugin.error}`,
+                        ),
+                      ],
+                ),
+            ],
+          },
+          applied("diagnostics"),
+        ),
+      );
       server.mount(
         "upgrade",
         upgradePlugin(
