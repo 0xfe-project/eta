@@ -1,5 +1,5 @@
 import process from "node:process";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { hostEnvironment } from "../host-env";
 
 describe("the environment the packaged app starts its host with", () => {

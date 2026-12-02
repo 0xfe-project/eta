@@ -1,5 +1,4 @@
-import process from "node:process";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { accountFrom, accountName, userNames } from "../user-env";
 
 describe("the user names the app hands on to its host", () => {
@@ -25,24 +24,16 @@ describe("the user names the app hands on to its host", () => {
     });
   });
 
-  // Only macOS asks for a name at all (`accountName`), so elsewhere there is nothing to count.
-  it.skipIf(process.platform !== "darwin")(
-    "does not ask for a name when the environment already carries both",
-    () => {
-      const { spawnSync } = Bun;
-      let calls = 0;
-      Bun.spawnSync = ((...args: Parameters<typeof spawnSync>) => {
+  it("does not ask for a name when the environment already carries both", () => {
+    let calls = 0;
+    expect(
+      userNames({ USER: "someone", LOGNAME: "someone" }, undefined, () => {
         calls += 1;
-        return spawnSync(...args);
-      }) as typeof spawnSync;
-      try {
-        expect(userNames({ USER: "someone", LOGNAME: "someone" })).toEqual({});
-        expect(calls).toBe(0);
-      } finally {
-        Bun.spawnSync = spawnSync;
-      }
-    },
-  );
+        return "mac";
+      }),
+    ).toEqual({});
+    expect(calls).toBe(0);
+  });
 
   it("asks for no name at all off macOS, where the bug was never seen", () => {
     expect(accountName("linux")).toBeNull();

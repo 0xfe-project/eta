@@ -5,15 +5,16 @@
  * This is the environment the host and every CLI it runs inherit, so it is the one place the two
  * are put right.
  */
+import type { ProcessEnv } from "node:process";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import process from "node:process";
 import { userNames } from "./user-env";
 
 export function hostEnvironment(
-  env: NodeJS.ProcessEnv = process.env,
+  env: ProcessEnv = process.env,
   home: string = homedir(),
-): NodeJS.ProcessEnv {
+): ProcessEnv {
   const { PATH } = env;
   const paths =
     process.platform === "win32"

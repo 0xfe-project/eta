@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer";
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmod,
   copyFile,
@@ -10,8 +12,9 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "xmas:test";
 
 /** The repository root, from this file's directory. */
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -21,6 +24,7 @@ const standInHost = `#!/bin/sh
 case "$*" in
   *running*) echo null; exit 0 ;;
 esac
+echo $$ > "$HOME/host.pid"
 # Written beside the name and moved into place: the test polls for that name, so it must never see
 # a half-written file.
 env > "$HOME/.host-environment"
@@ -55,7 +59,7 @@ import { join } from "node:path";
 import process from "node:process";
 
 if (process.argv.slice(2).some((arg) => arg.includes("running"))) {
-  console.log("null");
+  process.stdout.write("null\\n");
   process.exit(0);
 }
 
@@ -67,7 +71,7 @@ const lines = Object.entries(process.env)
   .join("\\n");
 writeFileSync(tmp, \`\${lines}\\n\`);
 renameSync(tmp, finalPath);
-console.log('{"port":45999}');
+process.stdout.write('{"port":45999}\\n');
 
 const parent = process.ppid;
 const watch = setInterval(() => {
@@ -82,14 +86,13 @@ watch.unref();
 setTimeout(() => process.exit(0), 30_000);
 `,
   );
-  const built = Bun.spawnSync(
-    [process.execPath, "build", "--compile", src, "--outfile", stubExe],
-    { stdout: "pipe", stderr: "pipe" },
+  const built = spawnSync(
+    process.execPath,
+    ["build", "--compile", src, "--outfile", stubExe],
+    { encoding: "utf8" },
   );
-  if (built.exitCode !== 0) {
-    throw new Error(
-      `failed to compile Windows stand-in host: ${built.stderr.toString()}`,
-    );
+  if (built.status !== 0) {
+    throw new Error(`failed to compile Windows stand-in host: ${built.stderr}`);
   }
 }, 60_000);
 
@@ -109,7 +112,7 @@ async function removeWithRetry(dir: string): Promise<void> {
       ) {
         throw error;
       }
-      await Bun.sleep(100);
+      await sleep(100);
     }
   }
 }
@@ -140,27 +143,64 @@ async function launch({
     await writeFile(host, standInHost);
     await chmod(host, 0o755);
   }
-  // Kept, not discarded: when the host never records its environment, these say why.
-  const said = join(home, "bootstrap.out");
-  const complained = join(home, "bootstrap.err");
 
   // What launchd hands an app opened from the Dock: only HOME. `names` is the other case — an app
   // that was started with a user environment, complete or with a hole in it.
-  const { PATH, SystemRoot, TEMP, TMP } = process.env;
-  const winEnv: Record<string, string | undefined> =
+  const { PATH, SystemRoot, TEMP, TMP, TMPDIR } = process.env;
+  const childEnv: Record<string, string> = { HOME: home };
+  if (PATH !== undefined) childEnv.PATH = PATH;
+  if (TMPDIR !== undefined) childEnv.TMPDIR = TMPDIR;
+  if (process.platform === "win32") {
+    childEnv.USERPROFILE = home;
+    if (SystemRoot !== undefined) childEnv.SystemRoot = SystemRoot;
+    if (TEMP !== undefined) childEnv.TEMP = TEMP;
+    if (TMP !== undefined) childEnv.TMP = TMP;
+  }
+  for (const [key, value] of Object.entries(names ?? {})) {
+    childEnv[key] = value;
+  }
+
+  const bootstrapPath = join(root, "scripts", "nsh-host-bootstrap.ts");
+  const child =
     process.platform === "win32"
-      ? { USERPROFILE: home, SystemRoot, TEMP, TMP }
-      : {};
-  const child = Bun.spawn(
-    [process.execPath, join(root, "scripts", "nsh-host-bootstrap.ts"), "0.1.0"],
-    {
-      cwd: root,
-      env: { HOME: home, PATH, ...winEnv, ...names },
-      stdin: "ignore",
-      stdout: Bun.file(said),
-      stderr: Bun.file(complained),
-    },
-  );
+      ? spawn(process.execPath, [bootstrapPath, "0.1.0"], {
+          cwd: root,
+          env: childEnv,
+          stdio: ["ignore", "pipe", "pipe"],
+        })
+      : spawn(
+          "/usr/bin/env",
+          [
+            "-i",
+            ...Object.entries(childEnv).map(
+              ([key, value]) => `${key}=${value}`,
+            ),
+            process.execPath,
+            bootstrapPath,
+            "0.1.0",
+          ],
+          {
+            cwd: root,
+            stdio: ["ignore", "pipe", "pipe"],
+          },
+        );
+
+  const stdoutChunks: Buffer[] = [];
+  const stderrChunks: Buffer[] = [];
+  child.stdout.on("data", (chunk: Buffer | string) => {
+    stdoutChunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+  });
+  child.stderr.on("data", (chunk: Buffer | string) => {
+    stderrChunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+  });
+  const exited = new Promise<void>((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve();
+      return;
+    }
+    child.once("exit", () => resolve());
+    child.once("error", () => resolve());
+  });
 
   return {
     home,
@@ -170,19 +210,32 @@ async function launch({
       while (Date.now() < deadline) {
         const text = await readFile(path, "utf8").catch(() => undefined);
         if (text !== undefined) return started(text);
-        await Bun.sleep(50);
+        await sleep(50);
       }
       return undefined;
     },
     /** What the launcher said, for the message of a test that timed out waiting on it. */
     account: async () => {
-      const out = await readFile(said, "utf8").catch(() => "");
-      const err = await readFile(complained, "utf8").catch(() => "");
+      const out = Buffer.concat(stdoutChunks).toString("utf8");
+      const err = Buffer.concat(stderrChunks).toString("utf8");
       return `stdout: ${out.trim() || "(nothing)"}\nstderr: ${err.trim() || "(nothing)"}`;
     },
     stop: async () => {
       child.kill();
-      await child.exited;
+      await exited;
+      if (process.platform !== "win32") {
+        const pidText = await readFile(join(home, "host.pid"), "utf8").catch(
+          () => "",
+        );
+        const hostPid = Number(pidText.trim());
+        if (Number.isInteger(hostPid) && hostPid > 0) {
+          try {
+            spawnSync("kill", ["-TERM", String(hostPid)]);
+          } catch {
+            // Stand-in may have exited on its own.
+          }
+        }
+      }
       await removeWithRetry(home);
     },
   };
@@ -193,22 +246,25 @@ describe("the launcher the packaged app runs", () => {
     const launcher = await launch();
     try {
       const env = await launcher.environment();
-      expect(
-        env,
-        `the host was never started — ${await launcher.account()}`,
-      ).toBeDefined();
+      if (env === undefined) {
+        throw new Error(
+          `the host was never started — ${await launcher.account()}`,
+        );
+      }
       // HOME reaches the host untouched: it is where the host keeps ~/.eta.
-      expect(env?.get("HOME")).toBe(launcher.home);
+      expect(env.get("HOME")).toBe(launcher.home);
       if (process.platform !== "darwin") {
-        expect(env?.get("USER")).toBeUndefined();
-        expect(env?.get("LOGNAME")).toBeUndefined();
+        expect(env.get("USER")).toBeUndefined();
+        expect(env.get("LOGNAME")).toBeUndefined();
         return;
       }
-      const account = Bun.spawnSync(["/usr/bin/id", "-un"]).stdout.toString();
-      expect(env?.get("USER")).toBe(account.trim());
-      expect(env?.get("LOGNAME")).toBe(account.trim());
+      const account = spawnSync("/usr/bin/id", ["-un"], {
+        encoding: "utf8",
+      }).stdout;
+      expect(env.get("USER")).toBe(account.trim());
+      expect(env.get("LOGNAME")).toBe(account.trim());
       expect(
-        env?.get("PATH")?.startsWith(join(launcher.home, ".local", "bin")),
+        env.get("PATH")?.startsWith(join(launcher.home, ".local", "bin")),
       ).toBe(true);
     } finally {
       await launcher.stop();
@@ -221,13 +277,14 @@ describe("the launcher the packaged app runs", () => {
     });
     try {
       const env = await launcher.environment();
-      expect(
-        env,
-        `the host was never started — ${await launcher.account()}`,
-      ).toBeDefined();
-      expect(env?.get("USER")).toBe("someone-else");
-      expect(env?.get("LOGNAME")).toBe("someone-else");
-      expect(env?.get("HOME")).toBe(launcher.home);
+      if (env === undefined) {
+        throw new Error(
+          `the host was never started — ${await launcher.account()}`,
+        );
+      }
+      expect(env.get("USER")).toBe("someone-else");
+      expect(env.get("LOGNAME")).toBe("someone-else");
+      expect(env.get("HOME")).toBe(launcher.home);
     } finally {
       await launcher.stop();
     }
@@ -239,18 +296,21 @@ describe("the launcher the packaged app runs", () => {
     });
     try {
       const env = await launcher.environment();
-      expect(
-        env,
-        `the host was never started — ${await launcher.account()}`,
-      ).toBeDefined();
-      expect(env?.get("LOGNAME")).toBe("someone-else");
+      if (env === undefined) {
+        throw new Error(
+          `the host was never started — ${await launcher.account()}`,
+        );
+      }
+      expect(env.get("LOGNAME")).toBe("someone-else");
       if (process.platform !== "darwin") {
         // Nothing invented where the platform never loses the name.
-        expect(env?.get("USER") ?? "").toBe("");
+        expect(env.get("USER") ?? "").toBe("");
         return;
       }
-      const account = Bun.spawnSync(["/usr/bin/id", "-un"]).stdout.toString();
-      expect(env?.get("USER")).toBe(account.trim());
+      const account = spawnSync("/usr/bin/id", ["-un"], {
+        encoding: "utf8",
+      }).stdout;
+      expect(env.get("USER")).toBe(account.trim());
     } finally {
       await launcher.stop();
     }

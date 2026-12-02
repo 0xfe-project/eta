@@ -50,7 +50,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
-import { Database } from "bun:sqlite";
+import { Database } from "xmas:sqlite";
 import { connect, until } from "../../apps/eta/test/support/client";
 import { hasPrereleaseSwitch } from "./button";
 import {
