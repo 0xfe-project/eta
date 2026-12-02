@@ -189,6 +189,8 @@ export function ActionItem(props: {
   label: string;
   /** Muted text at the end of the row, such as a count. */
   detail?: string;
+  /** Clip the label to this many lines. Left out, it wraps. */
+  lines?: number;
   /** The design's tablet menu row: `body` text in a 32px row. */
   roomy?: boolean;
   disabled?: boolean;
@@ -234,7 +236,8 @@ export function ActionItem(props: {
       <Label
         variant={props.roomy ? "body" : "small"}
         tone={props.disabled ? "muted" : props.tone}
-        style={{ flex: 1 }}
+        lines={props.lines}
+        style={{ flex: 1, ...(props.lines ? { minWidth: 0 } : {}) }}
       >
         {props.label}
       </Label>

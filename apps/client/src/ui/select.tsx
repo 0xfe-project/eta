@@ -1,8 +1,8 @@
 import type { LlmModel, ProvidersView } from "@eta/client-contracts";
-import type { TextStyle, ViewStyle } from "nsh";
+import type { TextStyle, ViewRef, ViewStyle } from "nsh";
 import type { SelectProps } from "nsh/base";
 import { etaModelThinking } from "@eta/client-contracts";
-import { safeArea, signal, View } from "nsh";
+import { safeArea, signal, View, windowSize } from "nsh";
 import { Select } from "nsh/base";
 import {
   canHover,
@@ -45,6 +45,27 @@ const sheetMaxHeight = "80%";
 const popupWidth = 336;
 const popupHeight = 312;
 const searchHeight = 36;
+
+/**
+ * How tall the model popup may be. A fixed max height on the popup leaves
+ * NSH's clamp to the room beside the trigger, so the cap is that room when
+ * it is less than 312. The room is the larger gap above or below the trigger,
+ * inside the window margin the popup keeps.
+ */
+export function modelPopupLimit(
+  anchor: { y: number; height: number } | undefined,
+  windowHeight: number,
+  insetTop: number,
+  insetBottom: number,
+): number {
+  if (!anchor || windowHeight <= 0) return popupHeight;
+  const above = anchor.y - insetTop - space[8] - space[2];
+  const below =
+    windowHeight - insetBottom - anchor.y - anchor.height - space[8] - space[2];
+  const room = Math.max(above, below);
+  if (room <= 0) return popupHeight;
+  return Math.min(popupHeight, room);
+}
 
 /**
  * NSH's `Select`, shown as the layout says (`menuPresentation`): a sheet at
@@ -279,6 +300,26 @@ export function ModelSelect(props: {
   const phone = () => layout() === "phone";
   const surfaceInsets = screenInsets();
   const bottomInset = () => Math.max(safeArea().bottom, surfaceInsets().bottom);
+  let trigger: ViewRef | undefined;
+  const anchor = signal<{ y: number; height: number } | undefined>(undefined);
+  const rememberTrigger = () => {
+    void trigger?.measure().then((at) => {
+      if (!at) return;
+      const next = { y: at.pagePosition.y, height: at.bounds.size.height };
+      const prev = anchor();
+      if (prev && prev.y === next.y && prev.height === next.height) return;
+      anchor.set(next);
+    });
+  };
+  const limit = () => {
+    const inset = safeArea();
+    return modelPopupLimit(
+      anchor(),
+      windowSize().height,
+      inset.top,
+      inset.bottom,
+    );
+  };
   const models = useModels();
   const items = () => {
     const all = models().map((model) => ({
@@ -304,8 +345,10 @@ export function ModelSelect(props: {
       searchPlaceholder={uiText("searchModels")}
       searchAccessibilityLabel={uiText("searchModels")}
       cover={false}
-      offset={2}
+      offset={space[2]}
+      margin={space[8]}
       backdropStyle={phone() ? { backgroundColor: c().sheetScrim } : undefined}
+      onOpen={rememberTrigger}
       popupStyle={
         phone()
           ? {
@@ -322,7 +365,15 @@ export function ModelSelect(props: {
               borderWidth: 1,
               borderColor: c().strong,
               backgroundColor: c().canvas,
-              maxHeight: popupHeight,
+            }
+      }
+      listStyle={
+        phone()
+          ? undefined
+          : {
+              // The list scrolls inside the room. A max height on the popup
+              // itself leaves NSH's clamp to that room.
+              maxHeight: Math.max(searchHeight, limit() - searchHeight),
             }
       }
       searchStyle={{
@@ -400,6 +451,10 @@ export function ModelSelect(props: {
       )}
       trigger={
         <View
+          ref={(view) => {
+            trigger = view;
+          }}
+          onLayout={rememberTrigger}
           hoverStyle={canHover ? { borderColor: c().strong } : undefined}
           focusVisibleStyle={focusRing(c())}
           style={{

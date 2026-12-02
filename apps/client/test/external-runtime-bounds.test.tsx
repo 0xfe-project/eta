@@ -96,6 +96,23 @@ test("agent editor shows Persona and caveat when unpinned on eta, hides both and
   });
 });
 
+test("an external agent with no model still shows the runtime default", async () => {
+  const zh = await openPage("edit-null-ext", "zh-CN");
+  expect(zh.texts()).toContain("运行时默认模型");
+});
+
+test("a long external model name stays on one line", async () => {
+  const app = await openPage("edit-ext");
+  await app.press("label:Model");
+  const long = `Long ${"Northstar-Reasoning-Preview".repeat(4)} · OpenCode Zen`;
+  await app.waitFor(`label:${long}`);
+  const short = app.layout("label:Runtime default");
+  const row = app.layout(`label:${long}`);
+  expect(short).not.toBeNull();
+  expect(row).not.toBeNull();
+  expect(row!.height).toBe(short!.height);
+});
+
 test("agent editor disables Save if a broken external agent has null machineId until pinned", async () => {
   const app = await openPage("edit-null-ext");
   expect(app.shows("label:Follow the project")).toBe(false);
