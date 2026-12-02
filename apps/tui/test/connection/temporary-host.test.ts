@@ -2,14 +2,16 @@
  * The temporary host: the real host run from source as a child process, and scripts for the ways
  * a child can fail that the real host does not do on demand.
  */
+import type { ProcessEnv } from "node:process";
 import type { TemporaryHost } from "../../src/connection/temporary-host";
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "xmas:test";
 import { probeUp } from "../../src/connection/probe";
 import { launchTemporaryHost } from "../../src/connection/temporary-host";
 import { script } from "../support/fake-programs";
-import { childEnv, SOURCE_HOST } from "../support/host";
+import { childEnv, SOURCE_HOST } from "../support/source-host";
 import { tempDir, until } from "../support/temp";
 
 const WIN = process.platform === "win32";
@@ -23,14 +25,21 @@ function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
+  } catch (error) {
+    if (
+      process.platform !== "win32" &&
+      error instanceof Error &&
+      /not supported/i.test(error.message)
+    ) {
+      return spawnSync("kill", ["-0", String(pid)]).status === 0;
+    }
     return false;
   }
 }
 
 async function launch(
   program: Parameters<typeof launchTemporaryHost>[0]["program"],
-  options: { startMs?: number; env?: NodeJS.ProcessEnv } = {},
+  options: { startMs?: number; env?: ProcessEnv } = {},
 ) {
   const result = await launchTemporaryHost({
     program,
@@ -84,10 +93,18 @@ describe("a real temporary host", () => {
 describe("the temporary host's start", () => {
   it("passes --port 0 after the program's own arguments, with no stdin", async () => {
     const program = await script(`
-console.log("argv:" + JSON.stringify(process.argv.slice(2)));
-const stdin = await new Response(Bun.stdin.stream()).text();
-console.log("stdin:" + JSON.stringify(stdin));
-console.log(JSON.stringify({ port: 4321 }));
+import { Buffer } from "node:buffer";
+process.stdout.write("argv:" + JSON.stringify(process.argv.slice(2)) + "\\n");
+let stdin = "";
+if (Symbol.asyncIterator in process.stdin) {
+  const chunks = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+  }
+  stdin = Buffer.concat(chunks).toString("utf8");
+}
+process.stdout.write("stdin:" + JSON.stringify(stdin) + "\\n");
+process.stdout.write(JSON.stringify({ port: 4321 }) + "\\n");
 await new Promise((resolve) => setTimeout(resolve, 60_000));
 `);
     program.args.push("--first");
@@ -105,7 +122,7 @@ await new Promise((resolve) => setTimeout(resolve, 60_000));
       // Ready first, listening on the stop pipe half a second later: the order the host has
       // (`apps/eta/src/main.ts` prints its summary, then calls `listenForStop`), drawn out.
       const program = await script(`
-console.log(JSON.stringify({ port: 4321 }));
+process.stdout.write(JSON.stringify({ port: 4321 }) + "\\n");
 await new Promise((resolve) => setTimeout(resolve, 500));
 const { createServer } = await import("node:net");
 createServer((socket) => socket.on("data", () => process.exit(0))).listen(process.env.ETA_STOP_PIPE);
@@ -122,7 +139,7 @@ setInterval(() => undefined, 1_000);
 
   it("fails, and kills the child, when it never says its port in time", async () => {
     const program = await script(`
-console.log("pid:" + process.pid);
+process.stdout.write("pid:" + process.pid + "\\n");
 await new Promise((resolve) => setTimeout(resolve, 60_000));
 `);
     const started = Date.now();
@@ -136,7 +153,7 @@ await new Promise((resolve) => setTimeout(resolve, 60_000));
 
   it("keeps the last 200 lines of output", async () => {
     const program = await script(`
-for (let i = 1; i <= 450; i += 1) console.log("line " + i);
+for (let i = 1; i <= 450; i += 1) process.stdout.write("line " + i + "\\n");
 process.exit(1);
 `);
     const result = await launch(program);
@@ -154,11 +171,11 @@ describe("the temporary host while it runs", () => {
     // 4 MiB, far more than a pipe buffer holds: a child nobody reads would stop early on.
     // In 128 lines, fewer than the 200 kept, so both end markers stay in the tail.
     const program = await script(`
-console.log(JSON.stringify({ port: 4321 }));
+process.stdout.write(JSON.stringify({ port: 4321 }) + "\\n");
 const chunk = "x".repeat(32 * 1024 - 1) + "\\n";
 for (let i = 0; i < 128; i += 1) process.stderr.write(chunk);
 process.stderr.write("stderr finished\\n");
-console.log("finished writing");
+process.stdout.write("finished writing\\n");
 // No process.exit: on Linux, Bun drops pipe writes still pending at exit when the reader is slow.
 `);
     const result = await launch(program);
@@ -171,16 +188,16 @@ console.log("finished writing");
 
   it("is killed after the stop wait when it ignores the stop request", async () => {
     const program = await script(`
-process.on("SIGTERM", () => console.log("ignoring SIGTERM"));
+process.on("SIGTERM", () => process.stdout.write("ignoring SIGTERM\\n"));
 ${
   WIN
     ? `
 const { createServer } = await import("node:net");
-createServer((socket) => socket.on("data", () => console.log("ignoring the pipe"))).listen(process.env.ETA_STOP_PIPE);
+createServer((socket) => socket.on("data", () => process.stdout.write("ignoring the pipe\\n"))).listen(process.env.ETA_STOP_PIPE);
 `
     : ""
 }
-console.log(JSON.stringify({ port: 4321 }));
+process.stdout.write(JSON.stringify({ port: 4321 }) + "\\n");
 setInterval(() => undefined, 1_000);
 `);
     const result = await launch(program);
@@ -195,5 +212,5 @@ setInterval(() => undefined, 1_000);
     expect(result.host.output()).toContain(
       WIN ? "ignoring the pipe" : "ignoring SIGTERM",
     );
-  });
+  }, 15_000);
 });

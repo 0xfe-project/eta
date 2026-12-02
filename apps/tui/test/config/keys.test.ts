@@ -68,7 +68,7 @@ describe("parseKeyBinding", () => {
       " alt+left",
       "\u0007",
     ]) {
-      expect(parseKeyBinding(text), JSON.stringify(text)).toBeUndefined();
+      expect(parseKeyBinding(text)).toBeUndefined();
     }
   });
 });

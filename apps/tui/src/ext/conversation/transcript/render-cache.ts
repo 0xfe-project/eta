@@ -73,6 +73,14 @@ export interface DrawnItems {
   width: number;
 }
 
+function cancelImmediate(handle: number): void {
+  const clear = (
+    globalThis as unknown as { clearImmediate?: (id: number) => void }
+  ).clearImmediate;
+  if (clear !== undefined) clear(handle);
+  else clearTimeout(handle);
+}
+
 /**
  * `createRenderCache` for a component: one cache for the component's life. The drawing happens
  * after the render, outside it, and comes back in a second render, so it follows the arguments
@@ -95,7 +103,7 @@ export function useRenderedItems(
       const shared = { width, previewLines, theme, locale };
       setDrawn({ items, rendered: draw(items, shared, isExpanded), width });
     });
-    return () => clearImmediate(timer);
+    return () => cancelImmediate(timer);
   }, [draw, items, width, previewLines, theme, locale, isExpanded]);
   return drawn;
 }

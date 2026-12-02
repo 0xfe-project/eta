@@ -15,12 +15,12 @@ import { callErrorText } from "../../src/ext/kit/errors";
 import { llmProblemMessages } from "../../src/ext/kit/messages";
 
 describe("callErrorText for the wire's own failures", () => {
-  it.each([
+  it.each<["en" | "zh", "disconnected" | "timeout", string]>([
     ["en", "disconnected", "Not connected to the host"],
     ["zh", "disconnected", "没有连上 host"],
     ["en", "timeout", "The host did not answer"],
     ["zh", "timeout", "host 没有回应"],
-  ] as const)("%s %s", (locale, code, expected) => {
+  ])("%s %s", (locale, code, expected) => {
     expect(callErrorText(new WireError(code, "internal words"), locale)).toBe(
       expected,
     );
@@ -36,14 +36,11 @@ describe("callErrorText for the host's failures", () => {
     expect(callErrorText(error, "zh")).toBe("something new went wrong");
   });
 
-  it.each(
-    LLM_CODES.flatMap(
-      (code) =>
-        [
-          ["en", code],
-          ["zh", code],
-        ] as const,
-    ),
+  it.each<["en" | "zh", (typeof LLM_CODES)[number]]>(
+    LLM_CODES.flatMap((code): ["en" | "zh", (typeof LLM_CODES)[number]][] => [
+      ["en", code],
+      ["zh", code],
+    ]),
   )("%s %s is the code in the user's language", (locale, code) => {
     const error = new WireError("server", "diagnostic", {
       code,

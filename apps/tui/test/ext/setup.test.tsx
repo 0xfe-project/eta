@@ -302,7 +302,7 @@ describe("the first-time setup: when it opens", () => {
 
 describe("the first-time setup on a host with the model gateway", () => {
   it("opens on its first step with the gateway's connectors when no account is connected", async () => {
-    const google = fakeGoogle();
+    const google = await fakeGoogle();
     const r = await renderWithHost({
       extensions: [createSetupExtension()],
       host: { overrides: { llm: { endpoints: { gemini: google.url } } } },
@@ -320,7 +320,7 @@ describe("the first-time setup on a host with the model gateway", () => {
   }, 120_000);
 
   it("does not open when a gateway account's models are usable and an agent exists", async () => {
-    const google = fakeGoogle();
+    const google = await fakeGoogle();
     const r = await renderWithHost({
       extensions: [createSetupExtension()],
       host: { overrides: { llm: { endpoints: { gemini: google.url } } } },

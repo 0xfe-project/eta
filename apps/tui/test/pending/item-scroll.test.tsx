@@ -83,7 +83,7 @@ describe("a waiting question taller than its layer on a 20-row terminal", () => 
     await r.press("\u001B[5~");
     expect(cursorRow(plain(r))).toBeUndefined();
     await r.press(KEYS.enter);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise<void>((resolve) => setTimeout(resolve, 300));
     expect(askedFor(w.wire, "inbox.answer")).toEqual([]);
     expect(cursorRow(plain(r))).toBe("red");
     await r.press(KEYS.enter);

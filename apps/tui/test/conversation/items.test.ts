@@ -921,7 +921,7 @@ describe("a system row", () => {
   const system = (data: Record<string, unknown>, text = "host words") =>
     row({ kind: "system", author: "system", text, data });
 
-  it.each([
+  it.each<[Record<string, unknown>, string]>([
     [
       { event: "steward", from: ADA.id, to: BEN.id },
       "Ben 成为主理人，接替 Ada。",

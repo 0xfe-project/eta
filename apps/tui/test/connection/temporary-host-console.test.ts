@@ -6,11 +6,14 @@
  * Each test runs a helper process that stands where eta stands, with a process group (POSIX) or
  * a console (Windows) of its own, so the signal it sends cannot reach the test runner.
  */
+import type { SpawnOptions } from "node:child_process";
+import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "xmas:test";
+import { collect } from "../../src/connection/output";
 import { script } from "../support/fake-programs";
-import { childEnv, SOURCE_HOST } from "../support/host";
+import { childEnv, SOURCE_HOST } from "../support/source-host";
 import { tempDir } from "../support/temp";
 
 const WIN = process.platform === "win32";
@@ -87,19 +90,32 @@ async function runHelper(signal: "SIGINT" | "SIGHUP"): Promise<HelperReport> {
     HELPER_SIGNAL: signal,
     HELPER_PROGRAM: JSON.stringify(SOURCE_HOST),
   };
-  const child = Bun.spawn([helper.command, ...helper.args], {
+  const spawnOptions: SpawnOptions & {
+    detached?: boolean;
+    windowsHide?: boolean;
+  } = {
     env,
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
+    stdio: ["ignore", "pipe", "pipe"],
     // Windows: no inherited stdio and a hidden window give the helper a console of its own.
     // POSIX: a session and process group of its own.
     ...(WIN ? { windowsHide: true } : { detached: true }),
+  };
+  const child = spawn(helper.command, helper.args, spawnOptions);
+  child.stdin?.end();
+  let stdout = "";
+  let stderr = "";
+  const exited = new Promise<number | null>((resolveExit) => {
+    child.once("exit", (code: number | null) => resolveExit(code));
+    child.once("error", () => resolveExit(null));
   });
-  const [stdout, stderr] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
+  await Promise.all([
+    collect(child.stdout, (text) => {
+      stdout += text;
+    }),
+    collect(child.stderr, (text) => {
+      stderr += text;
+    }),
+    exited,
   ]);
   const last = stdout.trim().split(/\r?\n/).at(-1) ?? "";
   try {
@@ -114,7 +130,7 @@ describe("a temporary host and the terminal's signals", () => {
     "keeps running through a Ctrl+C on eta's console, then still answers and stops gracefully over its pipe",
     async () => {
       const report = await runHelper("SIGINT");
-      expect(report.started, report.output).toBe(true);
+      expect(report.started).toBe(true);
       expect(report.afterSignal).toBe("alive");
       expect(report.answeredUp).toBe(true);
       // 0 is the host's own shutdown after the stop line; a kill ends it with another code.
@@ -128,7 +144,7 @@ describe("a temporary host and the terminal's signals", () => {
     "keeps running through a %s sent to eta's process group, then still answers and stops gracefully",
     async (signal) => {
       const report = await runHelper(signal);
-      expect(report.started, report.output).toBe(true);
+      expect(report.started).toBe(true);
       expect(report.afterSignal).toBe("alive");
       expect(report.answeredUp).toBe(true);
       expect(report.stopCode).toBe(0);

@@ -72,7 +72,7 @@ describe("matchesBinding", () => {
     expect(matchesBinding(binding("a"), "a", key())).toBe(true);
   });
 
-  const NAMED = [
+  const NAMED: [string, Partial<Key>, string][] = [
     ["escape", { escape: true }, ""],
     ["enter", { return: true }, "\r"],
     ["tab", { tab: true }, ""],
@@ -86,7 +86,7 @@ describe("matchesBinding", () => {
     ["home", { home: true }, ""],
     ["end", { end: true }, ""],
     ["space", {}, " "],
-  ] as const;
+  ];
 
   it.each(NAMED)(
     "matches the named key %s and nothing else",
@@ -98,7 +98,6 @@ describe("matchesBinding", () => {
         if (other !== name)
           expect(
             matchesBinding(binding(name), otherInput, key(otherFlags)),
-            other,
           ).toBe(false);
     },
   );

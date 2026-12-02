@@ -298,7 +298,7 @@ describe("parseConfig: theme", () => {
       "",
     ]) {
       const { problems } = parse({ theme: { accent: colour } });
-      expect(problems, colour).toEqual([
+      expect(problems).toEqual([
         problem("theme.accent", "invalid-value", JSON.stringify(colour)),
       ]);
     }
@@ -387,9 +387,7 @@ describe("parseConfig: theme.agents", () => {
       ["green", null],
     ]) {
       const { config, problems } = parse({ theme: { agents } });
-      expect(config.theme.agents, JSON.stringify(agents)).toEqual(
-        defaults().theme.agents,
-      );
+      expect(config.theme.agents).toEqual(defaults().theme.agents);
       expect(problems).toEqual([
         problem("theme.agents", "wrong-type", JSON.stringify(agents)),
       ]);
@@ -399,9 +397,7 @@ describe("parseConfig: theme.agents", () => {
   it("uses the whole default list for an empty list or a list with one value that is not a colour", () => {
     for (const agents of [[], ["green", "orange"], ["#12345"], ["Red"]]) {
       const { config, problems } = parse({ theme: { agents } });
-      expect(config.theme.agents, JSON.stringify(agents)).toEqual(
-        defaults().theme.agents,
-      );
+      expect(config.theme.agents).toEqual(defaults().theme.agents);
       expect(problems).toEqual([
         problem("theme.agents", "invalid-value", JSON.stringify(agents)),
       ]);
@@ -521,10 +517,7 @@ describe("parseConfig: layout and tool output", () => {
       previewLines: 500,
     });
     for (const value of [0, 501, 2.5, -1]) {
-      expect(
-        parse({ toolOutput: { previewLines: value } }),
-        String(value),
-      ).toEqual({
+      expect(parse({ toolOutput: { previewLines: value } })).toEqual({
         config: defaults(),
         problems: [
           problem("toolOutput.previewLines", "invalid-value", String(value)),

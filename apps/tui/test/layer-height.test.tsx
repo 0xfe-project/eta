@@ -76,7 +76,6 @@ describe.each([
     for (const name of COMMAND_NAMES)
       expect(
         whole.some((row) => row.startsWith(`/${name} `) || row === `/${name}`),
-        `/${name} in the unscrolled list`,
       ).toBe(true);
 
     const r = await app(columns, rows);
@@ -97,12 +96,12 @@ describe.each([
       layerFrames += 1;
       for (const row of shown) {
         if (row === "" || HINT.test(row)) continue;
-        expect(whole, `a row drawn whole: "${row}"`).toContain(row);
+        expect(whole).toContain(row);
         seen.add(row);
       }
     }
     expect(layerFrames).toBeGreaterThan(1);
-    for (const row of whole) expect(seen, `"${row}" shown`).toContain(row);
+    for (const row of whole) expect(seen).toContain(row);
     // The last frame is at the end: the last row of the list shows and nothing is below.
     const last = helpRows(r.lastFrame()) ?? [];
     expect(last.filter((row) => row !== "").at(-1)).toBe(whole.at(-1));
@@ -177,7 +176,7 @@ describe("/help as tall as its content", () => {
       const from = await openHelp(r);
       await flush();
       let layerFrames = 0;
-      for (const [index, frame] of r.stdout.frames.slice(from).entries()) {
+      for (const frame of r.stdout.frames.slice(from)) {
         const lines = frameLines(frame).map((line) =>
           line.replace(/^│ ?/, "").replace(/ ?│$/, "").trimEnd(),
         );
@@ -192,15 +191,10 @@ describe("/help as tall as its content", () => {
             at > title && (line === FOOTER || line.startsWith("Connected")),
         );
         const under = lines.slice(title + 1, end);
-        expect(
-          under.find((row) => row !== ""),
-          `frame ${index}`,
-        ).toBe(whole[0]);
+        expect(under.find((row) => row !== "")).toBe(whole[0]);
         for (const row of under)
           if (row !== "" && !HINT.test(row) && !row.startsWith("└"))
-            expect(whole, `frame ${index}: "${row}" drawn whole`).toContain(
-              row,
-            );
+            expect(whole).toContain(row);
         if (fits) expectEveryRowAndNoMore(helpRows(frame), whole);
       }
       expect(layerFrames).toBeGreaterThan(0);

@@ -2,12 +2,13 @@
  * Installing the resident host, with a script in place of `eta-host`: the real
  * `install-service` would install a service on this machine.
  */
+import type { ProcessEnv } from "node:process";
 import { describe, expect, it } from "xmas:test";
 import { installService } from "../../src/connection/install";
 import { fakeInstaller } from "../support/fake-programs";
 import { closedPort, testHost } from "../support/host";
 
-function env(values: Record<string, string>): NodeJS.ProcessEnv {
+function env(values: Record<string, string>): ProcessEnv {
   return { ...process.env, ...values };
 }
 
@@ -31,9 +32,9 @@ describe("installService", () => {
   it("succeeds when the service comes up partway through the wait", async () => {
     const program = await fakeInstaller();
     const port = await closedPort();
-    const late = new Promise((resolve) => setTimeout(resolve, 1_200)).then(() =>
-      testHost({ port }),
-    );
+    const late = new Promise<void>((resolve) =>
+      setTimeout(resolve, 1_200),
+    ).then(() => testHost({ port }));
     const result = await installService({
       program,
       env: env({}),

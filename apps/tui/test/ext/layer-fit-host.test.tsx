@@ -87,12 +87,11 @@ describe("the first-time setup on terminals too short for it", () => {
         if (shown === undefined) continue;
         for (const row of shown) {
           if (row === "" || HINT_ROW.test(row)) continue;
-          expect(whole, `a row drawn whole: "${row}"`).toContain(row);
+          expect(whole).toContain(row);
           seen.add(row);
         }
       }
-      for (const row of outsideList)
-        expect(seen, `"${row}" reachable`).toContain(row);
+      for (const row of outsideList) expect(seen).toContain(row);
     },
     90_000,
   );

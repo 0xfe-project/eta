@@ -1,3 +1,4 @@
+import "../ui-support/force-color";
 /**
  * Framed group replies in the transcript drawn in memory and driven with real keys: following the
  * bottom edge, a frame that grows, the selection cursor on every framed line, copying and searching
@@ -13,7 +14,7 @@ import type { TranscriptUi } from "../../src/ext/conversation/transcript/ui";
 import { stripVTControlCharacters } from "node:util";
 import { useState, useSyncExternalStore } from "react";
 import stringWidth from "string-width";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import { createStore } from "zustand/vanilla";
 import { Transcript } from "../../src/ext/conversation/transcript/transcript";
 import { INITIAL_TRANSCRIPT_UI } from "../../src/ext/conversation/transcript/ui";
@@ -22,11 +23,6 @@ import { LocaleContext } from "../../src/i18n/react";
 import { clipboardCopies } from "../ui-support/clipboard";
 import { testConfig } from "../ui-support/config";
 import { flush, KEYS, renderInk } from "../ui-support/render";
-
-// Ink's colour library reads this once, when it loads, so it is set before any import.
-vi.hoisted(() => {
-  globalThis.process.env.FORCE_COLOR = "3";
-});
 
 const KEY = {
   lineUp: "\u001B[1;2A",
@@ -105,7 +101,6 @@ const mounted: { unmount: () => void }[] = [];
 afterEach(() => {
   for (const one of mounted.splice(0)) one.unmount();
   vi.restoreAllMocks();
-  vi.unstubAllEnvs();
 });
 
 function mount(
@@ -162,17 +157,14 @@ const pad = (content: string, width = 40) =>
 /** The coloured row whose plain text is `plain`. */
 function rowOf(r: ReturnType<typeof mount>, plain: string): string {
   const index = r.rows().indexOf(plain);
-  expect(
-    index,
-    `no row ${JSON.stringify(plain)} in\n${r.rows().join("\n")}`,
-  ).toBeGreaterThanOrEqual(0);
+  expect(index).toBeGreaterThanOrEqual(0);
   return r.frameLines()[index]!;
 }
 
 /** The plain text in front of the first occurrence of `code` in a coloured row. */
 function before(row: string, code: string): string {
   const at = row.indexOf(code);
-  expect(at, JSON.stringify(row)).toBeGreaterThanOrEqual(0);
+  expect(at).toBeGreaterThanOrEqual(0);
   return stripVTControlCharacters(row.slice(0, at));
 }
 

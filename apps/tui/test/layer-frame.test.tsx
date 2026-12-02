@@ -545,10 +545,10 @@ describe("a layer frame in the layer area is as tall as its content", () => {
     );
     await settle();
     expect(r.stdout.frames.length).toBeGreaterThan(0);
-    for (const [index, written] of r.stdout.frames.entries()) {
+    for (const written of r.stdout.frames) {
       const screen = { lastFrame: () => written };
-      expect(shownLines(screen), `frame ${index}`).toEqual(numbered(5));
-      expect(frameBox(screen).height, `frame ${index}`).toBe(5 + FRAME_ROWS);
+      expect(shownLines(screen)).toEqual(numbered(5));
+      expect(frameBox(screen).height).toBe(5 + FRAME_ROWS);
     }
   });
 
@@ -562,11 +562,11 @@ describe("a layer frame in the layer area is as tall as its content", () => {
       { columns: 40, rows: 16 },
     );
     await settle();
-    for (const [index, written] of r.stdout.frames.entries()) {
+    for (const written of r.stdout.frames) {
       const screen = { lastFrame: () => written };
       const shown = shownLines(screen);
-      expect(shown.length, `frame ${index}`).toBeGreaterThan(0);
-      expect(shown, `frame ${index}`).toEqual(numbered(shown.length));
+      expect(shown.length).toBeGreaterThan(0);
+      expect(shown).toEqual(numbered(shown.length));
       expect(plain(screen).trimEnd().split("\n").length).toBeLessThanOrEqual(
         16,
       );
@@ -594,10 +594,10 @@ describe("a layer frame in the layer area is as tall as its content", () => {
     await settle();
     const after = r.stdout.frames.slice(from);
     expect(after.length).toBeGreaterThan(0);
-    for (const [index, written] of after.entries()) {
+    for (const written of after) {
       const screen = { lastFrame: () => written };
-      expect(shownLines(screen), `frame ${index}`).toEqual(numbered(7));
-      expect(frameBox(screen).height, `frame ${index}`).toBe(7 + FRAME_ROWS);
+      expect(shownLines(screen)).toEqual(numbered(7));
+      expect(frameBox(screen).height).toBe(7 + FRAME_ROWS);
     }
   });
 
@@ -663,9 +663,7 @@ describe("a layer frame in the layer area is as tall as its content", () => {
     for (const height of [20, 9, 14, 30, 8, 21, 22]) {
       r.stdout.resize(40, height);
       await settle();
-      expect(frameBox(r).height, `at ${height} rows`).toBe(
-        Math.min(height, 15 + FRAME_ROWS),
-      );
+      expect(frameBox(r).height).toBe(Math.min(height, 15 + FRAME_ROWS));
       expect(plain(r).trimEnd().split("\n").length).toBeLessThanOrEqual(height);
       for (const line of rows(r))
         expect(line).toMatch(

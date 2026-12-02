@@ -59,8 +59,8 @@ function markedRow(r: { lastFrame: () => string }): string | undefined {
 /** The frame's two hint rows (under the title, above the footer) are empty: nothing scrolled. */
 function expectFrameFits(r: { lastFrame: () => string }) {
   const all = rows(r);
-  expect(all[2], plain(r)).toBe("");
-  expect(all.at(-3), plain(r)).toBe("");
+  expect(all[2]).toBe("");
+  expect(all.at(-3)).toBe("");
 }
 
 async function settle() {

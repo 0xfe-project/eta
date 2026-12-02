@@ -98,7 +98,7 @@ async function openMachine(r: Rendered, name: string) {
 }
 
 describe("enrollUrl", () => {
-  it.each([
+  it.each<[string, string | null, string, string | undefined]>([
     [
       "the tailnet address when the host has one",
       "http://100.64.0.1:8787",

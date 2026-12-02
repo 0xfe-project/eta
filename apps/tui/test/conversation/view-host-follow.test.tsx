@@ -368,7 +368,7 @@ describe("following the newest line while steps unfold", () => {
       const steps = [...request.transcript]
         .reverse()
         .findIndex((line) => line.startsWith("user"));
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
       if (steps === 0) return call("not_a_tool", { command: "ls -la" });
       if (steps === 2)
         return call("not_a_tool", { command: "cat package.json" });

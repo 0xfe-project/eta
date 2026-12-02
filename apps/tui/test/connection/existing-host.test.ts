@@ -12,6 +12,7 @@ import type {
   ConnectionPhase,
   HostProgram,
 } from "../../src/connection/types";
+import type { ProcessEnv } from "node:process";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "xmas:test";
@@ -94,7 +95,7 @@ interface Made {
 
 async function make(
   options: {
-    env?: NodeJS.ProcessEnv;
+    env?: ProcessEnv;
     deps?: Partial<ControllerDeps>;
     timing?: Partial<ControllerTiming>;
   } = {},
@@ -153,7 +154,8 @@ async function askingPid(dir: string): Promise<number> {
   return Number(names[0]);
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
 const named = (made: Made, name: ConnectionPhase["name"]) => () =>
   phaseOf(made).name === name;
 

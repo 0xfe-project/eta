@@ -2,17 +2,13 @@
  * The tab bar with more tabs than fit: the pinned entries stay whole at the right end. The colour
  * of a pinned entry that waits on the user is checked on a real host in pending/pinned.test.tsx.
  */
+import "../ui-support/force-color";
 import type { Extension, PinnedTab } from "../../src/extensions/types";
 import type { RenderedApp } from "../ui-support/app";
 import { Text } from "ink";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { renderApp } from "../ui-support/app";
 import { plain } from "../ui-support/render";
-
-// Ink's colour library reads this once, when it loads, so it is set before any import.
-vi.hoisted(() => {
-  globalThis.process.env.FORCE_COLOR = "3";
-});
 
 const open: RenderedApp[] = [];
 afterEach(() => {

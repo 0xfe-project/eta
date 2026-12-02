@@ -105,7 +105,7 @@ describe("/providers with the gateway", () => {
   it(
     "takes an API key: a wrong one shows the error under the input, the right one adds the account",
     async () => {
-      const google = fakeGoogle();
+      const google = await fakeGoogle();
       const r = await renderWithHost({
         extensions: [providers],
         host: { overrides: { llm: { endpoints: { gemini: google.url } } } },
@@ -146,7 +146,7 @@ describe("/providers with the gateway", () => {
   it(
     "signs in with a device code: shows the address and the code, and lists the account when it succeeds",
     async () => {
-      const openai = fakeOpenAI("ok");
+      const openai = await fakeOpenAI("ok");
       const r = await renderWithHost({
         extensions: [providers],
         host: {
@@ -181,7 +181,7 @@ describe("/providers with the gateway", () => {
   it(
     "cancels a waiting device login on Esc: the host forgets it",
     async () => {
-      const openai = fakeOpenAI("pending");
+      const openai = await fakeOpenAI("pending");
       const r = await renderWithHost({
         extensions: [providers],
         host: {
@@ -223,7 +223,7 @@ describe("/providers with the gateway", () => {
   it(
     "shows why a device login failed, and starts it again on Enter",
     async () => {
-      const openai = fakeOpenAI("refused");
+      const openai = await fakeOpenAI("refused");
       const r = await renderWithHost({
         extensions: [providers],
         host: {
@@ -251,7 +251,7 @@ describe("/providers with the gateway", () => {
   it(
     "disables, enables and removes an account, and the host's account follows",
     async () => {
-      const google = fakeGoogle();
+      const google = await fakeGoogle();
       const r = await renderWithHost({
         extensions: [providers],
         host: { overrides: { llm: { endpoints: { gemini: google.url } } } },
@@ -306,7 +306,7 @@ describe("/providers with the gateway", () => {
   it(
     "offers a new sign-in for an account whose key stopped working",
     async () => {
-      const google = fakeGoogle();
+      const google = await fakeGoogle();
       const r = await renderWithHost({
         extensions: [providers],
         host: { overrides: { llm: { endpoints: { gemini: google.url } } } },
@@ -339,7 +339,7 @@ describe("/providers with the gateway", () => {
   it(
     "shows the reason when an action on an account fails, and stays open",
     async () => {
-      const google = fakeGoogle();
+      const google = await fakeGoogle();
       const r = await renderWithHost({
         extensions: [providers],
         host: { overrides: { llm: { endpoints: { gemini: google.url } } } },
@@ -367,7 +367,7 @@ describe("/providers with the gateway", () => {
   it(
     "acts once when Enter comes twice at once on an account's action or its removal",
     async () => {
-      const google = fakeGoogle();
+      const google = await fakeGoogle();
       const r = await renderWithHost({
         extensions: [providers],
         host: { overrides: { llm: { endpoints: { gemini: google.url } } } },

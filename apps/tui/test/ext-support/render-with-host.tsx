@@ -4,6 +4,7 @@
  * extensions a test gives it. Everything it starts is stopped after the test, whether the test
  * passed or not.
  */
+import type { ProcessEnv } from "node:process";
 import type { Host } from "@eta/app/src/host";
 import type { TuiPaths } from "../../src/config/types";
 import type {
@@ -52,7 +53,7 @@ export interface HostRenderOptions {
    * The environment of the controller and the App. HOME, USERPROFILE, APPDATA, XDG_CONFIG_HOME and
    * ETA_TUI_CONFIG always point into the temporary directory, whatever this says.
    */
-  env?: NodeJS.ProcessEnv;
+  env?: ProcessEnv;
   /** What a program handed the terminal (editor, `ssh -t`) does; it exits with 0 by default. */
   runProcess?: (launch: ProcessLaunch) => Promise<number | null>;
 }
@@ -65,7 +66,7 @@ export interface HostRendered extends Rendered {
   paths: TuiPaths;
   /** The temporary HOME; the settings and state files are under it. */
   home: string;
-  env: NodeJS.ProcessEnv;
+  env: ProcessEnv;
   /** Every program the interface asked to run on the terminal, in order. */
   launches: ProcessLaunch[];
   /** The last frame as text. */
@@ -174,7 +175,7 @@ export async function renderWithHost(
 
   await options.seed?.(host);
   const home = await tempDir("eta-tui-kit-home-");
-  const env: NodeJS.ProcessEnv = {
+  const env: ProcessEnv = {
     ETA_TOKEN: "",
     ...options.env,
     HOME: home,

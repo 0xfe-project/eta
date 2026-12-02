@@ -3,6 +3,7 @@
  * reporting written to the terminal, and the tree around the interface. Drawn with the real Ink
  * on a terminal double, in the alternate screen, so the order of what reaches the terminal shows.
  */
+import type { WriteStream } from "node:process";
 import { EventEmitter } from "node:events";
 import { render, Text, useInput } from "ink";
 import { useEffect, useState } from "react";
@@ -90,7 +91,7 @@ function draw(
     draw: (given) => {
       hooks = given;
       const instance = render(mouse.provide(tree(given)), {
-        stdout: stdout as unknown as NodeJS.WriteStream,
+        stdout: stdout as unknown as WriteStream,
         stdin: mouse.stdin,
         alternateScreen: true,
         interactive: true,

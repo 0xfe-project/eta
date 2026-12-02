@@ -12,7 +12,6 @@ import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
 import { Places } from "@eta/places";
 import { describe, expect, it } from "xmas:test";
 import { screenShows } from "../conversation/view-host-world";
@@ -21,7 +20,14 @@ import { KEYS, plain, realDelay } from "../ui-support/render";
 import { askedStarting, enter, manageWorld, statusLine, tabBar } from "./world";
 
 const TITLE = "New conversation";
-const exec = promisify(execFile);
+function exec(file: string, args: string[]): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    execFile(file, args, (error) => {
+      if (error) reject(error);
+      else resolve();
+    });
+  });
+}
 const hostOs = process.platform;
 const tilde = (sub: string) =>
   hostOs === "win32" ? `~\\${sub.replaceAll("/", "\\")}` : `~/${sub}`;
@@ -116,7 +122,7 @@ async function search(r: RenderedApp, text: string, expected: string) {
   );
   for (let i = 0; i < 10 && !cursorRow(r).startsWith(expected); i += 1)
     await r.press(KEYS.down);
-  expect(cursorRow(r).startsWith(expected), plain(r)).toBe(true);
+  expect(cursorRow(r).startsWith(expected)).toBe(true);
 }
 
 /** The conversations the host has now beyond those listed in `before`. */
@@ -319,7 +325,10 @@ describe("/new, browsing", () => {
   }, 60_000);
 
   // POSIX chmod 0o000 does not revoke directory read permission on Windows NTFS or when running as root.
-  it.skipIf(hostOs === "win32" || process.getuid?.() === 0)(
+  it.skipIf(
+    hostOs === "win32" ||
+      (process as { getuid?: () => number }).getuid?.() === 0,
+  )(
     "says why a directory cannot be read, and ← goes back to the one that could",
     async () => {
       const { w, work } = await placesWorld();
@@ -906,9 +915,9 @@ function expectAsTallAsContent(r: RenderedApp) {
   const { inside, blankBelow, top } = layerBox(r);
   expect(top).toBe(0);
   expect(inside[0]).toBe(TITLE);
-  expect(inside[1], plain(r)).toBe("");
-  expect(inside.at(-2), plain(r)).toBe("");
-  expect(inside.at(-3), plain(r)).not.toBe("");
+  expect(inside[1]).toBe("");
+  expect(inside.at(-2)).toBe("");
+  expect(inside.at(-3)).not.toBe("");
   expect(blankBelow).toBe(true);
 }
 

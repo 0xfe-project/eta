@@ -27,6 +27,7 @@ import {
   SOURCE_HOST,
   testHost,
 } from "../support/host";
+import { startTestServer, startWsHelloServer } from "../support/http-server";
 import { tempDir, until } from "../support/temp";
 
 const TOKEN = "tok-0123456789abcdef";
@@ -120,6 +121,7 @@ function alive(pid: number): boolean {
  */
 function dualProgram(): Promise<HostProgram> {
   return script(`
+import { readFile, writeFile } from "node:fs/promises";
 const env = process.env;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -128,9 +130,9 @@ if (process.argv.includes("running")) {
   process.exit(0);
 }
 if (process.argv.includes("install-service")) {
-  if (env.FAKE_INSTALL_PID_FILE) await Bun.write(env.FAKE_INSTALL_PID_FILE, String(process.pid));
+  if (env.FAKE_INSTALL_PID_FILE) await writeFile(env.FAKE_INSTALL_PID_FILE, String(process.pid));
   if (env.FAKE_REFUSE_IF_ALIVE) {
-    const pid = Number(await Bun.file(env.FAKE_PID_FILE).text());
+    const pid = Number(await readFile(env.FAKE_PID_FILE, "utf8"));
     if (alive(pid)) {
       console.log("the temporary host " + pid + " is still running");
       process.exit(3);
@@ -140,8 +142,8 @@ if (process.argv.includes("install-service")) {
   console.log(env.FAKE_OUT ?? "installing");
   process.exit(Number(env.FAKE_EXIT ?? 0));
 }
-if (env.FAKE_PID_FILE) await Bun.write(env.FAKE_PID_FILE, String(process.pid));
-if (env.FAKE_PID_DIR) await Bun.write(env.FAKE_PID_DIR + "/" + process.pid, "");
+if (env.FAKE_PID_FILE) await writeFile(env.FAKE_PID_FILE, String(process.pid));
+if (env.FAKE_PID_DIR) await writeFile(env.FAKE_PID_DIR + "/" + process.pid, "");
 const ignoreStop = Boolean(env.FAKE_IGNORE_STOP);
 if (env.ETA_STOP_PIPE) {
   const { createServer } = await import("node:net");
@@ -299,7 +301,9 @@ describe("tokens", () => {
     expect(phaseOf(made)).toEqual({ name: "unauthorized", url });
     const wire = made.controller.getState().wire;
     // Past the grace period it is still unauthorized, not unreachable: nothing is retrying.
-    await new Promise((resolve) => setTimeout(resolve, FAST.giveUpMs + 500));
+    await new Promise<void>((resolve) =>
+      setTimeout(resolve, FAST.giveUpMs + 500),
+    );
     expect(phaseOf(made)).toEqual({ name: "unauthorized", url });
     if (wire !== undefined) {
       const failure = await wire
@@ -352,7 +356,7 @@ describe("losing and regaining the host", () => {
     });
     // A host that appears afterwards is not found: the wire is closed.
     await testHost({ port });
-    await new Promise((resolve) => setTimeout(resolve, 800));
+    await new Promise<void>((resolve) => setTimeout(resolve, 800));
     expect(phaseOf(made).name).toBe("unreachable");
   });
 
@@ -418,12 +422,9 @@ describe("the version check", () => {
       const expected = tuiVersion === "dev" ? 0 : 1;
       if (expected === 1)
         await until(() => asked === 1, 5_000, "upgrade.check");
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(asked, `${hostVersion}/${tuiVersion} asked`).toBe(expected);
-      expect(
-        made.controller.getState().versionWarning,
-        `${hostVersion}/${tuiVersion}`,
-      ).toBeUndefined();
+      await new Promise<void>((resolve) => setTimeout(resolve, 300));
+      expect(asked).toBe(expected);
+      expect(made.controller.getState().versionWarning).toBeUndefined();
       await made.controller.stop();
     }
   });
@@ -455,7 +456,7 @@ describe("the version check", () => {
     await until(named(made, "reconnecting"));
     await testHost({ port, dataDir, overrides: { upgrade } });
     await until(named(made, "connected"), 20_000);
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await new Promise<void>((resolve) => setTimeout(resolve, 500));
     expect(asked).toBe(1);
   });
 
@@ -482,7 +483,7 @@ describe("the version check", () => {
     await until(() => asked === 1);
     await made.controller.connectResident({ url: baseUrl(second) });
     await until(named(made, "connected"));
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await new Promise<void>((resolve) => setTimeout(resolve, 500));
     expect(asked).toBe(1);
   });
 
@@ -506,7 +507,7 @@ describe("the version check", () => {
     });
     await made.controller.start();
     await until(named(made, "connected"));
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await new Promise<void>((resolve) => setTimeout(resolve, 500));
     expect(phaseOf(made).name).toBe("connected");
     expect(made.controller.getState().versionWarning).toBeUndefined();
   });
@@ -514,24 +515,12 @@ describe("the version check", () => {
   it("does not call upgrade.check on a host that does not have it", async () => {
     // A host without the upgrade plugin: a socket that says hello with no ops and records calls.
     const calls: string[] = [];
-    const server = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      fetch(request, srv) {
-        if (srv.upgrade(request)) return undefined;
-        return new Response("ok");
+    const server = await startWsHelloServer(
+      JSON.stringify({ type: "hello", ops: [], mounted: [], state: {} }),
+      (message) => {
+        calls.push(message);
       },
-      websocket: {
-        open(socket) {
-          socket.send(
-            JSON.stringify({ type: "hello", ops: [], mounted: [], state: {} }),
-          );
-        },
-        message(_socket, message) {
-          calls.push(String(message));
-        },
-      },
-    });
+    );
     try {
       const made = await make({
         setting: { mode: "resident", url: `http://127.0.0.1:${server.port}` },
@@ -539,13 +528,13 @@ describe("the version check", () => {
       });
       await made.controller.start();
       await until(named(made, "connected"));
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await new Promise<void>((resolve) => setTimeout(resolve, 300));
       expect(calls).toEqual([]);
       expect(made.controller.getState().versionWarning).toBeUndefined();
       expect(await made.controller.handoverBusy()).toBeUndefined();
       expect(calls).toEqual([]);
     } finally {
-      void server.stop(true);
+      await server.stop();
     }
   });
 });
@@ -726,7 +715,7 @@ describe("startTemporary", () => {
     expect(phase.reason).toBe("temporary-exited");
     expect(phase.output).toContain("crashed on purpose");
     // The wire is closed though the host it pointed at is still up.
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise<void>((resolve) => setTimeout(resolve, 300));
     expect(wire.store.getState().status).not.toBe("open");
     expect(phaseOf(made).name).toBe("unreachable");
   });
@@ -1040,7 +1029,9 @@ describe("stop", () => {
     await until(named(made, "connected"));
     await made.controller.stop();
     await closeHost(host);
-    await new Promise((resolve) => setTimeout(resolve, FAST.giveUpMs + 500));
+    await new Promise<void>((resolve) =>
+      setTimeout(resolve, FAST.giveUpMs + 500),
+    );
     expect(phaseOf(made)).toEqual({ name: "stopped" });
   });
 });
@@ -1086,11 +1077,9 @@ const elapsed = (since: number) => Date.now() - since;
 describe("the grace period", () => {
   it("gives up on a first attempt that never gets an answer", async () => {
     // Accepts the connection and never answers the upgrade: a host that is hung or stopped.
-    const silent = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      fetch: () => new Promise<Response>(() => undefined),
-    });
+    const silent = await startTestServer(
+      () => new Promise<Response>(() => undefined),
+    );
     try {
       const url = `http://127.0.0.1:${silent.port}`;
       const made = await make({ setting: { mode: "resident", url } });
@@ -1107,19 +1096,15 @@ describe("the grace period", () => {
       });
       expect(made.controller.getState().wire).toBeUndefined();
     } finally {
-      void silent.stop(true);
+      await silent.stop(true);
     }
   });
 
   it("counts from the first attempt when that attempt fails late, not from the failure", async () => {
     // Every attempt fails after 600 ms; the grace period still ends 1.5 s after the start.
-    const slow = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      fetch: async () => {
-        await new Promise((resolve) => setTimeout(resolve, 600));
-        return new Response("no", { status: 503 });
-      },
+    const slow = await startTestServer(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 600));
+      return new Response("no", { status: 503 });
     });
     try {
       const made = await make({
@@ -1131,7 +1116,7 @@ describe("the grace period", () => {
       expect(elapsed(before)).toBeGreaterThanOrEqual(FAST.giveUpMs - 50);
       expect(elapsed(before)).toBeLessThan(FAST.giveUpMs + 400);
     } finally {
-      void slow.stop(true);
+      await slow.stop(true);
     }
   });
 });
@@ -1139,13 +1124,9 @@ describe("the grace period", () => {
 describe("a refused token", () => {
   it("closes the wire: the host sees no more connections once it is unauthorized", async () => {
     let hits = 0;
-    const gate = Bun.serve({
-      port: 0,
-      hostname: "127.0.0.1",
-      fetch: (request) => {
-        if (new URL(request.url).pathname === "/ws") hits += 1;
-        return new Response("unauthorized", { status: 401 });
-      },
+    const gate = await startTestServer((request) => {
+      if (new URL(request.url).pathname === "/ws") hits += 1;
+      return new Response("unauthorized", { status: 401 });
     });
     try {
       const made = await make({
@@ -1154,14 +1135,14 @@ describe("a refused token", () => {
       await made.controller.start();
       await until(named(made, "unauthorized"));
       // The probe that found the 401 may still be on its way in.
-      await new Promise((resolve) => setTimeout(resolve, 200));
+      await new Promise<void>((resolve) => setTimeout(resolve, 200));
       const seen = hits;
       // Retries run every 50 to 200 ms here: a wire left open would add several.
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
       expect(hits).toBe(seen);
       expect(phaseOf(made).name).toBe("unauthorized");
     } finally {
-      void gate.stop(true);
+      await gate.stop(true);
     }
   });
 
@@ -1297,7 +1278,7 @@ describe("actions that overlap", () => {
     await until(named(made, "connected"));
     await starting;
     await until(() => !alive(pid), 10_000, "the superseded host to be stopped");
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise<void>((resolve) => setTimeout(resolve, 300));
     expect(phaseOf(made)).toEqual({
       name: "connected",
       url: baseUrl(resident),
@@ -1331,7 +1312,7 @@ describe("actions that overlap", () => {
     await until(named(made, "connected"));
     const pid = await pidIn(pidFile);
     const stopping = made.controller.stop();
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise<void>((resolve) => setTimeout(resolve, 300));
     expect(alive(pid)).toBe(true);
     made.controller.killTemporaryNow();
     await until(() => !alive(pid), 5_000, "the stopping host to die");

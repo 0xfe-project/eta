@@ -1,3 +1,4 @@
+import type { ProcessEnv } from "node:process";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "xmas:test";
@@ -18,7 +19,7 @@ async function program(dir: string, name: string): Promise<string> {
 }
 
 /** An environment that names only what the test gives it: never the machine's real PATH. */
-function env(values: Record<string, string>): NodeJS.ProcessEnv {
+function env(values: Record<string, string>): ProcessEnv {
   return { PATHEXT: process.env.PATHEXT ?? ".EXE", PATH: "", ...values };
 }
 

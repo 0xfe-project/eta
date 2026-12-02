@@ -1,3 +1,4 @@
+import type { Platform, ProcessEnv } from "node:process";
 import type { ConnectionPhase } from "../../connection/types";
 import type {
   Extension,
@@ -17,8 +18,8 @@ import { editHostConfigMessages } from "./messages";
 
 export interface EditHostConfigOptions {
   /** The TUI's environment: its home is where a host on this computer keeps `.eta`. */
-  env: NodeJS.ProcessEnv;
-  platform: NodeJS.Platform;
+  env: ProcessEnv;
+  platform: Platform;
   /** Whether the connection's host runs on this computer; `isLocalHost` unless given. */
   isLocal?: (phase: ConnectionPhase) => boolean;
 }

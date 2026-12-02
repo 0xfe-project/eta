@@ -4,11 +4,13 @@
  * `runInterface` hands it the terminal. The wheel scrolls the conversation as the line keys do, leaves nothing in the input,
  * stops under a layer, and the reporting follows the setting through `/config`.
  */
+import "../ui-support/force-color";
 import type {
   AgentView,
   ConversationInfo,
   MessageView,
 } from "@eta/client-contracts";
+import type { WriteStream } from "node:process";
 import type { LoadedConfig, TuiConfig } from "../../src/config/types";
 import type {
   RenderedItem,
@@ -21,7 +23,7 @@ import { EventEmitter } from "node:events";
 import { stripVTControlCharacters } from "node:util";
 import { render as inkRender, Text } from "ink";
 import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { CONVERSATION_VIEW } from "../../src/ext/conversation/kind";
 import { Transcript } from "../../src/ext/conversation/transcript/transcript";
 import { INITIAL_TRANSCRIPT_UI } from "../../src/ext/conversation/transcript/ui";
@@ -44,10 +46,6 @@ import { loaded, testConfig } from "../ui-support/config";
 import { FakeController } from "../ui-support/fake-controller";
 import { fakeWire } from "../ui-support/fake-wire";
 import { flush, KEYS, plain, realDelay, renderInk } from "../ui-support/render";
-
-vi.hoisted(() => {
-  globalThis.process.env.FORCE_COLOR = "3";
-});
 
 const ESC = "\u001B";
 const sgr = (button: number, final: "M" | "m" = "M") =>
@@ -254,8 +252,8 @@ async function mount(options: MountOptions = {}) {
           />,
         ),
         {
-          stdout: stdout as unknown as NodeJS.WriteStream,
-          stderr: stderr as unknown as NodeJS.WriteStream,
+          stdout: stdout as unknown as WriteStream,
+          stderr: stderr as unknown as WriteStream,
           stdin: terminalMouse.stdin,
           debug: true,
           exitOnCtrlC: false,

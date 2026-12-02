@@ -1,3 +1,5 @@
+import "../ui-support/force-color";
+import type { ReadStream, WriteStream } from "node:process";
 import type { Locale, TuiConfig } from "../../src/config/types";
 /** The composer on screen: real key sequences in, the frame and the callbacks out. */
 import type { ComposerProps } from "../../src/ext/conversation/composer";
@@ -7,7 +9,7 @@ import { EventEmitter } from "node:events";
 import { stripVTControlCharacters } from "node:util";
 import { Box, render as inkRender, Text, useWindowSize } from "ink";
 import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import { Composer, emptyComposer } from "../../src/ext/conversation/composer";
 import { insertText } from "../../src/ext/conversation/composer/editing";
 import { composerMessages } from "../../src/ext/conversation/composer/messages";
@@ -17,11 +19,6 @@ import { LocaleContext } from "../../src/i18n/react";
 import { testConfig } from "../ui-support/config";
 import { flush, KEYS, plain, realDelay, renderInk } from "../ui-support/render";
 import { hasBackground } from "../ui-support/sgr";
-
-// Ink's colour library reads this once, when it loads, so it is set before any import.
-vi.hoisted(() => {
-  globalThis.process.env.FORCE_COLOR = "3";
-});
 
 const INVERSE = "\u001B[7m";
 const CSI = "\u001B[";
@@ -287,7 +284,8 @@ describe("pasting on screen", () => {
     await s.r.press(KEYS.paste(long));
     await s.r.type(" y");
     await s.r.press(KEYS.enter);
-    expect(s.calls.send).toHaveBeenCalledExactlyOnceWith({
+    expect(s.calls.send).toHaveBeenCalledTimes(1);
+    expect(s.calls.send).toHaveBeenCalledWith({
       text: `x ${long} y`,
       pastes: [[2, 2 + long.length]],
       mentions: [],
@@ -319,7 +317,8 @@ describe("completion on screen", () => {
     const s = setup();
     await s.r.type("/help");
     await s.r.press(KEYS.enter);
-    expect(s.calls.command).toHaveBeenCalledExactlyOnceWith("/help");
+    expect(s.calls.command).toHaveBeenCalledTimes(1);
+    expect(s.calls.command).toHaveBeenCalledWith("/help");
     expect(s.latest.state.text).toBe("");
     expect(s.latest.state.history.at(-1)?.text).toBe("/help");
   });
@@ -341,7 +340,8 @@ describe("completion on screen", () => {
     expect(s.latest.state.text).toBe("hi @Alice ");
     await s.r.type("go");
     await s.r.press(KEYS.enter);
-    expect(s.calls.send).toHaveBeenCalledExactlyOnceWith({
+    expect(s.calls.send).toHaveBeenCalledTimes(1);
+    expect(s.calls.send).toHaveBeenCalledWith({
       text: "hi @Alice go",
       pastes: [],
       mentions: ["a1"],
@@ -355,7 +355,7 @@ describe("completion on screen", () => {
     expect(s.calls.loadFiles).not.toHaveBeenCalled();
     await s.r.type(" @");
     await flush();
-    expect(s.calls.loadFiles).toHaveBeenCalledOnce();
+    expect(s.calls.loadFiles).toHaveBeenCalledTimes(1);
     expect(s.text()).toContain("@everyone");
     expect(s.text()).toContain("src/app.ts");
     await s.r.type("rea");
@@ -365,7 +365,7 @@ describe("completion on screen", () => {
     expect(s.latest.state.text).toBe("hello @README.md ");
     await s.r.type("@");
     await flush();
-    expect(s.calls.loadFiles).toHaveBeenCalledOnce();
+    expect(s.calls.loadFiles).toHaveBeenCalledTimes(1);
   });
 
   it("lists members and everyone while files load, and keeps quiet when loading fails", async () => {
@@ -401,7 +401,8 @@ describe("sending, steering and stopping on screen", () => {
     const s = setup({ width: 60 });
     await s.r.type("hello");
     await s.r.press(KEYS.enter);
-    expect(s.calls.send).toHaveBeenCalledExactlyOnceWith({
+    expect(s.calls.send).toHaveBeenCalledTimes(1);
+    expect(s.calls.send).toHaveBeenCalledWith({
       text: "hello",
       pastes: [],
       mentions: [],
@@ -422,7 +423,8 @@ describe("sending, steering and stopping on screen", () => {
     const s = setup();
     await s.r.type("/new my chat");
     await s.r.press(KEYS.enter);
-    expect(s.calls.command).toHaveBeenCalledExactlyOnceWith("/new my chat");
+    expect(s.calls.command).toHaveBeenCalledTimes(1);
+    expect(s.calls.command).toHaveBeenCalledWith("/new my chat");
     expect(s.calls.send).not.toHaveBeenCalled();
   });
 
@@ -444,7 +446,8 @@ describe("sending, steering and stopping on screen", () => {
     const s = setup({ replying: true });
     await s.r.type("faster");
     await s.r.press(KEYS.tab);
-    expect(s.calls.send).toHaveBeenCalledExactlyOnceWith({
+    expect(s.calls.send).toHaveBeenCalledTimes(1);
+    expect(s.calls.send).toHaveBeenCalledWith({
       text: "faster",
       pastes: [],
       mentions: [],
@@ -457,7 +460,7 @@ describe("sending, steering and stopping on screen", () => {
     const s = setup({ replying: true });
     await s.r.type("draft");
     await s.r.press(KEYS.escape);
-    expect(s.calls.stop).toHaveBeenCalledOnce();
+    expect(s.calls.stop).toHaveBeenCalledTimes(1);
     expect(s.latest.state.text).toBe("draft");
   });
 
@@ -472,10 +475,10 @@ describe("sending, steering and stopping on screen", () => {
   it("opens the panel with Left from an empty input, and moves the cursor otherwise", async () => {
     const s = setup();
     await s.r.press(KEYS.left);
-    expect(s.calls.panel).toHaveBeenCalledOnce();
+    expect(s.calls.panel).toHaveBeenCalledTimes(1);
     await s.r.type("ab");
     await s.r.press(KEYS.left);
-    expect(s.calls.panel).toHaveBeenCalledOnce();
+    expect(s.calls.panel).toHaveBeenCalledTimes(1);
     expect(s.latest.state.cursor).toBe(1);
   });
 
@@ -496,7 +499,8 @@ describe("sending, steering and stopping on screen", () => {
     await s.r.press(KEYS.tab);
     expect(s.calls.send).not.toHaveBeenCalled();
     await s.r.press("\u0013");
-    expect(s.calls.send).toHaveBeenCalledExactlyOnceWith(
+    expect(s.calls.send).toHaveBeenCalledTimes(1);
+    expect(s.calls.send).toHaveBeenCalledWith(
       expect.objectContaining({ text: "a\nb", mode: "steer" }),
     );
   });
@@ -551,8 +555,8 @@ describe("the terminal cursor", () => {
         </Box>
       </ConfigContext>,
       {
-        stdout: stdout as unknown as NodeJS.WriteStream,
-        stdin: stdin as unknown as NodeJS.ReadStream,
+        stdout: stdout as unknown as WriteStream,
+        stdin: stdin as unknown as ReadStream,
         exitOnCtrlC: false,
         patchConsole: false,
         interactive: true,

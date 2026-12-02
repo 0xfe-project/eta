@@ -1,3 +1,4 @@
+import type { ProcessEnv } from "node:process";
 import type { Locale } from "../config/types";
 
 const LOCALE_VARIABLES = ["LC_ALL", "LC_MESSAGES", "LANG"] as const;
@@ -9,7 +10,7 @@ const LOCALE_VARIABLES = ["LC_ALL", "LC_MESSAGES", "LANG"] as const;
  */
 export function chooseLocale(
   setting: Locale | undefined,
-  env: NodeJS.ProcessEnv,
+  env: ProcessEnv,
 ): Locale {
   if (setting !== undefined) return setting;
   const value = LOCALE_VARIABLES.map((name) => env[name]).find(

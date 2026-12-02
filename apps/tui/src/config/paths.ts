@@ -1,3 +1,4 @@
+import type { Platform, ProcessEnv } from "node:process";
 import type { TuiPaths } from "./types";
 import { posix, win32 } from "node:path";
 
@@ -10,8 +11,8 @@ const STATE_NAME = "tui-state.json";
  * `~/.config/eta` elsewhere). The state file is always beside the settings file.
  */
 export function resolvePaths(
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
+  env: ProcessEnv,
+  platform: Platform,
   home: string,
 ): TuiPaths {
   const path = platform === "win32" ? win32 : posix;
@@ -19,11 +20,7 @@ export function resolvePaths(
   return { config, state: path.join(path.dirname(config), STATE_NAME) };
 }
 
-function configFile(
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-  home: string,
-): string {
+function configFile(env: ProcessEnv, platform: Platform, home: string): string {
   const path = platform === "win32" ? win32 : posix;
   const given = env.ETA_TUI_CONFIG;
   if (given !== undefined && given !== "") return path.resolve(given);

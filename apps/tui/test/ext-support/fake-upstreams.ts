@@ -5,6 +5,7 @@
  */
 import { Buffer } from "node:buffer";
 import { afterEach } from "xmas:test";
+import { startTestServer } from "../support/http-server";
 
 const servers: { stop: () => unknown }[] = [];
 
@@ -19,25 +20,23 @@ export const BAD_KEY = "AIzaBADBADBADBAD0002";
  * Google's model list: the keys in `accepted` list (nothing), any other is invalid. A test may
  * take a key out of `accepted` to make an account's next check fail.
  */
-export function fakeGoogle(): { url: string; accepted: Set<string> } {
+export async function fakeGoogle(): Promise<{
+  url: string;
+  accepted: Set<string>;
+}> {
   const accepted = new Set([GOOD_KEY]);
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    fetch(request) {
-      const key = request.headers.get("x-goog-api-key");
-      if (key !== null && accepted.has(key))
-        return Response.json({ models: [] });
-      return Response.json(
-        {
-          error: {
-            status: "INVALID_ARGUMENT",
-            details: [{ reason: "API_KEY_INVALID" }],
-          },
+  const server = await startTestServer((request) => {
+    const key = request.headers.get("x-goog-api-key");
+    if (key !== null && accepted.has(key)) return Response.json({ models: [] });
+    return Response.json(
+      {
+        error: {
+          status: "INVALID_ARGUMENT",
+          details: [{ reason: "API_KEY_INVALID" }],
         },
-        { status: 400 },
-      );
-    },
+      },
+      { status: 400 },
+    );
   });
   servers.push({ stop: () => server.stop(true) });
   return { url: `http://127.0.0.1:${server.port}`, accepted };
@@ -52,49 +51,47 @@ const jwt = (claims: unknown) =>
  * OpenAI's device authorization. `ok`: approved on the second poll. `refused`: the provider ends
  * the login with an error. `pending`: never approved. `sent` keeps the paths it was asked for.
  */
-export function fakeOpenAI(mode: "ok" | "refused" | "pending" = "ok"): {
+export async function fakeOpenAI(
+  mode: "ok" | "refused" | "pending" = "ok",
+): Promise<{
   url: string;
   sent: string[];
-} {
+}> {
   let polls = 0;
   const sent: string[] = [];
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    fetch(request) {
-      const { pathname } = new URL(request.url);
-      sent.push(pathname);
-      if (pathname === "/api/accounts/deviceauth/usercode")
-        return Response.json({
-          device_auth_id: "dev-1",
-          user_code: USER_CODE,
-          interval: "1",
-        });
-      if (pathname === "/api/accounts/deviceauth/token") {
-        if (mode === "refused")
-          return Response.json({ error: "access_denied" }, { status: 400 });
-        if (mode === "pending" || ++polls < 2)
-          return new Response("pending", { status: 403 });
-        return Response.json({
-          authorization_code: "code",
-          code_verifier: "verifier",
-        });
-      }
-      if (pathname === "/oauth/token")
-        return Response.json({
-          id_token: jwt({
-            email: "ada@example.com",
-            "https://api.openai.com/auth": {
-              chatgpt_account_id: "acct-1",
-              chatgpt_plan_type: "plus",
-            },
-          }),
-          access_token: "access",
-          refresh_token: "refresh",
-          expires_in: 3600,
-        });
-      return new Response("not found", { status: 404 });
-    },
+  const server = await startTestServer((request) => {
+    const { pathname } = new URL(request.url);
+    sent.push(pathname);
+    if (pathname === "/api/accounts/deviceauth/usercode")
+      return Response.json({
+        device_auth_id: "dev-1",
+        user_code: USER_CODE,
+        interval: "1",
+      });
+    if (pathname === "/api/accounts/deviceauth/token") {
+      if (mode === "refused")
+        return Response.json({ error: "access_denied" }, { status: 400 });
+      if (mode === "pending" || ++polls < 2)
+        return new Response("pending", { status: 403 });
+      return Response.json({
+        authorization_code: "code",
+        code_verifier: "verifier",
+      });
+    }
+    if (pathname === "/oauth/token")
+      return Response.json({
+        id_token: jwt({
+          email: "ada@example.com",
+          "https://api.openai.com/auth": {
+            chatgpt_account_id: "acct-1",
+            chatgpt_plan_type: "plus",
+          },
+        }),
+        access_token: "access",
+        refresh_token: "refresh",
+        expires_in: 3600,
+      });
+    return new Response("not found", { status: 404 });
   });
   servers.push({ stop: () => server.stop(true) });
   return { url: `http://127.0.0.1:${server.port}`, sent };

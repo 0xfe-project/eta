@@ -3,14 +3,10 @@
  * attention while something waits, it opens the panel once, and a new item changes nothing else
  * on the screen.
  */
-import { describe, expect, it, vi } from "xmas:test";
+import "../ui-support/force-color";
+import { describe, expect, it } from "xmas:test";
 import { KEYS, plain } from "../ui-support/render";
 import { PENDING_KEYS, probe, screenShows, tabBar, twoRooms } from "./world";
-
-// Ink's colour library reads this once, when it loads, so it is set before any import.
-vi.hoisted(() => {
-  globalThis.process.env.FORCE_COLOR = "3";
-});
 
 const PANEL = "Waiting and conversations";
 

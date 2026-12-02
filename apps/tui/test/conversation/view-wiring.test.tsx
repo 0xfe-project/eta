@@ -3,6 +3,7 @@
  * through the history, a send that fails while the user types on, the clipboard the selection
  * writes to, folding seen on screen, the preview setting, and the project's files.
  */
+import "../ui-support/force-color";
 import type {
   AgentView,
   ConversationInfo,
@@ -13,22 +14,20 @@ import type { TuiConfig } from "../../src/config/types";
 import type { WireClient, WireState } from "../../src/connection/types";
 import { Buffer } from "node:buffer";
 import process from "node:process";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import { createStore } from "zustand/vanilla";
 import { CONVERSATION_VIEW } from "../../src/ext/conversation/kind";
 import { renderApp } from "../ui-support/app";
 import { testConfig } from "../ui-support/config";
 import { flush, KEYS, plain, realDelay } from "../ui-support/render";
 
-vi.hoisted(() => {
-  globalThis.process.env.FORCE_COLOR = "3";
-});
-
+const savedTmux = process.env.TMUX;
 const open: { unmount: () => void }[] = [];
 afterEach(() => {
   for (const r of open.splice(0)) r.unmount();
   vi.restoreAllMocks();
-  vi.unstubAllEnvs();
+  if (savedTmux === undefined) delete process.env.TMUX;
+  else process.env.TMUX = savedTmux;
 });
 
 const ID = "c1";
@@ -224,7 +223,7 @@ describe("paging back", () => {
     expect(before()).toEqual([201]);
   });
 
-  it.each([
+  it.each<[string, () => Promise<unknown>]>([
     [
       "a host that fails",
       async () => {
@@ -279,9 +278,9 @@ describe("a send that fails while the user types on", () => {
 
 describe("copying from the selection", () => {
   it("writes the OSC 52 sequence for the copied line to the terminal", async () => {
-    vi.stubEnv("TMUX", "");
+    process.env.TMUX = "";
     const written: string[] = [];
-    vi.spyOn(process.stdout, "write").mockImplementation((data) => {
+    vi.spyOn(process.stdout, "write").mockImplementation((data: unknown) => {
       written.push(String(data));
       return true;
     });
@@ -362,28 +361,25 @@ describe("folding, on screen", () => {
 });
 
 describe("the preview setting", () => {
-  it.each([
+  it.each<[number, string[], string]>([
     [2, ["out 1", "out 2"], "… 10 more lines"],
     [8, ["out 1", "out 8"], "… 4 more lines"],
-  ] as const)(
-    "shows %i lines of a tool's output",
-    async (previewLines, shown, more) => {
-      const { r } = await show(
-        { rows: [row(1, { text: "go" }), workedReply(12)] },
-        {
-          rows: 30,
-          config: testConfig({
-            toolOutput: { previewLines },
-            transcript: { toolCalls: "expanded" },
-          }),
-        },
-      );
-      const screen = plain(r);
-      for (const line of shown) expect(screen).toContain(line);
-      expect(screen).not.toContain(`out ${previewLines + 1}\n`);
-      expect(screen).toContain(more);
-    },
-  );
+  ])("shows %i lines of a tool's output", async (previewLines, shown, more) => {
+    const { r } = await show(
+      { rows: [row(1, { text: "go" }), workedReply(12)] },
+      {
+        rows: 30,
+        config: testConfig({
+          toolOutput: { previewLines },
+          transcript: { toolCalls: "expanded" },
+        }),
+      },
+    );
+    const screen = plain(r);
+    for (const line of shown) expect(screen).toContain(line);
+    expect(screen).not.toContain(`out ${previewLines + 1}\n`);
+    expect(screen).toContain(more);
+  });
 });
 
 describe("the project's files", () => {

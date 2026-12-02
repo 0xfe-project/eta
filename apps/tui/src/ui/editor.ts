@@ -1,3 +1,5 @@
+import type { Platform, ProcessEnv } from "node:process";
+
 /** A program to start on the terminal, as `child_process.spawn` takes it. */
 export interface ProcessLaunch {
   command: string;
@@ -32,10 +34,7 @@ function splitCommandLine(text: string): string[] {
   return parts;
 }
 
-function editorSetting(
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-): string {
+function editorSetting(env: ProcessEnv, platform: Platform): string {
   for (const value of [env.VISUAL, env.EDITOR])
     if (value !== undefined && value.trim() !== "") return value;
   return platform === "win32" ? "notepad" : "vi";
@@ -46,8 +45,8 @@ function editorSetting(
  * and `vi` elsewhere. The value may carry arguments. `which` finds a program on `PATH`.
  */
 export function editorLaunch(options: {
-  env: NodeJS.ProcessEnv;
-  platform: NodeJS.Platform;
+  env: ProcessEnv;
+  platform: Platform;
   file: string;
   which: (command: string) => string | null;
 }): ProcessLaunch {

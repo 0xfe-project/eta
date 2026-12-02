@@ -3,6 +3,7 @@
  * sets: what shows folded, Ctrl+O and the toggle key, the selection's space and `c` on the steps
  * line, the search, coming back to the tab, and the `transcript.toolCalls` setting with a reload.
  */
+import "../ui-support/force-color";
 import type {
   AgentView,
   ConversationInfo,
@@ -10,24 +11,23 @@ import type {
 } from "@eta/client-contracts";
 import type { LoadedConfig, TuiConfig } from "../../src/config/types";
 import type { WireClient, WireState } from "../../src/connection/types";
+import type { ProcessEnv } from "node:process";
 import { Buffer } from "node:buffer";
 import process from "node:process";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import { createStore } from "zustand/vanilla";
 import { CONVERSATION_VIEW } from "../../src/ext/conversation/kind";
 import { renderApp } from "../ui-support/app";
 import { loaded, testConfig } from "../ui-support/config";
 import { flush, KEYS, plain, realDelay } from "../ui-support/render";
 
-vi.hoisted(() => {
-  globalThis.process.env.FORCE_COLOR = "3";
-});
-
+const savedTmux = process.env.TMUX;
 const open: { unmount: () => void }[] = [];
 afterEach(() => {
   for (const r of open.splice(0)) r.unmount();
   vi.restoreAllMocks();
-  vi.unstubAllEnvs();
+  if (savedTmux === undefined) delete process.env.TMUX;
+  else process.env.TMUX = savedTmux;
 });
 
 const ID = "c1";
@@ -141,7 +141,7 @@ async function show(
     rows?: number;
     tabs?: number;
     loadConfig?: () => Promise<LoadedConfig>;
-    env?: NodeJS.ProcessEnv;
+    env?: ProcessEnv;
   } = {},
 ) {
   const tabs = [
@@ -316,10 +316,10 @@ describe("the selection on the steps line", () => {
   });
 
   it("c copies every step as written, a blank line between steps", async () => {
-    vi.stubEnv("TMUX", "");
+    process.env.TMUX = "";
     const written: string[] = [];
     const r = await onStepsLine();
-    vi.spyOn(process.stdout, "write").mockImplementation((data) => {
+    vi.spyOn(process.stdout, "write").mockImplementation((data: unknown) => {
       written.push(String(data));
       return true;
     });
