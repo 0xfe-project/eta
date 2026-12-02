@@ -175,6 +175,11 @@ async function allHits(w: World, query: string): Promise<string[]> {
   }
 }
 
+async function findsOnceBuilt(w: World, query: string): Promise<boolean> {
+  const page = await search(w, { query });
+  return page.hits.length === 1 && page.indexing === undefined;
+}
+
 function scanHits(w: World, query: string): string[] {
   return w.host.db
     .query<{ id: string }, [string]>(
@@ -214,7 +219,7 @@ describe("a damaged index in a running host", () => {
     damageIndexPages(indexPath, pages.slice(Math.floor(pages.length / 2)));
     await w.send(group.id, "afterdamage zebrafish");
 
-    await until(async () => (await allHits(w, "zebrafish")).length === 1);
+    await until(() => findsOnceBuilt(w, "zebrafish"));
     expect(await allHits(w, "damagedword")).toEqual(scanHits(w, "damagedword"));
   });
 
@@ -241,7 +246,7 @@ describe("a damaged index in a running host", () => {
     damageFtsVersion(indexPath);
     await w.send(group.id, "afterdamage zebrafish");
 
-    await until(async () => (await allHits(w, "zebrafish")).length === 1);
+    await until(() => findsOnceBuilt(w, "zebrafish"));
     expect(await allHits(w, "damagedword")).toEqual(scanHits(w, "damagedword"));
   });
 
