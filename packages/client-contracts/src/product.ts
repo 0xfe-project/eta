@@ -691,6 +691,8 @@ export interface MachineResults {
   addresses: {
     /** Legacy tailnet address (`https://<MagicDNS>` or `http://<MagicDNS>:<port>`), or null. */
     tailnet: string | null;
+    /** Active managed tunnel HTTPS origin (`https://...`), when running with a known external URL. */
+    tunnel?: string | null;
     /** All known addresses for this host, ordered by preference (reachable remote routes first). */
     routes: MachineRouteView[];
     /** Best remotely reachable URL (`public` > `tailscale_https` > `tailnet` > `lan`), or null if loopback-only. */

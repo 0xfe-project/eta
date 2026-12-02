@@ -382,6 +382,85 @@ describe("the token gate", () => {
     expect(gated.gated).toBe(true);
   });
 
+  it("keeps requireToken gated across setDynamicGate(true/false) on loopback", async () => {
+    const dataDir = await tempDir();
+    const events: Array<string | undefined> = [];
+    const access = createAccess({
+      hostname: "127.0.0.1",
+      dataDir,
+      requireToken: true,
+      onGateChange: ({ tokenFile }) => events.push(tokenFile),
+    });
+    expect(access.gated).toBe(true);
+    expect(access.tokenFile).toBe(join(dataDir, "access-token"));
+    const token = access.token;
+    expect(token).toBeDefined();
+    expect(
+      access.authorize(new Request("http://127.0.0.1:8787/"))?.status,
+    ).toBe(401);
+
+    // Toggling dynamic gate (e.g. Tailscale Serve on then off) must never drop requireToken.
+    expect(access.setDynamicGate(true)).toBe(token);
+    expect(access.setDynamicGate(false)).toBe(token);
+    expect(access.gated).toBe(true);
+    expect(access.token).toBe(token);
+    expect(access.tokenFile).toBe(join(dataDir, "access-token"));
+    expect(events).toEqual([]);
+    expect(
+      access.authorize(new Request("http://127.0.0.1:8787/"))?.status,
+    ).toBe(401);
+    expect(
+      access.authorize(
+        new Request("http://127.0.0.1:8787/", {
+          headers: { authorization: `Bearer ${token}` },
+        }),
+      ),
+    ).toBeUndefined();
+  });
+
+  it("keeps ref-counted allowOrigin grants independent from setExtraAllowedOrigins", async () => {
+    const dataDir = await tempDir();
+    const access = createAccess({
+      hostname: "127.0.0.1",
+      dataDir,
+      requireToken: true,
+    });
+    const token = access.token!;
+    const wsStatus = (origin: string) =>
+      access.authorize(
+        new Request("http://127.0.0.1:8787/ws", {
+          headers: {
+            host: "127.0.0.1:8787",
+            origin,
+            authorization: `Bearer ${token}`,
+          },
+        }),
+      )?.status;
+
+    const revoke1 = access.allowOrigin(
+      "https://quick-1.trycloudflare.com/ignored",
+    );
+    const revoke2 = access.allowOrigin("https://quick-1.trycloudflare.com");
+    access.setExtraAllowedOrigins(["https://box.tail1234.ts.net"]);
+
+    expect(wsStatus("https://quick-1.trycloudflare.com")).toBeUndefined();
+    expect(wsStatus("https://box.tail1234.ts.net")).toBeUndefined();
+
+    // Clearing extraAllowed never revokes an allowOrigin grant.
+    access.setExtraAllowedOrigins([]);
+    expect(wsStatus("https://box.tail1234.ts.net")).toBe(403);
+    expect(wsStatus("https://quick-1.trycloudflare.com")).toBeUndefined();
+
+    // Revoking allowOrigin never clears setExtraAllowedOrigins, and ref-counts idempotently.
+    access.setExtraAllowedOrigins(["https://box.tail1234.ts.net"]);
+    revoke1();
+    revoke1();
+    expect(wsStatus("https://quick-1.trycloudflare.com")).toBeUndefined();
+    revoke2();
+    expect(wsStatus("https://quick-1.trycloudflare.com")).toBe(403);
+    expect(wsStatus("https://box.tail1234.ts.net")).toBeUndefined();
+  });
+
   it("exchanges a Bearer or X-Eta-Token for a session cookie via POST /auth/session", async () => {
     const host = await testHost({
       webDir: await fakeWeb(),

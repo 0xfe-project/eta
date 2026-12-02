@@ -16,6 +16,8 @@ export const RUN_OPTIONS = {
   "public-url": { type: "string" },
   "tailscale-serve": { type: "boolean", default: false },
   "tailscale-serve-port": { type: "string" },
+  tunnel: { type: "boolean", default: false },
+  "tunnel-token": { type: "string" },
   "no-llm": { type: "boolean", default: false },
   // Gone with the GitHub connection, still accepted: an older desktop app or an installed service
   // may pass them, and the parser would refuse to start. Not in the usage.
@@ -52,6 +54,9 @@ Flags:
                           the token gate on; disable from Settings -> Machines)
   --tailscale-serve-port <n>
                           HTTPS port for Tailscale Serve, default 443
+  --tunnel                expose this host via a managed cloudflared Quick Tunnel (forces token auth)
+  --tunnel-token <tok>    run a managed cloudflared Named Tunnel (or ETA_TUNNEL_TOKEN; implies
+                          --tunnel, forces token auth; pair with --public-url)
   --no-llm                do not load the LLM gateway
   --no-web                do not give agents web_fetch and web_search
   --searxng-url <url>     the SearXNG web_search asks

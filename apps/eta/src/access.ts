@@ -60,7 +60,9 @@ export interface AccessOptions {
   dataDir: string;
   /** The token file. Giving one turns the gate on; it is created (0600) when missing. */
   tokenFile?: string | undefined;
-  /** Other origins that may open the socket (the dev page's). */
+  /** Force the token gate on even on loopback (e.g. when exposed through a managed tunnel). */
+  requireToken?: boolean | undefined;
+  /** Other origins that may open the socket (the dev page's, `--public-url`, or active tunnel). */
   allowOrigins?: readonly string[] | undefined;
   /** Force the token gate on even on loopback (e.g. when Tailscale Serve proxies to this host). */
   forceGate?: boolean | undefined;
@@ -76,6 +78,11 @@ export interface AccessOptions {
 export interface Access {
   /** The transport's `authorize`: a `Response` refuses, `undefined` lets the request in. */
   authorize: (request: Request) => Response | undefined;
+  /**
+   * Allow an additional origin dynamically (e.g. a Quick Tunnel origin discovered after bind).
+   * Returns a callback that revokes only this grant.
+   */
+  allowOrigin: (origin: string) => () => void;
   /** The token file in use, or `undefined` when the gate is off. */
   readonly tokenFile: string | undefined;
   /** The token itself, or `undefined` when the gate is off: for the phone's connect link. */
@@ -84,8 +91,8 @@ export interface Access {
   readonly gated: boolean;
   /**
    * Turn the dynamic token gate on or off (for runtime remote exposure such as Tailscale Serve).
-   * Turning it off only clears the dynamic gate; a host gated by `--token-file` or a non-loopback
-   * listen address stays gated. Returns the active token when gated.
+   * Turning it off only clears the dynamic gate; a host gated by `requireToken`, `--token-file`,
+   * or a non-loopback listen address stays gated. Returns the active token when gated.
    */
   setDynamicGate: (enabled: boolean) => string | undefined;
   /** Replace dynamic extra allowed WebSocket origins (such as the active Tailscale HTTPS origin). */
@@ -225,10 +232,26 @@ function normalizeOrigin(raw: string): string | undefined {
 }
 
 export function createAccess(options: AccessOptions): Access {
-  const allowed = new Set(options.allowOrigins ?? []);
+  const allowed = new Map<string, number>();
+  const grantOrigin = (origin: string): (() => void) => {
+    allowed.set(origin, (allowed.get(origin) ?? 0) + 1);
+    let revoked = false;
+    return () => {
+      if (revoked) return;
+      revoked = true;
+      const remaining = (allowed.get(origin) ?? 0) - 1;
+      if (remaining <= 0) allowed.delete(origin);
+      else allowed.set(origin, remaining);
+    };
+  };
+  for (const origin of options.allowOrigins ?? []) {
+    grantOrigin(normalizeOrigin(origin) ?? origin);
+  }
   const extraAllowed = new Set<string>();
   const baseGated =
-    options.tokenFile !== undefined || !isLoopback(options.hostname);
+    options.requireToken === true ||
+    options.tokenFile !== undefined ||
+    !isLoopback(options.hostname);
   let dynamicGate = options.forceGate === true;
   let currentTokenFile: string | undefined;
   let currentToken: string | undefined;
@@ -292,6 +315,11 @@ export function createAccess(options: AccessOptions): Access {
     },
     get gated() {
       return gate !== undefined;
+    },
+    allowOrigin(origin) {
+      const normalized = normalizeOrigin(origin);
+      if (normalized === undefined) return () => undefined;
+      return grantOrigin(normalized);
     },
     setDynamicGate(enabled: boolean) {
       dynamicGate = enabled;
