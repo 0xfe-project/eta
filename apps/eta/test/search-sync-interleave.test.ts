@@ -69,7 +69,7 @@ describe("a sync that runs while the host writes the main database", () => {
       full: false,
       onBatch: () => {
         calls += 1;
-        if (calls === 1) recalled = world.timeline.recall(held.id);
+        if (calls === 1) recalled = world.timeline.recall(g, held.id);
         if (calls === 2)
           for (let i = 0; i < 4; i++) fresh.push(say(g, `fresh${i}`).id);
       },

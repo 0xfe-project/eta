@@ -128,15 +128,26 @@ describe("conversations.search", () => {
 });
 
 describe("the search thread in a host", () => {
-  it("is stopped by closing the host, so the data directory can be removed at once", async () => {
+  it("is stopped by closing the host, so the data directory can be removed", async () => {
     const dataDir = await tempDir();
     const w = await world({ dataDir, search: { startDelayMs: 0 } });
     const group = await groupWithAgent(w);
     await w.send(group.id, "a message to index before closing");
     await until(() => indexedRows(dataDir) >= 1);
     await w.host.close();
-    await rm(dataDir, { recursive: true, force: true });
-    expect(existsSync(dataDir)).toBe(false);
+    // A thread that closing had to terminate lets go of the index a moment after `close` returns,
+    // and Windows does not remove a file that is held. A thread left running holds it for its 30
+    // idle seconds, so five are enough to tell the two apart.
+    let refused: unknown;
+    await until(async () => {
+      refused = await rm(dataDir, { recursive: true, force: true }).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      return !existsSync(dataDir);
+    }, 5_000).catch(() => {
+      throw refused ?? new Error("the data directory is still there");
+    });
   });
 });
 
