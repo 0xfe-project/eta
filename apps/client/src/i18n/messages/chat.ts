@@ -219,6 +219,10 @@ export const chatMessages = {
     "Messages can contain up to 100,000 characters.",
     "每条消息最多可发 100,000 个字符。",
   ],
+  composerWaitingForUpdate: [
+    "The Host is waiting for running work to finish before it updates. Sending is paused until then; your draft stays here.",
+    "主机正在等待正在运行的工作结束，然后才会更新。在此之前发送已暂停；草稿会保留在这里。",
+  ],
   mentionAnAgent: ["Mention an agent", "提及智能体"],
   message: ["Message", "消息"],
   messageWithCount: ["Message {{name}}…", "发消息给 {{name}}…"],

@@ -591,3 +591,16 @@ export function relativeTime(at: number) {
     day: "numeric",
   });
 }
+
+/**
+ * The local Host is waiting for its running work to finish before it restarts: a new message
+ * would only keep the wait going, so the chat holds it back (#642).
+ */
+export function localHostWaitingForWork(host: ReturnType<typeof createHost>) {
+  const status = host.upgrade();
+  return (
+    !!host.address()?.local &&
+    status?.state === "running" &&
+    status.phase === "waiting"
+  );
+}

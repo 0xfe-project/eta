@@ -45,7 +45,7 @@ import {
 } from "../../components/eta-editor";
 import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
-import { useHost } from "../../services/host";
+import { localHostWaitingForWork, useHost } from "../../services/host";
 import {
   drainOutbox,
   openComposerDraft,
@@ -351,6 +351,9 @@ function ComposerBody(
     );
   }
   const state = () => out.state();
+  /** The Host is waiting for running work before it restarts: a new message would only keep it
+   * waiting, so the send is held back (the draft stays). */
+  const waitingForUpdate = () => localHostWaitingForWork(host);
   const sendable = () =>
     !limits.tooLong() &&
     !offline() &&
@@ -358,6 +361,7 @@ function ComposerBody(
     !state().uploading &&
     !state().failed &&
     !props.blocked &&
+    !waitingForUpdate() &&
     state().files <= MAX_ATTACHMENTS;
   const outgoing = () => store.value().outgoing;
   /**
@@ -510,6 +514,11 @@ function ComposerBody(
           {uiText("composerTooLong")}
         </Label>
       </If>
+      <If when={waitingForUpdate()}>
+        <Label tone="warning" variant="small">
+          {uiText("composerWaitingForUpdate")}
+        </Label>
+      </If>
       <View
         accessibilityState={{ disabled: offline() }}
         style={{
@@ -589,7 +598,10 @@ function ComposerBody(
               }
               tone="primary"
               dimDisabled={
-                state().uploading > 0 || state().failed > 0 || !!props.blocked
+                state().uploading > 0 ||
+                state().failed > 0 ||
+                !!props.blocked ||
+                waitingForUpdate()
               }
               disabled={!sendable()}
               onPress={send}
