@@ -16,6 +16,7 @@ import type { Exporter } from "./exporter";
 import type { DiagnosticsStore } from "./store";
 import { LOG_LEVELS } from "@eta/client-contracts";
 import { Args, productPlugin, publish } from "../wire";
+import { diagnosticBundle } from "./bundle";
 import { KEEP_DAYS } from "./store";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -28,6 +29,8 @@ const REPORT_WARNINGS = 50;
 export interface DiagnosticsPluginDeps {
   store: DiagnosticsStore;
   exporter: Exporter;
+  /** Where the bundle reads the backups, the database and the space from. */
+  dataDir: string;
   /** What a copied report says about the host. */
   about: () => string[];
 }
@@ -76,7 +79,10 @@ const reportLines = (entry: LogEntry): string =>
   ].join("\n");
 
 /** The host, how it came and went, the runs that failed, and its warnings: text to paste. */
-function reportOf({ store, about }: DiagnosticsPluginDeps): string {
+export function reportOf({
+  store,
+  about,
+}: Pick<DiagnosticsPluginDeps, "store" | "about">): string {
   const failed = store
     .runs({ limit: REPORT_RUNS })
     .runs.filter((run) => run.status === "failed" || run.toolErrors > 0);
@@ -149,6 +155,13 @@ export function diagnosticsPlugin(
         })),
         wire.handle("diagnostics", "report", () => ({
           result: { text: reportOf(deps) },
+        })),
+        wire.handle("diagnostics", "bundle", async () => ({
+          result: await diagnosticBundle({
+            dataDir: deps.dataDir,
+            store,
+            about: deps.about(),
+          }),
         })),
         wire.handle("diagnostics", "clear", () => {
           store.clear();

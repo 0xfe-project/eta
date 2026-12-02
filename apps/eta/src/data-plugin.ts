@@ -48,7 +48,7 @@ async function sizeOf(path: string): Promise<number> {
   return total;
 }
 
-async function spaceOf(dataDir: string): Promise<DataSpace> {
+export async function spaceOf(dataDir: string): Promise<DataSpace> {
   const names = await readdir(dataDir).catch(() => []);
   const entries = await Promise.all(
     names.map(async (name) => ({

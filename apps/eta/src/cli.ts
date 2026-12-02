@@ -41,6 +41,7 @@ export const USAGE = `Usage:
   eta-host upgrade [version]          replace this file with a release (eta-host upgrade --help)
   eta-host restore [backup --yes]     list the database backups, or put one back (eta-host restore --help)
   eta-host reset [--factory] --yes    start over, with what was there moved aside (eta-host reset --help)
+  eta-host diagnose --bundle [file]   write a diagnostics bundle to send (eta-host diagnose --help)
   eta-host --version [--json]         print the build
   eta-host --help                     print this
 
