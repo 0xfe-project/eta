@@ -692,6 +692,8 @@ export interface MachineResults {
   addresses: {
     /** Legacy tailnet address (`https://<MagicDNS>` or `http://<MagicDNS>:<port>`), or null. */
     tailnet: string | null;
+    /** Active managed tunnel HTTPS origin (`https://...`), when running with a known external URL. */
+    tunnel?: string | null;
     /** All known addresses for this host, ordered by preference (reachable remote routes first). */
     routes: MachineRouteView[];
     /** Best remotely reachable URL (`public` > `tailscale_https` > `tailnet` > `lan`), or null if loopback-only. */
@@ -919,12 +921,46 @@ export type ProjectFileContent =
       reason: "binary";
     };
 
+/** `projects.terminals.<id>` section `status`. */
+export interface ProjectTerminalStatus {
+  /** False once the shell has exited. Closing the terminal drops the target. */
+  open: boolean;
+  /** The exit status once it has exited; null while it runs or when there is none. */
+  code: number | null;
+}
+
+/** One terminal of a project, as `terminalList` says it. */
+export interface ProjectTerminalInfo {
+  terminalId: string;
+  open: boolean;
+  code: number | null;
+  startedAt: number;
+}
+
+/**
+ * `projects.terminals.<id>` event `data`: what the shell printed. `end` is where it ends, in
+ * characters since the shell started, so output already drawn from `terminalAttach` (or an event
+ * replayed on subscribe) can be told apart and dropped. Event `exit` is `{ code }`; event
+ * `reattach` says output was lost on the way (a daemon's link was down), and attaching again
+ * draws it.
+ */
+export interface ProjectTerminalData {
+  text: string;
+  end: number;
+}
+
 export const PROJECT_ACTIONS = [
   "create",
   "update",
   "files",
   "directory",
   "readFile",
+  "terminalOpen",
+  "terminalList",
+  "terminalAttach",
+  "terminalInput",
+  "terminalResize",
+  "terminalClose",
 ] as const;
 export type ProjectAction = (typeof PROJECT_ACTIONS)[number];
 
@@ -952,6 +988,27 @@ export interface ProjectArgs {
   directory: { projectId: string; path?: string; limit?: number };
   /** Read-only preview of one file inside the project, named by a relative POSIX path. */
   readFile: { projectId: string; path: string };
+  /**
+   * Open an interactive shell in the project directory, on the project's machine (this host's,
+   * or a daemon's; an SSH machine has none). It is the person's login shell, started as one. It
+   * runs until it exits or is closed: a client that goes away leaves it running, and finds it
+   * again with `terminalList`. Output is events on `projects.terminals.<terminalId>`
+   * (`ProjectTerminalData`). `cols` and `rows` default to 80×24.
+   */
+  terminalOpen: { projectId: string; cols?: number; rows?: number };
+  /** The project's terminals on its machine, newest first, ended ones included. */
+  terminalList: { projectId: string };
+  /**
+   * What the terminal kept of its output (the last 64K characters), to draw the screen again,
+   * and where that ends. An error when the terminal is gone (its machine started again).
+   */
+  terminalAttach: { terminalId: string };
+  /** Bytes for the shell, as text (keys, a paste, a reply to a query). */
+  terminalInput: { terminalId: string; data: string };
+  /** The panel changed size. Both are in cells, from 1 to 500. */
+  terminalResize: { terminalId: string; cols: number; rows: number };
+  /** End the shell. `closed` is false when it was not open. */
+  terminalClose: { terminalId: string };
 }
 export interface ProjectResults {
   /** `existed` when the machine already had a project at that path: that one is returned. */
@@ -961,6 +1018,18 @@ export interface ProjectResults {
   files: { files: string[]; truncated: boolean };
   directory: ProjectDirectoryListing;
   readFile: ProjectFileContent;
+  terminalOpen: { terminalId: string };
+  terminalList: { terminals: ProjectTerminalInfo[] };
+  terminalAttach: {
+    text: string;
+    end: number;
+    open: boolean;
+    code: number | null;
+  };
+  /** `ok` is false when that shell is not open. */
+  terminalInput: { ok: boolean };
+  terminalResize: { ok: boolean };
+  terminalClose: { closed: boolean };
 }
 export type ProjectCall = {
   [A in ProjectAction]: Omit<CallFrame, "target" | "action" | "args"> & {

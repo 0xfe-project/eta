@@ -29,13 +29,23 @@ const kept = [
   toolkit("hackernews", "Hacker News", "none"),
 ];
 
-type Mode = "ok" | "held" | "needs key" | "fails";
+type Mode =
+  | "ok"
+  | "held"
+  | "needs key"
+  | "fails"
+  | "error"
+  | "added fails"
+  | "status fails"
+  | "toolkits fails";
 
 /**
  * The connected group alone, over one host that lives as long as the page: the group can be taken
  * away and brought back (as the page does when the tab changes or the window crosses a width), and
  * what the host answers can be changed between: all, nothing at all (held), no key, or an error.
- * Gmail is connected and Hacker News was added.
+ * Gmail is connected and Hacker News was added. The last three modes are the transient failures:
+ * Composio answers that it is down, the host cannot say what was added, the host cannot say
+ * whether the source is on.
  */
 mount(() => {
   const host = createHost();
@@ -56,17 +66,25 @@ mount(() => {
       if (method === "composioConnected") {
         connectedAnswers.update((n) => n + 1);
         if (mode() === "fails") throw new Error("Composio is down");
+        if (mode() === "error")
+          return { status: "error", slugs: [] as string[] };
         return mode() === "needs key"
           ? { status: "needs_key", slugs: [] }
           : { status: "ready", slugs: ["gmail"] };
       }
-      if (method === "composioAdded") return { slugs: added };
+      if (method === "composioAdded") {
+        if (mode() === "added fails") throw new Error("Composio is down");
+        return { slugs: added };
+      }
       if (method === "composioRemove") {
         const { slug } = args as { slug: string };
         added = added.filter((one) => one !== slug);
         return { removed: true };
       }
-      if (method === "composioStatus") return { hasKey: true, enabled: true };
+      if (method === "composioStatus") {
+        if (mode() === "status fails") throw new Error("Composio is down");
+        return { hasKey: true, enabled: true };
+      }
       if (method === "composioPlugins")
         return {
           plugins: [
@@ -81,6 +99,7 @@ mount(() => {
       if (method === "composioToolkits") {
         const { slugs } = args as { slugs: string[] };
         toolkitAnswers.update((n) => n + 1);
+        if (mode() === "toolkits fails") throw new Error("Composio is down");
         return { toolkits: kept.filter((one) => slugs.includes(one.slug)) };
       }
       return undefined;
@@ -102,6 +121,19 @@ mount(() => {
             onPress={() => mode.set("needs key")}
           />
           <Button label="mode fails" onPress={() => mode.set("fails")} />
+          <Button label="mode error" onPress={() => mode.set("error")} />
+          <Button
+            label="mode added fails"
+            onPress={() => mode.set("added fails")}
+          />
+          <Button
+            label="mode status fails"
+            onPress={() => mode.set("status fails")}
+          />
+          <Button
+            label="mode toolkits fails"
+            onPress={() => mode.set("toolkits fails")}
+          />
         </View>
         <If when={visible()}>
           <ComposioConnected layout="desktop" />

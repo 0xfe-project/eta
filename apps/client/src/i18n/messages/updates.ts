@@ -62,6 +62,10 @@ export const updatesMessages = {
     "The Host is unreachable while it restarts.",
     "重启期间暂时连不上主机。",
   ],
+  updateWaitingDetail: [
+    "Waiting for work — new messages or tasks can delay it or be stopped by the restart.",
+    "正在等待工作结束——新消息或任务会拖慢更新，并可能在重启时被中断。",
+  ],
   updateScreenRollingBack: [
     "The new version didn't hold. Putting {{version}} back.",
     "新版本没能正常运行，正在换回 {{version}}。",

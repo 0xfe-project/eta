@@ -8,6 +8,7 @@ import { mount, signal, Text, UrlScheme, View, windowSize } from "nsh";
 import { Button } from "../../src/components";
 import { Conversation } from "../../src/pages/chat/conversation";
 import { createHost, Host } from "../../src/services/host";
+import { ProcessDetails } from "../../src/services/process-detail";
 
 const summary: ConversationSummary = {
   id: "group",
@@ -135,6 +136,7 @@ function Fixture() {
   const host = createHost();
   const lastSend = signal("");
   const scenario = UrlScheme.url()?.replace("eta://fixture/", "") ?? "";
+  const followsReply = scenario === "follow-reply";
   const conversationId = scenario === "captain-review" ? "captain" : "group";
   const timeline: TimelineSection | undefined =
     scenario === "empty"
@@ -148,7 +150,7 @@ function Fixture() {
             hasMore: false,
             held: [],
           }
-        : scenario === "long"
+        : scenario === "long" || followsReply
           ? {
               messages: Array.from({ length: 40 }, (_, i) =>
                 i % 2 === 0
@@ -224,6 +226,45 @@ function Fixture() {
         },
       },
     }));
+  let replyText = "";
+  function updateReply(text: string) {
+    replyText += text;
+    const reply: MessageView = {
+      ...message(41, "agent", ""),
+      status: "working",
+    };
+    host.state.update((s) => ({
+      ...s,
+      targets: {
+        ...s.targets,
+        "conversations.group": {
+          sections: {
+            timeline: {
+              hasMore: false,
+              held: [],
+              messages: [...(timeline?.messages ?? []), reply],
+            },
+            members: [{ ...summary.participants[0]!, sessionId: "ada" }],
+          },
+          revisions: {},
+          version: 0,
+        },
+        "sessions.ada": {
+          sections: {
+            core: {
+              streaming: {
+                role: "assistant",
+                timestamp: 1,
+                content: [{ type: "text", text: replyText }],
+              },
+            },
+          },
+          revisions: {},
+          version: 0,
+        },
+      },
+    }));
+  }
   // Inline insert (`conversations.send` with `into`), answered as the host does:
   // writes the user row with `data.into` into the timeline so it renders under the anchor.
   host.call = async <T,>(_target: string, action: string, args?: unknown) => {
@@ -293,17 +334,36 @@ function Fixture() {
         <If when={scenario === "held"}>
           <Button label="Deliver" onPress={deliver} />
         </If>
-        <Conversation
-          id={conversationId}
-          captain={scenario === "captain-review"}
-          rail={scenario === "short" || scenario === "long"}
-          layout={layout()}
-          onTask={noop}
-          onRelatedTask={noop}
-          onAccessLost={noop}
-          onRoutines={noop}
-          onCloseTask={noop}
-        />
+        <If when={followsReply}>
+          <Button
+            label="Start reply"
+            onPress={() => updateReply("Reply begins.")}
+          />
+          <Button
+            label="Stream more"
+            onPress={() =>
+              updateReply("\n\nThe reply keeps growing.".repeat(4))
+            }
+          />
+        </If>
+        <ProcessDetails.Provider
+          value={{
+            detail: () => (followsReply ? "brief" : "standard"),
+            set: noop,
+          }}
+        >
+          <Conversation
+            id={conversationId}
+            captain={scenario === "captain-review"}
+            rail={scenario === "short" || scenario === "long"}
+            layout={layout()}
+            onTask={noop}
+            onRelatedTask={noop}
+            onAccessLost={noop}
+            onRoutines={noop}
+            onCloseTask={noop}
+          />
+        </ProcessDetails.Provider>
         <If when={lastSend()}>
           <Text>{lastSend()}</Text>
         </If>

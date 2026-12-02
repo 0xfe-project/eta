@@ -1042,11 +1042,11 @@ export function Conversation(props: {
           />
         )}
       </If>
-      <If when={filePreview() && project()}>
-        {() => (
+      <If when={filePreview() && project() ? filePreview() : undefined}>
+        {(path) => (
           <ProjectFilePreview
             project={project()!}
-            path={filePreview()!}
+            path={path()}
             layout={props.layout}
             onMention={(path) => {
               widgetDraft.set({ conversationId: props.id, text: `@${path} ` });

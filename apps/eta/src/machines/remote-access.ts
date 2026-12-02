@@ -187,6 +187,7 @@ export interface RemoteAccessOptions {
   port: () => number;
   hostId: () => string | undefined;
   publicUrl?: string | undefined;
+  tunnelUrl?: (() => string | undefined) | undefined;
   tailscale?: Tailscale | undefined;
   access?: Access | undefined;
   initialEnabled?: boolean | undefined;
@@ -203,6 +204,7 @@ export class RemoteAccess {
   readonly #port: () => number;
   readonly #hostId: () => string | undefined;
   readonly #explicitPublicUrl: string | undefined;
+  readonly #tunnelUrl: (() => string | undefined) | undefined;
   readonly #tailscale: Tailscale | undefined;
   readonly #access: Access | undefined;
   readonly #probe: TailscaleProbe;
@@ -227,6 +229,7 @@ export class RemoteAccess {
     this.#port = options.port;
     this.#hostId = options.hostId;
     this.#explicitPublicUrl = normalizeHttpOrigin(options.publicUrl);
+    this.#tunnelUrl = options.tunnelUrl;
     this.#tailscale = options.tailscale;
     this.#access = options.access;
     this.#probe =
@@ -344,13 +347,17 @@ export class RemoteAccess {
     );
   }
 
+  #activeTunnelUrl(): string | undefined {
+    return normalizeHttpOrigin(this.#tunnelUrl?.());
+  }
+
   /**
    * Best default URL for daemon enrollment / SSH install when no explicit URL was passed.
    *
    * On non-loopback binds this preserves direct tailnet / bound HTTP addressing so Tailscale
    * `whois` own-node identification keeps working (Tailscale Serve proxies from 127.0.0.1).
-   * On loopback binds, falls back to `--public-url` or active Tailscale Serve so remote daemons
-   * get a reachable address instead of `127.0.0.1`.
+   * On loopback binds, falls back to `--public-url`, active Tailscale Serve, or active managed
+   * tunnel so remote daemons get a reachable address instead of `127.0.0.1`.
    */
   async defaultDaemonUrl(): Promise<string> {
     const port = this.#port();
@@ -359,6 +366,7 @@ export class RemoteAccess {
       return (
         this.#explicitPublicUrl ??
         this.#activeUrl ??
+        this.#activeTunnelUrl() ??
         boundFallbackUrlOf(bound, port)
       );
     }
@@ -844,6 +852,18 @@ export class RemoteAccess {
       });
     }
 
+    // 2b. Active managed tunnel (e.g. Cloudflare Quick Tunnel; skipped if already added as --public-url)
+    const tunnel = this.#activeTunnelUrl();
+    if (tunnel !== undefined) {
+      const tunnelHost = new URL(tunnel).hostname;
+      addRoute({
+        kind: "public",
+        url: tunnel,
+        label: "Cloudflare Tunnel",
+        reachable: !isLoopbackHost(tunnelHost),
+      });
+    }
+
     // 3. Direct tailnet HTTP (MagicDNS preferred when listening on tailnet or wildcard)
     let hasTailnetRoute = false;
     if (
@@ -952,6 +972,7 @@ export class RemoteAccess {
 
     return {
       tailnet,
+      ...(tunnel === undefined ? {} : { tunnel }),
       routes,
       preferredUrl,
       listeningHost: bound,

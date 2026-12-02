@@ -6,11 +6,13 @@
  * the one that exists. A project has no steward: that is each group's own (`conversations`).
  */
 import type { ProjectView } from "@eta/client-contracts";
+import type { WindowsPtyLoader } from "@eta/daemon";
 import type { MachineHub } from "../machines/hub";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { MachinePlaces } from "../places/on-machine";
 import type { PlaceStore } from "../places/store";
 import type { ProjectRecord, ProjectStore } from "./store";
+import { terminalSize } from "@eta/daemon";
 import { PlaceError } from "@eta/places";
 import { transportOn } from "../machines/shell";
 import { wireFailure } from "../places/on-machine";
@@ -22,6 +24,7 @@ import {
   listProjectFiles,
   readProjectFile,
 } from "./files";
+import { ProjectTerminals } from "./terminals";
 
 export interface ProjectsDeps {
   machines: MachineStore;
@@ -32,6 +35,8 @@ export interface ProjectsDeps {
   /** Paths are the machine's: `~`, drives and backslashes are answered there. */
   onMachine: MachinePlaces;
   changed: () => void;
+  /** Where `node-pty` comes from on Windows (`./windows-pty.ts`). */
+  windowsPty?: WindowsPtyLoader | undefined;
 }
 
 export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
@@ -68,6 +73,13 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
   return productPlugin(
     "projects",
     ({ wire }) => {
+      // A person's shell, not a session tool: nothing an agent can call.
+      const terminals = new ProjectTerminals({
+        wire,
+        hub: deps.hub,
+        machine: (id) => machines.get(id),
+        windowsPty: deps.windowsPty,
+      });
       const offs = [
         publish(
           wire,
@@ -177,8 +189,87 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
             ),
           };
         }),
+
+        // A person at the keyboard, not an agent. These stay out of the queue so a key is not
+        // stuck behind another call. The shell runs on the project's machine: this one, or a
+        // daemon's; an SSH machine has none (`ProjectTerminals`).
+        wire.handle(
+          "projects",
+          "terminalOpen",
+          async (call) => {
+            const args = new Args(call);
+            const project = existing(args.string("projectId"));
+            const size = terminalSize(
+              args.optionalInteger("cols"),
+              args.optionalInteger("rows"),
+            );
+            return { result: await terminals.open(project, size) };
+          },
+          { unordered: true },
+        ),
+        wire.handle(
+          "projects",
+          "terminalList",
+          async (call) => {
+            const project = existing(new Args(call).string("projectId"));
+            return { result: await terminals.list(project) };
+          },
+          { unordered: true },
+        ),
+        wire.handle(
+          "projects",
+          "terminalAttach",
+          async (call) => ({
+            result: await terminals.attach(new Args(call).string("terminalId")),
+          }),
+          { unordered: true },
+        ),
+        wire.handle(
+          "projects",
+          "terminalInput",
+          async (call) => {
+            const args = new Args(call);
+            // `string` rejects a blank value, and Enter is a newline. The field
+            // has to be present; what it contains, including whitespace, is the key.
+            const data = args.optionalString("data");
+            if (data === undefined)
+              throw new Error("projects.terminalInput needs data");
+            return {
+              result: await terminals.input(args.string("terminalId"), data),
+            };
+          },
+          { unordered: true },
+        ),
+        wire.handle(
+          "projects",
+          "terminalResize",
+          async (call) => {
+            const args = new Args(call);
+            const size = terminalSize(
+              args.integer("cols"),
+              args.integer("rows"),
+            );
+            return {
+              result: await terminals.resize(
+                args.string("terminalId"),
+                size.cols,
+                size.rows,
+              ),
+            };
+          },
+          { unordered: true },
+        ),
+        wire.handle(
+          "projects",
+          "terminalClose",
+          async (call) => ({
+            result: await terminals.close(new Args(call).string("terminalId")),
+          }),
+          { unordered: true },
+        ),
       ];
       return () => {
+        terminals.dispose();
         for (const off of offs.splice(0)) off();
       };
     },

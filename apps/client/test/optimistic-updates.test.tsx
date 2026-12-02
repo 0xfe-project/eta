@@ -26,14 +26,18 @@ test("plugin switches (compact, full, Composio) and steward picker update optimi
   await app.press("label:Mode: succeed");
 
   // 1. Compact plugin switch: flips immediately, rolls back on error, retries via toast.
-  await app.press("label:Enabled >> nth=0");
-  expect(app.accessibility("label:Enabled >> nth=0")?.checked).toBe("false");
+  await app.press("label:Enabled: compact-plugin");
+  expect(app.accessibility("label:Enabled: compact-plugin")?.checked).toBe(
+    "false",
+  );
   expectNoInlineStatus(app);
   await app.clock!.runFor(350);
   expectNoInlineStatus(app);
 
   await app.press("label:Reject");
-  expect(app.accessibility("label:Enabled >> nth=0")?.checked).toBe("true");
+  expect(app.accessibility("label:Enabled: compact-plugin")?.checked).toBe(
+    "true",
+  );
   expect(app.shows("id:toast")).toBe(true);
   expect(app.texts()).toContain("Couldn’t save");
   expect(app.texts()).toContain("Host rejected");
@@ -42,38 +46,42 @@ test("plugin switches (compact, full, Composio) and steward picker update optimi
 
   await app.press("label:Mode: fail");
   await app.press("id:toast >> label:Retry");
-  expect(app.accessibility("label:Enabled >> nth=0")?.checked).toBe("false");
+  expect(app.accessibility("label:Enabled: compact-plugin")?.checked).toBe(
+    "false",
+  );
   expectNoInlineStatus(app);
   await app.clock!.runFor(350);
   expectNoInlineStatus(app);
   await app.press("label:Resolve");
-  expect(app.accessibility("label:Enabled >> nth=0")?.checked).toBe("false");
+  expect(app.accessibility("label:Enabled: compact-plugin")?.checked).toBe(
+    "false",
+  );
   expectNoInlineStatus(app);
 
   // 2. Full plugin switch: updates caption immediately, rolls back on error, retries via toast.
   await app.press("label:Mode: succeed");
-  await app.press("label:Enabled >> nth=1");
-  expect(app.accessibility("label:Enabled >> nth=1")?.checked).toBe("false");
+  await app.press("label:Enabled: github");
+  expect(app.accessibility("label:Enabled: github")?.checked).toBe("false");
   expect(app.shows("id:plugin-full >> text:Off for all agents")).toBe(true);
   expectNoInlineStatus(app);
   await app.clock!.runFor(350);
   expectNoInlineStatus(app);
 
   await app.press("label:Reject");
-  expect(app.accessibility("label:Enabled >> nth=1")?.checked).toBe("true");
+  expect(app.accessibility("label:Enabled: github")?.checked).toBe("true");
   expect(app.shows("id:plugin-full >> text:Off for all agents")).toBe(false);
   expect(app.shows("id:toast >> label:Retry")).toBe(true);
   expectNoInlineStatus(app);
 
   await app.press("label:Mode: fail");
   await app.press("id:toast >> label:Retry");
-  expect(app.accessibility("label:Enabled >> nth=1")?.checked).toBe("false");
+  expect(app.accessibility("label:Enabled: github")?.checked).toBe("false");
   expect(app.shows("id:plugin-full >> text:Off for all agents")).toBe(true);
   expectNoInlineStatus(app);
   await app.clock!.runFor(350);
   expectNoInlineStatus(app);
   await app.press("label:Resolve");
-  expect(app.accessibility("label:Enabled >> nth=1")?.checked).toBe("false");
+  expect(app.accessibility("label:Enabled: github")?.checked).toBe("false");
   expectNoInlineStatus(app);
 
   // 3. Composio plugin switch: flips its caption, rolls back on error, retries via toast.

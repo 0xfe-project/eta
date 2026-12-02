@@ -1,4 +1,11 @@
+import type { AccessibilityNode } from "nsh/test";
 import { expect, open, test } from "nsh/test";
+
+function hasRole(node: AccessibilityNode | null, role: string): boolean {
+  if (!node) return false;
+  if (node.role === role) return true;
+  return node.children.some((child) => hasRole(child, role));
+}
 
 test("the Settings button of a card opens its servers and headers, with the Authorization default", async () => {
   const app = await open("./fixtures/plugins-installed.tsx", {
@@ -19,10 +26,42 @@ test("a click on the card body opens the same panel; the switch does not", async
     width: 1100,
     height: 800,
   });
-  await app.press("label:Enabled >> nth=1");
+  await app.press("label:Enabled: off-plugin");
   expect(app.shows("Settings · ")).toBe(false);
   await app.press("label:remote-plugin");
   expect(app.shows("Settings · remote-plugin")).toBe(true);
+});
+
+test("each plugin card's switch says which plugin it belongs to", async () => {
+  const app = await open("./fixtures/plugins-installed.tsx", {
+    width: 1100,
+    height: 800,
+  });
+  // Two cards, two switches: each names its own plugin, so a screen reader tells them apart.
+  expect(app.count("label:Enabled: on-plugin")).toBe(1);
+  expect(app.count("label:Enabled: off-plugin")).toBe(1);
+  expect(app.count("label:Enabled: remote-plugin")).toBe(1);
+});
+
+test("a plugin card's action controls are not nested inside its body button", async () => {
+  const app = await open("./fixtures/plugins-installed.tsx", {
+    width: 1100,
+    height: 800,
+  });
+  const card = app.accessibility("label:remote-plugin");
+  expect(card?.role).toBe("button");
+  expect(card?.children.some((child) => hasRole(child, "button"))).toBe(false);
+
+  const gitApp = await open("./fixtures/plugins-installed-source.tsx", {
+    width: 1100,
+    height: 800,
+  });
+  const gitCard = gitApp.accessibility("label:git-plugin");
+  expect(gitCard?.role).toBe("button");
+  expect(gitCard?.children.some((child) => hasRole(child, "button"))).toBe(
+    false,
+  );
+  expect(gitApp.shows("label:Source for git-plugin")).toBe(true);
 });
 
 test("a host too old to send headers says so instead of hiding the editor", async () => {
@@ -286,6 +325,22 @@ test("Sign in with Cursor: starts, notes the days left, and tests again", async 
       "Signed in to Cursor; testing again · About 60 days of validity left (read from the credential, not checked); after that, sign in again",
     ),
   ).toBe(true);
+});
+
+test("closing the servers dialog stops the Cursor login poll", async () => {
+  const app = await open("./fixtures/plugins-installed.tsx", {
+    width: 1100,
+    height: 900,
+  });
+  await app.press("label:cursor-new-plugin");
+  await app.press("label:Sign in with Cursor account");
+  // The first status poll must be in flight before the dialog closes, or there is nothing to stop.
+  await app.waitFor("text:cursor-status:1");
+  await app.press("label:Close");
+  await new Promise((resolve) => setTimeout(resolve, 1300));
+  // The poll that was in flight answers once; the next tick never fires.
+  expect(app.shows("text:cursor-status:1")).toBe(true);
+  expect(app.shows("text:cursor-status:2")).toBe(false);
 });
 
 test("with no saved sign-in, a Cursor server still offers the Cursor sign-in, and no token buttons", async () => {

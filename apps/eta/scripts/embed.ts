@@ -32,7 +32,23 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 
 /** The directories whose files are unpacked; `resources.ts` names their directories by digest. */
-const UNPACKED = ["cpa"];
+const UNPACKED = ["cpa", "pty"];
+
+/**
+ * What a Windows host carries of `node-pty` (`apps/eta/src/projects/windows-pty.ts`): its code,
+ * and this platform's prebuilt addons with the ConPTY they load. Not the debug symbols (`.pdb`,
+ * 30 MB), the other platforms' builds, the sources, or the copy under `third_party`.
+ */
+export function ptyFiles(dir: string, platform: string): EmbeddedFile[] {
+  const prebuilds = `prebuilds/${platform}/`;
+  return filesIn(dir, "pty").filter(({ name }) => {
+    const path = name.slice("pty/".length);
+    if (path === "package.json" || path === "LICENSE") return true;
+    if (path.startsWith("lib/"))
+      return path.endsWith(".js") && !path.endsWith(".test.js");
+    return path.startsWith(prebuilds) && !path.endsWith(".pdb");
+  });
+}
 
 /**
  * CLIProxyAPI is 78 MB of Go and comes to 20.3 MB at 19 (22.8 at 9, 20.0 at 22). It takes 40
@@ -194,6 +210,8 @@ export async function writeEmbedded(options: {
   daemonManifest: string;
   /** CLIProxyAPI for this platform, and `cpa-launcher` where there is one; embedded compressed. */
   cpa: readonly string[];
+  /** `node-pty`'s files, on Windows, where a terminal needs them (`ptyFiles`). */
+  pty?: readonly EmbeddedFile[];
   /** Where compressed files are kept between builds; beside `out` by default. */
   cache?: string;
 }): Promise<string[]> {
@@ -211,6 +229,7 @@ export async function writeEmbedded(options: {
     ...filesIn(join(eta, "src", "migrations"), "migrations"),
     ...pageFiles(options.web),
     ...cpa,
+    ...(options.pty ?? []),
     { name: "daemon/manifest.json", path: options.daemonManifest },
   ];
   const digests = Object.fromEntries(
