@@ -132,6 +132,7 @@ import { Plugins } from "./plugins/service";
 import { pluginSessionTools } from "./plugins/tools";
 import { projectsPlugin } from "./projects/plugin";
 import { ProjectStore } from "./projects/store";
+import { windowsPty } from "./projects/windows-pty";
 import {
   EtaEventBus,
   EtaEventsTriggerProvider,
@@ -375,6 +376,8 @@ export function createProduct(options: {
   artifactLimits?: Partial<SiteLimits> | undefined;
   /** The address the user's browser reaches the host at, for MCP sign-in callbacks. */
   publicUrl?: string | undefined;
+  /** The host's active managed tunnel HTTPS URL, when running and known. */
+  tunnelUrl?: (() => string | undefined) | undefined;
   /** The host's access gate, when managed by `startHost`. */
   access?: Access | undefined;
   /** The token the gate asks for, when there is a gate (fallback when `access` is omitted). */
@@ -759,6 +762,7 @@ export function createProduct(options: {
     port: () => running?.server.port ?? 0,
     hostId: () => machines.primary()?.id,
     publicUrl: options.publicUrl,
+    tunnelUrl: options.tunnelUrl,
     tailscale: options.tailscale,
     access: options.access,
     initialEnabled: options.tailscaleServe?.enabled,
@@ -2053,7 +2057,14 @@ export function createProduct(options: {
       server.mount(
         "projects",
         projectsPlugin(
-          { ...shared, hub, places: placeStore, onMachine, changed },
+          {
+            ...shared,
+            hub,
+            places: placeStore,
+            onMachine,
+            changed,
+            windowsPty: windowsPty(dataDir),
+          },
           applied("projects"),
         ),
       );

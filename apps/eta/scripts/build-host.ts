@@ -32,7 +32,9 @@
  * The cpajs platform packages are external to the bundle: their table names every platform, the
  * install has one, and the compiled host is handed its binary by path instead. `@cpajs/cpa-lite`
  * is `@cpajs/cpa`'s code, so its table names the full build's packages (`@cpajs/<platform>`) as
- * well as the lite ones it installs (`@cpajs/lite-<platform>`).
+ * well as the lite ones it installs (`@cpajs/lite-<platform>`). `node-pty` is external too: it is
+ * a native addon loaded only on Windows, and a compile must not try to pack the `.node` into the
+ * one file.
  */
 import {
   cpSync,
@@ -47,7 +49,7 @@ import process from "node:process";
 import { parseUpstream } from "@eta/releases";
 import { $ } from "bun";
 import { bunExecutable } from "./bun-executable";
-import { writeEmbedded } from "./embed";
+import { ptyFiles, writeEmbedded } from "./embed";
 import { thirdPartyNotices } from "./notices";
 
 const root = resolve(import.meta.dir, "../../..");
@@ -115,11 +117,27 @@ const server = (await import(
 const cpa = server.resolveBinary().path;
 const launcher = join(dirname(cpa), "cpa-launcher");
 
+// A Windows terminal runs in ConPTY through `node-pty`, which a compiled host carries and
+// unpacks: there is no `node_modules` beside it to load the addon from. POSIX uses Bun's own PTY.
+const pty =
+  process.platform === "win32"
+    ? ptyFiles(
+        dirname(
+          Bun.resolveSync(
+            "node-pty/package.json",
+            resolve(app, "..", "daemon"),
+          ),
+        ),
+        `${process.platform}-${process.arch}`,
+      )
+    : [];
+
 const entries = await writeEmbedded({
   out: join(app, "out", "embed"),
   web,
   daemonManifest: join(daemons, "manifest.json"),
   cpa: existsSync(launcher) ? [cpa, launcher] : [cpa],
+  pty,
 });
 
 const externals = [
@@ -135,6 +153,7 @@ const externals = [
   "--external",
   `@cpajs/lite-${os}-*`,
 ]);
+externals.push("--external", "node-pty");
 const upstream = process.env.ETA_HOST_UPSTREAM?.trim();
 const defines = [
   `ETA_HOST_VERSION=${JSON.stringify(version)}`,

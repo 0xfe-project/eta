@@ -141,6 +141,11 @@ export class WireService extends Service implements WireApi {
    * panel can say what happened before it arrived instead of starting blank.
    */
   readonly ringOf: (target: string, filter?: string) => EventFrame[];
+  /**
+   * Let go of what a target that is gone for good sent: its ring of events. A target named once
+   * (a terminal, by its id) would otherwise keep its last events for as long as the process runs.
+   */
+  readonly forget: (target: string) => void;
 
   constructor(ctx: Context, options: WireServiceOptions = {}) {
     super(ctx, "wire");
@@ -268,6 +273,10 @@ export class WireService extends Service implements WireApi {
       }
     };
     this.ringOf = (target, filter) => ringFor(target).tail(filter);
+    this.forget = (target) => {
+      rings.delete(target);
+      lastAt.delete(target);
+    };
     this.descriptors = () => registry.descriptors();
     this.targets = () => registry.targets();
     this.snapshot = (target) => registry.snapshot(target);
