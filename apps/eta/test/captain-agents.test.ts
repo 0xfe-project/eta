@@ -424,10 +424,9 @@ describe("what a proposal is refused for", () => {
     ];
     // Every case gets a name of its own, so only the name cases are about the name.
     for (const [fields, reason] of refused)
-      await expect(
-        propose({ name: "Another", ...fields }),
-        JSON.stringify(fields),
-      ).rejects.toThrow(reason);
+      await expect(propose({ name: "Another", ...fields })).rejects.toThrow(
+        reason,
+      );
     expect(counts(w)).toEqual(start);
     expect(w.host.product.captain.store.operations()).toEqual([]);
     // Not even a card: a refused proposal is not recorded at all.

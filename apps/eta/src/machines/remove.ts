@@ -11,7 +11,7 @@ import type {
   MachineRemovePreview,
   MachineRemoveResult,
 } from "@eta/client-contracts";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { AcpService } from "../acp/service";
 import type { AgentRecord, AgentStore } from "../agents/store";
 import type { AttachmentStore } from "../conversations/attachments";

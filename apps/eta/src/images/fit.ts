@@ -2,7 +2,7 @@
  * Fitting an image into a byte limit, with the runtime's own `Bun.Image`: shared by the attachments a
  * model is given and the logos the host keeps.
  */
-import type { Buffer } from "node:buffer";
+import { Buffer } from "node:buffer";
 import { Image } from "xmas:image";
 
 /** How much of its width and height an image keeps, in turn, until it fits (1: re-encoded only). */
@@ -77,7 +77,8 @@ export async function fitImage(
           ? image.webp({ quality: SHRINK_QUALITY })
           : image.png()
     ).buffer();
-    if (encoded.byteLength <= limit) return { mime: out, bytes: encoded };
+    if (encoded.byteLength <= limit)
+      return { mime: out, bytes: Buffer.from(encoded) };
     smallest = Math.min(smallest, encoded.byteLength);
   }
   throw new Error(

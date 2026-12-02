@@ -24,7 +24,7 @@ import type {
  * That is all this class is; the rows are `store.ts`, the cards `cards.ts`, and what the graph of
  * dependencies means is `graph.ts`, which the board asks and never second-guesses.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { AgentStore } from "../agents/store";
 import type { AttachmentStore } from "../conversations/attachments";
 import type { ConversationStore } from "../conversations/store";

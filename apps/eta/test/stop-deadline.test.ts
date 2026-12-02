@@ -115,7 +115,7 @@ describe("a run that does not stop when told to", () => {
     expect(ended.status).toBe("stopped");
 
     late.open();
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise<void>((resolve) => setTimeout(resolve, 200));
     const after = w.row(group.id, reply.id)!;
     expect(after.status).toBe("stopped");
     expect(after.text).not.toContain("too late");

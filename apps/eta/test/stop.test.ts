@@ -1,4 +1,5 @@
 /** The stop channel over a real socket, which is what a Windows named pipe is to this code. */
+import type { ProcessEnv } from "node:process";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,7 +25,7 @@ const send = (path: string): Promise<void> =>
 describe("the stop channel", () => {
   it("is a SIGTERM to whoever handles one, and leaves the environment", async () => {
     const path = join(tmpdir(), `eta-stop-${process.pid}.sock`);
-    const env: NodeJS.ProcessEnv = { ETA_STOP_PIPE: path };
+    const env: ProcessEnv = { ETA_STOP_PIPE: path };
     const stopped = new Promise<void>((resolve) => {
       const handler = () => resolve();
       handlers.push(handler);
@@ -32,13 +33,13 @@ describe("the stop channel", () => {
     });
     listenForStop(env);
     expect(env.ETA_STOP_PIPE).toBeUndefined();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
     await send(path);
     await stopped;
   });
 
   it("is not there unless a service shell asked for it", () => {
-    const env: NodeJS.ProcessEnv = {};
+    const env: ProcessEnv = {};
     listenForStop(env);
     expect(env).toEqual({});
   });

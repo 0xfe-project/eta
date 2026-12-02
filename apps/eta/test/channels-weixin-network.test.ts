@@ -4,43 +4,37 @@
  * environment, and `web.privateNetwork` (closed by default, read again for each request once the user opens it).
  * The library's own address checks are not run here: they are the same ones Telegram's tests reach.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { AppError } from "@searxng-js/sex-egress";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { world } from "./support/world";
 
-const sent = vi.hoisted(() => ({
+const sent = {
   calls: [] as { url: string; init: Record<string, any> }[],
   /** When set, every request is refused the way the library refuses a private address. */
   blocked: false,
-}));
+};
 
-vi.mock("@searxng-js/sex-egress", async (importOriginal) => {
-  const original =
-    await importOriginal<typeof import("@searxng-js/sex-egress")>();
+const fakeSafeFetch = (async (url: string, init: Record<string, any>) => {
+  sent.calls.push({ url, init });
+  if (sent.blocked)
+    throw new AppError("PRIVATE_NETWORK_BLOCKED", "blocked", {
+      host: new URL(url).hostname,
+      address: "10.0.0.1",
+      reason: "private",
+    });
+  const endpoint = new URL(url).pathname.split("/").at(-1);
+  const body =
+    endpoint === "get_bot_qrcode"
+      ? {
+          qrcode: "QR",
+          qrcode_img_content: "https://liteapp.weixin.qq.com/q/1",
+        }
+      : { ret: 0, msgs: [], get_updates_buf: "buf-1" };
   return {
-    ...original,
-    safeFetch: async (url: string, init: Record<string, any>) => {
-      sent.calls.push({ url, init });
-      if (sent.blocked)
-        throw new original.AppError("PRIVATE_NETWORK_BLOCKED", "blocked", {
-          host: new URL(url).hostname,
-          address: "10.0.0.1",
-          reason: "private",
-        });
-      const endpoint = new URL(url).pathname.split("/").at(-1);
-      const body =
-        endpoint === "get_bot_qrcode"
-          ? {
-              qrcode: "QR",
-              qrcode_img_content: "https://liteapp.weixin.qq.com/q/1",
-            }
-          : { ret: 0, msgs: [], get_updates_buf: "buf-1" };
-      return {
-        status: 200,
-        body: new TextEncoder().encode(JSON.stringify(body)),
-      };
-    },
+    status: 200,
+    body: new TextEncoder().encode(JSON.stringify(body)),
   };
-});
+}) as unknown as typeof import("@searxng-js/sex-egress").safeFetch;
 
 const TOKEN = "wx-bot-token-SECRET-0123456789abcdef";
 const BASE = "https://ilinkbot.weixin.qq.com";
@@ -76,6 +70,7 @@ async function setup() {
       timer: false,
       now: () => clock.now,
       backoffBaseMs: 1_000,
+      safeFetch: fakeSafeFetch,
       weixin: { longPollMs: 50, probeMs: 50 },
     },
   });

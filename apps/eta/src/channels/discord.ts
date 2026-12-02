@@ -54,6 +54,7 @@ import type {
   ChannelMessage,
   ChannelPoll,
 } from "./adapter";
+import { Buffer } from "node:buffer";
 import process from "node:process";
 import {
   ChannelAuthError,
@@ -217,7 +218,14 @@ export function createDiscordAdapter(
   const longPollMs = options.longPollMs ?? DEFAULT_LONG_POLL_MS;
   const connect =
     options.connect ??
-    ((url: string) => new WebSocket(url) as unknown as DiscordSocket);
+    ((url: string) => {
+      const Impl = (
+        globalThis as unknown as {
+          WebSocket: new (url: string) => DiscordSocket;
+        }
+      ).WebSocket;
+      return new Impl(url);
+    });
   return {
     platform: "discord",
     name: "Discord",
@@ -415,7 +423,7 @@ export function createDiscordAdapter(
           );
           form.append(
             "files[0]",
-            new Blob([file.bytes], { type: file.contentType }),
+            new Blob([Buffer.from(file.bytes)], { type: file.contentType }),
             file.name,
           );
           await call<unknown>(

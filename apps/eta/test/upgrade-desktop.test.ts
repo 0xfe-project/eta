@@ -2,6 +2,7 @@
  * The desktop app as the host's service, from the host's side: what it is asked over the app's
  * port, and the host that already serves a data directory.
  */
+import type { ProcessEnv } from "node:process";
 import type { ServiceStatus } from "@eta/daemon";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -15,22 +16,19 @@ import {
   takeDesktopShell,
 } from "../src/upgrade/desktop";
 import { tempDir } from "./support/host";
+import { startTestServer } from "./support/http-server";
 
 /** The app's port, remembering what it was asked. */
-function fakeApp(state: Record<string, unknown>) {
+async function fakeApp(state: Record<string, unknown>) {
   const asked: { path: string; body: unknown; auth: string | null }[] = [];
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    async fetch(request) {
-      const { pathname } = new URL(request.url);
-      const auth = request.headers.get("authorization");
-      const body: unknown =
-        request.method === "POST" ? await request.json() : undefined;
-      asked.push({ path: pathname, body, auth });
-      if (auth !== "Bearer t0ken") return new Response("no", { status: 401 });
-      return Response.json(pathname === "/service" ? state : { ok: true });
-    },
+  const server = await startTestServer(async (request) => {
+    const { pathname } = new URL(request.url);
+    const auth = request.headers.get("authorization");
+    const body: unknown =
+      request.method === "POST" ? await request.json() : undefined;
+    asked.push({ path: pathname, body, auth });
+    if (auth !== "Bearer t0ken") return new Response("no", { status: 401 });
+    return Response.json(pathname === "/service" ? state : { ok: true });
   });
   return { asked, server, shell: { url: server.url.origin, token: "t0ken" } };
 }
@@ -42,7 +40,7 @@ afterEach(() => {
 
 describe("the app's address", () => {
   it("is taken out of the environment: what the host starts does not get it", () => {
-    const env: NodeJS.ProcessEnv = {
+    const env: ProcessEnv = {
       [DESKTOP_SERVICE_ENV]: "http://127.0.0.1:1",
       [DESKTOP_SERVICE_TOKEN_ENV]: "secret",
       OTHER: "kept",
@@ -64,7 +62,7 @@ describe("the app as a service", () => {
   });
 
   it("says what the app says, and asks it to stop and start the host", async () => {
-    const app = fakeApp({
+    const app = await fakeApp({
       program: "/home/u/.eta/desktop/host/eta-host",
       port: 1,
       running: true,
@@ -74,12 +72,12 @@ describe("the app as a service", () => {
     servers.push(app.server);
     const service = await desktopService(app.shell);
     expect(service?.program).toBe("/home/u/.eta/desktop/host/eta-host");
-    expect(await service?.status()).toEqual<ServiceStatus>({
+    expect(await service?.status()).toEqual({
       running: true,
       crashed: false,
       restarting: false,
       pid: 42,
-    });
+    } satisfies ServiceStatus);
     await service?.stop();
     await service?.start();
     expect(app.asked.map((call) => call.path)).toEqual([
@@ -94,7 +92,7 @@ describe("the app as a service", () => {
   });
 
   it("is an error when the app refuses, not a host that is down", async () => {
-    const app = fakeApp({});
+    const app = await fakeApp({});
     servers.push(app.server);
     await expect(
       desktopService({ ...app.shell, token: "wrong" }),
@@ -102,7 +100,7 @@ describe("the app as a service", () => {
   });
 
   it("hands the worker to the app with what it passes along", async () => {
-    const app = fakeApp({});
+    const app = await fakeApp({});
     servers.push(app.server);
     const runner = desktopRunner(app.shell);
     process.env.ETA_TEST_PASSED = "yes";

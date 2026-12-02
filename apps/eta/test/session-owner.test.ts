@@ -9,7 +9,7 @@ const conversation = (conversationId: string) => ({
 });
 const task = (taskId?: string) => ({ kind: "task", taskId });
 
-it.each([
+it.each<[string | undefined, unknown, string | undefined]>([
   ["c1", conversation("c1"), "c1"],
   [owner.taskKey("t1"), task("t1"), "c1"],
   // A mentioned agent's session is the task's; the task is the first segment.
@@ -31,10 +31,10 @@ it.each([
   ["routine:task:1", { kind: "routine", runId: "task:1" }, undefined],
   // Only a prefix at the very start counts.
   ...["my-task:1", "xroutine:1", " task:1", "Task:1", "task-runner"].map(
-    (id) => [id, conversation(id), id] as const,
+    (id): [string, unknown, string] => [id, conversation(id), id],
   ),
   [undefined, undefined, undefined],
-] as const)("%s", (key, expected, counted) => {
+])("%s", (key, expected, counted) => {
   const found = owner.ownerOf(key, taskOfRun);
   expect(found).toEqual(expected);
   expect(owner.heldIn(key)).toBe(found?.kind ?? "conversation");

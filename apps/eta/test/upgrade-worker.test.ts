@@ -27,6 +27,7 @@ import { upgradeHost } from "../src/upgrade/upgrade";
 import { cancelWorker, followWorker, startWorker } from "../src/upgrade/worker";
 import { connect } from "./support/client";
 import { tempDir, testHost } from "./support/host";
+import { startTestServer } from "./support/http-server";
 
 const quiet = () => undefined;
 const busy = { kind: "task", number: 45, name: "x" } as const;
@@ -258,7 +259,7 @@ describe("following the worker", () => {
     const lines: string[] = [];
     const following = followWorker(dir, "u1", (l) => lines.push(l), quiet, 1);
     writer.log("one");
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise<void>((resolve) => setTimeout(resolve, 10));
     writer.log("two");
     writer.finish("done");
     expect(await following).toBe(0);
@@ -458,18 +459,15 @@ describe("the update button's target", () => {
         { tag_name: "v1.2.0-beta.2", prerelease: true },
         { tag_name: "v1.1.0", prerelease: false },
       ];
-      const api = Bun.serve({
-        port: 0,
-        fetch(request) {
-          const { pathname } = new URL(request.url);
-          if (pathname === "/repo/releases/latest")
-            return Response.json({ ...listed[0], assets: [] });
-          if (pathname === "/repo/releases")
-            return Response.json(
-              listed.map((release) => ({ ...release, assets: [] })),
-            );
-          return new Response("not found", { status: 404 });
-        },
+      const api = await startTestServer((request) => {
+        const { pathname } = new URL(request.url);
+        if (pathname === "/repo/releases/latest")
+          return Response.json({ ...listed[0], assets: [] });
+        if (pathname === "/repo/releases")
+          return Response.json(
+            listed.map((release) => ({ ...release, assets: [] })),
+          );
+        return new Response("not found", { status: 404 });
       });
       try {
         const dataDir = await tempDir();
@@ -735,7 +733,7 @@ describe("the update button's target", () => {
     });
   });
 
-  it.each([
+  it.each<[string, Record<string, unknown>]>([
     ["source", { compiled: false }],
     [
       "no-service",

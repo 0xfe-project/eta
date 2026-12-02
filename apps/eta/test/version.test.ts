@@ -13,7 +13,6 @@ const host = (args: string[], home: string) =>
   spawnSync(process.execPath, [MAIN, ...args], {
     encoding: "utf8",
     env: { ...process.env, HOME: home },
-    timeout: 30_000,
   });
 
 describe("eta-host --version", () => {
@@ -22,7 +21,6 @@ describe("eta-host --version", () => {
     const run = spawnSync(process.execPath, [MAIN, "--version"], {
       encoding: "utf8",
       env: { ...process.env, HOME: home },
-      timeout: 30_000,
     });
     expect(run.stdout.trim()).toBe("eta-host dev");
     expect(run.status).toBe(0);
@@ -87,7 +85,7 @@ describe("eta-host --help", () => {
 });
 
 describe("what the host does not know", () => {
-  it.each([
+  it.each<[string[], string]>([
     [["--nope"], "Unknown option '--nope'"],
     [["nope"], "Unexpected argument 'nope'"],
     [["--port"], "--port"],

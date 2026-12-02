@@ -1,3 +1,4 @@
+import type { Server } from "node:http";
 import type { AuthProviderFor } from "@eta/mcp";
 import type { AddressInfo } from "node:net";
 import { Buffer } from "node:buffer";
@@ -58,7 +59,7 @@ const MCP = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
 const SECRET = "s3cr3t-value-123";
 
 const dirs: string[] = [];
-const servers: http.Server[] = [];
+const servers: Server[] = [];
 afterEach(async () => {
   for (const server of servers.splice(0)) {
     server.closeAllConnections?.();

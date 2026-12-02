@@ -27,7 +27,7 @@ import type { SshTransport } from "@eta/ssh";
  * It holds the only in-memory state there is: which reply is running on which session (to stop or
  * steer it) and the chains. Everything else is a read of the database.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { AgentInput, AgentRecord, AgentStore } from "../agents/store";
 import type { ChannelFile } from "../channels/adapter";
 import type { MachineRecord, MachineStore } from "../machines/store";

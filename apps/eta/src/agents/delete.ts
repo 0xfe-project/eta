@@ -3,7 +3,7 @@
  * conversation policy, archive its home project on the primary, and delete the agent row inside
  * one SQLite transaction.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { Engine } from "../conversations/engine";
 import type { ConversationPolicies } from "../conversations/policy";
 import type { MachineStore } from "../machines/store";

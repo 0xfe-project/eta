@@ -11,7 +11,7 @@ import type {
   InboxResponse,
   InteractionView,
 } from "@eta/client-contracts";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "xmas:test";
 import { taskKey } from "../src/session-owner";
 import { until } from "./support/client";
 import { call, gate, HANG, say, scriptedModels } from "./support/models";
@@ -1590,7 +1590,7 @@ describe("captain controls", () => {
       },
     });
     // The second tick woke nobody again.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
     expect(
       w
         .rows(direct.conversationId)

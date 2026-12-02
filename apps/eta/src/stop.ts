@@ -7,11 +7,12 @@
  *
  * Elsewhere, or by hand, the variable is not there and this does nothing.
  */
+import type { ProcessEnv } from "node:process";
 import { listen } from "sockets";
 import process from "node:process";
 
 export async function listenForStop(
-  env: NodeJS.ProcessEnv = process.env,
+  env: ProcessEnv = process.env,
 ): Promise<void> {
   const pipe = env.ETA_STOP_PIPE;
   if (pipe === undefined || pipe === "") return;

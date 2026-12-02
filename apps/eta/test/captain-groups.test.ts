@@ -358,9 +358,7 @@ describe("what a proposal is refused for", () => {
       [{ path: root, projectId: archived.id }, /either projectId or path/],
     ];
     for (const [fields, reason] of refused)
-      await expect(propose(fields), JSON.stringify(fields)).rejects.toThrow(
-        reason,
-      );
+      await expect(propose(fields)).rejects.toThrow(reason);
     expect(counts(w)).toEqual(start);
     expect(w.host.product.captain.store.operations()).toEqual([]);
   });
@@ -377,10 +375,7 @@ describe("what a proposal is refused for", () => {
       [{ name: "  " }, /needs a name/],
     ];
     for (const [fields, reason] of refused)
-      await expect(
-        propose({ projectId, ...fields }),
-        JSON.stringify(fields),
-      ).rejects.toThrow(reason);
+      await expect(propose({ projectId, ...fields })).rejects.toThrow(reason);
   });
 });
 

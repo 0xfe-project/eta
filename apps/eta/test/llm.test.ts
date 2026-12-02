@@ -21,7 +21,7 @@ describe.skipIf(process.platform === "win32")(
   "the LLM gateway in the host",
   () => {
     it("serves its models, generates through them, bills the tokens and survives failures", async () => {
-      const upstream = fakeUpstream();
+      const upstream = await fakeUpstream();
       try {
         const host = await testHost({
           llm: { cpaExtra: cpaExtraFor(upstream) },

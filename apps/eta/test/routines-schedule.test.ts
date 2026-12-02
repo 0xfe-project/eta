@@ -57,7 +57,7 @@ describe("reading a schedule from JSON", () => {
     expect(cronOf(cron)).toBe("*/15 9-17 * * 1-5");
   });
 
-  it.each([
+  it.each<[string, unknown]>([
     ["not an object", "daily"],
     ["an array", []],
     ["no kind", { time: "07:30" }],

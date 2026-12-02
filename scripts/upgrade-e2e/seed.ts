@@ -13,7 +13,7 @@ import type { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import {
   chmodSync,
-  cpSync,
+  copyFileSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -23,7 +23,8 @@ import {
 import { join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { Database } from "bun:sqlite";
+import { order as semverOrder } from "xmas:semver";
+import { Database } from "xmas:sqlite";
 import { unseal } from "../../apps/eta/src/secret";
 import { connect, until } from "../../apps/eta/test/support/client";
 import { MARK, serveModel } from "./fake-model";
@@ -89,12 +90,40 @@ export const tables = (db: Database): string[] =>
 const count = (db: Database, table: string): number =>
   db.query<{ n: number }, []>(`SELECT count(*) AS n FROM "${table}"`).get()!.n;
 
+/** Recursively copies a directory tree, skipping paths rejected by `filter`. */
+function copyTree(
+  src: string,
+  dst: string,
+  filter?: (path: string) => boolean,
+): void {
+  if (filter && !filter(src)) return;
+  mkdirSync(dst, { recursive: true });
+  for (const entry of readdirSync(src, { withFileTypes: true })) {
+    const from = join(src, entry.name);
+    const to = join(dst, entry.name);
+    if (filter && !filter(from)) continue;
+    if (entry.isDirectory()) copyTree(from, to, filter);
+    else copyFileSync(from, to);
+  }
+}
+
+/** Returns file paths relative to `dir`. */
+function listFiles(dir: string, prefix = ""): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix ? join(prefix, entry.name) : entry.name;
+    if (entry.isDirectory()) out.push(...listFiles(join(dir, entry.name), rel));
+    else out.push(rel);
+  }
+  return out;
+}
+
 /** The newest seed a build of `version` can have written: a later one may not open under it. */
 export function chooseSeed(version: string): string {
   const fits = readdirSync(SEEDS)
     .filter((name) => /^\d/.test(name))
-    .filter((name) => Bun.semver.order(name, version) <= 0)
-    .sort(Bun.semver.order);
+    .filter((name) => semverOrder(name, version) <= 0)
+    .sort(semverOrder);
   const chosen = fits.at(-1);
   if (chosen === undefined) throw new Error(`no seed for ${version}`);
   return join(SEEDS, chosen);
@@ -109,7 +138,7 @@ export function restoreSeed(seed: string, dataDir: string, home: string): void {
   for (const name of readdirSync(dataDir))
     if (name !== "service")
       rmSync(join(dataDir, name), { recursive: true, force: true });
-  cpSync(join(seed, "data"), dataDir, { recursive: true });
+  copyTree(join(seed, "data"), dataDir);
   chmodSync(join(dataDir, "secret.key"), 0o600);
   const db = new Database(join(dataDir, "eta.sqlite"));
   try {
@@ -125,9 +154,7 @@ export function restoreSeed(seed: string, dataDir: string, home: string): void {
     db.close();
   }
   const escaped = JSON.stringify(home).slice(1, -1);
-  for (const file of readdirSync(join(dataDir, "sessions"), {
-    recursive: true,
-  }).map(String)) {
+  for (const file of listFiles(join(dataDir, "sessions"))) {
     if (!/\.jsonl?$/.test(file)) continue;
     const path = join(dataDir, "sessions", file);
     writeFileSync(
@@ -253,7 +280,7 @@ async function generate(binary: string, version: string): Promise<void> {
     }),
   );
 
-  const model = serveModel(MODEL_PORT);
+  const model = await serveModel(MODEL_PORT);
   const host = spawn(
     binary,
     ["--port", String(SEED_PORT), "--no-web", "--no-llm"],
@@ -289,7 +316,7 @@ async function generate(binary: string, version: string): Promise<void> {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (!message.includes(missing) || Date.now() > until) throw error;
-        await Bun.sleep(100);
+        await new Promise<void>((resolve) => setTimeout(resolve, 100));
       }
     }
   };
@@ -425,10 +452,11 @@ async function generate(binary: string, version: string): Promise<void> {
   const out = join(SEEDS, version);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  cpSync(data, join(out, "data"), {
-    recursive: true,
-    filter: (path) => !/\.sqlite-(?:wal|shm)$/.test(path),
-  });
+  copyTree(
+    data,
+    join(out, "data"),
+    (path: string) => !/\.sqlite-(?:wal|shm)$/.test(path),
+  );
   writeFileSync(
     join(out, "manifest.json"),
     `${JSON.stringify(manifest, null, 2)}\n`,

@@ -11,6 +11,7 @@
  * opens a session. Only what changed is read again (`pluginSignature`). A timer and not `fs.watch`,
  * whose recursive form does not see every nested change on every platform.
  */
+import { unrefTimer } from "../timers";
 import type { PluginSource } from "@eta/client-contracts";
 import type { PluginPackage } from "@eta/daemon";
 import type { GitSourceRow, PluginRows } from "./store";
@@ -217,7 +218,7 @@ export class PluginRegistry {
         this.#warn(`[eta] plugins: ${messageOf(error)}`),
       );
     }, POLL_MS);
-    this.#timer.unref();
+    unrefTimer(this.#timer);
   }
 
   close(): void {

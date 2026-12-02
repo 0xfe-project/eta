@@ -34,6 +34,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { installedEnv } from "@eta/daemon";
 import { runMcpBridge } from "@eta/runtime-oar";
@@ -108,6 +109,12 @@ function parseFlags() {
 }
 
 const { values } = parseFlags();
+const stringOpt = (value: unknown): string | undefined =>
+  typeof value === "string" ? value : undefined;
+const stringListOpt = (value: unknown): string[] | undefined =>
+  Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : undefined;
 
 if (values.help === true) {
   console.log(USAGE);
@@ -124,39 +131,49 @@ if (values.migrations === true) {
   process.exit(0);
 }
 
-const port = Number(values.port);
+const portArg = stringOpt(values.port) ?? "8787";
+const port = Number(portArg);
 if (!Number.isInteger(port) || port < 0 || port > 65_535) {
-  console.error(`--port: not a port: ${values.port}`);
+  console.error(`--port: not a port: ${portArg}`);
   process.exit(2);
 }
 
-if (
-  values["tunnel-token"] !== undefined &&
-  values["tunnel-token"].trim() === ""
-) {
+const tunnelTokenFlag = stringOpt(values["tunnel-token"]);
+if (tunnelTokenFlag !== undefined && tunnelTokenFlag.trim() === "") {
   console.error("--tunnel-token: must not be empty");
   process.exit(2);
 }
 
 const tailscaleServe = values["tailscale-serve"] === true;
 let tailscaleServePort: number | undefined;
-if (values["tailscale-serve-port"] !== undefined) {
-  const parsed = Number(values["tailscale-serve-port"]);
+const tailscaleServePortFlag = stringOpt(values["tailscale-serve-port"]);
+if (tailscaleServePortFlag !== undefined) {
+  const parsed = Number(tailscaleServePortFlag);
   if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65_535) {
     console.error(
-      `--tailscale-serve-port: not a port: ${values["tailscale-serve-port"]}`,
+      `--tailscale-serve-port: not a port: ${tailscaleServePortFlag}`,
     );
     process.exit(2);
   }
   tailscaleServePort = parsed;
 }
 
+const hostFlag = stringOpt(values.host) ?? "127.0.0.1";
+const tokenFileFlag = stringOpt(values["token-file"]);
+const publicUrlFlag = stringOpt(values["public-url"]);
+const searxngUrlFlag = stringOpt(values["searxng-url"]);
+const webDirFlag = stringOpt(values["web-dir"]);
+const allowOriginFlag = stringListOpt(values["allow-origin"]);
+
 if (serviceCommand !== undefined) {
   // How this process was started, for a service that has to start it again: a compiled host is
   // its own program; from source it is bun and this file. The flags were checked above.
   const self = COMPILED
     ? { program: process.execPath, args: flags }
-    : { program: process.execPath, args: [Bun.main, ...flags] };
+    : {
+        program: process.execPath,
+        args: [fileURLToPath(import.meta.url), ...flags],
+      };
   if (process.platform === "win32" && !COMPILED) {
     console.error(
       `eta-host ${serviceCommand}: a Windows service runs a compiled host, and this one runs from source`,
@@ -172,18 +189,17 @@ if (serviceCommand !== undefined) {
       const definition = await manager.install(self);
       const serviceHasTunnel =
         values.tunnel === true ||
-        (values["tunnel-token"] !== undefined &&
-          values["tunnel-token"].trim() !== "");
+        (tunnelTokenFlag !== undefined && tunnelTokenFlag.trim() !== "");
       const tokenPath =
-        values["token-file"] !== undefined
-          ? resolve(values["token-file"])
+        tokenFileFlag !== undefined
+          ? resolve(tokenFileFlag)
           : join(homedir(), ".eta", "access-token");
       console.log(`Installed ${definition.name} (${definition.path}).`);
       console.log(
         !tailscaleServe &&
           !serviceHasTunnel &&
-          values["token-file"] === undefined &&
-          (values.host === "127.0.0.1" || values.host === "localhost")
+          tokenFileFlag === undefined &&
+          (hostFlag === "127.0.0.1" || hostFlag === "localhost")
           ? `It listens on http://127.0.0.1:${port}.`
           : `It asks for a token: open the page once with ?token=<the token in ${tokenPath}>.`,
       );
@@ -198,7 +214,7 @@ if (serviceCommand !== undefined) {
 }
 
 // `tailscale` is not an interface: it is this computer's address on its tailnet, asked for now.
-let listen = values.host;
+let listen = hostFlag;
 if (listen === "tailscale") {
   const address = await new Tailscale().address();
   if (address === undefined) {
@@ -210,9 +226,9 @@ if (listen === "tailscale") {
   listen = address;
 }
 
-const publicUrl = values["public-url"] ?? process.env.ETA_PUBLIC_URL;
-const searxngUrl = values["searxng-url"] ?? process.env.ETA_SEARXNG_URL;
-const rawTunnelToken = values["tunnel-token"] ?? envTunnelToken;
+const publicUrl = publicUrlFlag ?? process.env.ETA_PUBLIC_URL;
+const searxngUrl = searxngUrlFlag ?? process.env.ETA_SEARXNG_URL;
+const rawTunnelToken = tunnelTokenFlag ?? envTunnelToken;
 const tunnelToken =
   rawTunnelToken === undefined || rawTunnelToken.trim() === ""
     ? undefined
@@ -241,13 +257,9 @@ const host = await startHost({
   onGateChange: ({ tokenFile }) => updateRunningToken?.(tokenFile),
   // The daemon builds this host carries (or the checkout's): daemons are kept at them.
   daemonBuilds: true,
-  ...(values["web-dir"] === undefined
-    ? {}
-    : { webDir: resolve(values["web-dir"]) }),
-  ...(values["token-file"] === undefined
-    ? {}
-    : { tokenFile: resolve(values["token-file"]) }),
-  allowOrigins: values["allow-origin"] ?? [],
+  ...(webDirFlag === undefined ? {} : { webDir: resolve(webDirFlag) }),
+  ...(tokenFileFlag === undefined ? {} : { tokenFile: resolve(tokenFileFlag) }),
+  allowOrigins: allowOriginFlag ?? [],
   // Subscriptions and Gemini keys, through the LLM gateway (CLIProxyAPI in a child process).
   llm: values["no-llm"] !== true,
   // Reading the web, in this process; an empty SearXNG address means the host's own.

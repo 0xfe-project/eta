@@ -4,6 +4,7 @@
  * released host's). A table's paths are plain files here; `embed.test.ts` compiles a real
  * executable.
  */
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -91,7 +92,7 @@ describe("unpack", () => {
       // Windows NTFS has no POSIX mode bits and cannot spawn extensionless #!/bin/sh scripts.
       expect(mode(target)).toBe(0o755);
       expect(mode(join(target, ".."))).toBe(0o755);
-      expect(Bun.spawnSync([target]).stdout.toString()).toBe("ok\n");
+      expect(spawnSync(target, [], { encoding: "utf8" }).stdout).toBe("ok\n");
     }
   });
 
@@ -99,7 +100,7 @@ describe("unpack", () => {
     const { dataDir, target } = await tool();
     await unpack(dataDir, "tool/run");
     const before = statSync(target).mtimeMs;
-    await Bun.sleep(5);
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
     await unpack(dataDir, "tool/run");
     expect(statSync(target).mtimeMs).toBe(before);
   });
@@ -165,7 +166,7 @@ describe("the daemon builds in a directory", () => {
     expect(builds.version()).toBe("v1");
     expect(await builds.get("linux-x64")?.path()).toBe(join(dir, "d"));
 
-    await Bun.sleep(5);
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
     writeFileSync(join(dir, "manifest.json"), manifest("v2"));
     expect(builds.version()).toBe("v2");
 

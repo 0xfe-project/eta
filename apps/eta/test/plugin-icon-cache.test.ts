@@ -1,3 +1,4 @@
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Buffer } from "node:buffer";
 /**
@@ -21,7 +22,7 @@ const REPO = "https://github.com/cursor/plugins.git";
 const SHA = "a".repeat(40);
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
-const servers: http.Server[] = [];
+const servers: Server[] = [];
 afterEach(() => {
   for (const server of servers.splice(0)) server.close();
 });

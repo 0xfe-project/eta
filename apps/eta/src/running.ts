@@ -10,7 +10,13 @@
  * listens.
  */
 import type { ServiceStatus } from "@eta/daemon";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+  chmodSync,
+} from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
@@ -52,7 +58,8 @@ export function recordRunning(
   record: RunningRecord,
 ): () => void {
   const path = recordPath(dataDir);
-  writeFileSync(path, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+  writeFileSync(path, `${JSON.stringify(record)}\n`);
+  chmodSync(path, 0o600);
   return () => {
     if (readRecord(dataDir)?.pid === record.pid) rmSync(path, { force: true });
   };

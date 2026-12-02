@@ -161,18 +161,23 @@ export class ArtifactService {
     version: VersionRecord,
   ): Promise<{ name: string; size: number }[]> {
     const base = join(this.#versionDir(version), "files");
-    const names = await readdir(base, { recursive: true }).catch(
-      () => [] as string[],
-    );
     const files: { name: string; size: number }[] = [];
-    for (const name of names) {
-      const info = await stat(join(base, name)).catch(() => undefined);
-      if (info?.isFile() === true)
-        files.push({
-          name: name.split(sep).join("/"),
-          size: info.size,
-        });
-    }
+    const walk = async (dir: string, prefix: string): Promise<void> => {
+      const entries = await readdir(dir, { withFileTypes: true }).catch(
+        () => [],
+      );
+      for (const entry of entries) {
+        const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          await walk(full, rel);
+          continue;
+        }
+        const info = await stat(full).catch(() => undefined);
+        if (info?.isFile() === true) files.push({ name: rel, size: info.size });
+      }
+    };
+    await walk(base, "");
     return files.sort((a, b) =>
       a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
     );

@@ -5,7 +5,7 @@
  * No real service is contacted.
  */
 import type { McpTuning } from "../src/product";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { mcpServerKey } from "@eta/daemon";
 import { describe, expect, it } from "xmas:test";
@@ -106,7 +106,8 @@ async function setUp(seen: Seen[] = []) {
   await plugin(dataDir, "demo");
   await plugin(dataDir, "twin");
   const tokenFile = join(await tempDir("eta-token-"), "token");
-  await writeFile(tokenFile, `${TOKEN}\n`, { mode: 0o600 });
+  await writeFile(tokenFile, `${TOKEN}\n`);
+  await chmod(tokenFile, 0o600);
   const auth = createFakeAuthServer();
   const host = await testHost({
     dataDir,

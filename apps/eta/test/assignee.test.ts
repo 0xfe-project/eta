@@ -6,7 +6,7 @@
  * is stored, so a task always holds a UUID or null. If the name is nobody's, or more than one
  * agent has it, the task creation fails immediately, with a list of available agents.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import { afterEach, describe, expect, it } from "xmas:test";
 import { AgentStore } from "../src/agents/store";
 import { ConversationStore } from "../src/conversations/store";

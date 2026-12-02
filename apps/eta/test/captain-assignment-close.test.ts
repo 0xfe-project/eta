@@ -103,7 +103,7 @@ describe("captain assignment closing", () => {
           conversationId: group.id,
         } as InteractionView),
       ).toBeDefined();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await new Promise<void>((resolve) => setTimeout(resolve, 50));
       expect(
         captain.store.assignment(assigned.assignment.id)!.targets[0]!.status,
       ).toBe("dispatched");

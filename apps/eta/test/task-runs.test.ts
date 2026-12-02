@@ -364,7 +364,7 @@ describe("a task run", () => {
 
       const task = await r.confirm();
       expect(task).toMatchObject({ status: "backlog", runStatus: null });
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await new Promise<void>((resolve) => setTimeout(resolve, 30));
       expect(runsOf(r.w, task.id)).toEqual([]);
       expect(r.requests.filter(isRun)).toHaveLength(0);
       // The card says where it went.
@@ -1003,7 +1003,7 @@ describe("a comment that wakes the task", () => {
     await until(
       () => runStatuses(r.w, r.task.id).join() === "completed,completed",
     );
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await new Promise<void>((resolve) => setTimeout(resolve, 30));
     expect(runStatuses(r.w, r.task.id)).toEqual(["completed", "completed"]);
     expect(
       r.w.host.product.board
@@ -1026,7 +1026,7 @@ describe("a comment that wakes the task", () => {
         taskId: r.task.id,
         body: "changed my mind",
       });
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await new Promise<void>((resolve) => setTimeout(resolve, 30));
       expect(r.requests.length).toBe(before);
       expect(runStatuses(r.w, r.task.id)).toEqual(["completed"]);
       // The words are kept, where a person reading the task will find them.
@@ -1055,7 +1055,7 @@ describe("a comment that wakes the task", () => {
       taskId: task.id,
       body: "while you're there",
     });
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await new Promise<void>((resolve) => setTimeout(resolve, 30));
     expect(r.requests.filter(isRun)).toHaveLength(0);
     expect(runsOf(r.w, task.id)).toEqual([]);
   });
@@ -1077,7 +1077,7 @@ describe("a comment that wakes the task", () => {
       taskId: task.id,
       body: "use the staging db",
     });
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await new Promise<void>((resolve) => setTimeout(resolve, 30));
     // The comment went into the run that was going: it did not ask for another one.
     expect(runsOf(r.w, task.id)).toHaveLength(1);
     hold.open();

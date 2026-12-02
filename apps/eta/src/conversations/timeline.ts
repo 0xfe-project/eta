@@ -14,7 +14,7 @@ import type {
  * reply moves through are this file's whole state machine; the runner decides *when*, this
  * decides what is allowed.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 
 /** Statuses of a reply that has not ended. */
 const IN_FLIGHT: readonly MessageStatus[] = [

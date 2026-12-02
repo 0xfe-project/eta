@@ -18,6 +18,7 @@
  * makes no request and its session (in memory only) is dropped when its time is up. The QR code string and the
  * token never reach a log or an error message; the token leaves only in the `confirmed` answer.
  */
+import { unrefTimer } from "../timers";
 import type {
   WeixinLoginFailure,
   WeixinLoginView,
@@ -125,7 +126,7 @@ export class WeixinLogin {
       polling: undefined,
       expiry: setTimeout(() => this.#sessions.delete(id), TOTAL_MS),
     };
-    session.expiry.unref();
+    unrefTimer(session.expiry);
     this.#sessions.set(id, session);
     return this.#view(session);
   }

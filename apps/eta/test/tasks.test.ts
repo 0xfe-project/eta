@@ -328,7 +328,7 @@ describe("the tasks target", () => {
     w.client.subscribe("tasks");
     const first = await create(w, { title: "first" });
     await create(w, { title: "second" });
-    await new Promise((resolve) => setTimeout(resolve, 3));
+    await new Promise<void>((resolve) => setTimeout(resolve, 3));
     await w.client.call("tasks", "comment", { taskId: first.id, body: "ping" });
     await until(() => board(w)[0]?.id === first.id);
     expect(board(w).map((task) => task.title)).toEqual(["first", "second"]);

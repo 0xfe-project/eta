@@ -2,7 +2,7 @@
  * The listener the host appends to a previewed page (`src/artifacts/print.ts`): it prints on the
  * one message from the frame's parent and does nothing for anything else.
  */
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "xmas:test";
 import { PRINT_LISTENER } from "../src/artifacts/print";
 
 /** The listener run against a stand-in window: what it registered, and what it called. */

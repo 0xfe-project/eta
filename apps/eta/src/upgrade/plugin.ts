@@ -6,6 +6,7 @@
  * the last to come back, while a page that polls this address needs nothing but an answer or the
  * lack of one, and it is the one thing that can tell a host restarting from an upgrade that ended.
  */
+import type { Platform } from "node:process";
 import type {
   UpgradeBlock,
   UpgradeBusy,
@@ -57,7 +58,7 @@ export interface UpgradePluginOptions {
   version?: string;
   compiled?: boolean;
   execPath?: string;
-  platform?: NodeJS.Platform;
+  platform?: Platform;
   releases?: Pick<Releases, "latest">;
   findToken?: typeof releaseToken;
   findService?: () => Promise<HostService | undefined>;

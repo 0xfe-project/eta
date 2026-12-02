@@ -2,9 +2,10 @@
  * The Composio source of the market against a local fake of backend.composio.dev that counts its
  * requests: nothing reaches the network, and no real key is used.
  */
+import type { TestServer } from "./support/http-server";
 import { Buffer } from "node:buffer";
 import { COMPOSIO_NO_MANAGED_LOGIN } from "@eta/client-contracts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "xmas:test";
 import { EncryptedCredentialTable } from "../src/credentials/table";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import { authOf, Composio, COMPOSIO_URL } from "../src/plugins/composio";
@@ -13,6 +14,7 @@ import { Logos } from "../src/plugins/logo";
 import { Market } from "../src/plugins/market";
 import { CatalogCache } from "../src/plugins/market-cache";
 import { SettingStore } from "../src/settings/store";
+import { startTestServer } from "./support/http-server";
 
 const KEY = "ck_test_SECRET_0123456789";
 const item = (slug: string, extra: Record<string, unknown> = {}) => ({
@@ -43,25 +45,22 @@ let handler: (
   url: URL,
   body: string,
 ) => Response | Promise<Response>;
-let server: ReturnType<typeof Bun.serve>;
+let server: TestServer;
 
-beforeEach(() => {
+beforeEach(async () => {
   githubProxy.prefix = "";
   requests = [];
   handler = () => new Response("{}", { status: 404 });
-  server = Bun.serve({
-    port: 0,
-    fetch: async (request) => {
-      const url = new URL(request.url);
-      const body = await request.text();
-      requests.push({
-        method: request.method,
-        path: url.pathname + url.search,
-        key: request.headers.get("x-api-key"),
-        body,
-      });
-      return await handler(request, url, body);
-    },
+  server = await startTestServer(async (request) => {
+    const url = new URL(request.url);
+    const body = await request.text();
+    requests.push({
+      method: request.method,
+      path: url.pathname + url.search,
+      key: request.headers.get("x-api-key"),
+      body,
+    });
+    return await handler(request, url, body);
   });
 });
 afterEach(async () => {
@@ -147,13 +146,11 @@ describe("the Composio source", () => {
 
   it("does not hide the other sources while there is no key", async () => {
     const { market } = open();
-    const git = Bun.serve({
-      port: 0,
-      fetch: () =>
-        json({
-          plugins: [{ name: "demo", description: "d", source: "./demo" }],
-        }),
-    });
+    const git = await startTestServer(() =>
+      json({
+        plugins: [{ name: "demo", description: "d", source: "./demo" }],
+      }),
+    );
     try {
       for (const source of market.sources())
         if (source.kind !== "composio") market.removeSource(source.url);
@@ -267,7 +264,7 @@ describe("the Composio source", () => {
     const { market, composio } = open({ timeoutMs: 100 });
     composio.setKey(KEY);
     handler = async () => {
-      await new Promise((done) => setTimeout(done, 400));
+      await new Promise<void>((done) => setTimeout(done, 400));
       return json({ items: [], next_cursor: null });
     };
     const one = await composioOf(market);
@@ -340,12 +337,9 @@ describe("the Composio source", () => {
     composio.setKey(KEY);
     // Where the redirect points: a server of its own, which records whatever reaches it.
     const elsewhere: (string | null)[] = [];
-    const other = Bun.serve({
-      port: 0,
-      fetch: (request) => {
-        elsewhere.push(request.headers.get("x-api-key"));
-        return json({ items: [item("gmail")], next_cursor: null });
-      },
+    const other = await startTestServer((request) => {
+      elsewhere.push(request.headers.get("x-api-key"));
+      return json({ items: [item("gmail")], next_cursor: null });
     });
     try {
       handler = () =>
@@ -1204,12 +1198,9 @@ describe("the logo", () => {
       0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1,
     ]);
     const seen: Headers[] = [];
-    const pictures = Bun.serve({
-      port: 0,
-      fetch: (request) => {
-        seen.push(request.headers);
-        return new Response(png);
-      },
+    const pictures = await startTestServer((request) => {
+      seen.push(request.headers);
+      return new Response(png);
     });
     try {
       const logos = new Logos({ allowPrivate: true, timeoutMs: 500 });
@@ -1333,7 +1324,7 @@ describe("the connected toolkits", () => {
     const { composio } = open({ timeoutMs: 50 });
     composio.setKey(KEY);
     handler = async () => {
-      await new Promise((done) => setTimeout(done, 500));
+      await new Promise<void>((done) => setTimeout(done, 500));
       return page([account("github", "ACTIVE")]);
     };
     const silent = await composio.connected();
@@ -1347,17 +1338,14 @@ describe("the connected toolkits", () => {
   it("does not follow a redirect with the key", async () => {
     const { composio } = open();
     composio.setKey(KEY);
-    const other = Bun.serve({
-      port: 0,
-      fetch: (request) => {
-        requests.push({
-          method: request.method,
-          path: "OTHER",
-          key: request.headers.get("x-api-key"),
-          body: "",
-        });
-        return page([account("github", "ACTIVE")]);
-      },
+    const other = await startTestServer((request) => {
+      requests.push({
+        method: request.method,
+        path: "OTHER",
+        key: request.headers.get("x-api-key"),
+        body: "",
+      });
+      return page([account("github", "ACTIVE")]);
     });
     try {
       handler = () =>

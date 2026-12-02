@@ -15,7 +15,7 @@ import { world } from "./support/world";
 const onTask = (request: Request): boolean =>
   request.system.includes("In this task you are");
 
-const quiet = () => new Promise((resolve) => setTimeout(resolve, 400));
+const quiet = () => new Promise<void>((resolve) => setTimeout(resolve, 400));
 
 async function room(
   options: {

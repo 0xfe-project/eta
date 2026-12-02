@@ -5,9 +5,11 @@
  * upgrade runs before a restart. What a build does once started is the fake service's script: the
  * file it finds under the executable's name decides whether `/up` answers. The database is real.
  */
+import type { ProcessEnv } from "node:process";
 import type { ReleaseToken } from "@eta/releases";
 import type { HostService } from "../src/upgrade/service";
 import type { UpgradeOptions } from "../src/upgrade/upgrade";
+import type { TestServer } from "./support/http-server";
 import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
@@ -16,7 +18,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile, chmod } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import { delimiter, join } from "node:path";
 import {
@@ -32,6 +34,7 @@ import {
 } from "@eta/releases";
 import { Database } from "xmas:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
+import { startTestServer } from "./support/http-server";
 import {
   applyMigrations,
   databasePath,
@@ -81,68 +84,66 @@ interface FakeRelease {
 }
 
 /** GitHub's release API as far as the upgrade uses it, on a real port. */
-function fakeGitHub(options: { requireToken?: string } = {}) {
+async function fakeGitHub(options: { requireToken?: string } = {}) {
   const releases = new Map<string, FakeRelease>();
   let latest: string | undefined;
   const seen: { path: string; authorization: string | null }[] = [];
-  const server = Bun.serve({
-    port: 0,
-    fetch(request): Response {
-      const { origin, pathname } = new URL(request.url);
-      const authorization = request.headers.get("authorization");
-      seen.push({ path: pathname, authorization });
-      // The API hides a private repository; the signed address needs nothing but itself.
-      if (
-        options.requireToken !== undefined &&
-        !pathname.startsWith("/signed/") &&
-        authorization !== `Bearer ${options.requireToken}`
-      )
-        return new Response("not found", { status: 404 });
-      const view = (tag: string, release: FakeRelease) => ({
-        tag_name: `v${tag}`,
-        prerelease: release.prerelease === true,
-        assets: [PLATFORM, "SHA256SUMS"].map((name) => ({
-          name,
-          url: `${origin}/assets/${tag}/${name}`,
-        })),
-      });
-      const describe = (tag: string): Response => {
-        const release = releases.get(tag);
-        if (release === undefined)
-          return new Response("not found", { status: 404 });
-        return Response.json(view(tag, release));
-      };
-      if (pathname === "/repo/releases")
-        return Response.json(
-          [...releases].reverse().map(([tag, release]) => view(tag, release)),
-        );
-      if (pathname === "/repo/releases/latest")
-        return latest === undefined
-          ? new Response("not found", { status: 404 })
-          : describe(latest);
-      const tagged = /^\/repo\/releases\/tags\/v(.+)$/.exec(pathname);
-      if (tagged !== null) return describe(tagged[1] as string);
-      // Like GitHub: the API sends a file on to a signed address elsewhere.
-      const asset = /^\/assets\/([^/]+)\/(.+)$/.exec(pathname);
-      if (asset !== null)
-        return new Response(null, {
-          status: 302,
-          headers: {
-            location: `http://localhost:${server.port}/signed/${asset[1]}/${asset[2]}`,
-          },
-        });
-      const signed = /^\/signed\/([^/]+)\/(.+)$/.exec(pathname);
-      if (signed !== null) {
-        const release = releases.get(signed[1] as string);
-        if (release === undefined || authorization !== null)
-          return new Response("refused", { status: 400 });
-        if (signed[2] === PLATFORM) return new Response(release.body);
-        return new Response(
-          release.sums ?? `${sha256(release.body)}  ${PLATFORM}\n`,
-        );
-      }
+  let server: TestServer;
+  server = await startTestServer((request): Response => {
+    const { origin, pathname } = new URL(request.url);
+    const authorization = request.headers.get("authorization");
+    seen.push({ path: pathname, authorization });
+    // The API hides a private repository; the signed address needs nothing but itself.
+    if (
+      options.requireToken !== undefined &&
+      !pathname.startsWith("/signed/") &&
+      authorization !== `Bearer ${options.requireToken}`
+    )
       return new Response("not found", { status: 404 });
-    },
+    const view = (tag: string, release: FakeRelease) => ({
+      tag_name: `v${tag}`,
+      prerelease: release.prerelease === true,
+      assets: [PLATFORM, "SHA256SUMS"].map((name) => ({
+        name,
+        url: `${origin}/assets/${tag}/${name}`,
+      })),
+    });
+    const describe = (tag: string): Response => {
+      const release = releases.get(tag);
+      if (release === undefined)
+        return new Response("not found", { status: 404 });
+      return Response.json(view(tag, release));
+    };
+    if (pathname === "/repo/releases")
+      return Response.json(
+        [...releases].reverse().map(([tag, release]) => view(tag, release)),
+      );
+    if (pathname === "/repo/releases/latest")
+      return latest === undefined
+        ? new Response("not found", { status: 404 })
+        : describe(latest);
+    const tagged = /^\/repo\/releases\/tags\/v(.+)$/.exec(pathname);
+    if (tagged !== null) return describe(tagged[1] as string);
+    // Like GitHub: the API sends a file on to a signed address elsewhere.
+    const asset = /^\/assets\/([^/]+)\/(.+)$/.exec(pathname);
+    if (asset !== null)
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: `http://localhost:${server.port}/signed/${asset[1]}/${asset[2]}`,
+        },
+      });
+    const signed = /^\/signed\/([^/]+)\/(.+)$/.exec(pathname);
+    if (signed !== null) {
+      const release = releases.get(signed[1] as string);
+      if (release === undefined || authorization !== null)
+        return new Response("refused", { status: 400 });
+      if (signed[2] === PLATFORM) return new Response(release.body);
+      return new Response(
+        release.sums ?? `${sha256(release.body)}  ${PLATFORM}\n`,
+      );
+    }
+    return new Response("not found", { status: 404 });
   });
   return {
     url: `http://127.0.0.1:${server.port}/repo`,
@@ -221,19 +222,20 @@ function fakeService(
 }
 
 describe("eta-host upgrade", () => {
-  let github: ReturnType<typeof fakeGitHub>;
+  let github: Awaited<ReturnType<typeof fakeGitHub>>;
   let dir: string;
   let exe: string;
   let dataDir: string;
   let lines: string[];
 
   beforeEach(async () => {
-    github = fakeGitHub();
+    github = await fakeGitHub();
     dir = await tempDir("eta-upgrade-");
     exe = join(dir, "eta-host");
     dataDir = join(dir, "data");
     lines = [];
-    await writeFile(exe, build("1.0.0"), { mode: 0o755 });
+    await writeFile(exe, build("1.0.0"));
+    await chmod(exe, 0o755);
     const db = openDatabase(databasePath(dataDir));
     db.exec(`
       CREATE TABLE eta_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
@@ -390,8 +392,8 @@ describe("eta-host upgrade", () => {
     posixShellIt(
       "cannot see it without a token, and upgrades with one",
       async () => {
-        github.stop();
-        github = fakeGitHub({ requireToken: "s3cret" });
+        await github.stop();
+        github = await fakeGitHub({ requireToken: "s3cret" });
         github.publish("1.1.0", { body: build("1.1.0") });
         await expect(upgrade()).rejects.toThrow(
           /not found.*ETA_RELEASES_TOKEN/,
@@ -514,7 +516,8 @@ describe("eta-host upgrade", () => {
     it("does not touch a service that runs another file", async () => {
       github.publish("1.1.0", { body: build("1.1.0") });
       const other = join(dir, "other");
-      await writeFile(other, build("1.0.0"), { mode: 0o755 });
+      await writeFile(other, build("1.0.0"));
+      await chmod(other, 0o755);
       const { service, calls } = fakeService(other, dataDir);
       await expect(upgrade({ service })).rejects.toThrow(/service runs/);
       expect(calls).toEqual([]);
@@ -739,7 +742,8 @@ describe("eta-host upgrade", () => {
           VALUES ('c1', 'p', 'group', 'eta', 0, 0);
       `);
       db.close();
-      await writeFile(exe, build("1.0.0", carried), { mode: 0o755 });
+      await writeFile(exe, build("1.0.0", carried));
+      await chmod(exe, 0o755);
     });
 
     const message = (id: string, seq: number, status: string): string =>
@@ -897,10 +901,8 @@ describe("the pieces", () => {
   });
 
   it("asks /up directly, whatever proxy the shell has", async () => {
-    const server = Bun.serve({
-      port: 0,
+    const server = await startTestServer(() => new Response("ok"), {
       hostname: "0.0.0.0",
-      fetch: () => new Response("ok"),
     });
     const address = Object.values(networkInterfaces())
       .flat()
@@ -1135,9 +1137,11 @@ describe("which token", () => {
   const mirror = parseUpstream("http://mirror.example/repos/o/r");
 
   /** A `gh` on the PATH: what it answers for `auth token`, and whether it has a user in its config. */
-  async function gh(script: string): Promise<NodeJS.ProcessEnv> {
+  async function gh(script: string): Promise<ProcessEnv> {
     const bin = await tempDir("eta-gh-");
-    await writeFile(join(bin, "gh"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    const ghPath = join(bin, "gh");
+    await writeFile(ghPath, `#!/bin/sh\n${script}\n`);
+    await chmod(ghPath, 0o755);
     return { PATH: `${bin}${delimiter}${process.env.PATH}` };
   }
 

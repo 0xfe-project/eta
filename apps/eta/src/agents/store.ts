@@ -6,7 +6,7 @@ import type { AgentRuntime, ThinkingLevel } from "@eta/client-contracts";
  * those name the agent, never the other way round, which is what lets an agent be edited or
  * deleted without anything of its own to tidy up here.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import { join } from "node:path";
 
 export interface AgentRecord {

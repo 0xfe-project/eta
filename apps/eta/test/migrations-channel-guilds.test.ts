@@ -2,7 +2,7 @@
  * 0070: the `channel` table gets a `guilds` switch (server channels), off by default. A database at 0069
  * that already holds a channel keeps it, and the channel is off.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "xmas:test";
 import {

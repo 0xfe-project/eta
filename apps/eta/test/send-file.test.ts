@@ -128,7 +128,7 @@ describe("send_file in a conversation", () => {
   it("takes a link inside the project that leads out of it", async () => {
     const t = await sending({}, () => ({ path: "gate/notes.txt" }));
     // A junction on Windows, a symbolic link elsewhere: neither needs a privilege.
-    await symlink(t.outside, join(t.project, "gate"), "junction");
+    await symlink(t.outside, join(t.project, "gate"));
     expect(await t.send()).toContain("notes.txt is in the conversation");
     expect(t.files()).toHaveLength(1);
   });

@@ -11,6 +11,7 @@
  * The catalog also feeds the model layer (`GatewayModels`), so an account connected here is
  * usable by the next generation without a restart.
  */
+import { unrefTimer } from "../timers";
 import type {
   LlmConnection,
   LlmConnector,
@@ -127,8 +128,8 @@ export function llmPlugin(deps: LlmPluginDeps, applied: () => void) {
       void sync().then(readQuota);
       const poll = setInterval(() => void sync(), deps.pollMs ?? 5_000);
       const slow = setInterval(() => void readQuota(), deps.quotaMs ?? 600_000);
-      poll.unref();
-      slow.unref();
+      unrefTimer(poll);
+      unrefTimer(slow);
 
       const after = async (): Promise<void> => {
         await sync();

@@ -1,7 +1,7 @@
 /**
  * Minimal db test for xmas runtime - bypasses harness/node:vm dependency.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";

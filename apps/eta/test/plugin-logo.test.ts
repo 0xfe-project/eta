@@ -1,3 +1,9 @@
+import type {
+  IncomingHttpHeaders,
+  IncomingMessage,
+  Server,
+  ServerResponse,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 import { Buffer } from "node:buffer";
 /**
@@ -19,13 +25,17 @@ import {
 const PNG = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3,
 ]);
-const servers: http.Server[] = [];
+const servers: Server[] = [];
 afterEach(() => {
   for (const server of servers.splice(0)) server.close();
 });
 
-async function serve(handler: http.RequestListener) {
-  const server = http.createServer(handler);
+async function serve(
+  handler: (req: IncomingMessage, res: ServerResponse) => unknown,
+) {
+  const server = http.createServer((req, res) => {
+    void handler(req, res);
+  });
   servers.push(server);
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -214,7 +224,7 @@ describe("plugin logos", () => {
   });
 
   it("takes the icon of the MCP server's site after the logo and the homepage fail, and sends no credential", async () => {
-    const seen: http.IncomingHttpHeaders[] = [];
+    const seen: IncomingHttpHeaders[] = [];
     const site = await serve((req, res) => {
       seen.push(req.headers);
       if (req.url === "/")
@@ -387,12 +397,16 @@ describe("a Composio toolkit's logo (Logos.fromUrl)", () => {
   const SVG =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 0h8v8z"/></svg>';
 
-  async function secure(handler: http.RequestListener) {
+  async function secure(
+    handler: (req: IncomingMessage, res: ServerResponse) => unknown,
+  ) {
     const server = https.createServer(
       { key: TEST_KEY, cert: TEST_CERT },
-      handler,
-    );
-    servers.push(server as unknown as http.Server);
+      (req: IncomingMessage, res: ServerResponse) => {
+        void handler(req, res);
+      },
+    ) as unknown as Server;
+    servers.push(server);
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     return `https://localhost:${(server.address() as AddressInfo).port}`;
   }
@@ -480,12 +494,16 @@ describe("a Composio toolkit's logo is kept in the database (Logos.fromUrl)", ()
   const SVG =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 0h8v8z"/></svg>';
 
-  async function secure(handler: http.RequestListener) {
+  async function secure(
+    handler: (req: IncomingMessage, res: ServerResponse) => unknown,
+  ) {
     const server = https.createServer(
       { key: TEST_KEY, cert: TEST_CERT },
-      handler,
-    );
-    servers.push(server as unknown as http.Server);
+      (req: IncomingMessage, res: ServerResponse) => {
+        void handler(req, res);
+      },
+    ) as unknown as Server;
+    servers.push(server);
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     return `https://localhost:${(server.address() as AddressInfo).port}`;
   }

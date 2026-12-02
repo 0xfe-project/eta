@@ -12,7 +12,7 @@
 import type { AttachmentView } from "@eta/client-contracts";
 import type { ImageLimits } from "@eta/harness";
 import type { SshTransport } from "@eta/ssh";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import { Buffer } from "node:buffer";
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import {

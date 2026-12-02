@@ -3,7 +3,7 @@
  * `persona` cleared and any `machine_id IS NULL` pinned to the primary machine (when present),
  * while built-in `eta` agents and existing `participant` rows are untouched.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "xmas:test";
 import {

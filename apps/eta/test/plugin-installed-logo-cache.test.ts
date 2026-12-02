@@ -3,6 +3,7 @@
  * database, so the first load after a restart reads it from there and asks no site. Local fake
  * sites only; a restart is a new Logos on the same database.
  */
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Buffer } from "node:buffer";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -28,7 +29,7 @@ const OWN = Buffer.from([
 ]);
 const HOUR = 60 * 60 * 1000;
 
-const servers: http.Server[] = [];
+const servers: Server[] = [];
 const dirs: string[] = [];
 afterEach(async () => {
   for (const server of servers.splice(0)) {

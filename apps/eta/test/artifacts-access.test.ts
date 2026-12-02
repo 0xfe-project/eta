@@ -41,13 +41,11 @@ describe("the token gate and artifact pages", () => {
       "/version",
       "/ws",
     ]) {
-      expect((await fetch(base + path)).status, path).toBe(401);
+      expect((await fetch(base + path)).status).toBe(401);
     }
     // Only reads are exempt.
     for (const method of ["POST", "PUT", "DELETE"]) {
-      expect((await fetch(`${base}/share/x/`, { method })).status, method).toBe(
-        401,
-      );
+      expect((await fetch(`${base}/share/x/`, { method })).status).toBe(401);
     }
     // A dot-segment cannot walk out of the exempt prefix.
     expect((await fetch(`${base}/share/%2e%2e/version`)).status).toBe(401);

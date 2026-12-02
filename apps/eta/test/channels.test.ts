@@ -50,11 +50,13 @@ import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { memberCommands } from "../src/channels/members";
 import { createTelegramAdapter } from "../src/channels/telegram";
 import { until } from "./support/client";
+import { createFakeTimers } from "./support/fake-timers";
 import { tempDir } from "./support/host";
+import { startTestServer } from "./support/http-server";
 import { call, gate, HANG, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
@@ -145,7 +147,7 @@ async function formOf(
   body: Uint8Array,
   contentType: string,
 ): Promise<Record<string, unknown>> {
-  const form = await new Response(body, {
+  const form = await new Response(Buffer.from(body), {
     headers: { "content-type": contentType },
   }).formData();
   const fields: Record<string, unknown> = {};
@@ -154,7 +156,7 @@ async function formOf(
       typeof value === "string"
         ? value.replace(/\r\n/g, "\n")
         : {
-            name: value.name,
+            name: (value as File).name,
             type: value.type,
             bytes: new Uint8Array(await value.arrayBuffer()),
           };
@@ -203,7 +205,7 @@ function telegram(token = TOKEN) {
         );
         return served[1] !== token || held === undefined
           ? new Response("not found", { status: 404 })
-          : new Response(held.bytes, { status: 200 });
+          : new Response(Buffer.from(held.bytes), { status: 200 });
       }
       const match = /\/bot([^/]+)\/(\w+)$/.exec(url)!;
       const method = match[2]!;
@@ -1506,17 +1508,14 @@ describe("pictures", () => {
       path: "photos/big.jpg",
       bytes: new Uint8Array(9 * MB),
     });
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: async (request) =>
-        bot.fetch(request.url, {
-          method: request.method as "GET" | "POST",
-          headers: {},
-          body: await request.text(),
-          signal: request.signal,
-        }),
-    });
+    const server = await startTestServer(async (request) =>
+      bot.fetch(request.url, {
+        method: request.method as "GET" | "POST",
+        headers: {},
+        body: await request.text(),
+        signal: request.signal ?? new AbortController().signal,
+      }),
+    );
     try {
       const t = await setup(bot, {
         fetch: undefined,
@@ -2168,7 +2167,7 @@ describe("the channel's language", () => {
 });
 
 describe("answering back", () => {
-  const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
+  const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 100));
   const sentTo = (t: Awaited<ReturnType<typeof setup>>, chat: number) =>
     t.bot.sent().filter((sent) => sent.chat_id === chat);
   /** A group with Ada in it, and a channel that writes there, connected. */
@@ -2449,13 +2448,12 @@ describe("answering back", () => {
 });
 
 describe("showing typing", () => {
-  const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
+  const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 100));
   const actions = (t: Awaited<ReturnType<typeof setup>>) =>
     t.bot.of("sendChatAction");
   /** Only the repeat is faked, so the beat of "typing" is ours to move and nothing else waits on a fake clock. */
   const fakeBeat = () =>
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  const beat = (ms: number) => vi.advanceTimersByTime(ms);
+    createFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 
   it("shows typing to the sender while the agent works, every 4 seconds, and stops with the reply", async () => {
     const hold = gate();
@@ -2466,26 +2464,26 @@ describe("showing typing", () => {
     const t = await setup(telegram(), {}, { models });
     const channel = await t.add();
     await t.channels.tick();
-    fakeBeat();
+    const timers = fakeBeat();
     try {
       t.bot.updates.push(dm(1, 42, "think about it"));
       await t.channels.tick();
       await until(() => requests.length === 1);
       await until(() => actions(t).length === 1);
       expect(actions(t)).toEqual([{ chat_id: 42, action: "typing" }]);
-      beat(3_999);
+      timers.advanceTimersByTime(3_999);
       await pause();
       expect(actions(t)).toHaveLength(1);
-      beat(1);
+      timers.advanceTimersByTime(1);
       await until(() => actions(t).length === 2);
-      beat(4_000);
+      timers.advanceTimersByTime(4_000);
       await until(() => actions(t).length === 3);
 
       hold.open();
       await until(() => t.bot.sent().length === 1);
       expect(t.bot.sent()[0]).toMatchObject({ chat_id: 42, text: "done" });
-      expect(vi.getTimerCount()).toBe(0);
-      beat(20_000);
+      expect(timers.getTimerCount()).toBe(0);
+      timers.advanceTimersByTime(20_000);
       await pause();
       expect(actions(t)).toHaveLength(3);
       // The channel is as it was: connected, and no error.
@@ -2494,7 +2492,7 @@ describe("showing typing", () => {
         lastError: null,
       });
     } finally {
-      vi.useRealTimers();
+      timers.restore();
     }
   });
 
@@ -2544,7 +2542,7 @@ describe("showing typing", () => {
     const t = await setup(telegram(), {}, { models });
     const channel = await t.add({ allowedSenders: ["42", "43"] });
     await t.channels.tick();
-    fakeBeat();
+    const timers = fakeBeat();
     try {
       t.bot.updates.push(dm(1, 42, "while you think"));
       await t.channels.tick();
@@ -2552,7 +2550,7 @@ describe("showing typing", () => {
       await until(() => actions(t).length === 1);
 
       await t.call("update", { channelId: channel.id, allowedSenders: ["43"] });
-      beat(4_000);
+      timers.advanceTimersByTime(4_000);
       await pause();
       expect(actions(t)).toHaveLength(1);
 
@@ -2562,11 +2560,11 @@ describe("showing typing", () => {
           .rows(t.conversationId)
           .some((row) => row.author === "agent" && row.text === "too late"),
       );
-      expect(vi.getTimerCount()).toBe(0);
+      expect(timers.getTimerCount()).toBe(0);
       await pause();
       expect(t.bot.sent()).toEqual([]);
     } finally {
-      vi.useRealTimers();
+      timers.restore();
     }
   });
 
@@ -2608,12 +2606,12 @@ describe("showing typing", () => {
     );
     await t.add();
     await t.channels.tick();
-    fakeBeat();
+    const timers = fakeBeat();
     try {
       t.bot.updates.push(dm(1, 42, "never answered"));
       await t.channels.tick();
       await until(() => actions(t).length === 1);
-      beat(4_000);
+      timers.advanceTimersByTime(4_000);
       await until(() => actions(t).length === 2);
 
       await t.w.client.call("conversations", "stop", {
@@ -2624,19 +2622,19 @@ describe("showing typing", () => {
           .rows(t.conversationId)
           .some((row) => row.author === "agent" && row.status === "stopped"),
       );
-      expect(vi.getTimerCount()).toBe(0);
-      beat(20_000);
+      expect(timers.getTimerCount()).toBe(0);
+      timers.advanceTimersByTime(20_000);
       await pause();
       expect(actions(t)).toHaveLength(2);
       expect(t.bot.sent()).toEqual([]);
     } finally {
-      vi.useRealTimers();
+      timers.restore();
     }
   });
 });
 
 describe("naming a member", () => {
-  const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
+  const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 100));
   /** A group of the named agents, in that order (the first is its steward), and a channel that writes there. */
   async function withMembers(
     t: Awaited<ReturnType<typeof setup>>,
@@ -2947,7 +2945,7 @@ describe("naming a member", () => {
 });
 
 describe("markdown sent to Telegram", () => {
-  const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
+  const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 100));
   /** A group of the named agents (the first is its steward), and a channel that writes there. */
   async function withNamed(
     t: Awaited<ReturnType<typeof setup>>,
@@ -3469,26 +3467,22 @@ describe("sending a file", () => {
   it("carries an upload over the real wire, whole, past the 2 MB a JSON answer may be", async () => {
     const bot = telegram();
     const seen: { chat: string; bytes: Uint8Array }[] = [];
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: async (request) => {
-        const type = request.headers.get("content-type") ?? "";
-        if (!type.startsWith("multipart/form-data"))
-          return bot.fetch(request.url, {
-            method: request.method as "GET" | "POST",
-            headers: {},
-            body: await request.text(),
-            signal: request.signal,
-          });
-        const form = await request.formData();
-        const upload = form.get("document") as File;
-        seen.push({
-          chat: String(form.get("chat_id")),
-          bytes: new Uint8Array(await upload.arrayBuffer()),
+    const server = await startTestServer(async (request) => {
+      const type = request.headers.get("content-type") ?? "";
+      if (!type.startsWith("multipart/form-data"))
+        return bot.fetch(request.url, {
+          method: request.method as "GET" | "POST",
+          headers: {},
+          body: await request.text(),
+          signal: request.signal ?? new AbortController().signal,
         });
-        return json({ ok: true, result: { message_id: 1 } });
-      },
+      const form = await request.formData();
+      const upload = form.get("document") as File;
+      seen.push({
+        chat: String(form.get("chat_id")),
+        bytes: new Uint8Array(await upload.arrayBuffer()),
+      });
+      return json({ ok: true, result: { message_id: 1 } });
     });
     try {
       const { models } = plan(
@@ -3689,17 +3683,14 @@ describe("web.privateNetwork", () => {
 
   it("reads a Bot API served from a local address only when local services are on", async () => {
     const bot = telegram();
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: async (request) =>
-        bot.fetch(request.url, {
-          method: "POST",
-          headers: {},
-          body: await request.text(),
-          signal: request.signal,
-        }),
-    });
+    const server = await startTestServer(async (request) =>
+      bot.fetch(request.url, {
+        method: "POST",
+        headers: {},
+        body: await request.text(),
+        signal: request.signal ?? new AbortController().signal,
+      }),
+    );
     try {
       const t = await setup(bot, {
         fetch: undefined,
@@ -4145,7 +4136,7 @@ describe("captain sending to an account", () => {
       text: "Weekly: all green.",
     });
     expect(result).toMatch(/^Posted \(message .+\)\.$/);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise<void>((resolve) => setTimeout(resolve, 100));
     expect(t.bot.sent()).toEqual([]);
   });
 
@@ -4678,7 +4669,7 @@ describe("mirroring a conversation to its channel's senders", () => {
   );
   const refusal = (code: number, description: string) =>
     json({ ok: false, error_code: code, description }, code);
-  const later = (ms = 150) => new Promise((done) => setTimeout(done, ms));
+  const later = (ms = 150) => new Promise<void>((done) => setTimeout(done, ms));
 
   /** A model that makes these calls in turn, then keeps answering with the last one; the tool results it saw are kept. */
   function plan(...steps: AssistantMessage[]) {
@@ -5306,7 +5297,7 @@ describe("mirroring a conversation to its channel's senders", () => {
 });
 
 describe("what Captain proposes, offered to the senders of the channel", () => {
-  const pause = (ms = 150) => new Promise((done) => setTimeout(done, ms));
+  const pause = (ms = 150) => new Promise<void>((done) => setTimeout(done, ms));
   const captain = (t: Awaited<ReturnType<typeof setup>>) =>
     t.w.host.product.captain;
   const routineIn = (

@@ -14,7 +14,7 @@ import type {
  * The product (agents, machines, projects, conversations: `product.ts`) is made on that database
  * before the floor, because the floor's per-session hooks are its, and mounted on the floor after.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { SiteLimits } from "./artifacts/files";
 import type { LlmOptions, LlmRuntime } from "./llm/runtime";
 import type { DaemonBuilds } from "./machines/builds";

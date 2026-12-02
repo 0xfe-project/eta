@@ -271,6 +271,10 @@ export async function upgradeCommand(args: string[]): Promise<number> {
     return fail(parseFailure(error));
   }
   const { positionals, values } = parsed;
+  const stringOpt = (value: unknown): string | undefined =>
+    typeof value === "string" ? value : undefined;
+  const boolOpt = (value: unknown): boolean | undefined =>
+    typeof value === "boolean" ? value : undefined;
   if (values.help === true) {
     console.log(USAGE);
     return 0;
@@ -279,16 +283,21 @@ export async function upgradeCommand(args: string[]): Promise<number> {
   const wanted = positionals[0]?.replace(/^v/, "");
   if (wanted !== undefined && !isReleaseVersion(wanted))
     return fail(`not a version: ${positionals[0]}`);
-  const minutes = Number(values.wait);
+  const waitFlag = stringOpt(values.wait) ?? String(WAIT_MINUTES);
+  const minutes = Number(waitFlag);
   if (!Number.isFinite(minutes) || minutes < 0)
-    return fail(`--wait: not a number of minutes: ${values.wait}`);
-  if (values.repo !== undefined) {
+    return fail(`--wait: not a number of minutes: ${waitFlag}`);
+  const repoFlag = stringOpt(values.repo);
+  if (repoFlag !== undefined) {
     try {
-      parseUpstream(values.repo);
+      parseUpstream(repoFlag);
     } catch (error) {
       return fail(`--repo: ${errorText(error)}`);
     }
   }
+  const prereleaseFlag = boolOpt(values.prerelease);
+  const workerFlag = stringOpt(values.worker);
+  const targetFlag = stringOpt(values.target);
   const dataDir = join(homedir(), ".eta");
   if (values.status === true) return showStatus(dataDir);
   if (values.cancel === true) {
@@ -310,21 +319,21 @@ export async function upgradeCommand(args: string[]): Promise<number> {
   try {
     const options = {
       ...releaseSource(dataDir, {
-        repo: values.repo,
-        prerelease: values.prerelease,
+        repo: repoFlag,
+        prerelease: prereleaseFlag,
       }),
       wanted,
       check: values.check === true,
       force: values.force === true,
       waitMs: minutes * 60_000,
       version: VERSION,
-      execPath: values.target ?? process.execPath,
+      execPath: targetFlag ?? process.execPath,
       dataDir,
       findService: findHostService,
       log: (line: string) => console.log(line),
     };
 
-    if (values.worker !== undefined) return await work(options, values.worker);
+    if (workerFlag !== undefined) return await work(options, workerFlag);
     if (!options.check) {
       const service = await findHostService();
       const status = await service?.status();
@@ -339,8 +348,8 @@ export async function upgradeCommand(args: string[]): Promise<number> {
         return await handOver(
           options,
           minutes,
-          values.repo,
-          values.prerelease === true,
+          repoFlag,
+          prereleaseFlag === true,
         );
       }
     }

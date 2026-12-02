@@ -3,6 +3,8 @@
  * names resolved through the table, files that can be read, and an unpack that holds with several
  * processes on one data directory.
  */
+import type { Buffer } from "node:buffer";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   mkdirSync,
@@ -165,7 +167,7 @@ console.log(JSON.stringify({
   names: resourceNames("web"),
   index: resource("web/index.html"),
   read: readFileSync(resource("web/index.html"), "utf8"),
-  file: await Bun.file(resource("web/BUILD")).text(),
+  file: readFileSync(resource("web/BUILD"), "utf8"),
   web: Object.keys(embeddedFiles("web") ?? {}),
   run: dataDir === undefined ? undefined : await unpack(dataDir, "tool/run"),
   build: dataDir === undefined ? undefined : await unpack(dataDir, "tool/build.zst"),
@@ -173,9 +175,9 @@ console.log(JSON.stringify({
 `,
     );
     const outfile = join(dir, "program");
-    const build = Bun.spawnSync(
+    const build = spawnSync(
+      process.execPath,
       [
-        process.execPath,
         "build",
         "--compile",
         "--target=bun",
@@ -183,18 +185,21 @@ console.log(JSON.stringify({
         "--outfile",
         outfile,
       ],
-      { stdout: "pipe", stderr: "pipe" },
+      { encoding: "utf8" },
     );
-    expect(build.stderr.toString()).toBe("");
-    expect(build.exitCode).toBe(0);
+    expect(build.stderr).toBe("");
+    expect(build.status).toBe(0);
     return outfile;
   }
 
   it("finds its files by their original names, and they read back", async () => {
     const program = await compiled();
     // Run from another directory, with nothing beside it to find.
-    const run = Bun.spawnSync([program], { cwd: await tempDir() });
-    const report = JSON.parse(run.stdout.toString()) as {
+    const run = spawnSync(program, [], {
+      cwd: await tempDir(),
+      encoding: "utf8",
+    });
+    const report = JSON.parse(run.stdout) as {
       names: string[];
       index: string;
       read: string;
@@ -219,16 +224,32 @@ console.log(JSON.stringify({
   it("unpacks whole files with several processes starting at once", async () => {
     const program = await compiled();
     const dataDir = await tempDir("eta-data-");
-    const runs = Array.from({ length: 6 }, () =>
-      Bun.spawn([program, dataDir], { stdout: "pipe", stderr: "pipe" }),
+    const runs = Array.from(
+      { length: 6 },
+      () =>
+        new Promise<{ stdout: string; stderr: string; code: number | null }>(
+          (resolve, reject) => {
+            const child = spawn(program, [dataDir], {
+              stdio: ["ignore", "pipe", "pipe"],
+            });
+            let stdout = "";
+            let stderr = "";
+            child.stdout?.on("data", (chunk: Buffer | string) => {
+              stdout +=
+                typeof chunk === "string" ? chunk : chunk.toString("utf8");
+            });
+            child.stderr?.on("data", (chunk: Buffer | string) => {
+              stderr +=
+                typeof chunk === "string" ? chunk : chunk.toString("utf8");
+            });
+            child.on("error", reject);
+            child.on("close", (code) => resolve({ stdout, stderr, code }));
+          },
+        ),
     );
     const reports = await Promise.all(
       runs.map(async (run) => {
-        const [stdout, stderr, code] = await Promise.all([
-          new Response(run.stdout).text(),
-          new Response(run.stderr).text(),
-          run.exited,
-        ]);
+        const { stdout, stderr, code } = await run;
         expect(stderr).toBe("");
         expect(code).toBe(0);
         return JSON.parse(stdout) as { run: string; build: string };
@@ -245,12 +266,14 @@ console.log(JSON.stringify({
     );
     // The next start finds the compressed file already unpacked and does not write it again.
     const written = statSync(join(dir, "build")).ino;
-    expect(Bun.spawnSync([program, dataDir]).exitCode).toBe(0);
+    expect(spawnSync(program, [dataDir]).status).toBe(0);
     expect(statSync(join(dir, "build")).ino).toBe(written);
     if (process.platform !== "win32") {
       // Windows NTFS has no POSIX executable bit and cannot spawn extensionless #!/bin/sh scripts.
       expect(statSync(join(dir, "run")).mode & 0o777).toBe(0o755);
-      expect(Bun.spawnSync([join(dir, "run")]).stdout.toString()).toBe("ran\n");
+      expect(spawnSync(join(dir, "run"), [], { encoding: "utf8" }).stdout).toBe(
+        "ran\n",
+      );
     } else {
       expect(readFileSync(join(dir, "run"), "utf8")).toContain("echo ran");
     }

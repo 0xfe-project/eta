@@ -18,7 +18,8 @@ const TOKEN = "correct-horse-battery-staple";
 
 async function tokenFile(contents = TOKEN): Promise<string> {
   const path = join(await tempDir("eta-token-"), "token");
-  await writeFile(path, `${contents}\n`, { mode: 0o600 });
+  await writeFile(path, `${contents}\n`);
+  await chmod(path, 0o600);
   return path;
 }
 

@@ -20,6 +20,7 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
+import { StringDecoder } from "node:string_decoder";
 import { antigravityRuntime, createRuntimeRegistry } from "@botiverse/oar";
 import { scriptedRuntime } from "@botiverse/oar/testing";
 import { createOarRuntimes, RUNTIME_IDS } from "@eta/runtime-oar";
@@ -531,10 +532,10 @@ describe("eta's tools, called by an agent on Antigravity through the stdio MCP b
             });
             const lines: Record<string, unknown>[] = [];
             const waiters: ((msg: Record<string, unknown>) => void)[] = [];
-            const decoder = new TextDecoder();
+            const decoder = new StringDecoder("utf8");
             let buffer = "";
             child.stdout.on("data", (chunk: Uint8Array) => {
-              buffer += decoder.decode(chunk, { stream: true });
+              buffer += decoder.write(Buffer.from(chunk));
               for (
                 let nl = buffer.indexOf("\n");
                 nl >= 0;
@@ -721,21 +722,19 @@ describe("eta's tools, on eta and on Claude Code", () => {
     );
     for (const tool of served) {
       const eta = byName.get(tool.name);
-      expect(eta, tool.name).toBeDefined();
-      expect(tool.description, tool.name).toBe(eta!.description);
+      expect(eta).toBeDefined();
+      expect(tool.description).toBe(eta!.description);
       const ours = eta!.parameters as { properties?: Record<string, unknown> };
       const theirs = tool.parameters as {
         properties?: Record<string, unknown>;
       };
       // Field by field first, so a difference names the parameter; then the whole schema.
-      expect(Object.keys(theirs.properties ?? {}), tool.name).toEqual(
+      expect(Object.keys(theirs.properties ?? {})).toEqual(
         Object.keys(ours.properties ?? {}),
       );
       for (const [field, schema] of Object.entries(ours.properties ?? {}))
-        expect(theirs.properties?.[field], `${tool.name}.${field}`).toEqual(
-          schema,
-        );
-      expect(tool.parameters, tool.name).toEqual(eta!.parameters);
+        expect(theirs.properties?.[field]).toEqual(schema);
+      expect(tool.parameters).toEqual(eta!.parameters);
     }
     // The parameters #177 found stale on Claude Code are there, on both sides.
     for (const name of ["draft_task", "create_task"]) {
@@ -746,7 +745,7 @@ describe("eta's tools, on eta and on Claude Code", () => {
           }
         ).properties,
       );
-      expect(properties, name).toEqual(
+      expect(properties).toEqual(
         expect.arrayContaining(["status", "parent", "dependsOn"]),
       );
     }

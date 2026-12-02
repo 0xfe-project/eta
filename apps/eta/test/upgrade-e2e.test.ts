@@ -8,7 +8,7 @@
  * The real runs are `upgrade-cross.yml` (between releases, over `test/upgrade-seed`) and
  * `host-upgrade-e2e.yml`.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { Check } from "../../../scripts/upgrade-e2e/button";
 import type { Manifest } from "../../../scripts/upgrade-e2e/seed";
 import { Buffer } from "node:buffer";

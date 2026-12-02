@@ -12,7 +12,7 @@ import type {
  * fingerprint is the SHA-256 of the secret the daemon made for itself, so it is also what the
  * daemon's credential is checked against: the primary never holds the secret.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import { Buffer } from "node:buffer";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 

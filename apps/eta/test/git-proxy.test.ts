@@ -2,17 +2,17 @@
  * A prefix proxy in front of GitHub, and the commit check that no proxy can get past. The "proxy"
  * is a local repository that git is told stands for the proxied address.
  */
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import { fetchInto, githubProxy, resolveRev } from "../src/plugins/git";
 import { tempDir } from "./support/host";
 
 async function git(dir: string, ...args: string[]): Promise<string> {
-  const child = Bun.spawn(["git", ...args], {
+  const result = spawnSync("git", args, {
     cwd: dir,
-    stdout: "pipe",
-    stderr: "pipe",
+    encoding: "utf8",
     env: {
       ...process.env,
       GIT_AUTHOR_NAME: "t",
@@ -21,10 +21,8 @@ async function git(dir: string, ...args: string[]): Promise<string> {
       GIT_COMMITTER_EMAIL: "t@example.com",
     },
   });
-  const out = await new Response(child.stdout).text();
-  if ((await child.exited) !== 0)
-    throw new Error(await new Response(child.stderr).text());
-  return out.trim();
+  if (result.status !== 0) throw new Error(result.stderr ?? "");
+  return (result.stdout ?? "").trim();
 }
 
 const REPO = "https://github.com/o/r.git";
@@ -62,7 +60,7 @@ describe("git through a prefix proxy", () => {
     const root = await tempDir("eta-proxy-out-");
     const dir = join(root, "plugin");
     await fetchInto({ dir, repo: REPO, sha, ref: "main", path: "p" });
-    expect(await Bun.file(join(dir, "f.txt")).text()).toBe(
+    expect(await readFile(join(dir, "f.txt"), "utf8")).toBe(
       "what the proxy serves",
     );
     await rm(root, { recursive: true, force: true });
@@ -82,7 +80,7 @@ describe("git through a prefix proxy", () => {
     }).catch((e: Error) => e);
     expect((error as Error).message).toMatch(/moved/);
     expect((error as Error).message).toContain(sha.slice(0, 12));
-    expect(await Array.fromAsync(new Bun.Glob("*").scan(root))).toEqual([]);
+    expect(await readdir(root)).toEqual([]);
     await rm(root, { recursive: true, force: true });
   });
 });

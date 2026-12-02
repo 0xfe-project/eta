@@ -11,6 +11,9 @@
  * adapted from pingdotgg/t3code (`packages/tailscale/src/tailscale.ts`,
  * `apps/server/src/cli/pair.ts`; Copyright (c) 2026 T3 Tools Inc., MIT).
  */
+import { unrefTimer } from "../timers";
+import { which } from "../which";
+import type { Platform } from "node:process";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import type { RequestOptions } from "node:https";
 import { Buffer } from "node:buffer";
@@ -97,7 +100,7 @@ export type TailscaleDiagnosticKind =
 export function tailscaleDiagnosticMessage(
   diagnostic: TailscaleDiagnosticKind | undefined,
   options: {
-    readonly platform?: NodeJS.Platform;
+    readonly platform?: Platform;
     readonly servePort?: number;
     readonly localHost?: string;
   } = {},
@@ -268,8 +271,8 @@ const MAC_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 
 function resolveTailscaleBinary(): string | null {
   return (
-    Bun.which("tailscale") ??
-    (process.platform === "win32" ? Bun.which("tailscale.exe") : null) ??
+    which("tailscale") ??
+    (process.platform === "win32" ? which("tailscale.exe") : null) ??
     (process.platform === "darwin" && existsSync(MAC_APP) ? MAC_APP : null)
   );
 }
@@ -319,9 +322,9 @@ function spawnTailscale(
       killTimer = setTimeout(() => {
         child.kill("SIGKILL");
       }, killGraceMs);
-      killTimer.unref?.();
+      unrefTimer(killTimer);
     }, options.timeoutMs);
-    timer.unref?.();
+    unrefTimer(timer);
 
     const cleanupTimers = (): void => {
       clearTimeout(timer);
@@ -653,7 +656,8 @@ function hasListenerOnHost(
   timeoutMs = LISTENER_PROBE_TIMEOUT_MS,
 ): Promise<boolean> {
   return new Promise((resolve) => {
-    const socket = net.connect({ host, port, timeout: timeoutMs });
+    const socket = net.connect({ host, port });
+    socket.setTimeout(timeoutMs);
     let settled = false;
     const settle = (listening: boolean): void => {
       if (settled) return;
@@ -668,11 +672,18 @@ function hasListenerOnHost(
 }
 
 function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+interface HttpsProbeRequestOptions extends RequestOptions {
+  agent?: false;
+  timeout?: number;
+  servername?: string;
+  ca?: string | Buffer | (string | Buffer)[];
 }
 
 export type HttpsRequestFn = (
-  options: RequestOptions,
+  options: HttpsProbeRequestOptions,
   callback: (res: IncomingMessage) => void,
 ) => ClientRequest;
 
@@ -727,7 +738,7 @@ function probeHttpsOnce(input: {
           : typeof input.ca === "string" || Buffer.isBuffer(input.ca)
             ? input.ca
             : [...input.ca];
-      const options: RequestOptions = {
+      const options: HttpsProbeRequestOptions = {
         host: input.connectHost,
         port: input.port,
         path: input.path,
@@ -807,7 +818,7 @@ function probeHttpsOnce(input: {
         req?.destroy(new Error("HTTPS probe timed out"));
         finish({ kind: "transport-error" });
       }, input.timeoutMs);
-      timer.unref?.();
+      unrefTimer(timer);
 
       req.on("timeout", () => {
         req?.destroy(new Error("HTTPS probe socket timed out"));
@@ -840,7 +851,7 @@ export async function probeHttpsEndpoint(
   const attempts = Math.max(1, input.attempts ?? TAILSCALE_PROBE_ATTEMPTS);
   const delayMs = Math.max(0, input.delayMs ?? TAILSCALE_PROBE_RETRY_DELAY_MS);
   const timeoutMs = Math.max(1, input.timeoutMs ?? TAILSCALE_PROBE_TIMEOUT_MS);
-  const requestFn = input.request ?? https.request;
+  const requestFn = input.request ?? (https.request as HttpsRequestFn);
   const sleep = input.sleep ?? defaultSleep;
 
   let probeUrl: URL;

@@ -30,6 +30,7 @@ import {
   readFileSync,
   rmSync,
   writeSync,
+  type ErrnoException,
 } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
@@ -169,8 +170,7 @@ function takeLock(dataDir: string): () => void {
       closeSync(file);
       return () => rmSync(path, { force: true });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || tries > 0)
-        throw error;
+      if ((error as ErrnoException).code !== "EEXIST" || tries > 0) throw error;
     }
     const holder = Number(readFileSync(path, "utf8"));
     if (alive(holder))

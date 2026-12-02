@@ -18,6 +18,7 @@ import {
   createWriteStream,
   mkdirSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   statSync,
@@ -156,14 +157,14 @@ async function write(
   )
     throw new Error(`cannot unpack ${name}`);
   if (digest === undefined) throw new Error(`no digest for ${group}`);
-  const source = Bun.file(resource(name));
+  const sourcePath = resource(name);
   const compressed = file.endsWith(".zst");
   const root = join(dataDir, "unpacked");
   const dir = join(root, `${group}-${digest}`);
   // A file deeper down keeps its place under the group: a package unpacks as it was laid out.
   const parent = join(dir, ...path.slice(0, -1));
   const target = join(parent, compressed ? file.slice(0, -4) : file);
-  const size = expected?.size ?? source.size;
+  const size = expected?.size ?? statSync(sourcePath).size;
 
   if (sizeOf(target) !== size) {
     mkdirSync(parent, { recursive: true });
@@ -177,7 +178,7 @@ async function write(
     const hash = createHash("sha256");
     try {
       await pipeline([
-        Readable.fromWeb(source.stream() as never),
+        Readable.from([readFileSync(sourcePath)], { objectMode: false }),
         ...(compressed ? [createZstdDecompress()] : []),
         new Transform({
           transform: (chunk: Uint8Array, _encoding, done) => {

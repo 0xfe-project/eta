@@ -44,17 +44,13 @@ import type {
   ChannelMessage,
 } from "./adapter";
 import { Buffer } from "node:buffer";
-import {
-  createCipheriv,
-  createHash,
-  randomBytes,
-  randomUUID,
-} from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   ChannelAuthError,
   ChannelSenderNotReachableError,
   ChannelTimeoutError,
 } from "./adapter";
+import { encryptAes128Ecb } from "./aes128ecb";
 
 /** The gateway answered and refused: a `ret` or `errcode` that is not 0 (a stale bot token is `ChannelAuthError`). */
 class WeixinRefusedError extends Error {
@@ -189,13 +185,17 @@ export function parseWeixinBaseUrl(raw: string | undefined): string {
 
 /** The headers of a gateway request; `token` is the bearer credential, left out for the QR login. */
 export function weixinHeaders(token?: string): Record<string, string> {
+  const uinBytes = randomBytes(4);
+  const uin = new DataView(
+    uinBytes.buffer,
+    uinBytes.byteOffset,
+    uinBytes.byteLength,
+  ).getUint32(0, false);
   return {
     "Content-Type": "application/json",
     AuthorizationType: "ilink_bot_token",
     // A random uint32 as a decimal string in base64, new for every request.
-    "X-WECHAT-UIN": Buffer.from(
-      String(randomBytes(4).readUInt32BE(0)),
-    ).toString("base64"),
+    "X-WECHAT-UIN": Buffer.from(String(uin)).toString("base64"),
     ...WEIXIN_APP_HEADERS,
     ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }),
   };
@@ -507,8 +507,7 @@ async function upload(
   image: boolean,
 ): Promise<{ ref: WeixinMedia; cipherSize: number }> {
   const key = randomBytes(16);
-  const cipher = createCipheriv("aes-128-ecb", key, null);
-  const ciphertext = Buffer.concat([cipher.update(file.bytes), cipher.final()]);
+  const ciphertext = encryptAes128Ecb(key, file.bytes);
   const filekey = randomBytes(16).toString("hex");
   const reply = await post(
     http,

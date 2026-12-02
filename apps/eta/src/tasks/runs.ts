@@ -15,7 +15,7 @@ import type {
  * run that ended never changes again, so a late write from a run that was already stopped is
  * dropped rather than undone.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 
 export interface RunRecord extends TaskRunView {
   taskId: string;

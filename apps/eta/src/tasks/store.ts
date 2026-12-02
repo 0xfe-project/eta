@@ -15,7 +15,7 @@ import type {
  * this" is a read and not a reconstruction, and a card can show the last thing that happened
  * without asking anyone.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 
 /** A task as stored: the view, and the description only its own page shows. */
 export interface TaskRecord extends BoardTaskView {

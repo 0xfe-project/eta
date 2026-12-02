@@ -161,10 +161,10 @@ describe("the sign-in token of an OAuth server, for an external runtime", () => 
     ]);
   });
 
-  it.each([
+  it.each<["raw" | "bearer", string]>([
     ["raw", ACCESS],
     ["bearer", `Bearer ${ACCESS}`],
-  ] as const)(
+  ])(
     "is also the header the server names, in the %s format",
     async (format, value) => {
       const { plugins, signIn, headers } = await setup();

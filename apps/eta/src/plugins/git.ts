@@ -8,6 +8,7 @@
  * The files land in `<root>/<hash of repo and path>/`, beside a `.sha` that says which commit they
  * are, so a directory that went missing is fetched again at the recorded commit.
  */
+import type { Readable } from "node:stream";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -84,9 +85,7 @@ function stop(child: ChildProcess): void {
   // give, so the kill falls to the child itself.
   const pid = child.pid;
   if (process.platform === "win32" && typeof pid === "number" && pid > 0)
-    spawnSync("taskkill", ["/T", "/F", "/PID", String(pid)], {
-      stdio: "ignore",
-    });
+    spawnSync("taskkill", ["/T", "/F", "/PID", String(pid)]);
   child.kill();
 }
 
@@ -131,7 +130,7 @@ async function run(
 }
 
 /** Everything a pipe sends, as text. */
-async function collect(stream: NodeJS.ReadableStream | null): Promise<string> {
+async function collect(stream: Readable | null): Promise<string> {
   if (stream === null) return "";
   const chunks: Buffer[] = [];
   for await (const chunk of stream)

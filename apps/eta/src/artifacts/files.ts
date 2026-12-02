@@ -107,11 +107,10 @@ export async function collectSite(
         throw new ArtifactError(
           `a site may be at most ${mib(limits.bytes)} in all`,
         );
+      signal?.throwIfAborted();
       files.push({
         name,
-        bytes: new Uint8Array(
-          await ask(`cannot read ${name}`, readFile(full, { signal })),
-        ),
+        bytes: new Uint8Array(await ask(`cannot read ${name}`, readFile(full))),
       });
     }
   };

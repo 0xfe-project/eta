@@ -5,7 +5,7 @@
  */
 import type { AuthProviderFor } from "@eta/mcp";
 import type { McpTuning } from "../src/product";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { mcpServerKey } from "@eta/daemon";
 import { createOAuthProvider } from "@eta/mcp";
@@ -137,7 +137,8 @@ async function signedIn() {
     JSON.stringify({ mcpServers: { remote: { url: MCP_URL, auth: "oauth" } } }),
   );
   const tokenFile = join(await tempDir("eta-token-"), "token");
-  await writeFile(tokenFile, `${TOKEN}\n`, { mode: 0o600 });
+  await writeFile(tokenFile, `${TOKEN}\n`);
+  await chmod(tokenFile, 0o600);
   const auth = createFakeAuthServer();
   const rig: Rig = {
     dead: new Set(),

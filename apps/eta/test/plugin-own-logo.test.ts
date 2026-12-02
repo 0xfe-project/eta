@@ -92,7 +92,7 @@ describe("reading a plugin's own logo", () => {
     const outside = await temp();
     await put(outside, "secret.png", PNG);
     // A junction needs no privilege on Windows; on other systems it is a plain directory link.
-    await symlink(outside, join(root, "assets"), "junction");
+    await symlink(outside, join(root, "assets"));
     expect(await readOwnLogo(root, "assets/secret.png")).toBeNull();
   });
 
@@ -101,11 +101,7 @@ describe("reading a plugin's own logo", () => {
     const outside = await temp();
     await put(outside, "secret.png", PNG);
     try {
-      await symlink(
-        join(outside, "secret.png"),
-        join(root, "logo.png"),
-        "file",
-      );
+      await symlink(join(outside, "secret.png"), join(root, "logo.png"));
     } catch {
       return; // no right to make a file link here
     }

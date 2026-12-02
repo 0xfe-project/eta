@@ -4,7 +4,7 @@
  * ones used longest ago go first. One connection, synchronous statements: writes from the four
  * lookups that run at once are taken one after the other.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 
 export interface IconRow {
   status: "hit" | "miss";

@@ -91,7 +91,7 @@ describe("thirdPartyNotices", () => {
   });
 
   // The other platforms' prebuilt SearXNG is optional, and some have none.
-  it.runIf(process.platform === "linux" && process.arch === "x64")(
+  it.if(process.platform === "linux" && process.arch === "x64")(
     "names the AGPL program and where its source is",
     () => {
       const notices = thirdPartyNotices(REPOSITORY);

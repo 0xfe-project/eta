@@ -25,7 +25,7 @@ export async function until(
     if (Date.now() - started > timeoutMs) {
       throw new Error("timed out waiting for the frames");
     }
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
   }
 }
 
@@ -35,7 +35,24 @@ export function connect(
   headers: Record<string, string> = {},
 ): Promise<Client> {
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(url, { headers });
+    interface ClientSocket {
+      send(data: string): void;
+      close(): void;
+      addEventListener(type: "open" | "error", listener: () => void): void;
+      addEventListener(
+        type: "message",
+        listener: (event: { readonly data: unknown }) => void,
+      ): void;
+    }
+    const Impl = (
+      globalThis as unknown as {
+        WebSocket: new (
+          url: string,
+          options?: { headers?: Record<string, string> },
+        ) => ClientSocket;
+      }
+    ).WebSocket;
+    const socket = new Impl(url, { headers });
     const frames: ServerFrame[] = [];
     /** What a client that keeps state would hold: each target's sections, patches merged in. */
     const states = new Map<string, Record<string, unknown>>();

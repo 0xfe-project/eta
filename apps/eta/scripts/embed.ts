@@ -19,6 +19,7 @@
  * end up in the executable; within them, dotfiles (a stray `.env`) stay out.
  */
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { constants, zstdCompressSync } from "node:zlib";
 import {
   existsSync,
@@ -72,14 +73,20 @@ const byName = (a: EmbeddedFile, b: EmbeddedFile): number =>
 
 /** Every file in `dir`, named `<prefix>/<path inside it>`, dotfiles left out. */
 export function filesIn(dir: string, prefix: string): EmbeddedFile[] {
-  return readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => join(entry.parentPath, entry.name))
-    .filter((path) => !relative(dir, path).split(sep).some(isDotfile))
-    .map((path) => ({
-      name: `${prefix}/${relative(dir, path).split(sep).join("/")}`,
-      path,
-    }));
+  const paths: string[] = [];
+  const walk = (current: string): void => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      if (isDotfile(entry.name)) continue;
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) paths.push(full);
+    }
+  };
+  walk(dir);
+  return paths.map((path) => ({
+    name: `${prefix}/${relative(dir, path).split(sep).join("/")}`,
+    path,
+  }));
 }
 
 /** The hash of a directory's files, names and bytes: the name of its unpacked directory. */
@@ -105,9 +112,7 @@ const WORKERS: Readonly<
     // Beside the package's entry: its exports name the entry only.
     resolve: () =>
       join(
-        dirname(
-          Bun.resolveSync("@searxng-js/sex-page", resolve(import.meta.dirname)),
-        ),
+        dirname(createRequire(import.meta.url).resolve("@searxng-js/sex-page")),
         "extract-worker.js",
       ),
   },
@@ -128,11 +133,16 @@ export async function compressed(
   if (!existsSync(packed)) {
     mkdirSync(cache, { recursive: true });
     const part = `${packed}.${process.pid}.part`;
+    const zstdLevelKey = (constants as Record<string, number>)
+      .ZSTD_c_compressionLevel;
     writeFileSync(
       part,
-      zstdCompressSync(bytes, {
-        params: { [constants.ZSTD_c_compressionLevel]: ZSTD_LEVEL },
-      }),
+      zstdCompressSync(
+        bytes,
+        zstdLevelKey === undefined
+          ? undefined
+          : { params: { [zstdLevelKey]: ZSTD_LEVEL } },
+      ),
     );
     renameSync(part, packed);
   }

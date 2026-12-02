@@ -19,7 +19,7 @@ import type {
 } from "@eta/client-contracts";
 import type { Connector, KeyGroups } from "./connectors";
 import type { Connection } from "./state";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync, chmodSync } from "node:fs";
 import { CpaHttpError } from "@cpajs/cpa-lite/client";
 import { billingRetryAt, isMonthDuration } from "@eta/client-contracts";
 import { excludesAll, updateKeys } from "./connectors";
@@ -466,9 +466,8 @@ export class Gateway {
     );
     const temporary = `${this.#catalogPath}.tmp`;
     try {
-      writeFileSync(temporary, JSON.stringify(models, null, 2), {
-        mode: 0o600,
-      });
+      writeFileSync(temporary, JSON.stringify(models, null, 2));
+      chmodSync(temporary, 0o600);
       renameSync(temporary, this.#catalogPath);
     } catch {
       // Kept in memory; written with the next change.

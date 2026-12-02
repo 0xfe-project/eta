@@ -6,6 +6,7 @@
  */
 import type { PluginView } from "@eta/client-contracts";
 import { Buffer } from "node:buffer";
+import { spawnSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "xmas:test";
@@ -17,6 +18,7 @@ import { Plugins } from "../src/plugins/service";
 import { SettingStore } from "../src/settings/store";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
+import { startTestServer } from "./support/http-server";
 import { world } from "./support/world";
 
 const PLUGIN_SCHEMA =
@@ -28,10 +30,9 @@ afterEach(async () => {
 });
 
 async function git(dir: string, ...args: string[]): Promise<string> {
-  const child = Bun.spawn(["git", ...args], {
+  const result = spawnSync("git", args, {
     cwd: dir,
-    stdout: "pipe",
-    stderr: "pipe",
+    encoding: "utf8",
     env: {
       ...process.env,
       GIT_AUTHOR_NAME: "t",
@@ -40,10 +41,8 @@ async function git(dir: string, ...args: string[]): Promise<string> {
       GIT_COMMITTER_EMAIL: "t@example.com",
     },
   });
-  const out = await new Response(child.stdout).text();
-  if ((await child.exited) !== 0)
-    throw new Error(await new Response(child.stderr).text());
-  return out.trim();
+  if (result.status !== 0) throw new Error(result.stderr ?? "");
+  return (result.stdout ?? "").trim();
 }
 
 async function makeEnv() {
@@ -261,9 +260,8 @@ describe("bundledAgents on MarketPreview", () => {
     const sha = await git(repoDir, "rev-parse", "HEAD");
     const repoUrl = `file://${repoDir}`;
 
-    const server = Bun.serve({
-      port: 0,
-      fetch: () =>
+    const server = await startTestServer(
+      () =>
         new Response(
           JSON.stringify({
             plugins: [
@@ -291,7 +289,7 @@ describe("bundledAgents on MarketPreview", () => {
           }),
           { headers: { "content-type": "application/json" } },
         ),
-    });
+    );
     cleanups.push(() => server.stop(true));
 
     const market = new Market({

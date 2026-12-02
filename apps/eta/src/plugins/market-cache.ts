@@ -1,4 +1,4 @@
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 /**
  * The market's catalog cache, in the host's database. A row is one catalog's JSON text with the
  * validators its server gave. The text is somebody else's: the caller checks its shape again on every

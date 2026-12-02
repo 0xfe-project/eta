@@ -232,7 +232,7 @@ describe("/up and /version", () => {
     expect(first.headers.get("cache-control")).toBe("no-store");
 
     // A rebuild under a running host is visible without a restart.
-    await Bun.write(`${dir}/BUILD`, "build-two\n");
+    await writeFile(`${dir}/BUILD`, "build-two\n");
     expect(await (await fetch(url)).text()).toBe("build-two");
   });
 

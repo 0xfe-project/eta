@@ -4,6 +4,7 @@
  * content cannot change) and the homepage picture (long). A lookup that only reads (`cached`) must
  * not let the short row hide the long one. A database file on disk, a clock we move, local servers.
  */
+import type { RequestListener, Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Buffer } from "node:buffer";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -24,7 +25,7 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-const servers: http.Server[] = [];
+const servers: Server[] = [];
 const dirs: string[] = [];
 afterEach(async () => {
   for (const server of servers.splice(0)) {
@@ -35,7 +36,7 @@ afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
 });
 
-async function listen(handler: http.RequestListener): Promise<string> {
+async function listen(handler: RequestListener): Promise<string> {
   const server = http.createServer(handler);
   servers.push(server);
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));

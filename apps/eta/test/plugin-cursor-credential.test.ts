@@ -263,7 +263,7 @@ describe("the Cursor credential, saved once for the host", () => {
   it("changes the stamp of what a session was opened with, so its sessions reopen", async () => {
     const { plugins } = await setup();
     const before = plugins.stampOf("ada");
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
     plugins.setCursorCredential(HOST);
     expect(plugins.stampOf("ada")).not.toBe(before);
   });

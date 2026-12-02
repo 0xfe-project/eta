@@ -2,7 +2,7 @@
  * What the host remembers about places: the directories used lately on each machine, and where
  * the last clone on each went. The machines' own filesystems are theirs (`@eta/places`).
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 
 /** How many directories each machine remembers. */
 export const RECENT_PER_MACHINE = 20;

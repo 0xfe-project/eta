@@ -119,7 +119,9 @@ export class Cpa {
 
   async #respawn(): Promise<void> {
     while (!this.#stopping) {
-      await Bun.sleep(Math.min(30_000, 250 * 2 ** this.#backoff));
+      await new Promise<void>((resolve) =>
+        setTimeout(resolve, Math.min(30_000, 250 * 2 ** this.#backoff)),
+      );
       if (this.#stopping) return;
       try {
         const server = await launch(this.#options, this.accessKey);

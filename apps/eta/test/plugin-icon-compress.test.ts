@@ -1,3 +1,4 @@
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Buffer } from "node:buffer";
 /**
@@ -7,6 +8,7 @@ import { Buffer } from "node:buffer";
  */
 import http from "node:http";
 import { deflateSync } from "node:zlib";
+import { Image } from "xmas:image";
 import { afterEach, describe, expect, it } from "xmas:test";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import { IconCache } from "../src/plugins/icon-cache";
@@ -15,7 +17,7 @@ import { Logos } from "../src/plugins/logo";
 /** The most bytes of one kept logo (the host's MAX_ICON_BYTES); written out so this file runs on code that lacks it. */
 const MAX_ICON_BYTES = 16 * 1024;
 const REPO = "https://github.com/cursor/plugins.git";
-const servers: http.Server[] = [];
+const servers: Server[] = [];
 afterEach(() => {
   for (const server of servers.splice(0)) server.close();
 });
@@ -32,10 +34,15 @@ const crc32 = (bytes: Uint8Array): number => {
 };
 function chunk(type: string, data: Uint8Array): Buffer {
   const out = Buffer.alloc(12 + data.length);
-  out.writeUInt32BE(data.length, 0);
-  out.write(type, 4, "ascii");
-  Buffer.from(data).copy(out, 8);
-  out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  view.setUint32(0, data.length, false);
+  out.set(Buffer.from(type, "ascii"), 4);
+  out.set(data, 8);
+  view.setUint32(
+    8 + data.length,
+    crc32(out.subarray(4, 8 + data.length)),
+    false,
+  );
   return out;
 }
 /** A square png of noise: it does not compress, so a big one stays big until it is scaled down. */
@@ -50,14 +57,19 @@ function noisePng(size: number): Buffer {
     return row;
   });
   const header = Buffer.alloc(13);
-  header.writeUInt32BE(size, 0);
-  header.writeUInt32BE(size, 4);
+  const headerView = new DataView(
+    header.buffer,
+    header.byteOffset,
+    header.byteLength,
+  );
+  headerView.setUint32(0, size, false);
+  headerView.setUint32(4, size, false);
   header[8] = 8;
   header[9] = 2;
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk("IHDR", header),
-    chunk("IDAT", deflateSync(Buffer.concat(rows))),
+    chunk("IDAT", deflateSync(Buffer.concat(rows), { level: 1 })),
     chunk("IEND", Buffer.alloc(0)),
   ]);
 }
@@ -128,7 +140,7 @@ describe("a logo is made small before it is kept", () => {
 
   it("shrinks a jpeg the same way, and it stays a jpeg", async () => {
     const jpeg = Buffer.from(
-      await new Bun.Image(noisePng(192)).jpeg({ quality: 95 }).buffer(),
+      await new Image(noisePng(192)).jpeg({ quality: 95 }).buffer(),
     );
     expect(jpeg.length).toBeGreaterThan(MAX_ICON_BYTES);
     const { logos } = await boot(file("b", "logo.jpg", jpeg));

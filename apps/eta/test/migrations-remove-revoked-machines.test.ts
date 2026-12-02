@@ -7,7 +7,7 @@
  * projects, conversations, messages, attachments, and places while preserving historical tasks,
  * artifacts, and enrollments with NULL foreign keys).
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "xmas:test";
 import {

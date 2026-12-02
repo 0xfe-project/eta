@@ -1,3 +1,4 @@
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Buffer } from "node:buffer";
 /**
@@ -14,7 +15,7 @@ const PNG = Buffer.from([
 const SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>';
 const REPO = "https://github.com/cursor/plugins.git";
-const servers: http.Server[] = [];
+const servers: Server[] = [];
 afterEach(() => {
   for (const server of servers.splice(0)) server.close();
 });
@@ -191,7 +192,7 @@ describe("a market entry's own logo from its repository", () => {
           clock.at += 2 * 60 * 1000 + 1000;
           found = await logos.fromRepo(REPO, "main", "p");
         }
-        expect(found?.type, String(fail)).toBe("image/png");
+        expect(found?.type).toBe("image/png");
       }
     });
 

@@ -10,6 +10,7 @@
  *   updates (`setPrivateNetwork`), conditional HTTP (`ETag` / `Last-Modified` for GET),
  *   2 MiB & 15s caps, per-routine exponential backoff, and a single `unref()`ed timer.
  */
+import { unrefTimer } from "../timers";
 import type {
   PrivateNetworkConfig,
   RoutineTrigger,
@@ -690,7 +691,7 @@ export class WebMonitorTriggerProvider implements TriggerProvider {
         this.#scheduleTimer();
       });
     }, wait);
-    this.#timer.unref?.();
+    unrefTimer(this.#timer);
   }
 
   async #fetchTarget(

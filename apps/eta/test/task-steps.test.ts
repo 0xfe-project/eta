@@ -11,9 +11,10 @@ import type { BoardTaskDetail, TaskStepView } from "@eta/client-contracts";
 import type { Request } from "./support/models";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { stepsOfJournal, TaskSteps } from "../src/tasks/steps";
 import { until } from "./support/client";
+import { createFakeTimers } from "./support/fake-timers";
 import { tempDir } from "./support/host";
 import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
@@ -174,7 +175,7 @@ describe("taskSteps", () => {
   });
 
   it("tells a moment later, and not at all once stopped", async () => {
-    vi.useFakeTimers();
+    const timers = createFakeTimers();
     try {
       const steps = new TaskSteps({
         dataDir: await tempDir(),
@@ -184,14 +185,14 @@ describe("taskSteps", () => {
       steps.onChange((taskId) => told.push(taskId));
       steps.changedSoon("s1", 100);
       expect(told).toEqual([]);
-      vi.advanceTimersByTime(100);
+      timers.advanceTimersByTime(100);
       expect(told).toEqual(["k1"]);
       steps.changedSoon("s1", 100);
       steps.stop();
-      vi.advanceTimersByTime(1000);
+      timers.advanceTimersByTime(1000);
       expect(told).toEqual(["k1"]);
     } finally {
-      vi.useRealTimers();
+      timers.restore();
     }
   });
 });

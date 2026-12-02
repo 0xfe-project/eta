@@ -357,7 +357,7 @@ describe("a message that arrives while the agent is answering", () => {
     const queued = two.replies[0]!;
     expect(queued.status).toBe("queued");
     // It does not start while the session is busy.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
     expect(w.row(group.id, queued.id)?.status).toBe("queued");
     expect(requests).toHaveLength(1);
 
@@ -450,7 +450,7 @@ describe("stopping", () => {
     expect(waiting).toMatchObject({ status: "stopped", text: "" });
     await w.settled(group.id, one.replies[0]!.id);
     // The queued one was never given to the model.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
     expect(requests).toHaveLength(1);
   });
 

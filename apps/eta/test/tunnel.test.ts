@@ -4,9 +4,13 @@
  * Uses an injectable fake `spawn` so tests run fast and deterministically without requiring
  * network access or a real `cloudflared` binary, plus one real child-process teardown test.
  */
+import type { ProcessEnv } from "node:process";
 import type { TunnelChild, TunnelSpawn } from "../src/machines/tunnel";
 import { spawn as nodeSpawn } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import process from "node:process";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "xmas:test";
@@ -21,8 +25,8 @@ class FakeTunnelChild extends EventEmitter implements TunnelChild {
   readonly stdout = new PassThrough();
   readonly stderr = new PassThrough();
   exitCode: number | null = null;
-  signalCode: NodeJS.Signals | null = null;
-  readonly signals: (NodeJS.Signals | number | undefined)[] = [];
+  signalCode: string | null = null;
+  readonly signals: (string | number | undefined)[] = [];
   readonly #ignoreSigterm: boolean;
 
   constructor(options: { ignoreSigterm?: boolean } = {}) {
@@ -30,17 +34,16 @@ class FakeTunnelChild extends EventEmitter implements TunnelChild {
     this.#ignoreSigterm = options.ignoreSigterm === true;
   }
 
-  kill(signal?: NodeJS.Signals | number): boolean {
+  kill(signal?: string | number): boolean {
     this.signals.push(signal);
     if (this.exitCode !== null || this.signalCode !== null) return false;
     if (signal === "SIGTERM" && this.#ignoreSigterm) return true;
-    const resolved: NodeJS.Signals =
-      typeof signal === "string" ? signal : "SIGTERM";
+    const resolved: string = typeof signal === "string" ? signal : "SIGTERM";
     queueMicrotask(() => this.finish(null, resolved));
     return true;
   }
 
-  finish(code: number | null, signal: NodeJS.Signals | null): void {
+  finish(code: number | null, signal: string | null): void {
     if (this.exitCode !== null || this.signalCode !== null) return;
     this.exitCode = code;
     this.signalCode = signal;
@@ -53,7 +56,7 @@ class FakeTunnelChild extends EventEmitter implements TunnelChild {
 interface SpawnCall {
   command: string;
   args: readonly string[];
-  env: NodeJS.ProcessEnv;
+  env: ProcessEnv;
 }
 
 describe("extractQuickTunnelUrl", () => {
@@ -415,9 +418,7 @@ describe("teardown", () => {
     const secret = "post-startup-secret-token-42";
     const child = new FakeTunnelChild();
     const warnings: string[] = [];
-    let exitDetails:
-      | { code: number | null; signal: NodeJS.Signals | null }
-      | undefined;
+    let exitDetails: { code: number | null; signal: string | null } | undefined;
     let resolveExited!: () => void;
     const exitedPromise = new Promise<void>((resolve) => {
       resolveExited = resolve;
@@ -484,31 +485,40 @@ describe("teardown", () => {
   it.skipIf(process.platform === "win32")(
     "stops a real child process cleanly without leaving orphans",
     async () => {
-      const script = [
-        'console.error("INF |  https://real-child-test.trycloudflare.com  |");',
-        "setInterval(() => {}, 10_000);",
-      ].join(" ");
-      const tunnel = await startCloudflaredTunnel({
-        config: { mode: "quick" },
-        targetUrl: "http://127.0.0.1:18788",
-        binary: process.execPath,
-        spawn: (command, _args, options) => {
-          // Run bun itself with a tiny script that prints a quick-tunnel URL and stays alive.
-          return startRealBunChild(command, script, options.env);
-        },
-      });
-      expect(tunnel.url).toBe("https://real-child-test.trycloudflare.com");
-      await tunnel.stop();
+      const dir = await mkdtemp(join(tmpdir(), "eta-tunnel-real-"));
+      try {
+        const scriptPath = join(dir, "tunnel.mjs");
+        await writeFile(
+          scriptPath,
+          [
+            'console.error("INF |  https://real-child-test.trycloudflare.com  |");',
+            "setInterval(() => {}, 10_000);",
+          ].join("\n"),
+        );
+        const tunnel = await startCloudflaredTunnel({
+          config: { mode: "quick" },
+          targetUrl: "http://127.0.0.1:18788",
+          binary: process.execPath,
+          spawn: (command, _args, options) => {
+            // Run the runtime with a tiny script that prints a quick-tunnel URL and stays alive.
+            return startRealBunChild(command, scriptPath, options.env);
+          },
+        });
+        expect(tunnel.url).toBe("https://real-child-test.trycloudflare.com");
+        await tunnel.stop();
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
     },
   );
 });
 
 function startRealBunChild(
   binary: string,
-  code: string,
-  env: NodeJS.ProcessEnv,
+  scriptPath: string,
+  env: ProcessEnv,
 ): TunnelChild {
-  return nodeSpawn(binary, ["-e", code], {
+  return nodeSpawn(binary, [scriptPath], {
     stdio: ["ignore", "pipe", "pipe"],
     env,
   });

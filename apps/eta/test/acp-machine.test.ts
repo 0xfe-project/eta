@@ -9,7 +9,7 @@
  * the file.
  */
 import type { AcpAgentView, AcpMachineList } from "@eta/client-contracts";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AcpConfigFile, acpRuntimeId } from "@eta/runtime-acp";

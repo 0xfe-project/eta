@@ -404,7 +404,7 @@ describe("watching and driving a remote session from the browser", () => {
     const idle = afterwards;
     const third = await r.send(group.id, "three");
     await r.settled(group.id, third.replies[0]!.id);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise<void>((resolve) => setTimeout(resolve, 100));
     expect(stateFrames(r, session)).toBe(idle);
   });
 
@@ -883,7 +883,7 @@ describe("stopping, steering and a link that fails", () => {
         woke: [agents[0]!.id],
       });
       // Nothing started on the daemon behind the primary's back.
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise<void>((resolve) => setTimeout(resolve, 100));
       expect(requests).toHaveLength(1);
 
       delivered.open();
@@ -943,7 +943,7 @@ describe("stopping, steering and a link that fails", () => {
     await until(
       () => machineView(r.client, r.daemon.machineId)?.status === "online",
     );
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await new Promise<void>((resolve) => setTimeout(resolve, 150));
     expect(requests).toHaveLength(1);
     expect(r.row(group.id, reply.id)?.status).toBe("failed");
   });
@@ -1006,7 +1006,7 @@ describe("the global session list and the mirror", () => {
     const second = await r.send(group.id, "two");
     await r.settled(group.id, second.replies[0]!.id);
     await until(() => runEnds() === 2);
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise<void>((resolve) => setTimeout(resolve, 200));
     expect(runEnds()).toBe(2);
   });
 });
@@ -1026,13 +1026,14 @@ describe("large images over the link (#960)", () => {
 
   function pngChunk(type: string, data: Buffer): Buffer {
     const out = Buffer.alloc(12 + data.length);
-    out.writeUInt32BE(data.length, 0);
-    out.write(type, 4, "ascii");
-    data.copy(out, 8);
+    const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+    view.setUint32(0, data.length, false);
+    out.set(Buffer.from(type, "ascii"), 4);
+    out.set(data, 8);
     let crc = 0xffffffff;
     for (const byte of out.subarray(4, 8 + data.length))
       crc = CRC_TABLE[(crc ^ byte) & 255]! ^ (crc >>> 8);
-    out.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 8 + data.length);
+    view.setUint32(8 + data.length, (crc ^ 0xffffffff) >>> 0, false);
     return out;
   }
 
@@ -1042,8 +1043,13 @@ describe("large images over the link (#960)", () => {
     crypto.getRandomValues(raw);
     for (let y = 0; y < side; y += 1) raw[y * row] = 0;
     const header = Buffer.alloc(13);
-    header.writeUInt32BE(side, 0);
-    header.writeUInt32BE(side, 4);
+    const headerView = new DataView(
+      header.buffer,
+      header.byteOffset,
+      header.byteLength,
+    );
+    headerView.setUint32(0, side, false);
+    headerView.setUint32(4, side, false);
     header[8] = 8;
     header[9] = 2;
     return Buffer.concat([

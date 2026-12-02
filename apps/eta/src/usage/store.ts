@@ -15,7 +15,7 @@ import type {
   UsageTotals,
   UsageWindow,
 } from "@eta/client-contracts";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import { USAGE_RETENTION_DAYS, USAGE_WINDOWS } from "@eta/client-contracts";
 
 const HOUR_MS = 3_600_000;

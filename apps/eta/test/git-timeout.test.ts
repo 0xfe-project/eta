@@ -1,46 +1,45 @@
+import type { AddressInfo } from "node:net";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { serve } from "xmas:server";
 import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import { fetchInto, resolveRev } from "../src/plugins/git";
 
 /**
- * A port that takes the request and never answers it: the handler's promise never settles, so no
- * byte is written back. A git client pointed here waits on a server that is not talking, which is
- * the condition the timeout is supposed to end.
+ * A port that accepts connections and never writes anything back: a git client pointed here waits on
+ * a peer that is not talking, which is the condition the timeout is supposed to end.
  *
- * `opened` counts the requests that reached the handler and `closed` the ones whose connection
- * went away, which is what "the process was killed and its connections with it" comes to.
+ * `opened` counts the accepted connections and `closed` the ones whose socket went away, which is
+ * what "the process was killed and its connections with it" comes to.
  */
-let server: ReturnType<typeof serve>;
+let server: ReturnType<typeof createServer>;
 let opened = 0;
 let closed = 0;
 let repo = "";
 // Long enough that a loaded machine still gets `git` to connect before the limit; the test is about the kill, not the speed.
 const LIMIT_MS = 3000;
 
-beforeEach(() => {
+beforeEach(async () => {
   opened = 0;
   closed = 0;
-  server = serve({
-    fetch: (request) => {
-      opened++;
-      request.signal.addEventListener("abort", () => void closed++);
-      return new Promise<Response>(() => {});
-    },
+  server = createServer((socket) => {
+    opened++;
+    socket.on("close", () => void closed++);
   });
-  repo = `git://127.0.0.1:${server.port}/r.git`;
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  repo = `git://127.0.0.1:${port}/r.git`;
 });
 
-afterEach(() => {
-  server.stop(true);
+afterEach(async () => {
+  await new Promise<void>((resolve) => server.close(() => resolve()));
 });
 
 async function ended(): Promise<boolean> {
   for (let i = 0; i < 100; i++) {
     if (opened > 0 && closed >= opened) break;
-    await new Promise((done) => setTimeout(done, 100));
+    await new Promise<void>((done) => setTimeout(done, 100));
   }
   return opened > 0 && closed === opened;
 }

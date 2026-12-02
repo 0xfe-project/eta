@@ -8,7 +8,7 @@ import type {
  * (`../secret`) in the row, so removing a row removes the token with it, and nothing here returns
  * it except `token()`, which the poller alone calls.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { EncryptedCredentialTable } from "../credentials/table";

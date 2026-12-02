@@ -4,6 +4,7 @@
  * session that is made after the page opened reaches it as a push. Against a local fake of
  * backend.composio.dev and a fake key; nothing reaches the network.
  */
+import type { TestServer } from "./support/http-server";
 import { Buffer } from "node:buffer";
 import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
@@ -12,6 +13,7 @@ import { CatalogCache } from "../src/plugins/market-cache";
 import { pluginsPlugin } from "../src/plugins/plugin";
 import { Plugins } from "../src/plugins/service";
 import { SettingStore } from "../src/settings/store";
+import { startTestServer } from "./support/http-server";
 
 const KEY = "ck_test_SECRET_0123456789";
 const json = (value: unknown, status = 200) =>
@@ -20,58 +22,55 @@ const json = (value: unknown, status = 200) =>
     headers: { "content-type": "application/json" },
   });
 
-let server: ReturnType<typeof Bun.serve>;
+let server: TestServer;
 let counter: number;
 /** The fake answers a session only once this is released: the window before the sessions are made. */
 let release: () => void;
 let gate: Promise<void>;
 const base = () => `http://127.0.0.1:${server.port}`;
 
-beforeEach(() => {
+beforeEach(async () => {
   counter = 0;
   gate = new Promise((resolve) => {
     release = resolve;
   });
-  server = Bun.serve({
-    port: 0,
-    fetch: async (request) => {
-      const url = new URL(request.url);
-      const body = await request.text();
-      if (url.pathname === "/api/v3/auth_configs")
-        return json({ items: [], next_cursor: null });
-      if (url.pathname === "/api/v3/connected_accounts")
-        return json({
-          items: ["gmail", "notion"].map((slug, index) => ({
-            id: `ca_${index}`,
-            status: "ACTIVE",
-            user_id: url.searchParams.get("user_ids"),
-            toolkit: { slug },
-          })),
-          next_cursor: null,
-        });
-      if (
-        request.method === "POST" &&
-        url.pathname === "/api/v3.1/tool_router/session"
-      ) {
-        const parsed = JSON.parse(body) as Record<string, any>;
-        await gate;
-        const id = `sess-${++counter}`;
-        return json(
-          {
-            session_id: id,
-            mcp: { type: "http", url: `${base()}/tool_router/${id}/mcp` },
-            config: {
-              toolkits: { enabled: parsed.toolkits.enable },
-              manage_connections: { enable_connection_removal: false },
-              workbench: { enable: false },
-            },
-            warnings: [],
+  server = await startTestServer(async (request) => {
+    const url = new URL(request.url);
+    const body = await request.text();
+    if (url.pathname === "/api/v3/auth_configs")
+      return json({ items: [], next_cursor: null });
+    if (url.pathname === "/api/v3/connected_accounts")
+      return json({
+        items: ["gmail", "notion"].map((slug, index) => ({
+          id: `ca_${index}`,
+          status: "ACTIVE",
+          user_id: url.searchParams.get("user_ids"),
+          toolkit: { slug },
+        })),
+        next_cursor: null,
+      });
+    if (
+      request.method === "POST" &&
+      url.pathname === "/api/v3.1/tool_router/session"
+    ) {
+      const parsed = JSON.parse(body) as Record<string, any>;
+      await gate;
+      const id = `sess-${++counter}`;
+      return json(
+        {
+          session_id: id,
+          mcp: { type: "http", url: `${base()}/tool_router/${id}/mcp` },
+          config: {
+            toolkits: { enabled: parsed.toolkits.enable },
+            manage_connections: { enable_connection_removal: false },
+            workbench: { enable: false },
           },
-          201,
-        );
-      }
-      return json({}, 404);
-    },
+          warnings: [],
+        },
+        201,
+      );
+    }
+    return json({}, 404);
   });
 });
 afterEach(async () => {

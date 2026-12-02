@@ -15,6 +15,7 @@
  * long after has missed it, like a restart would have. And a routine that is already running is
  * not started a second time: it skips that time.
  */
+import { unrefTimer } from "../timers";
 import type { RoutineRecord, RoutineStore } from "./store";
 import { nextRunAfter } from "./schedule";
 
@@ -144,6 +145,6 @@ export class Scheduler {
         this.#sleep(this.#now());
       }
     }, wait);
-    this.#timer.unref();
+    unrefTimer(this.#timer);
   }
 }

@@ -7,7 +7,7 @@ import type { SessionMeta } from "@eta/server";
  * The tools run as a session's tool table has them, over a real `ArtifactService` on disk; the
  * board is a map of tasks, so a task can be moved between conversations by hand.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { TaskBoard } from "../src/tasks/board";
 import type { TaskRecord } from "../src/tasks/store";
 import { Buffer } from "node:buffer";

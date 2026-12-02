@@ -3,19 +3,23 @@
  * does with the times that passed while nobody was looking (a restart, a long sleep).
  */
 import type { RoutineSchedule } from "@eta/client-contracts";
-import type { Database } from "bun:sqlite";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Database } from "xmas:sqlite";
+import type { FakeTimers } from "./support/fake-timers";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import { Scheduler } from "../src/routines/scheduler";
 import { RoutineStore } from "../src/routines/store";
+import { createFakeTimers } from "./support/fake-timers";
 
 const at = (iso: string): number => Date.parse(iso);
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
 const open: Database[] = [];
+let fakeTimers: FakeTimers | undefined;
 afterEach(() => {
-  vi.useRealTimers();
+  fakeTimers?.restore();
+  fakeTimers = undefined;
   for (const db of open.splice(0)) db.close();
 });
 
@@ -339,35 +343,35 @@ describe("following the rows", () => {
 
 describe("the timer", () => {
   it("fires on its own at the time, with the timers a test controls", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(at("2026-10-18T08:59:50Z"));
+    fakeTimers = createFakeTimers();
+    fakeTimers.setSystemTime(at("2026-10-18T08:59:50Z"));
     const t = setup("2026-10-18T08:59:50Z", { timer: true, now: Date.now });
     const { id } = t.routine();
     t.scheduler.start();
-    await vi.advanceTimersByTimeAsync(9_000);
+    await fakeTimers.advanceTimersByTimeAsync(9_000);
     expect(t.store.runs(id, 10)).toEqual([]);
-    await vi.advanceTimersByTimeAsync(1_500);
+    await fakeTimers.advanceTimersByTimeAsync(1_500);
     expect(t.store.runs(id, 10)).toHaveLength(1);
     t.store.finishRun(t.store.runningRun(id)!.id, { status: "no_news" });
-    await vi.advanceTimersByTimeAsync(HOUR);
+    await fakeTimers.advanceTimersByTimeAsync(HOUR);
     expect(t.store.runs(id, 10)).toHaveLength(1);
     t.scheduler.stop();
-    await vi.advanceTimersByTimeAsync(24 * HOUR);
+    await fakeTimers.advanceTimersByTimeAsync(24 * HOUR);
     expect(t.store.runs(id, 10)).toHaveLength(1);
   });
 
   it("learns of a routine made while it sleeps, when it is told to look", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(at("2026-10-18T08:59:45Z"));
+    fakeTimers = createFakeTimers();
+    fakeTimers.setSystemTime(at("2026-10-18T08:59:45Z"));
     const t = setup("2026-10-18T08:59:45Z", { timer: true, now: Date.now });
     t.scheduler.start();
     // With nothing on the clock it sleeps as long as it ever does: a minute. A routine due in
     // fifteen seconds must not wait that out.
     const { id } = t.routine({ kind: "daily", time: "09:00" });
     t.scheduler.tick();
-    await vi.advanceTimersByTimeAsync(14_000);
+    await fakeTimers.advanceTimersByTimeAsync(14_000);
     expect(t.store.runs(id, 10)).toEqual([]);
-    await vi.advanceTimersByTimeAsync(2_000);
+    await fakeTimers.advanceTimersByTimeAsync(2_000);
     expect(t.store.runs(id, 10)).toHaveLength(1);
     t.scheduler.stop();
   });

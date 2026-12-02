@@ -3,7 +3,7 @@
  * What an upgrade does with the ones that named none, and what the host says to one that still
  * has none, or names a model the providers no longer have.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "xmas:test";
@@ -81,7 +81,7 @@ const PROVIDERS = [
 ];
 
 describe("the model a session without one used to run on", () => {
-  it.each([
+  it.each<[string, Record<string, unknown>, string | undefined]>([
     [
       "the config's default",
       { defaultModel: "a:m2", providers: PROVIDERS },
@@ -103,7 +103,7 @@ describe("the model a session without one used to run on", () => {
       "a:m1",
     ],
     ["nothing without a model", { providers: [] }, undefined],
-  ] as const)("is %s", (_what, config, expected) => {
+  ])("is %s", (_what, config, expected) => {
     expect(fallbackModelOf(JSON.stringify(config))).toBe(expected);
   });
 
