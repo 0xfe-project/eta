@@ -1639,6 +1639,19 @@ export function createProduct(options: {
         runner: taskRunner,
         asks: taskAsks,
         workspaceFor: taskWorkspaceFor,
+        groupInfo: (conversationId, agentId) => {
+          const conversation = conversations.get(conversationId);
+          if (
+            conversation?.kind !== "group" ||
+            !conversations
+              .participants(conversationId)
+              .some((member) => member.agentId === agentId)
+          )
+            throw new Error(
+              "The linked group is unavailable or you are not a member.",
+            );
+          return engine.describe(conversationId, agentId);
+        },
         captain: {
           isCaptain: (agentId) => captain.identity()?.agentId === agentId,
         },
