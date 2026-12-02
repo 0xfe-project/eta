@@ -3,6 +3,7 @@ export const diagnosticsMessages = {
   diagnosticsLogs: ["Logs", "日志"],
   diagnosticsProblems: ["Problems", "问题"],
   diagnosticsRuns: ["Runs", "运行"],
+  diagnosticsExport: ["Export", "导出"],
   diagnosticsMenu: ["Log actions", "日志操作"],
   diagnosticsCopyReport: ["Copy report", "复制报告"],
   diagnosticsReportCopied: ["Report copied", "已复制报告"],
@@ -86,4 +87,75 @@ export const diagnosticsMessages = {
     "{{input}} tokens in · {{output}} out",
     "输入 {{input}} · 输出 {{output}} tokens",
   ],
+
+  diagnosticsExportWhat: [
+    "Sends log lines, and how long runs, model calls and tools took, to your own OpenTelemetry collector. Conversation text, tool inputs and results are not sent. Log lines can contain paths and error text.",
+    "把日志，以及运行、模型调用和工具的耗时，发送到你自己的 OpenTelemetry 收集器。不发送对话内容、工具的输入和结果。日志里可能有路径和报错文字。",
+  ],
+  diagnosticsLoadingExport: ["Loading export settings", "正在加载导出设置"],
+  diagnosticsExportDidNotLoad: [
+    "Export settings didn't load",
+    "导出设置没有加载出来",
+  ],
+  diagnosticsEndpoint: ["Collector address", "收集器地址"],
+  diagnosticsEndpointHint: [
+    "/v1/logs and /v1/traces are added to it.",
+    "会自动加上 /v1/logs 和 /v1/traces。",
+  ],
+  diagnosticsEndpointDropsHeaders: [
+    "Saving this address removes the headers saved for the current one.",
+    "保存这个地址会移除为当前地址保存的请求头。",
+  ],
+  diagnosticsEndpointNotAddress: [
+    "Enter a full address, such as http://localhost:4318.",
+    "请输入完整地址，例如 http://localhost:4318。",
+  ],
+  diagnosticsEndpointNotHttp: [
+    "The address must start with http:// or https://.",
+    "地址必须以 http:// 或 https:// 开头。",
+  ],
+  diagnosticsEndpointCredentials: [
+    "Leave the user name and password out of the address and add a header instead.",
+    "地址里不要写用户名和密码，请改为添加请求头。",
+  ],
+  diagnosticsEndpointQuery: [
+    "Leave out everything from ? or # on.",
+    "请去掉 ? 或 # 及之后的部分。",
+  ],
+  diagnosticsEnabled: ["Send to the collector", "发送到收集器"],
+  diagnosticsEnabledHint: [
+    "Save a collector address first.",
+    "请先保存收集器地址。",
+  ],
+  diagnosticsHeaders: ["Headers", "请求头"],
+  diagnosticsHeadersHint: [
+    "Sent with every request, such as a token. Saved values are not shown again.",
+    "每次请求都会带上，例如令牌。保存后不再显示值。",
+  ],
+  diagnosticsHeaderNameField: ["Header name", "请求头名称"],
+  diagnosticsHeaderValueField: ["Header value", "请求头的值"],
+  diagnosticsHeaderAdd: ["Add header", "添加请求头"],
+  diagnosticsHeaderRemove: ["Remove header {{name}}", "移除请求头 {{name}}"],
+  diagnosticsHeaderName: [
+    "This can't be used as a header name.",
+    "这个名称不能用作请求头。",
+  ],
+  diagnosticsHeaderValue: [
+    "Use plain ASCII characters on one line for the value.",
+    "值只能是一行 ASCII 字符。",
+  ],
+  diagnosticsHeaderTooMany: [
+    "There are too many headers. Remove one first.",
+    "请求头太多了，请先移除一个。",
+  ],
+  diagnosticsTest: ["Send test", "发送测试"],
+  diagnosticsTestOk: [
+    "The collector took the test entry.",
+    "收集器收下了测试日志。",
+  ],
+  diagnosticsStatus: ["Status", "状态"],
+  diagnosticsSentAt: ["Last sent", "上次发送"],
+  diagnosticsNeverSent: ["Never", "从未"],
+  diagnosticsPending: ["Waiting to be sent", "等待发送"],
+  diagnosticsExportError: ["Last error", "最近的错误"],
 } as const;

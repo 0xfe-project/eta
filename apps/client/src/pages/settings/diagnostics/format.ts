@@ -67,3 +67,36 @@ export function spanName(span: SpanView) {
 /** An agent's name, or enough of the session's id to tell it from others. */
 export const runTitle = (agent: string | undefined, session: string) =>
   agent ?? session.slice(0, 8);
+
+/** What a failed setting says, in the reader's words; undefined when it is none of these. */
+export function settingProblem(error: unknown): string | undefined {
+  const message = error instanceof Error ? error.message : String(error);
+  const reasons = {
+    "invalid_endpoint: not an address": "diagnosticsEndpointNotAddress",
+    "invalid_endpoint: not http or https": "diagnosticsEndpointNotHttp",
+    "invalid_endpoint: credentials go in a header":
+      "diagnosticsEndpointCredentials",
+    "invalid_endpoint: no query or fragment": "diagnosticsEndpointQuery",
+    "invalid_header: not a header name": "diagnosticsHeaderName",
+    "invalid_header: not a header value": "diagnosticsHeaderValue",
+    "invalid_header: too many headers": "diagnosticsHeaderTooMany",
+  } as const;
+  const known = (Object.keys(reasons) as (keyof typeof reasons)[]).find(
+    (reason) => message.includes(reason),
+  );
+  return known && uiText(reasons[known]);
+}
+
+/** Whether the headers saved for `saved` go when `next` takes its place: they are its origin's. */
+export function leavesOrigin(saved: string, next: string) {
+  const origin = (address: string) => {
+    try {
+      return new URL(address).origin;
+    } catch {
+      return undefined;
+    }
+  };
+  if (next === "") return saved !== "";
+  const to = origin(next);
+  return to !== undefined && to !== origin(saved);
+}
