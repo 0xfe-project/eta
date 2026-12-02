@@ -14,9 +14,14 @@
  *   asked from, so a crash in the middle of it reads the batch again (the message ids make a repeat harmless).
  * - Only `message_type` 1 (from a person) without a `group_id` is read. Text, and voice WeChat already
  *   transcribed (`voice_item.text`), become messages; pictures, files, video and the rest are left out.
- * - A reply needs the `context_token` of the sender's latest message. They are kept in memory, per sender, for
- *   the life of the process (not saved: the source has no expiry for them). A sender who has not written since
- *   eta started cannot be answered, and the send says so.
+ * - A reply needs the `context_token` of the sender's latest message. They are kept per sender in memory, and the
+ *   host keeps them too (`open`'s `contextTokens`), so a restart does not lose them, as the official client saves
+ *   them to disk. The source has no expiry for them and no code that says one is stale (`-14` is the bot token's),
+ *   and nothing here ran against the real gateway, so one may expire: when the gateway refuses a send that used a
+ *   token restored from the host and not renewed since, the token is dropped (memory and host) and the sender is
+ *   as one who has not written. A sender with no token cannot be answered: the send throws
+ *   `ChannelSenderNotReachableError`, and `canReach` says so beforehand, so what eta sends on its own (a mirror,
+ *   a prompt) skips them.
  * - WeChat has no buttons and no command menu, and shows no Markdown: text goes out as it is, in pieces of at
  *   most `textChunkLimit` (4000).
  * - A file goes the way the official client sends one: `getuploadurl` with the sizes, the md5 and a random key, the
@@ -45,7 +50,19 @@ import {
   randomBytes,
   randomUUID,
 } from "node:crypto";
-import { ChannelAuthError, ChannelTimeoutError } from "./adapter";
+import {
+  ChannelAuthError,
+  ChannelSenderNotReachableError,
+  ChannelTimeoutError,
+} from "./adapter";
+
+/** The gateway answered and refused: a `ret` or `errcode` that is not 0 (a stale bot token is `ChannelAuthError`). */
+class WeixinRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WeixinRefusedError";
+  }
+}
 
 export const DEFAULT_BASE_URL = "https://ilinkai.weixin.qq.com";
 const CHANNEL_VERSION = "2.4.6";
@@ -190,10 +207,14 @@ export function createWeixinAdapter(
   const initialLongPollMs = options.longPollMs ?? DEFAULT_LONG_POLL_MS;
   const probeMs = options.probeMs ?? DEFAULT_PROBE_MS;
   /**
-   * The `context_token`s, per account (gateway and token). They outlive a session, which is opened
-   * again after every failure, so an error does not make the senders unanswerable.
+   * The `context_token`s per account (gateway and token), and which of them came from the host's copy and
+   * have not been renewed by a message since. They outlive a session, which is opened again after every
+   * failure, so an error does not make the senders unanswerable.
    */
-  const contextTokens = new Map<string, Map<string, string>>();
+  const accounts = new Map<
+    string,
+    { tokens: Map<string, string>; restored: Set<string> }
+  >();
   return {
     platform: "weixin",
     name: "WeChat",
@@ -220,11 +241,33 @@ export function createWeixinAdapter(
         );
       return id;
     },
-    open: async ({ token, baseUrl: raw, cursor: saved, http }) => {
+    open: async ({
+      token,
+      baseUrl: raw,
+      cursor: saved,
+      http,
+      contextTokens: kept,
+    }) => {
       const base = parseWeixinBaseUrl(raw);
       const accountKey = `${base} ${token}`;
-      const tokens = contextTokens.get(accountKey) ?? new Map<string, string>();
-      contextTokens.set(accountKey, tokens);
+      const account = accounts.get(accountKey) ?? {
+        tokens: new Map<string, string>(),
+        restored: new Set<string>(),
+      };
+      accounts.set(accountKey, account);
+      const { tokens, restored } = account;
+      // The one in memory is the newer: it was written after the host's copy.
+      for (const [sender, contextToken] of kept?.saved ?? []) {
+        if (tokens.has(sender)) continue;
+        newest(tokens, sender, contextToken);
+        restored.add(sender);
+      }
+      /** A message of the sender brought a token: it is the one to answer with, and the host keeps it. */
+      const renew = (sender: string, contextToken: string) => {
+        newest(tokens, sender, contextToken);
+        restored.delete(sender);
+        kept?.save(sender, contextToken);
+      };
       /** The `typing_ticket` of each sender, asked for the first time one is shown. */
       const tickets = new Map<string, { ticket: string; until: number }>();
       /** A failed ask is kept as no ticket for a minute, so a gateway that fails is not asked every few seconds. */
@@ -270,8 +313,8 @@ export function createWeixinAdapter(
       const contextOf = (to: string): string => {
         const contextToken = tokens.get(to);
         if (contextToken === undefined)
-          throw new Error(
-            "WeChat can only be answered after the sender has written to the bot since eta started: no context_token for them yet",
+          throw new ChannelSenderNotReachableError(
+            "WeChat can only be answered once the sender has written to the bot: no context_token for them yet",
           );
         return contextToken;
       };
@@ -280,24 +323,37 @@ export function createWeixinAdapter(
         contextToken: string,
         item: Record<string, unknown>,
       ) => {
-        await post(
-          http,
-          base,
-          token,
-          "sendmessage",
-          {
-            msg: {
-              from_user_id: "",
-              to_user_id: to,
-              client_id: `eta-weixin-${randomUUID()}`,
-              message_type: MESSAGE_FROM_BOT,
-              message_state: STATE_FINISH,
-              item_list: [item],
-              context_token: contextToken,
+        try {
+          await post(
+            http,
+            base,
+            token,
+            "sendmessage",
+            {
+              msg: {
+                from_user_id: "",
+                to_user_id: to,
+                client_id: `eta-weixin-${randomUUID()}`,
+                message_type: MESSAGE_FROM_BOT,
+                message_state: STATE_FINISH,
+                item_list: [item],
+                context_token: contextToken,
+              },
             },
-          },
-          SEND_TIMEOUT_MS,
-        );
+            SEND_TIMEOUT_MS,
+          );
+        } catch (error) {
+          // A refusal of a token the gateway issued before this run, and no message has renewed since:
+          // it may have expired. It is dropped, and the sender is as one who has not written.
+          if (!(error instanceof WeixinRefusedError) || !restored.has(to))
+            throw error;
+          tokens.delete(to);
+          restored.delete(to);
+          kept?.forget(to);
+          throw new ChannelSenderNotReachableError(
+            "WeChat refused the saved context_token of the sender, so it is dropped: it works again once they write to the bot",
+          );
+        }
       };
       let nextTimeoutMs = initialLongPollMs;
       const getUpdates = async (cursor: string, timeoutMs: number) => {
@@ -352,7 +408,7 @@ export function createWeixinAdapter(
           }
           const events: ChannelEvent[] = [];
           for (const message of reply.msgs ?? []) {
-            const event = messageOf(message, cursor, tokens);
+            const event = messageOf(message, cursor, renew);
             if (event !== undefined) events.push(event);
           }
           return {
@@ -364,6 +420,8 @@ export function createWeixinAdapter(
                 : reply.get_updates_buf,
           };
         },
+        // Only a sender whose `context_token` is known can be sent to.
+        canReach: (to) => tokens.has(to),
         // WeChat has no command menu and no buttons.
         setCommands: async () => {},
         answer: async () => {},
@@ -520,6 +578,19 @@ async function upload(
   );
 }
 
+/** The sender's token is the newest: it moves to the end of the order, and the one written to longest ago goes when there are too many. */
+function newest(
+  tokens: Map<string, string>,
+  sender: string,
+  contextToken: string,
+): void {
+  tokens.delete(sender);
+  tokens.set(sender, contextToken);
+  const oldest =
+    tokens.size > MAX_CONTEXT_TOKENS ? tokens.keys().next() : undefined;
+  if (oldest?.value !== undefined) tokens.delete(oldest.value);
+}
+
 /**
  * The message a person sent, or undefined when it is not a private text (or transcribed voice) message.
  * The sender's `context_token` is kept, whatever the message holds, for the reply.
@@ -527,21 +598,15 @@ async function upload(
 function messageOf(
   message: WeixinMessage,
   cursor: string,
-  tokens: Map<string, string>,
+  renew: (sender: string, contextToken: string) => void,
 ): ChannelMessage | undefined {
   if (message.message_type !== MESSAGE_FROM_USER) return undefined;
   if (message.group_id !== undefined && message.group_id !== "")
     return undefined;
   const sender = message.from_user_id;
   if (sender === undefined || sender === "") return undefined;
-  if (message.context_token !== undefined && message.context_token !== "") {
-    // Written last is the newest: the sender moves to the end of the order.
-    tokens.delete(sender);
-    tokens.set(sender, message.context_token);
-    const oldest =
-      tokens.size > MAX_CONTEXT_TOKENS ? tokens.keys().next() : undefined;
-    if (oldest?.value !== undefined) tokens.delete(oldest.value);
-  }
+  if (message.context_token !== undefined && message.context_token !== "")
+    renew(sender, message.context_token);
   // The id is what keeps a message from being written twice, so one without it cannot be read.
   const id = message.message_id ?? message.seq;
   if (id === undefined) return undefined;
@@ -604,7 +669,7 @@ async function post(
       "WeChat rejected the bot token (-14: it is stale); log in again or enter a new token",
     );
   if ((reply.ret ?? 0) !== 0 || (reply.errcode ?? 0) !== 0)
-    throw new Error(
+    throw new WeixinRefusedError(
       `WeChat ${endpoint} failed (ret=${reply.ret ?? 0}, errcode=${reply.errcode ?? 0}): ${reply.errmsg ?? "no message"}`,
     );
   return reply;

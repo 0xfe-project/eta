@@ -629,9 +629,6 @@ function PluginCard(props: {
     props.item.state === "needs_config" || hasMissingEnv();
   return (
     <View
-      role="button"
-      accessibilityLabel={props.item.name}
-      onPress={props.onServers}
       style={{
         width: cardWidth,
         padding: space[12],
@@ -642,87 +639,94 @@ function PluginCard(props: {
         opacity: props.item.enabled ? 1 : opacity.muted,
       }}
     >
-      <View style={{ ...row, alignItems: "flex-start", gap: space[12] }}>
-        <View style={{ flex: 1, minWidth: 0, gap: space[4] }}>
-          <View style={{ ...row, gap: space[8] }}>
-            <PluginLogo name={props.item.name} installed />
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <PluginName name={props.item.name} />
+      <View
+        role="button"
+        accessibilityLabel={props.item.name}
+        onPress={props.onServers}
+        style={{ gap: space[8] }}
+      >
+        <View style={{ ...row, alignItems: "flex-start", gap: space[12] }}>
+          <View style={{ flex: 1, minWidth: 0, gap: space[4] }}>
+            <View style={{ ...row, gap: space[8] }}>
+              <PluginLogo name={props.item.name} installed />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <PluginName name={props.item.name} />
+              </View>
+              <If when={cardLogin(props.item)}>
+                {(state) => (
+                  <View
+                    testID={`card-login:${props.item.name}`}
+                    style={{
+                      flexShrink: 0,
+                      opacity: props.item.enabled ? 1 : opacity.muted,
+                      paddingHorizontal: space[8],
+                      paddingVertical: 1,
+                      backgroundColor: c()[authStyle(state()).fill],
+                    }}
+                  >
+                    <Label variant="caption" tone={authStyle(state()).tone}>
+                      {uiText(authStyle(state()).text)}
+                    </Label>
+                  </View>
+                )}
+              </If>
             </View>
-            <If when={cardLogin(props.item)}>
-              {(state) => (
-                <View
-                  testID={`card-login:${props.item.name}`}
-                  style={{
-                    flexShrink: 0,
-                    opacity: props.item.enabled ? 1 : opacity.muted,
-                    paddingHorizontal: space[8],
-                    paddingVertical: 1,
-                    backgroundColor: c()[authStyle(state()).fill],
-                  }}
-                >
-                  <Label variant="caption" tone={authStyle(state()).tone}>
-                    {uiText(authStyle(state()).text)}
+            {/* Version, then where the plugin comes from, which takes what is left and is cut to one line. */}
+            <View style={{ ...row, height: control.sm, gap: space[8] }}>
+              <If when={props.item.version}>
+                <Label variant="small" tone="muted" style={{ flexShrink: 0 }}>
+                  {props.item.version ?? ""}
+                </Label>
+              </If>
+              <If
+                when={git()}
+                else={
+                  <Label
+                    variant="small"
+                    tone="muted"
+                    lines={1}
+                    style={{ flex: 1, minWidth: 0 }}
+                  >
+                    {uiText("localDirectory")}
                   </Label>
-                </View>
-              )}
-            </If>
-          </View>
-          {/* Version, then where the plugin comes from, which takes what is left and is cut to one line. */}
-          <View style={{ ...row, height: control.sm, gap: space[8] }}>
-            <If when={props.item.version}>
-              <Label variant="small" tone="muted" style={{ flexShrink: 0 }}>
-                {props.item.version ?? ""}
-              </Label>
-            </If>
-            <If
-              when={git()}
-              else={
-                <Label
-                  variant="small"
-                  tone="muted"
-                  lines={1}
-                  style={{ flex: 1, minWidth: 0 }}
-                >
-                  {uiText("localDirectory")}
-                </Label>
-              }
-            >
-              {(source) => (
-                <Label
-                  variant="small"
-                  tone="muted"
-                  lines={1}
-                  style={{ flex: 1, minWidth: 0 }}
-                >
-                  {`${source().repo} @ ${source().sha.slice(0, 12)}`}
-                </Label>
-              )}
-            </If>
-            <Status item={props.item} hideOff />
-            <If when={git()}>
-              <Button
-                label={uiText("sourceFor", { name: props.item.name })}
-                icon="more"
-                iconOnly
-                tone="ghost"
-                size={control.sm}
-                onPress={props.onSource}
-              />
-            </If>
+                }
+              >
+                {(source) => (
+                  <Label
+                    variant="small"
+                    tone="muted"
+                    lines={1}
+                    style={{ flex: 1, minWidth: 0 }}
+                  >
+                    {`${source().repo} @ ${source().sha.slice(0, 12)}`}
+                  </Label>
+                )}
+              </If>
+              <Status item={props.item} hideOff />
+            </View>
           </View>
         </View>
+        <Label
+          variant="small"
+          tone="muted"
+          lines={2}
+          style={{ height: descriptionHeight }}
+        >
+          {props.item.description}
+        </Label>
       </View>
-      <Label
-        variant="small"
-        tone="muted"
-        lines={2}
-        style={{ height: descriptionHeight }}
-      >
-        {props.item.description}
-      </Label>
       <View style={{ gap: space[4] }}>
         <View style={{ ...row, height: control.md, gap: space[4] }}>
+          <If when={git()}>
+            <Button
+              label={uiText("sourceFor", { name: props.item.name })}
+              icon="more"
+              iconOnly
+              tone="ghost"
+              size={control.sm}
+              onPress={props.onSource}
+            />
+          </If>
           <Label
             variant="small"
             tone="muted"

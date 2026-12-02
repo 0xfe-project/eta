@@ -97,6 +97,8 @@ async function opened(
   const calls = recordCalls(r.wire);
   await r.runCommand("/plugins");
   await r.waitFor("Plugins");
+  // The observer has its own connection; wait for the TUI's plugin snapshot too.
+  for (const spec of specs) await r.waitFor(`${spec.name}  `);
   const updates = () => calls.filter((call) => call.op === "agents.update");
   return { r, host, dataDir, updates };
 }
@@ -205,6 +207,7 @@ describe("/plugins", () => {
       { Ada: [] },
     );
     await openDetail(r, 0, "The needy plugin.");
+    await r.waitFor("[ ] Ada");
     expect(r.screen()).toContain("Configure it in the desktop app");
     await r.press(LIST_KEYS.space);
     await r.press(KEYS.enter);
@@ -262,6 +265,7 @@ describe("/plugins", () => {
       Ada: [],
     });
     await openDetail(r, 0, "The alpha-tools plugin.");
+    await r.waitFor("[ ] Ada");
     await r.press(LIST_KEYS.space);
     await r.waitFor("[x] Ada");
     await r.press("\r\r");

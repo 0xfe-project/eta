@@ -234,6 +234,19 @@ export function addSenders(
   return { senders: [...new Set([...senders, ...ids])] };
 }
 
+/** Names that read apart: one that more than one account has is numbered, in order, so a list of them is not the same words twice. */
+export function distinctNames(names: readonly string[]): string[] {
+  const total = new Map<string, number>();
+  for (const name of names) total.set(name, (total.get(name) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return names.map((name) => {
+    if ((total.get(name) ?? 0) < 2) return name;
+    const number = (seen.get(name) ?? 0) + 1;
+    seen.set(name, number);
+    return `${name} ${number}`;
+  });
+}
+
 /** A channel with nobody on its list cannot be on: the host refuses it, so the form says so first. */
 export function canEnable(senders: readonly string[]): boolean {
   return senders.length > 0;

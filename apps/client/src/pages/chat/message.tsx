@@ -16,7 +16,10 @@ import {
   publishedRefs,
   runBlocks,
   runFromOf,
+  savedArtifacts,
   savedSteps,
+  uniqueArtifactRefs,
+  withRealmCalls,
 } from "@eta/client-contracts";
 import { pasteBlocksOf } from "@eta/client-contracts/composer-draft";
 import { mentionLabel } from "@eta/client-contracts/composer-target";
@@ -378,8 +381,16 @@ export function Message(props: {
   // A mention opens its member; a file saves, a picture opens.
   const shown = [shownMentions(props.onMember), shownFiles()];
   const stamp = () => messageTime(item().createdAt, props.phone);
+  const finishedSteps = () => (active() ? [] : withRealmCalls(steps()));
+  const published = () =>
+    active()
+      ? []
+      : uniqueArtifactRefs([
+          ...publishedRefs(finishedSteps()),
+          ...savedArtifacts(item().data),
+        ]);
   const artifacts = () =>
-    publishedRefs(active() ? [] : steps()).flatMap((ref) => {
+    published().flatMap((ref) => {
       const artifact = host
         .artifacts()
         .find((entry) => entry.id === ref.artifactId);
@@ -388,14 +399,14 @@ export function Message(props: {
   /** Artifacts the reply published that the host's list no longer has: deleted. */
   const goneArtifacts = () =>
     host.state().targets.artifacts
-      ? publishedRefs(active() ? [] : steps()).filter(
+      ? published().filter(
           (ref) =>
             !host.artifacts().some((entry) => entry.id === ref.artifactId),
         )
       : [];
   // While it works, everything is in the window and nothing outside it.
   const widgets = () =>
-    (active() ? [] : steps()).flatMap((step) => {
+    finishedSteps().flatMap((step) => {
       const widget = widgetFrom(step);
       return widget ? [widget] : [];
     });
@@ -1154,7 +1165,10 @@ export function Message(props: {
             <Widget value={widget()} onDraft={props.onWidgetDraft} />
           )}
         </Each>
-        <Each of={artifacts()} key={(entry) => entry.ref.id}>
+        <Each
+          of={artifacts()}
+          key={(entry) => `${entry.ref.artifactId}:${entry.ref.version}`}
+        >
           {(entry) => (
             <ArtifactRow
               artifact={entry().artifact}
@@ -1165,7 +1179,10 @@ export function Message(props: {
             />
           )}
         </Each>
-        <Each of={goneArtifacts()} key={(ref) => ref.id}>
+        <Each
+          of={goneArtifacts()}
+          key={(ref) => `${ref.artifactId}:${ref.version}`}
+        >
           {() => (
             <EmptyState
               size="row"

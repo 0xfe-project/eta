@@ -377,6 +377,13 @@ describe("windows", () => {
     await writeFile(file, JSON.stringify(state));
   }
 
+  it("gives a service start command that works in PowerShell", () => {
+    const { api } = fakeWindows();
+    expect(windowsManager(unit, options(api)).startCommand).toBe(
+      "sc.exe start io.eta.host",
+    );
+  });
+
   it("has no service when Windows knows none", async () => {
     const { api } = fakeWindows();
     expect(

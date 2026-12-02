@@ -10,7 +10,7 @@
  * listens.
  */
 import type { ServiceStatus } from "@eta/daemon";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
@@ -26,6 +26,8 @@ export interface RunningRecord {
   port: number;
   /** Where its token is, when it asks for one. */
   tokenFile: string | null;
+  /** The active managed tunnel's external HTTPS URL, when present. */
+  tunnelUrl?: string | null;
   version: string;
 }
 
@@ -35,6 +37,8 @@ export interface RunningHost {
   address: string;
   /** The file its token is in, when it asks for one. */
   tokenFile: string | null;
+  /** The active managed tunnel's external HTTPS URL, when present. */
+  tunnelUrl?: string;
   /** How it was found. */
   from: "record" | "service";
 }
@@ -119,7 +123,14 @@ export async function findRunningHost(
   if (record !== undefined && record.pid !== self && isAlive(record.pid)) {
     const address = localOrigin(record.hostname, record.port);
     if (await up(`${address}/up`))
-      return { address, tokenFile: record.tokenFile, from: "record" };
+      return {
+        address,
+        tokenFile: record.tokenFile,
+        ...(typeof record.tunnelUrl === "string" && record.tunnelUrl !== ""
+          ? { tunnelUrl: record.tunnelUrl }
+          : {}),
+        from: "record",
+      };
   }
 
   // No service manager here, or none that answers: that is no service.
@@ -143,12 +154,23 @@ export async function findRunningHost(
     strict: false,
     allowPositionals: true,
   });
+  // A loopback host gates itself too while Tailscale HTTPS is on (`--tailscale-serve`, or the
+  // setting the app saved) or when a managed tunnel is configured, and its argv does not say so:
+  // the token file it would use is there.
+  const tunnelOn =
+    values.tunnel === true ||
+    (typeof values["tunnel-token"] === "string" &&
+      values["tunnel-token"].trim() !== "");
+  const defaultTokenFile = join(dataDir, "access-token");
   const tokenFile =
     typeof values["token-file"] === "string"
       ? values["token-file"]
-      : isLoopback(String(values.host))
+      : !tunnelOn &&
+          isLoopback(String(values.host)) &&
+          values["tailscale-serve"] !== true &&
+          !existsSync(defaultTokenFile)
         ? null
-        : join(dataDir, "access-token");
+        : defaultTokenFile;
   return {
     address: url.slice(0, -"/up".length),
     tokenFile,

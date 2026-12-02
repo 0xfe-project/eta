@@ -48,6 +48,10 @@ export const DAEMON_DOWNLOAD_PATH = "/machines/daemon";
  */
 export const INSTALL_SCRIPT_PATH = "/machines/install.sh";
 export const INSTALL_DOWNLOAD_PATH = "/machines/install";
+/** Unauthenticated read-only identity probe (`GET`/`HEAD`) returning `{ hostId }`. */
+export const WELL_KNOWN_HOST_PATH = "/.well-known/eta/host";
+/** Same-origin `POST` endpoint that trades a Bearer token for the session cookie (`204 No Content`). */
+export const AUTH_SESSION_PATH = "/auth/session";
 
 /**
  * The link's own version: what both sides must agree on to talk at all. It moves only when a
@@ -258,6 +262,35 @@ export interface DaemonServiceParams {
    * runs for its own. A clone streams its progress as events and stops when the call is cancelled.
    */
   places: MachinePlaceOp;
+  /**
+   * A person's shell on this machine (`TerminalSet` in `@eta/daemon`). It belongs to the daemon,
+   * not to the call: it runs until it exits or is closed, whoever is watching. `tag` is what the
+   * primary finds it again by (the project). Output and the end of a shell come back as
+   * notifications, `terminal.data` and `terminal.exit` (`DaemonTerminalNotices`).
+   */
+  terminalOpen: { tag: string; cwd: string; cols?: number; rows?: number };
+  terminalList: { tag: string };
+  /** What the shell kept of its output, to draw the screen again. */
+  terminalAttach: { terminalId: string };
+  terminalInput: { terminalId: string; data: string };
+  terminalResize: { terminalId: string; cols: number; rows: number };
+  terminalClose: { terminalId: string };
+}
+
+/** One terminal on a machine. */
+export interface MachineTerminal {
+  terminalId: string;
+  tag: string;
+  open: boolean;
+  code: number | null;
+  startedAt: number;
+}
+
+/** What the daemon tells the primary about its terminals, unasked (`notify`). */
+export interface DaemonTerminalNotices {
+  /** Output; `end` is where it ends, in characters since the shell started. */
+  "terminal.data": { terminalId: string; text: string; end: number };
+  "terminal.exit": { terminalId: string; code: number | null };
 }
 
 /** Evidence that a remote run is alive, streamed while it is in flight. */
@@ -276,6 +309,18 @@ export interface DaemonServiceResults {
   acpDelete: Record<string, never>;
   acpTest: AcpTestResult;
   places: MachinePlaceReply;
+  terminalOpen: MachineTerminal;
+  terminalList: { terminals: MachineTerminal[] };
+  /** `null` when the daemon has no such terminal (it ended, or the daemon started again). */
+  terminalAttach: {
+    text: string;
+    end: number;
+    open: boolean;
+    code: number | null;
+  } | null;
+  terminalInput: { ok: boolean };
+  terminalResize: { ok: boolean };
+  terminalClose: { closed: boolean };
   exec: {
     code: number;
     stdout: string;

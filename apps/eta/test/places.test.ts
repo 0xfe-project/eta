@@ -467,6 +467,7 @@ describe("places on a remote machine", () => {
 
   it("takes a Windows path on a Windows daemon, whatever the host runs on", async () => {
     const w = await world();
+    w.client.subscribe("places");
     const fs = windowsFs(["C:\\Users\\Ada\\code\\eta", "D:\\work"]);
     const daemon = await startDaemon(w.host, w.client, {
       node: {
@@ -516,6 +517,24 @@ describe("places on a remote machine", () => {
     expect(listing.entries).toMatchObject([
       { name: "eta", projectId: made.project.id },
     ]);
+
+    await call(w, "remember", {
+      machineId,
+      path: "c:\\users\\ada\\code\\eta",
+    });
+    await until(() =>
+      recentOf(w, machineId).some(
+        (place) => place.path === "c:\\users\\ada\\code\\eta",
+      ),
+    );
+    const etaRecent = recentOf(w, machineId).filter(
+      (place) => place.path.toLowerCase() === "c:\\users\\ada\\code\\eta",
+    );
+    expect(etaRecent).toHaveLength(1);
+    expect(etaRecent[0]).toMatchObject({
+      path: "c:\\users\\ada\\code\\eta",
+      projectId: made.project.id,
+    });
   });
 
   it("does not reach an SSH machine yet, and says so", async () => {

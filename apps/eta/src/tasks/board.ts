@@ -965,11 +965,15 @@ export class TaskBoard {
     taskId: string,
     artifact: TaskArtifactRef,
     actor: TaskActor,
+    options?: { runId?: string | undefined },
   ): void {
     this.#existing(taskId);
     this.#commit(taskId, "changed", () => {
       this.#deps.tasks.record(taskId, "artifact", actor, {
-        data: { ...artifact },
+        data: {
+          ...artifact,
+          ...(options?.runId === undefined ? {} : { runId: options.runId }),
+        },
       });
     });
   }

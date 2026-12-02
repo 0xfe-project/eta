@@ -768,6 +768,102 @@ describe("captain controls", () => {
     });
   });
 
+  it("sets Captain's thinking level, and clears one the new model does not take", async () => {
+    // `fake:silent` declares no reasoning, so it takes only `off`. The others think.
+    const { models } = scriptedModels(() => say("Captain ready."));
+    const w = await world({
+      ...options,
+      models: {
+        ...models,
+        getModel(provider, id) {
+          const model = models.getModel(provider, id);
+          if (model === undefined) return undefined;
+          if (id === "silent") return { ...model, id, reasoning: false };
+          return { ...model, id };
+        },
+      },
+    });
+    const direct = await w.host.product.captain.direct();
+    const captainId = direct.agentId;
+    await w.watch(direct.conversationId);
+    const sent = await w.send(direct.conversationId, "hello");
+    await w.settled(direct.conversationId, sent.replies[0]!.id);
+    const sessionId = w.client.section<{ sessionId: string }[]>(
+      `conversations.${direct.conversationId}`,
+      "members",
+    )![0]!.sessionId;
+    const config = () =>
+      w.host.server.sessions
+        .openSessions()
+        .find((entry) => entry.meta.id === sessionId)!.session.kernel.config;
+    const stored = () =>
+      w.host.db
+        .query<{ thinking_level: string | null }, [string]>(
+          "SELECT thinking_level FROM agent WHERE id = ?",
+        )
+        .get(captainId)!.thinking_level;
+
+    const saved = (await w.client.call("captain", "setModel", {
+      model: "fake:chosen",
+      thinkingLevel: "high",
+    })) as { identity: CaptainIdentityView; thinkingCleared?: string };
+    expect(saved.identity.model).toBe("fake:chosen");
+    expect(saved.thinkingCleared).toBeUndefined();
+    expect(stored()).toBe("high");
+    expect(config().read("thinkingLevel")).toBe("high");
+    expect(config().read("thinkingAsked")).toBe("high");
+
+    await expect(
+      w.client.call("captain", "setModel", {
+        model: "fake:chosen",
+        thinkingLevel: "ultra",
+      }),
+    ).rejects.toThrow(/fake:chosen does not take thinking level ultra/);
+    await expect(
+      w.client.call("captain", "setModel", {
+        model: "fake:chosen",
+        thinkingLevel: "loud",
+      }),
+    ).rejects.toThrow(/unknown thinking level/);
+    expect(stored()).toBe("high");
+
+    const kept = (await w.client.call("captain", "setModel", {
+      model: "fake:other",
+    })) as { identity: CaptainIdentityView; thinkingCleared?: string };
+    expect(kept.identity.model).toBe("fake:other");
+    expect(kept.thinkingCleared).toBeUndefined();
+    expect(stored()).toBe("high");
+    expect(config().read("thinkingLevel")).toBe("high");
+
+    const cleared = (await w.client.call("captain", "setModel", {
+      model: "fake:silent",
+    })) as { identity: CaptainIdentityView; thinkingCleared?: string };
+    expect(cleared.identity.model).toBe("fake:silent");
+    expect(cleared.thinkingCleared).toBe("high");
+    expect(stored()).toBeNull();
+    expect(config().read("thinkingLevel")).toBe("off");
+    expect(config().read("thinkingAsked")).toBeNull();
+
+    await w.client.call("captain", "setModel", {
+      model: "fake:chosen",
+      thinkingLevel: "low",
+    });
+    expect(stored()).toBe("low");
+    const emptied = (await w.client.call("captain", "setModel", {
+      model: "fake:chosen",
+      thinkingLevel: "",
+    })) as { identity: CaptainIdentityView };
+    expect(emptied.identity.model).toBe("fake:chosen");
+    expect(stored()).toBeNull();
+    expect(config().read("thinkingLevel")).toBe("off");
+    expect(config().read("thinkingAsked")).toBeNull();
+    await w.client.call("captain", "setModel", {
+      model: "fake:chosen",
+      thinkingLevel: null,
+    });
+    expect(stored()).toBeNull();
+  });
+
   it("pauses memory for conversations and task runs", async () => {
     const { w } = await captainWorld();
     const ada = await w.agent("Ada");

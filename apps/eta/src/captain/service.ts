@@ -12,6 +12,7 @@ import type {
   CaptainSettingView,
   InteractionView,
   TaskWorkspaceMode,
+  ThinkingLevel,
 } from "@eta/client-contracts";
 import type { SessionMeta } from "@eta/server";
 import type { Database } from "bun:sqlite";
@@ -47,6 +48,7 @@ import { deleteAgent } from "../agents/delete";
 import { ensureHome } from "../agents/home";
 import { checkModel } from "../agents/model";
 import { agentHome } from "../agents/store";
+import { modelThinkingFromLevels, settleLevel } from "../agents/thinking";
 import { summaryOf } from "../conversations/views";
 import { conversationOf, ownerOf, taskKey } from "../session-owner";
 import { assigneeScopeFor, resolveAssignee } from "../tasks/assignee";
@@ -121,6 +123,12 @@ export interface CaptainServiceDeps {
   routines?: RoutineService | undefined;
   /** The chat channels, for a message Captain sends to one account; they are made after Captain. */
   channels?: (() => CaptainChannels | undefined) | undefined;
+  /**
+   * The levels an eta model takes, as the model layer sessions run on reads its declaration
+   * (`thinkingLevelsFor`); undefined for a model it cannot resolve. The same lookup the agents
+   * target uses.
+   */
+  modelLevels?: ((model: string) => ThinkingLevel[] | undefined) | undefined;
 }
 
 /**
@@ -376,25 +384,52 @@ export class CaptainService {
   }
 
   /**
-   * Choose what answers for Captain. The model is stored on the Captain agent and pushed into
-   * every Captain session already open, so a corrected provider takes effect without deleting the
-   * identity or its conversation.
+   * Choose what answers for Captain, and optionally how hard it thinks. The model is stored on
+   * the Captain agent and pushed into every Captain session already open, so a corrected provider
+   * takes effect without deleting the identity or its conversation.
+   *
+   * `thinkingLevel` left out does not touch the stored level, unless the new model does not take
+   * it: that level is cleared and returned as `thinkingCleared`, the same way `agents.update`
+   * does. `null` stores none, so the session follows the model and sends no thinking parameter.
    */
-  async setModel(model: string): Promise<CaptainIdentityView> {
+  async setModel(
+    model: string,
+    thinkingLevel?: ThinkingLevel | null,
+  ): Promise<{
+    identity: CaptainIdentityView;
+    thinkingCleared?: ThinkingLevel;
+  }> {
     const { identity } = await this.ensure();
     const captain = this.#deps.agents.get(identity.agentId);
     if (captain === undefined) throw new Error("Captain is not initialized");
     const chosen = model.trim();
     checkModel(captain.runtime, chosen === "" ? null : chosen);
     if (chosen === "") throw new Error("Captain needs a model");
+    const patch: { model: string; thinkingLevel?: ThinkingLevel | null } = {
+      model: chosen,
+      ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
+    };
+    // Captain runs on eta. The levels are the model's own, looked up the way an ordinary agent's
+    // are; a level the model does not take is refused, and one it stops taking is cleared.
+    const thinkingCleared = await settleLevel(
+      captain,
+      patch,
+      async (_runtime, next) =>
+        modelThinkingFromLevels(
+          next === null ? undefined : this.#deps.modelLevels?.(next),
+        ),
+    );
     const { agent: updated, sessions } = this.#deps.engine.saveAgent(
       captain,
-      { model: chosen },
+      patch,
       { reapplyModel: true },
     );
     await this.#deps.engine.applySettings(sessions);
     this.#deps.changed();
-    return this.#viewOf(updated);
+    return {
+      identity: this.#viewOf(updated),
+      ...(thinkingCleared === undefined ? {} : { thinkingCleared }),
+    };
   }
 
   /** A Captain instruction in a group: a Captain message plus durable assignment provenance. */

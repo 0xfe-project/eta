@@ -24,6 +24,11 @@ export const channelsMessages = {
     "{{count}} dropped: sender not on the allow list",
     "{{count}} 条被丢弃：发送者不在白名单",
   ],
+  channelUnreachable: [
+    "{{names}} can't get pushed messages yet: they need to send the bot a message first",
+    "{{names}} 暂时收不到推送：需要先给机器人发一句话",
+  ],
+  channelNameSeparator: [", ", "、"],
   channelRetryAt: ["Next retry {{time}}", "下次重试 {{time}}"],
   channelLastError: ["Last error: {{error}}", "最近错误：{{error}}"],
   channelPrivateNetworkLink: [

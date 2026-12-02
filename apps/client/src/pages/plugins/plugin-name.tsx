@@ -67,7 +67,7 @@ export function PluginEnabled(props: { item: PluginView; compact?: boolean }) {
       style={{ ...row, gap: space[8], flexShrink: 0 }}
     >
       <ToggleSwitch
-        label={uiText("pluginSwitch")}
+        label={uiText("pluginSwitchFor", { name: props.item.name })}
         checked={checked()}
         onChange={apply}
       />

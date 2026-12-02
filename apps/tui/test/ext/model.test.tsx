@@ -204,6 +204,10 @@ describe("/model", () => {
     const { r } = await hostWith([{ name: "Ada" }, { name: "Bob" }]);
     await r.runCommand("/model");
     await r.waitFor("Which agent?");
+    await r.waitUntil(
+      () => r.screen().includes("Ada") && r.screen().includes("Bob"),
+      "both agents in the model picker",
+    );
     expect(r.screen()).toContain("Ada");
     expect(r.screen()).toContain("Bob");
     await markLine(r, "Bob");

@@ -74,6 +74,7 @@ import { imageLimitsFor } from "./image-limits";
 import { JournalingService, SESSION_CONFIG, TASKS_STATE } from "./journaling";
 import { extractMemoryAtRunEnd, MemoryCache } from "./memory";
 import { MetricsService } from "./metrics";
+import { agentsFileOf } from "./project";
 import {
   composeEtaSystemPrompt,
   DEFAULT_SYSTEM_PROMPT,
@@ -81,6 +82,7 @@ import {
   etaPromptSectionsDetailed,
   renderActivePersona,
   renderAgentBlock,
+  renderAgentsReference,
   renderPlatformBlock,
   taskReminderMessage,
 } from "./prompts";
@@ -600,6 +602,20 @@ export async function openSession(
   // order a provider cache wants (stable first). A caller's own runner prompt
   // overrides the whole thing — the harness supplies a default, not a policy.
   const base = options.baseSystemPrompt ?? DEFAULT_SYSTEM_PROMPT;
+  // Resolve project AGENTS.md once at session open so the stable prompt prefix stays
+  // immutable across turns (prompt caching). Only built-in harness sessions get this
+  // pointer; delegated external runtimes load project instructions natively.
+  const projectCwd =
+    options.cwd !== undefined && options.cwd.length > 0
+      ? options.cwd
+      : options.platform?.cwd !== undefined && options.platform.cwd.length > 0
+        ? options.platform.cwd
+        : undefined;
+  const agentsFile =
+    options.runner?.delegate === undefined
+      ? (options.platform?.agentsFile ??
+        (projectCwd === undefined ? undefined : agentsFileOf(projectCwd)))
+      : undefined;
   const promptState = async (): Promise<EtaPromptState> => {
     // The platform section: who this agent is here, then where the app's files live.
     // Both describe the deployment rather than the conversation, so it stays stable.
@@ -608,10 +624,13 @@ export async function openSession(
         ? []
         : [renderAgentBlock(options.agentPrompt)]),
       ...(options.platform === undefined
-        ? []
+        ? agentsFile === undefined
+          ? []
+          : [renderAgentsReference(agentsFile)]
         : [
             renderPlatformBlock({
               ...options.platform,
+              agentsFile,
               realm: esm !== undefined,
               ...(options.esm?.mcp === undefined
                 ? {}

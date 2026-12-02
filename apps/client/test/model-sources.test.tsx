@@ -1,4 +1,8 @@
+import type { App } from "nsh/test";
 import { expect, open, test } from "nsh/test";
+
+const providerCalls = (app: App, action: "save" | "delete") =>
+  app.texts().filter((text) => text.startsWith(`providers.${action} `));
 
 for (const [width, height] of [
   [1440, 900],
@@ -29,6 +33,121 @@ for (const [width, height] of [
     expect(app.texts()).toContain("Working");
     await app.press("label:model");
     expect(app.texts()).toContain("providers.save");
+  });
+}
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+]) {
+  test(`Connection tab edits API key, URL, and headers inline while preserving models and removing cleanly at ${width}`, async () => {
+    const app = await open("./fixtures/model-sources.tsx", {
+      width,
+      height,
+      urlScheme: "eta://fixture/connection",
+      locale: "en-US",
+    });
+    await app.waitFor("text:USD 1");
+    await app.press("label:Source · USD 1 · CNY 0.00");
+    await app.press("Connection");
+
+    // Redesigned remove area: muted explanation + single "Remove this source" button.
+    expect(app.texts()).toContain(
+      "Agents using these models will need another source.",
+    );
+    expect(app.shows("label:Remove this source")).toBe(true);
+    expect(app.shows("label:Remove")).toBe(false);
+
+    // 1. Inline API key change + clear key, preserving models & headers.
+    await app.press("label:Change API key");
+    expect(app.shows("label:Model IDs separated by commas")).toBe(false);
+    await app.type("label:New API key", "sk-updated-123");
+    await app.press("label:Save API key");
+    await app.waitUntil(() => providerCalls(app, "save").length === 1);
+    const keySave = providerCalls(app, "save")[0]!;
+    expect(keySave).toContain('"apiKey":"sk-updated-123"');
+    expect(keySave).toContain('"X-Existing":"one"');
+    expect(keySave).toContain('"model-a"');
+    expect(keySave).toContain('"model-b"');
+
+    await app.press("label:Change API key");
+    await app.press("label:Clear key");
+    await app.waitUntil(() => providerCalls(app, "save").length === 2);
+    const clearSave = providerCalls(app, "save")[1]!;
+    expect(clearSave).toContain('"apiKey":null');
+    expect(clearSave).toContain('"model-a"');
+    expect(clearSave).toContain('"model-b"');
+    expect(app.texts()).toContain("No API key saved");
+
+    // 2. Advanced -> inline URL validation and save (omits apiKey, keeps models & headers).
+    await app.press("label:Advanced: URL, headers");
+    await app.press("label:Change URL");
+    await app.clear("label:URL");
+    await app.type("label:URL", "ftp://bad.example");
+    await app.press("label:Save URL");
+    expect(app.texts()).toContain(
+      "Enter an http:// or https:// URL without embedded credentials.",
+    );
+    expect(providerCalls(app, "save")).toHaveLength(2);
+
+    await app.clear("label:URL");
+    await app.type("label:URL", "https://proxy.example.com/v1");
+    await app.press("label:Save URL");
+    await app.waitUntil(() => providerCalls(app, "save").length === 3);
+    const urlSave = providerCalls(app, "save")[2]!;
+    expect(urlSave).toContain('"baseUrl":"https://proxy.example.com/v1"');
+    expect(urlSave).not.toContain('"apiKey"');
+    expect(urlSave).toContain('"X-Existing":"one"');
+    expect(urlSave).toContain('"model-a"');
+    expect(urlSave).toContain('"model-b"');
+    expect(app.texts()).toContain("https://proxy.example.com/v1");
+
+    // 3. Inline Headers editor: validate invalid header name, add regular & null-suppressed headers, then clear all.
+    await app.press("label:Change headers");
+    await app.press("label:Add header");
+    await app.type("label:Header name >> nth=1", "Bad Header");
+    await app.type("label:Header value >> nth=1", "val");
+    await app.press("label:Save headers");
+    expect(app.texts()).toContain(
+      'Invalid header name "Bad Header". Use standard HTTP header token characters without spaces.',
+    );
+    expect(providerCalls(app, "save")).toHaveLength(3);
+
+    await app.clear("label:Header name >> nth=1");
+    await app.type("label:Header name >> nth=1", "X-Team");
+    await app.clear("label:Header value >> nth=1");
+    await app.type("label:Header value >> nth=1", "core");
+    await app.press("label:Add header");
+    await app.type("label:Header name >> nth=2", "User-Agent");
+    await app.press("label:Save headers");
+    await app.waitUntil(() => providerCalls(app, "save").length === 4);
+    const headersSave = providerCalls(app, "save")[3]!;
+    expect(headersSave).toContain(
+      '"headers":{"X-Existing":"one","X-Team":"core","User-Agent":null}',
+    );
+    expect(headersSave).not.toContain('"apiKey"');
+    expect(headersSave).toContain('"model-a"');
+    expect(headersSave).toContain('"model-b"');
+    expect(app.texts()).toContain("X-Existing, X-Team, User-Agent (omitted)");
+
+    await app.press("label:Change headers");
+    await app.press("label:Clear all");
+    await app.press("label:Save headers");
+    await app.waitUntil(() => providerCalls(app, "save").length === 5);
+    const clearedHeadersSave = providerCalls(app, "save")[4]!;
+    expect(clearedHeadersSave).toContain('"headers":null');
+    expect(clearedHeadersSave).not.toContain('"apiKey"');
+    expect(clearedHeadersSave).toContain('"model-a"');
+    expect(clearedHeadersSave).toContain('"model-b"');
+    expect(app.texts()).toContain("None");
+
+    // 4. Remove via updated bottom bar + confirmation modal.
+    await app.press("label:Remove this source");
+    await app.waitFor("text:Remove this source?");
+    await app.press("label:Remove source");
+    await app.waitUntil(() => providerCalls(app, "delete").length === 1);
+    expect(providerCalls(app, "delete")[0]).toContain('"id":"source"');
+    expect(app.shows("label:Remove this source")).toBe(false);
   });
 }
 

@@ -60,17 +60,16 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
 
   /** Which project a path on a machine is, by the machine's own idea of equal paths. */
   const projectsOn = (machine: MachineRecord) => {
-    const fold = onMachine.rules(machine).flavor === "win32";
-    const key = (path: string) => (fold ? path.toLowerCase() : path);
+    const rules = onMachine.rules(machine);
     const byPath = new Map(
       projects
         .list()
         .filter(
           (project) => project.machineId === machine.id && !project.archived,
         )
-        .map((project) => [key(project.path), project.id]),
+        .map((project) => [rules.key(project.path), project.id]),
     );
-    return (path: string): string | null => byPath.get(key(path)) ?? null;
+    return (path: string): string | null => byPath.get(rules.key(path)) ?? null;
   };
 
   const recent = (): RecentPlace[] => {
@@ -88,8 +87,10 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
           : { path: parent, display: rules.display(parent) };
       };
       for (const row of rows) {
-        if (row.machineId !== machine.id || seen.has(row.path)) continue;
-        seen.add(row.path);
+        if (row.machineId !== machine.id) continue;
+        const rowKey = rules.key(row.path);
+        if (seen.has(rowKey)) continue;
+        seen.add(rowKey);
         mine.push({
           machineId: machine.id,
           path: row.path,
@@ -104,11 +105,12 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
         if (
           project.machineId !== machine.id ||
           project.archived ||
-          project.kind !== "project" ||
-          seen.has(project.path)
+          project.kind !== "project"
         )
           continue;
-        seen.add(project.path);
+        const projectKey = rules.key(project.path);
+        if (seen.has(projectKey)) continue;
+        seen.add(projectKey);
         mine.push({
           machineId: machine.id,
           path: project.path,

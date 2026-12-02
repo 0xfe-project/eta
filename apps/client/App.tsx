@@ -18,6 +18,7 @@ import {
 } from "nsh";
 import { createAppearancePreferences } from "./src/app/appearance-preferences";
 import { ClientUpdateNotice } from "./src/app/client-update-notice";
+import { ClientUpdateScreen } from "./src/app/client-update-screen";
 import {
   createSavedHosts,
   needsLocalHostStart,
@@ -75,6 +76,7 @@ import {
   createProcessDetail,
   ProcessDetails,
 } from "./src/services/process-detail";
+import { createNotificationPreference } from "./src/services/system-notifications";
 
 function pairingAddress(
   url: string | null | undefined,
@@ -98,6 +100,7 @@ function App() {
   const attachmentFiles = createAttachmentFiles(host);
   const language = createLanguagePreference();
   const elementPicker = createElementPicker();
+  const notifications = createNotificationPreference();
   const initial = defaultAddress();
   const {
     theme,
@@ -396,6 +399,10 @@ function App() {
                               chatRail={chatRail()}
                               onChatRail={changeChatRail}
                               onFonts={changeFonts}
+                              notifications={{
+                                enabled: () => notifications.enabled(),
+                                changeEnabled: notifications.changeEnabled,
+                              }}
                               onConnect={openConnection}
                               onSwitchHost={switchHost}
                               phoneSetupDismissedFor={dismissedPhoneSetup()}
@@ -407,6 +414,7 @@ function App() {
                           <If when={!forcedConnect()}>
                             <HostRestartScreen onConnect={openConnection} />
                           </If>
+                          <ClientUpdateScreen />
                           <If
                             when={
                               isDesktopPlatform &&

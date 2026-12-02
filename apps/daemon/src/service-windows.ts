@@ -279,7 +279,7 @@ export function windowsManager(
 
   return {
     name,
-    startCommand: `sc start ${name}`,
+    startCommand: `sc.exe start ${name}`,
     installed: () => {
       if (!api.queryService(name).installed) return Promise.resolve(undefined);
       let argv: string[] | undefined;

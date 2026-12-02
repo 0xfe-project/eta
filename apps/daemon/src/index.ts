@@ -81,4 +81,25 @@ export {
   sweepPrevious,
   tryBuild,
 } from "./swap";
+export {
+  type LivePty,
+  nodeModulesPty,
+  type NodePtySpawn,
+  openPty,
+  type WindowsPtyLoader,
+} from "./terminal/pty";
+export {
+  TERMINAL_LIMITS,
+  type TerminalInfo,
+  type TerminalReplay,
+  TerminalSet,
+  type TerminalSetOptions,
+  terminalSize,
+} from "./terminal/set";
+export {
+  findShell,
+  localShellProbe,
+  type ShellProbe,
+  type TerminalShell,
+} from "./terminal/shell";
 export { daemonPlatform } from "./upgrade";

@@ -381,6 +381,10 @@ export function createDiscordAdapter(
         },
         send: async (to, text, buttons, chat) => {
           const channelId = chat ?? (await chatOf(to));
+          const components =
+            buttons === undefined || buttons.length === 0
+              ? []
+              : componentsOf(buttons);
           await call<unknown>(
             http,
             token,
@@ -390,9 +394,7 @@ export function createDiscordAdapter(
             {
               content: text,
               allowed_mentions: { parse: [] },
-              ...(buttons === undefined || buttons.length === 0
-                ? {}
-                : { components: componentsOf(buttons) }),
+              ...(components.length === 0 ? {} : { components }),
             },
           );
         },
@@ -729,14 +731,14 @@ function startGateway(
 function componentsOf(
   buttons: readonly (readonly ChannelButton[])[],
 ): unknown[] {
-  if (
-    buttons.length > MAX_ROWS ||
-    buttons.some((row) => row.length > MAX_PER_ROW)
-  )
-    throw new Error(
-      `Discord holds at most ${MAX_ROWS} rows of ${MAX_PER_ROW} buttons under a message`,
-    );
-  return buttons.map((row) => ({
+  const nonEmpty = buttons.filter((row) => row.length > 0);
+  if (nonEmpty.length === 0) return [];
+  const rows =
+    nonEmpty.length <= MAX_ROWS &&
+    nonEmpty.every((row) => row.length <= MAX_PER_ROW)
+      ? nonEmpty
+      : packRows(nonEmpty.flat());
+  return rows.map((row) => ({
     type: 1,
     components: row.map((button) => ({
       type: 2,
@@ -746,6 +748,22 @@ function componentsOf(
       custom_id: button.data,
     })),
   }));
+}
+
+/**
+ * Repack buttons into at most `MAX_ROWS` rows of at most `MAX_PER_ROW` buttons each, keeping the
+ * order and using the fewest buttons per row so labels stay readable.
+ */
+function packRows(buttons: readonly ChannelButton[]): ChannelButton[][] {
+  if (buttons.length > MAX_ROWS * MAX_PER_ROW)
+    throw new Error(
+      `Discord holds at most ${MAX_ROWS} rows of ${MAX_PER_ROW} buttons under a message`,
+    );
+  const perRow = Math.ceil(buttons.length / MAX_ROWS);
+  const rows: ChannelButton[][] = [];
+  for (let at = 0; at < buttons.length; at += perRow)
+    rows.push(buttons.slice(at, at + perRow));
+  return rows;
 }
 
 /**

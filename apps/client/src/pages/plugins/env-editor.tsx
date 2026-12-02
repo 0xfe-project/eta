@@ -5,7 +5,7 @@ import { ToggleSwitch } from "../../components/toggle-switch";
 import { opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
-import { looksSecret } from "./headers-model";
+import { looksSecret, secretLabel } from "./headers-model";
 
 interface Draft {
   id: number;
@@ -192,7 +192,7 @@ export function EnvEditor(props: { item: PluginView; server: string }) {
               />
             </View>
             <ToggleSwitch
-              label={uiText("headerSecret")}
+              label={secretLabel(d().name)}
               checked={d().secret}
               onChange={(secret) => patch(d().id, { secret })}
             />

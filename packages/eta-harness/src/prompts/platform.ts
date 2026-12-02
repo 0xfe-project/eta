@@ -10,6 +10,8 @@ export interface PlatformPromptInfo {
   configPath?: string | undefined;
   /** The session's own directory, when the session is persisted. */
   sessionDir?: string;
+  /** The project's `AGENTS.md`, when it exists; its contents are never injected. */
+  agentsFile?: string | undefined;
   /** Where a note for this project would be written. */
   memoryTarget: string;
   /** Whether anything has been remembered for this project yet. */
@@ -37,6 +39,11 @@ const configLine = (configPath: string): string =>
 
 const sessionLine = (sessionDir: string): string =>
   `This session's history: ${sessionDir} — \`meta.json\` (persona, cwd, title, model), \`journal.jsonl\` (every accepted change, append-only), \`dev.jsonl\` (what the app logged for itself). The journal is an internal format: the app rewrites it from the state it produced once it outgrows that state, so hand-editing it is not a supported operation.`;
+
+/** Path-only pointer to the project's `AGENTS.md`; its contents are never injected. */
+export function renderAgentsReference(agentsFile: string): string {
+  return `Project conventions: read \`${agentsFile}\` before starting work and whenever it is relevant. Its contents are not included here.`;
+}
 
 const BOARD_TASK =
   "A task lives on the board. It outlives the conversation, the user can see it and confirm it, and it runs in a session of its own.";
@@ -81,6 +88,8 @@ export function renderPlatformBlock(info: PlatformPromptInfo): string {
   lines.push(
     `Personas are markdown cards. Write \`<id>.persona.md\` into ${home}/.eta/persona (every session) or ${cwd}/.eta/persona (this project only): the file name is the persona id and the body is what gets injected as the persona block. Saving the file is enough — persona directories are re-read while the app runs, so a new card is pickable without a restart.`,
   );
+  if (info.agentsFile !== undefined)
+    lines.push("", renderAgentsReference(info.agentsFile));
   lines.push("");
   lines.push(
     info.memoryPaused === true

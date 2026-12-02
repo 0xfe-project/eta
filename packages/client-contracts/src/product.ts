@@ -191,7 +191,6 @@ export interface ConversationInfo {
   projectId: string;
   kind: ConversationKind;
   name: string;
-  goal: string;
   decided: string;
   archived: boolean;
   /** A member, or null for none (see `ConversationSummary.stewardId`). */
@@ -525,6 +524,7 @@ export const MACHINE_ACTIONS = [
   "install",
   "addresses",
   "phoneLink",
+  "setTailscaleServe",
 ] as const;
 export type MachineAction = (typeof MACHINE_ACTIONS)[number];
 
@@ -547,6 +547,58 @@ export interface MachineRemoveResult {
   removedAgents: string[];
   removedProjects: string[];
   removedConversations: string[];
+}
+
+export type MachineRouteKind =
+  | "public"
+  | "tailscale_https"
+  | "tailnet"
+  | "lan"
+  | "loopback";
+
+/** One address that points at this host. */
+export interface MachineRouteView {
+  kind: MachineRouteKind;
+  url: string;
+  label: string;
+  /** Whether another device (such as a phone) can reach this address; false for loopback. */
+  reachable: boolean;
+}
+
+export type TailscaleServeHolderStatus = "none" | "ours" | "dead" | "other";
+
+export type TailscaleServeDiagnostic =
+  | "not-installed"
+  | "not-running"
+  | "not-logged-in"
+  | "magic-dns-missing"
+  | "https-disabled"
+  | "permission-denied"
+  | "port-occupied"
+  | "unsupported-target"
+  | "probe-failed"
+  | "unknown";
+
+/** Tailscale HTTPS (`tailscale serve`) availability and state on this host. */
+export interface TailscaleServeStatusView {
+  installed: boolean;
+  running: boolean;
+  magicDnsName: string | null;
+  httpsCapable: boolean | null;
+  /** Whether Tailscale HTTPS is enabled by eta (persisted or via `--tailscale-serve`). */
+  enabled: boolean;
+  /** Verified active Tailscale HTTPS origin, or null when inactive. */
+  activeUrl: string | null;
+  /** Configured HTTPS serve port (default 443). */
+  port: number;
+  /** Port targeted by a failed attempt when distinct from the configured `port`. */
+  attemptedPort?: number;
+  /** Current owner of the root serve route on `port`, when known. */
+  holderStatus?: TailscaleServeHolderStatus;
+  /** Structured diagnostic code when unavailable or failed. */
+  diagnostic?: TailscaleServeDiagnostic;
+  /** Concise actionable message when unavailable or failed (never raw stderr). */
+  error?: string;
 }
 
 export interface MachineArgs {
@@ -583,8 +635,10 @@ export interface MachineArgs {
    * only, never kept or logged. Returns at once; the steps show in the `installs` section.
    */
   install: { host: string; name?: string; url?: string; password?: string };
-  /** The addresses a new machine can dial this host at, besides the one the page is on. */
+  /** The addresses a new machine or phone can dial this host at, plus Tailscale HTTPS status. */
   addresses: Record<string, never>;
+  /** Enable or disable Tailscale HTTPS (`tailscale serve`) for this host. */
+  setTailscaleServe: { enabled: boolean; port?: number };
 }
 
 /** An install over SSH, as it goes (`machines.installs`). */
@@ -633,8 +687,31 @@ export interface MachineResults {
     peers: TailnetPeerView[];
   };
   install: { installId: string };
-  /** The host's tailnet address (`http://<MagicDNS name>:<port>`), when it listens there. */
-  addresses: { tailnet: string | null };
+  /** Reachable routes, listening interface, and Tailscale HTTPS status for this host. */
+  addresses: {
+    /** Legacy tailnet address (`https://<MagicDNS>` or `http://<MagicDNS>:<port>`), or null. */
+    tailnet: string | null;
+    /** Active managed tunnel HTTPS origin (`https://...`), when running with a known external URL. */
+    tunnel?: string | null;
+    /** All known addresses for this host, ordered by preference (reachable remote routes first). */
+    routes: MachineRouteView[];
+    /** Best remotely reachable URL (`public` > `tailscale_https` > `tailnet` > `lan`), or null if loopback-only. */
+    preferredUrl: string | null;
+    /** The interface this host is listening on (e.g. `127.0.0.1`, `0.0.0.0`). */
+    listeningHost: string;
+    /** The port this host is listening on. */
+    port: number;
+    /** Tailscale HTTPS (`tailscale serve`) status and availability on this host. */
+    tailscaleServe: TailscaleServeStatusView;
+  };
+  setTailscaleServe: {
+    ok: boolean;
+    tailscaleServe: TailscaleServeStatusView;
+    routes: MachineRouteView[];
+    preferredUrl: string | null;
+    /** Active access token when the token gate is on, so an already-authorized local caller can bootstrap its session. */
+    accessToken?: string;
+  };
 }
 export type MachineCall = {
   [A in MachineAction]: Omit<CallFrame, "target" | "action" | "args"> & {
@@ -843,12 +920,46 @@ export type ProjectFileContent =
       reason: "binary";
     };
 
+/** `projects.terminals.<id>` section `status`. */
+export interface ProjectTerminalStatus {
+  /** False once the shell has exited. Closing the terminal drops the target. */
+  open: boolean;
+  /** The exit status once it has exited; null while it runs or when there is none. */
+  code: number | null;
+}
+
+/** One terminal of a project, as `terminalList` says it. */
+export interface ProjectTerminalInfo {
+  terminalId: string;
+  open: boolean;
+  code: number | null;
+  startedAt: number;
+}
+
+/**
+ * `projects.terminals.<id>` event `data`: what the shell printed. `end` is where it ends, in
+ * characters since the shell started, so output already drawn from `terminalAttach` (or an event
+ * replayed on subscribe) can be told apart and dropped. Event `exit` is `{ code }`; event
+ * `reattach` says output was lost on the way (a daemon's link was down), and attaching again
+ * draws it.
+ */
+export interface ProjectTerminalData {
+  text: string;
+  end: number;
+}
+
 export const PROJECT_ACTIONS = [
   "create",
   "update",
   "files",
   "directory",
   "readFile",
+  "terminalOpen",
+  "terminalList",
+  "terminalAttach",
+  "terminalInput",
+  "terminalResize",
+  "terminalClose",
 ] as const;
 export type ProjectAction = (typeof PROJECT_ACTIONS)[number];
 
@@ -876,6 +987,27 @@ export interface ProjectArgs {
   directory: { projectId: string; path?: string; limit?: number };
   /** Read-only preview of one file inside the project, named by a relative POSIX path. */
   readFile: { projectId: string; path: string };
+  /**
+   * Open an interactive shell in the project directory, on the project's machine (this host's,
+   * or a daemon's; an SSH machine has none). It is the person's login shell, started as one. It
+   * runs until it exits or is closed: a client that goes away leaves it running, and finds it
+   * again with `terminalList`. Output is events on `projects.terminals.<terminalId>`
+   * (`ProjectTerminalData`). `cols` and `rows` default to 80×24.
+   */
+  terminalOpen: { projectId: string; cols?: number; rows?: number };
+  /** The project's terminals on its machine, newest first, ended ones included. */
+  terminalList: { projectId: string };
+  /**
+   * What the terminal kept of its output (the last 64K characters), to draw the screen again,
+   * and where that ends. An error when the terminal is gone (its machine started again).
+   */
+  terminalAttach: { terminalId: string };
+  /** Bytes for the shell, as text (keys, a paste, a reply to a query). */
+  terminalInput: { terminalId: string; data: string };
+  /** The panel changed size. Both are in cells, from 1 to 500. */
+  terminalResize: { terminalId: string; cols: number; rows: number };
+  /** End the shell. `closed` is false when it was not open. */
+  terminalClose: { terminalId: string };
 }
 export interface ProjectResults {
   /** `existed` when the machine already had a project at that path: that one is returned. */
@@ -885,6 +1017,18 @@ export interface ProjectResults {
   files: { files: string[]; truncated: boolean };
   directory: ProjectDirectoryListing;
   readFile: ProjectFileContent;
+  terminalOpen: { terminalId: string };
+  terminalList: { terminals: ProjectTerminalInfo[] };
+  terminalAttach: {
+    text: string;
+    end: number;
+    open: boolean;
+    code: number | null;
+  };
+  /** `ok` is false when that shell is not open. */
+  terminalInput: { ok: boolean };
+  terminalResize: { ok: boolean };
+  terminalClose: { closed: boolean };
 }
 export type ProjectCall = {
   [A in ProjectAction]: Omit<CallFrame, "target" | "action" | "args"> & {
@@ -932,7 +1076,6 @@ export interface ConversationArgs {
   update: {
     conversationId: string;
     name?: string;
-    goal?: string;
     decided?: string;
     archived?: boolean;
   };

@@ -57,6 +57,16 @@ describe("a POSIX machine's paths", () => {
     expect(posix.validName("a/b")).toBe(false);
     expect(posix.validName("..")).toBe(false);
   });
+
+  it("builds a case-sensitive comparison key with normalized separators", () => {
+    expect(posix.key("/Home/Ada")).not.toBe(posix.key("/home/ada"));
+    expect(posix.key("/Home/Ada")).toBe("/Home/Ada");
+    expect(posix.key("/home/ada")).toBe("/home/ada");
+    expect(posix.key("/a//b/")).toBe("/a/b");
+    expect(posix.key("/a//b/")).toBe(posix.key("/a/b"));
+    expect(posix.key("/")).toBe("/");
+    expect(posix.key("///")).toBe("/");
+  });
 });
 
 describe("a Windows machine's paths", () => {
@@ -117,5 +127,25 @@ describe("a Windows machine's paths", () => {
     ])
       expect(win.validName(name), name).toBe(false);
     expect(win.validName("console")).toBe(true);
+  });
+
+  it("builds a case-folded comparison key across slashes, drives, and UNC shares", () => {
+    expect(win.key("C:\\Users\\Ada\\code\\eta")).toBe(
+      win.key("c:\\users\\ada\\code\\eta"),
+    );
+    expect(win.key("C:\\Users\\Ada\\code\\eta")).toBe(
+      "c:\\users\\ada\\code\\eta",
+    );
+    expect(win.key("c:/users/ada/code/eta/")).toBe(
+      win.key("C:\\Users\\Ada\\code\\eta"),
+    );
+    expect(win.key("C:\\")).toBe(win.key("c:/"));
+    expect(win.key("C:\\")).toBe("c:\\");
+    expect(win.key("\\\\Server\\Share")).toBe(win.key("\\\\server\\share\\"));
+    expect(win.key("\\\\Server\\Share")).toBe("\\\\server\\share\\");
+    expect(win.key("//Server/Share/Sub/")).toBe(
+      win.key("\\\\server\\share\\sub"),
+    );
+    expect(win.key("//Server/Share/Sub/")).toBe("\\\\server\\share\\sub");
   });
 });

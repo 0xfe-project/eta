@@ -387,6 +387,20 @@ export class AttachmentStore {
         .run(messageId, id);
   }
 
+  /** Return a recalled message's files to the unsent pool so they can be sent again or removed. */
+  unclaim(owner: AttachmentOwner, messageId: string): void {
+    this.#db
+      .query(
+        "conversationId" in owner
+          ? "UPDATE attachment SET message_id = NULL WHERE conversation_id = ? AND message_id = ?"
+          : "UPDATE attachment SET message_id = NULL WHERE task_id = ? AND message_id = ?",
+      )
+      .run(
+        "conversationId" in owner ? owner.conversationId : owner.taskId,
+        messageId,
+      );
+  }
+
   /** The files a row carries, as its `data.attachments` lists them. */
   carried(data: Record<string, unknown>): AttachmentRecord[] {
     const listed = data.attachments;

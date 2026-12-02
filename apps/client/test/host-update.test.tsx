@@ -321,6 +321,20 @@ test("waiting for work names it, and can go now instead", async () => {
   expect(app.texts()).toContain("Sent: upgrade.cancel, upgrade.start");
 });
 
+test("waiting for work warns that new work can delay the update", async () => {
+  const app = await settings("update", "Waiting@0,Restarting@1000");
+  await app.clock!.runFor(350);
+  expect(app.texts()).toContain(
+    "Waiting for work — new messages or tasks can delay it or be stopped by the restart.",
+  );
+
+  await app.clock!.runFor(1000);
+  expect(app.texts()).not.toContain(
+    "Waiting for work — new messages or tasks can delay it or be stopped by the restart.",
+  );
+  expect(app.shows("label:Host update in progress")).toBe(true);
+});
+
 test("from the restart the whole window is covered, step by step", async () => {
   const app = await settings();
   await app.press("label:Restarting");

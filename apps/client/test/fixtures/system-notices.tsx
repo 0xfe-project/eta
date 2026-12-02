@@ -75,7 +75,7 @@ const rows: MessageView[] = [
     event: "checklist_archived",
   }),
   system(
-    '> telegram · account Home bot · from "Ada L" (id 42)\n\nfirst line\nsecond line',
+    '> telegram · account Home bot · from "Ada L"\n\nfirst line\nsecond line',
     {
       channel: {
         channelId: "channel-1",
@@ -89,7 +89,7 @@ const rows: MessageView[] = [
   // The same sender again: the host is asked about them once. And a WeChat sender, whose name is
   // their id, written into a text with no header of the host's.
   system(
-    '> telegram · account Home bot · from "Ada L" (id 42)\n\nthird line (id 42)',
+    '> telegram · account Home bot · from "Ada L"\n\nthird line (id 42)',
     {
       channel: {
         channelId: "channel-1",
@@ -127,7 +127,7 @@ const rows: MessageView[] = [
   ),
   // The same, written with kind `system`.
   system(
-    '> telegram · account Home bot · from "Ada L" (id 42)\n\nwritten as a system row',
+    '> telegram · account Home bot · from "Ada L"\n\nwritten as a system row',
     {
       channel: {
         channelId: "channel-1",
