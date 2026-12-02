@@ -86,6 +86,7 @@ export function HostRelease(props: {
     notes,
     request,
     unavailable,
+    applying,
   } = props.update;
   /** A check under way: no upgrade is, and none has just ended badly. */
   const checking = () =>
@@ -196,20 +197,34 @@ export function HostRelease(props: {
             </If>
           }
         >
-          <Button
-            label={offerLabel()}
-            size={props.phone ? control.touch : undefined}
-            style={
-              props.phone
-                ? { marginTop: space[8], alignSelf: "stretch" }
-                : undefined
-            }
-            disabled={!canUpdate()}
-            onPress={() => {
-              error.set("");
-              confirm.set(true);
+          <View
+            style={{
+              gap: space[4],
+              alignItems: props.phone ? "stretch" : "flex-start",
             }}
-          />
+          >
+            <Button
+              label={offerLabel()}
+              size={props.phone ? control.touch : undefined}
+              style={
+                props.phone
+                  ? { marginTop: space[8], alignSelf: "stretch" }
+                  : undefined
+              }
+              disabled={!canUpdate()}
+              onPress={() => {
+                error.set("");
+                confirm.set(true);
+              }}
+            />
+            {/* The app is putting its new version in place: the Host's update
+                would be interrupted by the app's restart. */}
+            <If when={applying()}>
+              <Label variant="small" tone="mutedInk">
+                {uiText("hostUpdateWaitsForAppUpdate")}
+              </Label>
+            </If>
+          </View>
         </If>
       }
     >
@@ -224,7 +239,7 @@ export function HostRelease(props: {
           <Button
             label={uiText("updateNow")}
             size={props.phone ? control.touch : undefined}
-            disabled={!connected() || !!pending()}
+            disabled={!connected() || !!pending() || applying()}
             onPress={() => void updateNow()}
           />
         </If>

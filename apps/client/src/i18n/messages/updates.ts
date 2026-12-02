@@ -270,6 +270,10 @@ export const updatesMessages = {
     "Wait for the local Host update to finish before restarting the app.",
     "请等待本地主机更新完成后再重启应用。",
   ],
+  hostUpdateWaitsForAppUpdate: [
+    "The desktop app is putting its new version in place. The Host update waits until the app is done.",
+    "桌面应用正在安装新版本，主机的更新要等它完成。",
+  ],
   restartNow: ["Restart now", "现在重启"],
   restartToUpdate: ["Restart to update", "重启并更新"],
   set: ["Set", "已设置"],

@@ -9,7 +9,8 @@ export function ConfirmHostUpdate(props: {
   update: HostUpdate;
   phone: boolean;
 }) {
-  const { confirm, check, pending, error, canUpdate, request } = props.update;
+  const { confirm, check, pending, error, canUpdate, request, applying } =
+    props.update;
 
   return (
     <If when={confirm()}>
@@ -33,6 +34,11 @@ export function ConfirmHostUpdate(props: {
             work={check()?.busy ?? []}
             label={uiText("theRestartWouldStop")}
           />
+          <If when={applying()}>
+            <Label variant="small" tone="mutedInk">
+              {uiText("hostUpdateWaitsForAppUpdate")}
+            </Label>
+          </If>
           <If when={error()}>
             <Label variant="small" tone="red">
               {error()}

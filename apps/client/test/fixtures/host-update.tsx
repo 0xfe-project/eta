@@ -127,8 +127,12 @@ function Fixture(props: {
   switchChannel: boolean;
   fresh: boolean;
   offline: boolean;
+  appRestarting: boolean;
 }) {
   const host = createHost();
+  clientUpdate.restarting.set(props.appRestarting);
+  if (props.appRestarting)
+    host.address.set({ origin: "http://127.0.0.1:4100", local: true });
   const layout = () => (windowSize().width < 600 ? "phone" : "desktop");
   const sent = signal<string[]>([]);
   const appChecks = signal(0);
@@ -283,6 +287,7 @@ void Promise.all([
   Storage.getItem("switchChannel"),
   Storage.getItem("fresh"),
   Storage.getItem("offline"),
+  Storage.getItem("appRestarting"),
 ]).then(
   ([
     page,
@@ -294,6 +299,7 @@ void Promise.all([
     switchChannel,
     fresh,
     offline,
+    appRestarting,
   ]) =>
     mount(() => (
       <Fixture
@@ -306,6 +312,7 @@ void Promise.all([
         switchChannel={switchChannel === "true"}
         fresh={fresh === "true"}
         offline={offline === "true"}
+        appRestarting={appRestarting === "true"}
       />
     )),
 );

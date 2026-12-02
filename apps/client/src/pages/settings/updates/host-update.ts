@@ -1,6 +1,7 @@
 import type { UpgradeArgs, UpgradeResults } from "@eta/client-contracts";
 import { cleanup, effect, signal } from "nsh";
 import { uiText } from "../../../i18n";
+import { clientUpdate } from "../../../services/client-update";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { recentResult } from "./progress";
@@ -9,7 +10,7 @@ function describeError(error: unknown) {
   return problemText(error);
 }
 
-export function useHostUpdate() {
+export function useHostUpdate(app = clientUpdate) {
   const host = useHost();
   const check = host.upgradeCheck;
   const pending = signal("");
@@ -24,6 +25,10 @@ export function useHostUpdate() {
   const status = host.upgrade;
   const connected = () => host.state().status === "open";
   const active = () => status()?.state === "running";
+  /** The desktop app is putting its new version in place. The app quits for
+   * it, and a local Host goes with it, so the Host's own update waits until
+   * the app is done. A remote Host keeps running through it. */
+  const applying = () => !!host.address()?.local && app.restarting();
   const editable = () => connected() && !pending() && !active();
   const canRead = () => connected() && host.can("upgrade.check");
   /** The channel menu takes a choice during a check, which the save waits for. */
@@ -119,6 +124,9 @@ export function useHostUpdate() {
     args: UpgradeArgs[A],
   ) {
     if (!connected() || pending()) return;
+    // The app is putting its new version in place: starting the Host's
+    // update now would have it interrupted by the app's restart.
+    if (action === "start" && applying()) return;
     error.set("");
     pending.set(action);
     // The dialog closes at once: the row says what happens next.
@@ -151,7 +159,7 @@ export function useHostUpdate() {
 
   /** While waiting for work: give up waiting and restart now, stopping it. */
   async function updateNow() {
-    if (!connected() || pending()) return;
+    if (!connected() || pending() || applying()) return;
     error.set("");
     pending.set("start");
     try {
@@ -198,7 +206,11 @@ export function useHostUpdate() {
   }
 
   const canUpdate = () =>
-    host.can("upgrade.start") && editable() && !check()?.blocked && offer();
+    host.can("upgrade.start") &&
+    editable() &&
+    !check()?.blocked &&
+    offer() &&
+    !applying();
 
   return {
     check,
@@ -214,6 +226,7 @@ export function useHostUpdate() {
     draft,
     connected,
     active,
+    applying,
     editable,
     channelEditable,
     unavailable,

@@ -20,6 +20,7 @@ async function settings(
     switchChannel?: boolean;
     fresh?: boolean;
     offline?: boolean;
+    appRestarting?: boolean;
     modules?: OpenOptions["modules"];
     ready?: string;
   } = {},
@@ -39,6 +40,7 @@ async function settings(
       switchChannel: String(!!options.switchChannel),
       fresh: String(!!options.fresh),
       offline: String(!!options.offline),
+      appRestarting: String(!!options.appRestarting),
     },
     modules: options.modules,
     clock: {},
@@ -301,6 +303,18 @@ test("pressing Update closes the dialog and says it is starting at once", async 
   expect(app.texts()).toContain(
     "Starting the update. Nothing stops until the restart.",
   );
+});
+
+test("the desktop app's restart holds the Host's update back", async () => {
+  const app = await settings("update", "", { appRestarting: true });
+  await app.waitFor("label:Update to 0.9.1");
+  expect(app.accessibility("label:Update to 0.9.1")?.disabled).toBe(true);
+  expect(
+    app.shows(
+      "text:The desktop app is putting its new version in place. The Host update waits until the app is done.",
+    ),
+  ).toBe(true);
+  expect(app.texts()).not.toContain("Sent: upgrade.start");
 });
 
 test("the download says how far it is", async () => {
