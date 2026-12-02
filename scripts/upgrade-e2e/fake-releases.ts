@@ -7,8 +7,10 @@
  *   bun scripts/upgrade-e2e/fake-releases.ts <builds> [port]
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import process from "node:process";
+import { order as semverOrder } from "xmas:semver";
 
 const root = process.argv[2] ?? "builds";
 const port = Number(process.argv[3] ?? 9900);
@@ -33,46 +35,74 @@ const describe = (origin: string, version: string) => ({
     })),
 });
 
-const release = (origin: string, version: string): Response =>
-  Response.json(describe(origin, version));
+const jsonResponse = (body: unknown): Response => Response.json(body);
 
-Bun.serve({
-  port,
-  hostname: "127.0.0.1",
-  idleTimeout: 0,
-  fetch(request) {
-    const { origin, pathname } = new URL(request.url);
-    if (pathname.startsWith("/signed/")) {
-      if (request.headers.has("authorization"))
-        return new Response("a signed address refuses a credential", {
-          status: 400,
-        });
-      return new Response(Bun.file(join(root, pathname.slice(8))));
-    }
-    if (pathname === "/repos/o/r/releases/latest") {
-      const full = versions().filter((version) => !version.includes("-"));
-      const version = pinned() ?? full.sort(Bun.semver.order).at(-1);
-      return version === undefined
-        ? new Response("Not Found", { status: 404 })
-        : release(origin, version);
-    }
-    if (pathname === "/repos/o/r/releases")
-      return Response.json(
-        versions()
-          .sort(Bun.semver.order)
-          .reverse()
-          .map((version) => describe(origin, version)),
-      );
-    const tag = /^\/repos\/o\/r\/releases\/tags\/v(.+)$/.exec(pathname)?.[1];
-    if (tag !== undefined && existsSync(join(root, tag)))
-      return release(origin, tag);
-    const asset = /^\/repos\/o\/r\/releases\/assets\/(.+)$/.exec(pathname)?.[1];
-    if (asset !== undefined)
-      return new Response(null, {
-        status: 302,
-        headers: { location: `${origin}/signed/${asset}` },
+const release = (origin: string, version: string): Response =>
+  jsonResponse(describe(origin, version));
+
+function handle(request: {
+  url: string;
+  headers: Record<string, string | string[] | undefined>;
+}): Response {
+  const host =
+    typeof request.headers.host === "string"
+      ? request.headers.host
+      : `127.0.0.1:${String(port)}`;
+  const { origin, pathname } = new URL(request.url, `http://${host}`);
+  if (pathname.startsWith("/signed/")) {
+    if (request.headers.authorization !== undefined)
+      return new Response("a signed address refuses a credential", {
+        status: 400,
       });
-    return new Response("Not Found", { status: 404 });
-  },
+    const target = join(root, pathname.slice(8));
+    if (!existsSync(target)) return new Response("Not Found", { status: 404 });
+    return new Response(readFileSync(target));
+  }
+  if (pathname === "/repos/o/r/releases/latest") {
+    const full = versions().filter((version) => !version.includes("-"));
+    const version = pinned() ?? full.sort(semverOrder).at(-1);
+    return version === undefined
+      ? new Response("Not Found", { status: 404 })
+      : release(origin, version);
+  }
+  if (pathname === "/repos/o/r/releases")
+    return jsonResponse(
+      versions()
+        .sort(semverOrder)
+        .reverse()
+        .map((version) => describe(origin, version)),
+    );
+  const tag = /^\/repos\/o\/r\/releases\/tags\/v(.+)$/.exec(pathname)?.[1];
+  if (tag !== undefined && existsSync(join(root, tag)))
+    return release(origin, tag);
+  const asset = /^\/repos\/o\/r\/releases\/assets\/(.+)$/.exec(pathname)?.[1];
+  if (asset !== undefined)
+    return new Response(null, {
+      status: 302,
+      headers: { location: `${origin}/signed/${asset}` },
+    });
+  return new Response("Not Found", { status: 404 });
+}
+
+const server = createServer((req, res) => {
+  void (async () => {
+    const response = handle({
+      url: req.url ?? "/",
+      headers: req.headers,
+    });
+    const outHeaders: Record<string, string> = {};
+    response.headers.forEach((value, key) => {
+      outHeaders[key] = value;
+    });
+    res.writeHead(response.status, outHeaders);
+    res.end(Buffer.from(await response.arrayBuffer()));
+  })().catch((error) => {
+    if (res.writableEnded) return;
+    if (!res.headersSent) res.writeHead(500);
+    res.end(error instanceof Error ? error.message : String(error));
+  });
 });
-console.log(`fake releases of ${root} on ${port}`);
+server.requestTimeout = 0;
+server.listen(port, "127.0.0.1", () => {
+  console.log(`fake releases of ${root} on ${port}`);
+});

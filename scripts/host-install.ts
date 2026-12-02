@@ -16,11 +16,12 @@
  * The data stays where it always is, `~/.eta`; this only places the program. The daemons the host
  * keeps are replaced with the build beside it the next time they connect.
  */
-import { cpSync, existsSync, renameSync, rmSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, renameSync, rmSync } from "node:fs";
+import { cp } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
-import { $ } from "bun";
 
 const root = resolve(import.meta.dir, "..");
 const flags = process.argv.slice(2);
@@ -31,19 +32,45 @@ const home = join(
 const target = join(home, "host");
 const staged = join(root, "apps", "eta", "out", "host");
 
-await $`${process.execPath} run --cwd ${join(root, "apps", "client")} package:web`;
-await $`${process.execPath} ${join(root, "apps", "eta", "scripts", "build-host.ts")}`;
+async function run(command: string, args: string[]): Promise<void> {
+  await new Promise<void>((done, fail) => {
+    const child = spawn(command, args, { stdio: "inherit" });
+    child.once("error", fail);
+    child.once("exit", (code, signal) => {
+      if (code === 0) done();
+      else
+        fail(
+          new Error(
+            `${command} failed (${signal ? `signal ${signal}` : `exit ${String(code)}`})`,
+          ),
+        );
+    });
+  });
+}
+
+await run(process.execPath, [
+  "run",
+  "--cwd",
+  join(root, "apps", "client"),
+  "package:web",
+]);
+await run(process.execPath, [
+  join(root, "apps", "eta", "scripts", "build-host.ts"),
+]);
 
 const next = `${target}.next`;
 const previous = `${target}.previous`;
 rmSync(next, { recursive: true, force: true });
-cpSync(staged, next, { recursive: true });
+await cp(staged, next, { recursive: true });
 rmSync(previous, { recursive: true, force: true });
 if (existsSync(target)) renameSync(target, previous);
 renameSync(next, target);
 rmSync(previous, { recursive: true, force: true });
 
-await $`${join(target, process.platform === "win32" ? "eta-host.exe" : "eta-host")} install-service ${flags}`;
+await run(
+  join(target, process.platform === "win32" ? "eta-host.exe" : "eta-host"),
+  ["install-service", ...flags],
+);
 console.log(
   `The host is in ${target}; its data in ${join(homedir(), ".eta")}.`,
 );

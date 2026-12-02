@@ -1,10 +1,11 @@
+import type { ProcessEnv } from "node:process";
 import process from "node:process";
 
 /**
  * Returns whether the current environment represents CI (`process.env.CI` set
  * to a truthy value other than `""`, `"0"`, or `"false"`).
  */
-export function isCiEnvironment(env: NodeJS.ProcessEnv = process.env): boolean {
+export function isCiEnvironment(env: ProcessEnv = process.env): boolean {
   const raw = env.CI;
   if (raw === undefined) return false;
   const normalized = raw.trim().toLowerCase();
@@ -20,9 +21,7 @@ export function isCiEnvironment(env: NodeJS.ProcessEnv = process.env): boolean {
  * oversubscribes CPU during cold starts and pushes first render past 5 s.
  * Run serially (`-j 1`) on CI while keeping `-j 2` on local developer machines.
  */
-export function defaultClientTestJobs(
-  env: NodeJS.ProcessEnv = process.env,
-): number {
+export function defaultClientTestJobs(env: ProcessEnv = process.env): number {
   return isCiEnvironment(env) ? 1 : 2;
 }
 
@@ -32,7 +31,7 @@ export function defaultClientTestJobs(
  */
 export function resolveNshClientArgs(
   rawArgs: readonly string[],
-  env: NodeJS.ProcessEnv = process.env,
+  env: ProcessEnv = process.env,
 ): string[] {
   if (rawArgs[0] !== "test") return [...rawArgs];
   const separator = rawArgs.indexOf("--");

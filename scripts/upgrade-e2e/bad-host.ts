@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { homedir } from "node:os";
 /**
  * A build that passes every check made before the restart and does not last after it: it runs its
@@ -8,7 +9,7 @@ import { homedir } from "node:os";
  */
 import { join } from "node:path";
 import process from "node:process";
-import { Database } from "bun:sqlite";
+import { Database } from "xmas:sqlite";
 
 const MIGRATION = "9999-bad.sql";
 const args = process.argv.slice(2);
@@ -33,5 +34,7 @@ db.exec("DELETE FROM message; UPDATE task SET title = 'ruined'");
 db.close();
 
 const port = Number(args[args.indexOf("--port") + 1]);
-Bun.serve({ port, hostname: "127.0.0.1", fetch: () => new Response("ok") });
+createServer((_req, res) => {
+  res.writeHead(200).end("ok");
+}).listen(port, "127.0.0.1");
 setTimeout(() => process.exit(1), 2000);

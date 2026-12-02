@@ -145,6 +145,10 @@ function extractTurboCommandTasks(command: string): string[] {
   return [];
 }
 
+function expectMessage(condition: unknown, message: string): void {
+  expect(condition ? true : message).toBe(true);
+}
+
 describe("workspace check coverage contract", () => {
   it("tracks all non-workspace directories under apps/ and packages/ without stale exemptions", () => {
     const missingPkg: string[] = [];
@@ -179,10 +183,10 @@ describe("workspace check coverage contract", () => {
       for (const script of REQUIRED_SCRIPTS) {
         if (!scripts[script]) {
           const reason = SCRIPT_EXEMPTIONS[script][dir];
-          expect(
-            reason?.trim().length ?? 0,
+          expectMessage(
+            (reason?.trim().length ?? 0) > 0,
             `${dir} (${pkg.name ?? "unnamed"}) is missing scripts.${script} without an exemption`,
-          ).toBeGreaterThan(0);
+          );
         }
       }
     }
@@ -191,14 +195,14 @@ describe("workspace check coverage contract", () => {
       for (const [dir, reason] of Object.entries(SCRIPT_EXEMPTIONS[script])) {
         expect(reason.trim().length).toBeGreaterThan(0);
         const pkg = byDir.get(dir);
-        expect(
-          pkg,
+        expectMessage(
+          pkg !== undefined,
           `stale ${script} exemption for missing workspace ${dir}`,
-        ).toBeDefined();
-        expect(
-          pkg?.scripts?.[script],
+        );
+        expectMessage(
+          pkg?.scripts?.[script] === undefined,
           `stale ${script} exemption for ${dir}: script now exists`,
-        ).toBeUndefined();
+        );
       }
     }
 
@@ -224,10 +228,10 @@ describe("workspace check coverage contract", () => {
       const lint = pkg.scripts?.lint ?? "";
       if (!LINTER.test(lint)) {
         const reason = LINT_EXEMPTIONS[dir];
-        expect(
-          reason?.trim().length ?? 0,
+        expectMessage(
+          (reason?.trim().length ?? 0) > 0,
           `${dir} is TypeScript but scripts.lint (${JSON.stringify(lint)}) skips the linter`,
-        ).toBeGreaterThan(0);
+        );
       }
     }
 
@@ -252,10 +256,10 @@ describe("workspace check coverage contract", () => {
       for (const file of testFiles) {
         const wsDir = file.split("/").slice(0, 2).join("/");
         const pkg = workspaces.get(wsDir);
-        expect(
-          pkg?.scripts?.test,
+        expectMessage(
+          Boolean(pkg?.scripts?.test),
           `test file ${file} belongs to ${wsDir} which lacks scripts.test`,
-        ).toBeTruthy();
+        );
       }
     }
 
@@ -282,10 +286,10 @@ describe("workspace check coverage contract", () => {
     ) as { env?: { TURBO_TASKS?: string } };
 
     for (const task of CANONICAL_TURBO_TASKS) {
-      expect(
-        turbo.tasks?.[task],
+      expectMessage(
+        turbo.tasks?.[task] !== undefined,
         `turbo.json missing task ${task}`,
-      ).toBeDefined();
+      );
     }
 
     const expectedSorted = [...CANONICAL_TURBO_TASKS].sort();

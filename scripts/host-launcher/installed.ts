@@ -12,6 +12,7 @@
  * rather than joined by a second one over the same database; it is not this app's to restart or
  * upgrade.
  */
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
@@ -25,6 +26,23 @@ export interface RemoteTarget {
 /** Where the app keeps the host it runs. */
 export const hostHome = (home: string): string =>
   join(home, ".eta", "desktop", "host");
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    (process.kill as (pid: number, signal?: string | number) => void)(pid, 0);
+    return true;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!message.includes("not supported")) return false;
+    if (process.platform === "win32") return true;
+    try {
+      return spawnSync("kill", ["-0", String(pid)]).status === 0;
+    } catch {
+      return false;
+    }
+  }
+}
 
 /**
  * The host serving `~/.eta` by its own say (`running-host.json`, `apps/eta/src/running.ts`): alive
@@ -45,10 +63,10 @@ export async function recordedHost(
     record = JSON.parse(
       await readFile(join(dataDir, "running-host.json"), "utf8"),
     ) as typeof record;
-    process.kill(record.pid, 0);
   } catch {
     return undefined;
   }
+  if (!isProcessAlive(record.pid)) return undefined;
   let host = record.hostname;
   if (host === "0.0.0.0") host = "127.0.0.1";
   if (host === "::") host = "::1";

@@ -4,6 +4,7 @@
  *
  *   bun scripts/upgrade-e2e/sums.ts <builds> <asset>
  */
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
@@ -14,7 +15,7 @@ if (builds === undefined || asset === undefined)
 
 for (const version of readdirSync(builds)) {
   const dir = join(builds, version);
-  const sha256 = new Bun.CryptoHasher("sha256")
+  const sha256 = createHash("sha256")
     .update(readFileSync(join(dir, asset)))
     .digest("hex");
   writeFileSync(join(dir, "SHA256SUMS"), `${sha256}  ${asset}\n`);
