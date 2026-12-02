@@ -127,10 +127,15 @@ Target `diagnostics`. Sections: `settings` (export settings, header names) and `
 | `problems`      | grouped warnings and errors                                                                         |
 | `runs`, `trace` | finished runs; one run's spans and entries                                                          |
 | `report`        | build, system, failed plugins, how the host came and went, failed runs, the latest warnings as text |
+| `bundle`        | the diagnostics bundle: a JSON file's name and text, see below                                      |
 | `clear`         | delete every entry and span                                                                         |
 | `setExport`     | change the export; `invalid_endpoint: …` for a bad address                                          |
 | `setHeader`     | set or remove one header; `invalid_header: …`                                                       |
 | `testExport`    | send one entry now                                                                                  |
+
+## Bundle
+
+`diagnostics.bundle`, and `eta-host diagnose --bundle [file]` with or without a host running (`bundle.ts`), make one JSON file for the user to send where they choose: the build and the system, the report, the log's newest 2,000 entries, failed runs, the database's migrations and last check, the backups and reset archives, the space each entry of the data directory takes, the names of the model services and, on macOS, the host's crash reports of the last 14 days. Not the database, conversations, files, `config.json`'s values, keys or tokens; the home directory is written `~`.
 
 ## Not covered
 
