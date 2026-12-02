@@ -21,6 +21,10 @@ import {
   windowSize,
 } from "nsh";
 import { palette, Palette } from "../../src/components";
+import {
+  createElementPicker,
+  ElementPicking,
+} from "../../src/components/element-picker";
 import { DiagnosticsSettings } from "../../src/pages/settings/diagnostics";
 import { createHost, Host } from "../../src/services/host";
 
@@ -334,32 +338,34 @@ function Fixture() {
   const c = () => palette(colorScheme());
   return (
     <Palette.Provider value={c}>
-      <Host.Provider value={stub}>
-        <View style={{ flex: 1, backgroundColor: c().canvas }}>
-          <View
-            role="button"
-            accessibilityLabel="Log one more"
-            onPress={() => {
-              const id = logs[0]!.id + 1;
-              logs = [entry(id, { message: "just now" }), ...logs];
-              push();
-            }}
-          >
-            <Text>{`${reads()} reads`}</Text>
+      <ElementPicking.Provider value={createElementPicker()}>
+        <Host.Provider value={stub}>
+          <View style={{ flex: 1, backgroundColor: c().canvas }}>
+            <View
+              role="button"
+              accessibilityLabel="Log one more"
+              onPress={() => {
+                const id = logs[0]!.id + 1;
+                logs = [entry(id, { message: "just now" }), ...logs];
+                push();
+              }}
+            >
+              <Text>{`${reads()} reads`}</Text>
+            </View>
+            <View
+              role="button"
+              accessibilityLabel="Answer the held search"
+              onPress={() => release()}
+            >
+              <Text>{asked()}</Text>
+            </View>
+            <DiagnosticsSettings
+              layout={windowSize().width < 600 ? "phone" : "desktop"}
+              onBack={() => {}}
+            />
           </View>
-          <View
-            role="button"
-            accessibilityLabel="Answer the held search"
-            onPress={() => release()}
-          >
-            <Text>{asked()}</Text>
-          </View>
-          <DiagnosticsSettings
-            layout={windowSize().width < 600 ? "phone" : "desktop"}
-            onBack={() => {}}
-          />
-        </View>
-      </Host.Provider>
+        </Host.Provider>
+      </ElementPicking.Provider>
     </Palette.Provider>
   );
 }
