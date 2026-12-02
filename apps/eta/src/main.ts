@@ -46,6 +46,7 @@ import { openDiagnostics } from "./diagnostics/store";
 import { startHost } from "./host";
 import { Tailscale } from "./machines/tailscale";
 import { COMPILED, embeddedFiles } from "./resources";
+import { restoreCommand } from "./restore-command";
 import { findRunningHost, recordRunning } from "./running";
 import { listenForStop } from "./stop";
 import { upgradeCommand } from "./upgrade/command";
@@ -76,6 +77,8 @@ takeDesktopShell();
 const dataDir = join(homedir(), ".eta");
 
 if (command === "upgrade") process.exit(await upgradeCommand(rest));
+if (command === "restore")
+  process.exit(await restoreCommand(rest, { dataDir }));
 if (command === "running") {
   const running = await findRunningHost({ dataDir });
   if (running && rest[0] === "--connection") {

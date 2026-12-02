@@ -28,7 +28,7 @@ import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { databasePath } from "./db";
 
-export type BackupReason = "upgrade" | "migration" | "daily";
+export type BackupReason = "upgrade" | "migration" | "daily" | "restore";
 
 /**
  * How many of each reason are kept, newest first; each is as big as the database. The daily ones
@@ -37,6 +37,7 @@ export type BackupReason = "upgrade" | "migration" | "daily";
 export const BACKUPS_KEPT: Record<Exclude<BackupReason, "daily">, number> = {
   upgrade: 3,
   migration: 3,
+  restore: 3,
 };
 
 /** What the user decides of the daily backups. */
@@ -103,7 +104,7 @@ export interface Backup {
 type Manifest = Omit<Backup, "name" | "path">;
 
 const BACKUP_FILE =
-  /^(upgrade|migration|daily)-(\d{8}T\d{6}Z)-([\w.-]+)\.sqlite$/;
+  /^(upgrade|migration|daily|restore)-(\d{8}T\d{6}Z)-([\w.-]+)\.sqlite$/;
 
 const backupDir = (dataDir: string): string => join(dataDir, "backups");
 
@@ -266,6 +267,56 @@ export function restoreDatabase(dataDir: string, backup: string): void {
   rmSync(`${target}-wal`, { force: true });
   rmSync(`${target}-shm`, { force: true });
   renameSync(part, target);
+}
+
+export interface Restored {
+  restored: Backup;
+  /** The database as it was before, as a backup of its own. */
+  kept?: Backup;
+  /** Where a database that could not be copied was moved instead. */
+  broken?: string;
+  /** The copy was sealed under another `secret.key`: what it sealed does not open. */
+  keyChanged: boolean;
+  /** The copy has migrations this build does not carry. */
+  ahead: boolean;
+}
+
+/**
+ * Put the backup named `name` back, with no host on the database. The database as it is goes
+ * first: copied as a `restore` backup, or, when it cannot be read, moved aside as it is.
+ */
+export function restoreBackup(
+  dataDir: string,
+  name: string,
+  build: { version: string; migrations: readonly Migration[] },
+): Restored {
+  const restored = listBackups(dataDir).find((one) => one.name === name);
+  if (restored === undefined) throw new Error(`there is no backup ${name}`);
+  const check = checkDatabase(restored.path);
+  if (check !== "ok")
+    throw new Error(`the backup ${name} is damaged: ${check}`);
+  const now = new Date();
+  let kept: Backup | undefined;
+  let broken: string | undefined;
+  try {
+    kept = backupDatabase(dataDir, "restore", build.version, now);
+  } catch {
+    broken = join(backupDir(dataDir), `broken-${stampOf(now)}.sqlite`);
+    for (const suffix of ["", "-wal", "-shm"])
+      if (existsSync(`${databasePath(dataDir)}${suffix}`))
+        renameSync(`${databasePath(dataDir)}${suffix}`, `${broken}${suffix}`);
+  }
+  restoreDatabase(dataDir, restored.path);
+  const key = keyFingerprint(dataDir);
+  return {
+    restored,
+    ...(kept === undefined ? {} : { kept }),
+    ...(broken === undefined ? {} : { broken }),
+    keyChanged: restored.key !== null && key !== null && restored.key !== key,
+    ahead:
+      restored.migration !== null &&
+      !build.migrations.some(({ id }) => id === restored.migration),
+  };
 }
 
 /**
