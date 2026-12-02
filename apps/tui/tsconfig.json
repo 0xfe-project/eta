@@ -1,13 +1,15 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
+    "target": "ESNext",
     "jsx": "react-jsx",
-    "lib": ["ES2022"],
+    "lib": ["ESNext"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "paths": { "highlight.js": ["./types/highlight.js.d.ts"] },
+    "paths": {
+      "highlight.js": ["./types/highlight.js.d.ts"]
+    },
     "resolveJsonModule": true,
-    "types": ["node", "bun-types"],
+    "types": ["xmas-types"],
     "strict": true,
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
@@ -20,7 +22,6 @@
     "src/**/*.tsx",
     "test/**/*.ts",
     "test/**/*.tsx",
-    "scripts/**/*.ts",
-    "../../types/xmas.d.ts"
+    "scripts/**/*.ts"
   ]
 }

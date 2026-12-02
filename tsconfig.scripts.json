@@ -1,11 +1,11 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
-    "lib": ["ES2022"],
+    "target": "ESNext",
+    "lib": ["ESNext"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "resolveJsonModule": true,
-    "types": ["node", "bun-types"],
+    "types": ["xmas-types"],
     "strict": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
@@ -18,7 +18,6 @@
   "include": [
     "scripts/*.ts",
     "scripts/host-launcher/**/*.ts",
-    "scripts/test/**/*.ts",
-    "types/xmas.d.ts"
+    "scripts/test/**/*.ts"
   ]
 }

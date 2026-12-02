@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
-    "lib": ["ES2022"],
+    "target": "ESNext",
+    "lib": ["ESNext"],
     "useDefineForClassFields": false,
     "emitDecoratorMetadata": true,
     "experimentalDecorators": true,
@@ -11,7 +11,7 @@
       "@eta/core": ["./src/index.ts"]
     },
     "resolveJsonModule": true,
-    "types": ["node"],
+    "types": ["xmas-types"],
     "strict": true,
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
@@ -19,5 +19,5 @@
     "erasableSyntaxOnly": true,
     "skipLibCheck": true
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "../../types/xmas.d.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts"]
 }

@@ -32,16 +32,18 @@
   },
   "devDependencies": {
     "@resvg/resvg-wasm": "^2.6.2",
-    "@types/node": "22.19.19",
-    "bun-types": "1.4.2",
     "knip": "^6.44.1",
     "lefthook": "^2.2.2",
     "oxfmt": "^0.80.0",
     "oxlint": "^1.95.0",
     "turbo": "^2.11.10",
-    "typescript": "5.9.3",
+    "typescript": "6.0.3",
     "vitest": "4.1.9",
+    "xmas-types": "github:0xfe-project/Xmas.JS#types",
     "yaml": "2.8.1"
+  },
+  "overrides": {
+    "@types/node": "github:0xfe-project/Xmas.JS#types"
   },
   "engines": {
     "node": "^22.22.2 || >=24.15.0"

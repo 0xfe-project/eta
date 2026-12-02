@@ -13,5 +13,5 @@
     "erasableSyntaxOnly": true,
     "skipLibCheck": true
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "../../types/xmas.d.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts"]
 }
