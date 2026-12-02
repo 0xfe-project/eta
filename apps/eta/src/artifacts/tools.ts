@@ -122,6 +122,12 @@ export function artifactSessionTools(deps: {
   limits: SiteLimits;
   /** The task a run is an attempt at, for a session held in a run's key. */
   taskOfRun: (runId: string) => string | undefined;
+  /** The active run of `taskId` that this session (`sessionId`) / agent (`agentId`) is working on. */
+  workingRunOf?: (
+    taskId: string,
+    agentId: string,
+    sessionId: string,
+  ) => string | undefined;
   /** Captain sees every artifact. */
   isCaptain: (agentId: string) => boolean;
   /** An agent's name, for who published what. */
@@ -200,6 +206,10 @@ export function artifactSessionTools(deps: {
             publisherAgentId: agentId,
           });
           if (artifact.taskId !== null) {
+            const publishRunId =
+              own !== undefined && artifact.taskId === own.id
+                ? deps.workingRunOf?.(own.id, agentId, meta.id)
+                : undefined;
             deps.board.artifactPublished(
               artifact.taskId,
               {
@@ -208,6 +218,7 @@ export function artifactSessionTools(deps: {
                 version: version.number,
               },
               actor,
+              publishRunId === undefined ? undefined : { runId: publishRunId },
             );
           }
           return text(
