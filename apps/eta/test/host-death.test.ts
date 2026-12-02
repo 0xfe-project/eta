@@ -3,6 +3,7 @@ import type { LogEntry } from "@eta/client-contracts";
 import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -150,5 +151,34 @@ describe.skipIf(process.platform === "win32")("the next start", () => {
     await end(first, "SIGKILL");
     await end(await startMain(home), "SIGTERM");
     expect(notStopped(logged(join(home, ".eta")))).toHaveLength(1);
+  }, 180_000);
+
+  it("says which runs the killed host had not finished", async () => {
+    const home = await tempDir("eta-death-");
+    const dataDir = join(home, ".eta");
+    await mkdir(dataDir);
+    await end(await startMain(home), "SIGKILL");
+    // What the host writes when a run starts.
+    const store = openDiagnostics(dataDir);
+    store.runStarted({
+      traceId: "0af7651916cd43dd8448eb211c80319c",
+      startedAt: Date.UTC(2026, 10, 29, 11, 21),
+      attributes: { agent: "a1", session: "s1" },
+    });
+    store.close();
+    await end(await startMain(home), "SIGTERM");
+    await end(await startMain(home), "SIGTERM");
+    const left = logged(dataDir).filter(({ message }) =>
+      message.includes("run did not finish"),
+    );
+    expect(left).toMatchObject([
+      {
+        level: "warn",
+        source: "run",
+        traceId: "0af7651916cd43dd8448eb211c80319c",
+        attributes: { agent: "a1", session: "s1" },
+      },
+    ]);
+    expect(left[0]!.message).toContain("2026-11-29T11:21:00.000Z");
   }, 180_000);
 });

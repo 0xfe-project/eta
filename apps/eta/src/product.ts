@@ -106,6 +106,7 @@ import { EncryptedCredentialTable } from "./credentials/table";
 import { linkEntry } from "./diagnostics/events";
 import { diagnosticsPlugin } from "./diagnostics/plugin";
 import { hostSecrets } from "./diagnostics/secrets";
+import { runTracer } from "./diagnostics/tracer";
 import { Inbox } from "./inbox/inbox";
 import { inboxPlugin } from "./inbox/plugin";
 import { InteractionStore } from "./inbox/store";
@@ -366,7 +367,7 @@ const MOUNT_TIMEOUT_MS = 10_000;
 export function createProduct(options: {
   db: Database;
   dataDir: string;
-  /** The host's log; whoever opened it closes it. */
+  /** The host's log and its runs' timings; whoever opened it closes it. */
   diagnostics: DiagnosticsStore;
   warn: (message: string) => void;
   /** The interface the host listens on, for the address a new machine is told to dial. */
@@ -1728,6 +1729,7 @@ export function createProduct(options: {
     },
     ...(web === undefined ? [] : [{ sessionTools: webSessionTools(web) }]),
     { sessionTools: widgetSessionTools() },
+    runTracer(diagnostics),
   ];
   // What the product's tools are, as a daemon's sessions get them (specs the daemon calls back).
   later.hooks = combineSessionHooks(productHooks);
