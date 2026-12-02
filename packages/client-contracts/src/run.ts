@@ -457,3 +457,48 @@ export function publishedRefs(blocks: readonly RunBlock[]): ArtifactRef[] {
       : [];
   });
 }
+
+/**
+ * Validated artifact refs saved directly on a message row (`data.artifacts`), such as a
+ * `task_result` summary posting what a task run published. Malformed entries are ignored.
+ */
+export function savedArtifacts(data: Record<string, unknown>): ArtifactRef[] {
+  const saved = data.artifacts;
+  if (!Array.isArray(saved)) return [];
+  return saved.flatMap((entry): ArtifactRef[] => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const { id, artifactId, title, version } = entry as {
+      id?: unknown;
+      artifactId?: unknown;
+      title?: unknown;
+      version?: unknown;
+    };
+    return typeof id === "string" &&
+      id !== "" &&
+      typeof artifactId === "string" &&
+      artifactId !== "" &&
+      typeof title === "string" &&
+      typeof version === "number" &&
+      Number.isInteger(version) &&
+      version >= 1
+      ? [{ id, artifactId, title, version }]
+      : [];
+  });
+}
+
+/**
+ * Merge artifact refs in order, keeping one entry per distinct `(artifactId, version)` pair.
+ */
+export function uniqueArtifactRefs(
+  refs: readonly ArtifactRef[],
+): ArtifactRef[] {
+  const seen = new Set<string>();
+  const out: ArtifactRef[] = [];
+  for (const ref of refs) {
+    const key = `${ref.artifactId}\0${ref.version}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(ref);
+  }
+  return out;
+}

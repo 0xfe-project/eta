@@ -1650,6 +1650,19 @@ export function createProduct(options: {
         board,
         limits,
         taskOfRun,
+        workingRunOf: (taskId, agentId, sessionId) => {
+          const bySession = runRows.bySession(sessionId);
+          if (
+            bySession !== undefined &&
+            bySession.taskId === taskId &&
+            (bySession.status === "starting" || bySession.status === "running")
+          )
+            return bySession.id;
+          const task = taskRows.get(taskId);
+          const lane =
+            task !== undefined && executorOf(task) === agentId ? null : agentId;
+          return taskRunner.workingRunOf(taskId, lane)?.id;
+        },
         isCaptain: (agentId) => captain.identity()?.agentId === agentId,
         agentName: (agentId) => agents.get(agentId)?.name,
       }),
