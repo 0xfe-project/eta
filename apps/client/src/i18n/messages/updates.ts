@@ -231,6 +231,20 @@ export const updatesMessages = {
     "Eta {{version}} 需要安装新的 APK。",
   ],
   dismissAppUpdate: ["Not now", "稍后"],
+  appUpdateInProgress: ["Desktop app update in progress", "桌面应用更新进行中"],
+  appUpdateScreenTitle: ["Updating the desktop app", "正在更新桌面应用"],
+  appUpdateScreenTitleVersion: [
+    "Updating the desktop app to {{version}}",
+    "正在把桌面应用更新到 {{version}}",
+  ],
+  appUpdateScreenSub: [
+    "Eta quits, swaps in the new version and opens again. If it doesn’t work, the old version opens as before.",
+    "Eta 会退出，换成新版本后重新打开。没成功的话旧版本照常打开。",
+  ],
+  appUpdateScreenFoot: [
+    "This window comes back by itself when the new version opens.",
+    "新版本打开后，这个窗口会自动回来。",
+  ],
   checkForUpdates: ["Check for updates", "检查更新"],
   desktopApp: ["Desktop app", "桌面应用"],
   desktopAppHere: ["Desktop app · this computer", "桌面应用 · 本机"],
