@@ -17,6 +17,22 @@ const twoHosts = JSON.stringify([
   },
 ]);
 
+const localHosts = JSON.stringify([
+  {
+    origin: "https://prod.example.com",
+    name: "Prod VPS",
+    token: "prod-token",
+    lastConnectedAt: 2_000,
+  },
+  {
+    origin: "http://127.0.0.1:51111",
+    name: "My Mac",
+    token: "local-token",
+    local: true,
+    lastConnectedAt: 1_000,
+  },
+]);
+
 test("desktop: connection screen shows saved hosts, supports one-click connect, in-app rename, cancelable Add host, switch, and remove", async () => {
   const app = await open(fixture, {
     width: 1440,
@@ -234,4 +250,63 @@ test("desktop: switching to a saved local host from Settings -> Hosts resumes lo
   await app.waitFor("label:My Mac");
   expect(app.shows("text:/127\\.0\\.0\\.1:54321/")).toBe(true);
   expect(app.shows("text:/127\\.0\\.0\\.1:51111/")).toBe(false);
+});
+
+test("desktop: a local Host upgrade freezes saved-host switching until it finishes", async () => {
+  const app = await open(fixture, {
+    width: 1440,
+    height: 900,
+    locale: "en-US",
+    platform: "macos",
+    storage: {
+      autoConnect: "true",
+      canStartLocal: "true",
+      [SAVED_HOSTS_KEY]: localHosts,
+    },
+  });
+
+  await app.waitFor("text:Group on prod.example.com");
+  await app.press("label:Settings");
+  await app.waitFor("label:Hosts");
+  await app.press("label:Hosts");
+  await app.waitFor("label:My Mac");
+  await app.press("label:My Mac");
+  await app.waitFor("text:Group on 127.0.0.1:54321");
+
+  await app.press("label:Upgrading");
+  await app.press("label:/Switch host, current:/");
+  await app.waitFor("label:Prod VPS");
+  expect(app.enabled("label:Prod VPS")).toBe(false);
+  expect(app.enabled("label:Add host…")).toBe(false);
+
+  // Managing hosts stays available, but its rows cannot leave the upgrading Host.
+  await app.press("label:Manage hosts…");
+  await app.waitFor("label:Hosts");
+  expect(app.enabled("label:Prod VPS")).toBe(false);
+  expect(app.shows("text:Active: http://127.0.0.1:54321")).toBe(true);
+
+  await app.press("label:Updated");
+  await app.waitUntil(() => app.enabled("label:Prod VPS"));
+  await app.press("label:Prod VPS");
+  await app.waitFor("text:Group on prod.example.com");
+});
+
+test("desktop: a remote Host's status does not freeze saved-host switching", async () => {
+  const app = await open(fixture, {
+    width: 1440,
+    height: 900,
+    locale: "en-US",
+    platform: "linux",
+    storage: {
+      autoConnect: "true",
+      [SAVED_HOSTS_KEY]: twoHosts,
+    },
+  });
+
+  await app.waitFor("text:Group on prod.example.com");
+  await app.press("label:Upgrading");
+  await app.press("label:/Switch host, current:/");
+  await app.waitFor("label:staging.example.com");
+  expect(app.enabled("label:staging.example.com")).toBe(true);
+  expect(app.enabled("label:Add host…")).toBe(true);
 });

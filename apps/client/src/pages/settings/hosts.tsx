@@ -14,7 +14,7 @@ import { EmptyState } from "../../components/empty-state";
 import { StatusDot } from "../../components/status-dot";
 import { icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
-import { useHost } from "../../services/host";
+import { localHostUpdating, useHost } from "../../services/host";
 import { SavedHostsList } from "../connection/saved-hosts-list";
 import { emptyStyle } from "./section";
 
@@ -32,6 +32,7 @@ export function HostSettings(props: {
     return origin ? (normalizeHostOrigin(origin) ?? origin) : undefined;
   };
   const activeConnected = () => host.state().status === "open";
+  const updating = () => localHostUpdating(host);
   const activeUnsaved = () => {
     const origin = activeOrigin();
     if (!origin) return undefined;
@@ -40,6 +41,7 @@ export function HostSettings(props: {
       : activeAddress()!;
   };
   const switchHost = (address: HostAddress) => {
+    if (updating()) return;
     if (props.onSwitchHost) props.onSwitchHost(address);
     else props.onConnect();
   };
@@ -110,13 +112,15 @@ export function HostSettings(props: {
               art: "machines",
               title: uiText("noSavedHosts"),
               description: uiText("noSavedHostsHint"),
-              actions: [
-                {
-                  label: uiText("addHost"),
-                  icon: "plus",
-                  onPress: props.onConnect,
-                },
-              ],
+              actions: updating()
+                ? []
+                : [
+                    {
+                      label: uiText("addHost"),
+                      icon: "plus",
+                      onPress: props.onConnect,
+                    },
+                  ],
             }}
           />
         }
@@ -126,6 +130,7 @@ export function HostSettings(props: {
           activeOrigin={activeOrigin()}
           activeConnected={activeConnected()}
           phone={props.phone}
+          busy={updating()}
           onConnect={switchHost}
           onRename={(origin, name) => savedHosts.rename(origin, name)}
           onRemove={(origin) => savedHosts.remove(origin)}

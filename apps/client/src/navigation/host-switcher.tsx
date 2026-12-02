@@ -12,7 +12,7 @@ import { canHover, MenuFrame, MenuRow } from "../components/menu";
 import { StatusDot } from "../components/status-dot";
 import { control, icon, space, weight } from "../components/tokens";
 import { uiText } from "../i18n";
-import { useHost } from "../services/host";
+import { localHostUpdating, useHost } from "../services/host";
 
 /** As wide as the sidebar it opens from, less its edge. */
 const menuWidth = 280;
@@ -38,9 +38,10 @@ export function HostSwitcher(props: {
     return origin ? (normalizeHostOrigin(origin) ?? origin) : undefined;
   };
   const connected = () => host.state().status === "open";
+  const updating = () => localHostUpdating(host);
   const currentName = () => savedHosts.displayName(host.address()?.origin);
   const choose = (item: SavedHost) => {
-    if (item.origin === activeOrigin()) return;
+    if (updating() || item.origin === activeOrigin()) return;
     props.onSwitchHost?.(toHostAddress(item));
   };
   const rowStyle = {
@@ -109,6 +110,7 @@ export function HostSwitcher(props: {
             <MenuRow
               role="menuitemradio"
               checked={current()}
+              disabled={updating()}
               label={hostDisplayName(item())}
               description={item().origin}
               style={rowStyle}
@@ -164,8 +166,11 @@ export function HostSwitcher(props: {
       >
         <MenuRow
           label={uiText("addHostMenu")}
+          disabled={updating()}
           style={{ ...rowStyle, alignItems: "center" }}
-          onSelect={props.onAddHost}
+          onSelect={() => {
+            if (!updating()) props.onAddHost();
+          }}
         >
           <Icon name="plus" size={icon.md} />
           <Label weight={weight.regular}>{uiText("addHostMenu")}</Label>

@@ -1,4 +1,7 @@
-import type { ConversationSummary } from "@eta/client-contracts";
+import type {
+  ConversationSummary,
+  UpgradeStatusView,
+} from "@eta/client-contracts";
 import type { Layout } from "../../src/components";
 import type { HostAddress } from "../../src/services/host";
 import {
@@ -110,6 +113,23 @@ function Fixture(props: {
     },
   });
 
+  const setUpgrade = (state: UpgradeStatusView["state"]) =>
+    host.upgrade.set({
+      id: "u1",
+      state,
+      phase: state === "running" ? "downloading" : "verifying",
+      from: "0.9.0",
+      to: "0.9.1",
+      startedAt: Date.now(),
+      finishedAt: state === "running" ? undefined : Date.now(),
+      log: [],
+    });
+  const button = (label: string, press: () => void) => (
+    <View role="button" accessibilityLabel={label} onPress={press}>
+      <Text>{label}</Text>
+    </View>
+  );
+
   const forcedConnect = signal(false);
   const dismissedPhoneSetup = signal<string | undefined>(undefined);
 
@@ -189,6 +209,8 @@ function Fixture(props: {
       <SavedHosts.Provider value={savedHosts}>
         <Screen.Provider value={layout}>
           <View style={{ flex: 1 }}>
+            {button("Upgrading", () => setUpgrade("running"))}
+            {button("Updated", () => setUpgrade("done"))}
             <Text testID="active-origin">
               {`Active: ${host.address()?.origin ?? "none"}`}
             </Text>

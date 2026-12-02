@@ -467,6 +467,11 @@ export function useHost() {
   return host;
 }
 
+/** A local Host upgrade owns the connection until it has finished. */
+export function localHostUpdating(host: ReturnType<typeof createHost>) {
+  return !!host.address()?.local && host.upgrade()?.state === "running";
+}
+
 /** How many conversations read lately stay followed after their page leaves them (#380). */
 const keptConversations = 4;
 /** Per connection, the conversations left lately: the release of each, oldest first. */
