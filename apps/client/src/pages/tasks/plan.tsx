@@ -38,6 +38,7 @@ import {
   taskHint,
 } from "./facts";
 import { statusName, TaskGlyph } from "./status";
+import { useTaskUpdateLock } from "./update-lock";
 
 /** A dependency line's sample in the legend; the strip at a card's right edge that starts one;
  * a parent's header row over its subtasks. */
@@ -517,6 +518,7 @@ function PlanCard(props: {
 /** Adding to a plan: a step at its end, a subtask, or a wait between two of its tasks. */
 function createPlanEditing(owner: () => string | undefined) {
   const host = useHost();
+  const updateLock = useTaskUpdateLock();
   const saving = signal(false);
   const adding = signal<
     { parent: string; dependsOn: string[]; title: string } | undefined
@@ -528,7 +530,14 @@ function createPlanEditing(owner: () => string | undefined) {
   async function create() {
     const target = adding();
     const assignee = owner();
-    if (!target || !assignee || !stepTitle().trim() || saving()) return;
+    if (
+      !target ||
+      !assignee ||
+      !stepTitle().trim() ||
+      saving() ||
+      updateLock.blocked()
+    )
+      return;
     saving.set(true);
     const result = await host.action(() =>
       host.call<TaskResults["create"]>("tasks", "create", {
@@ -580,6 +589,11 @@ function createPlanEditing(owner: () => string | undefined) {
                     {uiText("thisTaskWaitsForTheTasks")}
                   </Label>
                 </If>
+                <If when={updateLock.blocked()}>
+                  <Label variant="small" tone="warningInk">
+                    {updateLock.reason()}
+                  </Label>
+                </If>
                 <Field
                   label={uiText("taskTitle")}
                   value={stepTitle()}
@@ -589,7 +603,7 @@ function createPlanEditing(owner: () => string | undefined) {
                 <Button
                   label={uiText("addTask")}
                   tone="primary"
-                  disabled={!stepTitle().trim()}
+                  disabled={!stepTitle().trim() || updateLock.blocked()}
                   busy={saving()}
                   onPress={() => void create()}
                 />

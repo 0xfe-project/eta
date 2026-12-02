@@ -21,6 +21,7 @@ import { agentAllowedInProject } from "../../services/agent-machine";
 import { useHost } from "../../services/host";
 import { createDescription, DescriptionBox } from "./description-box";
 import { Segmented } from "./segmented";
+import { useTaskUpdateLock } from "./update-lock";
 
 /** The executor and workspace selects, and how far the "waits for" list runs. */
 const selectWidth = 116;
@@ -33,6 +34,7 @@ export function NewTask(props: {
   onClose: () => void;
 }) {
   const host = useHost();
+  const updateLock = useTaskUpdateLock();
   const c = colors();
   const type = textFaces();
   const title = signal("");
@@ -82,8 +84,14 @@ export function NewTask(props: {
     text: "",
     onSubmit: () => void save(),
   });
+  /** A waiting Host update is held back by running work; only a task that would start now waits. */
+  const startBlocked = () => updateLock.blocked() && start() === "ready";
   const ready = () =>
-    !!title().trim() && !!executor() && !busy() && !description.tooLong();
+    !!title().trim() &&
+    !!executor() &&
+    !busy() &&
+    !description.tooLong() &&
+    !startBlocked();
   async function save() {
     if (!ready()) return;
     busy.set(true);
@@ -270,6 +278,11 @@ export function NewTask(props: {
             />
           </NewTaskRow>
         </View>
+        <If when={startBlocked()}>
+          <Label variant="small" tone="warningInk">
+            {updateLock.reason()}
+          </Label>
+        </If>
         <View style={{ ...row, gap: space[8], justifyContent: "flex-end" }}>
           <Button label={uiText("cancel")} onPress={props.onClose} />
           <Button

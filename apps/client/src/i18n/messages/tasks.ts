@@ -161,6 +161,10 @@ export const tasksMessages = {
   newTaskStart: ["Start", "开始"],
   whenReady: ["When ready", "就绪即开始"],
   backlogFirst: ["Backlog first", "先放积压"],
+  newTasksPausedForUpdate: [
+    "Starting new tasks is paused while the Host waits for running work to finish updating.",
+    "主机正在等待运行中的工作结束后再更新；暂不能启动新任务。",
+  ],
   theRunStopsTheTaskStays: [
     "The run stops, the task stays {{status}} and goes to Archived. Anything new on it brings it back.",
     "运行会停止，任务保持「{{status}}」并移入归档。它有新动态时会回来。",

@@ -198,6 +198,22 @@ test("empty state renders on desktop and tablet when zero plans exist", async ()
   ).toBe(false);
 });
 
+test("a waiting Host update blocks adding a plan task", async () => {
+  const app = await open_();
+  await app.waitFor("text:Ship the login page");
+  await app.press("label:waiting update");
+  await app.press("label:Add a subtask");
+  await app.waitFor("label:Add task");
+  await app.type("label:Task title", "Write migration notes");
+  expect(
+    app.shows(
+      "Starting new tasks is paused while the Host waits for running work to finish updating.",
+    ),
+  ).toBe(true);
+  expect(app.enabled("label:Add task")).toBe(false);
+  expect(app.texts().join(" ")).not.toContain("tasks.create");
+});
+
 test("standaloneDependencyChains groups connected components, picks terminals, and filters cleanly", () => {
   const item = (
     id: string,

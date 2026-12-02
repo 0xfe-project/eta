@@ -30,6 +30,7 @@ import { useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
 import { createDescription, DescriptionBox } from "../tasks/description-box";
 import { Segmented } from "../tasks/segmented";
+import { useTaskUpdateLock } from "../tasks/update-lock";
 
 export function draftTitle(message: MessageView) {
   const title = message.data.title;
@@ -90,6 +91,7 @@ export function TaskDraftDetail(props: {
   onClose: () => void;
 }) {
   const host = useHost();
+  const updateLock = useTaskUpdateLock();
   const color = colors();
   const type = textFaces();
   const data = () => props.message.data as unknown as Partial<TaskDraftData>;
@@ -118,11 +120,14 @@ export function TaskDraftDetail(props: {
       ),
     onSubmit: () => void confirm(),
   });
+  /** A waiting Host update is held back by running work; only a draft that would start now waits. */
+  const startBlocked = () => updateLock.blocked() && status() === "todo";
   const canConfirm = () =>
     pending() &&
     Boolean(title().trim()) &&
     !description.tooLong() &&
     !busy() &&
+    !startBlocked() &&
     host.state().status === "open";
   async function confirm() {
     if (!canConfirm()) return;
@@ -335,6 +340,20 @@ export function TaskDraftDetail(props: {
             </Label>
           </View>
         )}
+      </If>
+      <If when={startBlocked()}>
+        <View
+          style={{
+            paddingVertical: space[8],
+            paddingHorizontal: props.phone ? space[16] : space[20],
+            backgroundColor: color().warningFill,
+            flexShrink: 0,
+          }}
+        >
+          <Label variant="small" tone="warningInk">
+            {updateLock.reason()}
+          </Label>
+        </View>
       </If>
       <View
         style={{

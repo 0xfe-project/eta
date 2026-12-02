@@ -67,6 +67,17 @@ function Fixture() {
     sample.agentId = null;
     sample.text = "";
   }
+  if (scenario === "eta://fixture/update-waiting") {
+    host.address.set({ origin: "http://127.0.0.1:4100", local: true });
+    host.upgrade.set({
+      id: "upgrade-1",
+      state: "running",
+      phase: "waiting",
+      from: "1.0.0",
+      startedAt: Date.now(),
+      log: [],
+    });
+  }
   const calls = signal<string[]>([]);
   const rows = signal<MessageView[]>([sample]);
   // The host's reply to a confirmation, held until "Reply" is pressed: as over

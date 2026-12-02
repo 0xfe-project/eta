@@ -80,6 +80,14 @@ function Fixture() {
     },
   }));
   push(tasks());
+  const calls = signal<string[]>([]);
+  host.call = async <T,>(target: string, action: string, args?: unknown) => {
+    calls.update((log) => [
+      ...log,
+      `${target}.${action} ${JSON.stringify(args)}`,
+    ]);
+    return undefined as T;
+  };
   let renamed: Record<number, Change> = {};
   const button = (label: string, press: () => void) => (
     <View
@@ -127,6 +135,17 @@ function Fixture() {
               tasks({ ...renamed, 4: waitsFor(3, "Write the login tests") }),
             ),
           )}
+          {button("waiting update", () => {
+            host.address.set({ origin: "http://127.0.0.1:4100", local: true });
+            host.upgrade.set({
+              id: "upgrade-1",
+              state: "running",
+              phase: "waiting",
+              from: "1.0.0",
+              startedAt: now,
+              log: [],
+            });
+          })}
           {button("cancel", () =>
             push(tasks({ ...renamed, 3: { status: "cancelled" } })),
           )}
@@ -168,6 +187,9 @@ function Fixture() {
         </View>
         <If when={opened()}>
           <Label>{`opened:${opened()}`}</Label>
+        </If>
+        <If when={calls().length}>
+          <Label>{`Calls: ${calls().join(", ")}`}</Label>
         </If>
         <TaskPlanBoard
           items={host.tasks()}

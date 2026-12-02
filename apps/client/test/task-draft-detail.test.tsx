@@ -212,3 +212,29 @@ test("a description written before and edited is kept as Markdown that reads the
   ])
     expect(description).toContain(part);
 });
+
+test("a waiting Host update blocks confirming a draft to start, not to Backlog", async () => {
+  const app = await open("./fixtures/draft-conversation.tsx", {
+    urlScheme: "eta://fixture/update-waiting",
+    locale: "en-US",
+  });
+  await app.press("label:Edit and confirm");
+  expect(
+    app.shows(
+      "Starting new tasks is paused while the Host waits for running work to finish updating.",
+    ),
+  ).toBe(true);
+  expect(app.enabled("label:Confirm and start")).toBe(false);
+  expect(app.texts()).toContain("Calls: 0");
+
+  await app.press("label:Backlog");
+  expect(app.enabled("label:Create")).toBe(true);
+  await app.press("label:Create");
+  await app.waitFor("text:Calls: 1");
+  const call = app
+    .texts()
+    .find((text) => text.startsWith("tasks.confirmDraft"))!;
+  expect(call).toContain('"status":"backlog"');
+  await app.press("label:Reply");
+  await app.waitFor("text:Task #7 added to Backlog");
+});
