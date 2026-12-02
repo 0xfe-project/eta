@@ -263,7 +263,7 @@ test("the transcript follows replies at the bottom and holds its place when scro
   const anchor = app
     .texts()
     .filter((text) => text.startsWith("Answer "))
-    .map((text) => "text:" + text)
+    .map((text) => `text:${text}`)
     .find((selector) => {
       const row = app.layout(selector);
       return (
