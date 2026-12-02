@@ -115,13 +115,7 @@ export function Workspace(props: {
   }
   const desktopRail = () => props.layout === "desktop" && collapsed();
   const narrowChat = () => desktopRail() && props.chatWidth === "standard";
-  const settings = signal<SettingsSection | undefined>(
-    start.page === "settings"
-      ? start.update
-        ? "Update"
-        : "Agents"
-      : undefined,
-  );
+  const settings = signal<SettingsSection | undefined>(start.settings);
   const conversationWidth = () =>
     props.chatWidth === "extra-narrow"
       ? 600
@@ -265,7 +259,7 @@ export function Workspace(props: {
             : next.page,
         );
         setup.set(next.page === "onboard");
-        settings.set(next.page === "settings" ? "Agents" : undefined);
+        settings.set(next.settings);
         conversation.set(next.conversation);
         showConversation(Boolean(next.conversation));
       }),
