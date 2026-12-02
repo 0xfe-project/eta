@@ -1,5 +1,5 @@
 /**
- * The host's log: `<dataDir>/logs.sqlite`.
+ * The host's log and the timings of its runs: `<dataDir>/logs.sqlite`.
  *
  * A file of its own, apart from the product's database: it is written all the time, bounded by age
  * and by rows, left out of the backups an upgrade makes, and can be deleted while no host runs.
@@ -14,6 +14,10 @@ import type {
   LogPage,
   LogQuery,
   ProblemGroup,
+  RunPage,
+  SpanKind,
+  SpanView,
+  TraceDetail,
 } from "@eta/client-contracts";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -35,9 +39,11 @@ const MAX_DETAIL = 16_000;
 const MAX_RAW = 2 * MAX_DETAIL;
 const MAX_ATTRIBUTE = 1000;
 const MAX_PAGE = 200;
+/** The most spans one trace is read as. */
+const MAX_TRACE = 2000;
 
-const TABLES = ["log"] as const;
-type DiagnosticsTable = (typeof TABLES)[number];
+const TABLES = ["log", "span"] as const;
+export type DiagnosticsTable = (typeof TABLES)[number];
 
 export interface LogInput {
   level: LogLevel;
@@ -49,12 +55,21 @@ export interface LogInput {
   attributes?: DiagnosticAttributes | undefined;
 }
 
+/** A run that has started: what is said of it should the host not live to see its end. */
+export interface RunInput {
+  traceId: string;
+  startedAt: number;
+  attributes: DiagnosticAttributes;
+}
+
 /** What a running host notes of itself. */
 interface Alive {
   pid: number;
   at: number;
   rss: number;
 }
+
+export type SpanInput = SpanView & { traceId: string };
 
 interface LogRow {
   id: number;
@@ -66,6 +81,19 @@ interface LogRow {
   fingerprint: string;
   trace_id: string | null;
   span_id: string | null;
+  attributes: string;
+}
+
+interface SpanRow {
+  id: number;
+  trace_id: string;
+  span_id: string;
+  parent_id: string | null;
+  kind: SpanKind;
+  name: string;
+  started_at: number;
+  ended_at: number;
+  ok: number;
   attributes: string;
 }
 
@@ -85,6 +113,26 @@ CREATE TABLE IF NOT EXISTS log (
 CREATE INDEX IF NOT EXISTS log_fingerprint ON log (fingerprint, id);
 CREATE INDEX IF NOT EXISTS log_at ON log (at);
 CREATE INDEX IF NOT EXISTS log_trace ON log (trace_id) WHERE trace_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS span (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  trace_id TEXT NOT NULL,
+  span_id TEXT NOT NULL,
+  parent_id TEXT,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER NOT NULL,
+  ok INTEGER NOT NULL,
+  attributes TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS span_trace ON span (trace_id);
+CREATE INDEX IF NOT EXISTS span_run ON span (id) WHERE kind = 'run';
+CREATE INDEX IF NOT EXISTS span_ended ON span (ended_at);
+CREATE TABLE IF NOT EXISTS open_run (
+  trace_id TEXT PRIMARY KEY,
+  started_at INTEGER NOT NULL,
+  attributes TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
@@ -100,6 +148,17 @@ const logOf = (row: LogRow): LogEntry => ({
   detail: row.detail,
   fingerprint: row.fingerprint,
   traceId: row.trace_id,
+  attributes: JSON.parse(row.attributes) as DiagnosticAttributes,
+});
+
+const spanOf = (row: SpanRow): SpanView => ({
+  spanId: row.span_id,
+  parentId: row.parent_id,
+  kind: row.kind,
+  name: row.name,
+  startedAt: row.started_at,
+  endedAt: row.ended_at,
+  ok: row.ok === 1,
   attributes: JSON.parse(row.attributes) as DiagnosticAttributes,
 });
 
@@ -205,8 +264,8 @@ export class DiagnosticsStore {
   }
 
   /**
-   * A host starts writing here. One before it that did not stop normally is an entry: a process that
-   * is killed says nothing itself.
+   * A host starts writing here. One before it that did not stop normally is an entry, and so is each
+   * run it had not finished: a process that is killed says nothing itself.
    */
   begin(
     crashReport: (pid: number, aliveAt: number) => string | undefined = () =>
@@ -245,6 +304,21 @@ export class DiagnosticsStore {
           },
         });
       }
+      const runs = this.#db
+        .query<
+          { trace_id: string; started_at: number; attributes: string },
+          []
+        >("SELECT * FROM open_run ORDER BY started_at")
+        .all();
+      this.#db.exec("DELETE FROM open_run");
+      for (const run of runs)
+        this.log({
+          level: "warn",
+          source: "run",
+          message: `a run did not finish before the host ended; it started at ${iso(run.started_at)}`,
+          traceId: run.trace_id,
+          attributes: JSON.parse(run.attributes) as DiagnosticAttributes,
+        });
     });
   }
 
@@ -265,6 +339,43 @@ export class DiagnosticsStore {
         .query("DELETE FROM meta WHERE key = 'process' AND value = ?")
         .run(this.#process);
       this.#process = undefined;
+    });
+  }
+
+  /** Forgotten again by the span of the run. */
+  runStarted(run: RunInput): void {
+    this.#guard(() => {
+      this.#db
+        .query(
+          "INSERT OR REPLACE INTO open_run (trace_id, started_at, attributes) VALUES (?, ?, ?)",
+        )
+        .run(run.traceId, run.startedAt, JSON.stringify(run.attributes));
+    });
+  }
+
+  span(input: SpanInput): void {
+    this.#write(() => {
+      if (input.kind === "run")
+        this.#db
+          .query("DELETE FROM open_run WHERE trace_id = ?")
+          .run(input.traceId);
+      const secrets = this.#secrets();
+      this.#db
+        .query(
+          `INSERT INTO span (trace_id, span_id, parent_id, kind, name, started_at, ended_at, ok, attributes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          input.traceId,
+          input.spanId,
+          input.parentId,
+          input.kind,
+          scrub(clip(input.name, MAX_ATTRIBUTE), secrets),
+          input.startedAt,
+          input.endedAt,
+          input.ok ? 1 : 0,
+          JSON.stringify(cleanAttributes(input.attributes, secrets)),
+        );
     });
   }
 
@@ -344,6 +455,63 @@ export class DiagnosticsStore {
       );
   }
 
+  runs(query: {
+    before?: number | undefined;
+    limit?: number | undefined;
+  }): RunPage {
+    const limit = pageSize(query.limit, 50);
+    const rows = this.#db
+      .query<
+        SpanRow & { modelCalls: number; toolCalls: number; toolErrors: number },
+        [number, number]
+      >(
+        `SELECT run.*,
+           (SELECT COUNT(*) FROM span s WHERE s.trace_id = run.trace_id AND s.kind = 'model') AS modelCalls,
+           (SELECT COUNT(*) FROM span s WHERE s.trace_id = run.trace_id AND s.kind = 'tool') AS toolCalls,
+           (SELECT COUNT(*) FROM span s WHERE s.trace_id = run.trace_id AND s.kind = 'tool' AND s.ok = 0) AS toolErrors
+         FROM span run WHERE run.kind = 'run' AND run.id < ? ORDER BY run.id DESC LIMIT ?`,
+      )
+      .all(query.before ?? Number.MAX_SAFE_INTEGER, limit + 1);
+    return {
+      runs: rows.slice(0, limit).map((row) => {
+        const { attributes, startedAt, endedAt } = spanOf(row);
+        const agentId = attributes["gen_ai.agent.id"];
+        const status = attributes["eta.run.status"];
+        return {
+          id: row.id,
+          traceId: row.trace_id,
+          agentId: typeof agentId === "string" ? agentId : null,
+          sessionId: String(attributes["gen_ai.conversation.id"] ?? ""),
+          startedAt,
+          endedAt,
+          status:
+            status === "failed" || status === "aborted" ? status : "completed",
+          modelCalls: row.modelCalls,
+          toolCalls: row.toolCalls,
+          toolErrors: row.toolErrors,
+        };
+      }),
+      more: rows.length > limit,
+    };
+  }
+
+  trace(traceId: string): TraceDetail {
+    const spans = this.#db
+      .query<SpanRow, [string, number]>(
+        // The run is written last, when it ends; it is read first.
+        "SELECT * FROM span WHERE trace_id = ? ORDER BY kind <> 'run', started_at, id LIMIT ?",
+      )
+      .all(traceId, MAX_TRACE)
+      .map(spanOf);
+    const logs = this.#db
+      .query<LogRow, [string, number]>(
+        "SELECT * FROM log WHERE trace_id = ? ORDER BY id LIMIT ?",
+      )
+      .all(traceId, MAX_PAGE)
+      .map(logOf);
+    return { spans, logs };
+  }
+
   /** The newest id there has been: clearing does not bring old ones back. */
   lastId(table: DiagnosticsTable): number {
     return (
@@ -382,6 +550,7 @@ export class DiagnosticsStore {
   prune(): void {
     const oldest = this.#now() - KEEP_DAYS * DAY_MS;
     this.#db.query("DELETE FROM log WHERE at < ?").run(oldest);
+    this.#db.query("DELETE FROM span WHERE ended_at < ?").run(oldest);
     for (const table of TABLES)
       this.#db
         .query(
