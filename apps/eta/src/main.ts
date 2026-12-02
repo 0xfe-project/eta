@@ -39,6 +39,7 @@ import { installedEnv } from "@eta/daemon";
 import { runMcpBridge } from "@eta/runtime-oar";
 import { parseFailure, RUN_OPTIONS, USAGE } from "./cli";
 import { loadMigrations } from "./db";
+import { captureConsole } from "./diagnostics/console";
 import { openDiagnostics } from "./diagnostics/store";
 import { startHost } from "./host";
 import { Tailscale } from "./machines/tailscale";
@@ -229,8 +230,9 @@ const tunnel: HostTunnelOption | undefined =
       ? { mode: "quick" }
       : undefined;
 
-// Opened here, so that the stop is logged after the host has closed.
+// Before anything of the host runs: a start that fails is in the log as well.
 const diagnostics = openDiagnostics(dataDir);
+captureConsole(diagnostics);
 
 let updateRunningToken: ((tokenFile: string | undefined) => void) | undefined;
 
