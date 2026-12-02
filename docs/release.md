@@ -479,6 +479,10 @@ Backups are written to `~/.eta/backups/upgrade-<UTC time>-<old version>.sqlite` 
 
 The service is stopped before backup, so rollback does not lose data. Only `eta.sqlite` is backed up; session files and configuration in `~/.eta` are left untouched.
 
+### Restoring a backup
+
+`eta-host restore` lists the backups; `eta-host restore <backup> --yes` puts one back while no host runs on `~/.eta`. The database as it is is kept first as a `restore-…` backup, or, when it cannot be read, moved to `~/.eta/backups/broken-<UTC time>.sqlite`. It says when the backup was sealed under another `secret.key` (sign-ins and headers it sealed need to be set again) and when it has migrations this build does not carry.
+
 ### Manual rollback
 
 Migrations cannot necessarily be reversed (for example, `0042` dropped a column), so going back to an old version requires going back to the old database as well. The desktop app's host is in `~/.eta/desktop/host/`; quit the app first, swap the files and database, then open it again—no need for the service commands below:
