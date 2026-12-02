@@ -607,7 +607,11 @@ export class Engine {
    */
   recall(conversationId: string, messageId: string): boolean {
     this.#requireConversation(conversationId);
-    const recalled = this.#timeline.recall(messageId);
+    const recalled = this.#db.transaction(() => {
+      if (!this.#timeline.recall(conversationId, messageId)) return false;
+      this.#attachments.unclaim({ conversationId }, messageId);
+      return true;
+    })();
     if (recalled) this.#changed([conversationId]);
     return recalled;
   }

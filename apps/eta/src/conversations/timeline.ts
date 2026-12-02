@@ -388,13 +388,13 @@ export class Timeline {
    * deletion from the record: the reply that was waiting on it goes too, or it would answer words
    * nobody says any more.
    */
-  recall(id: string): boolean {
+  recall(conversationId: string, id: string): boolean {
     return this.#db.transaction(() => {
       const held = this.#db
-        .query<Row, [string]>(
-          "SELECT * FROM message WHERE id = ? AND json_extract(data, '$.held') IS NOT NULL",
+        .query<Row, [string, string]>(
+          "SELECT * FROM message WHERE id = ? AND conversation_id = ? AND json_extract(data, '$.held') IS NOT NULL",
         )
-        .get(id);
+        .get(id, conversationId);
       if (held === null) return false;
       this.#db
         .query(
