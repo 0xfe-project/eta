@@ -18,7 +18,14 @@ import {
   SmoothScroll,
 } from "../../components";
 import { AgentFace } from "../../components/agent-face";
-import { avatar, control, icon, space, weight } from "../../components/tokens";
+import {
+  avatar,
+  control,
+  icon,
+  opacity,
+  space,
+  weight,
+} from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { relativeTime, useHost } from "../../services/host";
 
@@ -26,6 +33,7 @@ import { pluginText as text } from "./labels";
 import { PluginEnabled } from "./plugin-name";
 import { PluginGlyph, Status } from "./plugin-status";
 import { ServerRows, SkillRows } from "./servers-panel";
+import { usePluginUpdateLock } from "./update-lock";
 import { PluginWarnings, pluginWarnings } from "./warnings";
 function excerpt(source: PluginView["source"]) {
   if (source.kind === "local")
@@ -81,6 +89,7 @@ const actionRowHeight = 52;
 export function PluginDetail(props: DetailProps) {
   const host = useHost();
   const c = colors();
+  const updateLock = usePluginUpdateLock();
   const actions = signal(false);
   const updating = signal(false);
   const copied = signal("");
@@ -111,7 +120,7 @@ export function PluginDetail(props: DetailProps) {
       : { gap: space[4] };
   const enabledSwitch = () => <PluginEnabled item={props.item} />;
   function update() {
-    if (updating()) return;
+    if (updating() || updateLock.blocked()) return;
     updating.set(true);
     void props
       .onUpdate()
@@ -119,6 +128,9 @@ export function PluginDetail(props: DetailProps) {
         if (ok) actions.set(false);
       })
       .finally(() => updating.set(false));
+  }
+  function remove() {
+    if (!updateLock.blocked()) props.onRemove();
   }
   return (
     <View style={{ ...grow, backgroundColor: c().canvas }}>
@@ -154,6 +166,8 @@ export function PluginDetail(props: DetailProps) {
                 tone="ghost"
                 labelVariant="caption"
                 style={ghostFrame}
+                disabled={updateLock.blocked()}
+                tooltip={updateLock.blocked() ? updateLock.reason() : undefined}
                 onPress={update}
               />
               <Button
@@ -161,7 +175,9 @@ export function PluginDetail(props: DetailProps) {
                 tone="ghost"
                 labelVariant="caption"
                 style={ghostFrame}
-                onPress={props.onRemove}
+                disabled={updateLock.blocked()}
+                tooltip={updateLock.blocked() ? updateLock.reason() : undefined}
+                onPress={remove}
               />
             </If>
             <If when={configure()}>
@@ -420,19 +436,23 @@ export function PluginDetail(props: DetailProps) {
         >
           <ActionRow
             label={updating() ? uiText("updating") : uiText("update")}
-            hint={text("updateDetail")}
+            hint={
+              updateLock.blocked() ? updateLock.reason() : text("updateDetail")
+            }
             icon="refreshAll"
-            disabled={updating()}
+            disabled={updating() || updateLock.blocked()}
             onPress={update}
           />
           <ActionRow
             label={uiText("remove2")}
-            hint={text("removeDetail")}
+            hint={
+              updateLock.blocked() ? updateLock.reason() : text("removeDetail")
+            }
             icon="trash"
-            disabled={updating()}
+            disabled={updating() || updateLock.blocked()}
             onPress={() => {
               actions.set(false);
-              props.onRemove();
+              remove();
             }}
           />
         </Modal>
@@ -463,7 +483,8 @@ function ActionRow(props: {
         borderTopWidth: 1,
         borderColor: c().border,
         paddingHorizontal: space[16],
-        cursor: "pointer",
+        opacity: props.disabled ? opacity.disabled : 1,
+        cursor: props.disabled ? "default" : "pointer",
       }}
     >
       <Icon name={props.icon} size={icon.md} />

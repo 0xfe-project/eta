@@ -40,6 +40,7 @@ import {
   pluginConfigText,
   PluginSelect,
 } from "./config-fields";
+import { usePluginUpdateLock } from "./update-lock";
 
 /** How much of the window the configure dialog may take. */
 const dialogMaxWidth = "90%";
@@ -54,13 +55,14 @@ export const sheetEdge = {
 
 export function AddPlugin(props: { phone: boolean; onClose: () => void }) {
   const host = useHost();
+  const updateLock = usePluginUpdateLock();
   const repo = signal("");
   const rev = signal("");
   const path = signal("");
   const busy = signal(false);
   const submit = async () => {
     const repoValue = repo().trim();
-    if (busy() || !repoValue) return;
+    if (busy() || updateLock.blocked() || !repoValue) return;
     busy.set(true);
     const progress = startProgress({
       id: `plugin-add-${repoValue}`,
@@ -136,10 +138,12 @@ export function AddPlugin(props: { phone: boolean; onClose: () => void }) {
       >
         <Label
           variant="small"
-          tone="muted"
+          tone={updateLock.blocked() ? "warningInk" : "muted"}
           style={props.phone ? undefined : { paddingTop: space[8] }}
         >
-          {uiText("addPluginDescription")}
+          {updateLock.blocked()
+            ? updateLock.reason()
+            : uiText("addPluginDescription")}
         </Label>
         <View
           style={{
@@ -165,10 +169,12 @@ export function AddPlugin(props: { phone: boolean; onClose: () => void }) {
             labelWeight={props.phone ? weight.regular : undefined}
             dimDisabled={false}
             style={{
-              opacity: !repo().trim() ? opacity.disabled : 1,
+              opacity:
+                !repo().trim() || updateLock.blocked() ? opacity.disabled : 1,
               ...(props.phone ? { flex: 1 } : {}),
             }}
-            disabled={!repo().trim()}
+            disabled={!repo().trim() || updateLock.blocked()}
+            tooltip={updateLock.blocked() ? updateLock.reason() : undefined}
             busy={busy()}
             onPress={() => void submit()}
           />

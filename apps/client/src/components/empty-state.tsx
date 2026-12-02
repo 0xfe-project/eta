@@ -49,6 +49,8 @@ export interface EmptyAction {
   label: string;
   icon?: IconName;
   onPress: () => void;
+  disabled?: boolean;
+  tooltip?: string;
 }
 
 /** The text of a state: a title, and at the larger sizes the art, a line under it and up to two
@@ -349,6 +351,8 @@ function ActionButton(props: {
           icon={props.action.icon}
           tone={props.primary ? "primary" : "ghost"}
           size={control.md}
+          disabled={props.action.disabled}
+          tooltip={props.action.tooltip}
           onPress={props.action.onPress}
         />
       }

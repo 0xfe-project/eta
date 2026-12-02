@@ -107,3 +107,15 @@ test("a card carries its marker: installed, name taken by another source, or not
   ])
     expect(app.shows(`label:plain >> text:${text}`)).toBe(false);
 });
+
+test("a running Host update disables market installs", async () => {
+  const app = await open("./fixtures/market-install-update-lock.tsx", {
+    width: 900,
+    height: 900,
+  });
+  await app.press("label:one");
+  await app.waitFor("text:node run.js");
+  expect(app.accessibility("label:Install")?.disabled).toBe(true);
+  expect(app.shows("Installed")).toBe(false);
+  expect(app.shows("text:installed:false")).toBe(true);
+});

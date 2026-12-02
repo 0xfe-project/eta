@@ -52,6 +52,17 @@ const catalog: MarketCatalog = {
 function Fixture() {
   const host = createHost();
   host.state.update((state) => ({ ...state, status: "open" }));
+  if (
+    (globalThis as { __marketUpgradeRunning?: boolean }).__marketUpgradeRunning
+  )
+    host.upgrade.set({
+      id: "upgrade-1",
+      state: "running",
+      phase: "downloading",
+      from: "1.0.0",
+      startedAt: Date.now(),
+      log: [],
+    });
   const stub = Object.assign(host, {
     call: async (
       _target: string,
@@ -101,6 +112,9 @@ function Fixture() {
   return (
     <Host.Provider value={stub}>
       <View style={{ flex: 1 }}>
+        <Label>
+          {`installed:${(globalThis as { __calls?: string[] }).__calls?.some((call) => call.startsWith("marketInstall:")) ?? false}`}
+        </Label>
         <Market
           onSettings={() => {}}
           layout="desktop"

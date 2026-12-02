@@ -47,6 +47,7 @@ import { ServersDialog } from "./servers-panel";
 import { PluginSettingsButton } from "./settings-button";
 import { Skills } from "./skills/list";
 import { PluginTablet } from "./tablet-list";
+import { usePluginUpdateLock } from "./update-lock";
 import { pluginWarnings, PluginWarningsDialog } from "./warnings";
 
 /** A plugin's card in the grid. */
@@ -73,6 +74,7 @@ export function Plugins(props: {
   onImportAgent?: (pluginName: string, agent: PluginBundledAgentView) => void;
 }) {
   const host = useHost();
+  const updateLock = usePluginUpdateLock();
   const c = colors();
   const tab = signal<PluginsTab>(props.initialTab ?? "Plugins");
   const add = signal(false);
@@ -154,7 +156,7 @@ export function Plugins(props: {
     refreshing.set(false);
   }
   async function update(name: string) {
-    if (updating().includes(name)) return false;
+    if (updateLock.blocked() || updating().includes(name)) return false;
     updating.update((all) => [...all, name]);
     const progress = startProgress({
       id: `plugin-update-${name}`,
@@ -322,6 +324,25 @@ export function Plugins(props: {
   );
   return (
     <View style={grow}>
+      <If when={updateLock.blocked()}>
+        <View
+          testID="plugin-update-lock"
+          style={{
+            ...row,
+            gap: space[8],
+            paddingHorizontal: phone() ? space[16] : space[24],
+            paddingVertical: space[8],
+            backgroundColor: c().warningFill,
+            borderBottomWidth: 1,
+            borderColor: c().border,
+          }}
+        >
+          <Icon name="lock" size={icon.sm} tone="warningInk" />
+          <Label variant="small" tone="warningInk" style={{ flex: 1 }}>
+            {updateLock.reason()}
+          </Label>
+        </View>
+      </If>
       <If
         when={tabletPlugins()}
         else={
@@ -357,6 +378,10 @@ export function Plugins(props: {
                         iconSize={icon.md}
                         size={control.touch}
                         style={{ gap: space[4], paddingHorizontal: space[12] }}
+                        disabled={updateLock.blocked()}
+                        tooltip={
+                          updateLock.blocked() ? updateLock.reason() : undefined
+                        }
                         onPress={() => add.set(true)}
                       />
                     </View>
@@ -389,6 +414,10 @@ export function Plugins(props: {
                       <Button
                         label={uiText("addFromGit")}
                         icon="plus"
+                        disabled={updateLock.blocked()}
+                        tooltip={
+                          updateLock.blocked() ? updateLock.reason() : undefined
+                        }
                         onPress={() => add.set(true)}
                       />
                     </View>
@@ -589,7 +618,10 @@ export function Plugins(props: {
                 labelWeight={phone() ? weight.regular : undefined}
                 style={phone() ? { flex: 1 } : undefined}
                 busy={removing()}
+                disabled={updateLock.blocked()}
+                tooltip={updateLock.blocked() ? updateLock.reason() : undefined}
                 onPress={() => {
+                  if (updateLock.blocked()) return;
                   removing.set(true);
                   void host
                     .action(async () => {
@@ -621,12 +653,19 @@ function PluginCard(props: {
   onAgents: () => void;
 }) {
   const c = colors();
+  const updateLock = usePluginUpdateLock();
   const git = () =>
     props.item.source.kind === "git" ? props.item.source : undefined;
   const hasMissingEnv = () =>
     props.item.servers.some((server) => (server.missingEnv?.length ?? 0) > 0);
   const needsSetup = () =>
     props.item.state === "needs_config" || hasMissingEnv();
+  const update = () => {
+    if (!updateLock.blocked()) props.onUpdate();
+  };
+  const remove = () => {
+    if (!updateLock.blocked()) props.onRemove();
+  };
   return (
     <View
       role="button"
@@ -796,12 +835,16 @@ function PluginCard(props: {
             label={uiText("update")}
             tone="ghost"
             busy={props.updating}
-            onPress={props.onUpdate}
+            disabled={updateLock.blocked()}
+            tooltip={updateLock.blocked() ? updateLock.reason() : undefined}
+            onPress={update}
           />
           <Button
             label={uiText("remove2")}
             tone="ghost"
-            onPress={props.onRemove}
+            disabled={updateLock.blocked()}
+            tooltip={updateLock.blocked() ? updateLock.reason() : undefined}
+            onPress={remove}
           />
         </If>
         <If

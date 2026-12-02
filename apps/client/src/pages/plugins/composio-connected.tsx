@@ -11,6 +11,7 @@ import { ComposioPluginSwitch, useComposioPlugins } from "./composio-plugins";
 import { PluginLogo } from "./plugin-logo";
 import { PluginName } from "./plugin-name";
 import { authStyle } from "./plugin-status";
+import { usePluginUpdateLock } from "./update-lock";
 
 interface Connected {
   slug: string;
@@ -43,6 +44,7 @@ export function ComposioConnected(props: {
   open?: (url: string) => Promise<void>;
 }) {
   const host = useHost();
+  const updateLock = usePluginUpdateLock();
   const c = colors();
   // What this host last showed: a group that is shown again starts from it, not from nothing.
   const before = remembered.get(host);
@@ -73,6 +75,7 @@ export function ComposioConnected(props: {
     void plugins.read();
   }
   async function remove(slug: string) {
+    if (updateLock.blocked()) return;
     error.set("");
     try {
       await host.call<PluginResults["composioRemove"]>(
@@ -150,6 +153,8 @@ export function ComposioConnected(props: {
             label={uiText("composioRemove")}
             tone="ghost"
             size={rows() ? control.lg : undefined}
+            disabled={updateLock.blocked()}
+            tooltip={updateLock.blocked() ? updateLock.reason() : undefined}
             onPress={() => void remove(item.slug)}
           />
         </View>

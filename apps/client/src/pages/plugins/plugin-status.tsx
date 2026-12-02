@@ -7,6 +7,7 @@ import { space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useLoadState } from "../../services/load-status";
 import { Badge } from "../../ui";
+import { usePluginUpdateLock } from "./update-lock";
 
 export function PluginGlyph(props: { size: number }) {
   const c = colors();
@@ -144,6 +145,7 @@ export function Status(props: {
 /** No plugins, under the intro: or not loaded yet, or the list did not load. */
 export function NoPlugins(props: { onAdd: () => void; onMarket?: () => void }) {
   const load = useLoadState({ targets: () => ["plugins"] });
+  const updateLock = usePluginUpdateLock();
   return (
     <EmptyState
       size="page"
@@ -160,7 +162,13 @@ export function NoPlugins(props: { onAdd: () => void; onMarket?: () => void }) {
         title: uiText("noPluginsYet"),
         description: uiText("noPluginsHint"),
         actions: [
-          { label: uiText("addFromGit"), icon: "plus", onPress: props.onAdd },
+          {
+            label: uiText("addFromGit"),
+            icon: "plus",
+            onPress: props.onAdd,
+            disabled: updateLock.blocked(),
+            tooltip: updateLock.blocked() ? updateLock.reason() : undefined,
+          },
           ...(props.onMarket
             ? [{ label: uiText("browseMarket"), onPress: props.onMarket }]
             : []),

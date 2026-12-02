@@ -86,9 +86,19 @@ export function openInstalled(
   virtuals?: Omit<ComposioPluginView, "enabled">[],
   /** The toolkits that need no sign-in and were added, as the host's `composioAdded` lists them. */
   added?: string[],
+  upgradeRunning = false,
 ) {
   mount(() => {
     const host = createHost();
+    if (upgradeRunning)
+      host.upgrade.set({
+        id: "upgrade-1",
+        state: "running",
+        phase: "downloading",
+        from: "1.0.0",
+        startedAt: Date.now(),
+        log: [],
+      });
     host.state.update((state) => ({
       ...state,
       status: "open",

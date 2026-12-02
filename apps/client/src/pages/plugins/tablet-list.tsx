@@ -17,6 +17,7 @@ import { uiText } from "../../i18n";
 import { PluginName } from "./plugin-name";
 import { NoPlugins, PluginGlyph, Status } from "./plugin-status";
 import { PluginSettingsButton } from "./settings-button";
+import { usePluginUpdateLock } from "./update-lock";
 
 /** A plugin's row in the tablet list. */
 const rowHeight = 60;
@@ -36,6 +37,7 @@ export function PluginTablet(props: {
 }) {
   const c = colors();
   const refreshing = signal(false);
+  const updateLock = usePluginUpdateLock();
   return (
     <View style={{ ...row, ...grow, alignItems: "stretch" }}>
       <View
@@ -70,6 +72,8 @@ export function PluginTablet(props: {
             label={uiText("addFromGit")}
             icon="plus"
             labelVariant="caption"
+            disabled={updateLock.blocked()}
+            tooltip={updateLock.blocked() ? updateLock.reason() : undefined}
             onPress={props.onAdd}
           />
         </Header>

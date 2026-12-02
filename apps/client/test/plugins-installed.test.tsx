@@ -403,3 +403,38 @@ test("a card names its source: the repository and short commit with a source but
     ),
   ).toBe(true);
 });
+
+test("a running Host update pauses plugin changes but not browsing or refresh", async () => {
+  const app = await open("./fixtures/plugins-update-lock.tsx", {
+    width: 1100,
+    height: 900,
+  });
+  expect(app.accessibility("label:Add from git")?.disabled).toBe(false);
+  expect(app.accessibility("label:Update >> nth=0")?.disabled).toBe(false);
+  expect(app.accessibility("label:Remove >> nth=0")?.disabled).toBe(false);
+
+  await app.press("label:Start Host update");
+  expect(
+    app.shows(
+      "Plugin installs, updates and removals are paused while the Host updates. You can still browse and review settings.",
+    ),
+  ).toBe(true);
+  expect(app.accessibility("label:Add from git")?.disabled).toBe(true);
+  expect(app.accessibility("label:Update >> nth=0")?.disabled).toBe(true);
+  expect(app.accessibility("label:Remove >> nth=0")?.disabled).toBe(true);
+  expect(app.accessibility("label:Refresh plugins")?.disabled).toBe(false);
+  let refused = false;
+  try {
+    await app.press("label:Update >> nth=0");
+  } catch (error) {
+    refused = String(error).includes("disabled");
+  }
+  expect(refused).toBe(true);
+  expect(app.shows("text:calls:0")).toBe(true);
+
+  await app.press("label:Finish Host update");
+  expect(app.count("id:plugin-update-lock")).toBe(0);
+  expect(app.accessibility("label:Add from git")?.disabled).toBe(false);
+  expect(app.accessibility("label:Update >> nth=0")?.disabled).toBe(false);
+  expect(app.accessibility("label:Remove >> nth=0")?.disabled).toBe(false);
+});

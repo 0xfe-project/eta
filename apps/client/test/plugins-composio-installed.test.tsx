@@ -195,6 +195,17 @@ test("Remove on an added toolkit asks nothing and opens nothing: its card goes a
   expect(app.shows("text:called:composioRemove:hackernews")).toBe(true);
 });
 
+test("a Host update pauses removal of an added Composio toolkit", async () => {
+  const app = await open(
+    "./fixtures/plugins-composio-update-lock.tsx",
+    DESKTOP,
+  );
+  await app.waitFor("id:composio-added");
+  expect(app.accessibility("label:Remove")?.disabled).toBe(true);
+  expect(app.accessibility("label:Disconnect >> nth=0")?.disabled).toBe(false);
+  expect(app.shows("text:called:composioRemove:hackernews")).toBe(false);
+});
+
 test("on a phone an added toolkit is a row with the Added mark and Remove", async () => {
   const app = await open("./fixtures/plugins-composio-added-phone.tsx", PHONE);
   await app.waitFor("id:composio-connected-item >> nth=2");

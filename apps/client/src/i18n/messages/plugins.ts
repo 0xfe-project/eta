@@ -208,6 +208,10 @@ export const pluginsMessages = {
   marketReports: ["Problems found in the plugin", "在插件中发现的问题"],
   marketNone: ["None", "无"],
   addFromGit: ["Add from git", "从 git 添加"],
+  pluginChangesPausedForUpdate: [
+    "Plugin installs, updates and removals are paused while the Host updates. You can still browse and review settings.",
+    "Host 更新期间，插件的添加、安装、更新和移除已暂停。你仍可浏览和查看设置。",
+  ],
   browseMarket: ["Browse the market", "浏览市场"],
   loadingPlugins: ["Loading plugins…", "正在读取插件…"],
   pluginsDidNotLoad: ["Plugins didn't load", "插件没加载出来"],

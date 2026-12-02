@@ -53,6 +53,7 @@ import {
 } from "./plugin-logo";
 import { PluginName } from "./plugin-name";
 import { PluginSettingsButton } from "./settings-button";
+import { usePluginUpdateLock } from "./update-lock";
 
 /**
  * The online market. Everything the catalog says is shown as text, never as markup. The detail shows
@@ -113,6 +114,7 @@ export function Market(props: {
   const host = useHost();
   const c = colors();
   const type = textFaces();
+  const updateLock = usePluginUpdateLock();
   const catalog = signal<MarketCatalog | undefined>(lastCatalogs.get(host));
   const show = (next: MarketCatalog) => {
     lastCatalogs.set(host, next);
@@ -381,7 +383,7 @@ export function Market(props: {
   }
   /** Adding a toolkit that needs no sign-in: no link and no browser, the host makes it a plugin. */
   async function add(toolkit: ComposioToolkit) {
-    if (busy()) return;
+    if (busy() || updateLock.blocked()) return;
     busy.set(true);
     installError.set("");
     try {
@@ -410,7 +412,7 @@ export function Market(props: {
   }
   /** Taking an added toolkit away asks nothing of Composio, so there is nothing to confirm. */
   async function removeAdded(toolkit: ComposioToolkit) {
-    if (busy()) return;
+    if (busy() || updateLock.blocked()) return;
     busy.set(true);
     installError.set("");
     try {
@@ -541,11 +543,12 @@ export function Market(props: {
    * stays "needs configuration" and starts nothing until they are filled in.
    */
   async function install(entry: MarketEntry) {
-    if (busy()) return;
+    if (busy() || updateLock.blocked()) return;
     busy.set(true);
     installError.set("");
     try {
       const shown = info() ?? (await readInfo(entry));
+      if (updateLock.blocked()) return;
       await host.call("plugins", "marketInstall", {
         name: shown.name,
         source: entry.source,
@@ -1255,6 +1258,10 @@ export function Market(props: {
                     tone="primary"
                     size={phone() ? control.touch : control.md}
                     busy={busy()}
+                    disabled={updateLock.blocked()}
+                    tooltip={
+                      updateLock.blocked() ? updateLock.reason() : undefined
+                    }
                     onPress={() => void add(currentToolkit()!)}
                   />
                 }
@@ -1264,6 +1271,10 @@ export function Market(props: {
                   tone="plain"
                   size={phone() ? control.touch : control.md}
                   busy={busy()}
+                  disabled={updateLock.blocked()}
+                  tooltip={
+                    updateLock.blocked() ? updateLock.reason() : undefined
+                  }
                   onPress={() => void removeAdded(currentToolkit()!)}
                 />
               </If>
@@ -1420,6 +1431,8 @@ export function Market(props: {
                 tone="primary"
                 size={phone() ? control.touch : control.md}
                 busy={busy()}
+                disabled={updateLock.blocked()}
+                tooltip={updateLock.blocked() ? updateLock.reason() : undefined}
                 onPress={() => void install(current()!)}
               />
             </If>
