@@ -9,6 +9,7 @@
  *
  * Each reason keeps its own newest few. A file of any other name is not ours to touch.
  */
+import type { BackupReason, BackupSettings } from "@eta/client-contracts";
 import type { Migration } from "./db";
 import type { SettingStore } from "./settings/store";
 import { createHash } from "node:crypto";
@@ -28,26 +29,18 @@ import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { databasePath } from "./db";
 
-export type BackupReason = "upgrade" | "migration" | "daily" | "restore";
-
 /**
  * How many of each reason are kept, newest first; each is as big as the database. The daily ones
- * are as many as the settings say.
+ * are as many as the settings say, and the ones the user made are kept until they delete them.
  */
-export const BACKUPS_KEPT: Record<Exclude<BackupReason, "daily">, number> = {
+export const BACKUPS_KEPT: Record<
+  Exclude<BackupReason, "daily" | "manual">,
+  number
+> = {
   upgrade: 3,
   migration: 3,
   restore: 3,
 };
-
-/** What the user decides of the daily backups. */
-interface BackupSettings {
-  /** A daily copy while the host runs. */
-  auto: boolean;
-  keepDaily: number;
-  /** What the daily copies may take together; null is no limit. */
-  maxBytes: number | null;
-}
 
 const MB = 1024 * 1024;
 
@@ -66,8 +59,31 @@ const SETTING = {
 const positive = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value > 0;
 
+/** Change what is given; a value that is not one is an error. */
+export function setBackupSettings(
+  settings: Pick<SettingStore, "get" | "set">,
+  change: Partial<BackupSettings>,
+): BackupSettings {
+  if (change.keepDaily !== undefined && !positive(change.keepDaily))
+    throw new Error("invalid_setting: keepDaily");
+  if (
+    change.maxBytes !== undefined &&
+    change.maxBytes !== null &&
+    !positive(change.maxBytes)
+  )
+    throw new Error("invalid_setting: maxBytes");
+  if (change.auto !== undefined) settings.set(SETTING.auto, change.auto);
+  if (change.keepDaily !== undefined)
+    settings.set(SETTING.keepDaily, change.keepDaily);
+  if (change.maxBytes !== undefined)
+    settings.set(SETTING.maxBytes, change.maxBytes);
+  return backupSettings(settings);
+}
+
 /** The settings as stored; a value that is not one is the default. */
-function backupSettings(settings: Pick<SettingStore, "get">): BackupSettings {
+export function backupSettings(
+  settings: Pick<SettingStore, "get">,
+): BackupSettings {
   const auto = settings.get(SETTING.auto);
   const keepDaily = settings.get(SETTING.keepDaily);
   const maxBytes = settings.get(SETTING.maxBytes);
@@ -104,7 +120,7 @@ export interface Backup {
 type Manifest = Omit<Backup, "name" | "path">;
 
 const BACKUP_FILE =
-  /^(upgrade|migration|daily|restore)-(\d{8}T\d{6}Z)-([\w.-]+)\.sqlite$/;
+  /^(upgrade|migration|daily|restore|manual)-(\d{8}T\d{6}Z)-([\w.-]+)\.sqlite$/;
 
 const backupDir = (dataDir: string): string => join(dataDir, "backups");
 
@@ -126,7 +142,7 @@ const configPath = (path: string): string =>
   path.replace(/\.sqlite$/, ".config.json");
 
 /** The first 16 hex digits of the key's hash; null when the data directory has no key yet. */
-function keyFingerprint(dataDir: string): string | null {
+export function keyFingerprint(dataDir: string): string | null {
   const path = join(dataDir, "secret.key");
   if (!existsSync(path)) return null;
   return createHash("sha256")
@@ -171,7 +187,9 @@ export function backupDatabase(
   now: Date = new Date(),
   keep: number = reason === "daily"
     ? DEFAULT_BACKUP_SETTINGS.keepDaily
-    : BACKUPS_KEPT[reason],
+    : reason === "manual"
+      ? Number.POSITIVE_INFINITY
+      : BACKUPS_KEPT[reason],
 ): Backup | undefined {
   if (!existsSync(databasePath(dataDir))) return undefined;
   const dir = backupDir(dataDir);
@@ -223,7 +241,7 @@ export function backupDatabase(
   return { name, path, ...manifest };
 }
 
-function removeBackup(path: string): void {
+export function removeBackup(path: string): void {
   for (const file of [path, manifestPath(path), configPath(path)])
     rmSync(file, { force: true });
 }
