@@ -1,6 +1,6 @@
 import type { LogEntry } from "@eta/client-contracts";
 import { View } from "nsh";
-import { colors, focusRing, Label, row } from "../../../components";
+import { Button, colors, focusRing, Label, row } from "../../../components";
 import { canHover } from "../../../components/menu";
 import { StatusDot } from "../../../components/status-dot";
 import { control, space } from "../../../components/tokens";
@@ -22,6 +22,7 @@ export function LogRow(props: {
   phone: boolean;
   onToggle: () => void;
   /** Opens the run it was written about. */
+  onRun?: (traceId: string) => void;
 }) {
   const c = colors();
   const entry = () => props.entry;
@@ -157,6 +158,15 @@ export function LogRow(props: {
             </View>
           </If>
           <View style={{ ...row, gap: space[8] }}>
+            <If when={props.onRun && entry().traceId}>
+              {(traceId) => (
+                <Button
+                  label={uiText("diagnosticsOpenRun")}
+                  size={props.phone ? control.touch : control.sm}
+                  onPress={() => props.onRun?.(String(traceId()))}
+                />
+              )}
+            </If>
             <CopyButton
               label={uiText("diagnosticsCopyJson")}
               size={props.phone ? control.touch : control.sm}

@@ -122,6 +122,7 @@ export function LogsPage(props: {
   logs: ReturnType<typeof useLogs>;
   status: DiagnosticsStatus | undefined;
   phone: boolean;
+  onRun: (traceId: string) => void;
 }) {
   const c = colors();
   const logs = props.logs;
@@ -226,6 +227,7 @@ export function LogsPage(props: {
               open={logs.open().has(entry().id)}
               phone={props.phone}
               onToggle={() => logs.toggle(entry().id)}
+              onRun={props.onRun}
             />
           )}
           footer={() => (
