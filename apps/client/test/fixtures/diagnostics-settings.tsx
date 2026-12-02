@@ -1,5 +1,7 @@
 import type {
   AgentView,
+  BackupSettings,
+  BackupView,
   DiagnosticsSettings as DiagnosticsSettingsView,
   DiagnosticsStatus,
   LogEntry,
@@ -137,6 +139,24 @@ const traces: Record<string, SpanView[]> = {
   ],
 };
 
+let backups: BackupView[] = [
+  {
+    name: "daily-20261201T090000Z-1.0.0.sqlite",
+    reason: "daily",
+    at: now - 3_600_000,
+    version: "1.0.0",
+    migration: "0071-drop-conversation-goal",
+    bytes: 40 * 1024 * 1024,
+    check: "ok",
+    sameKey: true,
+  },
+];
+let backupSettings: BackupSettings = {
+  auto: true,
+  keepDaily: 7,
+  maxBytes: 1024 * 1024 * 1024,
+};
+
 const settings: DiagnosticsSettingsView = {
   export: { enabled: false, endpoint: "", logs: true, traces: true },
   headers: [],
@@ -190,12 +210,24 @@ function Fixture() {
             },
           },
         },
+        data: {
+          version: 1,
+          revisions: {},
+          sections: {
+            backups: { backups: [...backups], resets: [] },
+            settings: { ...backupSettings },
+            check: { at: null },
+          },
+        },
       },
     }));
   host.state.update((state) => ({
     ...state,
     status: "open",
-    ops: page === "old" ? ["agents.list"] : ["diagnostics.logs"],
+    ops:
+      page === "old"
+        ? ["agents.list"]
+        : ["diagnostics.logs", "diagnostics.bundle", "data.backupNow"],
     targets: {
       agents: {
         version: 1,
@@ -229,6 +261,22 @@ function Fixture() {
       logs: logs.filter((item) => item.traceId === traceId),
     }),
     report: () => ({ text: "eta report" }),
+    backupNow() {
+      const name = `manual-${backups.length}-1.0.0.sqlite`;
+      backups = [
+        { ...backups[0]!, name, reason: "manual", at: Date.now() },
+        ...backups,
+      ];
+      return { name };
+    },
+    delete({ name }) {
+      backups = backups.filter((one) => one.name !== name);
+      return {};
+    },
+    setSettings(args) {
+      backupSettings = { ...backupSettings, ...args };
+      return backupSettings;
+    },
     clear() {
       logs = [];
       return {};

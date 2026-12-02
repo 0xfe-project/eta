@@ -10,13 +10,15 @@ import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { logProblem, problemText } from "../../../services/problem-text";
 import { ConfirmDialog, Tabs } from "../../../ui";
+import { createFileSaver, savedNotice } from "../../chat/artifacts/file";
 import { emptyStyle, SectionHeader } from "../section";
+import { DataPage } from "./data";
 import { ExportPage } from "./export";
 import { LogsPage, useLogs } from "./logs";
 import { ProblemsPage } from "./problems";
 import { RunsPage, RunTimeline, useRuns } from "./runs";
 
-type Tab = "logs" | "problems" | "runs" | "export";
+type Tab = "logs" | "problems" | "runs" | "export" | "data";
 
 /** A page that keeps what it shows while another is in its place. */
 const shownIf = (shown: boolean): ViewStyle => ({
@@ -86,6 +88,7 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
   const tall = () => props.layout !== "desktop";
   const status = () => host.section<DiagnosticsStatus>("diagnostics", "status");
   const logs = useLogs(() => status()?.lastLogId, cleared);
+  const files = createFileSaver();
   const runs = useRuns(() => status()?.lastSpanId, cleared);
 
   async function copyReport() {
@@ -97,6 +100,26 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
       );
       await Clipboard.writeText(report.text);
       showToast({ title: uiText("diagnosticsReportCopied") });
+    } catch (error) {
+      logProblem(error);
+      showToast({ title: problemText(error), tone: "red" });
+    }
+  }
+  async function exportBundle() {
+    try {
+      const bundle = await host.call<{ name: string; text: string }>(
+        "diagnostics",
+        "bundle",
+        {},
+      );
+      const saved = await files.save(
+        new TextEncoder().encode(bundle.text),
+        bundle.name,
+        "application/json",
+      );
+      const notice = savedNotice(saved);
+      if (notice !== undefined)
+        showToast({ title: notice.title, body: notice.detail });
     } catch (error) {
       logProblem(error);
       showToast({ title: problemText(error), tone: "red" });
@@ -148,6 +171,12 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
               label={uiText("diagnosticsCopyReport")}
               onSelect={() => void copyReport()}
             />
+            <If when={host.can("diagnostics.bundle")}>
+              <ActionItem
+                label={uiText("diagnosticsBundle")}
+                onSelect={() => void exportBundle()}
+              />
+            </If>
             <ActionItem
               label={uiText("diagnosticsClear")}
               tone="red"
@@ -164,6 +193,9 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
             { value: "problems", label: uiText("diagnosticsProblems") },
             { value: "runs", label: uiText("diagnosticsRuns") },
             { value: "export", label: uiText("diagnosticsExport") },
+            ...(host.can("data.backupNow")
+              ? [{ value: "data" as const, label: uiText("diagnosticsData") }]
+              : []),
           ]}
           value={tab()}
           stretch={phone()}
@@ -194,6 +226,9 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
         <If when={tab() === "export"}>
           <ExportPage phone={phone()} status={status()} />
         </If>
+        <If when={tab() === "data"}>
+          <DataPage phone={phone()} />
+        </If>
       </View>
       <If when={run()}>
         {(traceId) => (
@@ -206,6 +241,8 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
           />
         )}
       </If>
+      {/* Where a bundle being saved shows its transfer. */}
+      {files.writer()}
       <If when={clearing()}>
         <ConfirmDialog
           title={uiText("diagnosticsClearTitle")}

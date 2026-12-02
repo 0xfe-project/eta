@@ -135,7 +135,7 @@ Target `diagnostics`. Sections: `settings` (export settings, header names) and `
 
 ## Bundle
 
-`diagnostics.bundle`, and `eta-host diagnose --bundle [file]` with or without a host running (`bundle.ts`), make one JSON file for the user to send where they choose: the build and the system, the report, the log's newest 2,000 entries, failed runs, the database's migrations and last check, the backups and reset archives, the space each entry of the data directory takes, the names of the model services and, on macOS, the host's crash reports of the last 14 days. Not the database, conversations, files, `config.json`'s values, keys or tokens; the home directory is written `~`.
+`diagnostics.bundle`, and `eta-host diagnose --bundle [file]` with or without a host running (`bundle.ts`), make one JSON file for the user to send where they choose (the section's menu saves it to Downloads): the build and the system, the report, the log's newest 2,000 entries, failed runs, the database's migrations and last check, the backups and reset archives, the space each entry of the data directory takes, the names of the model services and, on macOS, the host's crash reports of the last 14 days. Not the database, conversations, files, `config.json`'s values, keys or tokens; the home directory is written `~`.
 
 ## Not covered
 
