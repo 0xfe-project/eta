@@ -1,0 +1,312 @@
+/**
+ * Diagnostics: what the host logs and how it is found again.
+ */
+import type {
+  DiagnosticsStatus,
+  LogPage,
+  ProblemGroup,
+} from "@eta/client-contracts";
+import type { Client } from "./support/client";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EncryptedCredentialTable } from "../src/credentials/table";
+import { DiagnosticsStore, openDiagnostics } from "../src/diagnostics/store";
+import { loadSecretKey } from "../src/secret";
+import { until } from "./support/client";
+import { tempDir, testHost } from "./support/host";
+import { world } from "./support/world";
+
+const closers: (() => unknown)[] = [];
+afterEach(async () => {
+  for (const close of closers.splice(0)) await close();
+});
+
+function memoryStore(now?: () => number): DiagnosticsStore {
+  const store = new DiagnosticsStore(":memory:", now);
+  closers.push(() => store.close());
+  return store;
+}
+
+const warn = (store: DiagnosticsStore, message: string, source = "web") =>
+  store.log({ level: "warn", source, message });
+
+describe("the log", () => {
+  it("is read newest first, a page at a time", () => {
+    const store = memoryStore();
+    warn(store, "entry 1");
+    warn(store, "entry 2");
+    warn(store, "entry 3");
+    const first = store.logs({ limit: 2 });
+    expect(first.entries.map((entry) => entry.message)).toEqual([
+      "entry 3",
+      "entry 2",
+    ]);
+    expect(first.more).toBe(true);
+    const rest = store.logs({ limit: 2, before: first.entries[1]!.id });
+    expect(rest.entries.map((entry) => entry.message)).toEqual(["entry 1"]);
+    expect(rest.more).toBe(false);
+  });
+
+  it("is narrowed to a level and the ones above it", () => {
+    const store = memoryStore();
+    store.log({ level: "info", source: "host", message: "info" });
+    store.log({ level: "warn", source: "host", message: "warn" });
+    store.log({ level: "error", source: "host", message: "error" });
+    expect(
+      store.logs({ level: "warn" }).entries.map((entry) => entry.level),
+    ).toEqual(["error", "warn"]);
+  });
+
+  it("finds text in the message, the detail and the source, as it is written", () => {
+    const store = memoryStore();
+    warn(store, "100% full");
+    warn(store, "1000 files", "disk");
+    warn(store, "broke\n    at Reader.open");
+    const found = (search: string) =>
+      store.logs({ search }).entries.map((entry) => entry.message);
+    expect(found("100%")).toEqual(["100% full"]);
+    expect(found("DISK")).toEqual(["1000 files"]);
+    expect(found("reader.open")).toEqual(["broke"]);
+  });
+
+  it("keeps nothing older than two weeks", () => {
+    let now = 0;
+    const store = memoryStore(() => now);
+    warn(store, "old");
+    now = 15 * 24 * 60 * 60 * 1000;
+    warn(store, "new");
+    store.prune();
+    expect(store.logs({}).entries.map((entry) => entry.message)).toEqual([
+      "new",
+    ]);
+  });
+
+  it("does not bring an id back after it was cleared", () => {
+    const store = memoryStore();
+    warn(store, "one");
+    const last = store.lastId("log");
+    store.clear();
+    warn(store, "two");
+    expect(store.logs({}).entries[0]!.id).toBeGreaterThan(last);
+  });
+
+  it("starts on a damaged file, and keeps that run's log in memory", async () => {
+    const dir = await tempDir();
+    await writeFile(
+      join(dir, "logs.sqlite"),
+      "not a database, only text".repeat(50),
+    );
+    const store = openDiagnostics(dir);
+    closers.push(() => store.close());
+    warn(store, "still kept");
+    expect(store.logs({}).entries).toHaveLength(1);
+  });
+});
+
+describe("problems", () => {
+  it("are the warnings and errors that say the same thing, the latest first", () => {
+    const store = memoryStore();
+    warn(store, "could not read https://a.test/1 after 3 tries");
+    warn(store, "could not read https://b.test/2 after 5 tries");
+    store.log({ level: "error", source: "llm", message: "gateway is down" });
+    store.log({ level: "info", source: "host", message: "started" });
+    expect(store.problems()).toMatchObject([
+      { level: "error", source: "llm", count: 1 },
+      {
+        level: "warn",
+        source: "web",
+        count: 2,
+        message: "could not read https://b.test/2 after 5 tries",
+      },
+    ]);
+  });
+
+  it("lead to their entries", () => {
+    const store = memoryStore();
+    warn(store, "took 12 ms");
+    warn(store, "something else");
+    warn(store, "took 90 ms");
+    const [latest] = store.problems();
+    expect(
+      store
+        .logs({ fingerprint: latest!.fingerprint })
+        .entries.map((entry) => entry.message),
+    ).toEqual(["took 90 ms", "took 12 ms"]);
+  });
+});
+
+describe("credentials", () => {
+  it.each([
+    ["Authorization: Bearer abcdefghijkl", "abcdefghijkl"],
+    ["GET https://x.test/?access_token=abcdefgh&page=2", "abcdefgh"],
+    ["https://user:hunter22@x.test/repo.git", "hunter22"],
+    ['{"apiKey":"abcdef123456"}', "abcdef123456"],
+    ["key sk-example-000000000000 was refused", "000000000000"],
+    ["accessToken=abcdef123456", "abcdef123456"],
+    ['{"clientSecret": "abcdef123456"}', "abcdef123456"],
+    ["Authorization: Token abcdef123456", "abcdef123456"],
+    ["Cookie: theme=dark; session=abcdef123456", "abcdef123456"],
+    ["cloning https://abcdef123456@x.test/repo.git", "abcdef123456"],
+    ["POST /hooks/abcdefghijklmnopqrstuvwxyz012345", "abcdefghijklmnop"],
+    [
+      "opened url=/share/abcdefghijklmnopqrstuvwxyz0123456789abcdefg/index.html",
+      "abcdefghijklmnop",
+    ],
+    [
+      "GET x.test:80/preview/v1-abc.1796000000.abcdefghijklmnopqrstuvwxyz/",
+      "abcdefghijklmnop",
+    ],
+  ])("%s is kept without its value", (message, secret) => {
+    const store = memoryStore();
+    warn(store, message);
+    expect(store.logs({}).entries[0]!.message).not.toContain(secret);
+  });
+
+  it("the host knows are taken out wherever they are", () => {
+    const store = memoryStore();
+    store.setSecrets(() => ["plain words"]);
+    store.log({
+      level: "warn",
+      source: "web",
+      message: "said plain words",
+      detail: "plain words again",
+      attributes: { header: "plain words" },
+    });
+    expect(JSON.stringify(store.logs({}))).not.toContain("plain words");
+  });
+
+  it("the host's own access token is one of them", async () => {
+    const dataDir = await tempDir();
+    const tokenFile = join(dataDir, "token");
+    await writeFile(tokenFile, "plain-words-for-a-token");
+    const store = memoryStore();
+    await testHost({ dataDir, tokenFile, diagnostics: store });
+    warn(store, "asked with plain-words-for-a-token");
+    expect(store.logs({}).entries[0]!.message).toBe("asked with [redacted]");
+  });
+
+  it("of the model services and sign-ins a host holds are known to it", async () => {
+    const dataDir = await tempDir();
+    await writeFile(
+      join(dataDir, "config.json"),
+      JSON.stringify({
+        providers: [
+          {
+            id: "mine",
+            baseUrl: "https://models.test/v1",
+            apiKey: "provider-value-1",
+            headers: {
+              "x-tenant": "header-value-2",
+              "anthropic-version": "2023-06-01",
+            },
+            models: [],
+          },
+        ],
+      }),
+    );
+    const { w, store } = await diagnosed({ dataDir });
+    new EncryptedCredentialTable(w.host.db, loadSecretKey(dataDir)).write(
+      "mcp",
+      "server",
+      "tokens",
+      {
+        access_token: "sign-in-value-3",
+        scope: "read-everything",
+        token_endpoint: "https://auth.test/token",
+        token_endpoint_auth_method: "client_secret_post",
+      },
+    );
+    warn(
+      store,
+      "provider-value-1 header-value-2 sign-in-value-3 2023-06-01 read-everything https://auth.test/token client_secret_post",
+    );
+    expect(store.logs({}).entries[0]!.message).toBe(
+      "[redacted] [redacted] [redacted] 2023-06-01 read-everything https://auth.test/token client_secret_post",
+    );
+  });
+
+  it("are looked for in no more text than is kept, within a margin", () => {
+    const store = memoryStore();
+    store.log({
+      level: "warn",
+      source: "web",
+      message: `broke\n${"token".repeat(200_000)}`,
+    });
+    expect(store.logs({}).entries[0]!.detail!.length).toBeLessThan(20_000);
+  });
+
+  it("are still taken out, and the entry kept, when they can no longer be read", () => {
+    const store = memoryStore();
+    const read = vi.fn(() => ["plain words"]);
+    store.setSecrets(read);
+    warn(store, "while it runs");
+    read.mockImplementation(() => {
+      throw new Error("Cannot use a closed database");
+    });
+    warn(store, "stopped with plain words");
+    expect(store.logs({}).entries[0]!.message).toBe("stopped with [redacted]");
+  });
+
+  it.each([
+    "the token gate is on: 3 tokens in https://x.test/a/b",
+    "ran .git/hooks/pre-commit.sample in /usr/share/applications",
+    "https://x.test/docs/share/a-page-with-a-long-name",
+  ])("do not cost ordinary text anything: %s", (message) => {
+    const store = memoryStore();
+    warn(store, message);
+    expect(store.logs({}).entries[0]!.message).toBe(message);
+  });
+});
+
+const statusOf = (client: Client) =>
+  client.section<DiagnosticsStatus>("diagnostics", "status");
+
+/** A host whose log the test writes to. */
+async function diagnosed(
+  options: Parameters<typeof world>[0] = {},
+): Promise<{ w: Awaited<ReturnType<typeof world>>; store: DiagnosticsStore }> {
+  const store = memoryStore();
+  const w = await world({ ...options, diagnostics: store });
+  w.client.subscribe("diagnostics");
+  await until(() => statusOf(w.client) !== undefined);
+  return { w, store };
+}
+
+describe("over the wire", () => {
+  it("says when there is something new, and reads it", async () => {
+    const { w, store } = await diagnosed();
+    const before = statusOf(w.client)!.lastLogId;
+    store.log({ level: "error", source: "llm", message: "gateway is down" });
+    await until(() => statusOf(w.client)!.lastLogId > before);
+    expect(statusOf(w.client)!.errors).toBe(1);
+    const page = (await w.client.call("diagnostics", "logs", {
+      search: "gateway",
+    })) as LogPage;
+    expect(page.entries).toMatchObject([{ message: "gateway is down" }]);
+    const problems = (await w.client.call(
+      "diagnostics",
+      "problems",
+    )) as ProblemGroup[];
+    expect(problems).toMatchObject([{ source: "llm", count: 1 }]);
+  });
+
+  it("refuses a level there is not", async () => {
+    const { w } = await diagnosed();
+    await expect(
+      w.client.call("diagnostics", "logs", { level: "loud" }),
+    ).rejects.toThrow("no such level");
+  });
+
+  it("a report has the build, how the host came and went, and warnings", async () => {
+    const { w, store } = await diagnosed();
+    warn(store, "no such host");
+    store.log({ level: "info", source: "host", message: "stopped (SIGTERM)" });
+    const { text } = (await w.client.call("diagnostics", "report")) as {
+      text: string;
+    };
+    expect(text).toContain("eta-host dev");
+    expect(text).toContain("WARN [web] no such host");
+    expect(text).toContain("INFO [host] stopped (SIGTERM)");
+  });
+});
