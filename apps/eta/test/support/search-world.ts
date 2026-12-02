@@ -334,7 +334,7 @@ export function addDamageableMessages(
   })();
 }
 
-export function walIsSettled(path: string): boolean {
+function walIsSettled(path: string): boolean {
   try {
     return statSync(`${path}-wal`).size === 0;
   } catch (error) {

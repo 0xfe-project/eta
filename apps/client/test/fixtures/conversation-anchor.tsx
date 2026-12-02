@@ -17,8 +17,6 @@ import { createHost, Host } from "../../src/services/host";
  * on, and an `other` conversation of three messages. The URL picks the layout and the scenario:
  * eta://fixture/<layout>/<scenario>, layout phone, tablet or desktop; scenario
  *   ok         the history answers each anchor with a page of ten rows;
- *   gap        an around page leaves its own seq out (the rows after it come);
- *   gap-before an around page holds only the rows before its seq;
  *   fail       every history call fails;
  *   fail-once  the first history call fails, the rest answer as ok.
  * Each history call is recorded as JSON (the arguments as the client sent them), so a test can see
@@ -91,13 +89,6 @@ const timelineTo = (last: number, sent: MessageView[]): TimelineSection => ({
   held: [],
 });
 
-const otherMessage = (seq: number): MessageView => ({
-  ...message(seq),
-  id: `o${seq}`,
-  conversationId: "other",
-  text: `Other message ${seq}.`,
-});
-
 function answer(args: Args, scenario: string): HistoryResult {
   const conversationId = args.conversationId;
   const page = (
@@ -113,14 +104,6 @@ function answer(args: Args, scenario: string): HistoryResult {
   });
   if (args.aroundSeq !== undefined) {
     const seq = args.aroundSeq;
-    if (scenario === "gap") {
-      const to = Math.min(LAST, seq + 10);
-      return page(seq + 1, to, true, to < LAST);
-    }
-    if (scenario === "gap-before") {
-      const from = Math.max(1, seq - 10);
-      return page(from, seq - 1, from > 1, true);
-    }
     const from = Math.max(1, seq - 4);
     const to = Math.min(LAST, seq + 5);
     return page(from, to, from > 1, to < LAST);
@@ -139,11 +122,9 @@ function Fixture() {
   ).split("/");
   const layout = layoutName as Layout;
   const host = createHost();
-  const latestTo = signal(LAST);
   const which = signal("group");
   const anchor = signal<MessageAnchor | undefined>(undefined);
   const requests = signal<Args[]>([]);
-  const lastRead = signal(0);
   const sent = signal("");
   const sentRows = signal<MessageView[]>([]);
   let historyCalls = 0;
@@ -182,17 +163,6 @@ function Fixture() {
         revisions: {},
         sections: { timeline: timelineTo(LAST, []) },
       },
-      "conversations.other": {
-        version: 1,
-        revisions: {},
-        sections: {
-          timeline: {
-            messages: [1, 2, 3].map(otherMessage),
-            hasMore: false,
-            held: [],
-          },
-        },
-      },
     },
   }));
   host.address.set({ origin: "http://example.invalid" });
@@ -218,9 +188,6 @@ function Fixture() {
         parked.push(() => resolve(reply));
       });
     }
-    if (target === "conversations" && op === "read") {
-      lastRead.set((input as { seq: number }).seq);
-    }
     if (target === "conversations" && op === "send") {
       const text = (input as { text: string }).text;
       const row = { ...message(LAST + 1), id: "sent-1", text };
@@ -237,8 +204,6 @@ function Fixture() {
       <View style={{ flex: 1 }}>
         <Text>{`requests: ${requests().length}`}</Text>
         <Text>{`last: ${JSON.stringify(requests().at(-1) ?? null)}`}</Text>
-        <Text>{`read: ${lastRead()}`}</Text>
-        <Text>{`Showing ${which()}`}</Text>
         <Text>{sent() ? `Sent ${sent()}` : "Nothing sent"}</Text>
         <Button label="Open 185" onPress={() => open(185)} />
         <Button label="Open 100" onPress={() => open(100)} />
@@ -255,17 +220,6 @@ function Fixture() {
             holding = false;
             for (const release of parked.splice(0)) release();
           }}
-        />
-        <Button
-          label="Add message"
-          onPress={() => {
-            latestTo.set(LAST + 1);
-            publish(LAST + 1);
-          }}
-        />
-        <Button
-          label="Switch conversation"
-          onPress={() => which.set(which() === "group" ? "other" : "group")}
         />
         <Each of={[which()]}>
           {(id) => (

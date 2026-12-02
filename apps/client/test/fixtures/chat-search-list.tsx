@@ -11,7 +11,6 @@ import type { Layout } from "../../src/components";
 import { mount, signal, Text, UrlScheme, View, windowSize } from "nsh";
 import { Workspace } from "../../src/app/workspace";
 import { createHost, Host } from "../../src/services/host";
-import { topDismissable } from "../../src/ui/behaviors";
 
 const LAST = 30;
 const LATEST_FROM = 21;
@@ -171,30 +170,6 @@ function searchAnswer(
         }),
       ],
     };
-  }
-  if (scenario === "hit-then-empty") {
-    if (args.cursor === undefined)
-      return {
-        hits: [
-          hit("release", "h1", 1, {
-            snippet: { text: "ship first", before: false, after: false },
-          }),
-        ],
-        nextCursor: "h2",
-      };
-    return { hits: [], nextCursor: `h${count}` };
-  }
-  if (scenario === "hit-then-end") {
-    if (args.cursor === undefined)
-      return {
-        hits: [
-          hit("release", "h1", 1, {
-            snippet: { text: "ship first", before: false, after: false },
-          }),
-        ],
-        nextCursor: "h2",
-      };
-    return { hits: [] };
   }
   if (scenario === "always-empty") return { hits: [], nextCursor: `z${count}` };
   if (scenario === "fail")
@@ -383,7 +358,6 @@ function Fixture() {
           <Text>{`requests: ${searches().length}`}</Text>
           <Text>{`last search: ${JSON.stringify(searches().at(-1) ?? null)}`}</Text>
           <Text>{`last history: ${JSON.stringify(histories().at(-1) ?? null)}`}</Text>
-          <Text>{`top:${topDismissable()}`}</Text>
         </View>
       </View>
     </Host.Provider>

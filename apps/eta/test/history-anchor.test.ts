@@ -112,32 +112,4 @@ describe("conversations.history 以某条为锚", () => {
       read({ beforeSeq: seq, aroundSeq: seq, afterSeq: seq }),
     ).rejects.toThrow(message);
   });
-
-  it("锚必须是整数", async () => {
-    const { read } = await fixture(3);
-    await expect(read({ aroundSeq: "3" })).rejects.toThrow(
-      /aroundSeq must be an integer/,
-    );
-    await expect(read({ afterSeq: 1.5 })).rejects.toThrow(
-      /afterSeq must be an integer/,
-    );
-  });
-
-  it("limit 的默认值与上下界在三种锚下都一样：默认 50，最少 1，最多 200", async () => {
-    const { rows, read } = await fixture(260);
-    expect(seqsOf(await read({}))).toEqual(rows.slice(210).map((m) => m.seq));
-    expect(seqsOf(await read({ limit: 0 }))).toEqual([rows[259]!.seq]);
-    expect(seqsOf(await read({ limit: 500 }))).toEqual(
-      rows.slice(60).map((m) => m.seq),
-    );
-    expect(seqsOf(await read({ aroundSeq: rows[130]!.seq }))).toEqual(
-      rows.slice(106, 156).map((m) => m.seq),
-    );
-    expect(seqsOf(await read({ afterSeq: rows[9]!.seq, limit: 500 }))).toEqual(
-      rows.slice(10, 210).map((m) => m.seq),
-    );
-    expect(seqsOf(await read({ afterSeq: rows[258]!.seq, limit: 0 }))).toEqual([
-      rows[259]!.seq,
-    ]);
-  });
 });

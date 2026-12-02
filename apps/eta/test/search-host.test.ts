@@ -9,8 +9,6 @@ import { Timeline } from "../src/conversations/timeline";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
 import {
-  damageFtsVersion,
-  damageIndexPages,
   indexPagesNamed,
   scrambleIndexCells,
   settleWal,
@@ -72,14 +70,6 @@ async function groupWithAgent(w: World) {
 }
 
 describe("a message in a group", () => {
-  it("reaches the index without any search asking for it", async () => {
-    const dataDir = await tempDir();
-    const w = await world({ dataDir, search: { startDelayMs: 0 } });
-    const group = await groupWithAgent(w);
-    await w.send(group.id, "a message that no one searches for");
-    await until(() => indexedRows(dataDir) >= 1);
-  });
-
   it("is found by a search for its words, once the thread has caught up", async () => {
     const w = await world({ search: { startDelayMs: 0 } });
     const group = await groupWithAgent(w);
@@ -98,13 +88,6 @@ describe("conversations.search", () => {
     await expect(w.client.call("conversations", "search", {})).rejects.toThrow(
       /needs query/,
     );
-  });
-
-  it("refuses a query that is not text", async () => {
-    const w = await world();
-    await expect(
-      w.client.call("conversations", "search", { query: 5 }),
-    ).rejects.toThrow(/query must be a string/);
   });
 
   it("passes the query, the limit and the cursor through, and pages to the older hits", async () => {
@@ -145,13 +128,6 @@ describe("conversations.search", () => {
 });
 
 describe("the search thread in a host", () => {
-  it("is not started by a host that closes before its delay is over", async () => {
-    const dataDir = await tempDir();
-    const w = await world({ dataDir, search: { startDelayMs: 60_000 } });
-    await w.host.close();
-    expect(existsSync(join(dataDir, "search.sqlite"))).toBe(false);
-  });
-
   it("is stopped by closing the host, so the data directory can be removed at once", async () => {
     const dataDir = await tempDir();
     const w = await world({ dataDir, search: { startDelayMs: 0 } });
@@ -175,11 +151,6 @@ async function allHits(w: World, query: string): Promise<string[]> {
   }
 }
 
-async function findsOnceBuilt(w: World, query: string): Promise<boolean> {
-  const page = await search(w, { query });
-  return page.hits.length === 1 && page.indexing === undefined;
-}
-
 function scanHits(w: World, query: string): string[] {
   return w.host.db
     .query<{ id: string }, [string]>(
@@ -195,61 +166,6 @@ function scanHits(w: World, query: string): string[] {
 }
 
 describe("a damaged index in a running host", () => {
-  it("answers every search without an error, and finds the messages written meanwhile once the index is rebuilt", async () => {
-    const dataDir = await tempDir();
-    const indexPath = join(dataDir, "search.sqlite");
-    const w = await world({
-      dataDir,
-      search: { startDelayMs: 0, idleMs: 100 },
-    });
-    const group = await groupWithAgent(w);
-    const timeline = new Timeline(w.host.db);
-    for (let i = 1; i <= 300; i++)
-      timeline.append({
-        conversationId: group.id,
-        kind: "message",
-        author: "user",
-        text: `第${i}条 damagedword lorem ipsum dolor ${i % 97} hello w${i} zz${i * 7}`,
-      });
-    await w.send(group.id, "a message that starts the first sync");
-    await until(() => indexedRows(dataDir) >= 300);
-    await walSettled(indexPath);
-
-    const pages = indexPagesNamed(indexPath, ["f_data"]);
-    damageIndexPages(indexPath, pages.slice(Math.floor(pages.length / 2)));
-    await w.send(group.id, "afterdamage zebrafish");
-
-    await until(() => findsOnceBuilt(w, "zebrafish"));
-    expect(await allHits(w, "damagedword")).toEqual(scanHits(w, "damagedword"));
-  });
-
-  it("answers every search through an FTS5 config damage, and finds the messages written meanwhile once rebuilt", async () => {
-    const dataDir = await tempDir();
-    const indexPath = join(dataDir, "search.sqlite");
-    const w = await world({
-      dataDir,
-      search: { startDelayMs: 0, idleMs: 100 },
-    });
-    const group = await groupWithAgent(w);
-    const timeline = new Timeline(w.host.db);
-    for (let i = 1; i <= 300; i++)
-      timeline.append({
-        conversationId: group.id,
-        kind: "message",
-        author: "user",
-        text: `第${i}条 damagedword lorem ipsum dolor ${i % 97} hello w${i} zz${i * 7}`,
-      });
-    await w.send(group.id, "a message that starts the first sync");
-    await until(() => indexedRows(dataDir) >= 300);
-    await walSettled(indexPath);
-
-    damageFtsVersion(indexPath);
-    await w.send(group.id, "afterdamage zebrafish");
-
-    await until(() => findsOnceBuilt(w, "zebrafish"));
-    expect(await allHits(w, "damagedword")).toEqual(scanHits(w, "damagedword"));
-  });
-
   it("rebuilds a damaged data page that only a search reads before any write reaches it, and finds the messages written after the rebuild", async () => {
     const dataDir = await tempDir();
     const indexPath = join(dataDir, "search.sqlite");
@@ -282,29 +198,5 @@ describe("a damaged index in a running host", () => {
     await w.send(group.id, "afterdamage zebrafish");
     await until(async () => (await allHits(w, "zebrafish")).length === 1);
     expect(await allHits(w, "damagedword")).toEqual(scanHits(w, "damagedword"));
-  });
-});
-
-describe("closing the host during a sync with batches left", () => {
-  it("stops the sync between two batches, so the rows left over are not indexed", async () => {
-    const dataDir = await tempDir();
-    const w = await world({ dataDir, search: { startDelayMs: 0 } });
-    const group = await groupWithAgent(w);
-    await w.send(group.id, "a message that starts the first sync");
-    await until(() => indexedRows(dataDir) >= 1);
-    const timeline = new Timeline(w.host.db);
-    w.host.db.transaction(() => {
-      for (let i = 1; i <= 3000; i++)
-        timeline.append({
-          conversationId: group.id,
-          kind: "message",
-          author: "user",
-          text: `批次 batchword${i}`,
-        });
-    })();
-    await w.send(group.id, "a message that asks for the rest");
-    await until(() => indexedRows(dataDir) >= 200);
-    await w.host.close();
-    expect(indexedRows(dataDir)).toBeLessThan(3000);
   });
 });

@@ -52,7 +52,7 @@ export function claimAnchor(token: number): boolean {
   return true;
 }
 
-export function joinRows(...lists: (readonly MessageView[])[]): MessageView[] {
+function joinRows(...lists: (readonly MessageView[])[]): MessageView[] {
   const byId = new Map<string, MessageView>();
   for (const list of lists)
     for (const message of list) byId.set(message.id, message);

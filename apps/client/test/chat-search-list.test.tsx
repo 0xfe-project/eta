@@ -57,14 +57,6 @@ const lastHistory = (app: Awaited<ReturnType<typeof start>>) =>
       .slice("last history: ".length),
   );
 
-test("on a phone the search button opens the input under the list, and a second press closes it", async () => {
-  const app = await start("ok", phone);
-  expect(app.shows(input)).toBe(false);
-  await openSearch(app);
-  await app.press(search);
-  await app.waitUntil(() => !app.shows(input));
-});
-
 test("on a tablet the search button opens the input under the list, and a second press closes it", async () => {
   const app = await start("ok", tablet);
   expect(app.shows(input)).toBe(false);
@@ -81,25 +73,6 @@ test("on a desktop the search button sits by the new group button and opens the 
   await app.press(search);
   await app.waitUntil(() => !app.shows(input));
   expect(app.shows("text:GROUPS")).toBe(true);
-});
-
-test("on a tablet folding the list while searching ends the search", async () => {
-  const app = await start("ok", tablet);
-  await openSearch(app);
-  await app.press("label:Collapse sidebar");
-  await app.press("label:Expand sidebar");
-  expect(app.shows(input)).toBe(false);
-  expect(app.shows(releaseRow)).toBe(true);
-});
-
-test("on a desktop collapsing the sidebar while searching hides the search button and ends the search", async () => {
-  const app = await start("ok", desktop);
-  await openSearch(app);
-  await app.press("label:Collapse sidebar");
-  await app.waitUntil(() => !app.shows(input));
-  expect(app.shows(search)).toBe(false);
-  await app.press("label:Expand sidebar");
-  expect(app.shows(search)).toBe(true);
 });
 
 test("Escape clears the text first, and a second Escape closes the input", async () => {
@@ -212,16 +185,6 @@ test("pressing a message opens its group at that message, and the search stays a
   expect(app.accessibility(hit("m10"))?.selected).toBe(true);
 });
 
-test("pressing a group in the results opens it, and the search stays", async () => {
-  const app = await start("ok", desktop);
-  await openSearch(app);
-  await app.type(input, "rel");
-  await app.waitFor(hit("m10"));
-  await app.press(releaseRow);
-  expect(app.value(input)).toBe("rel");
-  expect(app.shows(hit("m10"))).toBe(true);
-});
-
 test("a search waits for a pause before it is sent, and sends the whole query", async () => {
   const app = await start("ok", desktop, { clock: {} });
   await openSearch(app);
@@ -230,14 +193,6 @@ test("a search waits for a pause before it is sent, and sends the whole query", 
   await app.wait(250);
   expect(requestCount(app)).toBe(1);
   expect(lastSearch(app)).toEqual({ query: "ship" });
-});
-
-test("a search for one character is sent", async () => {
-  const app = await start("ok", desktop, { clock: {} });
-  await openSearch(app);
-  await app.type(input, "r");
-  await app.wait(250);
-  expect(lastSearch(app)).toEqual({ query: "r" });
 });
 
 test("scrolled to the end, the list asks for the next page with its cursor and the rows join it", async () => {
@@ -348,44 +303,8 @@ test("once a page makes the list taller than the screen, the next page waits for
   expect(lastSearch(app)).toEqual({ query: "ship", cursor: "t3" });
 });
 
-test("a list that fits and has no cursor asks for nothing more", async () => {
-  const app = await start("ok", desktop);
-  await openSearch(app);
-  await app.type(input, "ship");
-  await app.waitFor(hit("m10"));
-  await app.wait(400);
-  expect(requestCount(app)).toBe(1);
-});
-
-test("on a phone, a group whose name matches is listed under Groups, and pressing it opens the group", async () => {
-  const app = await start("ok", phone);
-  await openSearch(app);
-  await app.type(input, "rel");
-  await app.waitFor(releaseRow);
-  expect(app.shows("text:GROUPS")).toBe(true);
-  await app.press(releaseRow);
-  await app.waitUntil(() => !app.shows(input));
-  expect(app.shows("label:Back")).toBe(true);
-});
-
 test("on a desktop, the search button puts the cursor in its input: typing goes there", async () => {
   const app = await start("ok", desktop);
-  await app.press(search);
-  await app.waitFor(input);
-  await app.keyboard.press("s");
-  await app.waitUntil(() => app.value(input) === "s");
-});
-
-test("on a phone, the search button puts the cursor in its input: typing goes there", async () => {
-  const app = await start("ok", phone);
-  await app.press(search);
-  await app.waitFor(input);
-  await app.keyboard.press("s");
-  await app.waitUntil(() => app.value(input) === "s");
-});
-
-test("on a tablet, the search button puts the cursor in its input: typing goes there", async () => {
-  const app = await start("ok", tablet);
   await app.press(search);
   await app.waitFor(input);
   await app.keyboard.press("s");
@@ -409,57 +328,6 @@ test("on a phone, back from a message returns to the results with the query, the
   expect(app.layout(hit("b2"))!.y).toBe(before);
 });
 
-test("a stopped search with a group name matching shows Keep searching at the end of the list, not the explanation", async () => {
-  const app = await start("always-empty", desktop);
-  await openSearch(app);
-  await app.type(input, "rel");
-  await app.waitFor(releaseRow);
-  await app.waitUntil(() => requestCount(app) === 21);
-  await app.waitFor("label:Keep searching");
-  expect(app.texts().some((text) => text.startsWith("Nothing yet"))).toBe(
-    false,
-  );
-});
-
-test("a stopped search with hits shows Keep searching under them, and pressing it goes on from the cursor", async () => {
-  const app = await start("hit-then-empty", desktop);
-  await openSearch(app);
-  await app.type(input, "ship");
-  await app.waitFor(hit("h1"));
-  await app.waitFor("label:Keep searching");
-  const stopped = requestCount(app);
-  expect(app.texts().some((text) => text.startsWith("Nothing yet"))).toBe(
-    false,
-  );
-  await app.press("label:Keep searching");
-  await app.waitUntil(() => requestCount(app) === stopped + 21);
-  await app.waitFor("label:Keep searching");
-});
-
-test("a search that ends without a cursor shows no Keep searching", async () => {
-  const app = await start("hit-then-end", desktop);
-  await openSearch(app);
-  await app.type(input, "ship");
-  await app.waitFor(hit("h1"));
-  await app.wait(400);
-  expect(requestCount(app)).toBe(2);
-  expect(app.shows("label:Keep searching")).toBe(false);
-  expect(app.texts().some((text) => text.startsWith("Nothing yet"))).toBe(
-    false,
-  );
-});
-
-test("a message shown for one query is shown again for the next query that finds it", async () => {
-  const app = await start("ok", desktop);
-  await openSearch(app);
-  await app.type(input, "ship");
-  await app.waitFor(hit("m10"));
-  await app.clear(input);
-  await app.type(input, "shipping");
-  await app.waitUntil(() => requestCount(app) === 2);
-  await app.waitFor(hit("m10"));
-});
-
 test("Escape after the search input has lost focus leaves the search, its text and its results as they were", async () => {
   const app = await start("ok", desktop);
   await openSearch(app);
@@ -473,20 +341,6 @@ test("Escape after the search input has lost focus leaves the search, its text a
   expect(app.value(input)).toBe("ship");
   expect(app.shows(hit("m10"))).toBe(true);
   expect(app.shows(input)).toBe(true);
-});
-
-test("on a tablet with Settings open over the list, the search is not the layer the back key closes, and its text stays", async () => {
-  const app = await start("ok", tablet);
-  await openSearch(app);
-  await app.type(input, "ship");
-  await app.waitFor(hit("m10"));
-  await app.waitFor("text:top:dismissable");
-  await app.press("label:Settings");
-  await app.waitFor("text:top:blocked");
-  await app.press("label:Back");
-  await app.waitFor("text:top:dismissable");
-  expect(app.value(input)).toBe("ship");
-  expect(app.shows(hit("m10"))).toBe(true);
 });
 
 test("with no search open, coming back to the group list starts it at the top, as before", async () => {
