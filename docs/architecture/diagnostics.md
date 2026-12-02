@@ -1,6 +1,6 @@
 # Diagnostics
 
-What the host logs and how long its runs took. Code: `apps/eta/src/diagnostics`; types: `packages/client-contracts/src/diagnostics.ts`.
+What the host logs, how long its runs took, and the export of both over OpenTelemetry. Code: `apps/eta/src/diagnostics`; types: `packages/client-contracts/src/diagnostics.ts`.
 
 ## The whole path
 
@@ -24,9 +24,10 @@ flowchart LR
   db[("logs.sqlite<br/>14 days, 50,000 rows each")]
   db --> wire["diagnostics target"]
   db --> report["copied report"]
+  db --> exporter["Exporter<br/>cursor by row id"] --> collector["OpenTelemetry collector<br/>OTLP/HTTP JSON"]
 ```
 
-Everything goes through one store. Scrubbing happens on the way in, so no reader can skip it. The wire and the report read what is stored and know nothing of where it came from; a source knows nothing of who reads.
+Everything goes through one store. Scrubbing happens on the way in, so no reader can skip it. The report and the export read what is stored and know nothing of where it came from; a source knows nothing of who reads.
 
 | source                            | file         | entries                             | level                         |
 | --------------------------------- | ------------ | ----------------------------------- | ----------------------------- |
@@ -48,7 +49,7 @@ A disconnect or a refused call is ordinary, so neither is a problem; they are th
 
 **Problems** are warnings and errors grouped by fingerprint: a hash of level, source and message with addresses, quoted text, paths, ids and numbers taken out.
 
-**Credentials** are taken out before an entry is stored (`scrub.ts`): the values the host knows (access token, plugin secrets, model services' keys and headers, the tokens and secrets sealed in the `credential` table) and the shapes credentials come in (`Bearer …`, `user:password@`, `token=`, `sk-…`, JWTs, `/preview/`, `/share/` and `/hooks/` tokens). It is a guard against accidents, not a boundary. Entries can contain paths and error text. The text is clipped before it is matched, and every pattern is bounded.
+**Credentials** are taken out before an entry is stored (`scrub.ts`): the values the host knows (access token, export headers, plugin secrets, model services' keys and headers, the tokens and secrets sealed in the `credential` table) and the shapes credentials come in (`Bearer …`, `user:password@`, `token=`, `sk-…`, JWTs, `/preview/`, `/share/` and `/hooks/` tokens). It is a guard against accidents, not a boundary. Entries can contain paths and error text. The text is clipped before it is matched, and every pattern is bounded.
 
 ## How a host ended
 
@@ -83,9 +84,42 @@ A failed run is also an entry (`source: run`) with its trace id, which is how a 
 
 Spans are written when they end, so a run shows once it finished. A run that has started is also in `open_run` until then: what the next host finds there is an entry with its start, agent, session and trace id. It is not in the list of runs, since when it ended is not known.
 
+## Export
+
+`Exporter` posts OTLP/HTTP JSON (`otlp.ts`) to `<address>/v1/logs` and `<address>/v1/traces`, every 5 seconds when there is something to send, 200 rows at a time. It is off until the user names a collector, and starts with what is written from that moment.
+
+```mermaid
+sequenceDiagram
+  participant S as logs.sqlite
+  participant E as Exporter
+  participant C as collector
+  loop every 5 s, up to 5 min apart while it fails
+    E->>S: rows after the cursor, 200 at most
+    E->>C: POST /v1/logs or /v1/traces
+    alt taken
+      C-->>E: 2xx
+      E->>S: move the cursor
+    else never will be (400, 413, 422)
+      E->>S: move the cursor, keep the error as status
+    else anything else
+      E->>E: keep the cursor, wait longer
+    end
+  end
+```
+
+- The cursor is a row id, so what a collector missed while it was away is sent when it is back, as far as the log reaches, and a restart loses nothing. Delivery is at least once: a batch whose answer was lost is sent again.
+- A request has 10 seconds; redirects are refused, so headers go to the named address only.
+- Headers (an authorization, a tenant) are sealed in the `credential` table (`integration = 'diagnostics'`). They belong to the address: one of another origin removes them, and none is taken before there is an address. The wire says their names.
+- A failed export is the `export.error` of the `status` section, never a log entry: that entry would be the next thing to export.
+- The resource is `service.name=eta-host`, the version, the OS and a random instance id; no host name or user.
+- Debug to error are OpenTelemetry's severities 5, 9, 13 and 17. An entry carries `eta.source`, `eta.fingerprint` and, about a run, its trace id.
+- `OTEL_*` environment variables are not read: the user's shell may carry them for other tools.
+
+The encoding is written here rather than taken from the OpenTelemetry SDK: the SDK queues in memory, and this reads a queue that is already on disk.
+
 ## Wire
 
-Target `diagnostics`. Section `status`: newest ids, errors of the last 24 hours, size. Entries are not state: they are read by calls, a page at a time, and the newest ids say when there is something to read.
+Target `diagnostics`. Sections: `settings` (export settings, header names) and `status` (newest ids, errors of the last 24 hours, size, export status). Entries are not state: they are read by calls, a page at a time, and the newest ids say when there is something to read.
 
 | action          | does                                                                                                |
 | --------------- | --------------------------------------------------------------------------------------------------- |
@@ -94,6 +128,9 @@ Target `diagnostics`. Section `status`: newest ids, errors of the last 24 hours,
 | `runs`, `trace` | finished runs; one run's spans and entries                                                          |
 | `report`        | build, system, failed plugins, how the host came and went, failed runs, the latest warnings as text |
 | `clear`         | delete every entry and span                                                                         |
+| `setExport`     | change the export; `invalid_endpoint: …` for a bad address                                          |
+| `setHeader`     | set or remove one header; `invalid_header: …`                                                       |
+| `testExport`    | send one entry now                                                                                  |
 
 ## Not covered
 

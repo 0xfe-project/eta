@@ -1,4 +1,4 @@
-/** The `diagnostics` target: the host's own log and the runs it timed. */
+/** The `diagnostics` target: the host's own log, the runs it timed, and where both are exported. */
 
 /** Least to most severe. */
 export const LOG_LEVELS = ["debug", "info", "warn", "error"] as const;
@@ -90,6 +90,31 @@ export interface TraceDetail {
   logs: LogEntry[];
 }
 
+/** Where OpenTelemetry data goes. */
+export interface ExportSettings {
+  enabled: boolean;
+  /** The collector's OTLP/HTTP base address; `/v1/logs` and `/v1/traces` are put after it. */
+  endpoint: string;
+  logs: boolean;
+  traces: boolean;
+}
+
+export interface ExportStatus {
+  /** When the collector last took a batch. */
+  sentAt: number | null;
+  /** Why the latest attempt failed; null when it did not. */
+  error: string | null;
+  /** Entries and spans waiting to be sent. */
+  pending: number;
+}
+
+/** The `settings` section. */
+export interface DiagnosticsSettings {
+  export: ExportSettings;
+  /** Names only: a header's value is written and never read back. */
+  headers: string[];
+}
+
 /** The `status` section. */
 export interface DiagnosticsStatus {
   /** The newest entry and span, which move when there is something new to read. */
@@ -100,4 +125,7 @@ export interface DiagnosticsStatus {
   /** What is kept, in bytes on disk. */
   bytes: number;
   keepDays: number;
+  export: ExportStatus;
 }
+
+export type ExportTest = { ok: true } | { ok: false; error: string };

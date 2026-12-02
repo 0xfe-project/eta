@@ -71,6 +71,10 @@ interface Alive {
 
 export type SpanInput = SpanView & { traceId: string };
 
+/** A row as the exporter reads it: the ids OpenTelemetry wants are on it. */
+export type StoredLog = LogEntry & { spanId: string | null };
+export type StoredSpan = SpanInput & { id: number };
+
 interface LogRow {
   id: number;
   at: number;
@@ -139,7 +143,7 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 const severity = (level: LogLevel): number => LOG_LEVELS.indexOf(level);
 const levelOf = (value: number): LogLevel => LOG_LEVELS[value] ?? "info";
 
-const logOf = (row: LogRow): LogEntry => ({
+const logOf = (row: LogRow): StoredLog => ({
   id: row.id,
   at: row.at,
   level: levelOf(row.level),
@@ -148,6 +152,7 @@ const logOf = (row: LogRow): LogEntry => ({
   detail: row.detail,
   fingerprint: row.fingerprint,
   traceId: row.trace_id,
+  spanId: row.span_id,
   attributes: JSON.parse(row.attributes) as DiagnosticAttributes,
 });
 
@@ -512,6 +517,32 @@ export class DiagnosticsStore {
     return { spans, logs };
   }
 
+  logsAfter(id: number, limit: number): StoredLog[] {
+    return this.#db
+      .query<LogRow, [number, number]>(
+        "SELECT * FROM log WHERE id > ? ORDER BY id LIMIT ?",
+      )
+      .all(id, limit)
+      .map(logOf);
+  }
+
+  spansAfter(id: number, limit: number): StoredSpan[] {
+    return this.#db
+      .query<SpanRow, [number, number]>(
+        "SELECT * FROM span WHERE id > ? ORDER BY id LIMIT ?",
+      )
+      .all(id, limit)
+      .map((row) => ({ ...spanOf(row), id: row.id, traceId: row.trace_id }));
+  }
+
+  countAfter(table: DiagnosticsTable, id: number): number {
+    return this.#db
+      .query<{ n: number }, [number]>(
+        `SELECT COUNT(*) AS n FROM ${table} WHERE id > ?`,
+      )
+      .get(id)!.n;
+  }
+
   /** The newest id there has been: clearing does not bring old ones back. */
   lastId(table: DiagnosticsTable): number {
     return (
@@ -539,6 +570,24 @@ export class DiagnosticsStore {
          FROM pragma_page_count pages, pragma_freelist_count free, pragma_page_size size`,
       )
       .get()!.n;
+  }
+
+  /** Which host this is, to a collector that several report to: random, made once. */
+  instanceId(): string {
+    const kept = this.#meta("instance");
+    if (kept !== undefined) return kept;
+    const made = randomUUID();
+    this.#setMeta("instance", made);
+    return made;
+  }
+
+  /** The last row of `table` the collector has taken. */
+  cursor(table: DiagnosticsTable): number {
+    return Number(this.#meta(`cursor.${table}`) ?? 0);
+  }
+
+  setCursor(table: DiagnosticsTable, id: number): void {
+    this.#setMeta(`cursor.${table}`, String(id));
   }
 
   clear(): void {
