@@ -11,6 +11,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EncryptedCredentialTable } from "../src/credentials/table";
+import { captureConsole } from "../src/diagnostics/console";
 import { DiagnosticsStore, openDiagnostics } from "../src/diagnostics/store";
 import { loadSecretKey } from "../src/secret";
 import { until } from "./support/client";
@@ -256,6 +257,69 @@ describe("credentials", () => {
     const store = memoryStore();
     warn(store, message);
     expect(store.logs({}).entries[0]!.message).toBe(message);
+  });
+});
+
+describe("the console", () => {
+  /** A console that writes nowhere but `lines`, with a store listening to it. */
+  function captured() {
+    const lines: string[] = [];
+    const print = (...args: unknown[]): void => {
+      lines.push(args.join(" "));
+    };
+    const target = { debug: print, info: print, warn: print, error: print };
+    const store = memoryStore();
+    closers.push(captureConsole(store, target));
+    return { target, store, lines };
+  }
+
+  it("still prints, and names where a line comes from", () => {
+    const { target, store, lines } = captured();
+    target.warn("[eta] web: no such host");
+    target.error("[cpa] panic");
+    target.warn("[eta] something happened");
+    expect(lines.join("")).toContain("[eta] web: no such host");
+    expect(store.logs({}).entries).toMatchObject([
+      { level: "warn", source: "host", message: "something happened" },
+      { level: "error", source: "cpa", message: "panic" },
+      { level: "warn", source: "web", message: "no such host" },
+    ]);
+  });
+
+  it("keeps an error's stack under its message", () => {
+    const { target, store } = captured();
+    target.error("[eta] llm: it broke:", new Error("no route"));
+    const [entry] = store.logs({}).entries;
+    expect(entry!.message).toBe("it broke: no route");
+    expect(entry!.detail).toContain("Error: no route");
+  });
+
+  it("keeps what caused an error, and what an aggregate is made of", () => {
+    const { target, store } = captured();
+    target.error(
+      new Error("outer", {
+        cause: new AggregateError([new Error("one"), new Error("two")], "both"),
+      }),
+    );
+    const { detail } = store.logs({}).entries[0]!;
+    expect(detail).toContain("Caused by: AggregateError: both");
+    expect(detail).toContain("Error: one");
+    expect(detail).toContain("Error: two");
+  });
+
+  it("keeps an error that is its own cause", () => {
+    const { target, store } = captured();
+    const error = new Error("round");
+    error.cause = error;
+    target.error(error);
+    expect(store.logs({}).entries[0]!.detail).toContain("Error: round");
+  });
+
+  it("does not go round when the store itself says something", () => {
+    const { target, store } = captured();
+    store.onChange(() => target.warn("again"));
+    target.warn("once");
+    expect(store.logs({}).entries).toHaveLength(1);
   });
 });
 
