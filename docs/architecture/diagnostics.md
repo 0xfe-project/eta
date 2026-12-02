@@ -8,8 +8,10 @@ What the host logs. Code: `apps/eta/src/diagnostics`; types: `packages/client-co
 flowchart LR
   subgraph sources [In the host process]
     console["console.*<br/>and uncaught errors"]
+    pulse["pulse<br/>alive, blocked loop"]
   end
   console --> log
+  pulse --> log
   log["store.log<br/>clip, scrub, fingerprint"] --> db
   db[("logs.sqlite<br/>14 days, 50,000 rows")]
   db --> wire["diagnostics target"]
@@ -18,10 +20,11 @@ flowchart LR
 
 Everything goes through one store. Scrubbing happens on the way in, so no reader can skip it. The wire and the report read what is stored and know nothing of where it came from; a source knows nothing of who reads.
 
-| source                   | file         | entries                             | level                         |
-| ------------------------ | ------------ | ----------------------------------- | ----------------------------- |
-| console, uncaught errors | `console.ts` | `web`, `llm`, `cpa`, …, else `host` | as printed; uncaught is error |
-| start, stop              | `main.ts`    | `host`                              | info                          |
+| source                      | file         | entries                             | level                         |
+| --------------------------- | ------------ | ----------------------------------- | ----------------------------- |
+| console, uncaught errors    | `console.ts` | `web`, `llm`, `cpa`, …, else `host` | as printed; uncaught is error |
+| start, stop, an unclean end | `main.ts`    | `host`                              | info; unclean end is warn     |
+| pulse                       | `pulse.ts`   | `host`                              | warn blocked, info not run    |
 
 ## Log
 
@@ -35,14 +38,19 @@ Everything goes through one store. Scrubbing happens on the way in, so no reader
 
 ## How a host ended
 
-| it                         | is known by                                     |
-| -------------------------- | ----------------------------------------------- |
-| stopped                    | `stopped (SIGTERM)`                             |
-| threw                      | `uncaught: …`, by `uncaughtExceptionMonitor`    |
-| left a rejection unhandled | `uncaught: …` with `origin: unhandledRejection` |
+| it                              | is known by                                                                                                    |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| stopped                         | `stopped (SIGTERM)`                                                                                            |
+| threw                           | `uncaught: …`, by `uncaughtExceptionMonitor`                                                                   |
+| left a rejection unhandled      | `uncaught: …` with `origin: unhandledRejection`                                                                |
+| was killed, or crashed natively | the next start: not stopped normally, last entry, last alive, pid and memory; on macOS the crash report's path |
+| was blocked or put to sleep     | `the event loop was blocked for …`, `the host did not run for …`                                               |
 
 - The log is opened before the host, so a start that fails is in it.
 - Bun ends the process on an unhandled rejection without telling the monitor. A listener records it, takes itself away and rejects again, so the process ends as it would have: the same output, status 1. With another listener in the process that one decides.
+- While a host runs, `logs.sqlite` holds a mark of it that its stop takes away, and every 30 seconds its pid, the time and its memory, one row written over. A start that finds the mark says so, not why. A host that starts beside a running one (found by `running-host.json`) leaves both alone.
+- A timer that comes late says that nothing else ran either. With the processor busy for a fifth of that time the loop was blocked (from 2 s); with it idle the host was not run (from 10 s).
+- The exit status and the signal are seen only by the process that started the host, and are not here. Neither is what a native crash prints.
 
 ## Wire
 

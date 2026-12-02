@@ -40,6 +40,8 @@ import { runMcpBridge } from "@eta/runtime-oar";
 import { parseFailure, RUN_OPTIONS, USAGE } from "./cli";
 import { loadMigrations } from "./db";
 import { captureConsole } from "./diagnostics/console";
+import { crashReportOf } from "./diagnostics/crash-report";
+import { startPulse } from "./diagnostics/pulse";
 import { openDiagnostics } from "./diagnostics/store";
 import { startHost } from "./host";
 import { Tailscale } from "./machines/tailscale";
@@ -233,6 +235,15 @@ const tunnel: HostTunnelOption | undefined =
 // Before anything of the host runs: a start that fails is in the log as well.
 const diagnostics = openDiagnostics(dataDir);
 captureConsole(diagnostics);
+// A host that is running beside this one has not stopped, and its place is not taken.
+const beside = await findRunningHost({
+  dataDir,
+  installed: () => Promise.resolve(undefined),
+});
+if (beside === undefined) {
+  diagnostics.begin(crashReportOf);
+  startPulse(diagnostics);
+}
 
 let updateRunningToken: ((tokenFile: string | undefined) => void) | undefined;
 
@@ -307,6 +318,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
         source: "host",
         message: `stopped (${signal})`,
       });
+      diagnostics.end();
       diagnostics.close();
       process.exit(0);
     });

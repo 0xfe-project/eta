@@ -12,6 +12,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EncryptedCredentialTable } from "../src/credentials/table";
 import { captureConsole } from "../src/diagnostics/console";
+import { crashReportOf } from "../src/diagnostics/crash-report";
+import { stallOf } from "../src/diagnostics/pulse";
 import { DiagnosticsStore, openDiagnostics } from "../src/diagnostics/store";
 import { loadSecretKey } from "../src/secret";
 import { connect, until } from "./support/client";
@@ -417,5 +419,32 @@ describe("over the wire", () => {
     expect(text).toContain("eta-host dev");
     expect(text).toContain("WARN [web] no such host");
     expect(text).toContain("INFO [host] stopped (SIGTERM)");
+  });
+});
+
+describe("the pulse", () => {
+  it.each([
+    // late, processor time, what is said
+    [1500, 1400, undefined],
+    [3000, 2900, "blocked for 3.0 s"],
+    [8000, 100, undefined],
+    [3_600_000, 50, "did not run for 3600.0 s"],
+  ])("a tick %d ms late on %d ms of processor: %s", (late, cpu, said) => {
+    expect(stallOf(late, cpu)?.message ?? "").toContain(said ?? "");
+    expect(stallOf(late, cpu) === undefined).toBe(said === undefined);
+  });
+});
+
+describe("a crash report", () => {
+  it("is the newest about that process, since it was last alive", async () => {
+    const dir = await tempDir();
+    const aliveAt = Date.now();
+    await writeFile(join(dir, "other.ips"), '{}\n{"pid" : 1234, "x": 1}');
+    await writeFile(join(dir, "eta-host.ips"), '{}\n{"pid" : 123, "x": 1}');
+    const found = (pid: number, since = aliveAt) =>
+      crashReportOf(pid, since, { dir, platform: "darwin" });
+    expect(found(123)).toBe(join(dir, "eta-host.ips"));
+    expect(found(12)).toBeUndefined();
+    expect(found(123, aliveAt + 3_600_000)).toBeUndefined();
   });
 });
