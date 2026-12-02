@@ -49,6 +49,7 @@ import { createAcpRuntimes } from "@eta/runtime-acp";
 import { createOarRuntimes } from "@eta/runtime-oar";
 import { assembleServer, composeRuntimes } from "@eta/server";
 import { createAccess } from "./access";
+import { backupBeforeMigrating } from "./backups";
 import {
   applyMigrations,
   databasePath,
@@ -76,6 +77,7 @@ import { createProduct } from "./product";
 import { COMPILED } from "./resources";
 import { localOrigin } from "./running";
 import { SettingStore } from "./settings/store";
+import { VERSION } from "./version";
 
 interface TunnelRunnerOverrides {
   binary?: string | undefined;
@@ -293,7 +295,10 @@ export async function startHost(options: HostOptions): Promise<Host> {
     // A migration may need the providers config (0050 does); it is staged, then gone.
     stageMigrationInput(db, join(options.dataDir, "config.json"));
     try {
-      applyMigrations(db, loadMigrations());
+      const migrations = loadMigrations();
+      // What the migrations change can be gone back to.
+      backupBeforeMigrating(options.dataDir, db, migrations, VERSION);
+      applyMigrations(db, migrations);
     } finally {
       clearMigrationInput(db);
     }
