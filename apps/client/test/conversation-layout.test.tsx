@@ -218,3 +218,69 @@ for (const [width, button] of [
     expect(app.shows("label:Resize panel")).toBe(false);
     expect(app.storage()["eta.panel.open"]).toBe("false");
   });
+
+test("the transcript follows replies at the bottom and holds its place when scrolled up", async () => {
+  const app = await open(fixture, {
+    width: 1440,
+    height: 900,
+    locale: "en-US",
+    platform: "web",
+    urlScheme: "eta://fixture/follow-reply",
+    clock: {},
+  });
+  const reply = "id:process-window";
+  const bottomGap = () => {
+    const viewport = app.layout(messages)!;
+    const window = app.layout(reply);
+    return window
+      ? viewport.y + viewport.height - window.y - window.height
+      : null;
+  };
+
+  await app.waitFor("text:Answer 20");
+  await app.press("label:Start reply");
+  await app.waitFor("text:Reply begins.");
+  const gap = bottomGap()!;
+  expect(gap).toBeGreaterThanOrEqual(0);
+
+  async function streamAtBottom() {
+    const before = app.layout(reply)!.height;
+    await app.press("label:Stream more");
+    await app.waitUntil(() => {
+      const nextGap = bottomGap();
+      return (
+        app.layout(reply)!.height > before &&
+        nextGap !== null &&
+        Math.abs(nextGap - gap) <= 2
+      );
+    });
+  }
+  await streamAtBottom();
+
+  const viewport = app.layout(messages)!;
+  await app.scroll(messages, -viewport.height);
+  expect(bottomGap() ?? -1).toBeLessThan(0);
+  const anchor = app
+    .texts()
+    .filter((text) => text.startsWith("Answer "))
+    .map((text) => `text:${text}`)
+    .find((selector) => {
+      const row = app.layout(selector);
+      return (
+        row &&
+        row.y > viewport.y &&
+        row.y + row.height < viewport.y + viewport.height
+      );
+    })!;
+  const anchorY = app.layout(anchor)!.y;
+  await app.press("label:Stream more");
+  expect(app.layout(anchor)?.y).toBe(anchorY);
+  expect(bottomGap() ?? -1).toBeLessThan(0);
+
+  await app.scroll(messages, viewport.height + 400);
+  await app.waitUntil(() => {
+    const nextGap = bottomGap();
+    return nextGap !== null && Math.abs(nextGap - gap) <= 2;
+  });
+  await streamAtBottom();
+});

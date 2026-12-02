@@ -44,8 +44,8 @@ export function ConversationTimeline(props: {
   deliveries?: Map<string, { failure?: string } & DeliveryActions>;
   /**
    * The newest message this window sent that is in the transcript (with `:failed` once it failed).
-   * The list does not follow new rows, but one the reader just sent, one the host moved out of the
-   * queue, or one that failed is scrolled to, so they see what happened to it.
+   * Scroll to the reader's own message when it enters the transcript or fails, even if they
+   * had scrolled up.
    */
   sendingId?: string;
   recipients: Map<string, string[]>;
@@ -277,6 +277,8 @@ export function ConversationTimeline(props: {
           each={rows()}
           keyExtractor={(message) => message.id}
           initialScrollAtEnd
+          // Keep following a reply as it grows only while the reader is at the end.
+          maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 2 }}
           // design-value: a virtual list's first guess at a row's height, not a drawn size
           estimatedItemSize={134}
           scrollEventThrottle={onWindows ? 16 : undefined}
