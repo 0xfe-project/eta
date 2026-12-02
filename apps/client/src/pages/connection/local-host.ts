@@ -116,7 +116,7 @@ async function prepare(): Promise<HostAddress> {
 }
 
 interface HostLine {
-  phase?: "download" | "start";
+  phase?: "download" | "start" | "migrating";
   failure?: string;
   detail?: string;
   version?: string;
@@ -167,6 +167,9 @@ function spawnHost(
       } else if (frame?.phase === "start") {
         localProgress.set(undefined);
         setDeadline(30_000);
+      } else if (frame?.phase === "migrating") {
+        // Cut short, the migrations would run again from the start next time.
+        setDeadline(30 * 60_000);
       } else if (frame?.failure) {
         clearTimeout(timer);
         localProgress.set(undefined);

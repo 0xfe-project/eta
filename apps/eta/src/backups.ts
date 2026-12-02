@@ -319,6 +319,16 @@ export function restoreBackup(
   };
 }
 
+/** What is left to run on a database that has been migrated before; none on a new one. */
+export function migrationsToRun(
+  db: Database,
+  migrations: readonly Migration[],
+): Migration[] {
+  const applied = new Set(migrationsOf(db));
+  if (applied.size === 0) return [];
+  return migrations.filter((migration) => !applied.has(migration.id));
+}
+
 /**
  * Before migrations change a database that has been migrated before, a copy of it as it was. A new
  * database, or one with nothing to run, is left alone.
@@ -329,10 +339,7 @@ export function backupBeforeMigrating(
   migrations: readonly Migration[],
   version: string,
 ): Backup | undefined {
-  const applied = new Set(migrationsOf(db));
-  if (applied.size === 0) return undefined;
-  if (migrations.every((migration) => applied.has(migration.id)))
-    return undefined;
+  if (migrationsToRun(db, migrations).length === 0) return undefined;
   return backupDatabase(dataDir, "migration", version);
 }
 
