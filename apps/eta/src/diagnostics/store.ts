@@ -270,17 +270,19 @@ export class DiagnosticsStore {
 
   /**
    * A host starts writing here. One before it that did not stop normally is an entry, and so is each
-   * run it had not finished: a process that is killed says nothing itself.
+   * run it had not finished: a process that is killed says nothing itself. True when there was one.
    */
   begin(
     crashReport: (pid: number, aliveAt: number) => string | undefined = () =>
       undefined,
-  ): void {
+  ): boolean {
+    let unclean = false;
     this.#guard(() => {
       const before = this.#meta("process");
       this.#process = randomUUID();
       this.#setMeta("process", this.#process);
       if (before !== undefined) {
+        unclean = true;
         const last = this.#db
           .query<{ at: number }, []>(
             "SELECT at FROM log ORDER BY id DESC LIMIT 1",
@@ -325,6 +327,7 @@ export class DiagnosticsStore {
           attributes: JSON.parse(run.attributes) as DiagnosticAttributes,
         });
     });
+    return unclean;
   }
 
   /** The host that began still runs. One row, written over. */

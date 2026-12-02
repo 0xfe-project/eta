@@ -38,6 +38,11 @@ import { parseArgs } from "node:util";
 import { installedEnv } from "@eta/daemon";
 import { runMcpBridge } from "@eta/runtime-oar";
 import { parseFailure, RUN_OPTIONS, USAGE } from "./cli";
+import {
+  DATABASE_EXIT,
+  databaseFailure,
+  failureHint,
+} from "./database-failure";
 import { loadMigrations } from "./db";
 import { captureConsole } from "./diagnostics/console";
 import { crashReportOf } from "./diagnostics/crash-report";
@@ -243,16 +248,16 @@ const beside = await findRunningHost({
   dataDir,
   installed: () => Promise.resolve(undefined),
 });
-if (beside === undefined) {
-  diagnostics.begin(crashReportOf);
-  startPulse(diagnostics);
-}
+// After a host that did not stop normally, the database is checked before it is used.
+const unclean = beside === undefined && diagnostics.begin(crashReportOf);
+if (beside === undefined) startPulse(diagnostics);
 
 let updateRunningToken: ((tokenFile: string | undefined) => void) | undefined;
 
 const host = await startHost({
   dataDir,
   diagnostics,
+  checkDatabase: unclean,
   port,
   hostname: listen,
   // The tailnet's computers can be found and added as machines, and the user's own let in.
@@ -281,6 +286,16 @@ const host = await startHost({
   // The flag wins over the environment; an empty value means none.
   ...(publicUrl === undefined || publicUrl === "" ? {} : { publicUrl }),
   ...(tunnel === undefined ? {} : { tunnel }),
+}).catch((error: unknown) => {
+  const failure = databaseFailure(error);
+  if (failure === undefined) throw error;
+  console.error(`eta-host: ${failureHint(failure)}`);
+  // The last line, for whoever started the host.
+  console.error(failure.statusLine());
+  // It stopped on purpose: the next start does not take it for a crash.
+  diagnostics.end();
+  diagnostics.close();
+  process.exit(DATABASE_EXIT);
 });
 
 // Said where another start looks before it opens the same database (`running.ts`).
