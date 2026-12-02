@@ -10,6 +10,7 @@
  * Each reason keeps its own newest few. A file of any other name is not ours to touch.
  */
 import type { Migration } from "./db";
+import type { SettingStore } from "./settings/store";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -27,13 +28,59 @@ import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { databasePath } from "./db";
 
-export type BackupReason = "upgrade" | "migration";
+export type BackupReason = "upgrade" | "migration" | "daily";
 
-/** How many of each reason are kept, newest first; each is as big as the database. */
-export const BACKUPS_KEPT: Record<BackupReason, number> = {
+/**
+ * How many of each reason are kept, newest first; each is as big as the database. The daily ones
+ * are as many as the settings say.
+ */
+export const BACKUPS_KEPT: Record<Exclude<BackupReason, "daily">, number> = {
   upgrade: 3,
   migration: 3,
 };
+
+/** What the user decides of the daily backups. */
+interface BackupSettings {
+  /** A daily copy while the host runs. */
+  auto: boolean;
+  keepDaily: number;
+  /** What the daily copies may take together; null is no limit. */
+  maxBytes: number | null;
+}
+
+const MB = 1024 * 1024;
+
+const DEFAULT_BACKUP_SETTINGS: BackupSettings = {
+  auto: true,
+  keepDaily: 7,
+  maxBytes: 1024 * MB,
+};
+
+const SETTING = {
+  auto: "backup.auto",
+  keepDaily: "backup.keepDaily",
+  maxBytes: "backup.maxBytes",
+} as const;
+
+const positive = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value > 0;
+
+/** The settings as stored; a value that is not one is the default. */
+function backupSettings(settings: Pick<SettingStore, "get">): BackupSettings {
+  const auto = settings.get(SETTING.auto);
+  const keepDaily = settings.get(SETTING.keepDaily);
+  const maxBytes = settings.get(SETTING.maxBytes);
+  return {
+    auto: typeof auto === "boolean" ? auto : DEFAULT_BACKUP_SETTINGS.auto,
+    keepDaily: positive(keepDaily)
+      ? keepDaily
+      : DEFAULT_BACKUP_SETTINGS.keepDaily,
+    maxBytes:
+      maxBytes === null || positive(maxBytes)
+        ? maxBytes
+        : DEFAULT_BACKUP_SETTINGS.maxBytes,
+  };
+}
 
 export interface Backup {
   /** The database file's name in `backups/`. */
@@ -55,7 +102,8 @@ export interface Backup {
 
 type Manifest = Omit<Backup, "name" | "path">;
 
-const BACKUP_FILE = /^(upgrade|migration)-(\d{8}T\d{6}Z)-([\w.-]+)\.sqlite$/;
+const BACKUP_FILE =
+  /^(upgrade|migration|daily)-(\d{8}T\d{6}Z)-([\w.-]+)\.sqlite$/;
 
 const backupDir = (dataDir: string): string => join(dataDir, "backups");
 
@@ -112,14 +160,17 @@ function migrationsOf(db: Database): string[] {
 }
 
 /**
- * Copy the database aside, leaving the newest few of `reason`. Undefined when there is none yet.
- * A copy that does not pass its check is removed, and that is an error.
+ * Copy the database aside, leaving the newest `keep` of `reason`. Undefined when there is none
+ * yet. A copy that does not pass its check is removed, and that is an error.
  */
 export function backupDatabase(
   dataDir: string,
   reason: BackupReason,
   version: string,
   now: Date = new Date(),
+  keep: number = reason === "daily"
+    ? DEFAULT_BACKUP_SETTINGS.keepDaily
+    : BACKUPS_KEPT[reason],
 ): Backup | undefined {
   if (!existsSync(databasePath(dataDir))) return undefined;
   const dir = backupDir(dataDir);
@@ -166,7 +217,7 @@ export function backupDatabase(
   }
   for (const old of listBackups(dataDir)
     .filter((one) => one.reason === reason)
-    .slice(BACKUPS_KEPT[reason]))
+    .slice(keep))
     removeBackup(old.path);
   return { name, path, ...manifest };
 }
@@ -232,4 +283,81 @@ export function backupBeforeMigrating(
   if (migrations.every((migration) => applied.has(migration.id)))
     return undefined;
   return backupDatabase(dataDir, "migration", version);
+}
+
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+/** The first look waits for the host to be up: a start is not held up by a copy. */
+const FIRST_LOOK = 60 * 1000;
+
+interface DailyBackupsDeps {
+  dataDir: string;
+  settings: Pick<SettingStore, "get">;
+  version: string;
+  /** False leaves the clock off; `look()` is then the only way it backs up. */
+  timer?: boolean;
+  now?: () => number;
+  warn?: (message: string) => void;
+}
+
+/**
+ * A copy a day while the host runs: looked at a minute after the start and every hour, made when
+ * the newest is a day old. The settings are read on every look.
+ */
+export class DailyBackups {
+  readonly #deps: DailyBackupsDeps;
+  #timers: ReturnType<typeof setTimeout>[] = [];
+
+  constructor(deps: DailyBackupsDeps) {
+    this.#deps = deps;
+  }
+
+  start(): void {
+    if (this.#deps.timer === false || this.#timers.length > 0) return;
+    this.#timers = [
+      setTimeout(() => this.look(), FIRST_LOOK),
+      setInterval(() => this.look(), HOUR),
+    ];
+    for (const timer of this.#timers)
+      (timer as { unref?: () => void }).unref?.();
+  }
+
+  stop(): void {
+    for (const timer of this.#timers.splice(0)) clearTimeout(timer);
+  }
+
+  /** Back up if a day has gone by, then keep what the settings allow. The copy it made, if any. */
+  look(): Backup | undefined {
+    const { dataDir, version } = this.#deps;
+    const settings = backupSettings(this.#deps.settings);
+    if (!settings.auto) return undefined;
+    const now = this.#deps.now?.() ?? Date.now();
+    const newest = listBackups(dataDir).find((one) => one.reason === "daily");
+    if (newest !== undefined && now - newest.at < DAY) return undefined;
+    try {
+      const made = backupDatabase(
+        dataDir,
+        "daily",
+        version,
+        new Date(now),
+        settings.keepDaily,
+      );
+      if (settings.maxBytes !== null) {
+        let total = 0;
+        for (const [index, one] of listBackups(dataDir)
+          .filter((backup) => backup.reason === "daily")
+          .entries()) {
+          total += one.bytes;
+          // The newest stays, however big it is.
+          if (index > 0 && total > settings.maxBytes) removeBackup(one.path);
+        }
+      }
+      return made;
+    } catch (error) {
+      this.#deps.warn?.(
+        `[eta] the daily database backup failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return undefined;
+    }
+  }
 }

@@ -68,6 +68,7 @@ import { createArtifactRoutes } from "./artifacts/routes";
 import { ArtifactService } from "./artifacts/service";
 import { ArtifactStore } from "./artifacts/store";
 import { artifactSessionTools } from "./artifacts/tools";
+import { DailyBackups } from "./backups";
 import { CaptainAudit } from "./captain/audit";
 import { CaptainMemory } from "./captain/memory";
 import { repairCaptainToolPin } from "./captain/pin";
@@ -1540,6 +1541,15 @@ export function createProduct(options: {
     warn,
   });
   draftExpirer.start();
+  // A copy of the database a day, as the backup settings say.
+  const dailyBackups = new DailyBackups({
+    dataDir,
+    settings: new SettingStore(db),
+    version: VERSION,
+    timer: options.routines?.timer ?? true,
+    warn,
+  });
+  dailyBackups.start();
 
   const limits = { ...DEFAULT_LIMITS, ...options.artifactLimits };
   const artifactsRoot = join(dataDir, "artifacts");
@@ -1815,6 +1825,7 @@ export function createProduct(options: {
       // The runs stop first: they work through the links and the session host.
       archiver.stop();
       draftExpirer.stop();
+      dailyBackups.stop();
       captainSupervisor.stop();
       await channels.stop();
       await triggerHub.stop();
