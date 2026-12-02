@@ -12,6 +12,8 @@ import {
   headerValue,
   incomplete,
   looksSecret,
+  plainOkLabel,
+  secretLabel,
 } from "./headers-model";
 
 interface Draft {
@@ -199,13 +201,13 @@ export function HeadersEditor(props: {
               />
             </View>
             <ToggleSwitch
-              label={uiText("headerSecret")}
+              label={secretLabel(draft().name)}
               checked={draft().secret}
               onChange={(secret) => patch(draft().id, { secret })}
             />
             <If when={props.plainHttp}>
               <ToggleSwitch
-                label={uiText("headerPlainOk")}
+                label={plainOkLabel(draft().name)}
                 checked={draft().plainOk}
                 onChange={(plainOk) => patch(draft().id, { plainOk })}
               />

@@ -230,6 +230,51 @@ test("a group that is shown again keeps its cards when the host cannot be asked"
   expect(app.shows("Gmail")).toBe(true);
 });
 
+test("a group that is shown again keeps its cards when Composio says it is down", async () => {
+  const app = await open(REMOUNT, DESKTOP);
+  await app.waitFor("text:Gmail");
+  await app.press("label:mode error");
+  await app.press("label:hide group");
+  await app.press("label:show group");
+  // The second answer is the one that says "error": the cards stay as they were.
+  await app.waitFor("text:toolkits:2");
+  expect(app.shows("Gmail")).toBe(true);
+  expect(app.shows("Hacker News")).toBe(true);
+});
+
+test("a group that is shown again keeps an added toolkit when the host cannot say what was added", async () => {
+  const app = await open(REMOUNT, DESKTOP);
+  await app.waitFor("text:Hacker News");
+  await app.press("label:mode added fails");
+  await app.press("label:hide group");
+  await app.press("label:show group");
+  await app.waitFor("text:toolkits:2");
+  expect(app.shows("Hacker News")).toBe(true);
+  expect(app.count("label:Remove")).toBe(1);
+});
+
+test("a group that is shown again keeps its buttons when the host cannot say whether the source is on", async () => {
+  const app = await open(REMOUNT, DESKTOP);
+  await app.waitFor("text:Gmail");
+  await app.press("label:mode status fails");
+  await app.press("label:hide group");
+  await app.press("label:show group");
+  await app.waitFor("text:toolkits:2");
+  expect(app.count("label:Re-authenticate")).toBe(1);
+  expect(app.count("label:Disconnect")).toBe(1);
+});
+
+test("a group that is shown again keeps the names of its cards when the host cannot name them", async () => {
+  const app = await open(REMOUNT, DESKTOP);
+  await app.waitFor("text:Gmail");
+  await app.press("label:mode toolkits fails");
+  await app.press("label:hide group");
+  await app.press("label:show group");
+  await app.waitFor("text:toolkits:2");
+  expect(app.shows("Gmail")).toBe(true);
+  expect(app.shows("Hacker News")).toBe(true);
+});
+
 test("a group that is shown again loses the connected toolkits when there is no key any more", async () => {
   const app = await open(REMOUNT, DESKTOP);
   await app.waitFor("text:Gmail");

@@ -1,5 +1,6 @@
 import type { PluginView } from "@eta/client-contracts";
-import { mount, View } from "nsh";
+import { mount, signal, View } from "nsh";
+import { Label } from "../../src/components";
 import { Plugins } from "../../src/pages/plugins/plugins";
 import { createHost, Host } from "../../src/services/host";
 
@@ -34,6 +35,10 @@ const plugin = (name: string, enabled: boolean): PluginView => ({
 (globalThis as { __calls?: unknown[] }).__calls = [];
 /** What the host would remember after a Cursor sign-in: the format, or null while nothing is set. */
 let tokenHeaderSet: string | null = null;
+let cursorLoginStatuses = 0;
+let slowCursorLogin = false;
+/** How many `cursorLoginStatus` polls the host saw, shown so a test can watch the poll stop. */
+const cursorStatusCalls = signal(0);
 
 function Fixture() {
   const host = createHost();
@@ -159,9 +164,16 @@ function Fixture() {
   const stub = Object.assign(host, {
     call: async (_target: string, method: string, args: unknown) => {
       (globalThis as { __calls?: unknown[] }).__calls?.push([method, args]);
-      if (method === "cursorLoginStart")
+      if (method === "cursorLoginStart") {
+        cursorLoginStatuses = 0;
+        slowCursorLogin =
+          (args as { name?: string }).name === "cursor-new-plugin";
         return { id: "c1", url: "https://cursor.com/loginDeepControl?x=1" };
+      }
       if (method === "cursorLoginStatus") {
+        cursorStatusCalls.update((n) => n + 1);
+        if (slowCursorLogin && cursorLoginStatuses++ === 0)
+          return { state: "waiting" };
         // The browser confirmed: the host saved the credential as a header.
         tokenHeaderSet = "bearer";
         return { state: "done", validForSeconds: 60 * 86400 };
@@ -293,6 +305,7 @@ function Fixture() {
   return (
     <Host.Provider value={stub}>
       <View style={{ flex: 1 }}>
+        <Label>{"cursor-status:" + cursorStatusCalls()}</Label>
         <Plugins onSettings={() => {}} layout="desktop" />
       </View>
     </Host.Provider>
