@@ -419,6 +419,12 @@ export function ModelSelect(props: {
       }
       renderItem={(item) => (
         <View
+          testID={`model-item-${item.index}`}
+          hoverStyle={
+            canHover && !item.disabled
+              ? { backgroundColor: c().selected }
+              : undefined
+          }
           style={{
             ...row,
             flex: 1,
@@ -455,7 +461,11 @@ export function ModelSelect(props: {
             trigger = view;
           }}
           onLayout={rememberTrigger}
-          hoverStyle={canHover ? { borderColor: c().strong } : undefined}
+          hoverStyle={
+            canHover
+              ? { backgroundColor: c().selected, borderColor: c().strong }
+              : undefined
+          }
           focusVisibleStyle={focusRing(c())}
           style={{
             ...row,
