@@ -317,8 +317,12 @@ export function ConversationTimeline(props: {
           each={rows()}
           keyExtractor={(message) => message.id}
           initialScrollAtEnd
-          // Keep following a reply as it grows only while the reader is at the end.
-          maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 2 }}
+          // Keep following a reply as it grows only while the reader is at the end of the latest
+          // rows. Away from them the end of the list is "Load later": a page loaded there goes
+          // behind what the reader sees, it does not carry them past it.
+          maintainVisibleContentPosition={
+            props.hasNewer ? undefined : { autoscrollToBottomThreshold: 2 }
+          }
           // design-value: a virtual list's first guess at a row's height, not a drawn size
           estimatedItemSize={134}
           scrollEventThrottle={onWindows ? 16 : undefined}
