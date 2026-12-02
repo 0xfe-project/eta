@@ -18,6 +18,7 @@ import {
   ResumeCwdError,
   UnsupportedOptionError,
 } from "@botiverse/oar";
+import { StringDecoder } from "node:string_decoder";
 import { scriptedRuntime } from "@botiverse/oar/testing";
 import {
   HOST_MCP_TOKEN_ENV,
@@ -29,8 +30,9 @@ import { MemorySessionStore, SessionManager } from "@eta/server";
 import { describe, expect, it } from "xmas:test";
 import { createOarRuntimes, RUNTIME_IDS } from "../src/index";
 
-const tick = async (ms = 20) =>
-  await new Promise((resolve) => setTimeout(resolve, ms));
+const tick = async (ms = 20): Promise<void> => {
+  await new Promise<void>((resolve) => setTimeout(() => resolve(), ms));
+};
 
 const textOf = (message: AgentMessage): string =>
   "content" in message && Array.isArray(message.content)
@@ -278,10 +280,10 @@ async function callViaBridge(
   });
   const lines: Record<string, unknown>[] = [];
   const waiters: ((msg: Record<string, unknown>) => void)[] = [];
-  const decoder = new TextDecoder();
+  const decoder = new StringDecoder("utf8");
   let buffer = "";
   child.stdout.on("data", (chunk: Uint8Array) => {
-    buffer += decoder.decode(chunk, { stream: true });
+    buffer += decoder.write(chunk);
     for (let nl = buffer.indexOf("\n"); nl >= 0; nl = buffer.indexOf("\n")) {
       const line = buffer.slice(0, nl).trim();
       buffer = buffer.slice(nl + 1);

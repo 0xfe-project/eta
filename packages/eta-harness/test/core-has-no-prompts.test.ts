@@ -76,12 +76,10 @@ describe("core", () => {
         JSON.stringify(taskReminderMessage()),
       ],
     ];
-    for (const [what, marker, shipped] of markers) {
-      expect(marker.length, `${what} marker is empty`).toBeGreaterThan(8);
-      expect(shipped, `the harness no longer ships ${what}`).toContain(marker);
-      expect(corpus.includes(marker), `core must not contain ${what}`).toBe(
-        false,
-      );
+    for (const [, marker, shipped] of markers) {
+      expect(marker.length).toBeGreaterThan(8);
+      expect(shipped).toContain(marker);
+      expect(corpus.includes(marker)).toBe(false);
     }
   });
 });

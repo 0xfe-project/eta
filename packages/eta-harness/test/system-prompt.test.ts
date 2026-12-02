@@ -91,7 +91,7 @@ describe("the composer", () => {
     expect(registered).toContain("esmrun");
     expect(registered).toContain("ask_user");
     for (const tool of registered)
-      expect(DEFAULT_SYSTEM_PROMPT, tool).toMatch(new RegExp(`\\b${tool}\\b`));
+      expect(DEFAULT_SYSTEM_PROMPT).toMatch(new RegExp(`\\b${tool}\\b`));
     // The tools the realm replaced are gone from it.
     for (const tool of ["bash", "update_state", "check_state", "Agent"])
       expect(DEFAULT_SYSTEM_PROMPT).not.toMatch(new RegExp(`\\b${tool}\\b`));

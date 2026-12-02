@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "xmas:test";
 import { publicModelMetadata } from "../src/providers/metadata";
 
 const catalog = {
@@ -46,15 +46,12 @@ describe("public model metadata", () => {
         },
       ],
     });
-    expect(send).toHaveBeenCalledExactlyOnceWith(
-      "https://models.dev/api.json",
-      {
-        headers: { Accept: "application/json" },
-        credentials: "omit",
-        redirect: "error",
-        signal: expect.any(AbortSignal),
-      },
-    );
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith("https://models.dev/api.json", {
+      headers: { Accept: "application/json" },
+      redirect: "error",
+      signal: expect.any(AbortSignal),
+    });
   });
   it.each([
     { kind: "openai-compatible", baseUrl: "https://proxy.example/v1" },

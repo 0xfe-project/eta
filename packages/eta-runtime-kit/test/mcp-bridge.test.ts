@@ -20,7 +20,9 @@ import {
   runMcpBridge,
 } from "../src/index";
 
-function createLineReader(stream: NodeJS.ReadableStream) {
+function createLineReader(stream: {
+  on(event: "data", listener: (chunk: string | Buffer) => void): unknown;
+}) {
   const queue: string[] = [];
   const waiters: ((line: string) => void)[] = [];
   let buffer = "";
@@ -303,7 +305,7 @@ describe("stdio ↔ HTTP MCP bridge", () => {
     const fakeFetch: NonNullable<
       Parameters<typeof runMcpBridge>[0]
     >["fetch"] = async () => {
-      const stream = new ReadableStream<Uint8Array>({
+      const stream = new ReadableStream<Uint8Array<ArrayBuffer>>({
         start(controller) {
           const encoder = new TextEncoder();
           controller.enqueue(
@@ -352,7 +354,9 @@ describe("stdio ↔ HTTP MCP bridge", () => {
         name: "delayed",
         inputSchema: { type: "object", properties: {} },
         handler: async () => {
-          await new Promise((resolve) => setTimeout(resolve, 60));
+          await new Promise<void>((resolve) => {
+            setTimeout(() => resolve(), 60);
+          });
           return "finished";
         },
       },
@@ -861,7 +865,7 @@ describe("stdio ↔ HTTP MCP bridge", () => {
     }
   });
 
-  it.runIf(process.platform === "win32")(
+  it.if(process.platform === "win32")(
     "exec mode launches Windows .cmd/.bat and extensionless PATH shims safely without shell injection",
     async () => {
       const dir = mkdtempSync(join(tmpdir(), "eta-mcp-bridge-win "));
@@ -985,7 +989,7 @@ describe("stdio ↔ HTTP MCP bridge", () => {
     },
   );
 
-  it.runIf(process.platform === "win32")(
+  it.if(process.platform === "win32")(
     "exec mode ignores extensionless files in cwd and earlier PATH dirs and falls back when COMSPEC is empty",
     async () => {
       const rootDir = mkdtempSync(join(tmpdir(), "eta-mcp-bridge-win-shadow-"));

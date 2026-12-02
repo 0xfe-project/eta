@@ -7,7 +7,7 @@
  * Each library is opened on first use, so this module loads anywhere. Every layout below is the
  * 64-bit one: there is no other Windows build.
  */
-import type { FFIFunction, Library, Pointer } from "bun:ffi";
+import type { FFIFunction, Library, Pointer, TypedArray } from "./bun-ffi";
 import { Buffer } from "node:buffer";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,7 +20,7 @@ import {
   FFIType,
   read,
   toArrayBuffer,
-} from "bun:ffi";
+} from "./bun-ffi";
 
 const { i32, ptr, u32 } = FFIType;
 
@@ -251,7 +251,7 @@ int call_int(void *f, unsigned int *code, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4
 }
 `;
 
-type Arg = number | Pointer | null | NodeJS.TypedArray;
+type Arg = number | Pointer | null | TypedArray;
 type Native = (...args: never[]) => unknown;
 
 /** Where a `dlopen`ed function is: Bun puts it on the function, and its types leave it out. */

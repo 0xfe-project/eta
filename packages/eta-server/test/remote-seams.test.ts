@@ -20,6 +20,7 @@ import { MemorySessionStore } from "../src/memory-store";
 import { assembleServer } from "../src/server";
 import { serveWire } from "../src/transport";
 import { WireService } from "../src/wire-service";
+import { openClientWebSocket } from "./helpers/ws-client";
 
 const roots: string[] = [];
 const stops: (() => void | Promise<void>)[] = [];
@@ -178,9 +179,9 @@ describe("a WebSocket route besides /ws", () => {
   }
 
   function dial(port: number, headers: Record<string, string>) {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/peer`, {
+    const socket = openClientWebSocket(`ws://127.0.0.1:${port}/peer`, {
       headers,
-    } as never);
+    });
     const received: string[] = [];
     socket.addEventListener("message", (event) =>
       received.push(String(event.data)),
@@ -199,7 +200,7 @@ describe("a WebSocket route besides /ws", () => {
     const started = Date.now();
     while (!predicate()) {
       if (Date.now() - started > 3_000) throw new Error("timed out");
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await new Promise<void>((resolve) => setTimeout(() => resolve(), 5));
     }
   };
 
@@ -269,7 +270,7 @@ describe("an assembled server", () => {
       },
     });
     stops.push(() => server.close());
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 20));
     const outcome = await server.wire.dispatch(
       {
         op: "call",

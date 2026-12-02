@@ -4,6 +4,7 @@
  * npm's `_npx` cache.
  */
 import type { ChildProcess } from "node:child_process";
+import type { ProcessEnv } from "node:process";
 import type { LaunchCommand, ResolverEnv } from "./shared";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -117,7 +118,7 @@ export function parseNpmExecArgs(args: string[]): ParsedInvocation | null {
 
 let npmCacheDirMemo: string | null | undefined;
 
-function defaultNpmCacheDir(env: NodeJS.ProcessEnv): string | undefined {
+function defaultNpmCacheDir(env: ProcessEnv): string | undefined {
   if (env.NPM_CONFIG_CACHE) return env.NPM_CONFIG_CACHE;
   if (npmCacheDirMemo === undefined) {
     try {
@@ -209,7 +210,7 @@ async function warmNpmCache(
       finish();
     }
     timer = setTimeout(stop, WARM_TIMEOUT_MS);
-    timer.unref();
+    (timer as unknown as { unref?: () => void }).unref?.();
     signal?.addEventListener("abort", stop, { once: true });
     child.on("close", finish);
     child.on("error", finish);

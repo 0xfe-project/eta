@@ -51,6 +51,7 @@ export interface AcpCatalogOptions {
   /** How long an agent may take to answer each step. Default twenty seconds. */
   timeoutMs?: number;
   warn?: (message: string) => void;
+  removeDir?: typeof rmSync;
 }
 
 function timed<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
@@ -71,6 +72,7 @@ export class AcpCatalog {
   readonly #ttlMs: number;
   readonly #timeoutMs: number;
   readonly #warn: (message: string) => void;
+  readonly #removeDir: typeof rmSync;
   readonly #entries = new Map<string, Entry>();
   readonly #inflight = new Map<string, Promise<Entry>>();
 
@@ -79,6 +81,7 @@ export class AcpCatalog {
     this.#ttlMs = options.ttlMs ?? 5 * 60_000;
     this.#timeoutMs = options.timeoutMs ?? 20_000;
     this.#warn = options.warn ?? (() => undefined);
+    this.#removeDir = options.removeDir ?? rmSync;
   }
 
   /** The models last seen for an agent; none before anything was seen. */
@@ -310,7 +313,7 @@ export class AcpCatalog {
       await process?.stop().catch(() => undefined);
       // The directory is only a place to stand: failing to remove it must not change the answer.
       try {
-        rmSync(scratch, { recursive: true, force: true });
+        this.#removeDir(scratch, { recursive: true, force: true });
       } catch (error) {
         this.#warn(
           `[eta-runtime-acp] ${agent.id}: could not remove ${scratch}: ${messageOf(error)}`,

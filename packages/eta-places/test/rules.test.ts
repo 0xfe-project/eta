@@ -125,7 +125,7 @@ describe("a Windows machine's paths", () => {
 
       "lpt1",
     ])
-      expect(win.validName(name), name).toBe(false);
+      expect(win.validName(name)).toBe(false);
     expect(win.validName("console")).toBe(true);
   });
 

@@ -16,6 +16,7 @@
  * times without getting there, it puts the old file back and exits for the old one to start. A
  * build that cannot start at all is caught before the swap, by the trial run.
  */
+import type { ProcessEnv } from "node:process";
 import type {
   DaemonAsset,
   DaemonInstall,
@@ -30,11 +31,10 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { chmod, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, join } from "node:path";
 import process from "node:process";
-import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import { DAEMON_DOWNLOAD_PATH } from "@eta/client-contracts";
 import { dropStaged, previousPath, stagedPath, swapIn, tryBuild } from "./swap";
@@ -58,7 +58,7 @@ export function daemonPlatform(): DaemonPlatform {
  * starts: systemd an `INVOCATION_ID`, launchd the job's label as `XPC_SERVICE_NAME`.
  */
 export function installKind(
-  env: NodeJS.ProcessEnv = process.env,
+  env: ProcessEnv = process.env,
   execPath: string = process.execPath,
 ): DaemonInstall {
   if (basename(execPath).startsWith("bun")) return "source";
@@ -155,7 +155,13 @@ async function download(
       reason: `what ${machine} downloaded from ${asset.url} is not the primary's daemon (sha256 ${digest}, expected ${asset.sha256})`,
     };
   try {
-    return { bytes: await promisify(gunzip)(packed) };
+    const uncompressed = await new Promise<Uint8Array>((resolve, reject) => {
+      gunzip(packed, (err, out) => {
+        if (err) reject(err);
+        else resolve(out);
+      });
+    });
+    return { bytes: uncompressed };
   } catch (error) {
     return {
       reason: `${asset.url} did not unpack: ${error instanceof Error ? error.message : String(error)}`,
@@ -210,7 +216,8 @@ export async function upgrade(
 
   const staged = stagedPath(execPath);
   try {
-    await writeFile(staged, bytes, { mode: 0o755 });
+    await writeFile(staged, bytes);
+    await chmod(staged, 0o755);
     const says = await tryBuild(staged, ["version"]);
     if (says !== wanted.version)
       throw new Error(
@@ -230,9 +237,8 @@ export async function upgrade(
     previous: previousPath(execPath),
     starts: 0,
   };
-  await writeFile(markerPath(options.dataDir), JSON.stringify(marker), {
-    mode: 0o600,
-  });
+  await writeFile(markerPath(options.dataDir), JSON.stringify(marker));
+  await chmod(markerPath(options.dataDir), 0o600);
   return { ok: true };
 }
 

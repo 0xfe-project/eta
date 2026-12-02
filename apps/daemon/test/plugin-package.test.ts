@@ -312,7 +312,7 @@ describe("skills", () => {
 describe("mcp.json", () => {
   const withSkill = { "skills/a/SKILL.md": skill("a") };
 
-  it.each([
+  it.each<[string, unknown]>([
     ["invalid JSON", "{"],
     ["no $schema", { mcpServers: {} }],
     ["an unknown $schema", { $schema: "x", mcpServers: {} }],
@@ -366,7 +366,7 @@ describe("mcp.json", () => {
     return loaded.reports.join("\n");
   };
 
-  it.each([
+  it.each<[string, unknown, string]>([
     ["no type", { command: "x" }, "unknown type"],
     ["an unknown type", { type: "ws", url: "https://x" }, "unknown type"],
     ["an unknown field", { ...stdio, restart: true }, "unknown field restart"],

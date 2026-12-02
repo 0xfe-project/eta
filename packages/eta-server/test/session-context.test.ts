@@ -13,10 +13,84 @@ import { emptyUsage, kernelEmit, kernelOn, withUsageEvidence } from "@eta/core";
 import { setValue, value } from "@eta/core/storage";
 import { fakeModels } from "@eta/core/testing";
 import { JsonlStorage } from "@eta/storage-jsonl";
-import { expect, it, vi } from "vitest";
+import { expect, it, vi } from "xmas:test";
 import { FileSessionStore, JOURNAL_FILE } from "../src/file-store";
 import { SessionManager } from "../src/manager";
 import { MemorySessionStore } from "../src/memory-store";
+
+interface FakeTimers {
+  advanceBy: (ms: number) => Promise<void>;
+  restore: () => void;
+}
+
+function createFakeTimers(): FakeTimers {
+  const realDateNow = Date.now;
+  let now = realDateNow();
+  let nextId = 1;
+  const timers = new Map<number, { fn: () => void; at: number }>();
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+
+  Date.now = () => now;
+  globalThis.setTimeout = (<TArgs extends unknown[]>(
+    callback: (...args: TArgs) => void,
+    delay?: number,
+    ...args: TArgs
+  ): number => {
+    const frames = (new Error().stack ?? "")
+      .split("\n")
+      .filter((line) => line.includes("at "));
+    // Preserve xmas:test's own internal per-test timeout wrapper.
+    if (frames[1]?.includes("(<input>:")) {
+      return realSetTimeout(callback, delay, ...args);
+    }
+    const id = nextId++;
+    timers.set(id, {
+      fn: () => callback(...args),
+      at: now + Math.max(0, Number(delay) || 0),
+    });
+    return id;
+  }) as typeof globalThis.setTimeout;
+
+  globalThis.clearTimeout = ((handle?: number | null): void => {
+    if (handle == null) return;
+    if (!timers.delete(handle)) realClearTimeout(handle);
+  }) as typeof globalThis.clearTimeout;
+
+  const flushMicrotasks = async (): Promise<void> => {
+    for (let i = 0; i < 16; i++) await Promise.resolve();
+  };
+
+  return {
+    advanceBy: async (ms: number): Promise<void> => {
+      await flushMicrotasks();
+      const target = now + ms;
+      for (;;) {
+        let nextEntry: [number, { fn: () => void; at: number }] | undefined;
+        for (const entry of timers.entries()) {
+          if (entry[1].at > target) continue;
+          if (nextEntry === undefined || entry[1].at < nextEntry[1].at) {
+            nextEntry = entry;
+          }
+        }
+        if (nextEntry === undefined) break;
+        const [id, timer] = nextEntry;
+        timers.delete(id);
+        now = timer.at;
+        timer.fn();
+        await flushMicrotasks();
+      }
+      now = target;
+      await flushMicrotasks();
+    },
+    restore: (): void => {
+      timers.clear();
+      Date.now = realDateNow;
+      globalThis.setTimeout = realSetTimeout;
+      globalThis.clearTimeout = realClearTimeout;
+    },
+  };
+}
 
 it("estimates managed history against the resolved model and clears it at model and compaction boundaries", async () => {
   const fake = fakeModels([]);
@@ -92,8 +166,8 @@ it("reopens the per-field ledger, preserving explicit zeros and treating older n
 
 /** Drives one generation through the frames a provider stream emits, on a clock the test sets. */
 async function scriptedGeneration() {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(0);
+  let now = 0;
+  const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
   const manager = new SessionManager({
     store: new MemorySessionStore(),
     modelsFor: () => fakeModels([]),
@@ -112,7 +186,7 @@ async function scriptedGeneration() {
       timestamp: 0,
     }) satisfies AssistantMessage;
   const frame = (at: number, text: string) => {
-    vi.setSystemTime(at);
+    now = at;
     const partial = message(text);
     emit("message:update", {
       runId: "r",
@@ -132,75 +206,91 @@ async function scriptedGeneration() {
     start,
     frame,
     end(at: number, text: string, usage: Usage) {
-      vi.setSystemTime(at);
+      now = at;
       emit("message:end", { runId: "r", message: message(text, usage) });
     },
     rate: () => session.view.snapshot().sections.rate as GenerationRate | null,
-    async [Symbol.asyncDispose]() {
-      vi.useRealTimers();
+    async close() {
+      nowSpy.mockRestore();
       await manager.closeAll();
     },
   };
 }
 
 it("shows a first estimate a quarter second after the first output", async () => {
-  await using run = await scriptedGeneration();
-  run.frame(0, "a".repeat(4));
-  run.frame(249, "a".repeat(40));
-  expect(run.rate()).toBeNull();
-  // 10 estimated tokens 250 ms after the first output.
-  run.frame(250, "a".repeat(40));
-  expect(run.rate()).toEqual({ tokensPerSec: 40, basis: "estimate" });
+  const run = await scriptedGeneration();
+  try {
+    run.frame(0, "a".repeat(4));
+    run.frame(249, "a".repeat(40));
+    expect(run.rate()).toBeNull();
+    // 10 estimated tokens 250 ms after the first output.
+    run.frame(250, "a".repeat(40));
+    expect(run.rate()).toEqual({ tokensPerSec: 40, basis: "estimate" });
+  } finally {
+    await run.close();
+  }
 });
 
 it("waits as long as an estimate's own window before the next, at most a second", async () => {
-  await using run = await scriptedGeneration();
-  run.frame(0, "a".repeat(4));
-  run.frame(250, "a".repeat(200));
-  expect(run.rate()).toEqual({ tokensPerSec: 200, basis: "estimate" });
-  run.frame(499, "a".repeat(396));
-  expect(run.rate()).toEqual({ tokensPerSec: 200, basis: "estimate" });
-  run.frame(500, "a".repeat(600));
-  expect(run.rate()).toEqual({ tokensPerSec: 300, basis: "estimate" });
-  run.frame(999, "a".repeat(1000));
-  expect(run.rate()).toEqual({ tokensPerSec: 300, basis: "estimate" });
-  run.frame(1000, "a".repeat(1000));
-  expect(run.rate()).toEqual({ tokensPerSec: 250, basis: "estimate" });
-  run.frame(1999, "a".repeat(1600));
-  expect(run.rate()).toEqual({ tokensPerSec: 250, basis: "estimate" });
-  run.frame(2000, "a".repeat(1600));
-  expect(run.rate()).toEqual({ tokensPerSec: 200, basis: "estimate" });
-  run.frame(2999, "a".repeat(2000));
-  expect(run.rate()).toEqual({ tokensPerSec: 200, basis: "estimate" });
-  run.frame(3000, "a".repeat(2400));
-  expect(run.rate()).toEqual({ tokensPerSec: 200, basis: "estimate" });
-  // 450 reported output tokens over the three seconds from first to last output.
-  run.end(3000, "a".repeat(2400), { ...emptyUsage(), output: 450 });
-  expect(run.rate()).toEqual({ tokensPerSec: 150, basis: "measured" });
+  const run = await scriptedGeneration();
+  try {
+    run.frame(0, "a".repeat(4));
+    run.frame(250, "a".repeat(200));
+    expect(run.rate()).toEqual({ tokensPerSec: 200, basis: "estimate" });
+    run.frame(499, "a".repeat(396));
+    expect(run.rate()).toEqual({ tokensPerSec: 200, basis: "estimate" });
+    run.frame(500, "a".repeat(600));
+    expect(run.rate()).toEqual({ tokensPerSec: 300, basis: "estimate" });
+    run.frame(999, "a".repeat(1000));
+    expect(run.rate()).toEqual({ tokensPerSec: 300, basis: "estimate" });
+    run.frame(1000, "a".repeat(1000));
+    expect(run.rate()).toEqual({ tokensPerSec: 250, basis: "estimate" });
+    run.frame(1999, "a".repeat(1600));
+    expect(run.rate()).toEqual({ tokensPerSec: 250, basis: "estimate" });
+    run.frame(2000, "a".repeat(1600));
+    expect(run.rate()).toEqual({ tokensPerSec: 200, basis: "estimate" });
+    run.frame(2999, "a".repeat(2000));
+    expect(run.rate()).toEqual({ tokensPerSec: 200, basis: "estimate" });
+    run.frame(3000, "a".repeat(2400));
+    expect(run.rate()).toEqual({ tokensPerSec: 200, basis: "estimate" });
+    // 450 reported output tokens over the three seconds from first to last output.
+    run.end(3000, "a".repeat(2400), { ...emptyUsage(), output: 450 });
+    expect(run.rate()).toEqual({ tokensPerSec: 150, basis: "measured" });
+  } finally {
+    await run.close();
+  }
 });
 
 it("shows no rate when a generation starts until its first estimate", async () => {
-  await using run = await scriptedGeneration();
-  run.frame(0, "a".repeat(4));
-  run.frame(2000, "a".repeat(800));
-  run.end(2000, "a".repeat(800), { ...emptyUsage(), output: 100 });
-  expect(run.rate()).toEqual({ tokensPerSec: 50, basis: "measured" });
-  // The next generation of the turn drops the last one's rate rather than showing it as its own.
-  run.start();
-  expect(run.rate()).toBeNull();
-  run.frame(3000, "a".repeat(4));
-  run.frame(3249, "a".repeat(40));
-  expect(run.rate()).toBeNull();
-  run.frame(3250, "a".repeat(200));
-  expect(run.rate()).toEqual({ tokensPerSec: 200, basis: "estimate" });
+  const run = await scriptedGeneration();
+  try {
+    run.frame(0, "a".repeat(4));
+    run.frame(2000, "a".repeat(800));
+    run.end(2000, "a".repeat(800), { ...emptyUsage(), output: 100 });
+    expect(run.rate()).toEqual({ tokensPerSec: 50, basis: "measured" });
+    // The next generation of the turn drops the last one's rate rather than showing it as its own.
+    run.start();
+    expect(run.rate()).toBeNull();
+    run.frame(3000, "a".repeat(4));
+    run.frame(3249, "a".repeat(40));
+    expect(run.rate()).toBeNull();
+    run.frame(3250, "a".repeat(200));
+    expect(run.rate()).toEqual({ tokensPerSec: 200, basis: "estimate" });
+  } finally {
+    await run.close();
+  }
 });
 
 it("keeps an ended generation an estimate when the provider reports no output", async () => {
-  await using run = await scriptedGeneration();
-  run.frame(0, "a".repeat(4));
-  run.frame(2000, "a".repeat(800));
-  run.end(2000, "a".repeat(800), emptyUsage());
-  expect(run.rate()).toEqual({ tokensPerSec: 100, basis: "estimate" });
+  const run = await scriptedGeneration();
+  try {
+    run.frame(0, "a".repeat(4));
+    run.frame(2000, "a".repeat(800));
+    run.end(2000, "a".repeat(800), emptyUsage());
+    expect(run.rate()).toEqual({ tokensPerSec: 100, basis: "estimate" });
+  } finally {
+    await run.close();
+  }
 });
 
 function deferred<T>() {
@@ -316,7 +406,7 @@ async function readFromDisk(path: string) {
 }
 
 it("publishes the final coalesced record only after an independent journal can read it", async () => {
-  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  const fakeTimers = createFakeTimers();
   const started = deferred<RunDelegateContext>();
   const finish = deferred<void>();
   let runs = 0;
@@ -342,14 +432,14 @@ it("publishes the final coalesced record only after an independent journal can r
     expect(await readFromDisk(host.path)).toBeUndefined();
 
     sample(context, 135_000);
-    await vi.advanceTimersByTimeAsync(5000);
+    await fakeTimers.advanceBy(5000);
     await host.session.journaling.flush();
     expect((await readFromDisk(host.path))?.reading.used).toBe(135_000);
     const storage = await host.storage;
     const commits = vi.spyOn(storage, "commit");
-    await vi.advanceTimersByTimeAsync(100);
+    await fakeTimers.advanceBy(100);
     sample(context, 139_000);
-    await vi.advanceTimersByTimeAsync(100);
+    await fakeTimers.advanceBy(100);
     sample(context, 139_000);
     const final = host.read();
     expect(final).toMatchObject({ observation: "live", runId: context.runId });
@@ -367,7 +457,7 @@ it("publishes the final coalesced record only after an independent journal can r
       );
     expect(valueWrites()).toHaveLength(1);
     await host.session.journaling.flush(context.runId);
-    await vi.advanceTimersByTimeAsync(5000);
+    await fakeTimers.advanceBy(5000);
     const previous = { ...final, observation: "last-observed" };
     await host.session.journaling.flush();
     expect(valueWrites()).toHaveLength(1);
@@ -388,7 +478,7 @@ it("publishes the final coalesced record only after an independent journal can r
   } finally {
     finish.signal();
     await host.stop();
-    vi.useRealTimers();
+    fakeTimers.restore();
   }
 });
 

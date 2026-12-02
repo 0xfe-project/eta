@@ -309,10 +309,7 @@ export function storageContract(
     if (options.persistent === true) {
       it("survives a reopen: everything committed is readable by a fresh handle", async () => {
         const handle = await factory();
-        expect(
-          handle.reopen,
-          `${name}: a persistent backend must provide reopen()`,
-        ).toBeDefined();
+        expect(handle.reopen).toBeDefined();
         await handle.storage.commit([
           { kind: "entry", entry: messageEntry("d", "survive me") },
         ]);

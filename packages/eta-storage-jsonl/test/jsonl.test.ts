@@ -562,7 +562,9 @@ describe("jsonlStorage — lifecycle", () => {
       ...args: unknown[]
     ) {
       const lag = Math.max(0, 5 - calls++) * 4;
-      await new Promise((resolve) => setTimeout(resolve, lag));
+      await new Promise<void>((resolve) => {
+        setTimeout(() => resolve(), lag);
+      });
       if (!written.has(this)) {
         written.add(this);
         const origClose = this.close.bind(this);

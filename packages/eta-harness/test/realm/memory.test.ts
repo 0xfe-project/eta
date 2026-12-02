@@ -1,14 +1,12 @@
 /**
- * MEMORY.md read/write. Runs under vitest (the package script), `bun test`
- * and `node --test`: the runner is picked at load time and every assertion
- * goes through node:assert, which all three accept.
+ * MEMORY.md read/write.
  */
 
-import type * as NodeTest from "xmas:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { afterEach, beforeEach, describe, it } from "xmas:test";
 import {
   createMemoryModule,
   MEMORY_SECTIONS,
@@ -16,12 +14,6 @@ import {
   parseMemoryFile,
   serializeMemoryFile,
 } from "../../src/realm/memory";
-
-const { afterEach, beforeEach, describe, it } = (
-  process.env.VITEST === undefined
-    ? await import("node:test")
-    : await import("vitest")
-) as Pick<typeof NodeTest, "afterEach" | "beforeEach" | "describe" | "it">;
 
 let dir = "";
 let file = "";

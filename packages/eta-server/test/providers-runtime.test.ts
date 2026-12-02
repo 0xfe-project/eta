@@ -19,6 +19,7 @@ import {
 } from "../src/providers/catalog";
 import { discoverModels } from "../src/providers/discovery";
 import { buildModels, buildProvider } from "../src/providers/runtime";
+import { startHttpEndpoint } from "./helpers/http-server";
 
 /** A provider that speaks to a test server, so the request it builds can be inspected. */
 function localProvider(
@@ -37,22 +38,18 @@ function localProvider(
 describe("building the model layer", () => {
   it("sends a manually configured unknown ID and reports the upstream rejection", async () => {
     const requests: unknown[] = [];
-    const endpoint = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      async fetch(request) {
-        requests.push(await request.json());
-        return Response.json(
-          {
-            error: {
-              message: "unknown model from test endpoint",
-              type: "invalid_request_error",
-              code: "model_not_found",
-            },
+    const endpoint = await startHttpEndpoint(async (request) => {
+      requests.push(await request.json());
+      return Response.json(
+        {
+          error: {
+            message: "unknown model from test endpoint",
+            type: "invalid_request_error",
+            code: "model_not_found",
           },
-          { status: 404 },
-        );
-      },
+        },
+        { status: 404 },
+      );
     });
     try {
       const { models } = await buildModels([
@@ -79,21 +76,17 @@ describe("building the model layer", () => {
     // [OI]'s four-field function definition reject the key itself, not its value:
     // a strict key costs every tool a 400 (Gemini's FunctionDeclaration).
     const requests: { tools?: { function?: Record<string, unknown> }[] }[] = [];
-    const endpoint = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      async fetch(request) {
-        requests.push((await request.json()) as (typeof requests)[number]);
-        return Response.json(
-          {
-            error: {
-              message: "stop after the body",
-              type: "invalid_request_error",
-            },
+    const endpoint = await startHttpEndpoint(async (request) => {
+      requests.push((await request.json()) as (typeof requests)[number]);
+      return Response.json(
+        {
+          error: {
+            message: "stop after the body",
+            type: "invalid_request_error",
           },
-          { status: 400 },
-        );
-      },
+        },
+        { status: 400 },
+      );
     });
     try {
       const { models } = await buildModels([
@@ -175,24 +168,20 @@ describe("building the model layer", () => {
 
   it("talks to a provider that has no key at all, for a local endpoint", async () => {
     const authorizations: (string | null)[] = [];
-    const endpoint = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      async fetch(request) {
-        authorizations.push(request.headers.get("authorization"));
-        await request.json();
-        const chunk = (delta: unknown, finish: string | null = null) =>
-          `data: ${JSON.stringify({
-            id: "chatcmpl-1",
-            object: "chat.completion.chunk",
-            model: "m1",
-            choices: [{ index: 0, delta, finish_reason: finish }],
-          })}\n\n`;
-        return new Response(
-          `${chunk({ role: "assistant", content: "hello" })}${chunk({}, "stop")}data: [DONE]\n\n`,
-          { headers: { "content-type": "text/event-stream" } },
-        );
-      },
+    const endpoint = await startHttpEndpoint(async (request) => {
+      authorizations.push(request.headers.get("authorization"));
+      await request.json();
+      const chunk = (delta: unknown, finish: string | null = null) =>
+        `data: ${JSON.stringify({
+          id: "chatcmpl-1",
+          object: "chat.completion.chunk",
+          model: "m1",
+          choices: [{ index: 0, delta, finish_reason: finish }],
+        })}\n\n`;
+      return new Response(
+        `${chunk({ role: "assistant", content: "hello" })}${chunk({}, "stop")}data: [DONE]\n\n`,
+        { headers: { "content-type": "text/event-stream" } },
+      );
     });
     try {
       const { models, failed } = await buildModels([
@@ -472,7 +461,7 @@ describe("every kind's request settings", () => {
   // Every kind MODEL_SOURCES has, so a kind added without a row fails as its own case.
   it.each(Object.keys(MODEL_SOURCES))("%s", async (kind) => {
     const expected = golden[kind as ProviderKind];
-    expect(expected, `no golden row for ${kind}`).toBeDefined();
+    expect(expected).toBeDefined();
     const provider = await buildProvider({
       id: "p",
       kind: kind as ProviderKind,

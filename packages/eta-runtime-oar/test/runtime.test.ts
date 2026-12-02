@@ -61,8 +61,22 @@ const rejection = (reason: string) =>
   ({ kind: "rejected", code: "no_active_turn", reason }) as never;
 const acceptance = { kind: "accepted" } as never;
 
-const tick = async (ms = 20) =>
-  await new Promise((resolve) => setTimeout(resolve, ms));
+const tick = async (ms = 20): Promise<void> => {
+  await new Promise<void>((resolve) => setTimeout(() => resolve(), ms));
+};
+
+async function pollUntil<T>(
+  read: () => T,
+  expected: T,
+  timeoutMs = 2_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (read() === expected) return;
+    await tick(10);
+  }
+  expect(read()).toBe(expected);
+}
 
 function setup(
   turn: (turn: ScriptedTurn) => void | Promise<void>,
@@ -288,7 +302,7 @@ describe("compacting an external runtime's context", () => {
       ...options,
     });
 
-  it.each([
+  it.each<[object, { outcome: string; reason?: string }]>([
     [{ kind: "completed" }, { outcome: "completed" }],
     [{ kind: "aborted" }, { outcome: "aborted" }],
     [
@@ -667,14 +681,13 @@ describe("a session on an external runtime", () => {
   it("steers the turn in flight", async () => {
     let steered: readonly string[] = [];
     const { manager } = setup(async (turn) => {
-      for (let i = 0; i < 100 && turn.steered.length === 0; i++)
-        await new Promise((resolve) => setTimeout(resolve, 10));
+      for (let i = 0; i < 100 && turn.steered.length === 0; i++) await tick(10);
       steered = turn.steered;
       turn.say("heard");
     });
     const managed = await manager.create({ cwd: "/work", runtime: "claude" });
     const running = run(managed, "start");
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await tick(50);
     managed.session.kernel.steer("and this");
     expect((await running).status).toBe("completed");
     expect(steered).toEqual(["and this"]);
@@ -991,7 +1004,7 @@ describe("a session on an external runtime", () => {
     const member = await manager.create({ cwd: "/work", runtime: "claude" });
     try {
       const running = run(member, "context");
-      await expect.poll(() => prompts.length).toBe(1);
+      await pollUntil(() => prompts.length, 1);
       say({
         kind: "usage",
         usage: {
@@ -1034,7 +1047,7 @@ describe("a session on an external runtime", () => {
       const member = await manager.create({ cwd: "/work", runtime: runtimeId });
       try {
         const running = run(member, "context");
-        await expect.poll(() => prompts.length).toBe(1);
+        await pollUntil(() => prompts.length, 1);
         say({ kind: "turn_active" });
         say({
           kind: "usage",
@@ -1072,7 +1085,7 @@ describe("a session on an external runtime", () => {
     const view = () => member.session.view.snapshot().sections;
     try {
       const running = run(member, "context");
-      await expect.poll(() => prompts.length).toBe(1);
+      await pollUntil(() => prompts.length, 1);
       say({ kind: "turn_active", spanId: "native-turn" });
       say({ kind: "text_delta", text: "ok" });
       const sample = (

@@ -44,6 +44,17 @@ export type AskObserver = (
   payload: AskPayload,
 ) => void;
 
+function unrefTimer(handle: unknown): void {
+  if (
+    typeof handle === "object" &&
+    handle !== null &&
+    "unref" in handle &&
+    typeof handle.unref === "function"
+  ) {
+    (handle.unref as () => void)();
+  }
+}
+
 export class AskRegistry {
   private readonly pending = new Map<string, PendingAsk>();
   private readonly deadlines = new Map<string, number>();
@@ -93,7 +104,7 @@ export class AskRegistry {
           { kind: "none" },
           "expired",
         );
-        timer.unref?.();
+        unrefTimer(timer);
         this.deadlines.set(payload.questionId, Date.now() + options.timeoutMs);
       }
       options.signal?.addEventListener("abort", onAbort, { once: true });

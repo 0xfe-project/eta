@@ -47,7 +47,9 @@ describe("execution modes", () => {
   it("parallel starts every call together", async () => {
     const order: string[] = [];
     const sleep = (ms: number) =>
-      new Promise((resolve) => setTimeout(resolve, ms));
+      new Promise<void>((resolve) => {
+        setTimeout(() => resolve(), ms);
+      });
     const tools: KernelTool[] = [
       {
         name: "slow",
@@ -90,7 +92,9 @@ describe("execution modes", () => {
   it("sequential runs one call to completion before starting the next", async () => {
     const order: string[] = [];
     const sleep = (ms: number) =>
-      new Promise((resolve) => setTimeout(resolve, ms));
+      new Promise<void>((resolve) => {
+        setTimeout(() => resolve(), ms);
+      });
     const tools: KernelTool[] = [
       {
         name: "first",
@@ -128,7 +132,9 @@ describe("execution modes", () => {
 
   it("records results in call order even when they finish out of order", async () => {
     const sleep = (ms: number) =>
-      new Promise((resolve) => setTimeout(resolve, ms));
+      new Promise<void>((resolve) => {
+        setTimeout(() => resolve(), ms);
+      });
     const tools: KernelTool[] = [
       {
         name: "slow",

@@ -9,6 +9,49 @@
 import type { IPty } from "node-pty";
 import { createRequire } from "node:module";
 import process from "node:process";
+import { StringDecoder } from "node:string_decoder";
+
+/**
+ * Narrow boundary for Bun's POSIX PTY (`Bun.spawn(..., { terminal })`), pending Xmas.JS PTY support.
+ * Only called on non-Windows hosts inside `openPosix`.
+ */
+interface BunPtyHandle {
+  write(data: string): void;
+  resize(cols: number, rows: number): void;
+  close(): void;
+}
+
+interface BunPtyProcess {
+  readonly terminal?: BunPtyHandle | null;
+  readonly exited: Promise<number>;
+  kill(signal?: number | string): void;
+}
+
+interface BunPtyGlobal {
+  spawn(
+    argv: string[],
+    options: {
+      cwd: string;
+      env: Record<string, string>;
+      terminal: {
+        cols: number;
+        rows: number;
+        data(terminal: unknown, data: Uint8Array): void;
+      };
+    },
+  ): BunPtyProcess;
+}
+
+export function unrefTimer(timer: unknown): void {
+  if (
+    typeof timer === "object" &&
+    timer !== null &&
+    "unref" in timer &&
+    typeof (timer as { unref?: unknown }).unref === "function"
+  ) {
+    (timer as { unref: () => void }).unref();
+  }
+}
 
 export interface LivePty {
   write: (data: string) => void;
@@ -60,15 +103,21 @@ export async function openPty(
 
 function openPosix(input: OpenPty): LivePty {
   let killed = false;
-  const decoder = new TextDecoder();
-  const proc = Bun.spawn([input.file, ...input.args], {
+  const decoder = new StringDecoder("utf8");
+  const bunGlobal = (globalThis as { Bun?: BunPtyGlobal }).Bun;
+  if (bunGlobal === undefined) {
+    throw new Error(
+      "POSIX PTY requires Bun.spawn(..., { terminal }) (pending Xmas.JS PTY support)",
+    );
+  }
+  const proc = bunGlobal.spawn([input.file, ...input.args], {
     cwd: input.cwd,
     env: input.env,
     terminal: {
       cols: input.cols,
       rows: input.rows,
       data(_terminal, data) {
-        const text = decoder.decode(data, { stream: true });
+        const text = decoder.write(data);
         if (text !== "") input.onData(text);
       },
     },
@@ -79,7 +128,7 @@ function openPosix(input: OpenPty): LivePty {
     throw new Error("this machine cannot open a terminal");
   }
   void proc.exited.then((code) => {
-    const rest = decoder.decode();
+    const rest = decoder.end();
     if (rest !== "") input.onData(rest);
     input.onExit(code);
   });
@@ -103,7 +152,7 @@ function openPosix(input: OpenPty): LivePty {
           // Already gone.
         }
       }, 1_000);
-      timer.unref();
+      unrefTimer(timer);
       void proc.exited.then(() => clearTimeout(timer));
     },
   };

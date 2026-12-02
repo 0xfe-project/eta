@@ -2,6 +2,7 @@ import { describe, expect, it } from "xmas:test";
 import { attributionHeaders } from "../src/providers/attribution";
 import { discoverModels } from "../src/providers/discovery";
 import { buildModels, withSessionHeader } from "../src/providers/runtime";
+import { startHttpEndpoint } from "./helpers/http-server";
 
 describe("provider attribution", () => {
   it("scopes attribution and respects case-insensitive overrides and removal", () => {
@@ -26,22 +27,15 @@ describe("provider attribution", () => {
       ua: string | null;
       session: string | null;
     }[] = [];
-    const endpoint = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch(request) {
-        received.push({
-          path: new URL(request.url).pathname,
-          ua: request.headers.get("user-agent"),
-          session: request.headers.get("x-opencode-session"),
-        });
-        if (request.method === "GET")
-          return Response.json({ data: [{ id: "m1", context_window: 32000 }] });
-        return Response.json(
-          { error: { message: "captured" } },
-          { status: 400 },
-        );
-      },
+    const endpoint = await startHttpEndpoint((request) => {
+      received.push({
+        path: new URL(request.url).pathname,
+        ua: request.headers.get("user-agent"),
+        session: request.headers.get("x-opencode-session"),
+      });
+      if (request.method === "GET")
+        return Response.json({ data: [{ id: "m1", context_window: 32000 }] });
+      return Response.json({ error: { message: "captured" } }, { status: 400 });
     });
     try {
       const baseUrl = `http://127.0.0.1:${endpoint.port}/v1`;

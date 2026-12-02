@@ -30,6 +30,7 @@ import type {
 import type { McpConfigSource, McpServerEntry } from "@eta/mcp";
 import type { RuntimeExtras } from "@eta/server";
 import type { PluginPackage, PluginServer } from "./plugin-package";
+import type { ErrnoException } from "node:fs";
 import { mkdirSync, realpathSync, symlinkSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import process from "node:process";
@@ -679,7 +680,7 @@ function skillsOnlyDir(active: ActivePlugin, dataDir: string): string {
     try {
       symlinkSync(skill.dir, join(skills, skill.name));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if ((error as ErrnoException).code !== "EEXIST") throw error;
     }
   }
   return dir;

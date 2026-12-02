@@ -3,6 +3,7 @@
  * which of the usual troubles it was. `simple-git` runs a scripted git program for the troubles,
  * and a real git against a local repository for the clone itself.
  */
+import type { ErrnoException } from "node:fs";
 import type { PlaceRunner, RunResult } from "../src";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -19,12 +20,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
 import { afterAll, afterEach, describe, expect, it } from "xmas:test";
 import { classifyCloneFailure, Places } from "../src";
 import { fakeFs } from "./fake-fs";
 
-const exec = promisify(execFile);
+function exec(
+  file: string,
+  args: readonly string[],
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    execFile(file, [...args], { encoding: "utf8" }, (error, stdout, stderr) => {
+      if (error !== null) reject(error);
+      else resolve({ stdout, stderr });
+    });
+  });
+}
 const hostOs = process.platform;
 const isWin = hostOs === "win32";
 const hostDisplay = (sub: string): string =>
@@ -86,14 +96,16 @@ async function removeWithRetry(path: string): Promise<void> {
       await rm(path, { recursive: true, force: true });
       return;
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
+      const code = (error as ErrnoException).code;
       if (
         !isWin ||
         (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY") ||
         attempt >= 20
       )
         throw error;
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise<void>((resolve) => {
+        setTimeout(() => resolve(), 100);
+      });
     }
   }
 }
@@ -313,7 +325,9 @@ describe("a clone that does not finish", () => {
       { op: "clone", url: "a/b", protocol: "https", target: "~/b" },
       { signal: stop.signal, onProgress: (event) => events.push(event) },
     );
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await new Promise<void>((resolve) => {
+      setTimeout(() => resolve(), 500);
+    });
     stop.abort();
     await expect(cloning).rejects.toMatchObject({
       failure: { code: "cancelled" },
@@ -355,7 +369,7 @@ describe("a clone that does not finish", () => {
       ["fatal: something new", "other"],
     ];
     for (const [stderr, code] of cases)
-      expect(classifyCloneFailure(stderr).failure.code, stderr).toBe(code);
+      expect(classifyCloneFailure(stderr).failure.code).toBe(code);
     const at = await home();
     const { binary } = await fakeGit(at);
     process.env.FAKE_GIT_MODE = "auth";

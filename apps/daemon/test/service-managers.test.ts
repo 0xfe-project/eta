@@ -24,7 +24,7 @@ const unit: ServiceUnit = {
   args: [],
 };
 const command = { program: "/opt/eta-host", args: ["--port", "8790"] };
-const uid = process.getuid?.() ?? 501;
+const uid = (process as { getuid?: () => number }).getuid?.() ?? 501;
 const job = {
   name: "io.eta.host-upgrade",
   argv: ["/opt/eta-host", "upgrade"],
@@ -633,7 +633,7 @@ describe("windows", () => {
     expect(calls).toEqual([`stop ${job.name}`]);
   });
 
-  it.each([
+  it.each<[string[], string]>([
     [["plain", "--flag"], "plain --flag"],
     [["C:\\Program Files\\a.exe"], '"C:\\Program Files\\a.exe"'],
     [[""], '""'],

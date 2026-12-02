@@ -126,8 +126,8 @@ describe("token arithmetic", () => {
         userMsg("x"),
         assistantMessage({ stopReason, usage: usageOf(10, 10) }),
       ]);
-      expect(estimate.lastUsageIndex, stopReason).toBeNull();
-      expect(estimate.usageTokens, stopReason).toBe(0);
+      expect(estimate.lastUsageIndex).toBeNull();
+      expect(estimate.usageTokens).toBe(0);
     }
   });
 });

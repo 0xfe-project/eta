@@ -33,7 +33,7 @@ describe("eta.ask 并发执行", () => {
         peak = Math.max(peak, running);
 
         // Simulate async work (50ms)
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await new Promise<void>((resolve) => setTimeout(() => resolve(), 50));
         running -= 1;
 
         return {
@@ -74,7 +74,7 @@ export default results;`,
         runningCount.push(currentRunning);
 
         // Simulate async work
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await new Promise<void>((resolve) => setTimeout(() => resolve(), 20));
 
         currentRunning--;
 

@@ -13,7 +13,7 @@ import {
   MODEL_SOURCES,
   providerLabel,
 } from "@eta/client-contracts";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "xmas:test";
 
 const ACME: ModelSource = {
   name: "Acme Models",

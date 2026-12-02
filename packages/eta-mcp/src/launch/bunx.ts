@@ -84,7 +84,7 @@ function findInstalled(
   exactVersion: string | undefined,
 ): string | undefined {
   const base = env.bunxDir ?? tmpdir();
-  const uid = env.uid ?? process.getuid?.() ?? 0;
+  const uid = env.uid ?? (process as { getuid?: () => number }).getuid?.() ?? 0;
   const prefix = `bunx-${uid}-`;
   const parts = packageName.startsWith("@")
     ? packageName.split("/")

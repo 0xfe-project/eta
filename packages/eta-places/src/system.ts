@@ -3,7 +3,7 @@
  * a test hands in a filesystem with Windows paths, or a `git` that says what it is told to.
  */
 import type { PlaceFailure } from "@eta/client-contracts";
-import type { Dirent } from "node:fs";
+import type { Dirent, ErrnoException } from "node:fs";
 import * as nodeFsModule from "node:fs";
 import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -193,7 +193,7 @@ export const nodeRunner: PlaceRunner = (command, args, options = {}) =>
     child.stdout?.on("data", (chunk: Buffer) => (stdout = take(stdout, chunk)));
     child.stderr?.on("data", (chunk: Buffer) => (stderr = take(stderr, chunk)));
     child.stdin?.end();
-    child.on("error", (error: NodeJS.ErrnoException) => {
+    child.on("error", (error: ErrnoException) => {
       if (/ENOENT/.test(String(error.code ?? error.message))) missing = true;
       else stderr += String(error.message);
       finish(1);

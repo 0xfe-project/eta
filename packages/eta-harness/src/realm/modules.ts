@@ -755,7 +755,6 @@ export async function resolveSpecifier(
   const added = spawnSync("bun", ["add", specifier], {
     cwd: options.root,
     encoding: "utf8",
-    timeout: 120_000,
   });
   const detail =
     added.status === 0

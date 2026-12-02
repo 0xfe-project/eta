@@ -15,6 +15,7 @@ import type {
   OAuthClientProvider,
   Transport,
 } from "@modelcontextprotocol/client";
+import type { ProcessEnv } from "node:process";
 import type { ResolverEnv } from "./launch";
 import type {
   AuthProviderFor,
@@ -65,7 +66,7 @@ export interface ManagerOptions {
   /** The `fetch` of HTTP and SSE transports (token requests included); a host passes createRefreshDedupingFetch(). */
   fetch?: FetchLike;
   /** Variables for `${NAME}` in configs, and the base of a child's environment when it inherits. */
-  env?: NodeJS.ProcessEnv;
+  env?: ProcessEnv;
   /** Launch acceleration (npx, bunx, uvx → the installed executable). `false` starts commands as written. */
   resolvers?: ResolverEnv | false;
   requestTimeoutMs?: number;
@@ -502,7 +503,7 @@ export class ServerManager {
       () => void this.sweep().catch(() => undefined),
       interval,
     );
-    this.timer.unref();
+    (this.timer as unknown as { unref?: () => void }).unref?.();
   }
 
   /** Closes a connection and forgets it, if it is still the current one. */

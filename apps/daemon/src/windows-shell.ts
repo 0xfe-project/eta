@@ -20,10 +20,11 @@
  *
  * The upgrade's worker runs the same way, once: `Once` in the config.
  */
-import type { Subprocess } from "bun";
+import type { BunSubprocess } from "./bun-ffi";
 import { randomBytes } from "node:crypto";
 import {
   appendFileSync,
+  chmodSync,
   closeSync,
   openSync,
   readFileSync,
@@ -37,7 +38,13 @@ import { homedir } from "node:os";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { FFIType, JSCallback } from "bun:ffi";
+import {
+  bunSleepSync,
+  bunSpawn,
+  FFIType,
+  JSCallback,
+  startBlobWorker,
+} from "./bun-ffi";
 import {
   assignToJob,
   createKillJob,
@@ -126,7 +133,7 @@ class Shell {
   readonly #job = createKillJob();
   readonly #pipe = `\\\\.\\pipe\\eta-stop-${randomBytes(16).toString("hex")}`;
   #report: (state: number, checkpoint: number) => void = () => undefined;
-  #child: Subprocess | undefined;
+  #child: BunSubprocess | undefined;
   #restarts = 0;
   #again: ReturnType<typeof setTimeout> | undefined;
   #stopping = false;
@@ -146,18 +153,15 @@ class Shell {
   #save(state: Omit<ShellState, "restarts">): void {
     const path = this.#config.state;
     const part = `${path}.part`;
-    writeFileSync(
-      part,
-      JSON.stringify({ ...state, restarts: this.#restarts }),
-      { mode: 0o600 },
-    );
+    writeFileSync(part, JSON.stringify({ ...state, restarts: this.#restarts }));
+    chmodSync(part, 0o600);
     for (let tries = 1; ; tries += 1) {
       try {
         renameSync(part, path);
         return;
       } catch (error) {
         if (tries === RENAME_TRIES) throw error;
-        Bun.sleepSync(RENAME_RETRY_MS);
+        bunSleepSync(RENAME_RETRY_MS);
       }
     }
   }
@@ -171,7 +175,7 @@ class Shell {
   #spawn(): void {
     const { argv, env, log } = this.#config;
     this.#save({ state: "starting", pid: 0, exitCode: 0 });
-    let child: Subprocess;
+    let child: BunSubprocess;
     const output = openLog(log);
     try {
       // Names only differ in case on Windows: what the config says replaces the service's own.
@@ -181,7 +185,7 @@ class Shell {
             (key) => key.toLowerCase() === name.toLowerCase(),
           ),
       );
-      child = Bun.spawn(argv, {
+      child = bunSpawn(argv, {
         cwd: homedir(),
         env: {
           ...Object.fromEntries(inherited),
@@ -316,7 +320,7 @@ export function runServiceShell(args: readonly string[]): void {
     options: { name: { type: "string" }, config: { type: "string" } },
   });
   const { config: path, name } = values;
-  if (name === undefined || path === undefined)
+  if (typeof name !== "string" || typeof path !== "string")
     throw new Error(
       `usage: ${SERVICE_COMMAND} --name <service> --config <file>`,
     );
@@ -325,11 +329,7 @@ export function runServiceShell(args: readonly string[]): void {
   if (config.once) rmSync(path, { force: true });
   const shell = new Shell(config);
 
-  const worker = new Worker(
-    URL.createObjectURL(
-      new Blob([DISPATCHER], { type: "application/typescript" }),
-    ),
-  );
+  const worker = startBlobWorker(DISPATCHER);
   let handler = 0;
   const wideName = wide(name);
   const serviceMain = new JSCallback(

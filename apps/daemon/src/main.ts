@@ -98,7 +98,7 @@ function selfCommand(): ServiceCommand {
   const compiled = !basename(process.execPath).startsWith("bun");
   return compiled
     ? { program: process.execPath, args: [] }
-    : { program: process.execPath, args: [Bun.main] };
+    : { program: process.execPath, args: [import.meta.filename] };
 }
 
 async function setup(): Promise<void> {

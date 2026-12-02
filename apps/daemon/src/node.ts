@@ -45,13 +45,13 @@ import { Buffer } from "node:buffer";
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir, hostname, platform } from "node:os";
 import { join } from "node:path";
-import process from "node:process";
 import { LINK_LIMITS, LINK_PROTOCOL } from "@eta/client-contracts";
 import { kernelOn } from "@eta/core";
 import { createRefreshDedupingFetch } from "@eta/mcp";
 import { Places } from "@eta/places";
 import { AcpAdmin, createAcpRuntimes } from "@eta/runtime-acp";
 import { createOarRuntimes } from "@eta/runtime-oar";
+import { commandExists } from "./terminal/shell";
 import {
   composeRuntimes,
   createConnection,
@@ -645,10 +645,7 @@ export class DaemonNode {
         return {};
       },
       which: ({ commands }) => ({
-        found: commands.filter(
-          (command) =>
-            Bun.which(command, { PATH: process.env.PATH ?? "" }) !== null,
-        ),
+        found: commands.filter((command) => commandExists(command)),
       }),
       pluginHave: ({ hashes }) => ({
         missing: hashes.filter((hash) => !this.#plugins.has(hash)),

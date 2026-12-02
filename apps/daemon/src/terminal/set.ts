@@ -13,7 +13,7 @@ import type { LivePty, WindowsPtyLoader } from "./pty";
 import type { ShellProbe } from "./shell";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
-import { openPty } from "./pty";
+import { openPty, unrefTimer } from "./pty";
 import { findShell, localShellProbe } from "./shell";
 
 export const TERMINAL_LIMITS = {
@@ -240,7 +240,7 @@ export class TerminalSet {
     }
     if (live.timer !== undefined) return;
     const timer = setTimeout(() => this.#flush(live), TERMINAL_LIMITS.flushMs);
-    timer.unref();
+    unrefTimer(timer);
     live.timer = timer;
   }
 

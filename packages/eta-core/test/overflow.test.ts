@@ -205,7 +205,9 @@ describe("context overflow", () => {
     kernel.inject(userMsg("go"));
     // The retry backoff is real, so let the timer pass.
     const run = runner.run();
-    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    await new Promise<void>((resolve) => {
+      setTimeout(() => resolve(), 1_200);
+    });
     const result = await run;
     expect(result.error).toBeUndefined();
     expect(fake.calls).toHaveLength(3);

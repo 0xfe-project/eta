@@ -136,7 +136,7 @@ describe("claude context from a native result", () => {
     expect(observations).toEqual([expect.objectContaining(missing)]);
   });
 
-  it.each([
+  it.each<[string, Record<string, unknown> | undefined]>([
     ["only a normalized running total", undefined],
     ["no raw usage", { ...result, usage: undefined }],
     [

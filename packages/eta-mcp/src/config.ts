@@ -7,6 +7,7 @@
  * (MIT), without its file discovery, imports from other tools, project trust and settings: where
  * the files live and which of them to trust is the caller's business here.
  */
+import type { ProcessEnv } from "node:process";
 import type {
   McpConfigSource,
   McpLifecycle,
@@ -62,7 +63,7 @@ function stringList(value: unknown): string[] | undefined {
 /** `${NAME}`, `$env:NAME` and `{env:NAME}` read the environment; a missing variable is empty. */
 export function interpolateEnv(
   value: string,
-  environment: NodeJS.ProcessEnv = process.env,
+  environment: ProcessEnv = process.env,
 ): string {
   return value
     .replace(/\$\{(\w+)\}/g, (_, name: string) => environment[name] ?? "")
@@ -72,7 +73,7 @@ export function interpolateEnv(
 
 function interpolateRecord(
   record: Record<string, string> | undefined,
-  environment: NodeJS.ProcessEnv,
+  environment: ProcessEnv,
 ): Record<string, string> | undefined {
   if (!record) return undefined;
   return Object.fromEntries(
@@ -270,7 +271,7 @@ export function stableStringify(value: unknown): string {
 /** The bearer token a definition resolves to, if any. */
 export function resolveBearerToken(
   entry: Pick<McpServerEntry, "bearerToken" | "bearerTokenEnv">,
-  environment: NodeJS.ProcessEnv = process.env,
+  environment: ProcessEnv = process.env,
 ): string | undefined {
   if (entry.bearerToken !== undefined) {
     return interpolateEnv(entry.bearerToken, environment);
@@ -285,7 +286,7 @@ export function resolveBearerToken(
  */
 export function computeServerHash(
   entry: McpServerEntry,
-  environment: NodeJS.ProcessEnv = process.env,
+  environment: ProcessEnv = process.env,
 ): string {
   const identity = {
     command:
@@ -323,7 +324,7 @@ export function computeServerHash(
  */
 export function resolveServers(
   sources: readonly McpConfigSource[],
-  environment: NodeJS.ProcessEnv = process.env,
+  environment: ProcessEnv = process.env,
 ): ResolvedServers {
   const servers = new Map<string, McpServerDefinition>();
   const issues: string[] = [];

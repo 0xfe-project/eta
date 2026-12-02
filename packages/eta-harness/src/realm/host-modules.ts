@@ -10,7 +10,7 @@ import process from "node:process";
 
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { localWindowsProbe, windowsChildEnv, windowsShell } from "@eta/ssh";
-import { $, quote } from "xmas:shell";
+import { $, kill, quote } from "xmas:shell";
 
 /**
  * The `node:*` half of a realm's surface, in two layers with different rules.
@@ -489,9 +489,7 @@ export function mountShell(
   const tag = wrapShell({}) as ((...args: unknown[]) => unknown) &
     Record<string, unknown>;
   tag.sync = wrapShell({ sync: true });
-  tag.kill = realm.wrap((...args: Parameters<typeof $.kill>) =>
-    $.kill(...args),
-  );
+  tag.kill = realm.wrap((...args: Parameters<typeof kill>) => kill(...args));
   tag.quote = realm.wrap((arg: string) => ($.quote ?? quote)(arg));
   const rawDollar = $ as unknown as Record<string, unknown>;
   for (const key of SHELL_OPTION_KEYS) {
@@ -593,7 +591,7 @@ export function mountGlobals(
   realm.global(
     "clearTimeout",
     realm.binding("clearTimeout", (handle: unknown) =>
-      clearTimeout(handle as NodeJS.Timeout),
+      clearTimeout(handle as ReturnType<typeof setTimeout>),
     ),
   );
 }

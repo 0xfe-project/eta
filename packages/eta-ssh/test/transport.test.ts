@@ -7,6 +7,7 @@
  * the subject here is our own decisions, not OpenSSH's.
  */
 
+import type { ProcessEnv } from "node:process";
 import type { SshTarget } from "../src/transport";
 import { Buffer } from "node:buffer";
 import { EventEmitter } from "node:events";
@@ -24,7 +25,7 @@ interface ScriptedCall {
   result?: { code: number; stdout?: string; stderr?: string };
   /** Emit this as the child's stdout before closing. */
   emit?: string;
-  onSpawn?: (args: string[], env: NodeJS.ProcessEnv | undefined) => void;
+  onSpawn?: (args: string[], env: ProcessEnv | undefined) => void;
   error?: Error;
 }
 
@@ -32,12 +33,12 @@ function scriptedSpawn(calls: ScriptedCall[]) {
   const seen: {
     command: string;
     args: string[];
-    env: NodeJS.ProcessEnv | undefined;
+    env: ProcessEnv | undefined;
   }[] = [];
   const spawnFn = (
     command: string,
     args: string[],
-    options: { env?: NodeJS.ProcessEnv; stdio: unknown },
+    options: { env?: ProcessEnv; stdio: unknown },
   ) => {
     const script = calls[seen.length] ?? { result: { code: 0, stdout: "" } };
     seen.push({ command, args, env: options.env });

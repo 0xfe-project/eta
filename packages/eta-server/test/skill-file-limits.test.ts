@@ -11,7 +11,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { afterEach, beforeEach, expect, it, vi } from "xmas:test";
+import { afterEach, beforeEach, expect, it } from "xmas:test";
+import { SKILL_FILE_LIMITS } from "@eta/client-contracts";
 import { SkillFiles } from "../src/skill-files";
 
 /**
@@ -20,14 +21,7 @@ import { SkillFiles } from "../src/skill-files";
  * and past the 20 s timeout beside the rest of CI. That the real caps are 200 and 2000 is checked
  * below, against the module itself.
  */
-const SMALL = vi.hoisted(() => ({ batch: 5, entries: 12 }));
-vi.mock("@eta/client-contracts", async (original) => {
-  const real = await original<typeof import("@eta/client-contracts")>();
-  return {
-    ...real,
-    SKILL_FILE_LIMITS: { ...real.SKILL_FILE_LIMITS, ...SMALL },
-  };
-});
+const SMALL = { batch: 5, entries: 12 };
 let home: string, files: SkillFiles;
 const text = "---\ndescription: fixture\n---\n";
 async function call<A extends keyof SkillFileArgs>(
@@ -47,15 +41,16 @@ async function setup() {
 function image(bytes: number, width = 4000, height = 5000) {
   const data = Buffer.alloc(bytes);
   data.set([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]);
-  data.writeUInt32BE(13, 8);
-  data.write("IHDR", 12);
-  data.writeUInt32BE(width, 16);
-  data.writeUInt32BE(height, 20);
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  view.setUint32(8, 13);
+  data.set([0x49, 0x48, 0x44, 0x52], 12);
+  view.setUint32(16, width);
+  view.setUint32(20, height);
   return data;
 }
 beforeEach(async () => {
   home = await realpath(await mkdtemp(join(tmpdir(), "eta-skill-limit-")));
-  files = new SkillFiles(home);
+  files = new SkillFiles(home, { limits: SMALL });
 });
 afterEach(async () => {
   await rm(home, { recursive: true, force: true });
@@ -127,11 +122,8 @@ it("checks signature, exact 3MiB/20M pixels, +1 and aggregate detail budget", as
     await call("read", { detail: fresh.detail, path: "fake.png" }),
   ).toMatchObject({ kind: "text" });
 });
-it("caps are a page of 200 and 2000 entries in all", async () => {
-  const real = await vi.importActual<typeof import("@eta/client-contracts")>(
-    "@eta/client-contracts",
-  );
-  expect(real.SKILL_FILE_LIMITS).toMatchObject({ batch: 200, entries: 2000 });
+it("caps are a page of 200 and 2000 entries in all", () => {
+  expect(SKILL_FILE_LIMITS).toMatchObject({ batch: 200, entries: 2000 });
 });
 it("paginates by the page cap, enforces the cumulative entry cap and complete delete manifest bounds", async () => {
   const { detail } = await setup();

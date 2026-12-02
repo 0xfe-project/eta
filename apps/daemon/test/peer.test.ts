@@ -84,7 +84,7 @@ describe("calls", () => {
     const call = a.call("wait", {}, { signal: controller.signal });
     controller.abort();
     await expect(call).rejects.toMatchObject({ kind: "aborted" });
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 5));
     expect(stopped).toBe(true);
   });
 
@@ -102,7 +102,7 @@ describe("calls", () => {
     const heard: unknown[] = [];
     b.onNotify("ping", (params) => heard.push(params));
     a.notify("ping", { n: 1 });
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 5));
     expect(heard).toEqual([{ n: 1 }]);
   });
 });
@@ -113,7 +113,7 @@ describe("limits", () => {
     b.handle("hold", () => new Promise(() => undefined));
     void a.call("hold", {}, { timeoutMs: 1_000 }).catch(() => undefined);
     void a.call("hold", {}, { timeoutMs: 1_000 }).catch(() => undefined);
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 5));
     await expect(a.call("hold", {})).rejects.toThrow(/busy/);
   });
 
@@ -160,7 +160,7 @@ describe("a lost link", () => {
         }),
     );
     const call = a.call("work", {}).catch((error: LinkError) => error);
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 5));
     a.markLost("cable pulled");
     b.markLost("cable pulled");
     const error = await call;
@@ -174,7 +174,7 @@ describe("a lost link", () => {
   it("silence past the limit closes the socket", async () => {
     const { a, closed } = pair();
     a.watch({ silenceMs: 30 });
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 80));
     a.markLost("done");
     expect(closed[0]?.code).toBe(4004);
   });
@@ -194,7 +194,7 @@ describe("chunking", () => {
     expect(echoed).toEqual({ text: payload });
 
     a.sendPipe({ type: "state", data: payload });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 10));
     expect(pipes).toEqual([{ type: "state", data: payload }]);
 
     expect(closed).toEqual([]);

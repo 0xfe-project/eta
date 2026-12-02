@@ -95,7 +95,7 @@ async function until(
   while (!predicate()) {
     if (Date.now() - started > timeoutMs)
       throw new Error("timed out waiting for the model layer");
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 5));
   }
 }
 

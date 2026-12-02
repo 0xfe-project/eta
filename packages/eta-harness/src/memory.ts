@@ -16,6 +16,7 @@
  * "remove something in the other file", which it ignores rather than guessing.
  */
 
+import type { ErrnoException } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
@@ -494,8 +495,8 @@ export async function extractMemoryAtRunEnd(
 /** Memory on the local disk, through `node:fs`. Missing files read as undefined. */
 export function nodeMemoryFs(): MemoryFs {
   const missing = (error: unknown): boolean =>
-    (error as NodeJS.ErrnoException).code === "ENOENT" ||
-    (error as NodeJS.ErrnoException).code === "ENOTDIR";
+    (error as ErrnoException).code === "ENOENT" ||
+    (error as ErrnoException).code === "ENOTDIR";
   return {
     async readFile(path) {
       try {

@@ -21,7 +21,7 @@ import type {
   ServiceUnit,
 } from "./service";
 import { existsSync, readFileSync } from "node:fs";
-import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, win32 } from "node:path";
 import process from "node:process";
@@ -364,7 +364,8 @@ export function windowsManager(
         password?.fill(0);
       }
       await stop();
-      await writeFile(path, installing.content, { mode: 0o600 });
+      await writeFile(path, installing.content);
+      await chmod(path, 0o600);
       await start();
       return installing;
     },
@@ -410,8 +411,8 @@ export function windowsRunner(options: WindowsOptions): DetachedRunner {
           once: true,
           remove: copy,
         }),
-        { mode: 0o600 },
       );
+      await chmod(config, 0o600);
       try {
         api.startService(name);
       } catch (error) {

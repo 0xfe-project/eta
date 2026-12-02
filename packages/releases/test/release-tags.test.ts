@@ -2,6 +2,8 @@
  * The desktop app is released from the same repository under `desktop-v*` tags. A host takes only
  * `v*` ones, whatever GitHub calls the latest release.
  */
+import type { AddressInfo } from "node:net";
+import { createServer } from "node:http";
 import { afterEach, describe, expect, it } from "xmas:test";
 import { isHostTag, newestHost, nextPage, Releases } from "../src/releases";
 
@@ -13,9 +15,9 @@ interface Listed {
   html_url?: string;
 }
 
-const servers: ReturnType<typeof Bun.serve>[] = [];
+const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
-  await Promise.all(servers.splice(0).map((server) => server.stop(true)));
+  await Promise.all(closers.splice(0).map((close) => close()));
 });
 
 /**
@@ -23,45 +25,63 @@ afterEach(async () => {
  * of `per_page`, with a `Link` to the next as GitHub sends it, unless `paged` is false: then it is
  * a server that sends everything at once, whatever it is asked.
  */
-function fakeApi(releases: Listed[], latest?: string, paged = true) {
+async function fakeApi(releases: Listed[], latest?: string, paged = true) {
   const asked: string[] = [];
-  const answer = (release: Listed) => Response.json({ ...release, assets: [] });
-  const server = Bun.serve({
-    port: 0,
-    fetch(request): Response {
-      const { pathname, search } = new URL(request.url);
-      asked.push(pathname + search);
-      if (pathname === "/repo/releases/latest") {
-        const found = releases.find((release) => release.tag_name === latest);
-        return found === undefined
-          ? new Response("not found", { status: 404 })
-          : answer(found);
+  let origin = "";
+  const server = createServer((request, response) => {
+    const requestUrl = new URL(request.url ?? "/", origin);
+    const { pathname, search } = requestUrl;
+    asked.push(pathname + search);
+    if (pathname === "/repo/releases/latest") {
+      const found = releases.find((release) => release.tag_name === latest);
+      if (found === undefined) {
+        response.writeHead(404).end("not found");
+        return;
       }
-      if (pathname === "/repo/releases") {
-        const all = releases.map((release) => ({ ...release, assets: [] }));
-        if (!paged) return Response.json(all);
-        const query = new URL(request.url).searchParams;
-        const size = Number(query.get("per_page") ?? 30);
-        const page = Number(query.get("page") ?? 1);
-        const next = new URL(request.url);
-        next.searchParams.set("page", String(page + 1));
-        return Response.json(all.slice((page - 1) * size, page * size), {
-          headers:
-            page * size < all.length
-              ? {
-                  link: `<${next.href}>; rel="next", <${next.href}>; rel="last"`,
-                }
-              : {},
-        });
+      response
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ ...found, assets: [] }));
+      return;
+    }
+    if (pathname === "/repo/releases") {
+      const all = releases.map((release) => ({ ...release, assets: [] }));
+      if (!paged) {
+        response
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify(all));
+        return;
       }
-      return new Response("not found", { status: 404 });
-    },
+      const query = requestUrl.searchParams;
+      const size = Number(query.get("per_page") ?? 30);
+      const page = Number(query.get("page") ?? 1);
+      const nextParams = new URLSearchParams(requestUrl.search);
+      nextParams.set("page", String(page + 1));
+      const nextHref = `${origin}${pathname}?${nextParams.toString()}`;
+      response
+        .writeHead(200, {
+          "content-type": "application/json",
+          ...(page * size < all.length
+            ? {
+                link: `<${nextHref}>; rel="next", <${nextHref}>; rel="last"`,
+              }
+            : {}),
+        })
+        .end(JSON.stringify(all.slice((page - 1) * size, page * size)));
+      return;
+    }
+    response.writeHead(404).end("not found");
   });
-  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  origin = `http://127.0.0.1:${String(port)}`;
+  closers.push(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
   return {
     asked,
     releases: new Releases({
-      upstream: `http://127.0.0.1:${server.port}/repo`,
+      upstream: `${origin}/repo`,
       token: () => Promise.resolve({}),
     }),
   };
@@ -95,7 +115,7 @@ describe("host tags", () => {
 
 describe("the latest release", () => {
   it("is GitHub's latest when that is a host", async () => {
-    const api = fakeApi(
+    const api = await fakeApi(
       [{ tag_name: "desktop-v0.2.0" }, { tag_name: "v0.3.0" }],
       "v0.3.0",
     );
@@ -107,7 +127,7 @@ describe("the latest release", () => {
 
   it("carries what it says about itself, and where to read it in full", async () => {
     const page = "https://github.com/o/r/releases/tag/v0.3.0";
-    const api = fakeApi(
+    const api = await fakeApi(
       [{ tag_name: "v0.3.0", body: "\n- Tasks as a board\n", html_url: page }],
       "v0.3.0",
     );
@@ -118,7 +138,7 @@ describe("the latest release", () => {
       page,
     });
     // A release with nothing to say has no notes, not empty ones.
-    const quiet = fakeApi([{ tag_name: "v0.3.0", body: null }], "v0.3.0");
+    const quiet = await fakeApi([{ tag_name: "v0.3.0", body: null }], "v0.3.0");
     expect(await quiet.releases.latest()).toEqual({
       version: "0.3.0",
       assets: [],
@@ -126,7 +146,7 @@ describe("the latest release", () => {
   });
 
   it("is not a desktop release that took GitHub's latest", async () => {
-    const api = fakeApi(
+    const api = await fakeApi(
       [
         { tag_name: "desktop-v0.2.0" },
         { tag_name: "v0.4.0-rc.1", prerelease: true },
@@ -145,14 +165,17 @@ describe("the latest release", () => {
   });
 
   it("is looked for in the list when GitHub has none", async () => {
-    const api = fakeApi([{ tag_name: "v0.1.0" }]);
+    const api = await fakeApi([{ tag_name: "v0.1.0" }]);
     await expect(api.releases.latest()).resolves.toMatchObject({
       version: "0.1.0",
     });
   });
 
   it("does not exist where only the desktop app is released", async () => {
-    const api = fakeApi([{ tag_name: "desktop-v0.1.0" }], "desktop-v0.1.0");
+    const api = await fakeApi(
+      [{ tag_name: "desktop-v0.1.0" }],
+      "desktop-v0.1.0",
+    );
     await expect(api.releases.latest()).rejects.toThrow(
       "has no host release (a v* tag)",
     );
@@ -162,7 +185,7 @@ describe("the latest release", () => {
 describe("the full-release channel", () => {
   it("does not take GitHub's latest when its tag has a -", async () => {
     // Someone unmarked a pre-release by hand: GitHub calls it the latest, and it is not.
-    const api = fakeApi(
+    const api = await fakeApi(
       [
         { tag_name: "v0.4.0-rc.1" },
         { tag_name: "desktop-v0.3.0" },
@@ -180,7 +203,7 @@ describe("the full-release channel", () => {
   });
 
   it("does not take GitHub's latest when it is marked a pre-release", async () => {
-    const api = fakeApi(
+    const api = await fakeApi(
       [{ tag_name: "v0.4.0", prerelease: true }, { tag_name: "v0.3.0" }],
       "v0.4.0",
     );
@@ -190,7 +213,7 @@ describe("the full-release channel", () => {
   });
 
   it("ignores pre-releases, drafts and the desktop app's releases", async () => {
-    const api = fakeApi([
+    const api = await fakeApi([
       { tag_name: "desktop-v9.0.0" },
       { tag_name: "v0.5.0", draft: true },
       { tag_name: "v0.4.0-beta.2", prerelease: true },
@@ -218,7 +241,7 @@ describe("the pre-release channel", () => {
   ];
 
   it("takes the highest published v*, pre-release or not, from the list", async () => {
-    const api = fakeApi(mixed, "v0.3.1");
+    const api = await fakeApi(mixed, "v0.3.1");
     await expect(
       api.releases.latest({ prerelease: true }),
     ).resolves.toMatchObject({ version: "0.4.0-beta.10" });
@@ -227,7 +250,7 @@ describe("the pre-release channel", () => {
   });
 
   it("goes to the full release once it is out, above its own candidates", async () => {
-    const api = fakeApi(
+    const api = await fakeApi(
       [
         { tag_name: "v0.4.0" },
         { tag_name: "desktop-v1.0.0" },
@@ -242,7 +265,7 @@ describe("the pre-release channel", () => {
   });
 
   it("takes a full release that is the highest", async () => {
-    const api = fakeApi([
+    const api = await fakeApi([
       { tag_name: "v0.3.0-rc.2", prerelease: true },
       { tag_name: "v0.3.1" },
     ]);
@@ -252,7 +275,7 @@ describe("the pre-release channel", () => {
   });
 
   it("does not exist where there are only drafts and desktop releases", async () => {
-    const api = fakeApi([
+    const api = await fakeApi([
       { tag_name: "desktop-v0.1.0" },
       { tag_name: "v0.2.0-rc.1", draft: true, prerelease: true },
     ]);
@@ -271,7 +294,7 @@ describe("a list longer than a page", () => {
     }));
 
   it("finds the host release behind a page of desktop releases", async () => {
-    const api = fakeApi(
+    const api = await fakeApi(
       [
         ...desktop(150),
         { tag_name: "v0.4.0-rc.1", prerelease: true },
@@ -291,7 +314,7 @@ describe("a list longer than a page", () => {
   });
 
   it("does so on the pre-release channel too", async () => {
-    const api = fakeApi([
+    const api = await fakeApi([
       ...desktop(120, true),
       { tag_name: "v0.4.0-rc.1", prerelease: true },
       { tag_name: "v0.3.0" },
@@ -302,7 +325,7 @@ describe("a list longer than a page", () => {
   });
 
   it("gives the app its host candidates from behind them", async () => {
-    const api = fakeApi([
+    const api = await fakeApi([
       ...desktop(230),
       { tag_name: "v0.3.0" },
       { tag_name: "v0.2.0" },
@@ -315,7 +338,7 @@ describe("a list longer than a page", () => {
   });
 
   it("stops at the first page that has a host release", async () => {
-    const api = fakeApi([
+    const api = await fakeApi([
       { tag_name: "v0.3.0" },
       ...desktop(150),
       { tag_name: "v0.2.0" },
@@ -330,7 +353,7 @@ describe("a list longer than a page", () => {
   });
 
   it("says there is none once the list ends", async () => {
-    const api = fakeApi(desktop(250));
+    const api = await fakeApi(desktop(250));
     await expect(api.releases.latest()).rejects.toThrow(
       "has no host release (a v* tag)",
     );
@@ -338,7 +361,7 @@ describe("a list longer than a page", () => {
   });
 
   it("is read once from a server that does not page", async () => {
-    const api = fakeApi(
+    const api = await fakeApi(
       [...desktop(150), { tag_name: "v0.3.0" }],
       undefined,
       false,

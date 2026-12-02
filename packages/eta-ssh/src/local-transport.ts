@@ -83,7 +83,6 @@ function gitExecPath(): string | undefined {
   try {
     return execFileSync("git", ["--exec-path"], {
       encoding: "utf8",
-      timeout: 5000,
     });
   } catch {
     return undefined;

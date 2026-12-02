@@ -1,3 +1,5 @@
+import { StringDecoder } from "node:string_decoder";
+
 /**
  * A served MCP server as a runtime sees it, for tests: what it lists, and what it says on its
  * event stream.
@@ -40,7 +42,7 @@ export async function listenServed(
   });
   const heard: string[] = [];
   const reader = response.body!.getReader();
-  const decoder = new TextDecoder();
+  const decoder = new StringDecoder("utf8");
   void (async () => {
     let buffer = "";
     for (;;) {
@@ -48,8 +50,8 @@ export async function listenServed(
         value: undefined,
         done: true,
       }));
-      if (done) return;
-      buffer += decoder.decode(value, { stream: true });
+      if (done || value === undefined) return;
+      buffer += decoder.write(value);
       for (
         let end = buffer.indexOf("\n\n");
         end >= 0;

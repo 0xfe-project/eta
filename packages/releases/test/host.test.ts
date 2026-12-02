@@ -2,9 +2,12 @@
  * A host for the desktop app: which release it may take, and a download that is either the
  * published file or nothing.
  */
+import type { AddressInfo } from "node:net";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
@@ -24,77 +27,102 @@ interface Fake {
   cutAt?: number;
 }
 
-const servers: ReturnType<typeof Bun.serve>[] = [];
+const closers: (() => Promise<void>)[] = [];
 let dir: string;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "eta-releases-"));
 });
 afterEach(async () => {
-  await Promise.all(servers.splice(0).map((server) => server.stop(true)));
+  await Promise.all(closers.splice(0).map((close) => close()));
   await rm(dir, { recursive: true, force: true });
 });
 
 /** GitHub's release API over `releases`, by version, newest last; 404 without `token` when set. */
-function fakeApi(releases: Record<string, Fake>, token?: string) {
-  const server = Bun.serve({
-    port: 0,
-    fetch(request): Response {
-      const { origin, pathname } = new URL(request.url);
-      if (
-        token !== undefined &&
-        request.headers.get("authorization") !== `Bearer ${token}`
-      )
-        return new Response("not found", { status: 404 });
-      const describe = (version: string) => ({
-        tag_name: `v${version}`,
-        assets: [
-          NAME,
-          "SHA256SUMS",
-          ...(releases[version]?.minDesktop === undefined
-            ? []
-            : ["eta-host.json"]),
-        ].map((name) => ({ name, url: `${origin}/files/${version}/${name}` })),
+async function fakeApi(
+  releases: Record<string, Fake>,
+  token?: string,
+): Promise<string> {
+  const cutOrigins = new Map<string, string>();
+  for (const [version, release] of Object.entries(releases)) {
+    if (release.cutAt === undefined) continue;
+    const cutAt = release.cutAt;
+    const raw = createNetServer((socket) => {
+      socket.once("data", () => {
+        socket.end(
+          `HTTP/1.1 200 OK\r\nContent-Length: ${String(BODY.length)}\r\nConnection: close\r\n\r\n${BODY.slice(0, cutAt)}`,
+        );
       });
-      if (pathname === "/repo/releases")
-        return Response.json(
+    });
+    await new Promise<void>((resolve) => raw.listen(0, "127.0.0.1", resolve));
+    closers.push(
+      () => new Promise<void>((resolve) => raw.close(() => resolve())),
+    );
+    const { port } = raw.address() as AddressInfo;
+    cutOrigins.set(version, `http://127.0.0.1:${String(port)}`);
+  }
+
+  let origin = "";
+  const server = createServer((request, response) => {
+    const pathname = new URL(request.url ?? "/", origin).pathname;
+    if (
+      token !== undefined &&
+      request.headers.authorization !== `Bearer ${token}`
+    ) {
+      response.writeHead(404).end("not found");
+      return;
+    }
+    const describe = (version: string) => ({
+      tag_name: `v${version}`,
+      assets: [
+        NAME,
+        "SHA256SUMS",
+        ...(releases[version]?.minDesktop === undefined
+          ? []
+          : ["eta-host.json"]),
+      ].map((name) => ({
+        name,
+        url: `${name === NAME && cutOrigins.has(version) ? cutOrigins.get(version)! : origin}/files/${version}/${name}`,
+      })),
+    });
+    if (pathname === "/repo/releases") {
+      response.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify(
           [
             {
               tag_name: "desktop-v9.0.0",
               assets: [] as { name: string; url: string }[],
             },
           ].concat(Object.keys(releases).reverse().map(describe)),
-        );
-      const [, , version, name] = pathname.split("/");
-      const release = version === undefined ? undefined : releases[version];
-      if (release === undefined) return new Response("no", { status: 404 });
-      if (name === "eta-host.json")
-        return Response.json({ version, minDesktop: release.minDesktop });
-      if (name === "SHA256SUMS")
-        return new Response(release.sums ?? `${sha256(BODY)}  ${NAME}\n`);
-      const { cutAt } = release;
-      if (cutAt === undefined) return new Response(BODY);
-      // Says the whole length, sends part of it, and goes.
-      let sent = false;
-      return new Response(
-        new ReadableStream<Uint8Array>({
-          async pull(controller) {
-            if (!sent) {
-              sent = true;
-              controller.enqueue(
-                new TextEncoder().encode(BODY.slice(0, cutAt)),
-              );
-              return;
-            }
-            await Bun.sleep(50);
-            controller.error(new Error("connection reset"));
-          },
-        }),
-        { headers: { "content-length": String(BODY.length) } },
+        ),
       );
-    },
+      return;
+    }
+    const [, , version, name] = pathname.split("/");
+    const release = version === undefined ? undefined : releases[version];
+    if (release === undefined) {
+      response.writeHead(404).end("no");
+      return;
+    }
+    if (name === "eta-host.json") {
+      response
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ version, minDesktop: release.minDesktop }));
+      return;
+    }
+    if (name === "SHA256SUMS") {
+      response.writeHead(200).end(release.sums ?? `${sha256(BODY)}  ${NAME}\n`);
+      return;
+    }
+    response.writeHead(200).end(BODY);
   });
-  servers.push(server);
-  return `http://127.0.0.1:${String(server.port)}/repo`;
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  origin = `http://127.0.0.1:${String(port)}`;
+  closers.push(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  return `${origin}/repo`;
 }
 
 const releasesOf = (upstream: string) =>
@@ -112,7 +140,7 @@ const caught = async (promise: Promise<unknown>): Promise<ReleaseError> => {
 describe("the host an app may take", () => {
   it("is the newest whose page works in this app", async () => {
     const releases = releasesOf(
-      fakeApi({
+      await fakeApi({
         "0.3.0": { minDesktop: "0.1.0" },
         "0.4.0": { minDesktop: "0.1.0" },
         "0.5.0": { minDesktop: "0.2.0" },
@@ -128,7 +156,7 @@ describe("the host an app may take", () => {
 
   it("is never one from before releases said", async () => {
     const releases = releasesOf(
-      fakeApi({ "0.2.0": {}, "0.3.0": { minDesktop: "0.3.0" } }),
+      await fakeApi({ "0.2.0": {}, "0.3.0": { minDesktop: "0.3.0" } }),
     );
     const error = await caught(hostForDesktop(releases, "0.2.0", NAME));
     expect(error.kind).toBe("none");
@@ -138,7 +166,9 @@ describe("the host an app may take", () => {
 
 describe("a download", () => {
   it("is the published file, with its progress", async () => {
-    const releases = releasesOf(fakeApi({ "0.3.0": { minDesktop: "0.1.0" } }));
+    const releases = releasesOf(
+      await fakeApi({ "0.3.0": { minDesktop: "0.1.0" } }),
+    );
     const file = await hostForDesktop(releases, "0.1.0", NAME);
     const seen: number[] = [];
     const path = join(dir, "eta-host");
@@ -146,13 +176,13 @@ describe("a download", () => {
       expect(total).toBe(BODY.length);
       seen.push(received);
     });
-    expect(await Bun.file(path).text()).toBe(BODY);
+    expect(await readFile(path, "utf8")).toBe(BODY);
     expect(seen.at(-1)).toBe(BODY.length);
   });
 
   it("leaves nothing when it is not what was published", async () => {
     const releases = releasesOf(
-      fakeApi({
+      await fakeApi({
         "0.3.0": { minDesktop: "0.1.0", sums: `${"0".repeat(64)}  ${NAME}\n` },
       }),
     );
@@ -166,7 +196,7 @@ describe("a download", () => {
 
   it("leaves nothing when it stops partway", async () => {
     const releases = releasesOf(
-      fakeApi({ "0.3.0": { minDesktop: "0.1.0", cutAt: 1000 } }),
+      await fakeApi({ "0.3.0": { minDesktop: "0.1.0", cutAt: 1000 } }),
     );
     const file = await hostForDesktop(releases, "0.1.0", NAME);
     const path = join(dir, "eta-host");
@@ -179,15 +209,25 @@ describe("a download", () => {
 
 describe("a failure", () => {
   it("says nothing answered", async () => {
-    const server = Bun.serve({ port: 0, fetch: () => new Response("") });
-    const upstream = `http://127.0.0.1:${String(server.port)}/repo`;
-    await server.stop(true);
+    const server = createServer((_request, response) =>
+      response.writeHead(200).end(""),
+    );
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const { port } = server.address() as AddressInfo;
+    const upstream = `http://127.0.0.1:${String(port)}/repo`;
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     const error = await caught(hostForDesktop(releasesOf(upstream), "0.1.0"));
     expect(error.kind).toBe("offline");
   });
 
   it("says there was no token to ask a private repository with", async () => {
-    const upstream = fakeApi({ "0.3.0": { minDesktop: "0.1.0" } }, "secret");
+    const upstream = await fakeApi(
+      { "0.3.0": { minDesktop: "0.1.0" } },
+      "secret",
+    );
     const error = await caught(hostForDesktop(releasesOf(upstream), "0.1.0"));
     expect(error.kind).toBe("refused");
   });

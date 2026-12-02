@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { afterEach, describe, expect, it } from "xmas:test";
 import { assembleServer } from "../src/server";
+import { openClientWebSocket } from "./helpers/ws-client";
 
 const roots: string[] = [];
 const servers: AssembledServer[] = [];
@@ -31,7 +32,7 @@ async function until(
   while (!predicate()) {
     if (Date.now() - started > timeoutMs)
       throw new Error("timed out waiting for the frames");
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 5));
   }
 }
 
@@ -52,7 +53,7 @@ interface Client {
 function connect(port: number): Promise<Client> {
   return new Promise((resolve, reject) => {
     // The pipe's one endpoint. Everything else on the port is static, when there is a UI.
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const socket = openClientWebSocket(`ws://127.0.0.1:${port}/ws`);
     const frames: ServerFrame[] = [];
     const pending = new Map<
       string,
@@ -60,9 +61,7 @@ function connect(port: number): Promise<Client> {
     >();
     let nextId = 1;
     socket.addEventListener("message", (event) => {
-      const frame = JSON.parse(
-        String((event as MessageEvent).data),
-      ) as ServerFrame;
+      const frame = JSON.parse(String(event.data)) as ServerFrame;
       frames.push(frame);
       if (frame.type !== "reply") return;
       const waiter = pending.get(frame.requestId);

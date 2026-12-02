@@ -67,7 +67,10 @@ it("does not hold up the calls behind a slow logos lookup", async () => {
     call("providers", "logos", "r1", { sources: [{ key: "a", id: "openai" }] }),
   );
   const second = connection.handle(call("sessions", "prompt", "r2"));
-  await Promise.race([second, new Promise((done) => setTimeout(done, 100))]);
+  await Promise.race([
+    second,
+    new Promise<void>((done) => setTimeout(() => done(), 100)),
+  ]);
   expect(ids()).toEqual(["r2"]);
 
   open();

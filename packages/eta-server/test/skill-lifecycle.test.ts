@@ -44,7 +44,7 @@ it("captures summaries once per native open, while later file reads see edits/de
     const deadline = Date.now() + 5000;
     while (session.session.log.transcript().length < before + 2) {
       if (Date.now() > deadline) throw new Error("native turn timed out");
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await new Promise<void>((resolve) => setTimeout(() => resolve(), 5));
     }
     return models.calls.at(-1)!.context;
   };

@@ -184,7 +184,6 @@ describe("a proposal card's row", () => {
     ])
       expect(
         captainProposalOf(message({ kind: "system", data })),
-        JSON.stringify(data),
       ).toBeUndefined();
   });
 });

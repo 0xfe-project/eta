@@ -17,7 +17,8 @@ const userMsg = (text: string) => ({
   timestamp: 0,
 });
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(() => resolve(), ms));
 
 describe("aborting a run", () => {
   it("stops waiting for a tool that already started", async () => {

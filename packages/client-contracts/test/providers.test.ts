@@ -35,15 +35,15 @@ describe("kinds", () => {
       "opencode-go",
       "commandcode",
     ] as const) {
-      expect(keyMissing({ kind, hasApiKey: false }), kind).toBe(true);
-      expect(keyMissing({ kind, hasApiKey: true }), kind).toBe(false);
+      expect(keyMissing({ kind, hasApiKey: false })).toBe(true);
+      expect(keyMissing({ kind, hasApiKey: true })).toBe(false);
     }
     for (const kind of [
       "openai-codex",
       "openai-compatible",
       "openai-responses",
     ] as const)
-      expect(keyMissing({ kind, hasApiKey: false }), kind).toBe(false);
+      expect(keyMissing({ kind, hasApiKey: false })).toBe(false);
   });
 
   it("reads nothing off the object prototype for a kind it does not know", () => {

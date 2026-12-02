@@ -502,8 +502,14 @@ export class Realm {
       return await this.#effectScope.run(scope, async () => {
         const evaluation = await this.#realm.evaluate(source, {
           identifier,
-          linker: (specifier: string, from: string) =>
-            this.#resolve(specifier, from),
+          linker: async (specifier: string, from: string) => {
+            const mount = await this.#resolve(specifier, from);
+            if ("source" in mount)
+              return this.#realm.source(mount.source, mount.identifier);
+            if ("values" in mount)
+              return this.#realm.values(mount.values, mount.identifier);
+            return this.#realm.named(mount.module);
+          },
         });
         return {
           value: evaluation.value,

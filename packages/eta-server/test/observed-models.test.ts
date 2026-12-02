@@ -23,7 +23,7 @@ describe("observedModels", () => {
     const stream = models.streamSimple(model(base), { messages: [] });
     await stream.result();
     await models.completeSimple(model(base), { messages: [] });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
     expect(told).toEqual(["stop", "stop"]);
   });
 
