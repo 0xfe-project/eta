@@ -52,18 +52,21 @@ export function ConversationFiles(props: {
   const cache = new Map<string, ProjectDirectoryListing>();
   let searchInput: ViewRef | undefined;
 
-  let lastProjectId = props.project.id;
+  // The project row is one object in the host snapshot, replaced on every push.
+  // The id string is not, so a push does not list the directory again.
+  const projectId = computed(() => props.project.id);
+  let lastProjectId = "";
   effect(() => {
-    const projectId = props.project.id;
-    if (projectId !== lastProjectId) {
-      lastProjectId = projectId;
+    const id = projectId();
+    if (id !== lastProjectId) {
+      lastProjectId = id;
       cache.clear();
       currentPath.set("");
       query.set("");
     }
     const dir = currentPath();
     void revision();
-    const cacheKey = `${projectId}:${dir}`;
+    const cacheKey = `${id}:${dir}`;
     const cached = cache.get(cacheKey);
     if (cached) {
       listing.set(cached);
@@ -79,7 +82,7 @@ export function ConversationFiles(props: {
     error.set(undefined);
     void host
       .call<ProjectResults["directory"]>("projects", "directory", {
-        projectId,
+        projectId: id,
         ...(dir ? { path: dir } : {}),
       })
       .then((result) => {

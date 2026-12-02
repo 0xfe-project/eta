@@ -4,7 +4,7 @@ import type {
   ProjectView,
 } from "@eta/client-contracts";
 import type { Layout } from "../../../components";
-import { cleanup, effect, signal, View } from "nsh";
+import { cleanup, computed, effect, signal, View } from "nsh";
 import {
   Button,
   colors,
@@ -45,10 +45,14 @@ export function ProjectFilePreview(props: {
   const loading = signal(true);
   const error = signal<unknown>(undefined);
   const attempt = signal(0);
+  // The project row is replaced on every host push. The id and the path are
+  // not, so a push does not blank the preview or read the file again.
+  const projectId = computed(() => props.project.id);
+  const filePath = computed(() => props.path);
 
   effect(() => {
-    const projectId = props.project.id;
-    const path = props.path;
+    const id = projectId();
+    const path = filePath();
     void attempt();
     let active = true;
     cleanup(() => {
@@ -59,7 +63,7 @@ export function ProjectFilePreview(props: {
     content.set(undefined);
     void host
       .call<ProjectResults["readFile"]>("projects", "readFile", {
-        projectId,
+        projectId: id,
         path,
       })
       .then((result) => {

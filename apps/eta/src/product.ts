@@ -132,6 +132,7 @@ import { Plugins } from "./plugins/service";
 import { pluginSessionTools } from "./plugins/tools";
 import { projectsPlugin } from "./projects/plugin";
 import { ProjectStore } from "./projects/store";
+import { windowsPty } from "./projects/windows-pty";
 import {
   EtaEventBus,
   EtaEventsTriggerProvider,
@@ -2056,7 +2057,14 @@ export function createProduct(options: {
       server.mount(
         "projects",
         projectsPlugin(
-          { ...shared, hub, places: placeStore, onMachine, changed },
+          {
+            ...shared,
+            hub,
+            places: placeStore,
+            onMachine,
+            changed,
+            windowsPty: windowsPty(dataDir),
+          },
           applied("projects"),
         ),
       );

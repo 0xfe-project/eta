@@ -203,6 +203,11 @@ jobs:
           # always works, and 0.5.0 shipped without it.
           bun run --cwd "$GITHUB_WORKSPACE/apps/eta" check:web-fetch "$RUNNER_TEMP/try/$ASSET"
 
+          # A project terminal, opened, typed into and closed through the file: on Windows the
+          # shell runs through the node-pty the file carries and unpacks, which nothing run from
+          # source (with node_modules beside it) can miss.
+          bun run --cwd "$GITHUB_WORKSPACE/apps/eta" check:terminal "$RUNNER_TEMP/try/$ASSET"
+
           # USERPROFILE is what a home directory is on Windows.
           HOME="$PWD/home" USERPROFILE="$PWD/home" "./$ASSET" --port 18787 &
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:18787/up
