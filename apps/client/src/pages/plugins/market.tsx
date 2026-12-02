@@ -27,6 +27,7 @@ import {
   colors,
   CompactSkeleton,
   Field,
+  focusRing,
   grow,
   Header,
   Label,
@@ -988,6 +989,7 @@ export function Market(props: {
                     role="button"
                     accessibilityLabel={item().name}
                     onPress={() => detail.set(toolkitKey(item()))}
+                    focusVisibleStyle={focusRing(c(), "inset")}
                     style={{
                       // One card per row on a phone, as the plugin cards below: a flex: 1 card with no width in this wrapping row is squeezed to a sliver.
                       width: phone() ? "100%" : 267, // design-value: card width, as on the installed page's Composio cards
@@ -996,6 +998,7 @@ export function Market(props: {
                       backgroundColor: c().canvas,
                       borderWidth: 1,
                       borderColor: c().border,
+                      cursor: "pointer",
                     }}
                   >
                     <View style={{ ...row, gap: space[8] }}>
@@ -1053,6 +1056,7 @@ export function Market(props: {
                     role="button"
                     accessibilityLabel={item().name}
                     onPress={() => detail.set(key(item()))}
+                    focusVisibleStyle={focusRing(c(), "inset")}
                     style={{
                       // One card per row on a phone: a flex: 1 card in this wrapping row is squeezed to a sliver.
                       width: phone() ? "100%" : cardWidth,
@@ -1061,6 +1065,7 @@ export function Market(props: {
                       backgroundColor: c().canvas,
                       borderWidth: 1,
                       borderColor: c().border,
+                      cursor: "pointer",
                     }}
                   >
                     <View style={{ ...row, gap: space[8] }}>

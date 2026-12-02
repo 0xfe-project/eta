@@ -10,6 +10,7 @@ import {
   Caption,
   colors,
   dialogWidth,
+  focusRing,
   grow,
   Header,
   Icon,
@@ -951,6 +952,7 @@ function PluginRows(props: {
               accessibilityLabel={item().name}
               onPress={() => props.onSelect(item().name)}
               activeStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c(), "inset")}
               style={{
                 ...row,
                 height:
@@ -963,6 +965,7 @@ function PluginRows(props: {
                 borderBottomWidth: 1,
                 borderColor: c().border,
                 backgroundColor: c().canvas,
+                cursor: "pointer",
               }}
             >
               <PluginGlyph size={avatar.lg} />
