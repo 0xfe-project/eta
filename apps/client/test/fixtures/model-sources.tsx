@@ -1,16 +1,20 @@
 import type {
+  EtaModelConfig,
   LlmAccounts,
+  ProviderHeaders,
+  ProviderSummary,
   SourceSummariesVisit,
   SourceSummaryUpdate,
 } from "@eta/client-contracts";
 import type { WireEvent } from "@eta/client-contracts/wire";
-import { mount, Text, signal, View, windowSize, UrlScheme } from "nsh";
-import { createHost, Host } from "../../src/services/host";
+import { mount, signal, Text, UrlScheme, View, windowSize } from "nsh";
 import { Settings } from "../../src/pages/settings/settings";
+import { createHost, Host } from "../../src/services/host";
 
 function Fixture() {
   const host = createHost();
   const calls = signal("");
+  const providerCalls = signal<string[]>([]);
   const mounted = signal(true);
   const mode = UrlScheme.url()?.split("/").pop();
   const connections: LlmAccounts["connections"] = ["one", "two"].map((id) => ({
@@ -22,15 +26,30 @@ function Fixture() {
     plan: "Team",
     createdAt: "2026-01-01",
   }));
-  const configured = {
-    id: "source",
-    balanceRevision: "first",
-    kind: "deepseek",
-    name: "Source",
-    baseUrl: "https://api.deepseek.com",
-    hasApiKey: true,
-    models: [{ id: "model" }],
-  };
+  const configured: ProviderSummary =
+    mode === "connection"
+      ? {
+          id: "source",
+          balanceRevision: "first",
+          kind: "deepseek",
+          name: "Source",
+          baseUrl: "https://api.deepseek.com",
+          hasApiKey: true,
+          headers: { "X-Existing": "one" },
+          models: [
+            { id: "model-a", name: "Model A" },
+            { id: "model-b", name: "Model B" },
+          ],
+        }
+      : {
+          id: "source",
+          balanceRevision: "first",
+          kind: "deepseek",
+          name: "Source",
+          baseUrl: "https://api.deepseek.com",
+          hasApiKey: true,
+          models: [{ id: "model" }],
+        };
   host.state.update((prev) => ({
     ...prev,
     status: "open",
@@ -128,6 +147,109 @@ function Fixture() {
       return {} as T;
     }
     calls.set(target + "." + action);
+    if (
+      mode === "connection" &&
+      target === "providers" &&
+      (action === "save" || action === "delete")
+    ) {
+      providerCalls.update((prev) => [
+        ...prev,
+        `${target}.${action} ${JSON.stringify(args ?? {})}`,
+      ]);
+      if (action === "save") {
+        const payload = args as {
+          revision: string;
+          provider: {
+            id: string;
+            name?: string;
+            baseUrl: string;
+            apiKey?: string | null;
+            headers?: ProviderHeaders | null;
+            models: EtaModelConfig[];
+          };
+        };
+        host.state.update((prev) => {
+          const prevProviders = (
+            prev.targets.providers?.sections.config as {
+              revision: string;
+              providers: ProviderSummary[];
+            }
+          ).providers;
+          const nextVersion = (prev.targets.providers?.version ?? 1) + 1;
+          const nextProviders = prevProviders.map((entry) => {
+            if (entry.id !== payload.provider.id) return entry;
+            const nextHasKey =
+              payload.provider.apiKey === null
+                ? false
+                : typeof payload.provider.apiKey === "string"
+                  ? payload.provider.apiKey.trim().length > 0
+                  : entry.hasApiKey;
+            const nextHeaders =
+              payload.provider.headers === null
+                ? undefined
+                : payload.provider.headers !== undefined
+                  ? payload.provider.headers
+                  : entry.headers;
+            const { headers: _old, ...rest } = entry;
+            return {
+              ...rest,
+              ...(payload.provider.name === undefined
+                ? {}
+                : { name: payload.provider.name }),
+              baseUrl: payload.provider.baseUrl,
+              hasApiKey: nextHasKey,
+              ...(nextHeaders === undefined ? {} : { headers: nextHeaders }),
+              models: payload.provider.models,
+            };
+          });
+          return {
+            ...prev,
+            targets: {
+              ...prev.targets,
+              providers: {
+                ...prev.targets.providers!,
+                version: nextVersion,
+                sections: {
+                  config: {
+                    revision: `r${nextVersion}`,
+                    providers: nextProviders,
+                  },
+                },
+              },
+            },
+          };
+        });
+      } else {
+        const payload = args as { id: string };
+        host.state.update((prev) => {
+          const prevProviders = (
+            prev.targets.providers?.sections.config as {
+              revision: string;
+              providers: ProviderSummary[];
+            }
+          ).providers;
+          const nextVersion = (prev.targets.providers?.version ?? 1) + 1;
+          return {
+            ...prev,
+            targets: {
+              ...prev.targets,
+              providers: {
+                ...prev.targets.providers!,
+                version: nextVersion,
+                sections: {
+                  config: {
+                    revision: `r${nextVersion}`,
+                    providers: prevProviders.filter(
+                      (entry) => entry.id !== payload.id,
+                    ),
+                  },
+                },
+              },
+            },
+          };
+        });
+      }
+    }
     if (action === "check")
       return {
         checks: { source: { state: "ok", checkedAt: "2026-01-01" } },
@@ -160,6 +282,9 @@ function Fixture() {
     <Host.Provider value={host}>
       <View style={{ flex: 1 }}>
         <Text>{calls()}</Text>
+        <Each of={mode === "connection" ? providerCalls() : []}>
+          {(line) => <Text>{line()}</Text>}
+        </Each>
         <View
           role="button"
           accessibilityLabel="Release first"
