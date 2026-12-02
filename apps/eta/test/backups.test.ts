@@ -309,7 +309,10 @@ describe("restoring", () => {
       expect(await restoreCommand(["--json"], { dataDir, running: none })).toBe(
         0,
       );
-      expect(JSON.parse(lines[0]!)).toMatchObject([{ name: backup.name }]);
+      expect(JSON.parse(lines[0]!)).toMatchObject({
+        backups: [{ name: backup.name }],
+        resets: [],
+      });
     });
 
     it("only says what it would do without --yes", async () => {

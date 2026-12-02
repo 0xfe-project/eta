@@ -50,6 +50,7 @@ import { startPulse } from "./diagnostics/pulse";
 import { openDiagnostics } from "./diagnostics/store";
 import { startHost } from "./host";
 import { Tailscale } from "./machines/tailscale";
+import { resetCommand } from "./reset-command";
 import { COMPILED, embeddedFiles } from "./resources";
 import { restoreCommand } from "./restore-command";
 import { findRunningHost, recordRunning } from "./running";
@@ -84,6 +85,7 @@ const dataDir = join(homedir(), ".eta");
 if (command === "upgrade") process.exit(await upgradeCommand(rest));
 if (command === "restore")
   process.exit(await restoreCommand(rest, { dataDir }));
+if (command === "reset") process.exit(await resetCommand(rest, { dataDir }));
 if (command === "running") {
   const running = await findRunningHost({ dataDir });
   if (running && rest[0] === "--connection") {
