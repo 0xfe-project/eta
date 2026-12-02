@@ -23,8 +23,28 @@ export class LocalHostError extends Error {
   constructor(
     readonly kind: string,
     message: string,
+    /** For a host that stopped at its database: `notadb`, `corrupt`, `migration` or `disk`. */
+    readonly database?: string,
   ) {
     super(message);
+  }
+}
+
+/** The line a host ends with when it stops at its database (`apps/eta/src/database-failure.ts`). */
+function databaseFailure(
+  line: string,
+): { kind: string; detail: string } | undefined {
+  try {
+    const said = JSON.parse(line) as {
+      failure?: unknown;
+      kind?: unknown;
+      detail?: unknown;
+    };
+    return said.failure === "database" && typeof said.kind === "string"
+      ? { kind: said.kind, detail: String(said.detail ?? "") }
+      : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -151,9 +171,21 @@ function spawnHost(
       resolve(address);
     }
     setDeadline(30_000);
+    /** What the host said when it stopped at its database: it wins over how the start ended. */
+    let database: { kind: string; detail: string } | undefined;
     owned.on("stderr", (line) => {
+      database = databaseFailure(line.trim()) ?? database;
       if (line.trim()) detail = line.trim().slice(0, 180);
     });
+    const fail = (kind: string, text: string) => {
+      clearTimeout(timer);
+      localProgress.set(undefined);
+      reject(
+        database === undefined
+          ? new LocalHostError(kind, text)
+          : new LocalHostError("database", database.detail, database.kind),
+      );
+    };
     owned.on("stdout", (line) => {
       let frame: HostLine;
       try {
@@ -171,14 +203,7 @@ function spawnHost(
         // Cut short, the migrations would run again from the start next time.
         setDeadline(30 * 60_000);
       } else if (frame?.failure) {
-        clearTimeout(timer);
-        localProgress.set(undefined);
-        reject(
-          new LocalHostError(
-            frame.failure,
-            frame.detail ?? "The host couldn't start.",
-          ),
-        );
+        fail(frame.failure, frame.detail ?? "The host couldn't start.");
       } else if (frame?.address) {
         ready({ origin: addressFrom(frame.address), token: frame.token });
       } else if (
@@ -190,13 +215,9 @@ function spawnHost(
       }
     });
     owned.on("exit", (result) => {
-      clearTimeout(timer);
-      localProgress.set(undefined);
-      reject(
-        new LocalHostError(
-          bootstrap ? bootstrapExitKind(platform.os, result.code) : "start",
-          detail || "The host exited before it was ready.",
-        ),
+      fail(
+        bootstrap ? bootstrapExitKind(platform.os, result.code) : "start",
+        detail || "The host exited before it was ready.",
       );
     });
   });
