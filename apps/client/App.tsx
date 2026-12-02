@@ -18,6 +18,7 @@ import {
 } from "nsh";
 import { createAppearancePreferences } from "./src/app/appearance-preferences";
 import { ClientUpdateNotice } from "./src/app/client-update-notice";
+import { ClientUpdateScreen } from "./src/app/client-update-screen";
 import {
   createSavedHosts,
   needsLocalHostStart,
@@ -413,6 +414,7 @@ function App() {
                           <If when={!forcedConnect()}>
                             <HostRestartScreen onConnect={openConnection} />
                           </If>
+                          <ClientUpdateScreen />
                           <If
                             when={
                               isDesktopPlatform &&
