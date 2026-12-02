@@ -112,6 +112,42 @@ test("a new entry does not move what a reader further down is looking at", async
   expect(app.layout("text:entry 78")?.y).toBe(before);
 });
 
+test("a run opens its timeline with its entries, and back returns to the runs", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Runs]");
+  await app.waitFor("text:Bo");
+  await app.press("text:Bo");
+  await app.waitFor("text:Model sonnet");
+  expect(app.shows("text:Tool bash")).toBe(true);
+  expect(app.shows("text:1,200 tokens in · 34 out")).toBe(true);
+  expect(app.shows("text:exit status 2")).toBe(true);
+  expect(app.shows("text:model refused")).toBe(true);
+  await app.press("label:Back");
+  await app.waitFor("text:Model sonnet", { state: "gone" });
+  expect(app.accessibility("role:tab[Runs]")?.selected).toBe(true);
+});
+
+test("a run that took no time still has a timeline", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Runs]");
+  await app.waitFor("text:01234567");
+  await app.press("text:01234567");
+  await app.waitFor("label:Whole run, 0ms");
+  expect(app.shows("text:0ms")).toBe(true);
+});
+
+test("an entry opens the run it was written about, and back returns to the log", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await app.waitFor("text:host started");
+  await app.type("label:Search logs", "refused");
+  await app.waitFor("text:host started", { state: "gone" });
+  await app.press("text:model refused >> nth=0");
+  await app.press("label:Show run");
+  await app.waitFor("text:Model sonnet");
+  await app.press("label:Back");
+  await app.waitFor("label:Show run");
+});
+
 test("Copy report puts the host's report on the clipboard", async () => {
   const app = await open(FIXTURE, SIZE);
   await app.press("label:Log actions");
@@ -130,9 +166,13 @@ test("Clear asks first, and then the log is empty", async () => {
   await app.waitFor("text:Nothing logged yet");
 });
 
-test("on a phone the log opens too", async () => {
+test("on a phone the log and a run open too", async () => {
   const app = await open(FIXTURE, PHONE);
   await app.waitFor("text:host started");
+  await app.press("role:tab[Runs]");
+  await app.waitFor("text:Bo");
+  await app.press("text:Bo");
+  await app.waitFor("text:Model sonnet");
 });
 
 test("a host without diagnostics asks to be updated", async () => {
