@@ -104,6 +104,7 @@ import { ConversationStore } from "./conversations/store";
 import { ConversationTargets } from "./conversations/targets";
 import { Timeline } from "./conversations/timeline";
 import { EncryptedCredentialTable } from "./credentials/table";
+import { dataPlugin } from "./data-plugin";
 import { linkEntry } from "./diagnostics/events";
 import { Exporter } from "./diagnostics/exporter";
 import { diagnosticsPlugin } from "./diagnostics/plugin";
@@ -1870,6 +1871,7 @@ export function createProduct(options: {
         "notifications",
         "usage",
         "diagnostics",
+        "data",
         "plugins",
         "mcp",
         "skills",
@@ -2247,6 +2249,13 @@ export function createProduct(options: {
         ),
       );
       server.mount("usage", usagePlugin(usage, applied("usage")));
+      server.mount(
+        "data",
+        dataPlugin(
+          { dataDir, db, settings: new SettingStore(db), version: VERSION },
+          applied("data"),
+        ),
+      );
       server.mount(
         "diagnostics",
         diagnosticsPlugin(

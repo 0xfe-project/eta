@@ -1,0 +1,103 @@
+/** The `data` target: backups and reset archives, their settings, the space taken, a check. */
+import type {
+  BackupSettings,
+  CheckResult,
+  DataBackups,
+  DatabaseCheck,
+  DataSpace,
+} from "@eta/client-contracts";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { resetData } from "../src/reset";
+import { until } from "./support/client";
+import { tempDir } from "./support/host";
+import { world } from "./support/world";
+
+async function data() {
+  const w = await world();
+  w.client.subscribe("data");
+  const section = <T>(name: string) => w.client.section<T>("data", name);
+  await until(() => section<DataBackups>("backups") !== undefined);
+  return { w, section, dataDir: w.host.dataDir };
+}
+
+describe("over the wire", () => {
+  it("makes a backup now, lists it, and deletes it", async () => {
+    const { w, section } = await data();
+    const { name } = (await w.client.call("data", "backupNow")) as {
+      name: string;
+    };
+    await until(() =>
+      section<DataBackups>("backups")!.backups.some((one) => one.name === name),
+    );
+    expect(section<DataBackups>("backups")!.backups[0]).toMatchObject({
+      name,
+      reason: "manual",
+      check: "ok",
+      sameKey: true,
+    });
+    await w.client.call("data", "delete", { name });
+    await until(() => section<DataBackups>("backups")!.backups.length === 0);
+  });
+
+  it("lists what a reset moved aside, and deletes it for good", async () => {
+    const { w, section, dataDir } = await data();
+    // As \`eta-host reset\` leaves one, while no host ran.
+    const elsewhere = await tempDir("eta-reset-");
+    writeFileSync(join(elsewhere, "config.json"), "{}");
+    const moved = resetData(elsewhere, { factory: false });
+    const here = { name: moved.name };
+    mkdirSync(join(dataDir, "backups"), { recursive: true });
+    renameSync(moved.path, join(dataDir, "backups", moved.name));
+    await w.client.call("data", "backupNow");
+    await until(
+      () => section<DataBackups>("backups")!.resets[0]?.name === here.name,
+    );
+    await w.client.call("data", "delete", { name: here.name });
+    await until(() => section<DataBackups>("backups")!.resets.length === 0);
+  });
+
+  it("changes the daily backup settings, and refuses what is not one", async () => {
+    const { w, section } = await data();
+    expect(section<BackupSettings>("settings")).toEqual({
+      auto: true,
+      keepDaily: 7,
+      maxBytes: 1024 * 1024 * 1024,
+    });
+    await w.client.call("data", "setSettings", {
+      auto: false,
+      keepDaily: 14,
+      maxBytes: null,
+    });
+    await until(() => section<BackupSettings>("settings")!.auto === false);
+    expect(section<BackupSettings>("settings")).toEqual({
+      auto: false,
+      keepDaily: 14,
+      maxBytes: null,
+    });
+    await expect(
+      w.client.call("data", "setSettings", { keepDaily: 0 }),
+    ).rejects.toThrow("invalid_setting: keepDaily");
+  });
+
+  it("says what the data directory holds, biggest first", async () => {
+    const { w } = await data();
+    const space = (await w.client.call("data", "space")) as DataSpace;
+    expect(space.entries.map(({ name }) => name)).toContain("eta.sqlite");
+    expect(space.total).toBe(
+      space.entries.reduce((sum, { bytes }) => sum + bytes, 0),
+    );
+    expect(space.entries[0]!.bytes).toBeGreaterThanOrEqual(
+      space.entries.at(-1)!.bytes,
+    );
+  });
+
+  it("checks the database when asked, and says when", async () => {
+    const { w, section } = await data();
+    expect(section<DatabaseCheck>("check")).toEqual({ at: null });
+    const result = (await w.client.call("data", "check")) as CheckResult;
+    expect(result.ok).toBe(true);
+    await until(() => section<DatabaseCheck>("check")!.at !== null);
+  });
+});

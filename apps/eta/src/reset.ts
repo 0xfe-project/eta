@@ -137,3 +137,8 @@ export function restoreReset(
   rmdirSync(restored.path);
   return { restored, kept };
 }
+
+/** Delete an archive for good. */
+export function removeReset(path: string): void {
+  rmSync(path, { recursive: true, force: true });
+}
