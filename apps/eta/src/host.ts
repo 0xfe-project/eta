@@ -51,6 +51,12 @@ import { assembleServer, composeRuntimes } from "@eta/server";
 import { createAccess } from "./access";
 import { backupBeforeMigrating } from "./backups";
 import {
+  checkDatabaseIfDue,
+  DatabaseFailure,
+  databaseFailure,
+  noteChecked,
+} from "./database-failure";
+import {
   applyMigrations,
   databasePath,
   loadMigrations,
@@ -91,6 +97,11 @@ export type HostTunnelOption = boolean | (TunnelConfig & TunnelRunnerOverrides);
 export interface HostOptions {
   /** Everything the host owns: the database, the sessions, the providers config. */
   dataDir: string;
+  /**
+   * Check the database before it is used, as after a host that did not stop normally. Otherwise it
+   * is checked once a week.
+   */
+  checkDatabase?: boolean;
   /** Zero, the default, means any free port. */
   port?: number;
   /** The interface to listen on. Defaults to loopback; anything else turns the token gate on. */
@@ -257,6 +268,61 @@ function resolveTunnelOption(
   };
 }
 
+/**
+ * The database checked when it is due, copied when migrations are to run, and migrated. What goes
+ * wrong with it is a `DatabaseFailure`.
+ */
+function prepareDatabase(db: Database, options: HostOptions): void {
+  const migrations = loadMigrations();
+  let backup: string | undefined;
+  try {
+    const checked = checkDatabaseIfDue(db, {
+      force: options.checkDatabase === true,
+      now: Date.now(),
+    });
+    // What the migrations change can be gone back to.
+    backup = backupBeforeMigrating(
+      options.dataDir,
+      db,
+      migrations,
+      VERSION,
+    )?.path;
+    // A migration may need the providers config (0050 does); it is staged, then gone.
+    stageMigrationInput(db, join(options.dataDir, "config.json"));
+    try {
+      applyMigrations(db, migrations);
+    } finally {
+      clearMigrationInput(db);
+    }
+    if (checked) noteChecked(new SettingStore(db), Date.now());
+  } catch (error) {
+    const known = databaseFailure(error);
+    if (known !== undefined) throw known;
+    let applied: Set<string>;
+    try {
+      applied = new Set(
+        db
+          .query<{ id: string }, []>("SELECT id FROM eta_migrations")
+          .all()
+          .map((row) => row.id),
+      );
+    } catch {
+      throw error;
+    }
+    const failed = migrations.find(({ id }) => !applied.has(id))?.id;
+    if (failed === undefined) throw error;
+    throw new DatabaseFailure(
+      "migration",
+      `migration ${failed} failed: ${error instanceof Error ? error.message : String(error)}`,
+      {
+        cause: error,
+        migration: failed,
+        ...(backup === undefined ? {} : { backup }),
+      },
+    );
+  }
+}
+
 export async function startHost(options: HostOptions): Promise<Host> {
   const hostname = options.hostname ?? "127.0.0.1";
   const tunnelOption = resolveTunnelOption(options.tunnel, options.publicUrl);
@@ -277,7 +343,12 @@ export async function startHost(options: HostOptions): Promise<Host> {
     access.allowOrigin(tunnelOption.publicUrl);
   }
 
-  const db = openDatabase(databasePath(options.dataDir));
+  let db: Database;
+  try {
+    db = openDatabase(databasePath(options.dataDir));
+  } catch (error) {
+    throw databaseFailure(error) ?? error;
+  }
   const diagnostics = options.diagnostics ?? openDiagnostics(options.dataDir);
   const closeDiagnostics = (): void => {
     if (options.diagnostics === undefined) diagnostics.close();
@@ -292,16 +363,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
 
   const gatewayModels = new GatewayModels();
   try {
-    // A migration may need the providers config (0050 does); it is staged, then gone.
-    stageMigrationInput(db, join(options.dataDir, "config.json"));
-    try {
-      const migrations = loadMigrations();
-      // What the migrations change can be gone back to.
-      backupBeforeMigrating(options.dataDir, db, migrations, VERSION);
-      applyMigrations(db, migrations);
-    } finally {
-      clearMigrationInput(db);
-    }
+    prepareDatabase(db, options);
     const persistedTailscaleServe = readTailscaleServePreference(
       new SettingStore(db),
     );
