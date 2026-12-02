@@ -19,6 +19,7 @@ const messages = {
   hosts: ["Hosts", "主机"],
   update: ["Update", "更新"],
   network: ["Network", "网络"],
+  diagnostics: ["Logs & debugging", "日志与调试"],
   notifications: ["Notifications", "通知"],
   chatChannels: ["Chat channels", "即时通讯"],
   more: ["More", "更多"],
