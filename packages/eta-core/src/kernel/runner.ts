@@ -20,6 +20,7 @@ import type {
   SimpleStreamOptions,
   ToolCall,
 } from "@earendil-works/pi-ai";
+import type { KernelConfig } from "../types/config";
 import type { Emit } from "../types/events";
 import type { AgentMessage, ThinkingLevel } from "../types/messages";
 import type { CompactionDriver } from "./compaction";
@@ -67,6 +68,12 @@ export interface RunnerBoundaryOptions {
   nudgeGoal: () => AgentMessage;
   /** Budget for re-nudging a well-formed-but-empty stop. Default 2. */
   emptyBudget?: number;
+}
+
+export interface ToolBatchOutcome {
+  id: string;
+  name: string;
+  result: unknown;
 }
 
 export interface RunnerOptions {
@@ -131,6 +138,23 @@ export interface RunnerOptions {
   guardGeneration?: (frame: GenerationFrame) => GenerationVerdict;
   /** Interrupts honoured per turn (default `DEFAULT_MAX_INTERRUPTS`); the guard is not asked past it. */
   maxInterrupts?: number;
+  /**
+   * Stable session identifier forwarded as `streamOptions.sessionId` (used by
+   * providers such as OpenAI Responses as `prompt_cache_key`) unless
+   * `config.streamOptions.sessionId` overrides it.
+   */
+  sessionId?: string | undefined;
+  /**
+   * Post-process a settled tool batch once in call order before its results are
+   * emitted on `tool:end` and recorded into the transcript. Receives every call
+   * in the batch (including blocked, unknown, and throwing calls).
+   */
+  finalizeToolBatch?: (
+    batch: readonly ToolBatchOutcome[],
+  ) =>
+    | readonly ToolBatchOutcome[]
+    | void
+    | Promise<readonly ToolBatchOutcome[] | void>;
   /**
    * Someone else takes this session's runs (an external agent runtime, `delegate.ts`). The
    * runner keeps the run's lifecycle, its inbox, its abort and its durability; the turns are the
@@ -412,10 +436,25 @@ export class Runner {
       })),
       missingToolNames: missing,
       systemPrompt: await this.resolveSystemPrompt(toolContext),
-      streamOptions: config.streamOptions,
+      streamOptions: this.effectiveStreamOptions(config),
       retryPolicy: config.retryPolicy,
       toolContext,
     };
+  }
+
+  /** Stream options for provider requests, attaching the session's cache key when unset. */
+  private effectiveStreamOptions(
+    config: KernelConfig,
+  ): SimpleStreamOptions | undefined {
+    const sessionId = this.options.sessionId;
+    if (
+      sessionId === undefined ||
+      sessionId.length === 0 ||
+      config.streamOptions?.sessionId !== undefined
+    ) {
+      return config.streamOptions;
+    }
+    return { ...config.streamOptions, sessionId };
   }
 
   /** Resolve the tool context: a value, or a resolver read now. */
@@ -832,7 +871,7 @@ export class Runner {
     const assistant = await generateWithRetry({
       models: this.models,
       model,
-      streamOptions: config.streamOptions,
+      streamOptions: this.effectiveStreamOptions(config),
       thinkingLevel: config.thinkingLevel,
       signal: this.runSignal(),
       retryPolicy: config.retryPolicy,
@@ -981,8 +1020,30 @@ export class Runner {
         track: <T>(work: Promise<T>) => this.track(work),
       },
     );
-    let allTerminate = outcomes.length > 0;
-    for (const outcome of outcomes) {
+    const batch: ToolBatchOutcome[] = outcomes.map((outcome, index) => {
+      const call =
+        calls[index]?.id === outcome.id
+          ? calls[index]!
+          : calls.find((candidate) => candidate.id === outcome.id)!;
+      return { id: outcome.id, name: call.name, result: outcome.result };
+    });
+    let finalized: readonly ToolBatchOutcome[] = batch;
+    if (this.options.finalizeToolBatch !== undefined) {
+      try {
+        const next = await this.options.finalizeToolBatch(
+          batch.map((item) => ({ ...item })),
+        );
+        if (next !== undefined) {
+          const byId = new Map(next.map((item) => [item.id, item]));
+          finalized = batch.map((item) => byId.get(item.id) ?? item);
+        }
+      } catch {
+        // A failing batch finalizer must never drop settled tool outcomes.
+        finalized = batch;
+      }
+    }
+    let allTerminate = finalized.length > 0;
+    for (const outcome of finalized) {
       const call = calls.find((candidate) => candidate.id === outcome.id)!;
       const terminate = isTerminatingResult(outcome.result);
       if (!terminate) allTerminate = false;

@@ -70,6 +70,12 @@ export const SESSION_CONFIG = value<KernelConfig>("eta.session.config");
  */
 export const TASKS_STATE = value<StoredTask[]>("eta.tasks.state");
 
+/**
+ * Prompt-cache session key persisted across session reopens so reopening the
+ * same storage without repeating `sessionId` reuses the same `prompt_cache_key`.
+ */
+export const CACHE_SESSION_ID = value<string>("eta.session.cacheKey");
+
 export interface JournalingServiceOptions {
   /** The log this session writes to. Without one, nothing is persisted. */
   journal?: SessionLog;
