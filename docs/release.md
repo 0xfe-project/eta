@@ -475,7 +475,7 @@ On Windows the buttons are initiated by the service, so the host works without a
 
 ### Backup
 
-Backups are written to `~/.eta/backups/upgrade-<UTC time>-<old version>.sqlite` using `VACUUM INTO`, with permissions 0600, and a `quick_check` is run after writing. After each backup, only the latest 3 are kept; other files in this directory are left untouched. Each backup is the same size as the database.
+Backups are written to `~/.eta/backups/upgrade-<UTC time>-<old version>.sqlite` using `VACUUM INTO`, with permissions 0600, and a `quick_check` is run after writing; one that fails it is removed. Beside each one are its manifest (`.json`: reason, time, version, last migration, size, check, and the fingerprint of `secret.key`) and the `config.json` of that moment (`.config.json`). A host that starts with migrations to run makes one first, `migration-<UTC time>-<its version>.sqlite`. Each reason keeps its latest 3; other files in this directory are left untouched. Each backup is the same size as the database.
 
 The service is stopped before backup, so rollback does not lose data. Only `eta.sqlite` is backed up; session files and configuration in `~/.eta` are left untouched.
 

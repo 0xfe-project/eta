@@ -12,16 +12,12 @@ import {
   Releases,
   upstreamLabel,
 } from "@eta/releases";
+import { BACKUPS_KEPT } from "../backups";
 import { parseFailure } from "../cli";
 import { COMPILED } from "../resources";
 import { listenForStop } from "../stop";
 import { VERSION } from "../version";
-import {
-  BACKUPS_KEPT,
-  savedPrerelease,
-  savedToken,
-  savedUpstream,
-} from "./database";
+import { savedPrerelease, savedToken, savedUpstream } from "./database";
 import { findHostService, sameFile } from "./service";
 import { readStatus, StatusWriter } from "./status";
 import { isReleaseVersion, UpgradeFailure, upgradeHost } from "./upgrade";
@@ -55,7 +51,7 @@ Otherwise only the file is replaced and restarting is up to you.
   --status            say how the last upgrade went, or where the running one is
   --cancel            stop a running upgrade, if it has not stopped the service yet
 
-Database backups: ~/.eta/backups/upgrade-<time>-<old version>.sqlite, the newest ${BACKUPS_KEPT} are kept.
+Database backups: ~/.eta/backups/upgrade-<time>-<old version>.sqlite, the newest ${BACKUPS_KEPT.upgrade} are kept.
 The old build stays beside this file as <file>.prev.
 
 Where a release comes from decides whose code this host runs. The first of these that is given:
