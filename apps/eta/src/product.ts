@@ -103,6 +103,7 @@ import { ConversationStore } from "./conversations/store";
 import { ConversationTargets } from "./conversations/targets";
 import { Timeline } from "./conversations/timeline";
 import { EncryptedCredentialTable } from "./credentials/table";
+import { linkEntry } from "./diagnostics/events";
 import { diagnosticsPlugin } from "./diagnostics/plugin";
 import { hostSecrets } from "./diagnostics/secrets";
 import { Inbox } from "./inbox/inbox";
@@ -799,6 +800,10 @@ export function createProduct(options: {
       later.taskRunner?.pump();
     },
     warn,
+    linked: (event) =>
+      diagnostics.log(
+        linkEntry(event, machines.get(event.machineId)?.name ?? ""),
+      ),
     builds: options.daemonBuilds,
     ...(options.tailscale === undefined
       ? {}

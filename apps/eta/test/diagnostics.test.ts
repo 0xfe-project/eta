@@ -16,8 +16,9 @@ import { crashReportOf } from "../src/diagnostics/crash-report";
 import { stallOf } from "../src/diagnostics/pulse";
 import { DiagnosticsStore, openDiagnostics } from "../src/diagnostics/store";
 import { loadSecretKey } from "../src/secret";
-import { until } from "./support/client";
+import { connect, until } from "./support/client";
 import { tempDir, testHost } from "./support/host";
+import { remoteWorld } from "./support/remote";
 import { world } from "./support/world";
 
 const closers: (() => unknown)[] = [];
@@ -355,6 +356,42 @@ describe("over the wire", () => {
       "problems",
     )) as ProblemGroup[];
     expect(problems).toMatchObject([{ source: "llm", count: 1 }]);
+  });
+
+  it("keeps that a client came and went, and what it was refused", async () => {
+    const { w, store } = await diagnosed();
+    await expect(w.client.call("diagnostics", "nothing")).rejects.toThrow();
+    const other = await connect(`ws://127.0.0.1:${w.host.port}/ws`);
+    await other.hello();
+    other.close();
+    await until(
+      () => store.logs({ search: "client disconnected" }).entries.length > 0,
+    );
+    expect(store.logs({ search: "client connected" }).entries[0]).toMatchObject(
+      { level: "debug", source: "client" },
+    );
+    const [closed] = store.logs({ search: "client disconnected" }).entries;
+    expect(closed).toMatchObject({ level: "info", source: "client" });
+    expect(closed!.attributes.code).toBeTypeOf("number");
+    expect(
+      store.logs({ search: "diagnostics.nothing failed" }).entries,
+    ).toMatchObject([{ level: "info", source: "call" }]);
+    expect(store.problems()).toEqual([]);
+  });
+
+  it("keeps that a machine came online and went", async () => {
+    const store = memoryStore();
+    const r = await remoteWorld({ diagnostics: store });
+    await r.daemon.stop();
+    await until(
+      () => store.logs({ search: "went offline" }).entries.length > 0,
+    );
+    expect(
+      store
+        .logs({ search: "line" })
+        .entries.filter(({ source }) => source === "machine")
+        .map(({ attributes }) => attributes.machine),
+    ).toEqual([r.daemon.machineId, r.daemon.machineId]);
   });
 
   it("refuses a level there is not", async () => {
