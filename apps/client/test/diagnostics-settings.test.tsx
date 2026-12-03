@@ -403,3 +403,12 @@ test("the log narrows to one source", async () => {
   await app.waitFor("text:host started", { state: "gone" });
   expect(app.shows("text:model refused >> nth=0")).toBe(true);
 });
+
+test("where the host keeps things is said in full, and can be copied; a remote host's folders are not opened here", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Data]");
+  await app.waitUntil(() => app.texts().includes("/Users/jo/.eta/backups"));
+  expect(app.shows("label:Open")).toBe(false);
+  await app.press("label:Copy path >> nth=0");
+  await app.waitUntil(() => app.clipboard() === "/Users/jo/.eta");
+});

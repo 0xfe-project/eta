@@ -5,6 +5,8 @@ import type {
   CheckResult,
   DataBackups,
   DatabaseCheck,
+  DataPlace,
+  DataPlaceKey,
   DataSpace,
   DataWorktrees,
   ResetView,
@@ -31,13 +33,26 @@ import { logProblem, problemText } from "../../../services/problem-text";
 import { ConfirmDialog, CopyButton, Icon, ListRow } from "../../../ui";
 import { formatFileSize } from "../../chat/files/format";
 import { SectionHeader } from "../section";
-import { when } from "./format";
+import { onThisMachine, when } from "./format";
 
 const KEEP_DAILY = [3, 7, 14, 30] as const;
 const MB = 1024 * 1024;
 const MAX_BYTES = [500 * MB, 1024 * MB, 5 * 1024 * MB, null] as const;
 /** What a host too old to say how it was started is called on its own machine. */
 const PROGRAM = "eta-host";
+
+const placeName = (key: DataPlaceKey) =>
+  uiText(
+    (
+      {
+        data: "dataPlaceData",
+        database: "dataPlaceDatabase",
+        logs: "dataPlaceLogs",
+        backups: "dataPlaceBackups",
+        worktrees: "dataPlaceWorktrees",
+      } as const
+    )[key],
+  );
 
 const reasonText = (reason: BackupReason | "reset") =>
   uiText(
@@ -134,6 +149,8 @@ export function DataPage(props: { phone: boolean }) {
   const measured = () =>
     host.section<DataSpace | null>("data", "space") ?? answered();
   const program = () => host.section<string>("data", "program") ?? PROGRAM;
+  /** Absent on a host older than it. */
+  const places = () => host.section<DataPlace[]>("data", "places");
   const busy = signal<string | undefined>(undefined);
   const problem = signal("");
   const checked = signal<CheckResult | undefined>(undefined);
@@ -564,6 +581,49 @@ export function DataPage(props: { phone: boolean }) {
           </>
         )}
       </If>
+
+      <SectionHeader title={uiText("dataPlaces")} phone={props.phone} />
+      <Each of={places() ?? []} key={(place) => place.key}>
+        {(place) => (
+          <ListRow
+            title={placeName(place().key)}
+            detail={place().path}
+            detailLines={3}
+            trailing={
+              <View style={{ ...row, gap: space[4] }}>
+                <CopyButton
+                  label={uiText("dataCopyPath")}
+                  value={place().path}
+                  size={size()}
+                />
+                <If when={onThisMachine(host.address())}>
+                  <Button
+                    label={uiText(
+                      place().kind === "file"
+                        ? "dataShowFile"
+                        : "dataOpenFolder",
+                    )}
+                    accessibilityLabel={`${placeName(place().key)}: ${uiText(
+                      place().kind === "file"
+                        ? "dataShowFile"
+                        : "dataOpenFolder",
+                    )}`}
+                    size={size()}
+                    onPress={() =>
+                      void host
+                        .call("data", "reveal", { place: place().key })
+                        .catch((error: unknown) => {
+                          logProblem(error);
+                          problem.set(problemText(error));
+                        })
+                    }
+                  />
+                </If>
+              </View>
+            }
+          />
+        )}
+      </Each>
 
       {/* Starting over stands apart from what is used every day. */}
       <View style={{ height: space[24] }} />

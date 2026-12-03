@@ -13,7 +13,7 @@ import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { ListRow } from "../../../ui";
 import { SectionHeader } from "../section";
-import { when } from "./format";
+import { onThisMachine, when } from "./format";
 import { ProblemRow, useProblems } from "./problems";
 import { RunRow } from "./runs";
 
@@ -63,12 +63,7 @@ export function OverviewPage(props: {
     host.section<DiagnosticsSettings>("diagnostics", "settings")?.export
       .enabled === true;
   const run = () => props.status?.host;
-  const local = () => {
-    const address = host.address();
-    if (address?.local) return true;
-    const name = address ? new URL(address.origin).hostname : "";
-    return name === "127.0.0.1" || name === "localhost" || name === "[::1]";
-  };
+  const local = () => onThisMachine(host.address());
   const previous = () => run()?.previous ?? null;
 
   /** Each thing that wants a look, as a line that leads to where it is dealt with. */
