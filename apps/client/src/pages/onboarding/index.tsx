@@ -1,5 +1,6 @@
 import type { ProvidersView } from "@eta/client-contracts";
 import type { Persona } from "./persona-step";
+import type { OnboardingStep } from "./record";
 import { cleanup, effect, signal, View } from "nsh";
 import {
   Button,
@@ -48,10 +49,23 @@ function listText(items: string[]) {
   });
 }
 
-export function Onboard(props: { phone: boolean; onClose: () => void }) {
+/** The screen each step is on: 0 is the welcome, 3 the agents ready. */
+const screenOf: Record<OnboardingStep, number> = { model: 1, agents: 2 };
+
+export function Onboard(props: {
+  phone: boolean;
+  /** The steps asked, in order. */
+  steps: readonly OnboardingStep[];
+  /** Whether the welcome comes before the first step. */
+  welcome: boolean;
+  onClose: () => void;
+}) {
   const host = useHost();
   const c = colors();
-  const step = signal(0);
+  const screens = props.steps.map((name) => screenOf[name]);
+  const step = signal(props.welcome ? 0 : (screens[0] ?? 0));
+  /** The screen after this one among the steps asked; undefined on the last. */
+  const following = () => screens[screens.indexOf(step()) + 1];
   const adding = signal(false);
   const detail = signal("");
   const unchecked = signal<string[]>([]);
@@ -176,7 +190,7 @@ export function Onboard(props: { phone: boolean; onClose: () => void }) {
             <View style={{ ...row, gap: space[8] }}>
               <If when={step() < 3} else={<Icon name="check" size={icon.sm} />}>
                 <Label tracking="caps" variant="caption" tone="muted">
-                  {`${step()}/2`}
+                  {`${screens.indexOf(step()) + 1}/${screens.length}`}
                 </Label>
               </If>
               <Label variant="small" weight={weight.strong}>
@@ -192,14 +206,14 @@ export function Onboard(props: { phone: boolean; onClose: () => void }) {
               tone="muted"
               style={{ flex: 1, textAlign: "right" }}
             >
-              {step() === 1
-                ? uiText("nextInstallAgents")
-                : step() === 2
-                  ? uiText("lastStep")
-                  : ""}
+              {step() === 3
+                ? ""
+                : following()
+                  ? uiText("nextInstallAgents")
+                  : uiText("lastStep")}
             </Label>
             <View style={{ ...row, gap: space[4] }}>
-              <Each of={[1, 2]}>
+              <Each of={screens}>
                 {(num) => (
                   <If
                     when={step() >= num()}
@@ -455,7 +469,7 @@ export function Onboard(props: { phone: boolean; onClose: () => void }) {
               flexBasis: step() === 2 ? "auto" : 0,
             }}
           >
-            <If when={step() === 2}>
+            <If when={step() === 2 && screens.includes(1)}>
               <Button
                 label={uiText("previousStep")}
                 icon="back"
@@ -517,17 +531,21 @@ export function Onboard(props: { phone: boolean; onClose: () => void }) {
                 label={uiText("getStarted")}
                 tone="primary"
                 size={props.phone ? phoneButton : undefined}
-                onPress={() => step.set(1)}
+                onPress={() => step.set(screens[0] ?? 1)}
                 style={footerButton()}
               />
             </If>
             <If when={step() === 1}>
               <Button
-                label={uiText("nextStep")}
+                label={following() ? uiText("nextStep") : uiText("done")}
                 tone="primary"
                 size={props.phone ? phoneButton : undefined}
                 disabled={!chosenModel()}
-                onPress={() => step.set(2)}
+                onPress={() => {
+                  const next = following();
+                  if (next) step.set(next);
+                  else props.onClose();
+                }}
                 style={footerButton(!chosenModel())}
               />
             </If>

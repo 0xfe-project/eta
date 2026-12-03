@@ -1,3 +1,4 @@
+import type { AgentView, ProviderSummary } from "@eta/client-contracts";
 import type { Layout } from "../../src/components";
 import { colorScheme, mount, Storage, windowSize } from "nsh";
 import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
@@ -6,10 +7,22 @@ import { palette, Palette, Screen } from "../../src/components";
 import { createLanguagePreference } from "../../src/i18n";
 import { createHost, Host } from "../../src/services/host";
 
-/** A host the desktop app reaches, as it stands: `fresh` has nothing set up yet. */
-type HostSetup = "fresh";
+/**
+ * A host the desktop app reaches, as it stands: `fresh` has nothing set up, `model` a source with
+ * a model and no agents, `configured` a source and an agent.
+ */
+type HostSetup = "fresh" | "model" | "configured";
 
-function Fixture(_props: { setup: HostSetup }) {
+const source: ProviderSummary = {
+  id: "deepseek",
+  kind: "deepseek",
+  name: "DeepSeek",
+  baseUrl: "https://api.deepseek.com",
+  hasApiKey: true,
+  models: [{ id: "deepseek-chat", name: "DeepSeek Chat" }],
+};
+
+function Fixture(props: { setup: HostSetup }) {
   const host = createHost();
   const savedHosts = createSavedHosts({ syncLegacy: false });
   createLanguagePreference();
@@ -29,11 +42,28 @@ function Fixture(_props: { setup: HostSetup }) {
     status: "open",
     targets: {
       ...state.targets,
-      agents: list([]),
+      agents: list(
+        props.setup === "configured"
+          ? [{ id: "ada", name: "Ada", persona: "engineer" } as AgentView]
+          : [],
+      ),
       projects: list([]),
       conversations: list([]),
       personas: {
-        sections: { cards: [] },
+        sections: {
+          cards: [
+            {
+              id: "engineer",
+              name: "Engineer",
+              description: "Writes and reviews code in your projects.",
+            },
+            {
+              id: "researcher",
+              name: "Researcher",
+              description: "Reads sources and reports what they say.",
+            },
+          ],
+        },
         revisions: {},
         version: 1,
       },
@@ -41,7 +71,7 @@ function Fixture(_props: { setup: HostSetup }) {
         sections: {
           config: {
             revision: "1",
-            providers: [],
+            providers: props.setup === "fresh" ? [] : [source],
             privateNetwork: { allow: [], loopback: false, invalid: [] },
           },
         },

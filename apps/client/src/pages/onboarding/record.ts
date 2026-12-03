@@ -1,8 +1,20 @@
 import { Storage } from "nsh";
 
 /** The setup steps, in the order the onboarding shows them. */
-const onboardingSteps = ["model", "agents"] as const;
+export const onboardingSteps = ["model", "agents"] as const;
 export type OnboardingStep = (typeof onboardingSteps)[number];
+
+/** What an open onboarding asks: its steps, in order, and whether the welcome comes first. */
+export interface OnboardingFlow {
+  steps: readonly OnboardingStep[];
+  welcome: boolean;
+}
+
+/** The whole onboarding, as a first start and an explicit `/onboard` open it. */
+export const fullOnboarding: OnboardingFlow = {
+  steps: onboardingSteps,
+  welcome: true,
+};
 
 const key = "eta.onboarding.steps";
 
