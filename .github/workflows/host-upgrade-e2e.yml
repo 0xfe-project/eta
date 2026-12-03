@@ -37,7 +37,7 @@ on:
   workflow_call:
 
 env:
-  trigger_pattern: ^(\.github/(workflows/host-upgrade-e2e\.yml|actions/setup-(nsh|xmas)/)|apps/daemon/src/(service|swap|windows-)|apps/eta/src/(stop\.ts|upgrade/)|apps/client/src/(pages/settings/updates/|pages/connection/host-restart|services/upgrade-watch|i18n/messages/updates)|apps/eta/scripts/(build-host|embed|check-web-fetch)\.ts|apps/eta/src/(resources\.ts|web/)|scripts/(nsh-client|upgrade-e2e/))
+  trigger_pattern: ^(\.github/(workflows/host-upgrade-e2e\.yml|actions/setup-nsh/)|\.xmas-version$|apps/daemon/src/(service|swap|windows-)|apps/eta/src/(stop\.ts|upgrade/)|apps/client/src/(pages/settings/updates/|pages/connection/host-restart|services/upgrade-watch|i18n/messages/updates)|apps/eta/scripts/(build-host|embed|check-web-fetch)\.ts|apps/eta/src/(resources\.ts|web/)|scripts/(nsh-client|upgrade-e2e/))
 
 # A newer push to the same pull request, or a newer merge to main, makes the older run's answer
 # moot, and its macOS and Windows legs take over ten minutes. Runs started by hand or Nightly
@@ -119,8 +119,10 @@ jobs:
         with:
           bun-version-file: package.json
 
-      - name: Set up Xmas.JS
-        uses: ./.github/actions/setup-xmas
+      - uses: 0xfe-project/setup-xmas@v1
+        with:
+          xmas-version-file: .xmas-version
+          cache: false
 
       - run: bun install --frozen-lockfile --ignore-scripts
 
@@ -131,7 +133,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: e2e-builds
-          key: host-upgrade-e2e-${{ matrix.platform }}-${{ hashFiles('bun.lock', 'apps/daemon/src/**', 'apps/eta/scripts/**', 'apps/eta/src/**', 'apps/client/**', 'packages/client-contracts/src/**', 'packages/client-wire-proto/src/**', 'scripts/nsh-client.ts', '.github/actions/setup-nsh/action.yml', '.github/actions/setup-xmas/action.yml', 'scripts/upgrade-e2e/build.ts') }}
+          key: host-upgrade-e2e-${{ matrix.platform }}-${{ hashFiles('bun.lock', 'apps/daemon/src/**', 'apps/eta/scripts/**', 'apps/eta/src/**', 'apps/client/**', 'packages/client-contracts/src/**', 'packages/client-wire-proto/src/**', 'scripts/nsh-client.ts', '.github/actions/setup-nsh/action.yml', '.xmas-version', 'scripts/upgrade-e2e/build.ts') }}
 
       - uses: ./.github/actions/setup-nsh
         if: steps.builds.outputs.cache-hit != 'true'

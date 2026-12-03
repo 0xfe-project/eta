@@ -215,8 +215,10 @@ jobs:
         with:
           node-version-file: .node-version
 
-      - name: Set up Xmas.JS
-        uses: ./.github/actions/setup-xmas
+      - uses: 0xfe-project/setup-xmas@v1
+        with:
+          xmas-version-file: .xmas-version
+          cache: false
 
       - name: Prepare
         id: prepare

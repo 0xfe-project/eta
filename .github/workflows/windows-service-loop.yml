@@ -48,7 +48,10 @@ jobs:
         with:
           bun-version-file: package.json
 
-      - uses: ./.github/actions/setup-xmas
+      - uses: 0xfe-project/setup-xmas@v1
+        with:
+          xmas-version-file: .xmas-version
+          cache: false
 
       # The page is not what this tests: an empty one is embedded instead of building it.
       - name: Build the hosts
