@@ -65,6 +65,11 @@ export const motion = {
    * first; a digit fades out `fade` em (not points) past the wheel's edge. `appear` is the fade
    * of the number coming in, and of a mark beside it (the `≈` of an estimate). */
   counter: { period: 700, presence: 600, stagger: 40, fade: 0.3, appear: 120 },
+  /** A context ring (`ContextRing`): the arc drawing to a new reading over `settle` (on the
+   * opening curve), the sweep going round the track once per `sweep` while the context is
+   * compacted (slower than a spinner: it is a long wait, not a busy one), and the sweep and the
+   * dimmed arc coming and going over `fade`. */
+  ring: { settle: 600, sweep: 1600, fade: 160 },
 } as const;
 
 /** Where something comes from as it fades in: below (a dialog, a sheet), the trailing edge (a
