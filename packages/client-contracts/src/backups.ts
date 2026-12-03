@@ -76,3 +76,18 @@ export interface DataWorktrees {
   /** One per task, biggest first. */
   entries: { name: string; bytes: number }[];
 }
+
+/** What the host keeps, by name. */
+export type DataPlaceKey =
+  | "data"
+  | "database"
+  | "logs"
+  | "backups"
+  | "worktrees";
+
+/** Where the host keeps one of them, on the machine it runs on. */
+export interface DataPlace {
+  key: DataPlaceKey;
+  path: string;
+  kind: "folder" | "file";
+}

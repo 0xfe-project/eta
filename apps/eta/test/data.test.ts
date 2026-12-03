@@ -4,12 +4,14 @@ import type {
   CheckResult,
   DataBackups,
   DatabaseCheck,
+  DataPlace,
   DataSpace,
   DataWorktrees,
 } from "@eta/client-contracts";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { revealCommand } from "../src/places";
 import { resetData } from "../src/reset";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
@@ -22,6 +24,43 @@ async function data() {
   await until(() => section<DataBackups>("backups") !== undefined);
   return { w, section, dataDir: w.host.dataDir };
 }
+
+describe("where the host keeps things", () => {
+  it("is said in full paths", async () => {
+    const { section, dataDir } = await data();
+    await until(() => section<DataPlace[]>("places") !== undefined);
+    expect(section<DataPlace[]>("places")).toEqual([
+      { key: "data", path: dataDir, kind: "folder" },
+      { key: "database", path: join(dataDir, "eta.sqlite"), kind: "file" },
+      { key: "logs", path: join(dataDir, "logs.sqlite"), kind: "file" },
+      { key: "backups", path: join(dataDir, "backups"), kind: "folder" },
+      { key: "worktrees", path: join(dataDir, "worktrees"), kind: "folder" },
+    ]);
+  });
+
+  it("opens only the places it names, never a path it is given", async () => {
+    const { w } = await data();
+    await expect(
+      w.client.call("data", "reveal", { place: "/etc" }),
+    ).rejects.toThrow("there is no place");
+  });
+
+  it("is shown by each desktop's file manager: a folder opened, a file selected", () => {
+    const folder = { path: "/d/backups", kind: "folder" } as const;
+    const file = { path: "/d/eta.sqlite", kind: "file" } as const;
+    expect(revealCommand(folder, "darwin")).toEqual(["open", "/d/backups"]);
+    expect(revealCommand(file, "darwin")).toEqual([
+      "open",
+      "-R",
+      "/d/eta.sqlite",
+    ]);
+    expect(revealCommand(file, "win32")).toEqual([
+      "explorer.exe",
+      "/select,/d/eta.sqlite",
+    ]);
+    expect(revealCommand(file, "linux")).toEqual(["xdg-open", "/d"]);
+  });
+});
 
 describe("over the wire", () => {
   it("makes a backup now, lists it, and deletes it", async () => {

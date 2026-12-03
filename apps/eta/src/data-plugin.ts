@@ -12,6 +12,7 @@ import type {
   CheckResult,
   DataBackups,
   DatabaseCheck,
+  DataPlace,
   DataSpace,
   DataWorktrees,
 } from "@eta/client-contracts";
@@ -28,6 +29,7 @@ import {
   setBackupSettings,
 } from "./backups";
 import { checkDatabaseIfDue, checkedAt, noteChecked } from "./database-failure";
+import { placesOf, revealPlace } from "./places";
 import { hostProgram } from "./program";
 import { listResets, removeReset } from "./reset";
 import { Args, productPlugin, publish } from "./wire";
@@ -159,6 +161,7 @@ export function dataPlugin(deps: DataPluginDeps, applied: () => void) {
           walking: (): { files: number } | null =>
             walking === undefined ? null : { files: walking.walk.files },
           program: (): string => program,
+          places: (): DataPlace[] => placesOf(dataDir),
         }),
         wire.handle("data", "backupNow", () => {
           const made = backupDatabase(dataDir, "manual", version);
@@ -200,6 +203,10 @@ export function dataPlugin(deps: DataPluginDeps, applied: () => void) {
             walking = undefined;
             changed();
           }
+          return { result: {} };
+        }),
+        wire.handle("data", "reveal", async (call) => {
+          await revealPlace(dataDir, new Args(call).string("place"));
           return { result: {} };
         }),
         wire.handle("data", "stopWorktrees", () => {
