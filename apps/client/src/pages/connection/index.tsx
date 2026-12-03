@@ -99,6 +99,7 @@ export function Connection(props: {
   /** Why the local host stopped at its database, when it did. */
   const databaseKind = signal<string | undefined>(undefined);
   const databaseProgram = signal<string | undefined>(undefined);
+  const databaseArgv = signal<readonly string[] | undefined>(undefined);
   const problem = signal<ConnectionFailure | undefined>(
     host.paused() && !props.choosingHost ? "lost" : undefined,
   );
@@ -232,6 +233,9 @@ export function Connection(props: {
       );
       databaseProgram.set(
         cause instanceof LocalHostError ? cause.program : undefined,
+      );
+      databaseArgv.set(
+        cause instanceof LocalHostError ? cause.argv : undefined,
       );
       problem.set(
         kind === "checksum"
@@ -384,6 +388,7 @@ export function Connection(props: {
             address={attempt()}
             error={error() || detail()}
             program={databaseProgram()}
+            argv={databaseArgv()}
             lastOnline={host.lastOnline()}
             onRetry={retryConnection}
             onChange={

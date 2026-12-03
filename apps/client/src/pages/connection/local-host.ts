@@ -30,21 +30,29 @@ export class LocalHostError extends Error {
     readonly database?: string,
     /** How to run that host from a terminal, as it said; an older host does not say. */
     readonly program?: string,
+    /** The same as words, for running its `restore` here. */
+    readonly argv?: readonly string[],
   ) {
     super(message);
   }
 }
 
+interface DatabaseFailure {
+  kind: string;
+  detail: string;
+  program?: string;
+  argv?: string[];
+}
+
 /** The line a host ends with when it stops at its database (`apps/eta/src/database-failure.ts`). */
-function databaseFailure(
-  line: string,
-): { kind: string; detail: string; program?: string } | undefined {
+function databaseFailure(line: string): DatabaseFailure | undefined {
   try {
     const said = JSON.parse(line) as {
       failure?: unknown;
       kind?: unknown;
       detail?: unknown;
       program?: unknown;
+      argv?: unknown;
     };
     return said.failure === "database" && typeof said.kind === "string"
       ? {
@@ -52,6 +60,11 @@ function databaseFailure(
           detail: String(said.detail ?? ""),
           ...(typeof said.program === "string"
             ? { program: said.program }
+            : {}),
+          ...(Array.isArray(said.argv) &&
+          said.argv.length > 0 &&
+          said.argv.every((word) => typeof word === "string")
+            ? { argv: said.argv as string[] }
             : {}),
         }
       : undefined;
@@ -188,9 +201,7 @@ function spawnHost(
     }
     setDeadline(30_000);
     /** What the host said when it stopped at its database: it wins over how the start ended. */
-    let database:
-      | { kind: string; detail: string; program?: string }
-      | undefined;
+    let database: DatabaseFailure | undefined;
     owned.on("stderr", (line) => {
       database = databaseFailure(line.trim()) ?? database;
       if (line.trim()) detail = line.trim().slice(0, 180);
@@ -206,6 +217,7 @@ function spawnHost(
               database.detail,
               database.kind,
               database.program,
+              database.argv,
             ),
       );
     };

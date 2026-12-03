@@ -182,4 +182,11 @@ export const connectionMessages = {
     "Your machines, in your pocket.",
     "随身访问你的机器。",
   ],
+  connectRestoreBackup: ["Restore a backup…", "从备份恢复…"],
+  connectSaveBundle: ["Save diagnostics bundle", "保存诊断包"],
+  connectChooseBackup: ["Choose a backup", "选择备份"],
+  connectNoBackups: [
+    "There is no backup that passed its check.",
+    "没有通过检查的备份。",
+  ],
 } as const;

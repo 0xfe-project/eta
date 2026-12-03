@@ -84,7 +84,7 @@ interface Stored extends MaintenanceStatus {
 
 const statusPath = (dataDir: string): string =>
   join(dataDir, "maintenance-status.json");
-export const outputPath = (dataDir: string): string =>
+const outputPath = (dataDir: string): string =>
   join(dataDir, "host-output.log");
 
 function write(dataDir: string, status: Stored): void {
@@ -146,7 +146,7 @@ export function keepForRestart(name: string, value: string | undefined): void {
 }
 
 /** Why the page may not do this: a name that is not a backup, or one that cannot be put back. */
-export function refusal(
+function refusal(
   dataDir: string,
   action: MaintenanceAction,
 ): string | undefined {

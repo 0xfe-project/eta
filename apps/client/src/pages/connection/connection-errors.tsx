@@ -15,6 +15,7 @@ import {
 import { control, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { CopyButton } from "../../ui";
+import { DatabaseRepair } from "./database-repair";
 import { cardWidth } from "./visuals";
 
 function Mono(props: { children?: string; lines?: number }) {
@@ -100,6 +101,8 @@ export function ConnectionError(
     error: string;
     /** How to run the host that stopped, as it said. */
     program?: string;
+    /** The same as words: the app runs its `restore` itself. */
+    argv?: readonly string[];
     layout: Layout;
     tablet: boolean;
     lastOnline: number | null;
@@ -159,6 +162,11 @@ export function ConnectionError(
           </Mono>
         </If>
         <If when={props.problem === "database"}>
+          <If when={props.argv}>
+            {(argv) => (
+              <DatabaseRepair argv={argv()} onRestored={props.onRetry} />
+            )}
+          </If>
           <DatabaseCommands program={props.program} />
         </If>
       </View>

@@ -38,12 +38,14 @@ export class DatabaseFailure extends Error {
   }
 
   /** The line the host ends with; `program` is how to run it from a terminal (`program.ts`). */
-  statusLine(program?: string): string {
+  statusLine(program?: string, argv?: readonly string[]): string {
     return JSON.stringify({
       failure: "database",
       kind: this.kind,
       detail: this.message,
       ...(program === undefined ? {} : { program }),
+      // The same as words, for an app that runs `restore` itself.
+      ...(argv === undefined ? {} : { argv }),
       ...(this.migration === undefined ? {} : { migration: this.migration }),
       ...(this.backup === undefined ? {} : { backup: this.backup }),
     });
