@@ -5,6 +5,7 @@ import type {
   DataBackups,
   DatabaseCheck,
   DataSpace,
+  DataWorktrees,
 } from "@eta/client-contracts";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -39,6 +40,14 @@ describe("over the wire", () => {
     });
     await w.client.call("data", "delete", { name });
     await until(() => section<DataBackups>("backups")!.backups.length === 0);
+  });
+
+  it("counts a backup that passed its check as a check of the database", async () => {
+    const { w, section } = await data();
+    await until(() => section<DatabaseCheck>("check") !== undefined);
+    const before = Date.now();
+    await w.client.call("data", "backupNow");
+    await until(() => (section<DatabaseCheck>("check")!.at ?? 0) >= before);
   });
 
   it("lists what a reset moved aside, and deletes it for good", async () => {
@@ -81,15 +90,29 @@ describe("over the wire", () => {
     ).rejects.toThrow("invalid_setting: keepDaily");
   });
 
-  it("says what the data directory holds, biggest first", async () => {
-    const { w } = await data();
+  it("says what the data directory holds at once, and the tasks' checkouts when asked", async () => {
+    const { w, section, dataDir } = await data();
+    mkdirSync(join(dataDir, "worktrees", "p1", "task-7"), { recursive: true });
+    writeFileSync(
+      join(dataDir, "worktrees", "p1", "task-7", "big.txt"),
+      "x".repeat(4096),
+    );
     const space = (await w.client.call("data", "space")) as DataSpace;
     expect(space.entries.map(({ name }) => name)).toContain("eta.sqlite");
-    expect(space.total).toBe(
-      space.entries.reduce((sum, { bytes }) => sum + bytes, 0),
+    expect(space.entries.find(({ name }) => name === "worktrees")!.bytes).toBe(
+      null,
     );
-    expect(space.entries[0]!.bytes).toBeGreaterThanOrEqual(
-      space.entries.at(-1)!.bytes,
+    expect(space.total).toBe(
+      space.entries.reduce((sum, { bytes }) => sum + (bytes ?? 0), 0),
+    );
+
+    await w.client.call("data", "measureWorktrees");
+    await until(() => section<DataWorktrees>("worktrees") !== null);
+    expect(section<DataWorktrees>("worktrees")!.entries).toEqual([
+      { name: "task-7", bytes: expect.any(Number) },
+    ]);
+    expect(section<DataWorktrees>("worktrees")!.total).toBeGreaterThanOrEqual(
+      4096,
     );
   });
 

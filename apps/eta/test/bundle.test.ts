@@ -44,8 +44,22 @@ async function stocked() {
 }
 
 describe("a bundle", () => {
-  it("has the log, the database, the backups and the space, and no secrets or home", async () => {
+  it("has the log, the database, the backups and the space, and no secrets, home or conversation title", async () => {
     const { dataDir, store } = await stocked();
+    store.span({
+      traceId: "0af7651916cd43dd8448eb211c80319c",
+      spanId: "b7ad6b7169203331",
+      parentId: null,
+      kind: "run",
+      name: "invoke_agent",
+      startedAt: 1000,
+      endedAt: 1250,
+      ok: false,
+      attributes: {
+        "eta.run.status": "failed",
+        "eta.session.title": "my private plans",
+      },
+    });
     const { name, text } = await diagnosticBundle({
       dataDir,
       store,
@@ -66,6 +80,8 @@ describe("a bundle", () => {
     expect((bundle.space as { total: number }).total).toBeGreaterThan(0);
     expect(text).not.toContain("provider-value-1");
     expect(text).not.toContain(homedir());
+    expect((bundle.failedRuns as unknown[]).length).toBe(1);
+    expect(text).not.toContain("private plans");
   });
 
   it("has the host's crash reports on macOS", async () => {

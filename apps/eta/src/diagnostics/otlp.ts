@@ -40,11 +40,19 @@ function anyValue(value: string | number | boolean): AnyValue {
     : { doubleValue: value };
 }
 
+/**
+ * Shown in the panel on this host and never sent: a conversation's title can be its first words,
+ * and what was said does not leave the host.
+ */
+const LOCAL_ONLY = new Set(["eta.session.title"]);
+
 const keyValues = (attributes: DiagnosticAttributes): KeyValue[] =>
-  Object.entries(attributes).map(([key, value]) => ({
-    key,
-    value: anyValue(value),
-  }));
+  Object.entries(attributes)
+    .filter(([key]) => !LOCAL_ONLY.has(key))
+    .map(([key, value]) => ({
+      key,
+      value: anyValue(value),
+    }));
 
 /** What every request says about the host it comes from. */
 export interface Resource {
