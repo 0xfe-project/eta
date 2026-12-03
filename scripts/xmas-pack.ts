@@ -349,6 +349,441 @@ builtinMap.module = wrappedDefault;
 `;
 }
 
+function undiciShimBody(): string {
+  return `import * as m_buffer from "${REAL_PREFIX}buffer";
+import * as m_net from "${REAL_PREFIX}net";
+const BufferImpl = m_buffer.Buffer ?? m_buffer.default?.Buffer ?? globalThis.Buffer;
+const netConnect = m_net.connect ?? m_net.default?.connect;
+
+class Agent {
+  constructor(options = {}) {
+    this.options = options ?? {};
+  }
+  async close() {}
+  async destroy() {}
+}
+
+class ProxyAgent {
+  constructor(options) {
+    this.options = typeof options === "string" ? { uri: options } : { ...(options ?? {}) };
+  }
+  async close() {}
+  async destroy() {}
+}
+
+function pemText(value) {
+  if (value === undefined || value === null) return undefined;
+  if (Array.isArray(value)) {
+    const parts = value.map((item) => pemText(item)).filter((item) => item !== undefined);
+    return parts.length === 0 ? undefined : parts.join("\\n");
+  }
+  if (typeof value === "string") return value;
+  if (value instanceof Uint8Array || value instanceof ArrayBuffer) {
+    return BufferImpl.from(value).toString("utf8");
+  }
+  if (typeof value === "object" && value.pem !== undefined) {
+    return pemText(value.pem);
+  }
+  return undefined;
+}
+
+function normalizeHeaders(input) {
+  const out = Object.create(null);
+  if (!input) return out;
+  if (typeof globalThis.Headers === "function" && input instanceof globalThis.Headers) {
+    for (const [k, v] of input.entries()) {
+      const key = String(k).toLowerCase();
+      out[key] = out[key] === undefined ? String(v) : out[key] + ", " + v;
+    }
+    return out;
+  }
+  if (Array.isArray(input)) {
+    for (const pair of input) {
+      if (!Array.isArray(pair) || pair.length < 2) continue;
+      const key = String(pair[0]).toLowerCase();
+      const val = String(pair[1]);
+      out[key] = out[key] === undefined ? val : out[key] + ", " + val;
+    }
+    return out;
+  }
+  if (typeof input === "object") {
+    for (const [k, v] of Object.entries(input)) {
+      if (v === undefined) continue;
+      const key = String(k).toLowerCase();
+      out[key] = Array.isArray(v) ? v.map(String).join(", ") : String(v);
+    }
+  }
+  return out;
+}
+
+function lookupAddress(lookup, hostname) {
+  return new Promise((resolve, reject) => {
+    try {
+      lookup(hostname, { all: false }, (err, addr) => {
+        if (err) {
+          reject(err);
+          return;
+        }
+        if (Array.isArray(addr)) {
+          const first = addr[0];
+          resolve(typeof first === "string" ? first : first?.address);
+        } else if (addr && typeof addr === "object") {
+          resolve(addr.address);
+        } else {
+          resolve(addr);
+        }
+      });
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+async function bodyToBytes(body) {
+  if (body === undefined || body === null) return undefined;
+  if (typeof body === "string") return BufferImpl.from(body, "utf8");
+  if (body instanceof Uint8Array || ArrayBuffer.isView(body)) {
+    return BufferImpl.from(body.buffer, body.byteOffset, body.byteLength);
+  }
+  if (body instanceof ArrayBuffer) return BufferImpl.from(body);
+  if (typeof globalThis.URLSearchParams === "function" && body instanceof globalThis.URLSearchParams) {
+    return BufferImpl.from(body.toString(), "utf8");
+  }
+  return BufferImpl.from(await new globalThis.Response(body).arrayBuffer());
+}
+
+function notSupported(message) {
+  const err = new Error(message);
+  err.code = "ENOTSUP";
+  return err;
+}
+
+function abortErrorOf(signal) {
+  return signal?.reason ?? new DOMException("The operation was aborted", "AbortError");
+}
+
+function parseHttpHead(headText) {
+  const lines = headText.split("\\r\\n");
+  const statusLine = lines.shift() ?? "";
+  const match = /^HTTP\\/\\d+\\.\\d+\\s+(\\d{3})(?:\\s+(.*))?$/.exec(statusLine);
+  if (!match) throw new Error("Invalid HTTP proxy response status line: " + statusLine);
+  const status = Number(match[1]);
+  const statusText = match[2] ?? "";
+  const headers = new globalThis.Headers();
+  for (const line of lines) {
+    const colon = line.indexOf(":");
+    if (colon <= 0) continue;
+    headers.append(line.slice(0, colon).trim(), line.slice(colon + 1).trim());
+  }
+  return { status, statusText, headers };
+}
+
+async function fetchViaHttpProxy(targetUrl, proxyUri, options) {
+  const { method, headers, body, signal, token } = options;
+  if (signal?.aborted) throw abortErrorOf(signal);
+  const proxyUrl = new URL(proxyUri);
+  if (proxyUrl.protocol !== "http:") {
+    throw notSupported("Proxy protocol " + proxyUrl.protocol + " is not supported in this Xmas.JS build");
+  }
+  if (targetUrl.protocol !== "http:") {
+    throw notSupported("HTTPS via HTTP proxy requires CONNECT tunneling, which is not supported in this Xmas.JS build");
+  }
+  const bodyBytes = await bodyToBytes(body);
+  if (signal?.aborted) throw abortErrorOf(signal);
+
+  const proxyHost = proxyUrl.hostname.replace(/^\\[|\\]$/g, "");
+  const proxyPort = proxyUrl.port !== "" ? Number(proxyUrl.port) : 80;
+  const headerLines = [
+    method + " " + targetUrl.href + " HTTP/1.1",
+    "Host: " + targetUrl.host,
+    "Connection: close",
+  ];
+  if (headers["proxy-authorization"] === undefined) {
+    if (proxyUrl.username !== "" || proxyUrl.password !== "") {
+      const creds = decodeURIComponent(proxyUrl.username) + ":" + decodeURIComponent(proxyUrl.password);
+      headerLines.push("Proxy-Authorization: Basic " + BufferImpl.from(creds, "utf8").toString("base64"));
+    } else if (typeof token === "string" && token !== "") {
+      headerLines.push("Proxy-Authorization: " + token);
+    }
+  }
+  for (const [k, v] of Object.entries(headers)) {
+    if (k === "host" || k === "connection" || k === "proxy-connection" || k === "content-length") continue;
+    headerLines.push(k + ": " + v);
+  }
+  if (bodyBytes !== undefined) {
+    headerLines.push("Content-Length: " + bodyBytes.byteLength);
+  }
+  const requestHead = BufferImpl.from(headerLines.join("\\r\\n") + "\\r\\n\\r\\n", "utf8");
+  const separator = BufferImpl.from("\\r\\n\\r\\n", "ascii");
+  const crlf = BufferImpl.from("\\r\\n", "ascii");
+  const indexOfBytes = (haystack, needle) => {
+    const limit = haystack.byteLength - needle.byteLength;
+    outer: for (let i = 0; i <= limit; i += 1) {
+      for (let j = 0; j < needle.byteLength; j += 1) {
+        if (haystack[i + j] !== needle[j]) continue outer;
+      }
+      return i;
+    }
+    return -1;
+  };
+
+  return new Promise((resolve, reject) => {
+    const socket = netConnect({ host: proxyHost, port: proxyPort });
+    let headDone = false;
+    let settled = false;
+    let rawHead = BufferImpl.alloc(0);
+
+    const cleanupHead = () => {
+      if (signal && typeof signal.removeEventListener === "function") {
+        signal.removeEventListener("abort", onHeadAbort);
+      }
+    };
+    const failHead = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanupHead();
+      socket.destroy();
+      reject(err);
+    };
+    const onHeadAbort = () => failHead(abortErrorOf(signal));
+    if (signal && typeof signal.addEventListener === "function") {
+      signal.addEventListener("abort", onHeadAbort, { once: true });
+    }
+
+    const startBodyStream = (parsed, initialBody) => {
+      settled = true;
+      cleanupHead();
+      const noBody =
+        method === "HEAD" ||
+        parsed.status === 204 ||
+        parsed.status === 304 ||
+        (parsed.status >= 100 && parsed.status < 200);
+      if (noBody) {
+        socket.destroy();
+        resolve(new globalThis.Response(null, { status: parsed.status, statusText: parsed.statusText, headers: parsed.headers }));
+        return;
+      }
+
+      const te = (parsed.headers.get("transfer-encoding") ?? "").toLowerCase();
+      const isChunked = te.split(",").some((part) => part.trim() === "chunked");
+      const clHeader = parsed.headers.get("content-length");
+      const contentLength = !isChunked && clHeader !== null && /^\\d+$/.test(clHeader.trim()) ? Number(clHeader.trim()) : undefined;
+
+      let streamClosed = false;
+      let bytesRead = 0;
+      let chunkState = "size";
+      let chunkRemaining = 0;
+      let pending = BufferImpl.alloc(0);
+      let cleanupBodyAbort = () => {};
+
+      const stream = new globalThis.ReadableStream({
+        start(controller) {
+          const finish = () => {
+            if (streamClosed) return;
+            streamClosed = true;
+            cleanupBodyAbort();
+            socket.destroy();
+            controller.close();
+          };
+          const fail = (err) => {
+            if (streamClosed) return;
+            streamClosed = true;
+            cleanupBodyAbort();
+            socket.destroy();
+            controller.error(err);
+          };
+          const onBodyAbort = () => fail(abortErrorOf(signal));
+          if (signal && typeof signal.addEventListener === "function") {
+            cleanupBodyAbort = () => {
+              if (typeof signal.removeEventListener === "function") {
+                signal.removeEventListener("abort", onBodyAbort);
+              }
+            };
+            if (signal.aborted) {
+              onBodyAbort();
+              return;
+            }
+            signal.addEventListener("abort", onBodyAbort, { once: true });
+          }
+
+          const pushSlice = (buf) => {
+            if (streamClosed || buf.byteLength === 0) return;
+            controller.enqueue(new Uint8Array(buf));
+          };
+
+          const feed = (chunk) => {
+            if (streamClosed) return;
+            if (!isChunked) {
+              if (contentLength !== undefined) {
+                const left = contentLength - bytesRead;
+                if (left <= 0) {
+                  finish();
+                  return;
+                }
+                const slice = chunk.byteLength > left ? chunk.subarray(0, left) : chunk;
+                bytesRead += slice.byteLength;
+                pushSlice(slice);
+                if (bytesRead >= contentLength) finish();
+                return;
+              }
+              pushSlice(chunk);
+              return;
+            }
+            pending = pending.byteLength === 0 ? chunk : BufferImpl.concat([pending, chunk]);
+            while (!streamClosed) {
+              if (chunkState === "size") {
+                const lineEnd = indexOfBytes(pending, crlf);
+                if (lineEnd === -1) break;
+                const sizeText = pending.subarray(0, lineEnd).toString("ascii").split(";")[0].trim();
+                const len = Number.parseInt(sizeText, 16);
+                if (!Number.isFinite(len) || len < 0) {
+                  fail(new Error("Invalid chunked response size: " + sizeText));
+                  return;
+                }
+                pending = pending.subarray(lineEnd + 2);
+                if (len === 0) {
+                  finish();
+                  return;
+                }
+                chunkRemaining = len;
+                chunkState = "data";
+              } else if (chunkState === "data") {
+                if (pending.byteLength === 0) break;
+                const take = Math.min(chunkRemaining, pending.byteLength);
+                pushSlice(pending.subarray(0, take));
+                pending = pending.subarray(take);
+                chunkRemaining -= take;
+                if (chunkRemaining === 0) chunkState = "crlf";
+              } else {
+                if (pending.byteLength < 2) break;
+                pending = pending.subarray(2);
+                chunkState = "size";
+              }
+            }
+          };
+
+          socket.on("data", (d) => feed(BufferImpl.isBuffer(d) ? d : BufferImpl.from(d)));
+          socket.once("end", () => {
+            if (isChunked && !streamClosed) {
+              fail(new Error("Unexpected EOF in chunked proxy response"));
+              return;
+            }
+            if (contentLength !== undefined && bytesRead < contentLength && !streamClosed) {
+              fail(new Error("Truncated proxy response body"));
+              return;
+            }
+            finish();
+          });
+          socket.once("error", (err) => fail(err));
+
+          if (initialBody.byteLength > 0) feed(initialBody);
+        },
+        cancel() {
+          streamClosed = true;
+          cleanupBodyAbort();
+          socket.destroy();
+        },
+      });
+
+      resolve(new globalThis.Response(stream, { status: parsed.status, statusText: parsed.statusText, headers: parsed.headers }));
+    };
+
+    const onHeadData = (chunk) => {
+      if (headDone) return;
+      const buf = BufferImpl.isBuffer(chunk) ? chunk : BufferImpl.from(chunk);
+      rawHead = rawHead.byteLength === 0 ? buf : BufferImpl.concat([rawHead, buf]);
+      while (!headDone) {
+        const idx = indexOfBytes(rawHead, separator);
+        if (idx === -1) return;
+        const headText = rawHead.subarray(0, idx).toString("latin1");
+        const rest = rawHead.subarray(idx + 4);
+        let parsed;
+        try {
+          parsed = parseHttpHead(headText);
+        } catch (err) {
+          failHead(err);
+          return;
+        }
+        if (parsed.status >= 100 && parsed.status < 200 && parsed.status !== 101) {
+          rawHead = rest;
+          continue;
+        }
+        headDone = true;
+        socket.removeListener("data", onHeadData);
+        socket.removeListener("end", onHeadEnd);
+        socket.removeListener("error", onHeadError);
+        startBodyStream(parsed, rest);
+      }
+    };
+    const onHeadEnd = () => {
+      if (!headDone) failHead(new Error("Proxy closed connection before sending response headers"));
+    };
+    const onHeadError = (err) => {
+      if (!headDone) failHead(err);
+    };
+
+    socket.on("data", onHeadData);
+    socket.once("end", onHeadEnd);
+    socket.once("error", onHeadError);
+    socket.write(requestHead);
+    if (bodyBytes !== undefined && bodyBytes.byteLength > 0) socket.write(bodyBytes);
+  });
+}
+
+async function fetch(input, init = {}) {
+  const signal = init.signal;
+  if (signal?.aborted) throw abortErrorOf(signal);
+  const url = input instanceof URL ? new URL(input.href) : new URL(typeof input === "string" ? input : input.url);
+  const headers = normalizeHeaders(init.headers);
+  const method = init.method ?? "GET";
+  const redirect = init.redirect ?? "follow";
+  const dispatcher = init.dispatcher;
+  if (dispatcher && dispatcher.options && typeof dispatcher.options.uri === "string") {
+    return fetchViaHttpProxy(url, dispatcher.options.uri, {
+      method,
+      headers,
+      body: init.body,
+      signal,
+      token: dispatcher.options.token,
+    });
+  }
+  const connect = dispatcher?.options?.connect ?? {};
+  let fetchUrl = url;
+  if (url.protocol === "http:" && typeof connect.lookup === "function") {
+    const address = await lookupAddress(connect.lookup, url.hostname);
+    if (typeof address === "string" && address !== "") {
+      fetchUrl = new URL(url.href);
+      fetchUrl.hostname = address.includes(":") ? "[" + address + "]" : address;
+      if (headers.host === undefined) headers.host = url.host;
+    }
+  }
+  const fetchInit = {
+    method,
+    headers,
+    redirect,
+    ...(init.body !== undefined ? { body: init.body } : {}),
+    ...(signal !== undefined ? { signal } : {}),
+  };
+  if (url.protocol === "https:") {
+    const ca = pemText(connect.ca);
+    const cert = pemText(connect.cert);
+    const key = pemText(connect.key);
+    const insecure = connect.rejectUnauthorized === false;
+    if (
+      (ca !== undefined || insecure || cert !== undefined || key !== undefined) &&
+      typeof globalThis.__fetch_tls === "function"
+    ) {
+      const tlsWire = [ca ?? "", insecure ? "1" : "", cert ?? "", key ?? ""].join("\\u0000");
+      return globalThis.__fetch_tls(fetchUrl.href, fetchInit, tlsWire);
+    }
+  }
+  return globalThis.fetch(fetchUrl.href, fetchInit);
+}
+
+const RequestImpl = globalThis.Request;
+`;
+}
+
 function createXmasCompatPlugin(): BunPlugin {
   return {
     name: "xmas-compat",
@@ -357,6 +792,14 @@ function createXmasCompatPlugin(): BunPlugin {
         path: `node:${args.path.slice(REAL_PREFIX.length)}`,
         external: true,
       }));
+
+      build.onResolve({ filter: /^undici$/ }, (args) => {
+        if (args.importer === "runtime") return null;
+        if (args.kind === "require-call") {
+          return { path: "cjs/undici", namespace: CJS_SHIM_NS };
+        }
+        return { path: "undici", namespace: SHIM_NS };
+      });
 
       build.onResolve(
         { filter: /^(?:node:)?(buffer|fs|util|module|constants)$/ },
@@ -380,6 +823,15 @@ function createXmasCompatPlugin(): BunPlugin {
 
       build.onLoad({ filter: /.*/, namespace: SHIM_NS }, async (args) => {
         const bare = args.path;
+        if (bare === "undici") {
+          return {
+            loader: "js",
+            contents: `${undiciShimBody()}
+export { Agent, ProxyAgent, fetch, RequestImpl as Request };
+export default { Agent, ProxyAgent, fetch, Request: RequestImpl };
+`,
+          };
+        }
         if (bare === "buffer") {
           const ns = (await import("node:buffer")) as Record<string, unknown>;
           return {
@@ -450,6 +902,14 @@ export default wrappedDefault;
 
       build.onLoad({ filter: /.*/, namespace: CJS_SHIM_NS }, (args) => {
         const bare = args.path.slice("cjs/".length);
+        if (bare === "undici") {
+          return {
+            loader: "js",
+            contents: `${undiciShimBody()}
+module.exports = { Agent, ProxyAgent, fetch, Request: RequestImpl };
+`,
+          };
+        }
         if (bare === "buffer") {
           return {
             loader: "js",
@@ -1090,27 +1550,10 @@ export async function packXmasBinary(options: PackOptions): Promise<void> {
     throw error;
   }
 
-  if (process.platform === "darwin" && options.platform.startsWith("darwin-")) {
-    try {
-      const signed = spawnSync(
-        "codesign",
-        ["-s", "-", "--force", options.outfile],
-        { encoding: "utf8" },
-      );
-      const spawnError = (signed as { error?: { code?: string } }).error;
-      if (spawnError !== undefined) {
-        if (spawnError.code === "ENOENT") return;
-        throw spawnError;
-      }
-      if (signed.status !== 0) {
-        throw new Error(
-          `codesign failed (${signed.status}): ${signed.stderr || signed.stdout}`,
-        );
-      }
-    } catch (error) {
-      if ((error as { code?: string }).code !== "ENOENT") throw error;
-    }
-  }
+  // Do not run `codesign` after appending the XMASPKG trailer: the prebuilt macOS `xmas`
+  // runtime already carries its linker ad-hoc signature covering `[0, LC_CODE_SIGNATURE.dataoff)`,
+  // and appending past `__LINKEDIT` causes `codesign -s - --force` to fail in `codesign_allocate`
+  // (and would also overwrite the trailing `XMASPKG\0` EOF layout if re-signed).
 }
 
 const PACK_CLI_USAGE =

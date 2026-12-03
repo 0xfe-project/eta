@@ -51,17 +51,34 @@ async function runQuiet(
     const child = spawn(command, args, {
       cwd: root,
       env: { ...process.env, ETA_DAEMON_VERSION: version },
-      stdio: "ignore",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      stdout += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    });
+    child.stderr?.on("data", (chunk: Buffer | string) => {
+      stderr += typeof chunk === "string" ? chunk : chunk.toString("utf8");
     });
     child.once("error", fail);
     child.once("exit", (code, signal) => {
-      if (code === 0) done();
-      else
-        fail(
-          new Error(
-            `${command} failed (${signal ? `signal ${signal}` : `exit ${String(code)}`})`,
-          ),
-        );
+      if (code === 0) {
+        done();
+        return;
+      }
+      const output = [stderr.trim(), stdout.trim()]
+        .filter((part) => part !== "")
+        .join("\n");
+      const tail =
+        output.length > 16_384
+          ? `...\n${output.slice(output.length - 16_384)}`
+          : output;
+      fail(
+        new Error(
+          `${command} failed (${signal ? `signal ${signal}` : `exit ${String(code)}`})${tail === "" ? "" : `:\n${tail}`}`,
+        ),
+      );
     });
   });
 }

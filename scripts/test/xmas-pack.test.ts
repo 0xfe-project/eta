@@ -10,6 +10,8 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
+import { createServer as createTcpServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import process from "node:process";
@@ -616,4 +618,164 @@ console.log(JSON.stringify({
       child.kill("SIGTERM");
     }
   });
+
+  it("bundles an undici compat shim supporting pinned Agent lookup, manual redirects, and HTTP ProxyAgent", async () => {
+    const setup = preparePackWorkspace("eta-xmas-undici-");
+    if (setup === undefined) return;
+    const { work, platform, cacheDir } = setup;
+
+    const entryTs = join(work, "entry.ts");
+    const bundleFile = join(work, "main.js");
+    writeFileSync(
+      entryTs,
+      `import process from "node:process";
+const [targetPort, proxyPort] = process.argv.slice(1);
+const undici = await import("undici");
+
+const agent = new undici.Agent({
+  connect: {
+    lookup: (_host, options, cb) =>
+      options?.all
+        ? cb(null, [{ address: "127.0.0.1", family: 4 }])
+        : cb(null, "127.0.0.1", 4),
+  },
+});
+const pinnedRes = await undici.fetch(
+  \`http://pinned.test:\${targetPort}/check\`,
+  {
+    redirect: "manual",
+    dispatcher: agent,
+  },
+);
+const pinnedBody = await pinnedRes.json();
+
+const redirectRes = await undici.fetch(
+  \`http://127.0.0.1:\${targetPort}/redirect\`,
+  {
+    redirect: "manual",
+    dispatcher: agent,
+  },
+);
+await redirectRes.text();
+await agent.destroy();
+
+const proxyAgent = new undici.ProxyAgent({
+  uri: \`http://127.0.0.1:\${proxyPort}\`,
+});
+const proxiedRes = await undici.fetch("http://example.invalid/proxied", {
+  redirect: "manual",
+  dispatcher: proxyAgent,
+});
+const proxiedText = await proxiedRes.text();
+await proxyAgent.destroy();
+
+console.log(
+  JSON.stringify({
+    pinnedStatus: pinnedRes.status,
+    pinnedBody,
+    redirectStatus: redirectRes.status,
+    redirectLocation: redirectRes.headers.get("location"),
+    proxiedStatus: proxiedRes.status,
+    proxiedText,
+  }),
+);
+`,
+    );
+
+    await bundleForXmas({
+      entrypoint: entryTs,
+      outfile: bundleFile,
+      minify: true,
+    });
+
+    const outfile = join(
+      work,
+      platform.startsWith("win32") ? "undici-shim.exe" : "undici-shim",
+    );
+    await packXmasBinary({
+      platform,
+      mainJs: readFileSync(bundleFile),
+      outfile,
+      cacheDir,
+    });
+
+    const targetServer = createHttpServer((req, res) => {
+      if (req.url === "/redirect") {
+        res.writeHead(302, { location: "/check" }).end("redirecting");
+        return;
+      }
+      res
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ host: req.headers.host, url: req.url }));
+    });
+    await new Promise<void>((resolveListen) => {
+      targetServer.listen(0, "127.0.0.1", resolveListen);
+    });
+    const targetPort = (targetServer.address() as AddressInfo).port;
+
+    let seenProxyRequest = "";
+    const proxyServer = createTcpServer((socket) => {
+      let buf = "";
+      socket.on("data", (chunk: Buffer | string) => {
+        buf += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+        if (!buf.includes("\r\n\r\n")) return;
+        seenProxyRequest = buf;
+        socket.write(
+          "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n7\r\nproxied\r\n0\r\n\r\n",
+        );
+        socket.end();
+      });
+    });
+    await new Promise<void>((resolveListen) => {
+      proxyServer.listen(0, "127.0.0.1", resolveListen);
+    });
+    const proxyPort = (proxyServer.address() as AddressInfo).port;
+
+    try {
+      const home = join(work, "home");
+      mkdirSync(home, { recursive: true });
+      const result = await new Promise<{
+        stdout: string;
+        stderr: string;
+        code: number | null;
+      }>((resolveRun, rejectRun) => {
+        const child = spawn(outfile, [String(targetPort), String(proxyPort)], {
+          stdio: ["ignore", "pipe", "pipe"],
+          env: { ...process.env, HOME: home, USERPROFILE: home },
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout?.on("data", (chunk: Buffer | string) => {
+          stdout += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+        });
+        child.stderr?.on("data", (chunk: Buffer | string) => {
+          stderr += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+        });
+        child.on("error", rejectRun);
+        child.on("close", (code) => resolveRun({ stdout, stderr, code }));
+      });
+
+      expect(result.stderr).toBe("");
+      expect(result.code).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual({
+        pinnedStatus: 200,
+        pinnedBody: { host: `pinned.test:${targetPort}`, url: "/check" },
+        redirectStatus: 302,
+        redirectLocation: "/check",
+        proxiedStatus: 200,
+        proxiedText: "proxied",
+      });
+      expect(seenProxyRequest).toContain(
+        "GET http://example.invalid/proxied HTTP/1.1\r\n",
+      );
+      expect(seenProxyRequest).toContain("Host: example.invalid\r\n");
+    } finally {
+      await new Promise<void>((resolveClose) =>
+        targetServer.close(() => resolveClose()),
+      );
+      await new Promise<void>((resolveClose) =>
+        proxyServer.close(() => resolveClose()),
+      );
+    }
+  }, 60_000);
 });

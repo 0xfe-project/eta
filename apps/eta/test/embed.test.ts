@@ -30,15 +30,17 @@ import {
   type PackEntry,
 } from "../../../scripts/xmas-pack";
 import {
-  compressed,
-  digestOf,
   embeddedManifest,
   filesIn,
+  compressed,
+  digestOf,
   writeEmbedded,
 } from "../scripts/embed";
 import { EMBEDDED_MANIFEST } from "../src/resources";
+import { startTestServer } from "./support/http-server";
 
 const RESOURCES = resolve(import.meta.dirname, "../src/resources.ts");
+const WEB_COMMAND = resolve(import.meta.dirname, "../src/web/command.ts");
 const tempRoots: string[] = [];
 
 afterEach(async () => {
@@ -158,13 +160,37 @@ describe("the generated manifest", () => {
 });
 
 describe("a compiled executable", () => {
-  /**
-   * Pack an XMASPKG program that reports what `resources.ts` loads from `embedded-manifest.json`.
-   * It unpacks `tool/run` and a compressed file when given a data directory.
-   */
-  async function compiled(): Promise<{
-    outfile: string;
+  async function runBinary(
+    file: string,
+    args: readonly string[],
+    env: Record<string, string | undefined>,
+    cwd?: string,
+  ): Promise<{ stdout: string; stderr: string; code: number | null }> {
+    return new Promise((resolveRun, rejectRun) => {
+      const child = spawn(file, [...args], {
+        ...(cwd === undefined ? {} : { cwd }),
+        stdio: ["ignore", "pipe", "pipe"],
+        env,
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout?.on("data", (chunk: Buffer | string) => {
+        stdout += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      });
+      child.stderr?.on("data", (chunk: Buffer | string) => {
+        stderr += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      });
+      child.on("error", rejectRun);
+      child.on("close", (code) => resolveRun({ stdout, stderr, code }));
+    });
+  }
+
+  async function preparePackDir(prefix: string): Promise<{
+    platform: keyof typeof XMAS_TARGETS;
+    target: (typeof XMAS_TARGETS)[keyof typeof XMAS_TARGETS];
+    dir: string;
     xmasHome: string;
+    cacheDir: string;
   } | null> {
     const platform = `${process.platform}-${process.arch}`;
     if (!isXmasPlatform(platform)) return null;
@@ -184,12 +210,26 @@ describe("a compiled executable", () => {
       runningXmas ?? (existsSync(defaultCached) ? defaultCached : undefined);
     if (sourceXmas === undefined) return null;
 
-    const dir = await tempDir("eta-compile-");
+    const dir = await tempDir(prefix);
     const xmasHome = await tempDir("eta-xmas-home-");
     const cacheDir = join(dir, "xmas-cache");
     const runtimeDir = join(cacheDir, "v0.10.0-rc.3");
     mkdirSync(runtimeDir, { recursive: true });
     copyFileSync(sourceXmas, join(runtimeDir, target.binary));
+    return { platform, target, dir, xmasHome, cacheDir };
+  }
+
+  /**
+   * Pack an XMASPKG program that reports what `resources.ts` loads from `embedded-manifest.json`.
+   * It unpacks `tool/run` and a compressed file when given a data directory.
+   */
+  async function compiled(): Promise<{
+    outfile: string;
+    xmasHome: string;
+  } | null> {
+    const setup = await preparePackDir("eta-compile-");
+    if (setup === null) return null;
+    const { platform, dir, xmasHome, cacheDir } = setup;
 
     const page = await web();
     const tool = join(dir, "run");
@@ -317,29 +357,8 @@ process.stdout.write(JSON.stringify({
     );
 
     const dataDir = await tempDir("eta-data-");
-    const runs = Array.from(
-      { length: 6 },
-      () =>
-        new Promise<{ stdout: string; stderr: string; code: number | null }>(
-          (resolve, reject) => {
-            const child = spawn(built.outfile, [dataDir], {
-              stdio: ["ignore", "pipe", "pipe"],
-              env,
-            });
-            let stdout = "";
-            let stderr = "";
-            child.stdout?.on("data", (chunk: Buffer | string) => {
-              stdout +=
-                typeof chunk === "string" ? chunk : chunk.toString("utf8");
-            });
-            child.stderr?.on("data", (chunk: Buffer | string) => {
-              stderr +=
-                typeof chunk === "string" ? chunk : chunk.toString("utf8");
-            });
-            child.on("error", reject);
-            child.on("close", (code) => resolve({ stdout, stderr, code }));
-          },
-        ),
+    const runs = Array.from({ length: 6 }, () =>
+      runBinary(built.outfile, [dataDir], env),
     );
     const reports = await Promise.all(
       runs.map(async (run) => {
@@ -370,6 +389,109 @@ process.stdout.write(JSON.stringify({
       );
     } else {
       expect(readFileSync(join(dir, "run"), "utf8")).toContain("echo ran");
+    }
+  }, 60_000);
+
+  it("packs web-fetch so a compiled executable fetches, follows redirects, extracts HTML, and enforces SSRF guards", async () => {
+    const setup = await preparePackDir("eta-web-fetch-bin-");
+    if (setup === null) return;
+    const { platform, dir, xmasHome, cacheDir } = setup;
+
+    const entryPath = join(dir, "entry.ts");
+    const bundlePath = join(dir, "main.js");
+    writeFileSync(
+      entryPath,
+      `import process from "node:process";
+import { fileURLToPath } from "node:url";
+import { cliArgs } from ${JSON.stringify(RESOURCES)};
+import { webFetchCommand } from ${JSON.stringify(WEB_COMMAND)};
+const [command, ...rest] = cliArgs(process.argv, fileURLToPath(import.meta.url));
+if (command !== "web-fetch") {
+  console.error("unexpected command");
+  process.exit(2);
+}
+process.exit(await webFetchCommand(rest));
+`,
+    );
+
+    await bundleForXmas({
+      entrypoint: entryPath,
+      outfile: bundlePath,
+      external: [
+        "darwin",
+        "win32",
+        "linux",
+        "freebsd",
+        "openbsd",
+        "netbsd",
+      ].map((os) => `@searxng-js/${os}-*`),
+      minify: true,
+    });
+
+    const outfile = join(
+      dir,
+      platform.startsWith("win32") ? "web-fetch-host.exe" : "web-fetch-host",
+    );
+    await packXmasBinary({
+      platform,
+      mainJs: readFileSync(bundlePath),
+      outfile,
+      cacheDir,
+    });
+
+    const sentence =
+      "The harbour master counted the boats at dawn and wrote the numbers in a ledger.";
+    const articleHtml = `<!doctype html><html><head><title>Harbour notes</title></head><body>
+<nav><a href="/">Home</a> <a href="/about">About</a></nav>
+<main><article><h1>Harbour notes</h1>
+<p>${sentence}</p>
+<p>Each boat was tied with a rope of a different colour, and the ledger was kept under the window.</p>
+</article></main>
+<footer>Footer text that only the whole page has</footer></body></html>`;
+
+    let siteUrl = "";
+    const site = await startTestServer((request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === "/moved") {
+        return Response.redirect(`${siteUrl}/article`, 302);
+      }
+      if (pathname === "/article") {
+        return new Response(articleHtml, {
+          headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    });
+    siteUrl = `http://127.0.0.1:${site.port}`;
+
+    try {
+      const env = {
+        ...process.env,
+        HOME: xmasHome,
+        USERPROFILE: xmasHome,
+      };
+      const ok = await runBinary(
+        outfile,
+        ["web-fetch", `${siteUrl}/moved`],
+        env,
+      );
+      expect(ok.code).toBe(0);
+      expect(ok.stdout).toContain("Title: Harbour notes");
+      expect(ok.stdout).toContain(`URL: ${siteUrl}/article`);
+      expect(ok.stdout).toContain(sentence);
+      expect(ok.stdout).not.toContain(
+        "Footer text that only the whole page has",
+      );
+
+      const blocked = await runBinary(
+        outfile,
+        ["web-fetch", "http://10.0.0.1/"],
+        env,
+      );
+      expect(blocked.code).toBe(1);
+      expect(blocked.stderr).toContain("PRIVATE_NETWORK_BLOCKED:");
+    } finally {
+      await site.stop(true);
     }
   }, 60_000);
 });
