@@ -41,16 +41,16 @@ export const connectionMessages = {
     "修复后重试，或连接已有主机。",
   ],
   connectDatabaseDamaged: [
-    "Its database is damaged. List the backups in a terminal and restore one, then retry.",
-    "数据库已损坏。在终端列出备份并恢复其中一份，然后重试。",
+    "Its database is damaged. Restore one of its backups.",
+    "数据库已损坏。恢复其中一份备份即可。",
   ],
   connectDatabaseMigration: [
-    "Upgrading its database failed. The database from before was backed up: list the backups in a terminal and restore it, then retry.",
-    "数据库升级失败。升级前的数据库已备份：在终端列出备份并恢复它，然后重试。",
+    "Upgrading its database failed. The database from before was backed up: restore that backup.",
+    "数据库升级失败。升级前的数据库已备份，恢复这份备份即可。",
   ],
   connectDatabaseRolledBack: [
-    "Its database reverted to an older state and lost what was written since. A newer backup exists: list the backups in a terminal and restore it, then retry.",
-    "数据库回到了较早的状态，之后写入的内容已丢失。有一份更新的备份：在终端列出备份并恢复它，然后重试。",
+    "Its database reverted to an older state and lost what was written since. A newer backup exists: restore it.",
+    "数据库回到了较早的状态，之后写入的内容已丢失。有一份更新的备份，恢复它即可。",
   ],
   connectDatabaseDisk: [
     "Its database could not be written: the disk is full, or the data directory cannot be written to.",
