@@ -368,7 +368,6 @@ export function EarlierReportCard(props: {
         onPress={() => {
           if (props.canRetry) props.onRetry();
         }}
-        focusVisibleStyle={focusRing(c(), "inset")}
         style={{
           alignSelf: props.compact ? "center" : "flex-start",
           flexShrink: 0,
