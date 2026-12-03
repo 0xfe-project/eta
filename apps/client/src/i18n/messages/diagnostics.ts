@@ -235,7 +235,9 @@ export const diagnosticsMessages = {
   diagnosticsExportError: ["Last error", "最近的错误"],
 
   diagnosticsData: ["Data", "数据"],
-  diagnosticsBundle: ["Export diagnostics bundle", "导出诊断包"],
+  diagnosticsBundle: ["Export diagnostics bundle…", "导出诊断包…"],
+  diagnosticsBundleSaved: ["Diagnostics bundle saved", "诊断包已保存"],
+  diagnosticsRevealSaved: ["Show in folder", "在文件夹中显示"],
   dataDatabase: ["Database", "数据库"],
   dataCheck: ["Integrity check", "完整性检查"],
   dataCheckNow: ["Check now", "立即检查"],

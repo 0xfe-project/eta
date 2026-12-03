@@ -29,6 +29,7 @@ import {
   ElementPicking,
 } from "../../src/components/element-picker";
 import { DiagnosticsSettings } from "../../src/pages/settings/diagnostics";
+import { NotificationHost } from "../../src/components/notifications";
 import { createLanguagePreference } from "../../src/i18n";
 import { createHost, Host } from "../../src/services/host";
 
@@ -310,6 +311,10 @@ function Fixture() {
       logs: logs.filter((item) => item.traceId === traceId),
     }),
     report: () => ({ text: "eta report" }),
+    bundle: () => ({
+      name: "eta-diagnostics-20261203T010000Z.json",
+      text: "{}",
+    }),
     backupNow() {
       const name = `manual-${backups.length}-1.0.0.sqlite`;
       backups = [
@@ -424,6 +429,7 @@ function Fixture() {
           </View>
         </Host.Provider>
         <ElementPickerOverlay />
+        <NotificationHost />
       </ElementPicking.Provider>
     </Palette.Provider>
   );

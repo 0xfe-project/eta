@@ -412,3 +412,53 @@ test("where the host keeps things is said in full, and can be copied; a remote h
   await app.press("label:Copy path >> nth=0");
   await app.waitUntil(() => app.clipboard() === "/Users/jo/.eta");
 });
+
+test("the bundle is saved where the user picks, starting in Downloads, and shown in its folder", async () => {
+  const saved: unknown[][] = [];
+  const shown: string[] = [];
+  const app = await open(FIXTURE, {
+    ...SIZE,
+    modules: {
+      "nsh-file-dialogs": {
+        "FileDialogs.available": () => true,
+        "FileDialogs.save": (...args: unknown[]) => {
+          saved.push(args);
+          return "/Users/jo/Desktop/eta-diagnostics.json";
+        },
+        "FileDialogs.reveal": (path: string) => {
+          shown.push(path);
+        },
+      },
+    },
+  });
+  await app.press("label:Save…");
+  await app.waitFor("text:Diagnostics bundle saved");
+  expect(saved[0]![0]).toBe("eta-diagnostics-20261203T010000Z.json");
+  expect(saved[0]![2]).toMatchObject({
+    filters: [{ name: "JSON", extensions: ["json"] }],
+  });
+  await app.press("label:Show in folder");
+  await app.waitUntil(
+    () => shown[0] === "/Users/jo/Desktop/eta-diagnostics.json",
+  );
+});
+
+test("a save the user cancels says nothing", async () => {
+  let asked = 0;
+  const app = await open(FIXTURE, {
+    ...SIZE,
+    modules: {
+      "nsh-file-dialogs": {
+        "FileDialogs.available": () => true,
+        "FileDialogs.save": () => {
+          asked += 1;
+          return null;
+        },
+      },
+    },
+  });
+  await app.press("label:Save…");
+  await app.waitUntil(() => asked === 1);
+  await app.press("label:Log actions");
+  expect(app.shows("text:Diagnostics bundle saved")).toBe(false);
+});

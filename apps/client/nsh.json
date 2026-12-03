@@ -87,6 +87,10 @@
     "nsh-directories": {
       "github": "AkaraChen/nsh-directories",
       "version": "^0.1.0"
+    },
+    "nsh-file-dialogs": {
+      "github": "Fldicoahkiin/nsh-file-dialogs",
+      "version": "^0.2.0"
     }
   }
 }
