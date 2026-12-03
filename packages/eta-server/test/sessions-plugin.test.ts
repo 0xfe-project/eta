@@ -604,6 +604,11 @@ describe("what a client sees of a compaction", () => {
       active: null,
       last: { status: "failed", error: "the model is down" },
     });
+    // The context was not touched, so it is counted again, not left blank.
+    const context = h.state(`sessions.${session}`)?.sections.context as {
+      reason: string | null;
+    };
+    expect(context.reason).not.toBe("compacted");
     await h.unload();
   });
 

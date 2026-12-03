@@ -3,7 +3,7 @@ import type {
   GenerationRate,
   MemberSpend,
 } from "@eta/client-contracts";
-import type { Usage } from "@eta/core";
+import type { AgentMessage, Usage } from "@eta/core";
 import type { UsageRow } from "@eta/core/storage";
 import type { OpenSession } from "@eta/harness";
 import type { SessionMeta } from "./store";
@@ -194,6 +194,10 @@ export async function attachSessionContext(
    * is taken from the text until a new answer measures it.
    */
   let sinceCompaction = false;
+  /** The part of the context that is not messages, measured as the last compaction started. */
+  let overhead = 0;
+  const textTokens = (messages: readonly AgentMessage[]) =>
+    messages.reduce((sum, message) => sum + estimateTokens(message), 0);
   function estimate() {
     const { provider, modelId } = session.config.model;
     const resolved = session.models.getModel(provider, modelId);
@@ -203,7 +207,7 @@ export async function attachSessionContext(
         : null;
     const transcript = session.runner.getTranscript();
     const used = sinceCompaction
-      ? transcript.reduce((sum, message) => sum + estimateTokens(message), 0)
+      ? overhead + textTokens(transcript)
       : estimateContextTokens(transcript).tokens;
     const next: ContextReading = {
       ...reading,
@@ -402,10 +406,24 @@ export async function attachSessionContext(
     );
   });
   on("compaction:start", () => {
+    // What the context holds besides the messages (the system prompt, the tools), as the
+    // provider last measured it: a count from the text after the cut adds it back.
+    if (source === "harness") {
+      const transcript = session.runner.getTranscript();
+      overhead = Math.max(
+        0,
+        estimateContextTokens(transcript).tokens - textTokens(transcript),
+      );
+    }
     void invalidate("compacted");
   });
   on("compaction:end", ({ status, endedAt }) => {
-    if (status !== "completed") return;
+    if (status !== "completed") {
+      // Nothing was folded: the context is what it was when the start cleared the reading, so it
+      // is counted again rather than left blank until the next answer.
+      if (source === "harness" && reading.reason === "compacted") estimate();
+      return;
+    }
     journalCompactionId =
       session.log.graph
         .pathOldestFirst()
