@@ -283,7 +283,7 @@ Parts shared by the commands are in `src/ext/kit/` (it has no `index`, so it is 
 
 ## Build
 
-`bun run --cwd apps/tui build:binaries` cross-compiles `apps/tui/out/eta-linux-x64`, `eta-darwin-arm64` and `eta-windows-x64.exe`. The version number is written into the program (`eta --version` prints `eta <version>`), taken from the `ETA_TUI_VERSION` environment variable, then `ETA_DAEMON_VERSION`, and `dev` when neither is set. The script uses `Bun.build`'s compile and replaces Ink's optional dependency `react-devtools-core` with an empty module: a program built directly with `bun build --compile --external` exits as soon as it starts because it cannot find it.
+`bun run --cwd apps/tui build:binaries` cross-compiles `apps/tui/out/eta-linux-x64`, `eta-darwin-arm64` and `eta-windows-x64.exe`. The version number is written into the program (`eta --version` prints `eta <version>`), taken from the `ETA_TUI_VERSION` environment variable, then `ETA_DAEMON_VERSION`, and `dev` when neither is set. Unlike `eta-host` and `eta-daemon` (which use `scripts/xmas-pack.ts` `XMASPKG` packaging because they import `xmas:*` builtins), `apps/tui` intentionally continues to use `Bun.build`'s compile (no `xmas:*` builtins in `apps/tui/src`) and replaces Ink's optional dependency `react-devtools-core` with an empty module: a program built directly with `bun build --compile --external` exits as soon as it starts because it cannot find it.
 
 During development, `bun run --cwd apps/tui dev` runs from source. Running from source uses React's development build by default; for the production build, set `NODE_ENV=production` before starting:
 

@@ -8,12 +8,51 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 import { order as semverOrder } from "xmas:semver";
 
-const root = process.argv[2] ?? "builds";
-const port = Number(process.argv[3] ?? 9900);
+const RUNTIME_BINS = new Set(["bun", "node", "xmas"]);
+
+function isCompiledBinary(execPath: string = process.execPath): boolean {
+  const name = basename(execPath.replaceAll("\\", "/")).toLowerCase();
+  const bin = name.endsWith(".exe") ? name.slice(0, -4) : name;
+  return !RUNTIME_BINS.has(bin);
+}
+
+function cliArgs(argv: readonly string[], entryPath?: string): string[] {
+  if (!isCompiledBinary()) return argv.slice(2);
+  const first = argv[1];
+  if (first === undefined) return [];
+  if (
+    first.startsWith("/$bunfs/") ||
+    /^[A-Za-z]:[\\/]~BUN[\\/]/.test(first) ||
+    (entryPath !== undefined &&
+      (first === entryPath || resolve(first) === resolve(entryPath)))
+  ) {
+    return argv.slice(2);
+  }
+  return argv.slice(1);
+}
+
+function resolveBuildsRoot(arg: string | undefined, compiled: boolean): string {
+  if (!compiled) return arg ?? "builds";
+  if (arg === undefined) return join(dirname(process.execPath), "builds");
+  if (isAbsolute(arg)) return arg;
+  if (existsSync(arg)) return arg;
+  const callerPwd = process.env.PWD;
+  if (callerPwd !== undefined && callerPwd !== "") {
+    const fromPwd = join(callerPwd, arg);
+    if (existsSync(fromPwd)) return fromPwd;
+  }
+  return join(dirname(process.execPath), arg);
+}
+
+const args = cliArgs(process.argv, fileURLToPath(import.meta.url));
+const root = resolveBuildsRoot(args[0], isCompiledBinary());
+const requestedPort = Number(args[1] ?? 9900);
+let listeningPort = requestedPort;
 
 const versions = () => readdirSync(root).filter((name) => /^\d/.test(name));
 
@@ -47,7 +86,7 @@ function handle(request: {
   const host =
     typeof request.headers.host === "string"
       ? request.headers.host
-      : `127.0.0.1:${String(port)}`;
+      : `127.0.0.1:${String(listeningPort)}`;
   const { origin, pathname } = new URL(request.url, `http://${host}`);
   if (pathname.startsWith("/signed/")) {
     if (request.headers.authorization !== undefined)
@@ -103,6 +142,10 @@ const server = createServer((req, res) => {
   });
 });
 server.requestTimeout = 0;
-server.listen(port, "127.0.0.1", () => {
-  console.log(`fake releases of ${root} on ${port}`);
+server.listen(requestedPort, "127.0.0.1", () => {
+  const addr = server.address();
+  if (typeof addr === "object" && addr !== null) {
+    listeningPort = addr.port;
+  }
+  process.stdout.write(`fake releases of ${root} on ${listeningPort}\n`);
 });

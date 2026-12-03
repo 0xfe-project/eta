@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
@@ -11,9 +11,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import process from "node:process";
 import { crc32, deflateRawSync, gunzipSync } from "node:zlib";
+import { Database } from "xmas:sqlite";
 import { afterEach, describe, expect, it } from "xmas:test";
 import {
   buildTarGz,
@@ -270,31 +271,45 @@ describe("extractZipEntry", () => {
   });
 });
 
+function preparePackWorkspace(prefix: string):
+  | {
+      work: string;
+      platform: XmasPlatform;
+      target: XmasTarget;
+      cacheDir: string;
+    }
+  | undefined {
+  const platform = `${process.platform}-${process.arch}`;
+  if (!isXmasPlatform(platform)) return undefined;
+  const target = XMAS_TARGETS[platform];
+  const execName = basename(process.execPath).toLowerCase();
+  const runningXmas =
+    execName === "xmas" || execName === "xmas.exe"
+      ? process.execPath
+      : undefined;
+  const defaultCached = join(
+    process.env.ETA_XMAS_CACHE?.trim() ||
+      join(process.env.HOME ?? "", ".cache", "xmas"),
+    "v0.10.0-rc.1",
+    target.binary,
+  );
+  const sourceXmas =
+    runningXmas ?? (existsSync(defaultCached) ? defaultCached : undefined);
+  if (sourceXmas === undefined) return undefined;
+
+  const work = makeTempDir(prefix);
+  const cacheDir = join(work, "cache");
+  const runtimeDir = join(cacheDir, "v0.10.0-rc.1");
+  mkdirSync(runtimeDir, { recursive: true });
+  copyFileSync(sourceXmas, join(runtimeDir, target.binary));
+  return { work, platform, target, cacheDir };
+}
+
 describe("packXmasBinary", () => {
   it("packs a self-extracting executable with trailer, assets, and CLI args", async () => {
-    const platform = `${process.platform}-${process.arch}`;
-    if (!isXmasPlatform(platform)) return;
-    const target = XMAS_TARGETS[platform];
-    const execName = basename(process.execPath).toLowerCase();
-    const runningXmas =
-      execName === "xmas" || execName === "xmas.exe"
-        ? process.execPath
-        : undefined;
-    const defaultCached = join(
-      process.env.ETA_XMAS_CACHE?.trim() ||
-        join(process.env.HOME ?? "", ".cache", "xmas"),
-      "v0.10.0-rc.1",
-      target.binary,
-    );
-    const sourceXmas =
-      runningXmas ?? (existsSync(defaultCached) ? defaultCached : undefined);
-    if (sourceXmas === undefined) return;
-
-    const work = makeTempDir("eta-xmas-pack-");
-    const cacheDir = join(work, "cache");
-    const runtimeDir = join(cacheDir, "v0.10.0-rc.1");
-    mkdirSync(runtimeDir, { recursive: true });
-    copyFileSync(sourceXmas, join(runtimeDir, target.binary));
+    const setup = preparePackWorkspace("eta-xmas-pack-");
+    if (setup === undefined) return;
+    const { work, platform, cacheDir } = setup;
 
     const outfile = join(
       work,
@@ -369,29 +384,9 @@ process.stdout.write(JSON.stringify({ data, mode, argv: process.argv.slice(1) })
   });
 
   it("bundles xmas-compat shims for node:buffer constants, node:util TextDecoder, and CJS requires", async () => {
-    const platform = `${process.platform}-${process.arch}`;
-    if (!isXmasPlatform(platform)) return;
-    const target = XMAS_TARGETS[platform];
-    const execName = basename(process.execPath).toLowerCase();
-    const runningXmas =
-      execName === "xmas" || execName === "xmas.exe"
-        ? process.execPath
-        : undefined;
-    const defaultCached = join(
-      process.env.ETA_XMAS_CACHE?.trim() ||
-        join(process.env.HOME ?? "", ".cache", "xmas"),
-      "v0.10.0-rc.1",
-      target.binary,
-    );
-    const sourceXmas =
-      runningXmas ?? (existsSync(defaultCached) ? defaultCached : undefined);
-    if (sourceXmas === undefined) return;
-
-    const work = makeTempDir("eta-xmas-compat-");
-    const cacheDir = join(work, "cache");
-    const runtimeDir = join(cacheDir, "v0.10.0-rc.1");
-    mkdirSync(runtimeDir, { recursive: true });
-    copyFileSync(sourceXmas, join(runtimeDir, target.binary));
+    const setup = preparePackWorkspace("eta-xmas-compat-");
+    if (setup === undefined) return;
+    const { work, platform, cacheDir } = setup;
 
     const entryTs = join(work, "entry.ts");
     const cjsFile = join(work, "legacy.cjs");
@@ -457,5 +452,159 @@ process.stdout.write(JSON.stringify({
         maxStringLength: 536870888,
       },
     });
+  });
+
+  it("packs standalone upgrade-e2e helpers via the CLI (bad-host and fake-releases)", async () => {
+    const setup = preparePackWorkspace("eta-xmas-cli-");
+    if (setup === undefined) return;
+    const { work, platform, cacheDir } = setup;
+
+    const xmasPackPath = resolve(import.meta.dirname, "..", "xmas-pack.ts");
+    const badHostEntry = resolve(
+      import.meta.dirname,
+      "..",
+      "upgrade-e2e",
+      "bad-host.ts",
+    );
+    const fakeReleasesEntry = resolve(
+      import.meta.dirname,
+      "..",
+      "upgrade-e2e",
+      "fake-releases.ts",
+    );
+
+    const ext = platform.startsWith("win32") ? ".exe" : "";
+    const badHostBin = join(work, `bad-host${ext}`);
+    const packBad = spawnSync(
+      process.execPath,
+      [
+        xmasPackPath,
+        badHostEntry,
+        "--outfile",
+        badHostBin,
+        "--cache-dir",
+        cacheDir,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(packBad.stderr).toBe("");
+    expect(packBad.status).toBe(0);
+
+    const badHome = join(work, "bad-home");
+    mkdirSync(join(badHome, ".eta"), { recursive: true });
+    const badEnv = { ...process.env, HOME: badHome, USERPROFILE: badHome };
+    const badVersion = spawnSync(badHostBin, ["--version"], {
+      encoding: "utf8",
+      env: badEnv,
+    });
+    expect(badVersion.stderr).toBe("");
+    expect(badVersion.status).toBe(0);
+    expect(badVersion.stdout).toBe("eta-host 99.0.0 (bad)\n");
+
+    const db = new Database(join(badHome, ".eta", "eta.sqlite"));
+    db.exec(
+      "CREATE TABLE eta_migrations (id TEXT PRIMARY KEY, applied_at INTEGER); INSERT INTO eta_migrations VALUES ('0001-agents', 1);",
+    );
+    db.close();
+
+    const badMigrations = spawnSync(badHostBin, ["--migrations"], {
+      encoding: "utf8",
+      env: badEnv,
+    });
+    expect(badMigrations.stderr).toBe("");
+    expect(badMigrations.status).toBe(0);
+    expect(badMigrations.stdout).toBe("0001-agents\n9999-bad.sql\n");
+
+    const e2ePackDir = join(work, "e2e-pack");
+    const fakeReleasesBin = join(e2ePackDir, `fake-releases${ext}`);
+    const packFake = spawnSync(
+      process.execPath,
+      [
+        xmasPackPath,
+        fakeReleasesEntry,
+        "--outfile",
+        fakeReleasesBin,
+        "--cache-dir",
+        cacheDir,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(packFake.stderr).toBe("");
+    expect(packFake.status).toBe(0);
+
+    for (const version of ["0.9.0", "0.10.0"]) {
+      const dir = join(e2ePackDir, "builds", version);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "SHA256SUMS"), "");
+    }
+
+    const fakeHome = join(work, "fake-home");
+    mkdirSync(fakeHome, { recursive: true });
+    const child = spawn(fakeReleasesBin, ["builds", "0"], {
+      stdio: "pipe",
+      env: { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PWD: work },
+    });
+
+    try {
+      const port = await new Promise<number>((resolvePort, rejectPort) => {
+        let out = "";
+        let err = "";
+        const timer = setTimeout(() => {
+          rejectPort(
+            new Error(
+              `fake-releases timed out starting (stdout=${out}, stderr=${err})`,
+            ),
+          );
+        }, 5000);
+        child.stdout.on("data", (chunk: Uint8Array | string) => {
+          out +=
+            typeof chunk === "string"
+              ? chunk
+              : Buffer.from(chunk).toString("utf8");
+          const match = / on (\d+)\r?\n/.exec(out);
+          if (match?.[1] !== undefined) {
+            clearTimeout(timer);
+            resolvePort(Number(match[1]));
+          }
+        });
+        child.stderr.on("data", (chunk: Uint8Array | string) => {
+          err +=
+            typeof chunk === "string"
+              ? chunk
+              : Buffer.from(chunk).toString("utf8");
+        });
+        child.once("error", (spawnErr) => {
+          clearTimeout(timer);
+          rejectPort(spawnErr);
+        });
+        child.once("exit", (code) => {
+          clearTimeout(timer);
+          rejectPort(
+            new Error(
+              `fake-releases exited early (${code}): stdout=${out} stderr=${err}`,
+            ),
+          );
+        });
+      });
+
+      const latestResp = await fetch(
+        `http://127.0.0.1:${port}/repos/o/r/releases/latest`,
+      );
+      expect(latestResp.status).toBe(200);
+      const latest = (await latestResp.json()) as { tag_name: string };
+      expect(latest.tag_name).toBe("v0.10.0");
+
+      const listResp = await fetch(
+        `http://127.0.0.1:${port}/repos/o/r/releases`,
+      );
+      expect(listResp.status).toBe(200);
+      const releases = (await listResp.json()) as { tag_name: string }[];
+      expect(releases.map((item) => item.tag_name)).toEqual([
+        "v0.10.0",
+        "v0.9.0",
+      ]);
+    } finally {
+      child.kill("SIGTERM");
+    }
   });
 });

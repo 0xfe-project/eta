@@ -18,11 +18,11 @@ Main node  apps/eta                              ← the only process; SQLite + 
 
 ## Processes
 
-| Processes  | Location      | Purpose                                                                                                                                                                            |
-| ---------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| host       | `apps/eta`    | The only required process. `bun apps/eta/src/main.ts`; for development, `bun run dev`                                                                                              |
-| eta-daemon | `apps/daemon` | Optional, one per additional machine. A single file produced by `bun build --compile`, without Web, database, product plugins, or model configuration                              |
-| eta (TUI)  | `apps/tui`    | Optional, the terminal interface. A single file produced by `bun build --compile`; connects to a host over `/ws`, or starts a temporary host that exits with it, see [TUI](tui.md) |
+| Processes  | Location      | Purpose                                                                                                                                                                                                                          |
+| ---------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| host       | `apps/eta`    | The only required process. `bun apps/eta/src/main.ts`; for development, `bun run dev`                                                                                                                                            |
+| eta-daemon | `apps/daemon` | Optional, one per additional machine. A single-file Xmas.JS (`XMASPKG`) binary built via `scripts/xmas-pack.ts`, without Web, database, product plugins, or model configuration                                                  |
+| eta (TUI)  | `apps/tui`    | Optional, the terminal interface. A single file still built with `Bun.build`'s compile (no `xmas:*` builtins in `apps/tui/src`); connects to a host over `/ws`, or starts a temporary host that exits with it, see [TUI](tui.md) |
 
 There are no other services: no control plane, message queue, container orchestration, or primary database. The LLM gateway is not a standalone service: CLIProxyAPI is a child process started and supervised by host, and exits with host (see [LLM gateway](llm-gateway.md)). SearXNG for search is the same: when no external address is provided, it is a child process started by host on the first search and exits with host (see [Web reading and search](web.md)).
 

@@ -15,6 +15,7 @@ import {
   closeSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   renameSync,
@@ -23,8 +24,8 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join, posix } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, posix, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync, inflateRawSync } from "node:zlib";
@@ -1144,18 +1145,149 @@ export async function packXmasBinary(options: PackOptions): Promise<void> {
   }
 }
 
-if (import.meta.main && process.argv[2] === "--xmas-bundle") {
-  const raw = process.argv[3];
-  if (raw === undefined) {
-    process.stderr.write("usage: xmas-pack.ts --xmas-bundle <json-options>\n");
-    process.exit(1);
+const PACK_CLI_USAGE =
+  "usage: bun scripts/xmas-pack.ts <entrypoint> --outfile <path> [--platform <platform>] [--external <spec>]... [--define <key=value>]... [--cache-dir <dir>] [--no-minify]\n";
+
+class PackCliUsageError extends Error {}
+
+async function runPackCli(argv: readonly string[]): Promise<void> {
+  let entrypoint: string | undefined;
+  let outfile: string | undefined;
+  let platformArg: string | undefined;
+  let cacheDir: string | undefined;
+  let minify = true;
+  const external: string[] = [];
+  const define: Record<string, string> = {};
+  let afterDoubleDash = false;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i]!;
+    if (!afterDoubleDash && token === "--") {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (!afterDoubleDash && (token === "--help" || token === "-h")) {
+      process.stdout.write(PACK_CLI_USAGE);
+      return;
+    }
+    if (!afterDoubleDash && token === "--no-minify") {
+      minify = false;
+      continue;
+    }
+    if (!afterDoubleDash && token.startsWith("-")) {
+      const eq = token.indexOf("=");
+      const flag = eq === -1 ? token : token.slice(0, eq);
+      const readValue = (): string => {
+        if (eq !== -1) return token.slice(eq + 1);
+        const next = argv[i + 1];
+        if (next === undefined) {
+          throw new PackCliUsageError(`missing value for ${flag}`);
+        }
+        i += 1;
+        return next;
+      };
+
+      switch (flag) {
+        case "--outfile":
+        case "-o":
+          outfile = readValue();
+          break;
+        case "--platform":
+          platformArg = readValue();
+          break;
+        case "--external":
+          external.push(readValue());
+          break;
+        case "--define": {
+          const entry = readValue();
+          const splitAt = entry.indexOf("=");
+          if (splitAt <= 0) {
+            throw new PackCliUsageError(
+              `invalid --define (expected key=value): ${entry}`,
+            );
+          }
+          define[entry.slice(0, splitAt)] = entry.slice(splitAt + 1);
+          break;
+        }
+        case "--cache-dir":
+          cacheDir = readValue();
+          break;
+        default:
+          throw new PackCliUsageError(`unknown option: ${flag}`);
+      }
+      continue;
+    }
+
+    if (entrypoint !== undefined) {
+      throw new PackCliUsageError(`unexpected extra argument: ${token}`);
+    }
+    entrypoint = token;
   }
-  try {
-    await bundleForXmas(JSON.parse(raw) as BundleOptions);
-  } catch (error) {
-    process.stderr.write(
-      `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
+
+  if (entrypoint === undefined) {
+    throw new PackCliUsageError("missing <entrypoint>");
+  }
+  if (outfile === undefined || outfile.trim() === "") {
+    throw new PackCliUsageError("missing required --outfile <path>");
+  }
+
+  const targetPlatform = platformArg ?? `${process.platform}-${process.arch}`;
+  if (!isXmasPlatform(targetPlatform)) {
+    throw new PackCliUsageError(
+      `unsupported target platform: ${targetPlatform}`,
     );
-    process.exit(1);
+  }
+
+  const work = mkdtempSync(join(tmpdir(), "xmas-pack-cli-"));
+  try {
+    const mainJsPath = join(work, "main.js");
+    await bundleForXmas({
+      entrypoint: resolve(entrypoint),
+      outfile: mainJsPath,
+      ...(external.length > 0 ? { external } : {}),
+      ...(Object.keys(define).length > 0 ? { define } : {}),
+      minify,
+    });
+    await packXmasBinary({
+      platform: targetPlatform,
+      mainJs: readFileSync(mainJsPath),
+      outfile: resolve(outfile),
+      ...(cacheDir === undefined ? {} : { cacheDir: resolve(cacheDir) }),
+    });
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+if (import.meta.main) {
+  if (process.argv[2] === "--xmas-bundle") {
+    const raw = process.argv[3];
+    if (raw === undefined) {
+      process.stderr.write(
+        "usage: xmas-pack.ts --xmas-bundle <json-options>\n",
+      );
+      process.exit(1);
+    }
+    try {
+      await bundleForXmas(JSON.parse(raw) as BundleOptions);
+    } catch (error) {
+      process.stderr.write(
+        `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
+      );
+      process.exit(1);
+    }
+  } else {
+    try {
+      await runPackCli(process.argv.slice(2));
+    } catch (error) {
+      if (error instanceof PackCliUsageError) {
+        process.stderr.write(`xmas-pack: ${error.message}\n${PACK_CLI_USAGE}`);
+        process.exit(2);
+      }
+      process.stderr.write(
+        `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
+      );
+      process.exit(1);
+    }
   }
 }

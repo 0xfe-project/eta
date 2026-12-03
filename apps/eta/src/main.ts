@@ -253,33 +253,49 @@ const tunnel: HostTunnelOption | undefined =
 
 let updateRunningToken: ((tokenFile: string | undefined) => void) | undefined;
 
-const host = await startHost({
-  dataDir,
-  port,
-  hostname: listen,
-  // The tailnet's computers can be found and added as machines, and the user's own let in.
-  tailscale: true,
-  ...(tailscaleServe ? { tailscaleServe: true } : {}),
-  ...(tailscaleServePort === undefined ? {} : { tailscaleServePort }),
-  onGateChange: ({ tokenFile }) => updateRunningToken?.(tokenFile),
-  // The daemon builds this host carries (or the checkout's): daemons are kept at them.
-  daemonBuilds: true,
-  ...(webDirFlag === undefined ? {} : { webDir: resolve(webDirFlag) }),
-  ...(tokenFileFlag === undefined ? {} : { tokenFile: resolve(tokenFileFlag) }),
-  allowOrigins: allowOriginFlag ?? [],
-  // Subscriptions and Gemini keys, through the LLM gateway (CLIProxyAPI in a child process).
-  llm: values["no-llm"] !== true,
-  // Reading the web, in this process; an empty SearXNG address means the host's own.
-  web:
-    values["no-web"] === true
-      ? false
-      : searxngUrl === undefined || searxngUrl === ""
-        ? true
-        : { searxngUrl },
-  // The flag wins over the environment; an empty value means none.
-  ...(publicUrl === undefined || publicUrl === "" ? {} : { publicUrl }),
-  ...(tunnel === undefined ? {} : { tunnel }),
-});
+let host: Awaited<ReturnType<typeof startHost>>;
+try {
+  host = await startHost({
+    dataDir,
+    port,
+    hostname: listen,
+    // The tailnet's computers can be found and added as machines, and the user's own let in.
+    tailscale: true,
+    ...(tailscaleServe ? { tailscaleServe: true } : {}),
+    ...(tailscaleServePort === undefined ? {} : { tailscaleServePort }),
+    onGateChange: ({ tokenFile }) => updateRunningToken?.(tokenFile),
+    // The daemon builds this host carries (or the checkout's): daemons are kept at them.
+    daemonBuilds: true,
+    ...(webDirFlag === undefined ? {} : { webDir: resolve(webDirFlag) }),
+    ...(tokenFileFlag === undefined
+      ? {}
+      : { tokenFile: resolve(tokenFileFlag) }),
+    allowOrigins: allowOriginFlag ?? [],
+    // Subscriptions and Gemini keys, through the LLM gateway (CLIProxyAPI in a child process).
+    llm: values["no-llm"] !== true,
+    // Reading the web, in this process; an empty SearXNG address means the host's own.
+    web:
+      values["no-web"] === true
+        ? false
+        : searxngUrl === undefined || searxngUrl === ""
+          ? true
+          : { searxngUrl },
+    // The flag wins over the environment; an empty value means none.
+    ...(publicUrl === undefined || publicUrl === "" ? {} : { publicUrl }),
+    ...(tunnel === undefined ? {} : { tunnel }),
+  });
+} catch (error) {
+  const message =
+    error instanceof Error
+      ? error.stack !== undefined &&
+        error.stack !== "" &&
+        !error.stack.trimStart().startsWith("at ")
+        ? error.stack
+        : `${error.name}: ${error.message}${error.stack ? `\n${error.stack}` : ""}`
+      : String(error);
+  process.stderr.write(`eta-host: ${message}\n`);
+  process.exit(1);
+}
 
 // Said where another start looks before it opens the same database (`running.ts`).
 let forget = recordRunning(dataDir, {

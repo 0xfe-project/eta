@@ -7,7 +7,7 @@ Two product tools: `web_fetch` reads a web page and returns Markdown; `web_searc
 These are tools that `sessionTools` hands to each session, not MCP servers:
 
 - The libraries called are in the same process; no MCP client, port, or subprocess is needed to connect.
-- Sessions on the daemon get them via `tool.call` (proxies for product tools, see [Machines and daemon](machines.md)); both scraping and search happen on the main node; the daemon does not need these libraries installed, and the single file produced by `bun build --compile` is unchanged.
+- Sessions on the daemon get them via `tool.call` (proxies for product tools, see [Machines and daemon](machines.md)); both scraping and search happen on the main node; the daemon does not need these libraries installed, and the single-file Xmas.JS (`XMASPKG`) `eta-daemon` binary is unchanged.
 - Reading web pages is a basic capability every agent should have, so it is available by default, just like the task and artifact tools.
 
 ## Switches and configuration
