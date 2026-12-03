@@ -21,6 +21,28 @@ export function stamp(at: number) {
   return `${date} ${time}`;
 }
 
+/** "Today 16:24", "Yesterday 03:00", or the date and time: when something was made. */
+export function when(at: number) {
+  const day = new Date(at);
+  const time = day.toLocaleTimeString(formatLocale(), {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (day.toDateString() === today.toDateString())
+    return uiText("dataToday", { time });
+  if (day.toDateString() === yesterday.toDateString())
+    return uiText("dataYesterday", { time });
+  const date = day.toLocaleDateString(formatLocale(), {
+    month: "short",
+    day: "numeric",
+  });
+  return `${date} ${time}`;
+}
+
 export function duration(ms: number) {
   const length = Math.max(0, ms);
   if (length < HOUR_MS) return runDuration(length);

@@ -1,13 +1,14 @@
 import type {
   BackupReason,
   BackupSettings,
+  BackupView,
   CheckResult,
   DataBackups,
   DatabaseCheck,
   DataSpace,
+  ResetView,
 } from "@eta/client-contracts";
-import type { JSX } from "nsh";
-import { signal, View } from "nsh";
+import { effect, signal, View } from "nsh";
 import {
   ActionItem,
   ActionMenu,
@@ -15,22 +16,26 @@ import {
   colors,
   grow,
   Label,
+  Modal,
   row,
   SmoothScroll,
 } from "../../../components";
+import { StatusDot } from "../../../components/status-dot";
 import { ToggleSwitch } from "../../../components/toggle-switch";
-import { control, space } from "../../../components/tokens";
+import { control, space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { logProblem, problemText } from "../../../services/problem-text";
-import { ConfirmDialog, CopyButton } from "../../../ui";
+import { ConfirmDialog, CopyButton, ListRow } from "../../../ui";
 import { formatFileSize } from "../../chat/files/format";
 import { SectionHeader } from "../section";
-import { stamp } from "./format";
+import { when } from "./format";
 
 const KEEP_DAILY = [3, 7, 14, 30] as const;
 const MB = 1024 * 1024;
 const MAX_BYTES = [500 * MB, 1024 * MB, 5 * 1024 * MB, null] as const;
+/** What a host too old to say how it was started is called on its own machine. */
+const PROGRAM = "eta-host";
 
 const reasonText = (reason: BackupReason | "reset") =>
   uiText(
@@ -46,52 +51,93 @@ const reasonText = (reason: BackupReason | "reset") =>
     )[reason],
   );
 
-/** One row of the list: what it is on the left, what can be done with it on the right. */
-function Line(props: {
-  phone: boolean;
+/** A command to run in a terminal on the host's machine, said in full, with what it does. */
+interface Command {
   title: string;
-  detail?: string;
-  tone?: "red" | "warningInk";
-  children?: JSX.Element;
+  body: string;
+  command: string;
+}
+
+function CommandDialog(props: {
+  phone: boolean;
+  command: Command;
+  onClose: () => void;
 }) {
   const c = colors();
   return (
-    <View
-      style={{
-        ...row,
-        minHeight: props.phone ? space[48] : space[40],
-        gap: space[16],
-        paddingHorizontal: space[16],
-        paddingVertical: space[8],
-        borderBottomWidth: 1,
-        borderColor: c().border,
-      }}
+    <Modal
+      title={props.command.title}
+      phone={props.phone}
+      sheet={props.phone}
+      compact={!props.phone}
+      titleWeight={weight.regular}
+      onClose={props.onClose}
     >
-      <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-        <Label>{props.title}</Label>
-        <If when={props.detail}>
-          <Label variant="small" tone={props.tone ?? "muted"} lines={2}>
-            {props.detail}
+      <View
+        style={{
+          gap: space[12],
+          paddingTop: space[8],
+          paddingHorizontal: props.phone ? space[16] : 0,
+          paddingBottom: props.phone ? space[16] : 0,
+        }}
+      >
+        <Label variant="small" tone="muted">
+          {props.command.body}
+        </Label>
+        <Label variant="small" tone="muted">
+          {uiText("dataStopFirst")}
+        </Label>
+        <View
+          style={{
+            ...row,
+            alignItems: "flex-start",
+            gap: space[8],
+            padding: space[12],
+            borderWidth: 1,
+            borderColor: c().border,
+            backgroundColor: c().surface,
+          }}
+        >
+          <Label mono variant="small" style={{ flex: 1, minWidth: 0 }}>
+            {props.command.command}
           </Label>
-        </If>
+          <CopyButton
+            label={uiText("copy")}
+            value={props.command.command}
+            size={control.sm}
+          />
+        </View>
+        <View style={{ ...row, justifyContent: "flex-end" }}>
+          <Button
+            label={uiText("dataDone")}
+            size={props.phone ? control.touch : control.md}
+            onPress={props.onClose}
+          />
+        </View>
       </View>
-      {props.children}
-    </View>
+    </Modal>
   );
 }
 
 /** Settings › Logs & debugging › Data: the database, its backups, the space, starting over. */
 export function DataPage(props: { phone: boolean }) {
+  const c = colors();
   const host = useHost();
   follow(() => "data");
   const backups = () => host.section<DataBackups>("data", "backups");
   const settings = () => host.section<BackupSettings>("data", "settings");
   const check = () => host.section<DatabaseCheck>("data", "check");
+  /** The host's last measure; an older host keeps none, and then it is the answer to the call. */
+  const answered = signal<DataSpace | undefined>(undefined);
+  const measured = () =>
+    host.section<DataSpace | null>("data", "space") ?? answered();
+  const program = () => host.section<string>("data", "program") ?? PROGRAM;
   const busy = signal<string | undefined>(undefined);
   const problem = signal("");
   const checked = signal<CheckResult | undefined>(undefined);
-  const space = signal<DataSpace | undefined>(undefined);
+  const measuring = signal(false);
   const deleting = signal<string | undefined>(undefined);
+  const showing = signal<Command | undefined>(undefined);
   const size = () => (props.phone ? control.md : control.sm);
 
   /** Runs one action at a time; what went wrong is said under the list. */
@@ -113,52 +159,98 @@ export function DataPage(props: { phone: boolean }) {
       await host.call("data", "setSettings", change);
     });
 
-  const backupDetail = (
-    one: DataBackups["backups"][number],
-  ): { text: string; tone?: "red" | "warningInk" } => {
-    const parts = [
+  // Walking the data directory can take a while, so it runs apart from the other actions, which
+  // stay free. Opened before this host measured it, the page asks once.
+  async function measure() {
+    if (measuring()) return;
+    measuring.set(true);
+    try {
+      answered.set(await host.call<DataSpace>("data", "space", {}));
+    } catch (error) {
+      logProblem(error);
+      problem.set(problemText(error));
+    } finally {
+      measuring.set(false);
+    }
+  }
+  let asked = false;
+  effect(() => {
+    if (asked || measured()) return;
+    asked = true;
+    void measure();
+  });
+
+  const restoreCommand = (one: BackupView): Command => ({
+    title: uiText("dataRestoreTitle", { at: when(one.at) }),
+    body: uiText("dataRestoreBody", { at: when(one.at) }),
+    command: `${program()} restore ${one.name} --yes`,
+  });
+  const putBackCommand = (one: ResetView): Command => ({
+    title: uiText("dataPutBackTitle"),
+    body: uiText("dataPutBackBody"),
+    command: `${program()} restore ${one.name} --yes`,
+  });
+  const resetCommand = (factory: boolean): Command => ({
+    title: uiText(factory ? "dataFactoryTitle" : "dataResetTitle"),
+    body: uiText(factory ? "dataFactoryHint" : "dataResetHint"),
+    command: `${program()} reset${factory ? " --factory" : ""} --yes`,
+  });
+
+  const damaged = (one: BackupView) => one.check !== null && one.check !== "ok";
+  const backupDetail = (one: BackupView) =>
+    [
       reasonText(one.reason),
       one.version,
       formatFileSize(one.bytes),
-    ];
-    if (one.check !== null && one.check !== "ok")
-      return {
-        text: [...parts, uiText("dataDamaged")].join(" · "),
-        tone: "red",
-      };
-    if (one.sameKey === false)
-      return {
-        text: [...parts, uiText("dataOtherKey")].join(" · "),
-        tone: "warningInk",
-      };
-    return { text: parts.join(" · ") };
-  };
+      ...(damaged(one)
+        ? [uiText("dataDamaged")]
+        : one.sameKey === false
+          ? [uiText("dataOtherKey")]
+          : []),
+    ].join(" · ");
+  const backupDot = (one: BackupView) =>
+    damaged(one) ? c().red : one.sameKey === false ? c().warningInk : undefined;
+
+  const actions = (name: string, putBack: () => void) => (
+    <ActionMenu label={uiText("dataBackupActions")}>
+      <ActionItem
+        label={uiText(
+          name.startsWith("reset-") ? "dataPutBack" : "dataRestore",
+        )}
+        onSelect={putBack}
+      />
+      <ActionItem
+        label={uiText("dataDelete")}
+        tone="red"
+        onSelect={() => deleting.set(name)}
+      />
+    </ActionMenu>
+  );
 
   return (
     <SmoothScroll style={grow} scrollbar={false}>
-      <SectionHeader title={uiText("dataDatabase")} phone={props.phone}>
-        <Button
-          label={uiText("dataCheckNow")}
-          size={size()}
-          busy={busy() === "check"}
-          onPress={() =>
-            void act("check", async () => {
-              checked.set(await host.call<CheckResult>("data", "check", {}));
-            })
-          }
-        />
-      </SectionHeader>
-      <Line
-        phone={props.phone}
-        title={uiText("dataCheckedAt")}
+      <SectionHeader title={uiText("dataDatabase")} phone={props.phone} />
+      <ListRow
+        title={uiText("dataCheck")}
         detail={
           checked()?.ok === false
             ? (checked() as { result: string }).result
             : check()?.at
-              ? stamp(check()!.at!)
+              ? uiText("dataCheckedOk", { at: when(check()!.at!) })
               : uiText("dataNeverChecked")
         }
-        tone={checked()?.ok === false ? "red" : undefined}
+        trailing={
+          <Button
+            label={uiText("dataCheckNow")}
+            size={size()}
+            busy={busy() === "check"}
+            onPress={() =>
+              void act("check", async () => {
+                checked.set(await host.call<CheckResult>("data", "check", {}));
+              })
+            }
+          />
+        }
       />
 
       <SectionHeader title={uiText("dataBackups")} phone={props.phone}>
@@ -177,53 +269,36 @@ export function DataPage(props: { phone: boolean }) {
         when={
           (backups()?.backups.length ?? 0) + (backups()?.resets.length ?? 0) > 0
         }
-        else={<Line phone={props.phone} title={uiText("dataNoBackups")} />}
+        else={<ListRow title={uiText("dataNoBackups")} />}
       >
         <Each of={backups()?.backups ?? []}>
           {(one) => (
-            <Line
-              phone={props.phone}
-              title={stamp(one().at)}
-              detail={backupDetail(one()).text}
-              tone={backupDetail(one()).tone}
-            >
-              <CopyButton
-                label={uiText("dataCopyRestore")}
-                value={`eta-host restore ${one().name} --yes`}
-                size={size()}
-              />
-              <Button
-                label={uiText("dataDelete")}
-                tone="ghost"
-                size={size()}
-                onPress={() => deleting.set(one().name)}
-              />
-            </Line>
+            <ListRow
+              title={when(one().at)}
+              detail={backupDetail(one())}
+              leading={
+                <If when={backupDot(one())}>
+                  {(color) => <StatusDot color={color()} />}
+                </If>
+              }
+              trailing={actions(one().name, () =>
+                showing.set(restoreCommand(one())),
+              )}
+            />
           )}
         </Each>
         <Each of={backups()?.resets ?? []}>
           {(one) => (
-            <Line
-              phone={props.phone}
-              title={stamp(one().at)}
+            <ListRow
+              title={when(one().at)}
               detail={reasonText("reset")}
-            >
-              <CopyButton
-                label={uiText("dataCopyRestore")}
-                value={`eta-host restore ${one().name} --yes`}
-                size={size()}
-              />
-              <Button
-                label={uiText("dataDelete")}
-                tone="ghost"
-                size={size()}
-                onPress={() => deleting.set(one().name)}
-              />
-            </Line>
+              trailing={actions(one().name, () =>
+                showing.set(putBackCommand(one())),
+              )}
+            />
           )}
         </Each>
       </If>
-      <Line phone={props.phone} title={uiText("dataRestoreHint")} />
 
       <If when={settings()}>
         {(current) => (
@@ -236,50 +311,56 @@ export function DataPage(props: { phone: boolean }) {
                 onChange={(auto) => setSettings({ auto })}
               />
             </SectionHeader>
-            <Line phone={props.phone} title={uiText("dataKeep")}>
-              <ActionMenu
-                label={uiText("dataKeep")}
-                value={uiText("dataKeepCount", {
-                  count: String(current().keepDaily),
-                })}
-              >
-                <Each of={[...KEEP_DAILY]}>
-                  {(choice) => (
-                    <ActionItem
-                      label={uiText("dataKeepCount", {
-                        count: String(choice()),
-                      })}
-                      checked={choice() === current().keepDaily}
-                      onSelect={() => setSettings({ keepDaily: choice() })}
-                    />
-                  )}
-                </Each>
-              </ActionMenu>
-            </Line>
-            <Line phone={props.phone} title={uiText("dataLimit")}>
-              <ActionMenu
-                label={uiText("dataLimit")}
-                value={
-                  current().maxBytes === null
-                    ? uiText("dataNoLimit")
-                    : formatFileSize(current().maxBytes!)
-                }
-              >
-                <Each of={[...MAX_BYTES]}>
-                  {(choice) => (
-                    <ActionItem
-                      label={
-                        choice() === null
-                          ? uiText("dataNoLimit")
-                          : formatFileSize(choice()!)
-                      }
-                      checked={choice() === current().maxBytes}
-                      onSelect={() => setSettings({ maxBytes: choice() })}
-                    />
-                  )}
-                </Each>
-              </ActionMenu>
-            </Line>
+            <ListRow
+              title={uiText("dataKeep")}
+              trailing={
+                <ActionMenu
+                  label={uiText("dataKeep")}
+                  value={uiText("dataKeepCount", {
+                    count: String(current().keepDaily),
+                  })}
+                >
+                  <Each of={[...KEEP_DAILY]}>
+                    {(choice) => (
+                      <ActionItem
+                        label={uiText("dataKeepCount", {
+                          count: String(choice()),
+                        })}
+                        checked={choice() === current().keepDaily}
+                        onSelect={() => setSettings({ keepDaily: choice() })}
+                      />
+                    )}
+                  </Each>
+                </ActionMenu>
+              }
+            />
+            <ListRow
+              title={uiText("dataLimit")}
+              trailing={
+                <ActionMenu
+                  label={uiText("dataLimit")}
+                  value={
+                    current().maxBytes === null
+                      ? uiText("dataNoLimit")
+                      : formatFileSize(current().maxBytes!)
+                  }
+                >
+                  <Each of={[...MAX_BYTES]}>
+                    {(choice) => (
+                      <ActionItem
+                        label={
+                          choice() === null
+                            ? uiText("dataNoLimit")
+                            : formatFileSize(choice()!)
+                        }
+                        checked={choice() === current().maxBytes}
+                        onSelect={() => setSettings({ maxBytes: choice() })}
+                      />
+                    )}
+                  </Each>
+                </ActionMenu>
+              }
+            />
           </>
         )}
       </If>
@@ -288,28 +369,33 @@ export function DataPage(props: { phone: boolean }) {
         <Button
           label={uiText("dataMeasure")}
           size={size()}
-          busy={busy() === "space"}
-          onPress={() =>
-            void act("space", async () => {
-              space.set(await host.call<DataSpace>("data", "space", {}));
-            })
-          }
+          busy={measuring()}
+          onPress={() => void measure()}
         />
       </SectionHeader>
-      <If when={space()}>
-        {(measured) => (
+      <If when={measured()} else={<ListRow title={uiText("dataMeasuring")} />}>
+        {(space_) => (
           <>
-            <Line
-              phone={props.phone}
-              title={uiText("dataTotal")}
-              detail={formatFileSize(measured().total)}
+            <ListRow
+              title={uiText("dataTotal", {
+                bytes: formatFileSize(space_().total),
+              })}
+              detail={
+                // An older host does not say when it measured.
+                space_().at
+                  ? uiText("dataMeasuredAt", { at: when(space_().at) })
+                  : undefined
+              }
             />
-            <Each of={measured().entries}>
+            <Each of={space_().entries}>
               {(entry) => (
-                <Line
-                  phone={props.phone}
+                <ListRow
                   title={entry().name}
-                  detail={formatFileSize(entry().bytes)}
+                  trailing={
+                    <Label variant="small" tone="muted">
+                      {formatFileSize(entry().bytes)}
+                    </Label>
+                  }
                 />
               )}
             </Each>
@@ -318,28 +404,47 @@ export function DataPage(props: { phone: boolean }) {
       </If>
 
       <SectionHeader title={uiText("dataReset")} phone={props.phone} />
-      <Line phone={props.phone} title={uiText("dataResetHint")}>
-        <CopyButton
-          label={uiText("dataCopyReset")}
-          value="eta-host reset --yes"
-          size={size()}
-        />
-      </Line>
-      <Line phone={props.phone} title={uiText("dataFactoryHint")}>
-        <CopyButton
-          label={uiText("dataCopyReset")}
-          value="eta-host reset --factory --yes"
-          size={size()}
-        />
-      </Line>
+      <ListRow
+        title={uiText("dataResetTitle")}
+        detail={uiText("dataResetHint")}
+        detailLines={3}
+        trailing={
+          <Button
+            label={uiText("dataHow")}
+            size={size()}
+            onPress={() => showing.set(resetCommand(false))}
+          />
+        }
+      />
+      <ListRow
+        title={uiText("dataFactoryTitle")}
+        detail={uiText("dataFactoryHint")}
+        detailLines={3}
+        trailing={
+          <Button
+            label={uiText("dataHow")}
+            size={size()}
+            onPress={() => showing.set(resetCommand(true))}
+          />
+        }
+      />
 
       <If when={problem()}>
-        <Line phone={props.phone} title={problem()} />
+        <ListRow title={problem()} />
+      </If>
+      <If when={showing()}>
+        {(command) => (
+          <CommandDialog
+            phone={props.phone}
+            command={command()}
+            onClose={() => showing.set(undefined)}
+          />
+        )}
       </If>
       <If when={deleting()}>
         {(name) => (
           <ConfirmDialog
-            title={uiText("dataDeleteTitle", { name: name() })}
+            title={uiText("dataDeleteTitle")}
             description={uiText("dataDeleteBody")}
             confirmLabel={uiText("dataDeleteConfirm")}
             tone="danger"

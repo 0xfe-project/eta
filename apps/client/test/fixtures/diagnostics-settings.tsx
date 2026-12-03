@@ -2,6 +2,7 @@ import type {
   AgentView,
   BackupSettings,
   BackupView,
+  DataSpace,
   DiagnosticsSettings as DiagnosticsSettingsView,
   DiagnosticsStatus,
   LogEntry,
@@ -23,9 +24,11 @@ import {
 import { palette, Palette } from "../../src/components";
 import {
   createElementPicker,
+  ElementPickerOverlay,
   ElementPicking,
 } from "../../src/components/element-picker";
 import { DiagnosticsSettings } from "../../src/pages/settings/diagnostics";
+import { createLanguagePreference } from "../../src/i18n";
 import { createHost, Host } from "../../src/services/host";
 
 // Settings › Logs & debugging over a host that answers as the real one does: it filters by level,
@@ -164,6 +167,7 @@ let backups: BackupView[] = [
     sameKey: true,
   },
 ];
+let measured: DataSpace | null = null;
 let backupSettings: BackupSettings = {
   auto: true,
   keepDaily: 7,
@@ -196,6 +200,8 @@ const held = new Promise<void>((resolve) => {
 });
 
 function Fixture() {
+  // As the app does: the language saved in storage, else the system's.
+  createLanguagePreference();
   const host = createHost();
   const asked = signal("");
   const reads = signal(0);
@@ -230,6 +236,8 @@ function Fixture() {
             backups: { backups: [...backups], resets: [] },
             settings: { ...backupSettings },
             check: { at: null },
+            space: measured,
+            program: "/Applications/Eta.app/Contents/eta-host",
           },
         },
       },
@@ -281,6 +289,17 @@ function Fixture() {
         ...backups,
       ];
       return { name };
+    },
+    space() {
+      measured = {
+        at: Date.now(),
+        total: 300 * 1024 * 1024,
+        entries: [
+          { name: "worktrees", bytes: 200 * 1024 * 1024 },
+          { name: "eta.sqlite", bytes: 100 * 1024 * 1024 },
+        ],
+      };
+      return measured;
     },
     delete({ name }) {
       backups = backups.filter((one) => one.name !== name);
@@ -365,6 +384,7 @@ function Fixture() {
             />
           </View>
         </Host.Provider>
+        <ElementPickerOverlay />
       </ElementPicking.Provider>
     </Palette.Provider>
   );

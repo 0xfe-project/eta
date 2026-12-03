@@ -28,6 +28,8 @@ export class LocalHostError extends Error {
     message: string,
     /** For a host that stopped at its database: `notadb`, `corrupt`, `migration`, `disk` or `rolledback`. */
     readonly database?: string,
+    /** How to run that host from a terminal, as it said; an older host does not say. */
+    readonly program?: string,
   ) {
     super(message);
   }
@@ -36,15 +38,22 @@ export class LocalHostError extends Error {
 /** The line a host ends with when it stops at its database (`apps/eta/src/database-failure.ts`). */
 function databaseFailure(
   line: string,
-): { kind: string; detail: string } | undefined {
+): { kind: string; detail: string; program?: string } | undefined {
   try {
     const said = JSON.parse(line) as {
       failure?: unknown;
       kind?: unknown;
       detail?: unknown;
+      program?: unknown;
     };
     return said.failure === "database" && typeof said.kind === "string"
-      ? { kind: said.kind, detail: String(said.detail ?? "") }
+      ? {
+          kind: said.kind,
+          detail: String(said.detail ?? ""),
+          ...(typeof said.program === "string"
+            ? { program: said.program }
+            : {}),
+        }
       : undefined;
   } catch {
     return undefined;
@@ -179,7 +188,9 @@ function spawnHost(
     }
     setDeadline(30_000);
     /** What the host said when it stopped at its database: it wins over how the start ended. */
-    let database: { kind: string; detail: string } | undefined;
+    let database:
+      | { kind: string; detail: string; program?: string }
+      | undefined;
     owned.on("stderr", (line) => {
       database = databaseFailure(line.trim()) ?? database;
       if (line.trim()) detail = line.trim().slice(0, 180);
@@ -190,7 +201,12 @@ function spawnHost(
       reject(
         database === undefined
           ? new LocalHostError(kind, text)
-          : new LocalHostError("database", database.detail, database.kind),
+          : new LocalHostError(
+              "database",
+              database.detail,
+              database.kind,
+              database.program,
+            ),
       );
     };
     owned.on("stdout", (line) => {

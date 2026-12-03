@@ -110,7 +110,11 @@ export function RunsPage(props: {
             retry: runs.retry,
             retrying: runs.retrying(),
           }}
-          empty={{ art: "agents", title: uiText("diagnosticsNoRuns") }}
+          empty={{
+            art: "agents",
+            title: uiText("diagnosticsNoRuns"),
+            description: uiText("diagnosticsNoRunsHint"),
+          }}
         />
       }
     >

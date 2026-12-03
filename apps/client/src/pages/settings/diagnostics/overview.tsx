@@ -7,7 +7,7 @@ import { grow, SmoothScroll } from "../../../components";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { ListRow } from "../../../ui";
-import { stamp } from "./format";
+import { when } from "./format";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -42,7 +42,7 @@ export function OverviewPage(props: {
             check() === undefined
               ? uiText("loadingEllipsis")
               : check()!.at
-                ? uiText("overviewChecked", { at: stamp(check()!.at!) })
+                ? uiText("overviewChecked", { at: when(check()!.at!) })
                 : uiText("dataNeverChecked")
           }
           chevron
@@ -56,8 +56,8 @@ export function OverviewPage(props: {
               : newest() === undefined
                 ? uiText("dataNoBackups")
                 : Date.now() - newest()!.at > 2 * DAY_MS
-                  ? uiText("overviewBackupOld", { at: stamp(newest()!.at) })
-                  : uiText("overviewBackup", { at: stamp(newest()!.at) })
+                  ? uiText("overviewBackupOld", { at: when(newest()!.at) })
+                  : uiText("overviewBackup", { at: when(newest()!.at) })
           }
           chevron
           onPress={() => props.onOpen("data")}

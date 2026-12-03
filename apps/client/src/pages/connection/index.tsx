@@ -15,7 +15,11 @@ import { uiText } from "../../i18n";
 import { isFlatpak } from "../../services/flatpak";
 import { addressFrom, useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
-import { ConnectionError, LostPhoneConnection } from "./connection-errors";
+import {
+  ConnectionError,
+  databaseMessage,
+  LostPhoneConnection,
+} from "./connection-errors";
 import { diagnose } from "./diagnostics";
 import { DownloadStatus } from "./download-progress";
 import { HostFields } from "./host-fields";
@@ -94,6 +98,7 @@ export function Connection(props: {
   const error = signal("");
   /** Why the local host stopped at its database, when it did. */
   const databaseKind = signal<string | undefined>(undefined);
+  const databaseProgram = signal<string | undefined>(undefined);
   const problem = signal<ConnectionFailure | undefined>(
     host.paused() && !props.choosingHost ? "lost" : undefined,
   );
@@ -137,19 +142,7 @@ export function Connection(props: {
   const busy = () => connecting() || localBusy();
   const failure = () => {
     const next = problem();
-    if (next === "database")
-      return [
-        uiText("connectStartFailed"),
-        uiText(
-          databaseKind() === "migration"
-            ? "connectDatabaseMigration"
-            : databaseKind() === "disk"
-              ? "connectDatabaseDisk"
-              : databaseKind() === "rolledback"
-                ? "connectDatabaseRolledBack"
-                : "connectDatabaseDamaged",
-        ),
-      ];
+    if (next === "database") return databaseMessage(databaseKind());
     return next && next !== "token"
       ? failureText[next].map((key) => uiText(key))
       : undefined;
@@ -236,6 +229,9 @@ export function Connection(props: {
       const kind = cause instanceof LocalHostError ? cause.kind : "start";
       databaseKind.set(
         cause instanceof LocalHostError ? cause.database : undefined,
+      );
+      databaseProgram.set(
+        cause instanceof LocalHostError ? cause.program : undefined,
       );
       problem.set(
         kind === "checksum"
@@ -387,6 +383,7 @@ export function Connection(props: {
             problem={problem()}
             address={attempt()}
             error={error() || detail()}
+            program={databaseProgram()}
             lastOnline={host.lastOnline()}
             onRetry={retryConnection}
             onChange={
