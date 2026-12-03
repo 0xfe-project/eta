@@ -1,11 +1,13 @@
 import type { TaskActor } from "@eta/client-contracts";
 import type { KernelTool } from "@eta/core";
+import type { DirectoryTool } from "../machines/uploads";
 /**
  * Artifacts from a session: `publish_artifact`, and the read-only `search_artifacts` and
  * `read_artifact` (`reading.ts` says what each session may see).
  *
- * The directory is read from this machine's disk, relative to the session's working directory, so
- * a session on another machine is refused rather than handed this machine's files. What
+ * The directory is read where the session runs, relative to its working directory: from this
+ * machine's disk for a session here; for a session on another machine the daemon there reads it
+ * and sends the files with the call (`machines/uploads.ts`), and nothing is read here. What
  * is packed is judged by the service (`kinds/site.ts`) and stored as a new version. A version published
  * for a task goes on the task's timeline and into its cards.
  *
@@ -14,12 +16,13 @@ import type { KernelTool } from "@eta/core";
  */
 import type { SessionHooks } from "../session-hooks";
 import type { TaskBoard } from "../tasks/board";
-import type { SiteLimits } from "./files";
+import type { SiteFile, SiteLimits } from "./files";
 import type { ArtifactService } from "./service";
 import { defineTool, text, toKernelTool, toolError } from "@eta/harness";
 import { Type } from "typebox";
+import { ReceivedDirectories } from "../machines/uploads";
 import { heldIn, taskOf } from "../session-owner";
-import { ArtifactError, collectSite } from "./files";
+import { ArtifactError, collectSite, SITE_TREE } from "./files";
 import {
   conversationOfTask,
   readArtifact,
@@ -31,16 +34,25 @@ import {
   taskInScope,
 } from "./reading";
 
-/** The tool needs nothing from the run: where it reads is the session's own directory. */
-type Context = Record<string, never>;
+/**
+ * What a call brings besides its arguments: for a session on another machine, the files of the
+ * directory it names, read there and sent by the daemon (`machines/uploads.ts`). Without them the
+ * directory is read here, from the session's own directory.
+ */
+interface Context {
+  received?: SiteFile[] | undefined;
+}
 
-const contextOf = (): Context => ({});
+const contextOf = (toolContext: unknown): Context =>
+  toolContext instanceof ReceivedDirectories
+    ? { received: toolContext.get("path") }
+    : {};
 
 const parameters = () =>
   Type.Object({
     path: Type.String({
       description:
-        "The directory to publish, relative to the working directory. Its root must have index.html.",
+        "The directory to publish, on the machine you run on, relative to the working directory. Its root must have index.html.",
     }),
     title: Type.String({ description: "What this site is called" }),
     spa: Type.Optional(
@@ -155,9 +167,7 @@ export function artifactSessionTools(deps: {
         "names the artifact's id. To revise an artifact, publish again with that id as " +
         "`artifactId`: it adds a version to the same artifact instead of making a second one. " +
         "If the id is lost, `artifactId` also takes the exact title of an artifact you published " +
-        "in this conversation or for this task. Symbolic links are refused; .git and node_modules are left out. " +
-        "The directory is read on the machine eta runs on, so a session on another machine " +
-        "cannot use it. The page " +
+        "in this conversation or for this task. Symbolic links are refused; .git and node_modules are left out. The page " +
         "runs in a sandbox: it can use scripts, but it cannot reach the host's API, cookies or " +
         "anything else of the user's. localStorage, cookies, IndexedDB and Service Workers are " +
         "not available, and there is no backend: only GET requests for the published files.\n\n" +
@@ -172,14 +182,18 @@ export function artifactSessionTools(deps: {
       parameters: parameters(),
       async execute(args, run) {
         try {
-          // The directory is read from this machine's disk: a path of another machine's names
-          // nothing here, or, worse, a directory of the same name here that is not the session's.
-          const away = deps.placeOf?.(meta.id);
+          // A session on another machine has its directory sent by the daemon there. One that
+          // was not sent is not read here instead: a path of another machine's names nothing
+          // here, or, worse, a directory of the same name here that is not the session's.
+          const away =
+            run.context.received === undefined
+              ? deps.placeOf?.(meta.id)
+              : undefined;
           if (away !== undefined)
             throw new ArtifactError(
               `You run on ${away.machine}, another machine than the one eta runs on ` +
-                `(${away.host}): publish_artifact reads the directory on eta's machine, so it ` +
-                `cannot publish one from yours.`,
+                `(${away.host}), and eta there did not send the directory: it is older than ` +
+                `eta on ${away.host}. Upgrade eta on ${away.machine} to publish from there.`,
             );
           const task =
             args.taskId === undefined
@@ -208,12 +222,14 @@ export function artifactSessionTools(deps: {
                   conversationId: where,
                   taskId: own?.id,
                 });
-          const files = await collectSite(
-            meta.cwd,
-            args.path,
-            deps.limits,
-            run.call.signal,
-          );
+          const files =
+            run.context.received ??
+            (await collectSite(
+              meta.cwd,
+              args.path,
+              deps.limits,
+              run.call.signal,
+            ));
           const { artifact, version } = await deps.artifacts.publish({
             title: args.title,
             files,
@@ -339,7 +355,11 @@ export function artifactSessionTools(deps: {
     });
 
     return [
-      toKernelTool(publish, contextOf),
+      {
+        ...toKernelTool(publish, contextOf),
+        // Read where the session runs: a daemon reads it and sends the files (`uploads.ts`).
+        directories: [{ name: "path", ...deps.limits, ...SITE_TREE }],
+      } satisfies DirectoryTool,
       toKernelTool(search, contextOf),
       toKernelTool(read, contextOf),
     ] as KernelTool[];

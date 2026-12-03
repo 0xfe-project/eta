@@ -316,6 +316,7 @@ export class DaemonNode {
         // The product's tools are the primary's; MCP comes in through the realm (`mcpFor`).
         return proxyTools({
           session: meta.id,
+          cwd: meta.cwd,
           specs: opening.tools,
           peer: () => this.#peer,
         });

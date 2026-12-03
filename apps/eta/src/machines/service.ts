@@ -7,8 +7,10 @@
  * - **Generation** (`model.stream`). The primary resolves the model, adds the credentials, streams
  *   from the provider and sends each event back. Keys and Codex tokens never leave this process,
  *   and usage is counted here.
- * - **Product tools** (`tool.call`). The real tool runs on the primary for that session. (It used
- *   to get an SSH environment over the link to read the machine's files; that environment is deleted.)
+ * - **Product tools** (`tool.call`). The real tool runs on the primary for that session. A tool
+ *   that takes a directory (`DirectoryTool`) cannot read the daemon's disk from here, so the daemon
+ *   reads it and sends the files ahead of the call (`tool.upload`, kept in `Uploads`); the tool
+ *   gets them in its `toolContext` (`ReceivedDirectories`).
  * - **The approval list** (`tool.gate`): does the user want to be asked before this tool runs?
  * - **MCP credentials** (`mcp.credential`): the OAuth state of MCP servers is kept here, once per
  *   server URL; a daemon reads it for its connections and saves the tokens it refreshes.
@@ -27,8 +29,10 @@ import type { ProjectStore } from "../projects/store";
 import type { SessionHooks } from "../session-hooks";
 import type { MachineLink } from "./hub";
 import type { MachineStore } from "./store";
+import type { DirectoryTool } from "./uploads";
 import { forwardedOptions } from "@eta/daemon";
 import { withSessionHeader } from "@eta/server";
+import { ReceivedDirectories, UploadRefused, Uploads } from "./uploads";
 
 export interface LinkServiceDeps {
   conversations: ConversationStore;
@@ -65,6 +69,7 @@ interface Held {
 
 export function serveLink(link: MachineLink, deps: LinkServiceDeps): void {
   const tools = new Map<string, KernelTool[]>();
+  const uploads = new Uploads();
 
   /** The primary's own idea of a session, or nothing for one that is not this machine's. */
   const held = (session: unknown): Held | undefined => {
@@ -152,35 +157,92 @@ export function serveLink(link: MachineLink, deps: LinkServiceDeps): void {
   // upgraded; "not connected" keeps it quiet where "unknown method" would warn each time.
   link.peer.handle("github.credentials", () => null);
 
+  /** One of a session's tools. A session's tools are made once; runs of one agent are sessions of their own. */
+  const toolOf = (session: string, name: string): DirectoryTool => {
+    const found = held(session);
+    const hooks = deps.hooks();
+    if (found === undefined || hooks === undefined)
+      throw new Error(`unknown session: ${session}`);
+    let set = tools.get(session);
+    if (set === undefined) {
+      set = hooks.sessionTools({
+        meta: found.meta,
+        session: undefined as never,
+      });
+      tools.set(session, set);
+    }
+    const tool = set.find((candidate) => candidate.name === name);
+    if (tool === undefined) throw new Error(`no such tool: ${name}`);
+    return tool;
+  };
+
+  link.peer.handle("tool.upload", (raw) => {
+    const params = raw as {
+      session: string;
+      name: string;
+      parameter: string;
+      upload: string;
+      pieces: [];
+      drop?: boolean;
+    };
+    if (params.drop === true) {
+      uploads.drop(params.session, params.upload);
+      return null;
+    }
+    const tool = toolOf(params.session, params.name);
+    // The limits are the tool's own here, whatever the daemon read by.
+    const limits = tool.directories?.find(
+      (parameter) => parameter.name === params.parameter,
+    );
+    if (limits === undefined)
+      throw new Error(
+        `${params.name} takes no directory as ${params.parameter}`,
+      );
+    uploads.add(params.session, params.upload, limits, params.pieces ?? []);
+    return null;
+  });
+
   link.peer.handle("tool.call", async (raw, { signal }) => {
     const params = raw as {
       session: string;
       name: string;
       toolCallId: string;
       args: unknown;
+      directories?: Record<string, string>;
     };
-    const found = held(params.session);
-    const hooks = deps.hooks();
-    if (found === undefined || hooks === undefined)
-      throw new Error(`unknown session: ${params.session}`);
-    // A session's tools are made once; runs of one agent are sessions of their own.
-    let set = tools.get(params.session);
-    if (set === undefined) {
-      set = hooks.sessionTools({
-        meta: found.meta,
-        session: undefined as never,
-      });
-      tools.set(params.session, set);
+    const tool = toolOf(params.session, params.name);
+    let received: ReceivedDirectories | undefined;
+    if (params.directories !== undefined) {
+      const byParameter = new Map<
+        string,
+        { name: string; bytes: Uint8Array }[]
+      >();
+      try {
+        for (const [parameter, upload] of Object.entries(params.directories)) {
+          if (!tool.directories?.some((known) => known.name === parameter))
+            throw new UploadRefused(
+              `${params.name} takes no directory as ${parameter}`,
+            );
+          byParameter.set(parameter, uploads.take(params.session, upload));
+        }
+      } catch (error) {
+        for (const upload of Object.values(params.directories))
+          uploads.drop(params.session, upload);
+        // Said to the model as the tool's answer, as the tool says its own refusals.
+        if (error instanceof UploadRefused)
+          return {
+            content: [{ type: "text", text: error.message }],
+            isError: true,
+          };
+        throw error;
+      }
+      received = new ReceivedDirectories(byParameter);
     }
-    const tool = set.find((candidate) => candidate.name === params.name);
-    if (tool === undefined) throw new Error(`no such tool: ${params.name}`);
-    // TOBEREFR: this used to hand the tool an SshEnvironment over the link, so a primary's tool
-    // read the remote machine's files. That environment went with @eta/execution.
     return await tool.execute(params.args, {
       turn: 0,
       toolCallId: params.toolCallId,
       signal,
-      toolContext: {},
+      toolContext: received ?? {},
     });
   });
 
