@@ -9,9 +9,9 @@ const at = (storage: Record<string, string>) => ({ ...SIZE, storage });
 const KINDS = [
   ["corrupt", "Its database is damaged."],
   ["notadb", "Its database is damaged."],
-  ["migration", "Updating its database failed."],
+  ["migration", "Upgrading its database failed."],
   ["disk", "Its database could not be written"],
-  ["rolledback", "Its database went back to an older state"],
+  ["rolledback", "Its database reverted to an older state"],
 ] as const;
 
 for (const [kind, said] of KINDS)
@@ -29,7 +29,7 @@ test("the commands are the ones the host said, ready to paste", async () => {
   );
   await app.waitUntil(() => app.texts().includes(`${PROGRAM} restore`));
   expect(app.texts()).toContain(`${PROGRAM} diagnose --bundle`);
-  await app.press("label:Copy the command that lists backups");
+  await app.press("label:Copy command to list backups");
   await app.waitUntil(() => app.clipboard() === `${PROGRAM} restore`);
 });
 

@@ -9,6 +9,7 @@ import { cleanup, signal, View } from "nsh";
 import {
   ActionItem,
   ActionMenu,
+  Button,
   colors,
   grow,
   Label,
@@ -123,6 +124,8 @@ export function LogsPage(props: {
   status: DiagnosticsStatus | undefined;
   phone: boolean;
   onRun: (traceId: string) => void;
+  /** Asks first; the confirmation is the panel's. */
+  onClear: () => void;
 }) {
   const c = colors();
   const logs = props.logs;
@@ -241,20 +244,28 @@ export function LogsPage(props: {
               />
               <If when={props.status}>
                 {(status) => (
-                  <Label
-                    variant="small"
-                    tone="muted"
+                  <View
                     style={{
-                      textAlign: "center",
+                      ...row,
+                      justifyContent: "center",
+                      gap: space[12],
                       paddingHorizontal: space[16],
                       paddingVertical: space[12],
                     }}
                   >
-                    {uiText("diagnosticsKept", {
-                      size: formatFileSize(status().bytes),
-                      days: status().keepDays,
-                    })}
-                  </Label>
+                    <Label variant="small" tone="muted">
+                      {uiText("diagnosticsKept", {
+                        size: formatFileSize(status().bytes),
+                        days: status().keepDays,
+                      })}
+                    </Label>
+                    <Button
+                      label={uiText("diagnosticsClear")}
+                      tone="ghost"
+                      size={props.phone ? control.md : control.sm}
+                      onPress={props.onClear}
+                    />
+                  </View>
                 )}
               </If>
             </View>

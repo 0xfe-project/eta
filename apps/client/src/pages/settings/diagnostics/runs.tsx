@@ -68,14 +68,14 @@ function useOutcome() {
         : undefined;
 }
 
-export function RunsPage(props: {
-  runs: ReturnType<typeof useRuns>;
+/** One run in a list: who ran it, when, how long, and what became of it. */
+export function RunRow(props: {
+  run: RunTrace;
   phone: boolean;
-  onRun: (traceId: string) => void;
+  onPress: () => void;
 }) {
   const host = useHost();
   const outcome = useOutcome();
-  const runs = props.runs;
   const meta = (run: RunTrace) =>
     [
       stamp(run.startedAt),
@@ -94,6 +94,31 @@ export function RunsPage(props: {
     ].join(" · ");
   const title = (run: RunTrace) =>
     runTitle(host.agent(run.agentId)?.name, run.sessionId);
+  return (
+    <EntityRow
+      title={title(props.run)}
+      meta={meta(props.run)}
+      status={outcome(props.run.status)}
+      stacked={props.phone}
+      caret
+      accessibilityLabel={[
+        title(props.run),
+        outcome(props.run.status)?.label,
+        meta(props.run),
+      ]
+        .filter(Boolean)
+        .join(", ")}
+      onPress={props.onPress}
+    />
+  );
+}
+
+export function RunsPage(props: {
+  runs: ReturnType<typeof useRuns>;
+  phone: boolean;
+  onRun: (traceId: string) => void;
+}) {
+  const runs = props.runs;
   return (
     <If
       when={runs.items().length}
@@ -123,19 +148,9 @@ export function RunsPage(props: {
         id={(run) => String(run.id)}
         rowHeight={runRowHeight}
         row={(run) => (
-          <EntityRow
-            title={title(run())}
-            meta={meta(run())}
-            status={outcome(run().status)}
-            stacked={props.phone}
-            caret
-            accessibilityLabel={[
-              title(run()),
-              outcome(run().status)?.label,
-              meta(run()),
-            ]
-              .filter(Boolean)
-              .join(", ")}
+          <RunRow
+            run={run()}
+            phone={props.phone}
             onPress={() => props.onRun(run().traceId)}
           />
         )}

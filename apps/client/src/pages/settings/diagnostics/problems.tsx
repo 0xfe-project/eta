@@ -1,76 +1,32 @@
 import type { ProblemGroup } from "@eta/client-contracts";
 import { View } from "nsh";
-import {
-  colors,
-  focusRing,
-  grow,
-  Label,
-  row,
-  SmoothScroll,
-  textFaces,
-} from "../../../components";
-import { EmptyState } from "../../../components/empty-state";
-import { ListSkeleton } from "../../../components/loading-skeleton";
+import { colors, focusRing, Label, row, textFaces } from "../../../components";
 import { canHover } from "../../../components/menu";
 import { StatusDot } from "../../../components/status-dot";
 import { space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
-import { problemText } from "../../../services/problem-text";
-import { emptyStyle } from "../section";
 import { createReading } from "./feed";
 import { levelName, levelTone, stamp } from "./format";
 
-/** Warnings and errors, those that say the same thing as one. */
-export function ProblemsPage(props: {
-  moved: () => number | undefined;
-  cleared: () => number;
-  onProblem: (problem: ProblemGroup) => void;
-}) {
+/** Warnings and errors, those that say the same thing as one, read again when the log moves. */
+export function useProblems(
+  moved: () => number | undefined,
+  cleared: () => number,
+) {
   const host = useHost();
-  const reading = createReading({
-    key: () => String(props.cleared()),
-    moved: () => props.moved(),
+  return createReading({
+    key: () => String(cleared()),
+    moved: () => moved(),
     read: () => host.call<ProblemGroup[]>("diagnostics", "problems", {}),
   });
-  const problems = () => reading.value() ?? [];
-  return (
-    <If
-      when={problems().length}
-      else={
-        <EmptyState
-          size="page"
-          width="narrow"
-          style={emptyStyle}
-          status={reading.status()}
-          loading={
-            <ListSkeleton label={uiText("diagnosticsLoadingProblems")} />
-          }
-          error={{
-            title: uiText("diagnosticsProblemsDidNotLoad"),
-            description: problemText(reading.problem()),
-            retry: reading.retry,
-            retrying: reading.retrying(),
-          }}
-          empty={{ art: "done", title: uiText("diagnosticsNoProblems") }}
-        />
-      }
-    >
-      <SmoothScroll style={grow} scrollbar={false}>
-        <Each of={problems()} key={(problem) => problem.fingerprint}>
-          {(problem) => (
-            <ProblemRow
-              problem={problem()}
-              onPress={() => props.onProblem(problem())}
-            />
-          )}
-        </Each>
-      </SmoothScroll>
-    </If>
-  );
 }
 
-function ProblemRow(props: { problem: ProblemGroup; onPress: () => void }) {
+/** One group: what it says, where from, when, how often. */
+export function ProblemRow(props: {
+  problem: ProblemGroup;
+  onPress: () => void;
+}) {
   const c = colors();
   const type = textFaces();
   const count = () =>

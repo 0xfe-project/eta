@@ -22,11 +22,11 @@ import {
 } from "../../../components";
 import { StatusDot } from "../../../components/status-dot";
 import { ToggleSwitch } from "../../../components/toggle-switch";
-import { control, space, weight } from "../../../components/tokens";
+import { control, icon, space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { logProblem, problemText } from "../../../services/problem-text";
-import { ConfirmDialog, CopyButton, ListRow } from "../../../ui";
+import { ConfirmDialog, CopyButton, Icon, ListRow } from "../../../ui";
 import { formatFileSize } from "../../chat/files/format";
 import { SectionHeader } from "../section";
 import { when } from "./format";
@@ -109,7 +109,7 @@ function CommandDialog(props: {
         </View>
         <View style={{ ...row, justifyContent: "flex-end" }}>
           <Button
-            label={uiText("dataDone")}
+            label={uiText("close")}
             size={props.phone ? control.touch : control.md}
             onPress={props.onClose}
           />
@@ -211,21 +211,91 @@ export function DataPage(props: { phone: boolean }) {
   const backupDot = (one: BackupView) =>
     damaged(one) ? c().red : one.sameKey === false ? c().warningInk : undefined;
 
-  const actions = (name: string, putBack: () => void) => (
-    <ActionMenu label={uiText("dataBackupActions")}>
-      <ActionItem
-        label={uiText(
-          name.startsWith("reset-") ? "dataPutBack" : "dataRestore",
-        )}
-        onSelect={putBack}
+  const actions = (name: string, restore: () => void) => (
+    <View style={{ ...row, gap: space[4] }}>
+      <Button
+        label={uiText("dataRestore")}
+        tone="ghost"
+        size={size()}
+        onPress={restore}
       />
-      <ActionItem
-        label={uiText("dataDelete")}
-        tone="red"
-        onSelect={() => deleting.set(name)}
-      />
-    </ActionMenu>
+      <ActionMenu label={uiText("dataBackupActions")}>
+        <ActionItem
+          label={uiText("dataDelete")}
+          tone="red"
+          onSelect={() => deleting.set(name)}
+        />
+      </ActionMenu>
+    </View>
   );
+
+  /** A line that opens what is under it, and closes it again. */
+  const fold = (line: {
+    title: string;
+    detail?: string;
+    open: boolean;
+    onToggle: () => void;
+  }) => (
+    <ListRow
+      title={line.title}
+      detail={line.detail}
+      accessibilityLabel={line.title}
+      trailing={
+        <Icon name={line.open ? "down" : "right"} size={icon.sm} tone="muted" />
+      }
+      onPress={line.onToggle}
+    />
+  );
+  const showAll = signal(false);
+  const showSettings = signal(false);
+  const showSpace = signal(false);
+
+  type Kept =
+    | { kind: "backup"; at: number; backup: BackupView }
+    | { kind: "reset"; at: number; reset: ResetView };
+  const kept = (): Kept[] =>
+    [
+      ...(backups()?.backups ?? []).map(
+        (backup): Kept => ({ kind: "backup", at: backup.at, backup }),
+      ),
+      ...(backups()?.resets ?? []).map(
+        (reset): Kept => ({ kind: "reset", at: reset.at, reset }),
+      ),
+    ].sort((a, b) => b.at - a.at);
+  const keptRow = (one: Kept) =>
+    one.kind === "backup" ? (
+      <ListRow
+        title={when(one.at)}
+        detail={backupDetail(one.backup)}
+        leading={
+          <If when={backupDot(one.backup)}>
+            {(color) => <StatusDot color={color()} />}
+          </If>
+        }
+        trailing={actions(one.backup.name, () =>
+          showing.set(restoreCommand(one.backup)),
+        )}
+      />
+    ) : (
+      <ListRow
+        title={when(one.at)}
+        detail={reasonText("reset")}
+        trailing={actions(one.reset.name, () =>
+          showing.set(putBackCommand(one.reset)),
+        )}
+      />
+    );
+  const settingsSummary = (current: BackupSettings) =>
+    current.auto
+      ? uiText("dataBackupSettingsOn", {
+          keep: String(current.keepDaily),
+          limit:
+            current.maxBytes === null
+              ? uiText("dataNoLimit")
+              : formatFileSize(current.maxBytes),
+        })
+      : uiText("dataBackupSettingsOff");
+  const under = { paddingLeft: space[32] };
 
   return (
     <SmoothScroll style={grow} scrollbar={false}>
@@ -266,101 +336,98 @@ export function DataPage(props: { phone: boolean }) {
         />
       </SectionHeader>
       <If
-        when={
-          (backups()?.backups.length ?? 0) + (backups()?.resets.length ?? 0) > 0
-        }
+        when={kept().length > 0}
         else={<ListRow title={uiText("dataNoBackups")} />}
       >
-        <Each of={backups()?.backups ?? []}>
-          {(one) => (
-            <ListRow
-              title={when(one().at)}
-              detail={backupDetail(one())}
-              leading={
-                <If when={backupDot(one())}>
-                  {(color) => <StatusDot color={color()} />}
-                </If>
-              }
-              trailing={actions(one().name, () =>
-                showing.set(restoreCommand(one())),
-              )}
-            />
-          )}
-        </Each>
-        <Each of={backups()?.resets ?? []}>
-          {(one) => (
-            <ListRow
-              title={when(one().at)}
-              detail={reasonText("reset")}
-              trailing={actions(one().name, () =>
-                showing.set(putBackCommand(one())),
-              )}
-            />
-          )}
-        </Each>
+        {keptRow(kept()[0]!)}
+        <If when={kept().length > 1}>
+          {fold({
+            title: uiText("dataAllBackups", { count: String(kept().length) }),
+            open: showAll(),
+            onToggle: () => showAll.update((open) => !open),
+          })}
+          <If when={showAll()}>
+            <Each of={kept().slice(1)} key={(one) => `${one.kind}:${one.at}`}>
+              {(one) => keptRow(one())}
+            </Each>
+          </If>
+        </If>
       </If>
-
       <If when={settings()}>
         {(current) => (
           <>
-            <SectionHeader title={uiText("dataAuto")} phone={props.phone}>
-              <ToggleSwitch
-                label={uiText("dataAuto")}
-                checked={current().auto}
-                disabled={busy() !== undefined}
-                onChange={(auto) => setSettings({ auto })}
+            {fold({
+              title: uiText("dataBackupSettings"),
+              detail: settingsSummary(current()),
+              open: showSettings(),
+              onToggle: () => showSettings.update((open) => !open),
+            })}
+            <If when={showSettings()}>
+              <ListRow
+                title={uiText("dataAuto")}
+                style={under}
+                trailing={
+                  <ToggleSwitch
+                    label={uiText("dataAuto")}
+                    checked={current().auto}
+                    disabled={busy() !== undefined}
+                    onChange={(auto) => setSettings({ auto })}
+                  />
+                }
               />
-            </SectionHeader>
-            <ListRow
-              title={uiText("dataKeep")}
-              trailing={
-                <ActionMenu
-                  label={uiText("dataKeep")}
-                  value={uiText("dataKeepCount", {
-                    count: String(current().keepDaily),
-                  })}
-                >
-                  <Each of={[...KEEP_DAILY]}>
-                    {(choice) => (
-                      <ActionItem
-                        label={uiText("dataKeepCount", {
-                          count: String(choice()),
-                        })}
-                        checked={choice() === current().keepDaily}
-                        onSelect={() => setSettings({ keepDaily: choice() })}
-                      />
-                    )}
-                  </Each>
-                </ActionMenu>
-              }
-            />
-            <ListRow
-              title={uiText("dataLimit")}
-              trailing={
-                <ActionMenu
-                  label={uiText("dataLimit")}
-                  value={
-                    current().maxBytes === null
-                      ? uiText("dataNoLimit")
-                      : formatFileSize(current().maxBytes!)
-                  }
-                >
-                  <Each of={[...MAX_BYTES]}>
-                    {(choice) => (
-                      <ActionItem
-                        label={
-                          choice() === null
-                            ? uiText("dataNoLimit")
-                            : formatFileSize(choice()!)
-                        }
-                        checked={choice() === current().maxBytes}
-                        onSelect={() => setSettings({ maxBytes: choice() })}
-                      />
-                    )}
-                  </Each>
-                </ActionMenu>
-              }
-            />
+              <ListRow
+                title={uiText("dataKeep")}
+                style={under}
+                trailing={
+                  <ActionMenu
+                    label={uiText("dataKeep")}
+                    value={uiText("dataKeepCount", {
+                      count: String(current().keepDaily),
+                    })}
+                  >
+                    <Each of={[...KEEP_DAILY]}>
+                      {(choice) => (
+                        <ActionItem
+                          label={uiText("dataKeepCount", {
+                            count: String(choice()),
+                          })}
+                          checked={choice() === current().keepDaily}
+                          onSelect={() => setSettings({ keepDaily: choice() })}
+                        />
+                      )}
+                    </Each>
+                  </ActionMenu>
+                }
+              />
+              <ListRow
+                title={uiText("dataLimit")}
+                style={under}
+                trailing={
+                  <ActionMenu
+                    label={uiText("dataLimit")}
+                    value={
+                      current().maxBytes === null
+                        ? uiText("dataNoLimit")
+                        : formatFileSize(current().maxBytes!)
+                    }
+                  >
+                    <Each of={[...MAX_BYTES]}>
+                      {(choice) => (
+                        <ActionItem
+                          label={
+                            choice() === null
+                              ? uiText("dataNoLimit")
+                              : formatFileSize(choice()!)
+                          }
+                          checked={choice() === current().maxBytes}
+                          onSelect={() => setSettings({ maxBytes: choice() })}
+                        />
+                      )}
+                    </Each>
+                  </ActionMenu>
+                }
+              />
+            </If>
           </>
         )}
       </If>
@@ -374,43 +441,49 @@ export function DataPage(props: { phone: boolean }) {
         />
       </SectionHeader>
       <If when={measured()} else={<ListRow title={uiText("dataMeasuring")} />}>
-        {(space_) => (
+        {(taken) => (
           <>
-            <ListRow
-              title={uiText("dataTotal", {
-                bytes: formatFileSize(space_().total),
-              })}
-              detail={
-                // An older host does not say when it measured.
-                space_().at
-                  ? uiText("dataMeasuredAt", { at: when(space_().at) })
-                  : undefined
-              }
-            />
-            <Each of={space_().entries}>
-              {(entry) => (
-                <ListRow
-                  title={entry().name}
-                  trailing={
-                    <Label variant="small" tone="muted">
-                      {formatFileSize(entry().bytes)}
-                    </Label>
-                  }
-                />
-              )}
-            </Each>
+            {fold({
+              title: uiText("dataTotal", {
+                bytes: formatFileSize(taken().total),
+              }),
+              // An older host does not say when it measured.
+              detail: taken().at
+                ? uiText("dataMeasuredAt", { at: when(taken().at) })
+                : undefined,
+              open: showSpace(),
+              onToggle: () => showSpace.update((open) => !open),
+            })}
+            <If when={showSpace()}>
+              <Each of={taken().entries}>
+                {(entry) => (
+                  <ListRow
+                    title={entry().name}
+                    style={under}
+                    trailing={
+                      <Label variant="small" tone="muted">
+                        {formatFileSize(entry().bytes)}
+                      </Label>
+                    }
+                  />
+                )}
+              </Each>
+            </If>
           </>
         )}
       </If>
 
+      {/* Starting over stands apart from what is used every day. */}
+      <View style={{ height: space[24] }} />
       <SectionHeader title={uiText("dataReset")} phone={props.phone} />
       <ListRow
         title={uiText("dataResetTitle")}
         detail={uiText("dataResetHint")}
-        detailLines={3}
+        detailLines={4}
         trailing={
           <Button
             label={uiText("dataHow")}
+            accessibilityLabel={`${uiText("dataResetTitle")}: ${uiText("dataHow")}`}
             size={size()}
             onPress={() => showing.set(resetCommand(false))}
           />
@@ -419,10 +492,11 @@ export function DataPage(props: { phone: boolean }) {
       <ListRow
         title={uiText("dataFactoryTitle")}
         detail={uiText("dataFactoryHint")}
-        detailLines={3}
+        detailLines={4}
         trailing={
           <Button
             label={uiText("dataHow")}
+            accessibilityLabel={`${uiText("dataFactoryTitle")}: ${uiText("dataHow")}`}
             size={size()}
             onPress={() => showing.set(resetCommand(true))}
           />
@@ -444,8 +518,16 @@ export function DataPage(props: { phone: boolean }) {
       <If when={deleting()}>
         {(name) => (
           <ConfirmDialog
-            title={uiText("dataDeleteTitle")}
-            description={uiText("dataDeleteBody")}
+            title={uiText(
+              name().startsWith("reset-")
+                ? "dataDeleteResetTitle"
+                : "dataDeleteTitle",
+            )}
+            description={uiText(
+              name().startsWith("reset-")
+                ? "dataDeleteResetBody"
+                : "dataDeleteBody",
+            )}
             confirmLabel={uiText("dataDeleteConfirm")}
             tone="danger"
             phone={props.phone}
