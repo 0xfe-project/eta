@@ -11,7 +11,16 @@ import type {
   SpanView,
 } from "@eta/client-contracts";
 import { LOG_LEVELS } from "@eta/client-contracts";
-import { mount, signal, Text, UrlScheme, View, windowSize } from "nsh";
+import {
+  colorScheme,
+  mount,
+  signal,
+  Text,
+  UrlScheme,
+  View,
+  windowSize,
+} from "nsh";
+import { palette, Palette } from "../../src/components";
 import { DiagnosticsSettings } from "../../src/pages/settings/diagnostics";
 import { createHost, Host } from "../../src/services/host";
 
@@ -322,33 +331,36 @@ function Fixture() {
       return result;
     },
   });
+  const c = () => palette(colorScheme());
   return (
-    <Host.Provider value={stub}>
-      <View style={{ flex: 1 }}>
-        <View
-          role="button"
-          accessibilityLabel="Log one more"
-          onPress={() => {
-            const id = logs[0]!.id + 1;
-            logs = [entry(id, { message: "just now" }), ...logs];
-            push();
-          }}
-        >
-          <Text>{`${reads()} reads`}</Text>
+    <Palette.Provider value={c}>
+      <Host.Provider value={stub}>
+        <View style={{ flex: 1, backgroundColor: c().canvas }}>
+          <View
+            role="button"
+            accessibilityLabel="Log one more"
+            onPress={() => {
+              const id = logs[0]!.id + 1;
+              logs = [entry(id, { message: "just now" }), ...logs];
+              push();
+            }}
+          >
+            <Text>{`${reads()} reads`}</Text>
+          </View>
+          <View
+            role="button"
+            accessibilityLabel="Answer the held search"
+            onPress={() => release()}
+          >
+            <Text>{asked()}</Text>
+          </View>
+          <DiagnosticsSettings
+            layout={windowSize().width < 600 ? "phone" : "desktop"}
+            onBack={() => {}}
+          />
         </View>
-        <View
-          role="button"
-          accessibilityLabel="Answer the held search"
-          onPress={() => release()}
-        >
-          <Text>{asked()}</Text>
-        </View>
-        <DiagnosticsSettings
-          layout={windowSize().width < 600 ? "phone" : "desktop"}
-          onBack={() => {}}
-        />
-      </View>
-    </Host.Provider>
+      </Host.Provider>
+    </Palette.Provider>
   );
 }
 mount(() => <Fixture />);
