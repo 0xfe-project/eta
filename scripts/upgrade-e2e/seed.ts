@@ -23,8 +23,8 @@ import {
 import { join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { order as semverOrder } from "xmas:semver";
-import { Database } from "xmas:sqlite";
+import { semverOrder } from "./semver";
+import { Database } from "./sqlite";
 import { unseal } from "../../apps/eta/src/secret";
 import { connect, until } from "../../apps/eta/test/support/client";
 import { MARK, serveModel } from "./fake-model";

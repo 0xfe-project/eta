@@ -11,7 +11,7 @@ import { createServer } from "node:http";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { order as semverOrder } from "xmas:semver";
+import { semverOrder } from "./semver";
 
 const RUNTIME_BINS = new Set(["bun", "node", "xmas"]);
 
