@@ -847,6 +847,11 @@ describe("a runtime that refuses MCP credentials (Antigravity)", () => {
       runtime: "Antigravity",
       outcome: "unsupported",
     });
+    // A client is told before it asks, in the runtime's own words.
+    expect(managed.session.view.snapshot().sections.compaction).toMatchObject({
+      active: null,
+      manual: { supported: false, reason: expect.stringContaining("/compact") },
+    });
     await manager.closeAll();
 
     const claude = scriptedRuntime({

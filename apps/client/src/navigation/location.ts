@@ -5,6 +5,7 @@ const pages: Page[] = [
   "tasks",
   "routines",
   "plugins",
+  "usage",
   "settings",
   "captain",
   "pending",

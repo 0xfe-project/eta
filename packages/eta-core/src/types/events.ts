@@ -205,6 +205,19 @@ export interface CompactionEvents {
     usage?: Usage;
     error?: string;
   };
+  /**
+   * An external runtime compacting its own context (Claude Code's `/compact`, a runtime's
+   * automatic one). eta holds none of that context, so nothing is journaled from it: it is told
+   * so the session can say it is compacting while it does. `end` follows every `start`.
+   */
+  "compaction:runtime": {
+    phase: "start" | "end";
+    reason: "manual" | "threshold";
+    at: number;
+    /** On `end`: what became of it. */
+    status?: "completed" | "declined" | "failed";
+    error?: string;
+  };
 }
 
 export interface RetryEvents {

@@ -3,7 +3,11 @@
  * for, the sums are reads of those rows, and nothing older than thirty days is kept.
  */
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { AgentUsage, UsageSections } from "@eta/client-contracts";
+import type {
+  AgentUsage,
+  UsageQueryResult,
+  UsageSections,
+} from "@eta/client-contracts";
 import type { UsageEntry } from "../src/usage/store";
 import type { World } from "./support/world";
 import { USAGE_WINDOWS } from "@eta/client-contracts";
@@ -490,5 +494,324 @@ describe("the sums", () => {
     expect(store.agents().map((agent) => agent.agentId)).toEqual(["a1"]);
     // The whole picture still has all of it.
     expect(store.models()[0]).toMatchObject({ requests: 4, total: 111 });
+  });
+});
+
+describe("usage.query", () => {
+  const NOW = Date.UTC(2026, 9, 18, 12, 0, 0);
+  const HOUR = 3_600_000;
+  const DAY = 24 * HOUR;
+
+  function open(clock: { now: number } = { now: NOW }) {
+    const db = openDatabase(":memory:");
+    applyMigrations(db, loadMigrations());
+    return { db, store: new UsageStore(db, () => clock.now), clock };
+  }
+
+  const entry = (at: number, extra: Partial<UsageEntry> = {}): UsageEntry => ({
+    at,
+    sessionId: "s1",
+    agentId: "a1",
+    routineId: null,
+    conversationId: "c1",
+    provider: "claude",
+    model: "claude-opus-4-6",
+    input: 100,
+    output: 20,
+    cacheRead: 50,
+    cacheWrite: 10,
+    reasoning: 5,
+    total: 180,
+    cost: 0.1,
+    status: "ok",
+    error: null,
+    ...extra,
+  });
+
+  it("cuts all four windows, gates priorTotals to 24h and 7d, and honors boundaries", () => {
+    const { store } = open();
+    // Inside 5h
+    store.record(
+      entry(NOW - 2 * HOUR, {
+        provider: "claude",
+        model: "opus",
+        agentId: "a1",
+        total: 100,
+        cost: 0.2,
+      }),
+    );
+    // Boundary at === NOW - 24h (belongs to current 24h, NOT prior 24h)
+    store.record(
+      entry(NOW - 24 * HOUR, {
+        provider: "codex",
+        model: "gpt-5",
+        agentId: "a2",
+        total: 200,
+        cost: 0.3,
+        status: "error",
+      }),
+    );
+    // Prior 24h (NOW - 30h, within [NOW - 48h, NOW - 24h))
+    store.record(
+      entry(NOW - 30 * HOUR, {
+        provider: "claude",
+        model: "sonnet",
+        agentId: null,
+        routineId: "r1",
+        total: 400,
+        cost: 0.5,
+      }),
+    );
+    // Inside 7d, outside 48h (NOW - 4d)
+    store.record(
+      entry(NOW - 4 * DAY, {
+        provider: "codex",
+        model: "gpt-5",
+        agentId: null,
+        routineId: null,
+        total: 800,
+        cost: 0.7,
+      }),
+    );
+    // Prior 7d (NOW - 10d, within [NOW - 14d, NOW - 7d))
+    store.record(
+      entry(NOW - 10 * DAY, {
+        provider: "claude",
+        model: "opus",
+        agentId: "a1",
+        total: 1600,
+        cost: 1.1,
+      }),
+    );
+    // Inside 30d, outside 14d (NOW - 20d)
+    store.record(
+      entry(NOW - 20 * DAY, {
+        provider: "deepseek",
+        model: "r1",
+        agentId: "a3",
+        total: 3200,
+        cost: 1.3,
+      }),
+    );
+    // Outside 30d retention
+    store.record(
+      entry(NOW - 31 * DAY, {
+        provider: "deepseek",
+        model: "r1",
+        total: 9999,
+        cost: 9.9,
+      }),
+    );
+
+    const q5h = store.query({ window: "5h" });
+    expect(q5h.priorTotals).toBeNull();
+    expect(q5h.totals).toMatchObject({ requests: 1, total: 100, cost: 0.2 });
+    expect(q5h.models.map((m) => m.model)).toEqual(["opus"]);
+
+    const q24h = store.query({ window: "24h" });
+    expect(q24h.totals).toMatchObject({
+      requests: 2,
+      failed: 1,
+      total: 300,
+      cost: 0.5,
+    });
+    expect(q24h.priorTotals).toMatchObject({
+      requests: 1,
+      failed: 0,
+      total: 400,
+      cost: 0.5,
+    });
+    expect(q24h.providers.map((p) => p.provider)).toEqual(["codex", "claude"]);
+
+    const q7d = store.query({ window: "7d" });
+    expect(q7d.totals).toMatchObject({
+      requests: 4,
+      failed: 1,
+      total: 1500,
+      cost: 1.7,
+    });
+    expect(q7d.priorTotals).toMatchObject({
+      requests: 1,
+      failed: 0,
+      total: 1600,
+      cost: 1.1,
+    });
+    expect(q7d.agents.map((a) => [a.agentId, a.total])).toEqual([
+      [null, 800],
+      ["a2", 200],
+      ["a1", 100],
+    ]);
+    expect(q7d.routines.map((r) => [r.routineId, r.total])).toEqual([
+      ["r1", 400],
+    ]);
+
+    const q30d = store.query({ window: "30d" });
+    expect(q30d.priorTotals).toBeNull();
+    expect(q30d.totals).toMatchObject({
+      requests: 6,
+      failed: 1,
+      total: 6300,
+      cost: 4.1,
+    });
+    // `days` returns full 30-day retention oldest first with costByProvider.
+    expect(q30d.days).toHaveLength(5);
+    expect(q30d.days.map((d) => d.day)).toEqual([
+      "2026-09-28",
+      "2026-10-08",
+      "2026-10-14",
+      "2026-10-17",
+      "2026-10-18",
+    ]);
+    expect(q30d.days[4]!.costByProvider).toEqual({ claude: 0.2 });
+    expect(q30d.days[3]!.costByProvider).toEqual({ claude: 0.5, codex: 0.3 });
+  });
+
+  it("filters totals, priorTotals, days, models, agents, and routines by provider while keeping providers unfiltered", () => {
+    const { store } = open();
+    store.record(
+      entry(NOW - 2 * HOUR, {
+        provider: "claude",
+        model: "opus",
+        agentId: "a1",
+        total: 100,
+        cost: 0.1,
+      }),
+    );
+    store.record(
+      entry(NOW - 3 * HOUR, {
+        provider: "codex",
+        model: "gpt-5",
+        agentId: "a2",
+        total: 500,
+        cost: 0.4,
+      }),
+    );
+    store.record(
+      entry(NOW - 30 * HOUR, {
+        provider: "claude",
+        model: "sonnet",
+        agentId: null,
+        routineId: "r1",
+        total: 250,
+        cost: 0.2,
+      }),
+    );
+    store.record(
+      entry(NOW - 30 * HOUR, {
+        provider: "codex",
+        model: "gpt-5",
+        agentId: "a2",
+        total: 900,
+        cost: 0.8,
+      }),
+    );
+
+    const filtered = store.query({ window: "24h", provider: "claude" });
+    expect(filtered.provider).toBe("claude");
+    expect(filtered.totals).toMatchObject({
+      requests: 1,
+      total: 100,
+      cost: 0.1,
+    });
+    expect(filtered.priorTotals).toMatchObject({
+      requests: 1,
+      total: 250,
+      cost: 0.2,
+    });
+    expect(filtered.models).toHaveLength(1);
+    expect(filtered.models[0]).toMatchObject({
+      provider: "claude",
+      model: "opus",
+    });
+    expect(filtered.agents).toHaveLength(1);
+    expect(filtered.agents[0]!.agentId).toBe("a1");
+    expect(filtered.routines).toEqual([]);
+    // Days and costByProvider only carry the selected provider.
+    expect(
+      filtered.days.every((d) =>
+        Object.keys(d.costByProvider).every((p) => p === "claude"),
+      ),
+    ).toBe(true);
+    // Providers list remains unfiltered for the dropdown/switcher.
+    expect(filtered.providers.map((p) => p.provider)).toEqual([
+      "codex",
+      "claude",
+    ]);
+  });
+
+  it("returns zeroed totals and empty lists for zero-request windows and unknown providers", () => {
+    const { store } = open();
+    const empty24h = store.query({ window: "24h" });
+    expect(empty24h.totals).toEqual({
+      requests: 0,
+      failed: 0,
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      reasoning: 0,
+      total: 0,
+      cost: 0,
+    });
+    expect(empty24h.priorTotals).toEqual(empty24h.totals);
+    expect(empty24h.days).toEqual([]);
+    expect(empty24h.models).toEqual([]);
+    expect(empty24h.providers).toEqual([]);
+    expect(empty24h.agents).toEqual([]);
+    expect(empty24h.routines).toEqual([]);
+
+    expect(store.query({ window: "5h" }).priorTotals).toBeNull();
+    expect(store.query({ window: "30d" }).priorTotals).toBeNull();
+
+    store.record(entry(NOW - 2 * HOUR, { provider: "claude" }));
+    const missing = store.query({ window: "7d", provider: "unknown" });
+    expect(missing.totals.requests).toBe(0);
+    expect(missing.priorTotals!.requests).toBe(0);
+    expect(missing.models).toEqual([]);
+    expect(missing.providers.map((p) => p.provider)).toEqual(["claude"]);
+  });
+
+  it("answers usage.query over the wire and rejects invalid windows", async () => {
+    const { models } = scriptedModels(() =>
+      billed(say("ok"), {
+        input: 120,
+        output: 30,
+        cacheRead: 40,
+        cost: 0.015,
+        provider: "acme",
+        model: "m1",
+      }),
+    );
+    const w = await world({ models });
+    const hello = await w.client.hello();
+    expect(hello.ops.map((op) => op.name)).toContain("usage.query");
+
+    const { agent, group } = await ada(w);
+    const sent = await w.send(group.id, "hello");
+    await w.settled(group.id, sent.replies[0]!.id);
+
+    const report = (await w.client.call("usage", "query", {
+      window: "7d",
+    })) as UsageQueryResult;
+    expect(report.window).toBe("7d");
+    expect(report.provider).toBeNull();
+    expect(report.totals).toMatchObject({
+      requests: 1,
+      failed: 0,
+      input: 120,
+      output: 30,
+      cacheRead: 40,
+      total: 190,
+      cost: 0.015,
+    });
+    expect(report.priorTotals).toMatchObject({ requests: 0, total: 0 });
+    expect(report.models).toHaveLength(1);
+    expect(report.providers).toHaveLength(1);
+    expect(report.agents[0]).toMatchObject({ agentId: agent.id, total: 190 });
+    expect(report.days[0]!.costByProvider).toEqual({ acme: 0.015 });
+
+    await expect(
+      w.client.call("usage", "query", { window: "1y" }),
+    ).rejects.toThrow(/invalid window/);
   });
 });

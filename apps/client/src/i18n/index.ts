@@ -26,6 +26,7 @@ const messages = {
   tasks: ["Tasks", "任务"],
   routines: ["Routines", "定时任务"],
   plugins: ["Plugins", "插件"],
+  usage: ["Usage", "用量"],
   pending: ["Pending", "待处理"],
   captain: ["Captain", "Captain"],
   captainNoConversation: [

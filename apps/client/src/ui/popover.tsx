@@ -1,5 +1,6 @@
 import type { JSX, ViewStyle } from "nsh";
-import { reduceMotion } from "nsh";
+import type { Placement } from "nsh/base";
+import { reduceMotion, signal } from "nsh";
 import { Popover as BasePopover } from "nsh/base";
 import { menuMotion } from "../components/motion";
 import { colors } from "../components/theme";
@@ -23,7 +24,13 @@ export function Popover(props: {
 }) {
   const c = colors();
   const motionAlign = () => (props.align === "end" ? "end" : "start");
-  const rise = () => menuMotion(motionAlign(), reduceMotion());
+  const placed = signal<Placement | undefined>(undefined);
+  const rise = () =>
+    menuMotion(
+      motionAlign(),
+      reduceMotion(),
+      placed() ?? props.placement ?? "bottom",
+    );
   return (
     <BasePopover
       open={props.open}
@@ -31,6 +38,7 @@ export function Popover(props: {
       align={props.align ?? "start"}
       offset={props.offset ?? space[4]}
       margin={props.margin ?? space[8]}
+      onPosition={(event) => placed.set(event.placement)}
       onOpenChange={(event) => props.onOpenChange(event.open)}
       popupStyle={{
         borderWidth: 1,

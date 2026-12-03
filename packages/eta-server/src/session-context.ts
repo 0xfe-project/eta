@@ -3,7 +3,7 @@ import type {
   GenerationRate,
   MemberSpend,
 } from "@eta/client-contracts";
-import type { Usage } from "@eta/core";
+import type { AgentMessage, Usage } from "@eta/core";
 import type { UsageRow } from "@eta/core/storage";
 import type { OpenSession } from "@eta/harness";
 import type { SessionMeta } from "./store";
@@ -199,6 +199,16 @@ export async function attachSessionContext(
     // A boundary must survive even when it has no next sample or occurs between runs.
     return write(record());
   }
+  /**
+   * Since the last compaction, no assistant message has reported usage on the context it left: an
+   * assistant in the retained tail reported it on the history the compaction cut, so the count
+   * is taken from the text until a new answer measures it.
+   */
+  let sinceCompaction = false;
+  /** The part of the context that is not messages, measured as the last compaction started. */
+  let overhead = 0;
+  const textTokens = (messages: readonly AgentMessage[]) =>
+    messages.reduce((sum, message) => sum + estimateTokens(message), 0);
   function estimate() {
     const { provider, modelId } = session.config.model;
     const resolved = session.models.getModel(provider, modelId);
@@ -206,7 +216,10 @@ export async function attachSessionContext(
       resolved && !("assumedContextWindow" in resolved)
         ? (resolved.contextWindow ?? null)
         : null;
-    const used = estimateContextTokens(session.runner.getTranscript()).tokens;
+    const transcript = session.runner.getTranscript();
+    const used = sinceCompaction
+      ? overhead + textTokens(transcript)
+      : estimateContextTokens(transcript).tokens;
     const next: ContextReading = {
       ...reading,
       model: configuredModel,
@@ -404,29 +417,56 @@ export async function attachSessionContext(
     );
   });
   on("compaction:start", () => {
+    // What the context holds besides the messages (the system prompt, the tools), as the
+    // provider last measured it: a count from the text after the cut adds it back.
+    if (source === "harness") {
+      const transcript = session.runner.getTranscript();
+      overhead = Math.max(
+        0,
+        estimateContextTokens(transcript).tokens - textTokens(transcript),
+      );
+    }
     void invalidate("compacted");
   });
   on("compaction:end", ({ status, endedAt }) => {
-    if (status !== "completed") return;
+    if (status !== "completed") {
+      // Nothing was folded: the context is what it was when the start cleared the reading, so it
+      // is counted again rather than left blank until the next answer.
+      if (source === "harness" && reading.reason === "compacted") estimate();
+      return;
+    }
     journalCompactionId =
       session.log.graph
         .pathOldestFirst()
         .reverse()
         .find((entry) => entry.type === "compaction")?.id ?? null;
     void invalidate("compacted", endedAt, configuredModel, endedAt);
+    // eta's own compaction left a transcript it can count: the ring lands on what is left now,
+    // rather than on nothing until the next answer.
+    if (source === "harness") {
+      sinceCompaction = true;
+      estimate();
+    }
   });
   if (source === "harness") {
     on("message:end", ({ message, runId }) => {
       if (active !== null && (!accepting || runId !== active)) return;
-      if (reading.reason === "model" || reading.reason === "compacted") {
+      if (
+        reading.reason === "model" ||
+        reading.reason === "compacted" ||
+        sinceCompaction
+      ) {
         if (
           active === null ||
           message.role !== "assistant" ||
           message.model !== session.config.model.modelId ||
           message.provider !== session.config.model.provider
-        )
+        ) {
+          if (sinceCompaction && reading.reason === null) estimate();
           return;
+        }
       }
+      sinceCompaction = false;
       estimate();
     });
   }
