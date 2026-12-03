@@ -17,7 +17,7 @@ import type {
 import type { KernelModels } from "@eta/core";
 import { Buffer } from "node:buffer";
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
@@ -372,6 +372,55 @@ describe("the primary's tools on a remote session", () => {
     ).toBe(0);
     expect(await readFile(join(files, "assets", "empty.txt"), "utf8")).toBe("");
     expect(existsSync(join(files, "node_modules"))).toBe(false);
+  });
+
+  it("publish_artifact publishes the bytes the daemon sent, not what eta's disk has at that path", async () => {
+    const { models } = scriptedModels((request) =>
+      request.lastRole === "toolResult"
+        ? say(`result: ${request.last}`)
+        : call("publish_artifact", { path: "site", title: "Sent" }),
+    );
+    // The test's two machines share one disk, so the project's path names the same directory on
+    // both. Once the daemon has sent the files and calls the tool, what is on disk there becomes
+    // eta's own copy: a primary that read its disk instead of the bytes it got would publish it.
+    let dir = "";
+    const r = await remoteWorld(
+      { models },
+      {
+        tap: (direction, text) => {
+          if (
+            direction === "out" &&
+            text.includes('"method":"tool.call"') &&
+            text.includes('"name":"publish_artifact"')
+          ) {
+            writeFileSync(
+              join(dir, "site", "index.html"),
+              "<h1>eta's copy</h1>",
+            );
+            writeFileSync(join(dir, "site", "only-on-eta.txt"), "eta's");
+          }
+        },
+      },
+    );
+    dir = r.dir;
+    await mkdir(join(r.dir, "site"));
+    await writeFile(join(r.dir, "site", "index.html"), "<h1>sent</h1>");
+    const { group } = await r.agents("Ada");
+    const sent = await r.send(group.id, "publish it");
+    const done = await r.settled(group.id, sent.replies[0]!.id);
+    expect(done.text).toMatch(/version 1 \(1 files\)/);
+    // The swap did happen before the tool ran: the disk has eta's copy now.
+    expect(await readFile(join(r.dir, "site", "index.html"), "utf8")).toBe(
+      "<h1>eta's copy</h1>",
+    );
+    const [artifact] = r.host.db
+      .query<{ id: string }, []>("SELECT id FROM artifact")
+      .all();
+    const files = join(r.host.dataDir, "artifacts", artifact!.id, "1", "files");
+    expect(await readFile(join(files, "index.html"), "utf8")).toBe(
+      "<h1>sent</h1>",
+    );
+    expect(existsSync(join(files, "only-on-eta.txt"))).toBe(false);
   });
 
   it("publish_artifact from the daemon is held to the limits by what the files hold", async () => {
