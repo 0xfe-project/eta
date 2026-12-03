@@ -67,7 +67,7 @@ function backupsOf(dataDir: string): DataBackups {
   const key = keyFingerprint(dataDir);
   return {
     backups: listBackups(dataDir).map(
-      ({ path: _path, key: theirs, ...backup }): BackupView => ({
+      ({ path: _path, key: theirs, mark: _mark, ...backup }): BackupView => ({
         ...backup,
         sameKey: key === null || theirs === null ? null : key === theirs,
       }),

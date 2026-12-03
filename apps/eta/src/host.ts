@@ -49,13 +49,20 @@ import { createAcpRuntimes } from "@eta/runtime-acp";
 import { createOarRuntimes } from "@eta/runtime-oar";
 import { assembleServer, composeRuntimes } from "@eta/server";
 import { createAccess } from "./access";
-import { backupBeforeMigrating, migrationsToRun } from "./backups";
+import { backupBeforeMigrating, listBackups, migrationsToRun } from "./backups";
 import {
   checkDatabaseIfDue,
   DatabaseFailure,
   databaseFailure,
   noteChecked,
 } from "./database-failure";
+import {
+  advanceMark,
+  highestMark,
+  keepMarking,
+  keepRolledBack,
+  rollbackOf,
+} from "./database-mark";
 import {
   applyMigrations,
   databasePath,
@@ -274,6 +281,40 @@ function resolveTunnelOption(
 }
 
 /**
+ * A database that holds less than the host last left in it (`database-mark.ts`): its write-ahead
+ * log is copied first. With a backup that holds more, the start stops there; otherwise it goes on
+ * and says so in the log, where Problems shows it.
+ */
+function noteRollback(db: Database, dataDir: string): void {
+  const rollback = rollbackOf(db, dataDir, listBackups(dataDir));
+  if (rollback === undefined) return;
+  const kept = keepRolledBack(dataDir, rollback.expected);
+  const lost = `the database lost what was written after ${rollback.found === undefined ? "it was made" : new Date(rollback.found.at).toISOString()} (mark ${rollback.found?.count ?? "none"}, last left at ${rollback.expected.count})${kept === undefined ? "" : `; its write-ahead log is kept as ${kept}`}`;
+  if (rollback.newer !== undefined)
+    throw new DatabaseFailure("rolledback", lost, {
+      backup: rollback.newer.name,
+    });
+  console.error(`[eta] database: ${lost}, and no backup holds more`);
+}
+
+/**
+ * The first mark of this run, above every one known. A file that cannot be written (a scanner
+ * holding it) leaves the mark behind, which is the safe side: the start goes on.
+ */
+function markStart(db: Database, dataDir: string): void {
+  try {
+    advanceMark(db, dataDir, {
+      now: Date.now(),
+      floor: highestMark(dataDir, listBackups(dataDir)),
+    });
+  } catch (error) {
+    console.warn(
+      `[eta] database: the mark was not set: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+/**
  * The database checked when it is due, copied when migrations are to run, and migrated. What goes
  * wrong with it is a `DatabaseFailure`.
  */
@@ -285,6 +326,7 @@ function prepareDatabase(db: Database, options: HostOptions): void {
       force: options.checkDatabase === true,
       now: Date.now(),
     });
+    noteRollback(db, options.dataDir);
     if (migrationsToRun(db, migrations).length > 0) options.onMigrating?.();
     // What the migrations change can be gone back to.
     backup = backupBeforeMigrating(
@@ -301,6 +343,7 @@ function prepareDatabase(db: Database, options: HostOptions): void {
       clearMigrationInput(db);
     }
     if (checked) noteChecked(new SettingStore(db), Date.now());
+    markStart(db, options.dataDir);
   } catch (error) {
     const known = databaseFailure(error);
     if (known !== undefined) throw known;
@@ -607,6 +650,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
     throw error;
   }
 
+  const marking = keepMarking(db, options.dataDir);
   let closing: Promise<void> | undefined;
   return {
     port: server.server.port,
@@ -633,6 +677,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
         await product.close();
         await server.close();
         await llm?.close();
+        marking.close();
         closeDiagnostics();
         db.close();
       })();

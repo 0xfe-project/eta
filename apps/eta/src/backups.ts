@@ -10,6 +10,7 @@
  * Each reason keeps its own newest few. A file of any other name is not ours to touch.
  */
 import type { BackupReason, BackupSettings } from "@eta/client-contracts";
+import type { DatabaseMark } from "./database-mark";
 import type { Migration } from "./db";
 import type { SettingStore } from "./settings/store";
 import { createHash } from "node:crypto";
@@ -27,6 +28,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
+import { markOf, stampPutBack } from "./database-mark";
 import { databasePath } from "./db";
 
 /**
@@ -115,6 +117,8 @@ export interface Backup {
   check: string | null;
   /** The fingerprint of `secret.key` when it was made; null when there was none. */
   key: string | null;
+  /** The database's mark (`database-mark.ts`); null when it had none or the manifest says none. */
+  mark: DatabaseMark | null;
 }
 
 type Manifest = Omit<Backup, "name" | "path">;
@@ -203,9 +207,11 @@ export function backupDatabase(
   const path = join(dir, name);
   const source = new Database(databasePath(dataDir), { readonly: true });
   let migration: string | null;
+  let mark: DatabaseMark | null;
   try {
     source.run("PRAGMA busy_timeout = 5000");
     migration = migrationsOf(source).at(-1) ?? null;
+    mark = markOf(source) ?? null;
     source.query("VACUUM INTO ?").run(path);
   } finally {
     source.close();
@@ -225,6 +231,7 @@ export function backupDatabase(
     bytes: statSync(path).size,
     check,
     key: keyFingerprint(dataDir),
+    mark,
   };
   writeFileSync(manifestPath(path), `${JSON.stringify(manifest, null, 2)}\n`, {
     mode: 0o600,
@@ -263,6 +270,7 @@ export function listBackups(dataDir: string): Backup[] {
         bytes: statSync(path).size,
         check: null,
         key: null,
+        mark: null,
       };
       return [{ name, path, ...named, ...readManifest(path) }];
     })
@@ -276,7 +284,10 @@ function readManifest(path: string): Partial<Manifest> {
   ) as Partial<Manifest>;
 }
 
-/** Put a backup back, with nothing holding the database open. The backup stays. */
+/**
+ * Put a backup back, with nothing holding the database open. The backup stays. It gets a mark
+ * above every one known: put back on purpose, it is not a database that went back.
+ */
 export function restoreDatabase(dataDir: string, backup: string): void {
   const target = databasePath(dataDir);
   const part = `${target}.restore`;
@@ -285,6 +296,7 @@ export function restoreDatabase(dataDir: string, backup: string): void {
   rmSync(`${target}-wal`, { force: true });
   rmSync(`${target}-shm`, { force: true });
   renameSync(part, target);
+  stampPutBack(dataDir, listBackups(dataDir), Date.now());
 }
 
 export interface Restored {
