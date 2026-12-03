@@ -150,6 +150,4 @@ if (builds[here] !== undefined) {
   copyFileSync(join(dist, builds[here].file), localOut);
   if (process.platform !== "win32") chmodSync(localOut, 0o755);
 }
-process.stdout.write(
-  `eta-daemon ${version}: ${Object.keys(builds).join(", ")}\n`,
-);
+console.log(`eta-daemon ${version}: ${Object.keys(builds).join(", ")}`);

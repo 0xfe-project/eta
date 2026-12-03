@@ -151,7 +151,7 @@ describe("XMAS_TARGETS", () => {
     for (const platform of platforms) {
       expect(isXmasPlatform(platform)).toBe(true);
       const target: XmasTarget = XMAS_TARGETS[platform];
-      expect(target.archive).toContain("v0.10.0-rc.1");
+      expect(target.archive).toContain("v0.10.0-rc.3");
     }
     expect(isXmasPlatform("freebsd-x64")).toBe(false);
   });
@@ -163,11 +163,11 @@ describe("parseSha256Sums", () => {
     const b = "b".repeat(64);
     expect(
       parseSha256Sums(
-        `${a}  xmas-v0.10.0-rc.1-x86_64-unknown-linux-gnu.tar.gz\n\n${b} *xmas-v0.10.0-rc.1-x86_64-pc-windows-msvc.zip\n`,
+        `${a}  xmas-v0.10.0-rc.3-x86_64-unknown-linux-gnu.tar.gz\n\n${b} *xmas-v0.10.0-rc.3-x86_64-pc-windows-msvc.zip\n`,
       ),
     ).toEqual({
-      "xmas-v0.10.0-rc.1-x86_64-unknown-linux-gnu.tar.gz": "a".repeat(64),
-      "xmas-v0.10.0-rc.1-x86_64-pc-windows-msvc.zip": b,
+      "xmas-v0.10.0-rc.3-x86_64-unknown-linux-gnu.tar.gz": "a".repeat(64),
+      "xmas-v0.10.0-rc.3-x86_64-pc-windows-msvc.zip": b,
     });
   });
 });
@@ -290,7 +290,7 @@ function preparePackWorkspace(prefix: string):
   const defaultCached = join(
     process.env.ETA_XMAS_CACHE?.trim() ||
       join(process.env.HOME ?? "", ".cache", "xmas"),
-    "v0.10.0-rc.1",
+    "v0.10.0-rc.3",
     target.binary,
   );
   const sourceXmas =
@@ -299,7 +299,7 @@ function preparePackWorkspace(prefix: string):
 
   const work = makeTempDir(prefix);
   const cacheDir = join(work, "cache");
-  const runtimeDir = join(cacheDir, "v0.10.0-rc.1");
+  const runtimeDir = join(cacheDir, "v0.10.0-rc.3");
   mkdirSync(runtimeDir, { recursive: true });
   copyFileSync(sourceXmas, join(runtimeDir, target.binary));
   return { work, platform, target, cacheDir };
@@ -321,7 +321,12 @@ import { join } from "node:path";
 import process from "node:process";
 const data = readFileSync(join(import.meta.dirname, "data/hello.txt"), "utf8");
 const mode = statSync(join(import.meta.dirname, "bin/helper.sh")).mode & 0o777;
-process.stdout.write(JSON.stringify({ data, mode, argv: process.argv.slice(1) }) + "\\n");
+console.log(JSON.stringify({
+  data,
+  mode,
+  argv: process.argv.slice(1),
+  formatted: new Intl.NumberFormat("en-US").format(1234.5),
+}));
 `,
     );
 
@@ -371,9 +376,11 @@ process.stdout.write(JSON.stringify({ data, mode, argv: process.argv.slice(1) })
       data: string;
       mode: number;
       argv: string[];
+      formatted: string;
     };
     expect(parsed.data).toBe("world");
     expect(parsed.argv).toEqual(["--flag", "arg1"]);
+    expect(parsed.formatted).toBe("1,234.5");
     if (process.platform !== "win32") {
       expect(parsed.mode).toBe(0o755);
       expect(statSync(outfile).mode & 0o111).not.toBe(0);
@@ -409,11 +416,12 @@ module.exports = {
 import { TextDecoder as UtilDecoder } from "util";
 import legacy from "./legacy.cjs";
 import process from "node:process";
-process.stdout.write(JSON.stringify({
+console.log(JSON.stringify({
   maxStringLength: bufConstants.MAX_STRING_LENGTH,
   hasDecoder: typeof UtilDecoder === "function",
+  formatted: new Intl.NumberFormat("en-US").format(9876543.21),
   legacy,
-}) + "\\n");
+}));
 `,
     );
 
@@ -446,6 +454,7 @@ process.stdout.write(JSON.stringify({
     expect(JSON.parse(run.stdout)).toEqual({
       maxStringLength: 536870888,
       hasDecoder: true,
+      formatted: "9,876,543.21",
       legacy: {
         hasHttp: true,
         hasConstants: true,

@@ -9,7 +9,7 @@ runs:
         RUNNER_CPU: ${{ runner.arch }}
       run: |
         set -euo pipefail
-        version="v0.10.0-rc.1"
+        version="v0.10.0-rc.3"
         case "$RUNNER_PLATFORM/$RUNNER_CPU" in
           Linux/X64) archive="xmas-${version}-x86_64-unknown-linux-gnu.tar.gz" ;;
           Linux/ARM64) archive="xmas-${version}-aarch64-unknown-linux-gnu.tar.gz" ;;
@@ -25,7 +25,7 @@ runs:
         rm -rf "$target"
         mkdir -p "$target"
         cd "$target"
-        # Pinned to v0.10.0-rc.1 from 0xfe-project/Xmas.JS releases.
+        # Pinned to v0.10.0-rc.3 from 0xfe-project/Xmas.JS releases.
         base_url="https://github.com/0xfe-project/Xmas.JS/releases/download/${version}"
         curl --fail --silent --show-error --location --retry 3 --output "$archive" "${base_url}/${archive}"
         curl --fail --silent --show-error --location --retry 3 --output SHA256SUMS "${base_url}/SHA256SUMS"

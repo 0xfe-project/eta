@@ -40,15 +40,13 @@ const args = cliArgs(process.argv, fileURLToPath(import.meta.url));
 const database = join(homedir(), ".eta", "eta.sqlite");
 
 if (args.includes("--version")) {
-  process.stdout.write("eta-host 99.0.0 (bad)\n");
+  console.log("eta-host 99.0.0 (bad)");
   process.exit(0);
 }
 if (args.includes("--migrations")) {
   const db = new Database(database, { readonly: true });
   const rows = db.query<{ id: string }, []>("SELECT id FROM eta_migrations");
-  process.stdout.write(
-    `${[...rows.all().map(({ id }) => id), MIGRATION].join("\n")}\n`,
-  );
+  console.log([...rows.all().map(({ id }) => id), MIGRATION].join("\n"));
   process.exit(0);
 }
 

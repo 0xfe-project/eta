@@ -147,5 +147,5 @@ server.listen(requestedPort, "127.0.0.1", () => {
   if (typeof addr === "object" && addr !== null) {
     listeningPort = addr.port;
   }
-  process.stdout.write(`fake releases of ${root} on ${listeningPort}\n`);
+  console.log(`fake releases of ${root} on ${listeningPort}`);
 });

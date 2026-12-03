@@ -71,9 +71,7 @@ const out = resolve(process.argv[2] ?? join(app, "out", "host"));
 
 const platform = `${process.platform}-${process.arch}`;
 if (!isXmasPlatform(platform)) {
-  process.stderr.write(
-    `Unsupported target platform for eta-host: ${platform}\n`,
-  );
+  console.error(`Unsupported target platform for eta-host: ${platform}`);
   process.exit(1);
 }
 
@@ -86,12 +84,10 @@ const web = selectedWeb
   ? resolve(root, selectedWeb)
   : join(root, "apps", "client", "dist", "Eta");
 if (!existsSync(join(web, "index.html"))) {
-  process.stderr.write(
-    `${
-      selectedWeb
-        ? `no built frontend at ${web}: build ETA_WEB_DIR first`
-        : `no built page at ${web}: run \`bun run --cwd apps/client package:web\` first`
-    }\n`,
+  console.error(
+    selectedWeb
+      ? `no built frontend at ${web}: build ETA_WEB_DIR first`
+      : `no built page at ${web}: run \`bun run --cwd apps/client package:web\` first`,
   );
   process.exit(1);
 }
@@ -128,12 +124,10 @@ if (released) {
     .map(([target]) => target);
   const wanted = process.env.ETA_DAEMON_VERSION?.trim();
   if (bare.length > 0 || (wanted && wanted !== version)) {
-    process.stderr.write(
-      `${
-        bare.length > 0
-          ? `${daemons}/manifest.json names no release file for ${bare.join(", ")}: build the daemons with --assets`
-          : `${daemons} holds the daemons of ${version}, not of ${wanted}`
-      }\n`,
+    console.error(
+      bare.length > 0
+        ? `${daemons}/manifest.json names no release file for ${bare.join(", ")}: build the daemons with --assets`
+        : `${daemons} holds the daemons of ${version}, not of ${wanted}`,
     );
     process.exit(1);
   }
@@ -255,4 +249,4 @@ try {
   rmSync(bundleDir, { recursive: true, force: true });
 }
 
-process.stdout.write(`built the host ${version} in ${out}\n`);
+console.log(`built the host ${version} in ${out}`);

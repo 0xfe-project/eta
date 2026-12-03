@@ -109,13 +109,13 @@ const legacyDir = resolve(legacyDataDir());
 const [command = "run", ...rest] = positionals;
 
 if (values.help === true) {
-  process.stdout.write(`${USAGE}\n`);
+  console.log(USAGE);
   process.exit(0);
 }
 
 // What an upgrade runs to see that a new build starts: nothing else is touched.
 if (values.version === true || command === "version") {
-  process.stdout.write(`${VERSION}\n`);
+  console.log(VERSION);
   process.exit(0);
 }
 
@@ -123,8 +123,8 @@ if (values.version === true || command === "version") {
 // would look like a machine that had never been set up — and the sessions would be gone from the
 // primary's point of view while still sitting on disk.
 if (existsSync(legacyDir) && !existsSync(dataDir)) {
-  process.stderr.write(
-    `${[
+  console.error(
+    [
       `${legacyDir} is where an older eta-daemon kept its data.`,
       `This one uses ${dataDir}. Move it before starting:`,
       "",
@@ -133,7 +133,7 @@ if (existsSync(legacyDir) && !existsSync(dataDir)) {
       "A service registered by an older version points at the old directory:",
       "uninstall it with that version first (`eta-daemon uninstall-service`),",
       "then register again with this one.",
-    ].join("\n")}\n`,
+    ].join("\n"),
   );
   process.exit(2);
 }
@@ -149,47 +149,45 @@ function selfCommand(): ServiceCommand {
 async function setup(): Promise<void> {
   const [url, code] = rest;
   if (url === undefined || code === undefined) {
-    process.stderr.write("usage: eta-daemon setup <primary-url> <code>\n");
+    console.error("usage: eta-daemon setup <primary-url> <code>");
     process.exit(2);
   }
   const { identity, fingerprint } = await enroll({ dataDir, url, code });
-  process.stdout.write(
-    `${[
-      `Registered with ${identity.url}.`,
-      "",
-      "Fingerprint (compare it with the one shown in the primary's settings):",
-      `  ${groupFingerprint(fingerprint)}`,
-      "",
-    ].join("\n")}\n`,
+  console.log(`Registered with ${identity.url}.`);
+  console.log("");
+  console.log(
+    "Fingerprint (compare it with the one shown in the primary's settings):",
   );
+  console.log(`  ${groupFingerprint(fingerprint)}`);
+  console.log("");
   if (values["no-wait"] === true) return;
-  process.stdout.write("Waiting for the primary to approve this machine...\n");
+  console.log("Waiting for the primary to approve this machine...");
   await new Promise<void>((done) => {
     const link = new DaemonLink({
       identity,
       server: undefined,
       onState: (state) => {
         if (state.state === "online") {
-          process.stdout.write("Approved.\n");
+          console.log("Approved.");
           void link.stop().then(done);
         } else if (state.state === "revoked") {
-          process.stderr.write("The primary refused this machine.\n");
+          console.error("The primary refused this machine.");
           process.exit(1);
         }
       },
     });
     link.start();
   });
-  process.stdout.write(
-    "Run `eta-daemon run`, or `eta-daemon install-service` to keep it running.\n",
+  console.log(
+    "Run `eta-daemon run`, or `eta-daemon install-service` to keep it running.",
   );
 }
 
 async function run(): Promise<void> {
   const identity = loadIdentity(dataDir);
   if (identity === undefined) {
-    process.stderr.write(
-      `${dataDir} has no identity: run \`eta-daemon setup <primary-url> <code>\` first\n`,
+    console.error(
+      `${dataDir} has no identity: run \`eta-daemon setup <primary-url> <code>\` first`,
     );
     process.exit(2);
   }
@@ -212,7 +210,7 @@ async function run(): Promise<void> {
     dataDir,
     version: VERSION,
     rollBack: () => leave(RESTART_EXIT),
-    warn: (message) => process.stderr.write(`${message}\n`),
+    warn: (message) => console.error(message),
   });
   if (closing) return;
   node = new DaemonNode({
@@ -235,22 +233,22 @@ async function run(): Promise<void> {
     server: node,
     onState: (state) => {
       if (state.state === "online") settled?.admitted();
-      process.stdout.write(
-        `${JSON.stringify({
+      console.log(
+        JSON.stringify({
           link: state.state,
           ...("reason" in state ? { reason: state.reason } : {}),
-        })}\n`,
+        }),
       );
     },
   });
   link.start();
-  process.stdout.write(
-    `${JSON.stringify({
+  console.log(
+    JSON.stringify({
       pid: process.pid,
       dataDir,
       primary: identity.url,
       version: VERSION,
-    })}\n`,
+    }),
   );
   for (const signal of ["SIGINT", "SIGTERM"] as const)
     process.on(signal, () => leave(0));
@@ -269,22 +267,18 @@ switch (command) {
       const definition = await (
         await serviceManager({ ...DAEMON_UNIT, env: installedEnv() })
       ).install(command);
-      process.stdout.write(
-        `Installed ${definition.name} (${definition.path}).\n`,
-      );
+      console.log(`Installed ${definition.name} (${definition.path}).`);
     } catch (error) {
       if (process.platform !== "linux") throw error;
-      process.stderr.write(
-        `${error instanceof Error ? error.message : String(error)}\n`,
-      );
+      console.error(error instanceof Error ? error.message : String(error));
       const executable = [command.program, ...command.args]
         .map(shellQuote)
         .join(" ");
-      process.stderr.write(
-        `The ${DAEMON_UNIT.name} user unit may be left installed, and starts as soon as the user's service manager works. Run one daemon per machine: stop a manual one before that, or remove the unit with \`${executable} uninstall-service\` to keep running it by hand.\n`,
+      console.error(
+        `The ${DAEMON_UNIT.name} user unit may be left installed, and starts as soon as the user's service manager works. Run one daemon per machine: stop a manual one before that, or remove the unit with \`${executable} uninstall-service\` to keep running it by hand.`,
       );
-      process.stderr.write(
-        `To start the daemon manually on this machine, run:\n  ${executable} run\n`,
+      console.error(
+        `To start the daemon manually on this machine, run:\n  ${executable} run`,
       );
       process.exitCode = 1;
     }
@@ -294,10 +288,10 @@ switch (command) {
     const definition = await (
       await serviceManager(DAEMON_UNIT)
     ).uninstall(selfCommand());
-    process.stdout.write(`Removed ${definition.name}.\n`);
+    console.log(`Removed ${definition.name}.`);
     break;
   }
   default:
-    process.stderr.write(`unknown command: ${command}\n`);
+    console.error(`unknown command: ${command}`);
     process.exit(2);
 }

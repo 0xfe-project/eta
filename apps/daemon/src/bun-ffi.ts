@@ -3,7 +3,7 @@
  *
  * `windows-api.ts` and `windows-shell.ts` are lazy-loaded only on `win32` when managing Windows
  * services, and still depend on FFI/Worker/spawn primitives not yet present in Xmas.JS /
- * `xmas-types` (`v0.10.0-rc.1`). Pending Xmas.JS FFI support, this module resolves `bun:ffi` lazily
+ * `xmas-types` (`v0.10.0-rc.3`). Pending Xmas.JS FFI support, this module resolves `bun:ffi` lazily
  * at call time via `createRequire` so non-Windows hosts can load and typecheck `apps/daemon`
  * under strict `xmas-types` without enabling global `bun-types`.
  */

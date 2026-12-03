@@ -80,17 +80,17 @@ if (command === "running") {
     const token = running.tokenFile
       ? readFileSync(running.tokenFile, "utf8").trim()
       : undefined;
-    process.stdout.write(
-      `${JSON.stringify({
+    console.log(
+      JSON.stringify({
         address: running.address,
         token,
         ...(running.tunnelUrl === undefined
           ? {}
           : { tunnelUrl: running.tunnelUrl }),
-      })}\n`,
+      }),
     );
   } else {
-    process.stdout.write(`${JSON.stringify(running ?? null)}\n`);
+    console.log(JSON.stringify(running ?? null));
   }
   process.exit(0);
 }
@@ -104,7 +104,7 @@ function parseFlags() {
   try {
     return parseArgs({ args: flags, options: RUN_OPTIONS, strict: true });
   } catch (error) {
-    process.stderr.write(`eta-host: ${parseFailure(error)}\n\n${USAGE}\n`);
+    console.error(`eta-host: ${parseFailure(error)}\n\n${USAGE}`);
     process.exit(2);
   }
 }
@@ -118,32 +118,30 @@ const stringListOpt = (value: unknown): string[] | undefined =>
     : undefined;
 
 if (values.help === true) {
-  process.stdout.write(`${USAGE}\n`);
+  console.log(USAGE);
   process.exit(0);
 }
 
 if (values.version === true) {
-  process.stdout.write(
-    `${values.json === true ? VERSION_JSON : VERSION_LINE}\n`,
-  );
+  console.log(values.json === true ? VERSION_JSON : VERSION_LINE);
   process.exit(0);
 }
 
 if (values.migrations === true) {
-  for (const { id } of loadMigrations()) process.stdout.write(`${id}\n`);
+  for (const { id } of loadMigrations()) console.log(id);
   process.exit(0);
 }
 
 const portArg = stringOpt(values.port) ?? "8787";
 const port = Number(portArg);
 if (!Number.isInteger(port) || port < 0 || port > 65_535) {
-  process.stderr.write(`--port: not a port: ${portArg}\n`);
+  console.error(`--port: not a port: ${portArg}`);
   process.exit(2);
 }
 
 const tunnelTokenFlag = stringOpt(values["tunnel-token"]);
 if (tunnelTokenFlag !== undefined && tunnelTokenFlag.trim() === "") {
-  process.stderr.write("--tunnel-token: must not be empty\n");
+  console.error("--tunnel-token: must not be empty");
   process.exit(2);
 }
 
@@ -153,8 +151,8 @@ const tailscaleServePortFlag = stringOpt(values["tailscale-serve-port"]);
 if (tailscaleServePortFlag !== undefined) {
   const parsed = Number(tailscaleServePortFlag);
   if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65_535) {
-    process.stderr.write(
-      `--tailscale-serve-port: not a port: ${tailscaleServePortFlag}\n`,
+    console.error(
+      `--tailscale-serve-port: not a port: ${tailscaleServePortFlag}`,
     );
     process.exit(2);
   }
@@ -178,15 +176,15 @@ if (serviceCommand !== undefined) {
         args: [fileURLToPath(import.meta.url), ...flags],
       };
   if (process.platform === "win32" && !COMPILED) {
-    process.stderr.write(
-      `eta-host ${serviceCommand}: a Windows service runs a compiled host, and this one runs from source\n`,
+    console.error(
+      `eta-host ${serviceCommand}: a Windows service runs a compiled host, and this one runs from source`,
     );
     process.exit(1);
   }
   try {
     if (serviceCommand === "uninstall-service") {
       const definition = await (await hostManager()).uninstall(self);
-      process.stdout.write(`Removed ${definition.name}.\n`);
+      console.log(`Removed ${definition.name}.`);
     } else {
       const manager = await hostManager({ ...HOST_UNIT, env: installedEnv() });
       const definition = await manager.install(self);
@@ -197,23 +195,19 @@ if (serviceCommand !== undefined) {
         tokenFileFlag !== undefined
           ? resolve(tokenFileFlag)
           : join(homedir(), ".eta", "access-token");
-      process.stdout.write(
-        `Installed ${definition.name} (${definition.path}).\n`,
-      );
-      process.stdout.write(
-        `${
-          !tailscaleServe &&
+      console.log(`Installed ${definition.name} (${definition.path}).`);
+      console.log(
+        !tailscaleServe &&
           !serviceHasTunnel &&
           tokenFileFlag === undefined &&
           (hostFlag === "127.0.0.1" || hostFlag === "localhost")
-            ? `It listens on http://127.0.0.1:${port}.`
-            : `It asks for a token: open the page once with ?token=<the token in ${tokenPath}>.`
-        }\n`,
+          ? `It listens on http://127.0.0.1:${port}.`
+          : `It asks for a token: open the page once with ?token=<the token in ${tokenPath}>.`,
       );
     }
   } catch (error) {
-    process.stderr.write(
-      `eta-host ${serviceCommand}: ${error instanceof Error ? error.message : String(error)}\n`,
+    console.error(
+      `eta-host ${serviceCommand}: ${error instanceof Error ? error.message : String(error)}`,
     );
     process.exit(1);
   }
@@ -225,8 +219,8 @@ let listen = hostFlag;
 if (listen === "tailscale") {
   const address = await new Tailscale().address();
   if (address === undefined) {
-    process.stderr.write(
-      "--host tailscale: Tailscale is not installed or not up here\n",
+    console.error(
+      "--host tailscale: Tailscale is not installed or not up here",
     );
     process.exit(2);
   }
@@ -293,7 +287,7 @@ try {
         ? error.stack
         : `${error.name}: ${error.message}${error.stack ? `\n${error.stack}` : ""}`
       : String(error);
-  process.stderr.write(`eta-host: ${message}\n`);
+  console.error(`eta-host: ${message}`);
   process.exit(1);
 }
 
@@ -333,8 +327,8 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
-process.stdout.write(
-  `${JSON.stringify({
+console.log(
+  JSON.stringify({
     pid: process.pid,
     host: host.hostname,
     port: host.port,
@@ -350,24 +344,24 @@ process.stdout.write(
           ? plugin.name
           : `${plugin.name} (${plugin.error})`,
       ),
-  })}\n`,
+  }),
 );
 
 if (tunnel !== undefined) {
   const tokenHint = host.tokenFile ?? join(dataDir, "access-token");
   if (host.tunnelUrl !== undefined) {
     const encodedAddress = encodeURIComponent(host.tunnelUrl);
-    process.stderr.write(
-      `${[
+    console.error(
+      [
         `Tunnel ready: ${host.tunnelUrl}`,
         `Access token file: ${tokenHint}`,
         `Browser: ${host.tunnelUrl}/?token=$(cat '${tokenHint}')`,
         `Phone link: eta://connect?address=${encodedAddress}&token=$(cat '${tokenHint}')`,
-      ].join("\n")}\n`,
+      ].join("\n"),
     );
   } else {
-    process.stderr.write(
-      `Tunnel running (named). Access token file: ${tokenHint}\nSet --public-url <https://your-domain> (or ETA_PUBLIC_URL) to include your external URL in pairing links.\n`,
+    console.error(
+      `Tunnel running (named). Access token file: ${tokenHint}\nSet --public-url <https://your-domain> (or ETA_PUBLIC_URL) to include your external URL in pairing links.`,
     );
   }
 }

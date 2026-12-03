@@ -37,8 +37,9 @@ async function control(program: string, ...args: string[]): Promise<string> {
     });
     const chunks: Buffer[] = [];
     let timedOut = false;
-    // Poll a deadline with a short interval: Xmas.JS v0.10.0-rc.1 does not wake
-    // `child_process.spawn` completion while a long `setTimeout` is pending.
+    // Poll a deadline with a short interval: in Xmas.JS v0.10.0-rc.3, `clearTimeout`
+    // clears the callback without releasing the pending 12s timer from the event loop
+    // (`timer.unref` is absent), which stalls fast paths like `openRunning()` for 12s.
     const deadline = Date.now() + 12_000;
     const timer = setInterval(() => {
       if (Date.now() < deadline) return;

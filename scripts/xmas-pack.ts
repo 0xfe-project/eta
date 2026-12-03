@@ -1,6 +1,6 @@
 /**
  * Bundle & pack ESM entrypoints and assets into standalone executables using
- * Xmas.JS `v0.10.0-rc.1`'s native `XMASPKG\0` self-extracting binary layout:
+ * Xmas.JS `v0.10.0-rc.3`'s native `XMASPKG\0` self-extracting binary layout:
  *
  *   [prebuilt xmas binary][gzipped POSIX/PAX tar payload][payload_len: u64 LE][b"XMASPKG\0"]
  *
@@ -30,7 +30,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync, inflateRawSync } from "node:zlib";
 
-const XMAS_VERSION = "v0.10.0-rc.1";
+const XMAS_VERSION = "v0.10.0-rc.3";
 const XMAS_RELEASE_BASE = `https://github.com/0xfe-project/Xmas.JS/releases/download/${XMAS_VERSION}`;
 const XMASPKG_MAGIC = Buffer.from("XMASPKG\0", "ascii");
 const TAR_BLOCK = 512;
@@ -38,35 +38,6 @@ const TAR_BLOCK = 512;
 const SHIM_NS = "xmas-compat";
 const CJS_SHIM_NS = "xmas-cjs-compat";
 const REAL_PREFIX = "xmas-real:";
-
-const XMAS_INTL_POLYFILL = `if (typeof globalThis.Intl === "object" && globalThis.Intl !== null && typeof globalThis.Intl.NumberFormat !== "function") {
-  globalThis.Intl.NumberFormat = class NumberFormat {
-    #opts;
-    constructor(_locales, options = {}) { this.#opts = options ?? {}; }
-    format(value) {
-      const n = Number(value);
-      if (!Number.isFinite(n)) return String(n);
-      const max = typeof this.#opts.maximumFractionDigits === "number" ? this.#opts.maximumFractionDigits : 3;
-      const min = typeof this.#opts.minimumFractionDigits === "number" ? this.#opts.minimumFractionDigits : 0;
-      let text = max >= 0 ? n.toFixed(Math.min(max, 20)) : String(n);
-      if (text.includes(".")) {
-        const dot = text.indexOf(".");
-        const intPart = text.slice(0, dot);
-        let fracPart = text.slice(dot + 1);
-        while (fracPart.length > min && fracPart.endsWith("0")) fracPart = fracPart.slice(0, -1);
-        text = fracPart.length > 0 ? intPart + "." + fracPart : intPart;
-      }
-      if (this.#opts.useGrouping !== false) {
-        const [intPart, fracPart] = text.split(".");
-        const grouped = intPart.replace(/\\B(?=(\\d{3})+(?!\\d))/g, ",");
-        text = fracPart === undefined ? grouped : grouped + "." + fracPart;
-      }
-      return text;
-    }
-    resolvedOptions() { return { locale: "en-US", ...this.#opts }; }
-  };
-}
-`;
 
 const DEFAULT_EXTERNALS = [
   "xmas:*",
@@ -579,10 +550,7 @@ export async function bundleForXmas(options: BundleOptions): Promise<void> {
   }
   const bytes = Buffer.from(await output.arrayBuffer());
   mkdirSync(dirname(options.outfile), { recursive: true });
-  writeFileSync(
-    options.outfile,
-    Buffer.concat([Buffer.from(XMAS_INTL_POLYFILL, "utf8"), bytes]),
-  );
+  writeFileSync(options.outfile, bytes);
 }
 
 function hasXmasTrailer(bytes: Uint8Array): boolean {
