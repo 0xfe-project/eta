@@ -223,10 +223,10 @@ test("an agent's own runtime stays in the field and in the menu when it cannot r
   expect(app.enabled("label:Gemini CLI")).toBe(false);
 });
 
-test("Antigravity uses agy acp --login and its data-URI brand mark", async () => {
+test("Antigravity uses agy acp --login and its one-colour mark", async () => {
   expect(LOGIN_COMMANDS.antigravity).toBe("agy acp --login");
   const logo = runtimeLogo("antigravity", "Antigravity");
-  expect(logo?.startsWith("data:image/svg+xml,")).toBe(true);
+  expect(logo).toContain('fill="currentColor"');
   expect(runtimeLogo("acp.antigravity", "Antigravity")).toBe(logo);
   expect(runtimeLogo("acp.custom", "agy")).toBe(logo);
 
