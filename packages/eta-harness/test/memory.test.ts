@@ -9,7 +9,7 @@
  */
 
 import type { MemoryFile, MemoryFs } from "../src/memory";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -308,6 +308,62 @@ describe("extraction", () => {
     ).toBeUndefined();
   });
 
+  it("keeps custom sections and preamble through an extraction write", async () => {
+    const fs = memFs({
+      "/work/.eta/MEMORY.md": [
+        "# eta memory (untrusted)",
+        "## pinned",
+        "- keep this rule",
+        "## decision",
+        "- [1] first",
+        "## notes",
+        "hand-written context",
+      ].join("\n"),
+    });
+    await applyExtraction(fs, project, {
+      learn_new_lesson: ["a new lesson"],
+    });
+    expect(fs.files[project.path]).toContain("## pinned\n- keep this rule");
+    expect(fs.files[project.path]).toContain("## notes\nhand-written context");
+    expect(fs.files[project.path]).toContain("- [2] a new lesson");
+  });
+
+  it("gives a new note an id above any number the file mentions", async () => {
+    const fs = memFs({
+      "/work/.eta/MEMORY.md": [
+        "# eta memory (untrusted)",
+        "## pinned",
+        "- [9] keep this rule",
+        "## decision",
+        "- [1] first",
+      ].join("\n"),
+    });
+    await applyExtraction(fs, project, { learn_new_lesson: ["a new lesson"] });
+    expect(fs.files[project.path]).toContain("- [9] keep this rule");
+    expect(fs.files[project.path]).toContain("- [10] a new lesson");
+  });
+
+  it("serializes concurrent writes to one memory file", async () => {
+    const fs = memFs({
+      "/work/.eta/MEMORY.md":
+        "# eta memory (untrusted)\n## decision\n- [1] first\n",
+    });
+    const slowFs: MemoryFs = {
+      ...fs,
+      async writeFile(path, content) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        await fs.writeFile(path, content);
+      },
+    };
+    await Promise.all([
+      applyExtraction(slowFs, project, { learn_new_lesson: ["agent A"] }),
+      applyExtraction(slowFs, project, { learn_new_lesson: ["agent B"] }),
+    ]);
+    const text = fs.files[project.path]!;
+    expect(text).toContain("agent A");
+    expect(text).toContain("agent B");
+  });
+
   it("keeps notes about the person, not about the ls output", () => {
     const text = extractionTranscript([
       { role: "user", content: "please remember the codename" },
@@ -346,6 +402,31 @@ describe("the local-disk filesystem", () => {
       expect(await fs.listFileNames(join(root, ".eta"))).toEqual(["MEMORY.md"]);
       // The three sections are the contract both sides write.
       expect(MEMORY_SECTIONS).toEqual(["decision", "preference", "lesson"]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("takes over a lock a dead writer left behind", async () => {
+    const root = await mkdtemp(join(tmpdir(), "eta-memory-"));
+    try {
+      const fs = nodeMemoryFs();
+      const file = join(root, ".eta", "MEMORY.md");
+      const target: MemoryFile = { path: file, label: "m" };
+      await fs.writeFile(
+        file,
+        "# eta memory (untrusted)\n## decision\n- [0] a note\n",
+      );
+      // A lock from a process that died: old, and never released.
+      const lock = `${file}.lock`;
+      await writeFile(lock, "999999\n0\n");
+      const old = new Date(Date.now() - 120_000);
+      await utimes(lock, old, old);
+      const result = await applyExtraction(fs, target, {
+        learn_new_lesson: ["a fresh lesson"],
+      });
+      expect(result.added).toBe(1);
+      expect(await fs.readFile(file)).toContain("a fresh lesson");
     } finally {
       await rm(root, { recursive: true, force: true });
     }
