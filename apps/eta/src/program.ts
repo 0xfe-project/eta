@@ -15,6 +15,14 @@ const shell = (word: string): string =>
 
 const powershell = (word: string): string => `'${word.replaceAll("'", "''")}'`;
 
+/** The words that run this eta-host: the built executable, or Bun and the source. */
+export function hostArgv(
+  main: string = Bun.main,
+  execPath: string = process.execPath,
+): string[] {
+  return built(main) ? [execPath] : [execPath, main];
+}
+
 export function hostProgram(
   options: {
     main?: string;
@@ -29,7 +37,7 @@ export function hostProgram(
   const platform = options.platform ?? process.platform;
   const home = options.home ?? homedir();
   const ownHome = options.ownHome ?? userInfo().homedir;
-  const words = built(main) ? [execPath] : [execPath, main];
+  const words = hostArgv(main, execPath);
   // A host started with another home keeps its data there, and so must the command.
   if (platform === "win32")
     return `${home === ownHome ? "" : `$env:USERPROFILE=${powershell(home)}; `}& ${words.map(powershell).join(" ")}`;

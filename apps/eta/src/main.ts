@@ -51,6 +51,7 @@ import { startPulse } from "./diagnostics/pulse";
 import { openDiagnostics } from "./diagnostics/store";
 import { startHost } from "./host";
 import { Tailscale } from "./machines/tailscale";
+import { keepForRestart, maintainCommand } from "./maintenance";
 import { hostProgram } from "./program";
 import { resetCommand } from "./reset-command";
 import { COMPILED, embeddedFiles } from "./resources";
@@ -66,6 +67,8 @@ import { webFetchCommand } from "./web/command";
 // Capture and scrub before any subcommand or helper can spawn a child process.
 const envTunnelToken = process.env.ETA_TUNNEL_TOKEN;
 delete process.env.ETA_TUNNEL_TOKEN;
+// A start the page asks for (`maintenance.ts`) has it again.
+keepForRestart("ETA_TUNNEL_TOKEN", envTunnelToken);
 
 // A subcommand comes first; every other argument is a flag of the run.
 const [command, ...rest] = process.argv.slice(2);
@@ -90,6 +93,9 @@ if (command === "restore")
 if (command === "reset") process.exit(await resetCommand(rest, { dataDir }));
 if (command === "diagnose")
   process.exit(await diagnoseCommand(rest, { dataDir }));
+// The page's restore and reset, with the host stopped and started around it. Not in the usage.
+if (command === "maintain")
+  process.exit(await maintainCommand(rest, { dataDir }));
 if (command === "running") {
   const running = await findRunningHost({ dataDir });
   if (running && rest[0] === "--connection") {

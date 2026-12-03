@@ -9,6 +9,8 @@ import type {
   DataPlaceKey,
   DataSpace,
   DataWorktrees,
+  MaintenanceAction,
+  MaintenanceStatus,
   ResetView,
 } from "@eta/client-contracts";
 import type { ViewStyle } from "nsh";
@@ -18,6 +20,7 @@ import {
   ActionMenu,
   Button,
   colors,
+  Field,
   grow,
   Label,
   Modal,
@@ -32,6 +35,7 @@ import { follow, useHost } from "../../../services/host";
 import { logProblem, problemText } from "../../../services/problem-text";
 import { ConfirmDialog, CopyButton, Icon, ListRow } from "../../../ui";
 import { formatFileSize } from "../../chat/files/format";
+import { isDesktopPlatform } from "../../connection/local-host";
 import { SectionHeader } from "../section";
 import { onThisMachine, when } from "./format";
 
@@ -68,19 +72,53 @@ const reasonText = (reason: BackupReason | "reset") =>
     )[reason],
   );
 
-/** A command to run in a terminal on the host's machine, said in full, with what it does. */
+/**
+ * Something done with the host stopped: what it does, a button that does it (the host stops and
+ * starts again on its own), and the same as a command to run in a terminal on the host's machine.
+ */
 interface Command {
   title: string;
   body: string;
   command: string;
+  action: MaintenanceAction;
+  /** The button's label. */
+  run: string;
+  /** A word to type before the button does anything. */
+  typed?: string;
+  /** Why the button cannot do it here; the command still can. */
+  blocked?: string;
 }
 
 function CommandDialog(props: {
   phone: boolean;
   command: Command;
+  onRun: (action: MaintenanceAction) => Promise<void>;
   onClose: () => void;
 }) {
   const c = colors();
+  const typed = signal("");
+  const running = signal(false);
+  const failed = signal("");
+  const ready = () =>
+    props.command.blocked === undefined &&
+    !running() &&
+    (props.command.typed === undefined ||
+      typed().trim() === props.command.typed);
+  async function run() {
+    if (!ready()) return;
+    running.set(true);
+    failed.set("");
+    try {
+      await props.onRun(props.command.action);
+      props.onClose();
+    } catch (error) {
+      logProblem(error);
+      failed.set(problemText(error));
+    } finally {
+      running.set(false);
+    }
+  }
+  const buttonSize = () => (props.phone ? control.touch : control.md);
   return (
     <Modal
       title={props.command.title}
@@ -102,7 +140,40 @@ function CommandDialog(props: {
           {props.command.body}
         </Label>
         <Label variant="small" tone="muted">
-          {uiText("dataStopFirst")}
+          {props.command.blocked ?? uiText("dataRestarts")}
+        </Label>
+        <If when={props.command.typed}>
+          {(word) => (
+            <Field
+              label={uiText("dataTypeToConfirm", { word: word() })}
+              placeholder={word()}
+              value={typed()}
+              onChange={(value) => typed.set(value)}
+              onSubmit={() => void run()}
+            />
+          )}
+        </If>
+        <If when={failed()}>
+          <Label variant="small" tone="red">
+            {failed()}
+          </Label>
+        </If>
+        <View style={{ ...row, justifyContent: "flex-end", gap: space[8] }}>
+          <Button
+            label={uiText("cancel")}
+            size={buttonSize()}
+            onPress={props.onClose}
+          />
+          <Button
+            label={props.command.run}
+            tone="danger"
+            size={buttonSize()}
+            disabled={!ready()}
+            onPress={() => void run()}
+          />
+        </View>
+        <Label variant="small" tone="muted">
+          {uiText("dataOrRunIt")}
         </Label>
         <View
           style={{
@@ -122,13 +193,6 @@ function CommandDialog(props: {
             label={uiText("copy")}
             value={props.command.command}
             size={control.sm}
-          />
-        </View>
-        <View style={{ ...row, justifyContent: "flex-end" }}>
-          <Button
-            label={uiText("close")}
-            size={props.phone ? control.touch : control.md}
-            onPress={props.onClose}
           />
         </View>
       </View>
@@ -199,23 +263,81 @@ export function DataPage(props: { phone: boolean }) {
     void measure();
   });
 
+  const damaged = (one: BackupView) => one.check !== null && one.check !== "ok";
+  /** The last restore or reset the host did, as its worker said; absent on a host older than it. */
+  const maintenance = () =>
+    host.section<MaintenanceStatus | null>("data", "maintenance");
+  /** Why the button cannot do it on this host. */
+  const blockedHere = (): string | undefined =>
+    maintenance()?.state === "running"
+      ? uiText("dataMaintainRunning")
+      : host.section("data", "maintenance") === undefined
+        ? uiText("dataOlderHost")
+        : undefined;
   const restoreCommand = (one: BackupView): Command => ({
     title: uiText("dataRestoreTitle", { at: when(one.at) }),
     body: uiText("dataRestoreBody", { at: when(one.at) }),
     command: `${program()} restore ${one.name} --yes`,
+    action: { kind: "restore", name: one.name },
+    run: uiText("dataRestoreNow"),
+    blocked: damaged(one)
+      ? uiText("dataDamagedBlocked")
+      : one.sameKey === false
+        ? uiText("dataOtherKeyBlocked")
+        : blockedHere(),
   });
   const putBackCommand = (one: ResetView): Command => ({
     title: uiText("dataPutBackTitle"),
     body: uiText("dataPutBackBody"),
     command: `${program()} restore ${one.name} --yes`,
+    action: { kind: "restore", name: one.name },
+    run: uiText("dataRestoreNow"),
+    blocked: blockedHere(),
   });
+  // A factory reset changes the access token: only an app on the host's own computer, which reads
+  // the new one itself, may start it.
   const resetCommand = (factory: boolean): Command => ({
     title: uiText(factory ? "dataFactoryTitle" : "dataResetTitle"),
     body: uiText(factory ? "dataFactoryHint" : "dataResetHint"),
     command: `${program()} reset${factory ? " --factory" : ""} --yes`,
+    action: { kind: "reset", factory },
+    run: uiText(factory ? "dataFactoryNow" : "dataResetNow"),
+    ...(factory ? { typed: uiText("dataFactoryWord") } : {}),
+    blocked:
+      factory && !(isDesktopPlatform && onThisMachine(host.address()))
+        ? uiText("dataFactoryLocalOnly")
+        : blockedHere(),
   });
+  /** What a restore or reset is doing, or how the last one in the past hour ended. */
+  const recent = (): MaintenanceStatus | undefined => {
+    const status = maintenance() ?? undefined;
+    return status !== undefined &&
+      (status.state === "running" ||
+        Date.now() - (status.endedAt ?? 0) < 60 * 60 * 1000)
+      ? status
+      : undefined;
+  };
+  const maintainText = (status: MaintenanceStatus): string => {
+    const what = uiText(
+      status.action.kind === "restore" ? "dataRestoring" : "dataResetting",
+    );
+    if (status.state === "failed")
+      return uiText("dataMaintainFailed", { what });
+    if (status.state === "done")
+      return uiText(
+        status.action.kind === "restore" ? "dataRestoreDone" : "dataResetDone",
+        { at: when(status.endedAt ?? status.startedAt) },
+      );
+    return uiText(
+      status.phase === "stopping"
+        ? "dataMaintainStopping"
+        : status.phase === "starting"
+          ? "dataMaintainStarting"
+          : "dataMaintainWorking",
+      { what },
+    );
+  };
 
-  const damaged = (one: BackupView) => one.check !== null && one.check !== "ok";
   const backupDetail = (one: BackupView) =>
     [
       reasonText(one.reason),
@@ -406,6 +528,21 @@ export function DataPage(props: { phone: boolean }) {
 
   return (
     <SmoothScroll style={grow} scrollbar={false}>
+      <If when={recent()}>
+        {(status) => (
+          <ListRow
+            title={maintainText(status())}
+            {...(status().state === "failed"
+              ? { detail: status().error ?? "", detailLines: 4 }
+              : {})}
+            leading={
+              <If when={status().state === "failed"}>
+                <StatusDot color={c().red} />
+              </If>
+            }
+          />
+        )}
+      </If>
       <SectionHeader title={uiText("dataDatabase")} phone={props.phone} />
       <ListRow
         title={uiText("dataCheck")}
@@ -634,8 +771,7 @@ export function DataPage(props: { phone: boolean }) {
         detailLines={4}
         trailing={
           <Button
-            label={uiText("dataHow")}
-            accessibilityLabel={`${uiText("dataResetTitle")}: ${uiText("dataHow")}`}
+            label={uiText("dataResetOpen")}
             size={size()}
             onPress={() => showing.set(resetCommand(false))}
           />
@@ -647,8 +783,7 @@ export function DataPage(props: { phone: boolean }) {
         detailLines={4}
         trailing={
           <Button
-            label={uiText("dataHow")}
-            accessibilityLabel={`${uiText("dataFactoryTitle")}: ${uiText("dataHow")}`}
+            label={uiText("dataFactoryOpen")}
             size={size()}
             onPress={() => showing.set(resetCommand(true))}
           />
@@ -663,6 +798,9 @@ export function DataPage(props: { phone: boolean }) {
           <CommandDialog
             phone={props.phone}
             command={command()}
+            onRun={async (action) => {
+              await host.call("data", "maintain", action);
+            }}
             onClose={() => showing.set(undefined)}
           />
         )}

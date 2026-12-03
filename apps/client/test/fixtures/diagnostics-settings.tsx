@@ -8,6 +8,8 @@ import type {
   DiagnosticsStatus,
   LogEntry,
   LogQuery,
+  MaintenanceAction,
+  MaintenanceStatus,
   ProblemGroup,
   RunTrace,
   SpanView,
@@ -199,6 +201,8 @@ const problems = (): ProblemGroup[] =>
         },
       ];
 
+let maintenance: MaintenanceStatus | null = null;
+
 let release = () => {};
 const held = new Promise<void>((resolve) => {
   release = resolve;
@@ -264,6 +268,7 @@ function Fixture() {
               },
             ],
             program: "/Applications/Eta.app/Contents/eta-host",
+            maintenance,
           },
         },
       },
@@ -344,6 +349,19 @@ function Fixture() {
     },
     stopWorktrees: () => ({}),
     reveal: () => ({}),
+    maintain(args) {
+      maintenance = {
+        id: "m1",
+        action: args as unknown as MaintenanceAction,
+        state: "running",
+        phase: "stopping",
+        error: null,
+        startedAt: Date.now(),
+        endedAt: null,
+        output: [],
+      };
+      return { id: "m1" };
+    },
     sources: () => ["llm", "web"],
     delete({ name }) {
       backups = backups.filter((one) => one.name !== name);

@@ -153,7 +153,7 @@ function alive(pid: number): boolean {
 }
 
 /** One upgrade at a time on a data directory; a lock whose owner is gone is taken over. */
-function takeLock(dataDir: string): () => void {
+export function takeLock(dataDir: string): () => void {
   mkdirSync(dataDir, { recursive: true });
   const path = join(dataDir, "upgrade.lock");
   for (let tries = 0; ; tries += 1) {

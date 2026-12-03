@@ -3,8 +3,8 @@
  * and the data directory's space, for the settings page.
  *
  * The lists are read from `backups/` each time they are published, so a backup made from the
- * command line shows the next time anything changes. Putting a backup back stops the host, so it
- * is the command line's (`eta-host restore`).
+ * command line shows the next time anything changes. Putting a backup back or resetting stops the host
+ * and starts it again, which a worker of its own does (`maintenance.ts`).
  */
 import type {
   BackupSettings,
@@ -15,6 +15,8 @@ import type {
   DataPlace,
   DataSpace,
   DataWorktrees,
+  MaintenanceAction,
+  MaintenanceStatus,
 } from "@eta/client-contracts";
 import type { Database } from "bun:sqlite";
 import type { SettingStore } from "./settings/store";
@@ -29,6 +31,7 @@ import {
   setBackupSettings,
 } from "./backups";
 import { checkDatabaseIfDue, checkedAt, noteChecked } from "./database-failure";
+import { readMaintenance, startMaintenance } from "./maintenance";
 import { placesOf, revealPlace } from "./places";
 import { hostProgram } from "./program";
 import { listResets, removeReset } from "./reset";
@@ -39,6 +42,8 @@ export interface DataPluginDeps {
   db: Database;
   settings: Pick<SettingStore, "get" | "set">;
   version: string;
+  /** Hands a restore or reset to its worker; the id. A test stands in for it. */
+  maintain?: (action: MaintenanceAction) => Promise<string>;
 }
 
 /** How far a long walk has got, and what stops it. */
@@ -162,6 +167,26 @@ export function dataPlugin(deps: DataPluginDeps, applied: () => void) {
             walking === undefined ? null : { files: walking.walk.files },
           program: (): string => program,
           places: (): DataPlace[] => placesOf(dataDir),
+          maintenance: (): MaintenanceStatus | null =>
+            readMaintenance(dataDir) ?? null,
+        }),
+        wire.handle("data", "maintain", async (call) => {
+          const args = new Args(call);
+          const kind = args.string("kind");
+          const action: MaintenanceAction =
+            kind === "restore"
+              ? { kind, name: args.string("name") }
+              : kind === "reset"
+                ? { kind, factory: args.optionalBoolean("factory") === true }
+                : (() => {
+                    throw new Error(`data.maintain: there is no ${kind}`);
+                  })();
+          const id = await (
+            deps.maintain ??
+            ((wanted) => startMaintenance({ dataDir, action: wanted }))
+          )(action);
+          changed();
+          return { result: { id } };
         }),
         wire.handle("data", "backupNow", () => {
           const made = backupDatabase(dataDir, "manual", version);
@@ -230,7 +255,14 @@ export function dataPlugin(deps: DataPluginDeps, applied: () => void) {
           return { result: { ok: true, at: now } };
         }),
       ];
+      // A host started again by the worker comes up before the worker says it is done.
+      const finishing = setInterval(() => {
+        if (readMaintenance(dataDir)?.state === "running") return;
+        clearInterval(finishing);
+        changed();
+      }, 500);
       return () => {
+        clearInterval(finishing);
         for (const off of offs.splice(0)) off();
       };
     },

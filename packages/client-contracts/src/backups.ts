@@ -91,3 +91,25 @@ export interface DataPlace {
   path: string;
   kind: "folder" | "file";
 }
+
+/** What the page can do with the host stopped: put a backup or a reset back, or start over. */
+export type MaintenanceAction =
+  | { kind: "restore"; name: string }
+  | { kind: "reset"; factory: boolean };
+
+/** Where it is: stopping the host, doing it, starting the host again. */
+export type MaintenancePhase = "stopping" | "working" | "starting";
+
+/** The `maintenance` section: the last one, as the worker that did it wrote it. */
+export interface MaintenanceStatus {
+  id: string;
+  action: MaintenanceAction;
+  state: "running" | "done" | "failed";
+  phase: MaintenancePhase;
+  /** Why it failed; null when it did not. */
+  error: string | null;
+  startedAt: number;
+  endedAt: number | null;
+  /** What the command said. */
+  output: string[];
+}
