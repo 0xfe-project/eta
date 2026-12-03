@@ -189,6 +189,25 @@ describe("workspace check coverage contract", () => {
           );
         }
       }
+      if (scripts.test) {
+        expectMessage(
+          !/\bvitest\b/.test(scripts.test),
+          `${dir} (${pkg.name ?? "unnamed"}) still references vitest in scripts.test`,
+        );
+        expectMessage(
+          !/\bxmas\s+test(?:\s+--\S+(?:\s+\S+)?)*\s+\.(?:\s|$)/.test(
+            scripts.test,
+          ) &&
+            !scripts.test
+              .split("&&")
+              .some(
+                (segment) =>
+                  segment.trim().split(/\s+/).slice(0, 2).join(" ") ===
+                    "xmas test" && segment.trim().split(/\s+/).includes("."),
+              ),
+          `${dir} (${pkg.name ?? "unnamed"}) passes "." to xmas test, which matches 0 files`,
+        );
+      }
     }
 
     for (const script of REQUIRED_SCRIPTS) {
@@ -272,7 +291,7 @@ describe("workspace check coverage contract", () => {
 
     const rootPkg = readJson<PackageJson>(join(ROOT, "package.json"));
     const testScriptsCmd = rootPkg.scripts?.["test:scripts"] ?? "";
-    expect(testScriptsCmd).toMatch(/\bvitest\b/);
+    expect(testScriptsCmd).toMatch(/\bxmas\s+test\b/);
     expect(testScriptsCmd).toMatch(/\bscripts\b/);
   });
 

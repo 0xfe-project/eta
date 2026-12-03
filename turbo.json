@@ -29,12 +29,14 @@
       "dependsOn": ["build"],
       "outputs": []
     },
-    // ESLint reads one file at a time, without types.
+    // oxlint lints files without full project typechecking, invoked through scripts/lint.ts.
     "lint": {
       "inputs": [
         "$TURBO_DEFAULT$",
         "!**/*.md",
-        "$TURBO_ROOT$/eslint.config.js"
+        "$TURBO_ROOT$/.oxlintrc.json",
+        "$TURBO_ROOT$/scripts/lint.ts",
+        "$TURBO_ROOT$/scripts/oxc.ts"
       ],
       "outputs": []
     },
@@ -44,15 +46,14 @@
       "dependsOn": ["build", "^build"],
       "outputs": []
     },
-    // The pre-commit's tests: only those that import an uncommitted change (`vitest --changed
-    // HEAD`), the whole suite when a config or package.json changed. Which tests that is depends
-    // on the working tree, not on the package's files, so nothing is cached. `bun run check` and
-    // CI run `test`.
+    // Runs a workspace's xmas test suite uncached (xmas test has no --changed filter);
+    // `bun run check` and CI run cached `test`, and `check:affected` scopes at the package
+    // level via `--affected`.
     "test:changed": {
       "cache": false,
       "dependsOn": ["build", "^build"]
     },
-    // The root package's files are the whole repository; ESLint lints those outside
+    // The root package's files are the whole repository; oxlint lints those outside
     // the workspaces (each workspace lints itself), knip all of it.
     "//#lint:repo": {
       "inputs": ["$TURBO_DEFAULT$", "!**/*.md", "!apps/**", "!packages/**"],

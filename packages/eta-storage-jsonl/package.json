@@ -11,10 +11,10 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "test": "vitest --run --passWithNoTests",
-    "test:changed": "vitest --run --passWithNoTests --changed HEAD",
+    "test": "xmas test",
+    "test:changed": "xmas test",
     "typecheck": "bun check",
-    "smoke": "ETA_SMOKE_CONFIG=\"${ETA_SMOKE_CONFIG:-$HOME/.eta/config.json}\" vitest --run test/smoke.e2e.test.ts",
+    "smoke": "ETA_SMOKE_CONFIG=\"${ETA_SMOKE_CONFIG:-$HOME/.eta/config.json}\" xmas test test/smoke.e2e.test.ts",
     "lint": "xmas ../../scripts/lint.ts ."
   },
   "dependencies": {
@@ -22,7 +22,6 @@
   },
   "devDependencies": {
     "@eta/harness": "*",
-    "typescript": "6.0.3",
-    "vitest": "4.1.9"
+    "typescript": "6.0.3"
   }
 }

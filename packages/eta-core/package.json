@@ -14,8 +14,8 @@
     "./storage": "./src/storage/index.ts"
   },
   "scripts": {
-    "test": "vitest --run --passWithNoTests",
-    "test:changed": "vitest --run --passWithNoTests --changed HEAD",
+    "test": "xmas test --timeout 20000",
+    "test:changed": "xmas test --timeout 20000",
     "typecheck": "bun check",
     "lint": "xmas ../../scripts/lint.ts ."
   },
@@ -24,7 +24,6 @@
     "cordis": "4.0.0-rc.10"
   },
   "devDependencies": {
-    "typescript": "6.0.3",
-    "vitest": "4.1.9"
+    "typescript": "6.0.3"
   }
 }

@@ -11,8 +11,8 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "test": "vitest --run --passWithNoTests",
-    "test:changed": "vitest --run --passWithNoTests --changed HEAD",
+    "test": "xmas test",
+    "test:changed": "xmas test",
     "typecheck": "bun check",
     "lint": "xmas ../../scripts/lint.ts ."
   },
@@ -23,7 +23,6 @@
     "ajv-formats": "^3.0.1"
   },
   "devDependencies": {
-    "typescript": "6.0.3",
-    "vitest": "4.1.9"
+    "typescript": "6.0.3"
   }
 }

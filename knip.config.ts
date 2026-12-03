@@ -55,7 +55,10 @@ export default {
     },
     // `apps/eta/scripts/embed.ts` writes the import of this into a compiled host's entry.
     "apps/daemon": {
-      entry: ["src/windows-shell.ts"],
+      entry: ["src/windows-shell.ts", "test/**/*.test.ts"],
+    },
+    "apps/eta": {
+      entry: ["test/**/*.test.ts"],
     },
     // The eta packages are libraries read straight from source (package.json
     // `exports` and `main` point at src/index.ts and the `testing` subpaths,
@@ -63,18 +66,27 @@ export default {
     // surface later steps consume, so an export used inside its own file is
     // not dead.
     "packages/{eta-*,client-*}": {
+      entry: ["src/{index,cli,main}.ts", "test/**/*.test.ts"],
       ignoreExportsUsedInFile: true,
     },
     "packages/client-contracts": {
       // A browser-side consumer, typechecked on its own to prove the client
       // contracts need nothing but the wire package; nothing imports it.
-      entry: ["test/browser-consumer.ts"],
+      entry: ["test/browser-consumer.ts", "test/**/*.test.ts"],
+    },
+    "packages/releases": {
+      entry: ["test/**/*.test.ts"],
     },
     "apps/tui": {
       // extensions.gen.ts is gitignored, which knip skips, so the feature
       // modules it imports are entries themselves, and so are the scripts
       // package.json runs.
-      entry: ["src/ext/*.{ts,tsx}", "src/ext/*/index.{ts,tsx}", "scripts/*.ts"],
+      entry: [
+        "src/ext/*.{ts,tsx}",
+        "src/ext/*/index.{ts,tsx}",
+        "scripts/*.ts",
+        "test/**/*.test.{ts,tsx}",
+      ],
       // A feature's message catalog is exported for the test that checks
       // both languages, and used in its own file.
       ignoreExportsUsedInFile: true,

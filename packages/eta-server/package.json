@@ -12,10 +12,10 @@
     "./testing": "./src/testing/index.ts"
   },
   "scripts": {
-    "test": "bun --bun vitest --run --passWithNoTests",
-    "test:changed": "bun --bun vitest --run --passWithNoTests --changed HEAD",
+    "test": "xmas test --timeout 20000",
+    "test:changed": "xmas test --timeout 20000",
     "typecheck": "bun check",
-    "smoke": "ETA_SMOKE_CONFIG=\"${ETA_SMOKE_CONFIG:-$HOME/.eta/config.json}\" bun --bun vitest --run test/server-smoke.test.ts",
+    "smoke": "ETA_SMOKE_CONFIG=\"${ETA_SMOKE_CONFIG:-$HOME/.eta/config.json}\" xmas test test/server-smoke.test.ts",
     "lint": "xmas ../../scripts/lint.ts ."
   },
   "dependencies": {
@@ -31,7 +31,6 @@
     "p-limit": "7.3.3"
   },
   "devDependencies": {
-    "typescript": "6.0.3",
-    "vitest": "4.1.9"
+    "typescript": "6.0.3"
   }
 }
