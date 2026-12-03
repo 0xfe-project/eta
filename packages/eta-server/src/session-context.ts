@@ -188,6 +188,12 @@ export async function attachSessionContext(
     // A boundary must survive even when it has no next sample or occurs between runs.
     return write(record());
   }
+  /**
+   * Since the last compaction, no assistant message has reported usage on the context it left: an
+   * assistant in the retained tail reported it on the history the compaction cut, so the count
+   * is taken from the text until a new answer measures it.
+   */
+  let sinceCompaction = false;
   function estimate() {
     const { provider, modelId } = session.config.model;
     const resolved = session.models.getModel(provider, modelId);
@@ -195,7 +201,10 @@ export async function attachSessionContext(
       resolved && !("assumedContextWindow" in resolved)
         ? (resolved.contextWindow ?? null)
         : null;
-    const used = estimateContextTokens(session.runner.getTranscript()).tokens;
+    const transcript = session.runner.getTranscript();
+    const used = sinceCompaction
+      ? transcript.reduce((sum, message) => sum + estimateTokens(message), 0)
+      : estimateContextTokens(transcript).tokens;
     const next: ContextReading = {
       ...reading,
       model: configuredModel,
@@ -403,19 +412,32 @@ export async function attachSessionContext(
         .reverse()
         .find((entry) => entry.type === "compaction")?.id ?? null;
     void invalidate("compacted", endedAt, configuredModel, endedAt);
+    // eta's own compaction left a transcript it can count: the ring lands on what is left now,
+    // rather than on nothing until the next answer.
+    if (source === "harness") {
+      sinceCompaction = true;
+      estimate();
+    }
   });
   if (source === "harness") {
     on("message:end", ({ message, runId }) => {
       if (active !== null && (!accepting || runId !== active)) return;
-      if (reading.reason === "model" || reading.reason === "compacted") {
+      if (
+        reading.reason === "model" ||
+        reading.reason === "compacted" ||
+        sinceCompaction
+      ) {
         if (
           active === null ||
           message.role !== "assistant" ||
           message.model !== session.config.model.modelId ||
           message.provider !== session.config.model.provider
-        )
+        ) {
+          if (sinceCompaction && reading.reason === null) estimate();
           return;
+        }
       }
+      sinceCompaction = false;
       estimate();
     });
   }

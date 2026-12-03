@@ -60,6 +60,7 @@ import { sessionStateKV } from "@eta/harness";
 import { Service } from "cordis";
 import { formatModelId, parseModelId } from "../model-id";
 import { firstHit, historyPageOf } from "../search";
+import { compactionState } from "../session-compaction";
 
 export {
   type PromptImage,
@@ -132,6 +133,7 @@ const WATCHED_EVENTS = [
   "task:removed",
   "compaction:start",
   "compaction:end",
+  "compaction:runtime",
   "retry:scheduled",
   "retry:end",
   "state:config-update",
@@ -346,6 +348,9 @@ export class SessionsService extends Service implements SessionsApi {
    */
   async compact(id: string, instructions?: string): Promise<CompactResult> {
     const { managed } = await this.open(id);
+    // One at a time: a second ask while the first is still folding would summarize a summary.
+    if (compactionState(managed.session)?.active)
+      throw new Error(`compaction_busy: session ${id} is already compacting`);
     if (managed.meta.runtime !== undefined) {
       const runtime = await this.manager.compactRuntime(managed);
       this.wire.pushNow(`sessions.${id}`);

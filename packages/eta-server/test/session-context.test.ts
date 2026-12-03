@@ -18,7 +18,7 @@ import { FileSessionStore, JOURNAL_FILE } from "../src/file-store";
 import { SessionManager } from "../src/manager";
 import { MemorySessionStore } from "../src/memory-store";
 
-it("estimates managed history against the resolved model and clears it at model and compaction boundaries", async () => {
+it("estimates managed history against the resolved model, clears it at a model boundary and recounts it after a compaction", async () => {
   const fake = fakeModels([]);
   const manager = new SessionManager({
     store: new MemorySessionStore(),
@@ -51,7 +51,14 @@ it("estimates managed history against the resolved model and clears it at model 
       reason: "manual",
       status: "completed",
     });
-    expect(reading()).toMatchObject({ reason: "compacted", compactedAt: 3 });
+    // eta's own compaction leaves a transcript it can count: the reading lands on it from the
+    // text, rather than waiting on the next answer.
+    expect(reading()).toMatchObject({
+      reason: null,
+      compactedAt: 3,
+      used: 16000,
+      window: 128000,
+    });
   } finally {
     await manager.closeAll();
   }

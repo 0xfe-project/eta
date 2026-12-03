@@ -12,6 +12,30 @@ export interface ContextReading {
   reason: ContextReason | null;
 }
 
+/** Why a compaction ran: someone asked, the history stopped fitting, or a request overflowed. */
+export type CompactionReason = "manual" | "threshold" | "overflow";
+
+/**
+ * Whether a session is folding its history right now, how the last time ended, and whether it
+ * can be asked to (the `compaction` section of a session's view). Both eta's own compaction and
+ * an external runtime's are told here; an older host has no such section.
+ */
+export interface SessionCompaction {
+  /** The compaction in flight, or null. */
+  active: { reason: CompactionReason; startedAt: number } | null;
+  /** How the last one ended, since the session opened. */
+  last: {
+    reason: CompactionReason;
+    status: "completed" | "declined" | "failed";
+    endedAt: number;
+    /** What the context held before it, where the compaction measured it. */
+    tokensBefore?: number;
+    error?: string;
+  } | null;
+  /** Whether `sessions.compact` can do anything here; `reason` says why not. */
+  manual: { supported: boolean; reason?: string };
+}
+
 const reasons = {
   unverified: [
     "Context reading has no reliable source",

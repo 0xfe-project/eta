@@ -60,6 +60,7 @@ import { parseModelId } from "./model-id";
 import { resolvePersona } from "./personas";
 import { runtimeIdlePolicyFromEnv } from "./runtime-idle";
 import { attachSessionContext } from "./session-context";
+import { attachSessionCompaction } from "./session-compaction";
 
 /**
  * Put tools on an open session, and make sure the model is offered them.
@@ -460,15 +461,41 @@ export class SessionManager {
   async compactRuntime(managed: ManagedSession): Promise<RuntimeCompaction> {
     const { id, runtime: runtimeId = "" } = managed.meta;
     const runtime = this.runtimeOf.get(id);
-    const result = (await runtime?.compact?.(
-      managed.session.kernel.config.get(),
-    )) ?? {
-      runtime: runtimeId,
-      outcome: "unsupported",
-    };
+    const emit = kernelEmit(managed.session.kernel.ctx);
+    const compact = runtime?.compact;
+    if (compact === undefined)
+      return { runtime: runtimeId, outcome: "unsupported" };
+    // Said before it is asked, so the session reads as compacting for as long as the runtime is.
+    emit("compaction:runtime", {
+      phase: "start",
+      reason: "manual",
+      at: Date.now(),
+    });
+    let result: RuntimeCompaction;
+    try {
+      result = await compact(managed.session.kernel.config.get());
+    } catch (error) {
+      result = {
+        runtime: runtimeId,
+        outcome: "failed",
+        reason: error instanceof Error ? error.message : String(error),
+      };
+    }
+    emit("compaction:runtime", {
+      phase: "end",
+      reason: "manual",
+      at: Date.now(),
+      status:
+        result.outcome === "completed"
+          ? "completed"
+          : result.outcome === "failed"
+            ? "failed"
+            : "declined",
+      ...(result.reason === undefined ? {} : { error: result.reason }),
+    });
     if (result.outcome === "completed" || result.outcome === "unconfirmed") {
       const at = Date.now();
-      kernelEmit(managed.session.kernel.ctx)("context:invalidated", {
+      emit("context:invalidated", {
         reason: "compacted",
         at,
         ...(result.outcome === "completed" ? { compactedAt: at } : {}),
@@ -624,6 +651,11 @@ export class SessionManager {
     const tools = this.sessionTools?.({ meta, session }) ?? [];
     registerSessionTools(session, tools);
     await attachSessionContext(session, meta, this.warn);
+    attachSessionCompaction(session, () =>
+      session.compaction === undefined
+        ? { supported: false, reason: "no summarizer is configured" }
+        : { supported: true },
+    );
     await this.sessionAttach?.({ meta, session });
     // A session the host opened is a session whose inbox becomes runs: the pump is what
     // decides that, and leaving it off would make "prompt a session nobody attached yet"
@@ -731,6 +763,14 @@ export class SessionManager {
       const hostTools = this.sessionTools?.({ meta, session }) ?? [];
       registerSessionTools(session, hostTools);
       setContextSession = await attachSessionContext(session, meta, this.warn);
+      attachSessionCompaction(
+        session,
+        () =>
+          runtime.manualCompaction?.() ??
+          (runtime.compact === undefined
+            ? { supported: false }
+            : { supported: true }),
+      );
       await this.sessionAttach?.({ meta, session });
       session.pump.start();
       tools.names = hostTools.map((tool) => tool.name);

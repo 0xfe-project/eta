@@ -2,6 +2,7 @@ import type {
   ContextReading,
   GenerationRate,
   MemberSpend,
+  SessionCompaction,
 } from "./context-usage";
 import type {
   AgentMessage,
@@ -147,6 +148,7 @@ export interface SessionViewSections {
   branch: { tipId: string | null; compactionEpoch: number };
   usage: Usage;
   context: ContextReading;
+  compaction: SessionCompaction;
   spend: MemberSpend;
   rate: GenerationRate | null;
   goal: GoalState | undefined;

@@ -33,6 +33,7 @@ import type {
   AgentMessage,
   AssistantMessage,
   AssistantMessageEvent,
+  KernelEvents,
   RunDelegateContext,
   Usage,
 } from "@eta/core";
@@ -119,6 +120,29 @@ interface PendingCall {
 }
 
 /** What the translator needs from the run: where to say things, and who is talking. */
+/**
+ * A runtime's own compaction, as the session is told it: it starts and ends inside the runtime,
+ * by the runtime's decision, unless a `/compact` (which the delegate tells itself) asked for it.
+ */
+export function runtimeCompaction(
+  event: Extract<Event, { kind: "compaction_started" | "compaction_ended" }>,
+): KernelEvents["compaction:runtime"] {
+  if (event.kind === "compaction_started")
+    return { phase: "start", reason: "threshold", at: event.receivedAt };
+  return {
+    phase: "end",
+    reason: "threshold",
+    at: event.receivedAt,
+    status:
+      event.outcome === "completed"
+        ? "completed"
+        : event.outcome === "failed"
+          ? "failed"
+          : "declined",
+    ...(event.reason === undefined ? {} : { error: event.reason }),
+  };
+}
+
 export interface TranslatorTarget {
   readonly runId: string;
   readonly emit: RunDelegateContext["emit"];
@@ -301,6 +325,7 @@ export class Translator {
       case "compaction_started":
       case "compaction_ended":
         this.#observe(event, null, null, "compacted");
+        this.#target.emit("compaction:runtime", runtimeCompaction(event));
         break;
       case "usage": {
         const context = event.usage.context;
