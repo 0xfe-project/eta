@@ -74,7 +74,7 @@ import {
 } from "@eta/runtime-kit";
 import { HostCalls } from "./host-calls";
 import { effortFor, listedEfforts } from "./models";
-import { Translator } from "./translate";
+import { runtimeCompaction, Translator } from "./translate";
 
 export interface OarDelegateOptions {
   runtime: RuntimeId;
@@ -454,6 +454,11 @@ export class OarDelegate implements RunDelegate {
       if (event.sessionId !== session.id || event.agentPath.length > 0) return;
       if (
         event.kind === "compaction_started" ||
+        event.kind === "compaction_ended"
+      )
+        emit("compaction:runtime", runtimeCompaction(event));
+      if (
+        event.kind === "compaction_started" ||
         event.kind === "compaction_ended" ||
         event.kind === "model"
       ) {
@@ -526,6 +531,20 @@ export class OarDelegate implements RunDelegate {
       });
     await this.#releasing;
     return true;
+  }
+
+  /** Whether this runtime declares a way to compact on demand; `reason` is its own word when not. */
+  manualCompaction(): { supported: boolean; reason?: string } {
+    const { runtime: id, catalog } = this.#options;
+    let declared: ReturnType<RuntimeCatalog["runtime"]>["manualCompaction"];
+    try {
+      declared = catalog.runtime(id).manualCompaction;
+    } catch {
+      return { supported: false };
+    }
+    return declared?.kind === "unsupported"
+      ? { supported: false, reason: declared.reason }
+      : { supported: true };
   }
 
   /**

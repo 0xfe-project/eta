@@ -11,14 +11,14 @@ import { join } from "node:path";
 import { displayContext } from "@eta/client-contracts";
 import { emptyUsage, kernelEmit, kernelOn, withUsageEvidence } from "@eta/core";
 import { setValue, value } from "@eta/core/storage";
-import { fakeModels } from "@eta/core/testing";
+import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { JsonlStorage } from "@eta/storage-jsonl";
 import { expect, it, vi } from "vitest";
 import { FileSessionStore, JOURNAL_FILE } from "../src/file-store";
 import { SessionManager } from "../src/manager";
 import { MemorySessionStore } from "../src/memory-store";
 
-it("estimates managed history against the resolved model and clears it at model and compaction boundaries", async () => {
+it("estimates managed history against the resolved model, clears it at a model boundary and recounts it after a compaction", async () => {
   const fake = fakeModels([]);
   const manager = new SessionManager({
     store: new MemorySessionStore(),
@@ -51,7 +51,58 @@ it("estimates managed history against the resolved model and clears it at model 
       reason: "manual",
       status: "completed",
     });
-    expect(reading()).toMatchObject({ reason: "compacted", compactedAt: 3 });
+    // eta's own compaction leaves a transcript it can count: the reading lands on it from the
+    // text, rather than waiting on the next answer.
+    expect(reading()).toMatchObject({
+      reason: null,
+      compactedAt: 3,
+      used: 16000,
+      window: 128000,
+    });
+  } finally {
+    await manager.closeAll();
+  }
+});
+
+it("counts the system prompt and tools back in after a compaction, not the messages alone", async () => {
+  const fake = fakeModels([]);
+  const manager = new SessionManager({
+    store: new MemorySessionStore(),
+    modelsFor: () => ({
+      ...fake,
+      getModel: (provider, id) => ({
+        ...fake.getModel(provider, id)!,
+        contextWindow: 128000,
+      }),
+    }),
+  });
+  try {
+    const { session } = await manager.create({
+      cwd: "/work",
+      model: "fake:fake-model",
+    });
+    // The provider measured 20,000 tokens for a history whose text is about 1,000: the rest is
+    // the system prompt and the tools.
+    session.runner.adoptTranscript([
+      { role: "user", content: "a".repeat(4000), timestamp: 1 },
+      assistantMessage({
+        content: [{ type: "text", text: "ok" }],
+        usage: { ...emptyUsage(), input: 20000 },
+      }),
+    ]);
+    const emit = kernelEmit(session.kernel.ctx);
+    emit("compaction:start", { runId: "r", reason: "manual", startedAt: 2 });
+    session.runner.replaceContext("s".repeat(400), { tokensBefore: 20000 });
+    emit("compaction:end", {
+      runId: "r",
+      endedAt: 3,
+      reason: "manual",
+      status: "completed",
+    });
+    const used = (session.view.snapshot().sections.context as ContextReading)
+      .used!;
+    expect(used).toBeGreaterThan(19000);
+    expect(used).toBeLessThan(20000);
   } finally {
     await manager.closeAll();
   }

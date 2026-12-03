@@ -1,8 +1,10 @@
 import type {
+  CompactResult,
   ConversationInfo,
   GenerationRate,
   MemberSpend,
   MemberView,
+  SessionCompaction,
 } from "@eta/client-contracts";
 import { displaySpend } from "@eta/client-contracts";
 import { effect, reduceMotion, signal, untracked, View } from "nsh";
@@ -15,18 +17,30 @@ import {
   row,
 } from "../../components";
 import { AgentFace } from "../../components/agent-face";
-import { ContextRing, useContextUsage } from "../../components/context-ring";
+import {
+  ContextRing,
+  useCompaction,
+  useContextUsage,
+} from "../../components/context-ring";
 import { hint } from "../../components/controls";
 import { EmptyState } from "../../components/empty-state";
 import { fade, motion, passing } from "../../components/motion";
 import { RollingNumber } from "../../components/rolling-number";
 import { StatusDot } from "../../components/status-dot";
+import { showToast } from "../../components/toast";
 import { avatar, icon, sizes, space } from "../../components/tokens";
 import { formatLocale, uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { problemText } from "../../services/problem-text";
 import { activeReply, memberStatus } from "./member-status";
 import { MemberStepsLedger, MemberStepsToggle } from "./member-steps";
 import { SocialAccounts } from "./social-accounts";
+
+/**
+ * How long a compaction someone asked for is waited for: a summary takes a model call, and an
+ * external runtime is given nine minutes (the host's own wait) to say it is done.
+ */
+const COMPACT_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** The bar atop the member list. */
 
@@ -42,6 +56,70 @@ export function ConversationMembers(props: {
 }) {
   const host = useHost();
   const c = colors();
+  /** Sessions asked to compact whose host has not said so yet: one press, one compaction. */
+  const asked = signal<Record<string, boolean>>({});
+  function compact(session: string, name: string) {
+    if (untracked(asked)[session]) return;
+    asked.update((all) => ({ ...all, [session]: true }));
+    void host
+      .call<CompactResult>(
+        "sessions",
+        "compact",
+        { session },
+        { timeoutMs: COMPACT_TIMEOUT_MS },
+      )
+      .then((result) => showToast(compactNote(result, name, session)))
+      .catch((problem: unknown) =>
+        showToast({
+          title: uiText("compactFailed", { name }),
+          body: problemText(problem),
+          tone: "red",
+        }),
+      )
+      .finally(() => asked.update(({ [session]: _done, ...rest }) => rest));
+  }
+  /** What became of a compaction someone asked for, as a toast. */
+  function compactNote(result: CompactResult, name: string, session: string) {
+    if (result.compacted)
+      return { title: uiText("compactDone", { name }), tone: "green" as const };
+    const runtime = result.runtime;
+    const failed = (reason?: string) => ({
+      title: uiText("compactFailed", { name }),
+      ...(reason ? { body: reason } : {}),
+      tone: "red" as const,
+    });
+    switch (runtime?.outcome) {
+      case "busy":
+        return {
+          title: uiText("compactBusy", { name }),
+          tone: "warning" as const,
+        };
+      case "unsupported":
+        return {
+          title: uiText("compactUnsupportedBody", { runtime: runtime.runtime }),
+          tone: "warning" as const,
+        };
+      case "aborted":
+        return { title: uiText("compactStopped"), tone: "warning" as const };
+      case "unconfirmed":
+        return {
+          title: uiText("compactUnconfirmed", { runtime: runtime.runtime }),
+          tone: "warning" as const,
+        };
+      case "failed":
+        return failed(runtime.reason);
+      case "empty":
+        return { title: uiText("compactNothing"), tone: "blue" as const };
+    }
+    // eta's own: the session says whether the summary failed or there was nothing to fold.
+    const last = host.section<SessionCompaction>(
+      `sessions.${session}`,
+      "compaction",
+    )?.last;
+    return last?.status === "failed"
+      ? failed(last.error)
+      : { title: uiText("compactNothing"), tone: "blue" as const };
+  }
   return (
     <>
       <View
@@ -95,142 +173,186 @@ export function ConversationMembers(props: {
         />
       </If>
       <Each of={props.members} key={(entry) => entry.agentId}>
-        {(entry) => (
-          <View style={{ borderBottomWidth: 1, borderColor: c().border }}>
-            <View
-              style={{
-                ...row,
-                paddingVertical: space[8],
-                paddingHorizontal: space[12],
-                gap: space[8],
-              }}
-            >
-              <MemberFace
-                agentId={entry().agentId}
-                session={entry().sessionId}
-              />
-              <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                <View style={{ ...row, gap: space[4], minWidth: 0 }}>
-                  <Label lines={1} style={{ flexShrink: 1, minWidth: 0 }}>
-                    {host.agent(entry().agentId)?.name ?? uiText("agent")}
-                  </Label>
-                  <StatusDot
-                    color={activeReply(entry().status) ? c().blue : c().muted}
-                    opacity={activeReply(entry().status) ? 1 : 0.4}
-                  />
-                  <Label
-                    variant="caption"
-                    tone="muted"
-                    lines={1}
-                    style={{ flexShrink: 1, minWidth: 0 }}
-                  >
-                    {memberStatus(entry().status)}
-                  </Label>
+        {(entry) => {
+          const compaction = useCompaction(() => entry().sessionId);
+          const compacting = () =>
+            Boolean(compaction()?.active) ||
+            asked()[entry().sessionId ?? ""] === true;
+          const name = () =>
+            host.agent(entry().agentId)?.name ?? uiText("agent");
+          return (
+            <View style={{ borderBottomWidth: 1, borderColor: c().border }}>
+              <View
+                style={{
+                  ...row,
+                  paddingVertical: space[8],
+                  paddingHorizontal: space[12],
+                  gap: space[8],
+                }}
+              >
+                <MemberFace
+                  agentId={entry().agentId}
+                  session={entry().sessionId}
+                  compacting={compacting()}
+                />
+                <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                  <View style={{ ...row, gap: space[4], minWidth: 0 }}>
+                    <Label lines={1} style={{ flexShrink: 1, minWidth: 0 }}>
+                      {host.agent(entry().agentId)?.name ?? uiText("agent")}
+                    </Label>
+                    <StatusDot
+                      color={
+                        activeReply(entry().status) || compacting()
+                          ? c().blue
+                          : c().muted
+                      }
+                      opacity={
+                        activeReply(entry().status) || compacting() ? 1 : 0.4
+                      }
+                    />
+                    <Label
+                      variant="caption"
+                      tone="muted"
+                      lines={1}
+                      style={{ flexShrink: 1, minWidth: 0 }}
+                    >
+                      {memberStatus(entry().status, compacting())}
+                    </Label>
+                    <If
+                      when={
+                        entry().status === "working" && !compacting()
+                          ? entry().sessionId
+                          : null
+                      }
+                    >
+                      {(session) => <MemberRate session={session()} />}
+                    </If>
+                  </View>
                   <If
-                    when={
-                      entry().status === "working" ? entry().sessionId : null
+                    when={entry().sessionId}
+                    else={
+                      <Label variant="caption" tone="muted" lines={1}>
+                        {uiText("memberNoConversation")}
+                      </Label>
                     }
                   >
-                    {(session) => <MemberRate session={session()} />}
-                  </If>
-                </View>
-                <If
-                  when={entry().sessionId}
-                  else={
-                    <Label variant="caption" tone="muted" lines={1}>
-                      {uiText("memberNoConversation")}
-                    </Label>
-                  }
-                >
-                  {(session) => (
-                    <MemberStats
-                      session={session()}
-                      model={host.agent(entry().agentId)?.model}
-                    />
-                  )}
-                </If>
-              </View>
-              <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-                <If when={entry().sessionId}>
-                  {(session) => (
-                    <>
-                      <MemberStepsToggle
-                        session={session()}
-                        open={props.expandedSession === session()}
-                        onToggle={() => props.onToggleSteps(session())}
-                      />
-                      <Button
-                        label={uiText("inspectRun")}
-                        onPress={() =>
-                          props.onInspect({
-                            id: entry().agentId,
-                            session: session(),
-                          })
-                        }
-                      />
-                    </>
-                  )}
-                </If>
-                <ActionMenu
-                  label={uiText("memberActions", {
-                    name: host.agent(entry().agentId)?.name ?? uiText("agent"),
-                  })}
-                  triggerStyle={{
-                    minWidth: icon.md,
-                    width: icon.md,
-                    height: space[24],
-                    paddingHorizontal: 0,
-                  }}
-                >
-                  <If when={props.group && props.info}>
-                    <ActionItem
-                      label={uiText("makeSteward")}
-                      disabled={
-                        props.info?.stewardId === entry().agentId ||
-                        props.info?.archived
-                      }
-                      onSelect={() =>
-                        void host.action(() =>
-                          host.call("conversations", "setSteward", {
-                            conversationId: props.info!.id,
-                            agentId: entry().agentId,
-                          }),
-                        )
-                      }
-                    />
-                    <ActionItem
-                      label={uiText("removeMember")}
-                      disabled={
-                        props.members.length <= 1 || props.info?.archived
-                      }
-                      onSelect={() => props.onRemove(entry().agentId)}
-                    />
-                  </If>
-                  <If when={entry().sessionId}>
                     {(session) => (
-                      <ActionItem
-                        label={uiText("inspectRun")}
-                        onSelect={() =>
-                          props.onInspect({
-                            id: entry().agentId,
-                            session: session(),
-                          })
-                        }
+                      <MemberStats
+                        session={session()}
+                        model={host.agent(entry().agentId)?.model}
+                        compacting={compacting()}
                       />
                     )}
                   </If>
-                </ActionMenu>
+                </View>
+                <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+                  <If when={entry().sessionId}>
+                    {(session) => (
+                      <>
+                        <MemberStepsToggle
+                          session={session()}
+                          open={props.expandedSession === session()}
+                          onToggle={() => props.onToggleSteps(session())}
+                        />
+                        <Button
+                          label={uiText("inspectRun")}
+                          onPress={() =>
+                            props.onInspect({
+                              id: entry().agentId,
+                              session: session(),
+                            })
+                          }
+                        />
+                      </>
+                    )}
+                  </If>
+                  <ActionMenu
+                    label={uiText("memberActions", {
+                      name:
+                        host.agent(entry().agentId)?.name ?? uiText("agent"),
+                    })}
+                    triggerStyle={{
+                      minWidth: icon.md,
+                      width: icon.md,
+                      height: space[24],
+                      paddingHorizontal: 0,
+                    }}
+                  >
+                    <If when={props.group && props.info}>
+                      <ActionItem
+                        label={uiText("makeSteward")}
+                        disabled={
+                          props.info?.stewardId === entry().agentId ||
+                          props.info?.archived
+                        }
+                        onSelect={() =>
+                          void host.action(() =>
+                            host.call("conversations", "setSteward", {
+                              conversationId: props.info!.id,
+                              agentId: entry().agentId,
+                            }),
+                          )
+                        }
+                      />
+                      <ActionItem
+                        label={uiText("removeMember")}
+                        disabled={
+                          props.members.length <= 1 || props.info?.archived
+                        }
+                        onSelect={() => props.onRemove(entry().agentId)}
+                      />
+                    </If>
+                    <If when={entry().sessionId}>
+                      {(session) => (
+                        <>
+                          <ActionItem
+                            label={uiText("inspectRun")}
+                            onSelect={() =>
+                              props.onInspect({
+                                id: entry().agentId,
+                                session: session(),
+                              })
+                            }
+                          />
+                          <ActionItem
+                            label={
+                              compacting()
+                                ? uiText("compactingContext")
+                                : uiText("compactContext")
+                            }
+                            detail={
+                              compacting()
+                                ? undefined
+                                : compaction()?.manual.supported === false
+                                  ? uiText("compactUnsupported")
+                                  : activeReply(entry().status)
+                                    ? uiText("compactWhenIdle")
+                                    : undefined
+                            }
+                            disabled={
+                              compacting() ||
+                              compaction()?.manual.supported === false ||
+                              activeReply(entry().status)
+                            }
+                            onSelect={() => compact(session(), name())}
+                          />
+                        </>
+                      )}
+                    </If>
+                  </ActionMenu>
+                </View>
               </View>
+              <If
+                when={
+                  entry().sessionId &&
+                  props.expandedSession === entry().sessionId
+                }
+              >
+                <MemberStepsLedger session={entry().sessionId!} />
+              </If>
             </View>
-            <If
-              when={
-                entry().sessionId && props.expandedSession === entry().sessionId
-              }
-            >
-              <MemberStepsLedger session={entry().sessionId!} />
-            </If>
-          </View>
-        )}
+          );
+        }}
       </Each>
       <If when={props.info?.id}>
         {(id) => (
@@ -248,7 +370,11 @@ export function ConversationMembers(props: {
  * A member's face in a fixed slot, the ring's size, ringed by how full its context is. A member with no
  * session yet has nothing to measure, so it is the face alone, in the same slot.
  */
-function MemberFace(props: { agentId: string; session: string | null }) {
+function MemberFace(props: {
+  agentId: string;
+  session: string | null;
+  compacting: boolean;
+}) {
   const usage = useContextUsage(() => props.session ?? undefined);
   return (
     <If
@@ -267,7 +393,7 @@ function MemberFace(props: { agentId: string; session: string | null }) {
         </View>
       }
     >
-      <ContextRing usage={usage} size={avatar.xl}>
+      <ContextRing usage={usage} size={avatar.xl} compacting={props.compacting}>
         <AgentFace id={props.agentId} size={avatar.md} />
       </ContextRing>
     </If>
@@ -357,11 +483,17 @@ function MemberRate(props: { session: string }) {
  * tokens and the tool count. The model is a name, not a count, and the one field that can run
  * longer than the row, so it is the line's tooltip (as in the web sidebar's inline stats).
  */
-function MemberStats(props: { session: string; model?: string | null }) {
+function MemberStats(props: {
+  session: string;
+  model?: string | null;
+  /** While it compacts the host has no reading to give: the status says why, not "N/A". */
+  compacting?: boolean;
+}) {
   const host = useHost();
   const c = colors();
   const target = () => `sessions.${props.session}`;
-  const context = useContextUsage(() => props.session);
+  const reading = useContextUsage(() => props.session);
+  const context = () => (props.compacting ? undefined : reading());
   const spend = (key: keyof MemberSpend) =>
     displaySpend(
       host.section<MemberSpend>(target(), "spend")?.[key],
