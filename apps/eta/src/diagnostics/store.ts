@@ -13,6 +13,7 @@ import type {
   LogLevel,
   LogPage,
   LogQuery,
+  PreviousEnd,
   ProblemGroup,
   RunPage,
   SpanKind,
@@ -216,6 +217,8 @@ export class DiagnosticsStore {
   #closed = false;
   /** Which process is writing, while it has not said that it stops. */
   #process: string | undefined;
+  #startedAt = Date.now();
+  #previous: PreviousEnd | null = null;
 
   constructor(path: string, now: () => number = Date.now) {
     this.#now = now;
@@ -277,8 +280,20 @@ export class DiagnosticsStore {
       undefined,
   ): boolean {
     let unclean = false;
+    this.#startedAt = Date.now();
     this.#guard(() => {
       const before = this.#meta("process");
+      const stopped = this.#db
+        .query<{ at: number }, []>(
+          "SELECT at FROM log WHERE source = 'host' AND message LIKE 'stopped%' ORDER BY id DESC LIMIT 1",
+        )
+        .get();
+      this.#previous =
+        before === undefined
+          ? stopped === null
+            ? null
+            : { kind: "stopped", at: stopped.at }
+          : null;
       this.#process = randomUUID();
       this.#setMeta("process", this.#process);
       if (before !== undefined) {
@@ -289,6 +304,7 @@ export class DiagnosticsStore {
           )
           .get();
         const alive = this.#lastAlive();
+        this.#previous = { kind: "unclean", at: alive?.at ?? last?.at ?? null };
         const report =
           alive === undefined ? undefined : crashReport(alive.pid, alive.at);
         this.log({
@@ -621,6 +637,11 @@ export class DiagnosticsStore {
   /** `text` without the credentials the host knows, or that look like one: for text kept elsewhere. */
   scrub(text: string): string {
     return scrub(text, this.#secrets());
+  }
+
+  /** When this run began writing here, and how the one before ended (`begin`). */
+  run(): { startedAt: number; previous: PreviousEnd | null } {
+    return { startedAt: this.#startedAt, previous: this.#previous };
   }
 
   /** Read anew each time; the ones known so far once the host's database has closed. */

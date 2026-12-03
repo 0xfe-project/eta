@@ -33,6 +33,7 @@ export interface DiagnosticsPluginDeps {
   dataDir: string;
   /** What a copied report says about the host. */
   about: () => string[];
+  version: string;
 }
 
 function queryOf(args: Args): LogQuery {
@@ -127,6 +128,7 @@ export function diagnosticsPlugin(
             headers: exporter.headerNames,
           }),
           status: (): DiagnosticsStatus => ({
+            host: { version: deps.version, ...store.run() },
             lastLogId: store.lastId("log"),
             lastSpanId: store.lastId("span"),
             errors: store.errorsSince(Date.now() - DAY_MS),

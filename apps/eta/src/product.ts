@@ -2263,6 +2263,7 @@ export function createProduct(options: {
             store: diagnostics,
             exporter,
             dataDir,
+            version: VERSION,
             about: () => [
               VERSION_LINE,
               `${platform()} ${release()} ${arch()}, Bun ${Bun.version}`,

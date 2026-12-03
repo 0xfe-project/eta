@@ -116,7 +116,26 @@ export interface DiagnosticsSettings {
 }
 
 /** The `status` section. */
+/** How the host before this one ended, as the next start found it. */
+export interface PreviousEnd {
+  /** `stopped`: asked to and did. `unclean`: killed, crashed, or the machine went down. */
+  kind: "stopped" | "unclean";
+  /** When it stopped, or was last seen alive; null when nothing says. */
+  at: number | null;
+}
+
+/** The host this panel looks at. */
+export interface HostRun {
+  version: string;
+  /** When this run of the host started, epoch milliseconds. */
+  startedAt: number;
+  /** Null for a host that has no record of one before it. */
+  previous: PreviousEnd | null;
+}
+
 export interface DiagnosticsStatus {
+  /** Absent on a host older than it. */
+  host?: HostRun;
   /** The newest entry and span, which move when there is something new to read. */
   lastLogId: number;
   lastSpanId: number;
