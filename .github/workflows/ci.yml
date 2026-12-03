@@ -1,11 +1,11 @@
 # Full verification (`bun run check:affected`), for every pull request and every
-# push to main; the local `pre-commit` hook only formats staged files with dprint.
+# push to main; the local `pre-commit` hook only formats staged files with oxfmt.
 # Releases (`release.yml`, `release-desktop.yml`) and Nightly (`nightly.yml`) invoke it
 # via `workflow_call` (`all: true`, and `force: true` for Nightly).
 #
 # Each OS runs as a single unsharded job driving Turborepo directly (`--continue`) so
 # every failing package/task reports in one run without duplicate checkouts/installs.
-# The static tasks (typecheck, lint, knip) are platform-independent and run on Linux
+# The static tasks (format, typecheck, lint, knip) are platform-independent and run on Linux
 # only; build and the tests run on every OS.
 name: CI
 
@@ -179,7 +179,7 @@ jobs:
               "- OS matrix: " + include.map((m) => q + m.name + q).join(", "),
               "- Flags: " + q + "has_tasks=" + hasTasks + q + ", " + q + "has_client=" + hasClient + q + ", " + q + "has_meta=" + hasMeta + q,
               "- Planned tasks (" + taskIds.length + "):",
-              ...(hasTasks ? taskIds.map((id) => "  - " + q + id + q) : ["  - _None (dprint + meta checks only)_"]),
+              ...(hasTasks ? taskIds.map((id) => "  - " + q + id + q) : ["  - _None (oxfmt + meta checks only)_"]),
               "",
             ].join("\n");
             appendFileSync(process.env.GITHUB_STEP_SUMMARY!, summary);
@@ -215,6 +215,9 @@ jobs:
         with:
           node-version-file: .node-version
 
+      - name: Set up Xmas.JS
+        uses: ./.github/actions/setup-xmas
+
       - name: Prepare
         id: prepare
         uses: ./.github/actions/prepare
@@ -224,6 +227,10 @@ jobs:
       - name: Set up nsh
         if: needs.plan.outputs.has_client == 'true'
         uses: ./.github/actions/setup-nsh
+
+      - name: Check formatting (oxfmt)
+        if: matrix.os == 'ubuntu-latest'
+        run: xmas scripts/format.ts --check
 
       - name: Use long temp path on Windows
         if: runner.os == 'Windows'
