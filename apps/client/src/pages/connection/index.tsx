@@ -145,7 +145,9 @@ export function Connection(props: {
             ? "connectDatabaseMigration"
             : databaseKind() === "disk"
               ? "connectDatabaseDisk"
-              : "connectDatabaseDamaged",
+              : databaseKind() === "rolledback"
+                ? "connectDatabaseRolledBack"
+                : "connectDatabaseDamaged",
         ),
       ];
     return next && next !== "token"
