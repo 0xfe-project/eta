@@ -1,3 +1,4 @@
+import type { SessionCompaction } from "@eta/client-contracts";
 /**
  * The bundled `sessions` plugin (S11).
  *
@@ -11,7 +12,6 @@
  * state sender and the sink — the same three doors a client uses.
  */
 import type { ServerFrame, StateSnapshot } from "@eta/client-wire-proto";
-import type { SessionCompaction } from "@eta/client-contracts";
 import type { CompactionSummarizer, KernelEvents } from "@eta/core";
 import type { SessionRuntime, SessionRuntimes } from "../src/runtimes";
 import { DEFAULT_COMPACTION_SETTINGS, kernelEmit, kernelOn } from "@eta/core";
@@ -623,7 +623,6 @@ describe("what a client sees of a compaction", () => {
   it("tells a runtime's compaction too: around a /compact, and when the runtime starts one itself", async () => {
     let release: () => void = () => undefined;
     const held = new Promise<void>((resolve) => (release = resolve));
-    let emit: ((event: KernelEvents["compaction:runtime"]) => void) | undefined;
     const runtimes: SessionRuntimes = {
       open: () => ({
         models: { getModel: () => undefined } as never,
@@ -649,7 +648,7 @@ describe("what a client sees of a compaction", () => {
     kernelOn(managed.session.kernel.ctx)("compaction:runtime", (event) =>
       told.push(event),
     );
-    emit = (event) =>
+    const emit = (event: KernelEvents["compaction:runtime"]) =>
       kernelEmit(managed.session.kernel.ctx)("compaction:runtime", event);
 
     const compacting = h.call("sessions", "compact", { session });

@@ -59,8 +59,8 @@ import { forkWrites } from "./fork";
 import { parseModelId } from "./model-id";
 import { resolvePersona } from "./personas";
 import { runtimeIdlePolicyFromEnv } from "./runtime-idle";
-import { attachSessionContext } from "./session-context";
 import { attachSessionCompaction } from "./session-compaction";
+import { attachSessionContext } from "./session-context";
 
 /**
  * Put tools on an open session, and make sure the model is offered them.
