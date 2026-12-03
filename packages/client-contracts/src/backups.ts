@@ -61,6 +61,8 @@ export type CheckResult =
 
 /** What `space` answers: the data directory, each entry at its top level. */
 export interface DataSpace {
+  /** When it was measured, epoch milliseconds. */
+  at: number;
   total: number;
   /** Biggest first. */
   entries: { name: string; bytes: number }[];

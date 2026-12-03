@@ -37,12 +37,13 @@ export class DatabaseFailure extends Error {
     this.backup = options.backup;
   }
 
-  /** The line the host ends with. */
-  statusLine(): string {
+  /** The line the host ends with; `program` is how to run it from a terminal (`program.ts`). */
+  statusLine(program?: string): string {
     return JSON.stringify({
       failure: "database",
       kind: this.kind,
       detail: this.message,
+      ...(program === undefined ? {} : { program }),
       ...(this.migration === undefined ? {} : { migration: this.migration }),
       ...(this.backup === undefined ? {} : { backup: this.backup }),
     });

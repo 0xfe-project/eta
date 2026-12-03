@@ -27,6 +27,7 @@ import {
   setBackupSettings,
 } from "./backups";
 import { checkDatabaseIfDue, checkedAt, noteChecked } from "./database-failure";
+import { hostProgram } from "./program";
 import { listResets, removeReset } from "./reset";
 import { Args, productPlugin, publish } from "./wire";
 
@@ -58,6 +59,7 @@ export async function spaceOf(dataDir: string): Promise<DataSpace> {
   );
   entries.sort((a, b) => b.bytes - a.bytes);
   return {
+    at: Date.now(),
     total: entries.reduce((sum, { bytes }) => sum + bytes, 0),
     entries,
   };
@@ -89,15 +91,32 @@ function settingsOf(args: Args): Partial<BackupSettings> {
 
 export function dataPlugin(deps: DataPluginDeps, applied: () => void) {
   const { dataDir, db, settings, version } = deps;
+  const program = hostProgram();
   return productPlugin(
     "data",
     ({ wire }) => {
       const changed = () => wire.pushNow("data");
+      // Measuring walks the whole data directory, worktrees and all, so it is kept, and asked
+      // for again only when someone does.
+      let space: DataSpace | null = null;
+      let measuring: Promise<DataSpace> | undefined;
+      const measure = (): Promise<DataSpace> =>
+        (measuring ??= spaceOf(dataDir)
+          .then((measured) => {
+            space = measured;
+            changed();
+            return measured;
+          })
+          .finally(() => {
+            measuring = undefined;
+          }));
       const offs = [
         publish(wire, "data", {
           backups: (): DataBackups => backupsOf(dataDir),
           settings: (): BackupSettings => backupSettings(settings),
           check: (): DatabaseCheck => ({ at: checkedAt(db) ?? null }),
+          space: (): DataSpace | null => space,
+          program: (): string => program,
         }),
         wire.handle("data", "backupNow", () => {
           const made = backupDatabase(dataDir, "manual", version);
@@ -120,7 +139,7 @@ export function dataPlugin(deps: DataPluginDeps, applied: () => void) {
           return { result: next };
         }),
         wire.handle("data", "space", async () => ({
-          result: await spaceOf(dataDir),
+          result: await measure(),
         })),
         wire.handle("data", "check", (): { result: CheckResult } => {
           const now = Date.now();
