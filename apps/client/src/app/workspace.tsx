@@ -9,6 +9,7 @@ import type { Layout } from "../components";
 import type { MotionFrom } from "../components/motion";
 import type { Flavor, PaletteId } from "../components/palettes";
 import type { Page } from "../navigation/routes";
+import type { OnboardingStep } from "../pages/onboarding/record";
 import type { PluginsTab } from "../pages/plugins/plugins";
 import type { ChatWidth, Theme } from "../pages/settings/appearance";
 import type { SettingsSection } from "../pages/settings/overview";
@@ -42,6 +43,7 @@ import { More } from "../pages/more";
 import { NewConversation } from "../pages/new-conversation";
 import { Onboard } from "../pages/onboarding";
 import { PhoneHostSetup } from "../pages/onboarding/phone-host-setup";
+import { readOnboarded, saveOnboarded } from "../pages/onboarding/record";
 import { Plugins } from "../pages/plugins/plugins";
 import { Routines } from "../pages/routines/routines";
 import { Settings } from "../pages/settings/settings";
@@ -210,7 +212,16 @@ export function Workspace(props: {
   });
   const newTask = signal(false);
   const setup = signal(start.page === "onboard");
+  /** The onboarding steps this device has been through; null until read. */
+  const onboarded = signal<OnboardingStep[] | undefined | null>(null);
+  void readOnboarded().then(onboarded.set);
   let checkedSetup = false;
+  /** Leaves the onboarding, finished or skipped: it does not open by itself again. */
+  function leaveSetup() {
+    saveOnboarded();
+    setup.set(false);
+    link("chat");
+  }
   const models = useModels();
   const phoneTabs = () => phone() && !keyboardShown();
   const localDismissedPhoneSetup = signal<string | undefined>(undefined);
@@ -293,8 +304,7 @@ export function Workspace(props: {
             back();
             break;
           case "leave-onboarding":
-            setup.set(false);
-            link("chat");
+            leaveSetup();
             break;
           case "exit-app":
             BackHandler.exitApp();
@@ -435,6 +445,7 @@ export function Workspace(props: {
     const providers = host.section<ProvidersView>("providers", "config");
     if (
       !checkedSetup &&
+      onboarded() !== null &&
       providers &&
       host.state().targets.agents &&
       host.state().status === "open"
@@ -442,6 +453,7 @@ export function Workspace(props: {
       checkedSetup = true;
       if (
         start.page === "chat" &&
+        !onboarded() &&
         !phone() &&
         !host.people().length &&
         !host.conversations().some((item) => item.kind === "group")
@@ -732,13 +744,7 @@ export function Workspace(props: {
         />
       </If>
       <If when={setup()}>
-        <Onboard
-          phone={phone()}
-          onClose={() => {
-            setup.set(false);
-            link("chat");
-          }}
-        />
+        <Onboard phone={phone()} onClose={leaveSetup} />
       </If>
       <If
         when={

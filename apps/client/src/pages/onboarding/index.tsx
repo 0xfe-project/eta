@@ -502,6 +502,16 @@ export function Onboard(props: { phone: boolean; onClose: () => void }) {
                       .join(" · ")}
               </Label>
             </If>
+            <If when={step() < 3}>
+              <Button
+                label={uiText("skip")}
+                tone="ghost"
+                size={props.phone ? phoneButton : undefined}
+                disabled={working()}
+                onPress={props.onClose}
+                style={footerButton(working())}
+              />
+            </If>
             <If when={step() === 0}>
               <Button
                 label={uiText("getStarted")}
