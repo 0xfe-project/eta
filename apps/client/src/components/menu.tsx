@@ -1,4 +1,5 @@
 import type { JSX, ViewStyle } from "nsh";
+import type { Placement } from "nsh/base";
 import type { Layout } from "./theme";
 import { context, platform, reduceMotion, safeArea, signal, View } from "nsh";
 import { Menu, MenuItem, MenuSeparator, Popover, Sheet } from "nsh/base";
@@ -14,6 +15,11 @@ import { space } from "./tokens";
 const grabberWidth = 36;
 /** How much of the screen a phone's menu sheet may take. */
 const sheetMaxHeight = "80%";
+/**
+ * How far a popup stays from the window edge. NSH's menu default is none, so an
+ * upward menu sits on the top edge and the first row's glyphs are cut off.
+ */
+const popupMargin = space[8];
 
 /** How a menu shows: a sheet at the bottom of the screen, or a popup at its trigger. */
 export type MenuPresentation = "sheet" | "popup";
@@ -149,8 +155,20 @@ export function MenuFrame(props: {
   const close = () => change(false);
   const surfaceInsets = screenInsets();
   const bottomInset = () => Math.max(safeArea().bottom, surfaceInsets().bottom);
-  // A popup grows out of its trigger's corner and goes back into it.
-  const rise = () => menuMotion(props.align ?? "start", reduceMotion());
+  // At least `popupMargin` from the window, even when a caller asks for less.
+  const edge = () => Math.max(props.margin ?? popupMargin, popupMargin);
+  const room = signal<number | undefined>(undefined);
+  const placed = signal<Placement>("bottom");
+  const place = (event: {
+    placement: Placement;
+    available: { height: number };
+  }) => {
+    room.set(event.available.height);
+    placed.set(event.placement);
+  };
+  // A popup grows out of the trigger's corner on the side it actually opened.
+  const rise = () =>
+    menuMotion(props.align ?? "start", reduceMotion(), placed());
   const sheetStyle = (): ViewStyle => {
     const baseBottom =
       typeof props.sheetStyle?.paddingBottom === "number"
@@ -165,8 +183,6 @@ export function MenuFrame(props: {
       paddingBottom: baseBottom + bottomInset(),
     };
   };
-  // The popover's rows scroll within the room on its side, as a menu's do.
-  const room = signal<number | undefined>(undefined);
   const contentBody = (native: boolean) => (
     <>
       <If when={sheet()}>
@@ -191,9 +207,10 @@ export function MenuFrame(props: {
       placement="bottom"
       align={props.align ?? "start"}
       offset={props.offset ?? 3}
-      margin={props.margin}
+      margin={edge()}
       open={props.disabled ? false : props.open}
       onOpenChange={(event) => change(event.open)}
+      onPosition={place}
       popupStyle={
         sheet() ? sheetStyle() : { ...props.popupStyle, ...rise().style }
       }
@@ -202,7 +219,15 @@ export function MenuFrame(props: {
       backdropStyle={{ backgroundColor: c().sheetScrim }}
       trigger={props.trigger}
     >
-      {content(true)}
+      {/* NSH's own menu scroll has no bar. This one is bounded by the room
+          on the side the menu opened, and its bar shows while it scrolls. */}
+      <SmoothScroll
+        testID="menu-scroll"
+        scrollbar={true}
+        style={{ maxHeight: room(), flexShrink: 1 }}
+      >
+        {content(true)}
+      </SmoothScroll>
     </Menu>
   );
   const viaPopover = () => (
@@ -211,10 +236,10 @@ export function MenuFrame(props: {
         placement="bottom"
         align={props.align ?? "start"}
         offset={props.offset ?? 3}
-        margin={props.margin ?? 8}
+        margin={edge()}
         open={opened()}
         onOpenChange={(event) => change(event.open)}
-        onPosition={(event) => room.set(event.available.height)}
+        onPosition={place}
         popupStyle={{ ...props.popupStyle, ...rise().style }}
         popupStartingStyle={rise().starting}
         popupEndingStyle={rise().ending}
