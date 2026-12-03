@@ -68,7 +68,7 @@ function Line(props: {
       }}
     >
       <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-        <Label lines={1}>{props.title}</Label>
+        <Label>{props.title}</Label>
         <If when={props.detail}>
           <Label variant="small" tone={props.tone ?? "muted"} lines={2}>
             {props.detail}
