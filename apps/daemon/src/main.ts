@@ -12,9 +12,10 @@ import { parseArgs } from "node:util";
  *   eta-daemon run                           serve the primary (the default)
  *   eta-daemon install-service               run at login as a systemd user unit or launchd agent
  *   eta-daemon uninstall-service
- *   eta-daemon version                       print the build
+ *   eta-daemon version | --version           print the build
+ *   eta-daemon --help                        print this
  *
- * One file once built (`bun build --compile`): the sessions, their journals and the one
+ * One file once built (JS bundle + Xmas.JS XMASPKG): the sessions, their journals and the one
  * credential live in `$HOME/.eta/daemon`. There is no web, no database and no provider
  * configuration here: models and product tools are the primary's.
  *
@@ -40,25 +41,65 @@ import { serviceManager } from "./service-manager";
 import { RESTART_EXIT, settleUpgrade, upgrade } from "./upgrade";
 import { VERSION } from "./version";
 
+const RUNTIME_BINS = new Set(["bun", "node", "xmas"]);
+
+function isCompiledBinary(execPath: string = process.execPath): boolean {
+  const name = basename(execPath.replaceAll("\\", "/")).toLowerCase();
+  const bin = name.endsWith(".exe") ? name.slice(0, -4) : name;
+  return !RUNTIME_BINS.has(bin);
+}
+
+/**
+ * In Xmas.JS `XMASPKG` mode `pack.rs` runs `main.js` without inserting `"main.js"` at `argv[1]`,
+ * so user CLI flags start at `argv[1]` instead of `argv[2]`.
+ */
+function cliArgs(): string[] {
+  if (!isCompiledBinary()) return process.argv.slice(2);
+  const first = process.argv[1];
+  if (first === undefined) return [];
+  if (
+    first === import.meta.filename ||
+    resolve(first) === resolve(import.meta.filename) ||
+    first.startsWith("/$bunfs/") ||
+    /^[A-Za-z]:[\\/]~BUN[\\/]/.test(first)
+  ) {
+    return process.argv.slice(2);
+  }
+  return process.argv.slice(1);
+}
+
+const USAGE = `Usage:
+  eta-daemon setup <primary-url> <code> [--no-wait]   trade an install code for a place on the primary
+  eta-daemon run                                     serve the primary (the default)
+  eta-daemon install-service                         run at login as a user service
+  eta-daemon uninstall-service                       remove the user service
+  eta-daemon version | --version                     print the build
+  eta-daemon --help                                  print this`;
+
+const argv = cliArgs();
+
 // Handle `mcp-bridge` before parseArgs and legacyDir checks so a compiled daemon binary always
 // serves stdio ↔ HTTP MCP bridging regardless of dataDir state.
-if (process.argv[2] === "mcp-bridge") {
+if (argv[0] === "mcp-bridge") {
   const controller = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const)
     process.on(signal, () => controller.abort(signal));
   process.exit(
     await runMcpBridge({
-      args: process.argv.slice(3),
+      args: argv.slice(1),
       signal: controller.signal,
     }),
   );
 }
 
 const { positionals, values } = parseArgs({
+  args: argv,
   options: {
     // `setup` returns once registered instead of waiting for the approval: the service that is
     // installed next waits instead (the primary's one-step install does this).
     "no-wait": { type: "boolean", default: false },
+    version: { type: "boolean", default: false },
+    help: { type: "boolean", short: "h", default: false },
   },
   allowPositionals: true,
   strict: true,
@@ -67,9 +108,14 @@ const dataDir = resolve(defaultDataDir());
 const legacyDir = resolve(legacyDataDir());
 const [command = "run", ...rest] = positionals;
 
+if (values.help === true) {
+  process.stdout.write(`${USAGE}\n`);
+  process.exit(0);
+}
+
 // What an upgrade runs to see that a new build starts: nothing else is touched.
-if (command === "version") {
-  console.log(VERSION);
+if (values.version === true || command === "version") {
+  process.stdout.write(`${VERSION}\n`);
   process.exit(0);
 }
 
@@ -77,8 +123,8 @@ if (command === "version") {
 // would look like a machine that had never been set up — and the sessions would be gone from the
 // primary's point of view while still sitting on disk.
 if (existsSync(legacyDir) && !existsSync(dataDir)) {
-  console.error(
-    [
+  process.stderr.write(
+    `${[
       `${legacyDir} is where an older eta-daemon kept its data.`,
       `This one uses ${dataDir}. Move it before starting:`,
       "",
@@ -87,16 +133,15 @@ if (existsSync(legacyDir) && !existsSync(dataDir)) {
       "A service registered by an older version points at the old directory:",
       "uninstall it with that version first (`eta-daemon uninstall-service`),",
       "then register again with this one.",
-    ].join("\n"),
+    ].join("\n")}\n`,
   );
   process.exit(2);
 }
 
 /** How this process was started, for a service that has to start it again. */
 function selfCommand(): ServiceCommand {
-  // A compiled binary is its own program; run from source it is bun and a script.
-  const compiled = !basename(process.execPath).startsWith("bun");
-  return compiled
+  // A compiled binary is its own program; run from source it is the runtime and a script.
+  return isCompiledBinary()
     ? { program: process.execPath, args: [] }
     : { program: process.execPath, args: [import.meta.filename] };
 }
@@ -104,45 +149,47 @@ function selfCommand(): ServiceCommand {
 async function setup(): Promise<void> {
   const [url, code] = rest;
   if (url === undefined || code === undefined) {
-    console.error("usage: eta-daemon setup <primary-url> <code>");
+    process.stderr.write("usage: eta-daemon setup <primary-url> <code>\n");
     process.exit(2);
   }
   const { identity, fingerprint } = await enroll({ dataDir, url, code });
-  console.log(`Registered with ${identity.url}.`);
-  console.log("");
-  console.log(
-    "Fingerprint (compare it with the one shown in the primary's settings):",
+  process.stdout.write(
+    `${[
+      `Registered with ${identity.url}.`,
+      "",
+      "Fingerprint (compare it with the one shown in the primary's settings):",
+      `  ${groupFingerprint(fingerprint)}`,
+      "",
+    ].join("\n")}\n`,
   );
-  console.log(`  ${groupFingerprint(fingerprint)}`);
-  console.log("");
   if (values["no-wait"] === true) return;
-  console.log("Waiting for the primary to approve this machine...");
+  process.stdout.write("Waiting for the primary to approve this machine...\n");
   await new Promise<void>((done) => {
     const link = new DaemonLink({
       identity,
       server: undefined,
       onState: (state) => {
         if (state.state === "online") {
-          console.log("Approved.");
+          process.stdout.write("Approved.\n");
           void link.stop().then(done);
         } else if (state.state === "revoked") {
-          console.error("The primary refused this machine.");
+          process.stderr.write("The primary refused this machine.\n");
           process.exit(1);
         }
       },
     });
     link.start();
   });
-  console.log(
-    "Run `eta-daemon run`, or `eta-daemon install-service` to keep it running.",
+  process.stdout.write(
+    "Run `eta-daemon run`, or `eta-daemon install-service` to keep it running.\n",
   );
 }
 
 async function run(): Promise<void> {
   const identity = loadIdentity(dataDir);
   if (identity === undefined) {
-    console.error(
-      `${dataDir} has no identity: run \`eta-daemon setup <primary-url> <code>\` first`,
+    process.stderr.write(
+      `${dataDir} has no identity: run \`eta-daemon setup <primary-url> <code>\` first\n`,
     );
     process.exit(2);
   }
@@ -165,7 +212,7 @@ async function run(): Promise<void> {
     dataDir,
     version: VERSION,
     rollBack: () => leave(RESTART_EXIT),
-    warn: (message) => console.error(message),
+    warn: (message) => process.stderr.write(`${message}\n`),
   });
   if (closing) return;
   node = new DaemonNode({
@@ -188,22 +235,22 @@ async function run(): Promise<void> {
     server: node,
     onState: (state) => {
       if (state.state === "online") settled?.admitted();
-      console.log(
-        JSON.stringify({
+      process.stdout.write(
+        `${JSON.stringify({
           link: state.state,
           ...("reason" in state ? { reason: state.reason } : {}),
-        }),
+        })}\n`,
       );
     },
   });
   link.start();
-  console.log(
-    JSON.stringify({
+  process.stdout.write(
+    `${JSON.stringify({
       pid: process.pid,
       dataDir,
       primary: identity.url,
       version: VERSION,
-    }),
+    })}\n`,
   );
   for (const signal of ["SIGINT", "SIGTERM"] as const)
     process.on(signal, () => leave(0));
@@ -222,18 +269,22 @@ switch (command) {
       const definition = await (
         await serviceManager({ ...DAEMON_UNIT, env: installedEnv() })
       ).install(command);
-      console.log(`Installed ${definition.name} (${definition.path}).`);
+      process.stdout.write(
+        `Installed ${definition.name} (${definition.path}).\n`,
+      );
     } catch (error) {
       if (process.platform !== "linux") throw error;
-      console.error(error instanceof Error ? error.message : String(error));
+      process.stderr.write(
+        `${error instanceof Error ? error.message : String(error)}\n`,
+      );
       const executable = [command.program, ...command.args]
         .map(shellQuote)
         .join(" ");
-      console.error(
-        `The ${DAEMON_UNIT.name} user unit may be left installed, and starts as soon as the user's service manager works. Run one daemon per machine: stop a manual one before that, or remove the unit with \`${executable} uninstall-service\` to keep running it by hand.`,
+      process.stderr.write(
+        `The ${DAEMON_UNIT.name} user unit may be left installed, and starts as soon as the user's service manager works. Run one daemon per machine: stop a manual one before that, or remove the unit with \`${executable} uninstall-service\` to keep running it by hand.\n`,
       );
-      console.error(
-        `To start the daemon manually on this machine, run:\n  ${executable} run`,
+      process.stderr.write(
+        `To start the daemon manually on this machine, run:\n  ${executable} run\n`,
       );
       process.exitCode = 1;
     }
@@ -243,10 +294,10 @@ switch (command) {
     const definition = await (
       await serviceManager(DAEMON_UNIT)
     ).uninstall(selfCommand());
-    console.log(`Removed ${definition.name}.`);
+    process.stdout.write(`Removed ${definition.name}.\n`);
     break;
   }
   default:
-    console.error(`unknown command: ${command}`);
+    process.stderr.write(`unknown command: ${command}\n`);
     process.exit(2);
 }

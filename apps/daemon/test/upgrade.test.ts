@@ -64,7 +64,7 @@ function primary(body: string, status = 200) {
 }
 
 describe("how the daemon was started", () => {
-  it("is a service when a service manager started it, else a binary; bun is source", () => {
+  it("is a service when a service manager started it, else a binary; runtime binaries are source", () => {
     expect(installKind({ INVOCATION_ID: "x" }, "/opt/eta-daemon")).toBe(
       "service",
     );
@@ -73,6 +73,8 @@ describe("how the daemon was started", () => {
     ).toBe("service");
     expect(installKind({}, "/opt/eta-daemon")).toBe("binary");
     expect(installKind({ INVOCATION_ID: "x" }, "/usr/bin/bun")).toBe("source");
+    expect(installKind({ INVOCATION_ID: "x" }, "/usr/bin/xmas")).toBe("source");
+    expect(installKind({ INVOCATION_ID: "x" }, "/usr/bin/node")).toBe("source");
   });
 });
 

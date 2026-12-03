@@ -1,21 +1,19 @@
 /**
- * The host's own files: in the checkout, or inside the executable.
+ * The host's own files: in the checkout, or inside the XMASPKG self-extracting executable.
  *
- * Run from source, a file the host reads (the migrations) is where the checkout
- * keeps it. A `bun build --compile` host has no checkout: `apps/eta/scripts/build-host.ts`
- * compiles it from a generated entry (`apps/eta/scripts/embed.ts`) that imports every file with
- * `{ type: "file" }` and hands the table over with `embedResources` before the host starts. A
- * name here is the file's name in that table, `migrations/0001-agents.sql`; what the bundler made
- * of it (`/$bunfs/root/0001-agents-n93k08rt.sql`) is its business.
+ * Run from source, a file the host reads (the migrations) is where the checkout keeps it.
+ * A compiled host (`apps/eta/scripts/build-host.ts` + `apps/eta/scripts/embed.ts`) carries its
+ * assets and `embedded-manifest.json` right beside `main.js` inside the Xmas.JS `XMASPKG` archive,
+ * unpacked to `~/.xmas/apps/<hash>/`.
  *
- * Embedded files can be read, not run, and not opened with `node:fs` streams: `Bun.file` and
- * `readFileSync` work, `createReadStream` does not. What has to run is unpacked on first use, by
- * `unpack`, to a directory named after its content under `<dataDir>/unpacked`.
+ * Files that have to run as binaries or native addons (`cpa/`, `pty/`) are unpacked on first use
+ * by `unpack` to `<dataDir>/unpacked`.
  */
 import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
   createWriteStream,
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -23,19 +21,55 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import process from "node:process";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createZstdDecompress } from "node:zlib";
 
-/** A compiled binary is its own program; run from source the program is bun. */
-export const COMPILED = !basename(process.execPath).startsWith("bun");
+const RUNTIME_BINS = new Set(["bun", "node", "xmas"]);
 
-/** What the generated module of a compiled host hands over. */
+export const EMBEDDED_MANIFEST = "embedded-manifest.json";
+
+/** Whether `execPath` is a compiled executable rather than a source runtime (`bun`, `node`, `xmas`). */
+export function isCompiledBinary(execPath: string = process.execPath): boolean {
+  const name = basename(execPath.replaceAll("\\", "/")).toLowerCase();
+  const bin = name.endsWith(".exe") ? name.slice(0, -4) : name;
+  return !RUNTIME_BINS.has(bin);
+}
+
+/** A compiled binary is its own program; run from source the program is `bun`, `node`, or `xmas`. */
+export const COMPILED = isCompiledBinary();
+
+/**
+ * CLI arguments excluding the executable (and script path, when present).
+ *
+ * In Xmas.JS `XMASPKG` mode `pack.rs` runs `main.js` without inserting `"main.js"` at `argv[1]`,
+ * so user CLI flags start at `argv[1]` instead of `argv[2]`.
+ */
+export function cliArgs(
+  argv: readonly string[] = process.argv,
+  entryPath?: string,
+  compiled: boolean = COMPILED,
+): string[] {
+  if (!compiled) return argv.slice(2);
+  const first = argv[1];
+  if (first === undefined) return [];
+  if (
+    first.startsWith("/$bunfs/") ||
+    /^[A-Za-z]:[\\/]~BUN[\\/]/.test(first) ||
+    (entryPath !== undefined &&
+      (first === entryPath || resolve(first) === resolve(entryPath)))
+  ) {
+    return argv.slice(2);
+  }
+  return argv.slice(1);
+}
+
+/** What the manifest of a compiled host hands over. */
 export interface Embedded {
-  /** Each file's original name, and the path it has in the executable. */
+  /** Each file's original name, and the path it has on disk. */
   files: Readonly<Record<string, string>>;
   /** For each directory that gets unpacked, a hash of what is in it. */
   digests: Readonly<Record<string, string>>;
@@ -48,19 +82,51 @@ export interface Embedded {
   unpacked?: Readonly<Record<string, { size: number; sha256: string }>>;
 }
 
+/** Load `embedded-manifest.json` from an extracted XMASPKG app directory if present. */
+export function loadEmbeddedManifest(dir: string): Embedded | undefined {
+  const manifestPath = join(dir, EMBEDDED_MANIFEST);
+  if (!existsSync(manifestPath)) return undefined;
+  const raw = JSON.parse(
+    readFileSync(manifestPath, "utf8"),
+  ) as Partial<Embedded>;
+  const files = Object.fromEntries(
+    Object.entries(raw.files ?? {}).map(([name, rel]) => [
+      name,
+      resolve(dir, rel),
+    ]),
+  );
+  const workers =
+    raw.workers === undefined
+      ? undefined
+      : Object.fromEntries(
+          Object.entries(raw.workers).map(([name, rel]) => [
+            name,
+            pathToFileURL(resolve(dir, rel)).href,
+          ]),
+        );
+  return {
+    files,
+    digests: raw.digests ?? {},
+    ...(workers === undefined ? {} : { workers }),
+    ...(raw.unpacked === undefined ? {} : { unpacked: raw.unpacked }),
+  };
+}
+
 /** Where a checkout keeps the files every host reads, by the first segment of their names. */
 const CHECKOUT: Readonly<Record<string, URL>> = {
   migrations: new URL("migrations/", import.meta.url),
 };
 
-/** Set once, before anything reads a resource; a test puts it back with `undefined`. */
-let embedded: Embedded | undefined;
+/** Set from `embedded-manifest.json` when compiled, or by tests; a test puts it back with `undefined`. */
+let embedded: Embedded | undefined = COMPILED
+  ? loadEmbeddedManifest(import.meta.dirname)
+  : undefined;
 
 export function embedResources(table: Embedded | undefined): void {
   embedded = table;
 }
 
-/** A path `Bun.file` and `readFileSync` can read `name` from. */
+/** A path `readFileSync` and `statSync` can read `name` from. */
 export function resource(name: string): string {
   if (embedded === undefined) return checkoutPath(name);
   const path = embedded.files[name];

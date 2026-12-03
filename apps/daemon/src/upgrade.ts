@@ -53,6 +53,8 @@ export function daemonPlatform(): DaemonPlatform {
   return `${process.platform}-${process.arch}`;
 }
 
+const RUNTIME_BINS = new Set(["bun", "node", "xmas"]);
+
 /**
  * How this process was started. A service manager sets something in the environment of what it
  * starts: systemd an `INVOCATION_ID`, launchd the job's label as `XPC_SERVICE_NAME`.
@@ -61,7 +63,9 @@ export function installKind(
   env: ProcessEnv = process.env,
   execPath: string = process.execPath,
 ): DaemonInstall {
-  if (basename(execPath).startsWith("bun")) return "source";
+  const name = basename(execPath.replaceAll("\\", "/")).toLowerCase();
+  const bin = name.endsWith(".exe") ? name.slice(0, -4) : name;
+  if (RUNTIME_BINS.has(bin)) return "source";
   if (
     (env.INVOCATION_ID ?? "") !== "" ||
     env.XPC_SERVICE_NAME === "io.eta.daemon"

@@ -13,23 +13,38 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { rm } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "xmas:test";
 import { buildsIn } from "../src/machines/builds";
 import {
+  cliArgs,
+  EMBEDDED_MANIFEST,
   embeddedFiles,
   embedResources,
+  isCompiledBinary,
+  loadEmbeddedManifest,
   resource,
   resourceNames,
   unpack,
 } from "../src/resources";
-import { tempDir } from "./support/host";
 
 const mode = (path: string): number => statSync(path).mode & 0o777;
+const tempRoots: string[] = [];
 
-afterEach(() => {
+async function tempDir(prefix = "eta-res-"): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  tempRoots.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
   embedResources(undefined);
+  for (const root of tempRoots.splice(0)) {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 describe("resource", () => {
@@ -172,5 +187,70 @@ describe("the daemon builds in a directory", () => {
 
     await rm(join(dir, "manifest.json"));
     expect(builds.version()).toBeUndefined();
+  });
+});
+
+describe("compiled binary helpers", () => {
+  it("distinguishes source runtimes from compiled binaries", () => {
+    expect(isCompiledBinary("/usr/local/bin/bun")).toBe(false);
+    expect(isCompiledBinary("/home/user/.cache/xmas/xmas")).toBe(false);
+    expect(isCompiledBinary("/usr/bin/node")).toBe(false);
+    expect(isCompiledBinary("C:\\Tools\\xmas.exe")).toBe(false);
+    expect(isCompiledBinary("/opt/eta/eta-host")).toBe(true);
+    expect(isCompiledBinary("C:\\eta\\eta-host.exe")).toBe(true);
+  });
+
+  it("handles source and XMASPKG argv layouts without dropping the first argument", () => {
+    expect(
+      cliArgs(
+        ["xmas", "/app/src/main.ts", "--version"],
+        "/app/src/main.ts",
+        false,
+      ),
+    ).toEqual(["--version"]);
+    expect(
+      cliArgs(
+        ["eta-host", "--version", "--json"],
+        "/home/u/.xmas/apps/abc/main.js",
+        true,
+      ),
+    ).toEqual(["--version", "--json"]);
+    expect(
+      cliArgs(["eta-host"], "/home/u/.xmas/apps/abc/main.js", true),
+    ).toEqual([]);
+    expect(
+      cliArgs(
+        ["eta-host", "/home/u/.xmas/apps/abc/main.js", "--help"],
+        "/home/u/.xmas/apps/abc/main.js",
+        true,
+      ),
+    ).toEqual(["--help"]);
+    expect(
+      cliArgs(["eta-host", "/$bunfs/root/eta-host", "--help"], undefined, true),
+    ).toEqual(["--help"]);
+  });
+
+  it("loads embedded-manifest.json and resolves files and worker URLs relative to the app dir", async () => {
+    const dir = await tempDir("eta-manifest-");
+    expect(loadEmbeddedManifest(dir)).toBeUndefined();
+
+    writeFileSync(
+      join(dir, EMBEDDED_MANIFEST),
+      JSON.stringify({
+        files: { "web/index.html": "web/index.html" },
+        digests: { cpa: "abcd1234" },
+        workers: { extract: "workers/extract-worker.js" },
+        unpacked: { "cpa/cli.zst": { size: 10, sha256: "f".repeat(64) } },
+      }),
+    );
+
+    expect(loadEmbeddedManifest(dir)).toEqual({
+      files: { "web/index.html": resolve(dir, "web/index.html") },
+      digests: { cpa: "abcd1234" },
+      workers: {
+        extract: pathToFileURL(resolve(dir, "workers/extract-worker.js")).href,
+      },
+      unpacked: { "cpa/cli.zst": { size: 10, sha256: "f".repeat(64) } },
+    });
   });
 });
