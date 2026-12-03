@@ -18,6 +18,7 @@ import process from "node:process";
 import { Database } from "bun:sqlite";
 import { listBackups } from "../backups";
 import { spaceOf } from "../data-plugin";
+import { markOf, readMarkFile } from "../database-mark";
 import { databasePath } from "../db";
 import { listResets } from "../reset";
 import { reportOf } from "./plugin";
@@ -59,6 +60,8 @@ function databaseOf(dataDir: string): Record<string, unknown> {
         migrations: migrations.length,
         lastMigration: migrations.at(-1) ?? null,
         checkedAt: checked === null ? null : Number(JSON.parse(checked.value)),
+        mark: markOf(db) ?? null,
+        markBeside: readMarkFile(dataDir) ?? null,
       };
     } finally {
       db.close();
