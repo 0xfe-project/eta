@@ -12,6 +12,12 @@ import type {
   ModelUsage,
   ProviderUsage,
   RoutineUsage,
+  UsageAgentSummary,
+  UsageDayBucket,
+  UsageProviderSummary,
+  UsageQueryArgs,
+  UsageQueryResult,
+  UsageRoutineSummary,
   UsageTotals,
   UsageWindow,
 } from "@eta/client-contracts";
@@ -54,14 +60,14 @@ export interface UsageEntry {
 /** The sums a read asks of a group of rows. */
 const TOTALS = `
   COUNT(*) AS requests,
-  SUM(status = 'error') AS failed,
-  SUM(input) AS input,
-  SUM(output) AS output,
-  SUM(cache_read) AS cache_read,
-  SUM(cache_write) AS cache_write,
-  SUM(reasoning) AS reasoning,
-  SUM(total) AS total,
-  SUM(cost) AS cost`;
+  COALESCE(SUM(status = 'error'), 0) AS failed,
+  COALESCE(SUM(input), 0) AS input,
+  COALESCE(SUM(output), 0) AS output,
+  COALESCE(SUM(cache_read), 0) AS cache_read,
+  COALESCE(SUM(cache_write), 0) AS cache_write,
+  COALESCE(SUM(reasoning), 0) AS reasoning,
+  COALESCE(SUM(total), 0) AS total,
+  COALESCE(SUM(cost), 0) AS cost`;
 
 interface TotalsRow {
   requests: number;
@@ -75,6 +81,9 @@ interface TotalsRow {
   cost: number;
 }
 
+// Sums of floats: kept to the millionth of a dollar, so a sum does not read as 0.30000000000000004.
+const roundCost = (value: number): number => Math.round(value * 1e6) / 1e6;
+
 const totalsOf = (row: TotalsRow): UsageTotals => ({
   requests: row.requests,
   failed: row.failed,
@@ -84,8 +93,7 @@ const totalsOf = (row: TotalsRow): UsageTotals => ({
   cacheWrite: row.cache_write,
   reasoning: row.reasoning,
   total: row.total,
-  // Sums of floats: kept to the millionth of a dollar, so a sum does not read as 0.30000000000000004.
-  cost: Math.round(row.cost * 1e6) / 1e6,
+  cost: roundCost(row.cost),
 });
 
 const NONE: UsageTotals = {
@@ -287,5 +295,146 @@ export class UsageStore {
       )
       .all(this.#now() - WINDOW_MS["30d"])
       .map((row) => ({ day: row.day, ...totalsOf(row) }));
+  }
+
+  /**
+   * Windowed report for the Usage page: totals, gated like-for-like priorTotals (24h & 7d only),
+   * 30-day daily buckets with per-provider cost breakdown, and per-window leaderboards.
+   */
+  query(args: UsageQueryArgs): UsageQueryResult {
+    const now = this.#now();
+    const provider = args.provider?.trim() || undefined;
+    const providerParam = provider ?? null;
+    const since = now - WINDOW_MS[args.window];
+    const retentionSince = now - WINDOW_MS["30d"];
+
+    const totalRow = this.#db
+      .query<TotalsRow, [number, string | null, string | null]>(
+        `SELECT ${TOTALS} FROM usage WHERE at >= ? AND (? IS NULL OR provider = ?)`,
+      )
+      .get(since, providerParam, providerParam);
+    const totals =
+      totalRow && totalRow.requests > 0 ? totalsOf(totalRow) : { ...NONE };
+
+    let priorTotals: UsageTotals | null = null;
+    if (args.window === "24h" || args.window === "7d") {
+      const span = WINDOW_MS[args.window];
+      const priorRow = this.#db
+        .query<TotalsRow, [number, number, string | null, string | null]>(
+          `SELECT ${TOTALS} FROM usage
+            WHERE at >= ? AND at < ? AND (? IS NULL OR provider = ?)`,
+        )
+        .get(since - span, since, providerParam, providerParam);
+      priorTotals =
+        priorRow && priorRow.requests > 0 ? totalsOf(priorRow) : { ...NONE };
+    }
+
+    const dayRows = this.#db
+      .query<
+        TotalsRow & { day: string },
+        [number, string | null, string | null]
+      >(
+        `SELECT strftime('%Y-%m-%d', at / 1000, 'unixepoch') AS day, ${TOTALS}
+           FROM usage WHERE at >= ? AND (? IS NULL OR provider = ?)
+           GROUP BY day ORDER BY day`,
+      )
+      .all(retentionSince, providerParam, providerParam);
+    const dayCostRows = this.#db
+      .query<
+        { day: string; provider: string; cost: number },
+        [number, string | null, string | null]
+      >(
+        `SELECT strftime('%Y-%m-%d', at / 1000, 'unixepoch') AS day, provider,
+                COALESCE(SUM(cost), 0) AS cost
+           FROM usage WHERE at >= ? AND (? IS NULL OR provider = ?)
+           GROUP BY day, provider ORDER BY day, provider`,
+      )
+      .all(retentionSince, providerParam, providerParam);
+    const costByDay = new Map<string, Record<string, number>>();
+    for (const row of dayCostRows) {
+      let byProvider = costByDay.get(row.day);
+      if (byProvider === undefined) {
+        byProvider = {};
+        costByDay.set(row.day, byProvider);
+      }
+      byProvider[row.provider] = roundCost(row.cost);
+    }
+    const days: UsageDayBucket[] = dayRows.map((row) => ({
+      day: row.day,
+      ...totalsOf(row),
+      costByProvider: costByDay.get(row.day) ?? {},
+    }));
+
+    const models: ModelUsage[] = this.#db
+      .query<
+        TotalsRow & { provider: string; model: string },
+        [number, string | null, string | null]
+      >(
+        `SELECT provider, model, ${TOTALS} FROM usage
+          WHERE at >= ? AND (? IS NULL OR provider = ?)
+          GROUP BY provider, model ORDER BY SUM(total) DESC, provider, model`,
+      )
+      .all(since, providerParam, providerParam)
+      .map((row) => ({
+        provider: row.provider,
+        model: row.model,
+        ...totalsOf(row),
+      }));
+
+    // Unfiltered by `provider` so the page's provider dropdown and switcher stay complete.
+    const providers: UsageProviderSummary[] = this.#db
+      .query<TotalsRow & { provider: string }, [number]>(
+        `SELECT provider, ${TOTALS} FROM usage
+          WHERE at >= ?
+          GROUP BY provider ORDER BY SUM(total) DESC, provider`,
+      )
+      .all(since)
+      .map((row) => ({
+        provider: row.provider,
+        ...totalsOf(row),
+      }));
+
+    const agents: UsageAgentSummary[] = this.#db
+      .query<
+        TotalsRow & { agentId: string | null },
+        [number, string | null, string | null]
+      >(
+        `SELECT agent_id AS agentId, ${TOTALS} FROM usage
+          WHERE at >= ? AND routine_id IS NULL AND (? IS NULL OR provider = ?)
+          GROUP BY agent_id ORDER BY SUM(total) DESC, COALESCE(agent_id, '')`,
+      )
+      .all(since, providerParam, providerParam)
+      .map((row) => ({
+        agentId: row.agentId,
+        ...totalsOf(row),
+      }));
+
+    const routines: UsageRoutineSummary[] = this.#db
+      .query<
+        TotalsRow & { routineId: string },
+        [number, string | null, string | null]
+      >(
+        `SELECT routine_id AS routineId, ${TOTALS} FROM usage
+          WHERE at >= ? AND routine_id IS NOT NULL AND (? IS NULL OR provider = ?)
+          GROUP BY routine_id ORDER BY SUM(total) DESC, routine_id`,
+      )
+      .all(since, providerParam, providerParam)
+      .map((row) => ({
+        routineId: row.routineId,
+        ...totalsOf(row),
+      }));
+
+    return {
+      window: args.window,
+      provider: provider ?? null,
+      asOf: now,
+      totals,
+      priorTotals,
+      days,
+      models,
+      providers,
+      agents,
+      routines,
+    };
   }
 }
