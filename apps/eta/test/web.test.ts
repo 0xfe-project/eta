@@ -503,7 +503,7 @@ describe("on an agent's session", () => {
   });
 });
 
-// The internet, and the SearXNG the host runs itself: `ETA_WEB_LIVE=1 bun --bun vitest --run web`.
+// The internet, and the SearXNG the host runs itself: `ETA_WEB_LIVE=1 xmas test test/web.test.ts`.
 describe.skipIf(process.env.ETA_WEB_LIVE !== "1")("live", () => {
   it("fetches a public page", async () => {
     const { web } = makeWeb();
