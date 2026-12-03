@@ -32,6 +32,11 @@ export function More(props: {
         onPress={() => props.onNavigate("plugins")}
       />
       <MoreRow
+        title={text("usage")}
+        icon="usage"
+        onPress={() => props.onNavigate("usage")}
+      />
+      <MoreRow
         title={text("settings")}
         icon="settings"
         onPress={props.onSettings}

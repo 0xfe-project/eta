@@ -138,7 +138,7 @@ export function PhoneNavigation(props: Navigation) {
               props.page === tab()[0] ||
               (tab()[0] === "pending" && props.page === "routines") ||
               (tab()[0] === "more" &&
-                ["plugins", "settings"].includes(props.page))
+                ["plugins", "usage", "settings"].includes(props.page))
             }
             count={tab()[0] === "pending" ? waiting() : 0}
             onPress={() => props.onNavigate(tab()[0])}

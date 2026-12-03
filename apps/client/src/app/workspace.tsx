@@ -54,6 +54,7 @@ import {
   TemplateGallery,
 } from "../pages/templates/gallery";
 import { requestedTemplate } from "../pages/templates/link";
+import { UsagePage } from "../pages/usage/usage-page";
 import { follow, useHost } from "../services/host";
 import { dismissTop, topDismissable } from "../ui/behaviors";
 import { backAction } from "./back";
@@ -692,6 +693,20 @@ export function Workspace(props: {
               initialPlugin={pluginsIntent()?.plugin}
               onSettings={() => showSettings("Plugins")}
               onImportAgent={openPluginAgent}
+              onBack={
+                phone()
+                  ? () => {
+                      navigate("more");
+                      step("start");
+                    }
+                  : undefined
+              }
+            />
+          </If>
+          <If when={page() === "usage"}>
+            <UsagePage
+              layout={props.layout}
+              onOpenModelServices={() => showSettings("Model services")}
               onBack={
                 phone()
                   ? () => {
