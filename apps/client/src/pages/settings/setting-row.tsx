@@ -10,14 +10,36 @@ import { follow, useHost } from "../../services/host";
 import { ListRow } from "../../ui";
 import { EntityRow, leadingBoxWidth, WarningLine } from "./section";
 
+function compactFallback(count: number): string {
+  if (!Number.isFinite(count)) return String(count).toLowerCase();
+  const abs = Math.abs(count);
+  const units: readonly (readonly [number, string])[] = [
+    [1e12, "t"],
+    [1e9, "b"],
+    [1e6, "m"],
+    [1e3, "k"],
+  ];
+  for (const [threshold, suffix] of units) {
+    if (abs >= threshold) {
+      const scaled = (count / threshold).toFixed(1).replace(/\.0$/, "");
+      return `${scaled}${suffix}`;
+    }
+  }
+  return String(Math.round(count));
+}
+
 /** 48,213 → "48k": a token count the way a row's meta line says it. */
 export function tokens(count: number) {
-  return new Intl.NumberFormat(formatLocale(), {
-    notation: "compact",
-    maximumFractionDigits: 1,
-  })
-    .format(count)
-    .toLowerCase();
+  try {
+    return new Intl.NumberFormat(formatLocale(), {
+      notation: "compact",
+      maximumFractionDigits: 1,
+    })
+      .format(count)
+      .toLowerCase();
+  } catch {
+    return compactFallback(count);
+  }
 }
 
 export function SettingRow(props: {
