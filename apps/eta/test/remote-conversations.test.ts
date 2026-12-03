@@ -326,6 +326,37 @@ describe("the primary's tools on a remote session", () => {
     expect(rows[0]!.created_by_agent).toBe(agents[0]!.id);
   });
 
+  it("publish_artifact refuses a session on another machine instead of reading eta's disk", async () => {
+    const { models } = scriptedModels((request) =>
+      request.lastRole === "toolResult"
+        ? say(`result: ${request.last}`)
+        : call("publish_artifact", { path: "site", title: "Remote site" }),
+    );
+    const r = await remoteWorld({ models });
+    // The project's path names a directory on eta's machine as well (the test's two machines share
+    // one disk), the way two machines can both have ~/Developer/eta: what is there is not the
+    // session's, and must not be published as if it were.
+    await mkdir(join(r.dir, "site"));
+    await writeFile(join(r.dir, "site", "index.html"), "<h1>eta's copy</h1>");
+    const { group } = await r.agents("Ada");
+    const sent = await r.send(group.id, "publish it");
+    const done = await r.settled(group.id, sent.replies[0]!.id);
+    const name = (id: string) => machineView(r.client, id)!.name;
+    const primary = (
+      r.client.section<{ id: string; kind: string }[]>("machines", "list") ?? []
+    ).find((machine) => machine.kind === "primary")!;
+    expect(done.text).toBe(
+      `result: You run on ${name(r.daemon.machineId)}, another machine than the one eta ` +
+        `runs on (${name(primary.id)}): publish_artifact reads the directory on eta's ` +
+        `machine, so it cannot publish one from yours.`,
+    );
+    expect(
+      r.host.db
+        .query<{ n: number }, []>("SELECT COUNT(*) AS n FROM artifact")
+        .get()!.n,
+    ).toBe(0);
+  });
+
   // TOBEREFR: see packages/TOBEREFR/TODO.md
   it.skip("publish_artifact reads the files on the daemon's machine, through the link", async () => {
     await Promise.resolve();
