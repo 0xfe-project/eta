@@ -48,6 +48,10 @@ export const connectionMessages = {
     "Updating its database failed. The database from before was backed up: list the backups in a terminal and put it back, then retry.",
     "数据库升级失败。升级前的数据库已备份：在终端列出备份并复原它，然后重试。",
   ],
+  connectDatabaseRolledBack: [
+    "Its database went back to an older state and lost what was written since. A backup holds more: list the backups in a terminal and put that one back, then retry.",
+    "它的数据库回到了更早的状态，之后写入的内容丢了。有一份备份比它新：在终端列出备份并复原那一份，然后重试。",
+  ],
   connectDatabaseDisk: [
     "Its database could not be written: the disk is full, or the data folder cannot be written to.",
     "数据库无法写入：磁盘已满，或数据目录没有写入权限。",
