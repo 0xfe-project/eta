@@ -238,6 +238,11 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
         {(traceId) => (
           <RunTimeline
             traceId={traceId()}
+            onLogs={(id) => {
+              logs.narrowRun(id);
+              run.set(undefined);
+              tab.set("logs");
+            }}
             moved={() => status()?.lastSpanId}
             phone={phone()}
             tall={tall()}

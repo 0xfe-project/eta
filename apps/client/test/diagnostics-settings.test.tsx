@@ -130,8 +130,8 @@ test("a new entry does not move what a reader further down is looking at", async
 test("a run opens its timeline with its entries, and back returns to the runs", async () => {
   const app = await open(FIXTURE, SIZE);
   await app.press("role:tab[Runs]");
-  await app.waitFor("text:Bo");
-  await app.press("text:Bo");
+  await app.waitFor("text:Plan the trip · Bo");
+  await app.press("text:Plan the trip · Bo");
   await app.waitFor("text:Model sonnet");
   expect(app.shows("text:Tool bash")).toBe(true);
   expect(app.shows("text:1,200 tokens in · 34 out")).toBe(true);
@@ -257,8 +257,8 @@ test("on a phone the log and a run open too", async () => {
   await app.press("role:tab[Logs]");
   await app.waitFor("text:host started");
   await app.press("role:tab[Runs]");
-  await app.waitFor("text:Bo");
-  await app.press("text:Bo");
+  await app.waitFor("text:Plan the trip · Bo");
+  await app.press("text:Plan the trip · Bo");
   await app.waitFor("text:Model sonnet");
 });
 
@@ -298,15 +298,17 @@ test("restoring shows the whole command for the host's machine, ready to copy", 
   await app.waitUntil(() => app.clipboard() === command);
 });
 
-test("the space is measured when the page opens, and can be measured again", async () => {
+test("the space is measured when the page opens, and the tasks' checkouts when asked", async () => {
   const app = await open(FIXTURE, SIZE);
   await app.press("role:tab[Data]");
-  await app.waitFor("text:300 MB in all");
+  await app.waitFor("text:100 MB without the worktrees");
   expect(app.enabled("label:Back up now")).toBe(true);
-  await app.press("text:300 MB in all");
-  await app.waitFor("text:worktrees");
-  await app.press("label:Measure again");
-  await app.waitFor("text:worktrees");
+  await app.press("text:100 MB without the worktrees");
+  await app.waitFor("text:eta.sqlite");
+  await app.press("label:Measure");
+  await app.waitFor("text:worktrees · 200 MB");
+  await app.press("text:worktrees · 200 MB");
+  await app.waitFor("text:task-1");
 });
 
 test("the daily backups keep as many as chosen", async () => {
@@ -321,7 +323,7 @@ test("the daily backups keep as many as chosen", async () => {
 test("the overview opens first, and what needs a look leads to its tab", async () => {
   const app = await open(FIXTURE, SIZE);
   await app.waitFor("text:2 times");
-  await app.waitFor("text:Bo");
+  await app.waitFor("text:Plan the trip · Bo");
   await app.press("text:The database has not been checked");
   await app.waitFor("label:Back up now");
 });
@@ -367,4 +369,37 @@ test("the element picker outlines the rows of the panel", async () => {
   await app.press("role:tab[Logs]");
   await app.hover("text:host started");
   await app.waitFor("text:<LogRow> ⇧⌘E");
+});
+
+test("a run is named by its conversation and agent, says why it failed, and opens its own log", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Runs]");
+  await app.waitFor("text:Plan the trip · Bo");
+  await app.press("text:Plan the trip · Bo");
+  await app.waitFor("text:Model sonnet");
+  expect(app.texts()).toContain("model refused");
+  await app.press("label:Logs");
+  await app.waitFor("text:This run");
+  expect(app.shows("text:host started")).toBe(false);
+});
+
+test("a step of a run opens to what was recorded of it", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Runs]");
+  await app.press("text:Plan the trip · Bo");
+  await app.waitFor("text:Tool bash");
+  await app.press("text:Tool bash");
+  await app.waitUntil(() =>
+    app.texts().some((text) => text.startsWith("process.exit.code: 2")),
+  );
+});
+
+test("the log narrows to one source", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Logs]");
+  await app.waitFor("text:host started");
+  await app.press("label:Source");
+  await app.press("label:llm");
+  await app.waitFor("text:host started", { state: "gone" });
+  expect(app.shows("text:model refused >> nth=0")).toBe(true);
 });

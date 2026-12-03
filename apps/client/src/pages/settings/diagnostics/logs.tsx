@@ -20,7 +20,7 @@ import { ListSkeleton } from "../../../components/loading-skeleton";
 import { control, space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
-import { problemText } from "../../../services/problem-text";
+import { logProblem, problemText } from "../../../services/problem-text";
 import { Chip, SearchField } from "../../../ui";
 import { formatFileSize } from "../../chat/files/format";
 import { emptyStyle } from "../section";
@@ -34,6 +34,7 @@ const MAX_SEARCH = 200;
 const PAGE = 100;
 
 const levelMenuWidth = 164;
+const sourceMenuWidth = 120;
 const chipWidth = 200;
 
 const levels = [
@@ -45,6 +46,22 @@ const levels = [
   LogLevel,
   Parameters<typeof uiText>[0],
 ])[];
+
+/** How far back the log reaches. */
+type Recent = "all" | "hour" | "day";
+const RECENT = [
+  ["all", "diagnosticsAnyTime"],
+  ["hour", "diagnosticsLastHour"],
+  ["day", "diagnosticsLastDay"],
+] as const satisfies readonly (readonly [
+  Recent,
+  Parameters<typeof uiText>[0],
+])[];
+// Worked out each time the log is read: "the last hour" stays the last hour.
+const since = (recent: Recent): { since?: number } =>
+  recent === "all"
+    ? {}
+    : { since: Date.now() - (recent === "hour" ? 1 : 24) * 60 * 60 * 1000 };
 
 /** The log as it is filtered, with what is open in it. */
 export function useLogs(
@@ -59,6 +76,10 @@ export function useLogs(
   const problem = signal<{ fingerprint: string; message: string } | undefined>(
     undefined,
   );
+  const source = signal<string | undefined>(undefined);
+  const recent = signal<Recent>("all");
+  /** One run's entries, opened from its timeline. */
+  const run = signal<string | undefined>(undefined);
   const open = signal<ReadonlySet<number>>(new Set());
   let timer: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => clearTimeout(timer));
@@ -66,6 +87,9 @@ export function useLogs(
     ...(level() === "debug" ? {} : { level: level() }),
     ...(search() ? { search: search() } : {}),
     ...(problem() ? { fingerprint: problem()!.fingerprint } : {}),
+    ...(source() ? { source: source() } : {}),
+    ...since(recent()),
+    ...(run() ? { traceId: run() } : {}),
   });
   const feed = createFeed<LogEntry>({
     key: () => JSON.stringify([filter(), cleared()]),
@@ -94,16 +118,27 @@ export function useLogs(
     search.set("");
     level.set("debug");
     problem.set(undefined);
+    source.set(undefined);
+    recent.set("all");
+    run.set(undefined);
   }
   return {
     feed,
     level,
     typed,
     problem,
+    source,
+    recent,
+    run,
     open,
     setSearch,
     showAll,
     filtered: () => Object.keys(filter()).length > 0,
+    /** Only the entries of this run. */
+    narrowRun(traceId: string) {
+      showAll();
+      run.set(traceId);
+    },
     /** Only the entries that say the same as this problem. */
     narrow(next: { fingerprint: string; message: string }) {
       showAll();
@@ -133,6 +168,13 @@ export function LogsPage(props: {
   const levelText = (level: LogLevel) =>
     uiText(levels.find(([value]) => value === level)![1]);
   const height = () => (props.phone ? control.touch : control.md);
+  const host = useHost();
+  /** Where entries came from, read when the page opens. */
+  const sources = signal<string[]>([]);
+  void host
+    .call<string[]>("diagnostics", "sources", {})
+    .then((read) => sources.set(read))
+    .catch(logProblem);
   return (
     <View style={grow}>
       <View
@@ -161,6 +203,13 @@ export function LogsPage(props: {
             />
           )}
         </If>
+        <If when={logs.run()}>
+          <Chip
+            label={uiText("diagnosticsThisRun")}
+            removeLabel={uiText("diagnosticsShowAll")}
+            onRemove={() => logs.run.set(undefined)}
+          />
+        </If>
         <SearchField
           label={uiText("diagnosticsSearch")}
           value={logs.typed()}
@@ -181,6 +230,43 @@ export function LogsPage(props: {
                 label={uiText(choice()[1])}
                 checked={choice()[0] === logs.level()}
                 onSelect={() => logs.level.set(choice()[0])}
+              />
+            )}
+          </Each>
+        </ActionMenu>
+        <ActionMenu
+          label={uiText("diagnosticsSource")}
+          value={logs.source() ?? uiText("diagnosticsAnySource")}
+          truncateValue
+          triggerStyle={{ width: sourceMenuWidth, height: height() }}
+        >
+          <ActionItem
+            label={uiText("diagnosticsAnySource")}
+            checked={logs.source() === undefined}
+            onSelect={() => logs.source.set(undefined)}
+          />
+          <Each of={sources()}>
+            {(one) => (
+              <ActionItem
+                label={one()}
+                checked={one() === logs.source()}
+                onSelect={() => logs.source.set(one())}
+              />
+            )}
+          </Each>
+        </ActionMenu>
+        <ActionMenu
+          label={uiText("diagnosticsWhen")}
+          value={uiText(RECENT.find(([value]) => value === logs.recent())![1])}
+          truncateValue
+          triggerStyle={{ width: levelMenuWidth, height: height() }}
+        >
+          <Each of={RECENT}>
+            {(choice) => (
+              <ActionItem
+                label={uiText(choice()[1])}
+                checked={choice()[0] === logs.recent()}
+                onSelect={() => logs.recent.set(choice()[0])}
               />
             )}
           </Each>

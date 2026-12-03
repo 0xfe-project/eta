@@ -125,6 +125,20 @@ export const diagnosticsMessages = {
   diagnosticsLoadingRun: ["Loading the run", "正在加载这次运行"],
   diagnosticsRunDidNotLoad: ["The run didn't load", "这次运行没有加载出来"],
   diagnosticsNoTimeline: ["No timeline for this run", "这次运行没有时间线"],
+  diagnosticsThisRun: ["This run", "这次运行"],
+  diagnosticsSource: ["Source", "来源"],
+  diagnosticsAnySource: ["All sources", "全部来源"],
+  diagnosticsWhen: ["When", "时间"],
+  diagnosticsAnyTime: ["Any time", "全部时间"],
+  diagnosticsLastHour: ["Last hour", "最近 1 小时"],
+  diagnosticsLastDay: ["Last 24 hours", "最近 24 小时"],
+  diagnosticsGap: [
+    "Not in any step: waiting, queueing, the host's own work",
+    "不属于任何一步：等待、排队、主机自身的处理",
+  ],
+  diagnosticsRunLogs: ["Logs", "日志"],
+  diagnosticsCopyTraceId: ["Copy trace ID", "复制 trace ID"],
+  diagnosticsStartedAt: ["Started", "开始于"],
   diagnosticsNoTimelineHint: [
     "The run is still going, or its timings have expired.",
     "这次运行还没结束，或耗时记录已过期。",
@@ -289,8 +303,25 @@ export const diagnosticsMessages = {
   dataSpace: ["Space used", "占用空间"],
   dataMeasure: ["Measure again", "重新计算"],
   dataMeasuring: ["Measuring…", "正在计算…"],
-  dataTotal: ["{{bytes}} in all", "共 {{bytes}}"],
+  dataTotal: [
+    "{{bytes}} without the worktrees",
+    "共 {{bytes}}（不含 worktrees）",
+  ],
   dataMeasuredAt: ["Measured {{at}}", "计算于 {{at}}"],
+  dataWorktreesHint: [
+    "The tasks' checkouts. Measuring them can take minutes.",
+    "任务用的代码副本。计算可能要几分钟。",
+  ],
+  dataMeasureWorktrees: ["Measure", "计算"],
+  dataWorktreesWalking: [
+    "Measuring… {{files}} files so far",
+    "正在计算…已扫描 {{files}} 个文件",
+  ],
+  dataWorktreesTasks: [
+    "{{count}} tasks · measured {{at}}",
+    "{{count}} 个任务 · 计算于 {{at}}",
+  ],
+  dataStop: ["Stop", "停止"],
   dataReset: ["Reset", "重置"],
   dataResetTitle: ["Reset data", "重置数据"],
   dataResetHint: [
