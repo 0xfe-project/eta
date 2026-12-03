@@ -2,6 +2,7 @@ import type { NotificationPermission } from "nsh";
 import { expect, open, test } from "nsh/test";
 
 const fixture = "./fixtures/mac-permissions.tsx";
+const homeFolder = `\${homeDir}`;
 
 /** macOS as the app asks it: its answer for notifications, the folders it refuses, and every
  * prompt and folder listing the app caused. */
@@ -65,6 +66,61 @@ test("folders Eta has not used are not used yet, and no folder is listed", async
 test("the local network reads as unknown: macOS does not say", async () => {
   const { app } = await openOn("granted");
   expect(app.shows("text:localNetwork: unknown")).toBe(true);
+});
+
+test("a folder Eta read keeps what it saw, and a check of its own never lists it", async () => {
+  const { app, mac } = await openOn("granted");
+  await app.press("label:Read a project in Documents");
+  await app.setLifecycle("inactive");
+  await app.setLifecycle("active");
+  await app.waitFor("text:documents: granted");
+  expect(mac.listed).toEqual([]);
+});
+
+test("Check again reads a folder with an answer, and shows a change made in System Settings", async () => {
+  const { app, mac } = await openOn("granted");
+  mac.refused.add(`${homeFolder}/Desktop`);
+  await app.press("label:Be refused Desktop");
+  await app.press("label:Check again");
+  await app.waitFor("text:desktop: denied");
+  mac.refused.clear();
+  await app.press("label:Check again");
+  await app.waitFor("text:desktop: granted");
+  expect(mac.listed).toContain(`${homeFolder}/Desktop`);
+});
+
+test("requesting a folder lists it once and keeps macOS's answer", async () => {
+  const { app, mac } = await openOn("granted");
+  mac.refused.add(`${homeFolder}/Desktop`);
+  await app.press("label:Request desktop");
+  await app.waitFor("text:desktop: denied");
+  expect(mac.listed).toEqual([`${homeFolder}/Desktop`]);
+});
+
+test("a folder macOS refused reads as denied", async () => {
+  const { app, mac } = await openOn("granted");
+  mac.refused.add(`${homeFolder}/Desktop`);
+  await app.press("label:Be refused Desktop");
+  await app.press("label:Check again");
+  await app.waitFor("text:desktop: denied");
+});
+
+test("a read outside the folders macOS guards is not noted", async () => {
+  const { app, mac } = await openOn("granted");
+  await app.press("label:Read a project in WorkSpace");
+  await app.press("label:Check again");
+  await app.waitFor("text:documents: notUsed");
+  expect(mac.listed).toEqual([]);
+});
+
+test("reaching a host on the local network marks it allowed; the host on this Mac does not", async () => {
+  const { app } = await openOn("granted");
+  await app.press("label:Reach the host on this Mac");
+  await app.press("label:Check again");
+  await app.waitFor("text:localNetwork: unknown");
+  await app.press("label:Reach a host on the network");
+  await app.press("label:Check again");
+  await app.waitFor("text:localNetwork: granted");
 });
 
 test("coming back to the front checks again what changed in System Settings", async () => {

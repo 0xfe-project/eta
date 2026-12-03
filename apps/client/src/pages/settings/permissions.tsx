@@ -101,7 +101,7 @@ export function MacPermissionList(props: { phone: boolean }) {
             icon="refresh"
             spinIcon
             busy={permissions.checking()}
-            onPress={() => void permissions.check()}
+            onPress={() => void permissions.check({ readFolders: true })}
           />
         </If>
       </SectionHeader>

@@ -19,6 +19,9 @@ export const localProgress = signal<
   { version?: string; received?: number; total?: number } | undefined
 >(undefined);
 
+/** The origin of the host this app started itself, not one it found already running. */
+export const startedHost = signal<string | undefined>(undefined);
+
 export class LocalHostError extends Error {
   constructor(
     readonly kind: string,
@@ -165,9 +168,13 @@ function spawnHost(
         reject(new Error("The host didn't start in time."));
       }, ms);
     }
+    // The launcher says when it starts a host instead of opening a running one; a host run
+    // directly is always started here.
+    let starting = !bootstrap;
     function ready(address: HostAddress) {
       clearTimeout(timer);
       localProgress.set(undefined);
+      if (starting) startedHost.set(address.origin);
       resolve(address);
     }
     setDeadline(30_000);
@@ -197,6 +204,7 @@ function spawnHost(
         localProgress.set(frame);
         setDeadline(100_000);
       } else if (frame?.phase === "start") {
+        starting = true;
         localProgress.set(undefined);
         setDeadline(30_000);
       } else if (frame?.phase === "migrating") {

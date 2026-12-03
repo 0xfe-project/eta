@@ -7,6 +7,9 @@ import { expect, open, test } from "nsh/test";
 // of System Settings.
 
 const FIXTURE = "./fixtures/permission-settings.tsx";
+const seenDocuments = {
+  "eta.permissions.seen.documents": JSON.stringify({ state: "granted" }),
+};
 
 /** macOS as the panel asks it: its answer for notifications, the folders it refuses, and every
  * notification prompt the panel raised. */
@@ -102,6 +105,24 @@ test("a build macOS reports nothing to says so in one row, with Privacy & Securi
   await app.press("role:button[System Settings]");
   expect(app.openedUrls()).toEqual([
     "x-apple.systempreferences:com.apple.preference.security",
+  ]);
+});
+
+test("a folder Eta has read shows what it saw", async () => {
+  const { app } = await permissionsPage("granted", { storage: seenDocuments });
+  await app.waitFor("text:Allowed >> nth=1");
+  expect(app.shows("label:Open Documents folder in System Settings")).toBe(
+    false,
+  );
+});
+
+test("Request on a folder shows macOS's answer, with System Settings when it refused", async () => {
+  const { app, mac } = await permissionsPage("granted");
+  mac.refused.add(`\${homeDir}/Desktop`);
+  await app.press("label:Request Desktop folder");
+  await app.press("label:Open Desktop folder in System Settings");
+  expect(app.openedUrls()).toEqual([
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
   ]);
 });
 
