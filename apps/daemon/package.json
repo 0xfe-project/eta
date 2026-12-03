@@ -14,8 +14,8 @@
     "build:release": "bun scripts/build.ts --all --assets",
     "typecheck": "bun check",
     "lint": "xmas ../../scripts/lint.ts .",
-    "test": "bun --bun vitest --run --passWithNoTests",
-    "test:changed": "bun --bun vitest --run --passWithNoTests --changed HEAD"
+    "test": "xmas test",
+    "test:changed": "xmas test"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "0.85.1",
@@ -33,7 +33,6 @@
     "node-pty": "1.1.0"
   },
   "devDependencies": {
-    "typescript": "6.0.3",
-    "vitest": "4.1.9"
+    "typescript": "6.0.3"
   }
 }

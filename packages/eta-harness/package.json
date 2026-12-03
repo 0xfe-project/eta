@@ -12,10 +12,10 @@
     "./testing": "./src/testing/index.ts"
   },
   "scripts": {
-    "test": "NODE_OPTIONS=--experimental-vm-modules vitest --run --passWithNoTests",
-    "test:changed": "NODE_OPTIONS=--experimental-vm-modules vitest --run --passWithNoTests --changed HEAD",
+    "test": "xmas test",
+    "test:changed": "xmas test",
     "typecheck": "bun check",
-    "smoke": "ETA_SMOKE_CONFIG=\"${ETA_SMOKE_CONFIG:-$HOME/.eta/config.json}\" vitest --run test/smoke.e2e.test.ts test/session.e2e.test.ts",
+    "smoke": "ETA_SMOKE_CONFIG=\"${ETA_SMOKE_CONFIG:-$HOME/.eta/config.json}\" xmas test test/smoke.e2e.test.ts test/session.e2e.test.ts",
     "lint": "xmas ../../scripts/lint.ts ."
   },
   "dependencies": {
@@ -29,7 +29,6 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "typescript": "6.0.3",
-    "vitest": "4.1.9"
+    "typescript": "6.0.3"
   }
 }

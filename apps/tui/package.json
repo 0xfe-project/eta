@@ -13,8 +13,8 @@
     "docs": "bun scripts/gen-extensions.ts && bun scripts/gen-docs.ts",
     "typecheck": "bun scripts/gen-extensions.ts && bun check",
     "lint": "xmas ../../scripts/lint.ts .",
-    "test": "bun scripts/gen-extensions.ts && bun --bun vitest --run --passWithNoTests",
-    "test:changed": "bun scripts/gen-extensions.ts && bun --bun vitest --run --passWithNoTests --changed HEAD"
+    "test": "xmas scripts/gen-extensions.ts && xmas test --timeout 30000",
+    "test:changed": "xmas scripts/gen-extensions.ts && xmas test --timeout 30000"
   },
   "dependencies": {
     "@eta/client-contracts": "*",
@@ -32,7 +32,6 @@
     "@eta/places": "*",
     "@types/hast": "^3.0.4",
     "@types/react": "^19.3.0",
-    "typescript": "6.0.3",
-    "vitest": "4.1.9"
+    "typescript": "6.0.3"
   }
 }

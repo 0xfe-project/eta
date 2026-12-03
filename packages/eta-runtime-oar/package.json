@@ -11,8 +11,8 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "test": "bun --bun vitest --run --passWithNoTests",
-    "test:changed": "bun --bun vitest --run --passWithNoTests --changed HEAD",
+    "test": "xmas test --timeout 15000",
+    "test:changed": "xmas test --timeout 15000",
     "typecheck": "bun check",
     "lint": "xmas ../../scripts/lint.ts ."
   },
@@ -23,7 +23,6 @@
     "@eta/server": "*"
   },
   "devDependencies": {
-    "typescript": "6.0.3",
-    "vitest": "4.1.9"
+    "typescript": "6.0.3"
   }
 }

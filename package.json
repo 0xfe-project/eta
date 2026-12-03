@@ -21,7 +21,7 @@
     "check": "xmas scripts/format.ts --check && turbo run build typecheck lint //#lint:repo //#typecheck:scripts test //#test:scripts //#knip",
     "check:affected": "xmas scripts/format.ts --check && turbo run build typecheck lint //#lint:repo //#typecheck:scripts test //#test:scripts //#knip --affected",
     "test": "turbo run test",
-    "test:scripts": "bun --bun vitest --run scripts",
+    "test:scripts": "xmas test scripts",
     "typecheck:scripts": "tsc --noEmit -p tsconfig.scripts.json",
     "lint": "xmas scripts/lint.ts",
     "lint:fix": "xmas scripts/lint.ts --fix",
@@ -38,7 +38,6 @@
     "oxlint": "^1.95.0",
     "turbo": "^2.11.10",
     "typescript": "6.0.3",
-    "vitest": "4.1.9",
     "xmas-types": "github:0xfe-project/Xmas.JS#types",
     "yaml": "2.8.1"
   },
