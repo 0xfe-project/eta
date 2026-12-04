@@ -1,10 +1,11 @@
 /* eslint-disable no-console -- a command line */
-/** `eta-host restore`: list the database's backups, and put one back. */
+/** `eta-host restore`: list the database's backups and the reset archives, and put one back. */
 import { parseArgs } from "node:util";
 import { listBackups, restoreBackup } from "./backups";
 import { parseFailure } from "./cli";
 import { loadMigrations } from "./db";
 import { openDiagnostics } from "./diagnostics/store";
+import { listResets, restoreReset } from "./reset";
 import { findRunningHost } from "./running";
 import { VERSION } from "./version";
 
@@ -12,7 +13,7 @@ const USAGE = `Usage: eta-host restore [--json]
        eta-host restore <backup> --yes
 
 Without a backup, list the backups in ~/.eta/backups, newest first: when, why, which version made
-it, how big, and whether it passed its check.
+it, how big, and whether it passed its check; then what \`eta-host reset\` moved aside.
 
 With one, put it back as the database. No host may be running on ~/.eta: stop the service or
 quit the desktop app first. The database as it is now is kept as a backup of its own (restore-…),
@@ -20,7 +21,9 @@ or, when it cannot be read, moved to ~/.eta/backups/broken-<time>.sqlite. What w
 the backup was made is not in it. Session files are not in the database: sessions newer than the
 backup stay on disk but are not listed.
 
-  --json   the list as JSON
+A reset archive (reset-…) is put back whole; what is there now is moved aside the same way first.
+
+  --json   the list as JSON: { backups, resets }
   --yes    put the backup back; without it, only say what would happen`;
 
 const OPTIONS = {
@@ -71,13 +74,49 @@ export async function restoreCommand(
 
   if (name === undefined) {
     const backups = listBackups(dataDir);
-    if (values.json === true) console.log(JSON.stringify(backups));
-    else if (backups.length === 0) console.log("No backups.");
-    else
+    const resets = listResets(dataDir);
+    if (values.json === true) console.log(JSON.stringify({ backups, resets }));
+    else if (backups.length + resets.length === 0) console.log("No backups.");
+    else {
       for (const one of backups)
         console.log(
           `${one.name}  ${new Date(one.at).toISOString()}  ${one.reason}  ${one.version}  ${size(one.bytes)}  ${one.check ?? "not checked"}`,
         );
+      for (const one of resets)
+        console.log(
+          `${one.name}  ${new Date(one.at).toISOString()}  ${one.factory ? "factory reset" : "reset"}  ${one.entries.length} items`,
+        );
+    }
+    return 0;
+  }
+
+  const running = options.running ?? (() => findRunningHost({ dataDir }));
+  if (name.startsWith("reset-")) {
+    const archive = listResets(dataDir).find((one) => one.name === name);
+    if (archive === undefined) {
+      console.error(
+        `eta-host restore: there is no reset ${name}; \`eta-host restore\` lists them`,
+      );
+      return 1;
+    }
+    if (values.yes !== true) {
+      console.log(
+        `This puts back what the reset at ${new Date(archive.at).toISOString()} moved aside; what is there now is moved aside first. Run again with --yes.`,
+      );
+      return 1;
+    }
+    if ((await running()) !== undefined) {
+      console.error(
+        "eta-host restore: a host is running on this data directory; stop it first",
+      );
+      return 1;
+    }
+    const { kept } = restoreReset(dataDir, name);
+    console.log(`Restored ${name}. What was there is in ${kept.name}.`);
+    logged(dataDir, `the data directory was restored from ${name}`, {
+      reset: name,
+      kept: kept.name,
+    });
     return 0;
   }
 
@@ -94,10 +133,7 @@ export async function restoreCommand(
     );
     return 1;
   }
-  const running = await (
-    options.running ?? (() => findRunningHost({ dataDir }))
-  )();
-  if (running !== undefined) {
+  if ((await running()) !== undefined) {
     console.error(
       "eta-host restore: a host is running on this data directory; stop it first",
     );
@@ -131,17 +167,21 @@ export async function restoreCommand(
     console.log(
       `The backup has migrations ${VERSION} does not carry: run the version that made it, ${backup.version}.`,
     );
-  const log = openDiagnostics(dataDir);
-  log.log({
-    level: "warn",
-    source: "host",
-    message: `the database was restored from ${name}`,
-    attributes: {
-      backup: name,
-      ...(done.kept === undefined ? {} : { kept: done.kept.name }),
-      ...(done.broken === undefined ? {} : { broken: done.broken }),
-    },
+  logged(dataDir, `the database was restored from ${name}`, {
+    backup: name,
+    ...(done.kept === undefined ? {} : { kept: done.kept.name }),
+    ...(done.broken === undefined ? {} : { broken: done.broken }),
   });
-  log.close();
   return 0;
+}
+
+/** A warning in the host's log: what was put back, for whoever reads it later. */
+export function logged(
+  dataDir: string,
+  message: string,
+  attributes: Record<string, string>,
+): void {
+  const log = openDiagnostics(dataDir);
+  log.log({ level: "warn", source: "host", message, attributes });
+  log.close();
 }

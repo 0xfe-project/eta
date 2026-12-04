@@ -483,6 +483,10 @@ The service is stopped before backup, so rollback does not lose data. Only `eta.
 
 `eta-host restore` lists the backups; `eta-host restore <backup> --yes` puts one back while no host runs on `~/.eta`. The database as it is is kept first as a `restore-…` backup, or, when it cannot be read, moved to `~/.eta/backups/broken-<UTC time>.sqlite`. It says when the backup was sealed under another `secret.key` (sign-ins and headers it sealed need to be set again) and when it has migrations this build does not carry.
 
+### Starting over
+
+`eta-host reset --yes` moves the data aside into `~/.eta/backups/reset-<UTC time>/` while no host runs: the database, `config.json`, sessions, agents, attachments, artifacts, plugins, routines, and anything else that is not kept. The backups, the log, the task worktrees, the programs, the access token and `secret.key` stay, so phones and browsers keep connecting with the same token; machines added as daemons are in the database and are added again. `--factory` takes the access token and `secret.key` as well. `eta-host restore reset-<time> --yes` puts an archive back whole, moving what is there aside the same way first.
+
 ### Manual rollback
 
 Migrations cannot necessarily be reversed (for example, `0042` dropped a column), so going back to an old version requires going back to the old database as well. The desktop app's host is in `~/.eta/desktop/host/`; quit the app first, swap the files and database, then open it again—no need for the service commands below:
