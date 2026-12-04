@@ -18,6 +18,7 @@ import type {
 } from "@eta/client-contracts";
 import type { SshTransport } from "@eta/ssh";
 import { Buffer } from "node:buffer";
+import { projectImageMime } from "@eta/client-contracts";
 import { shellQuote } from "@eta/ssh";
 
 /** Directories whose contents are never what a person is pointing at. */
@@ -327,6 +328,20 @@ export async function readProjectFile(
     "",
   );
   const bytes = Buffer.from(payload, "base64url");
+  const mime = projectImageMime(relPath);
+  if (mime !== undefined) {
+    // Images are shown, not read: send the bytes whole or not at all, never a
+    // half image (the caller says so, as it does for a truncated text).
+    if (size > MAX_PREVIEW_BYTES)
+      return { kind: "image", path: relPath, size, mime };
+    return {
+      kind: "image",
+      path: relPath,
+      size,
+      mime,
+      data: bytes.toString("base64"),
+    };
+  }
   if (bytes.includes(0)) {
     return { kind: "binary", path: relPath, size, reason: "binary" };
   }

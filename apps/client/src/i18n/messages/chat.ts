@@ -82,6 +82,12 @@ export const chatMessages = {
     "Showing the first {{shown}} of {{total}}.",
     "仅显示前 {{shown}}（共 {{total}}）。",
   ],
+  fileSourceView: ["Source", "源码"],
+  filePreviewView: ["Preview", "预览"],
+  fileImageTooLarge: [
+    "Picture too large to show: {{name}} ({{size}})",
+    "图片过大，未显示：{{name}}（{{size}}）",
+  ],
   filesOpenBrowser: ["Browse workspace", "浏览工作目录"],
   todayDate: ["Today", "今天"],
   yesterdayDate: ["Yesterday", "昨天"],
