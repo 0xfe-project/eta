@@ -44,6 +44,7 @@ import {
   failureHint,
 } from "./database-failure";
 import { loadMigrations } from "./db";
+import { diagnoseCommand } from "./diagnose-command";
 import { captureConsole } from "./diagnostics/console";
 import { crashReportOf } from "./diagnostics/crash-report";
 import { startPulse } from "./diagnostics/pulse";
@@ -86,6 +87,8 @@ if (command === "upgrade") process.exit(await upgradeCommand(rest));
 if (command === "restore")
   process.exit(await restoreCommand(rest, { dataDir }));
 if (command === "reset") process.exit(await resetCommand(rest, { dataDir }));
+if (command === "diagnose")
+  process.exit(await diagnoseCommand(rest, { dataDir }));
 if (command === "running") {
   const running = await findRunningHost({ dataDir });
   if (running && rest[0] === "--connection") {
