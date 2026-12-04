@@ -33,7 +33,13 @@ import { control, icon, space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { logProblem, problemText } from "../../../services/problem-text";
-import { ConfirmDialog, CopyButton, Icon, ListRow } from "../../../ui";
+import {
+  ConfirmDialog,
+  CopyButton,
+  FormField,
+  Icon,
+  ListRow,
+} from "../../../ui";
 import { formatFileSize } from "../../chat/files/format";
 import { isDesktopPlatform } from "../../connection/local-host";
 import { SectionHeader } from "../section";
@@ -240,6 +246,23 @@ export function DataPage(props: { phone: boolean }) {
   const setSettings = (change: Partial<BackupSettings>) =>
     void act("settings", async () => {
       await host.call("data", "setSettings", change);
+    });
+  /** The folder as typed, until it is saved; undefined while it is what the host has. */
+  const folderDraft = signal<string | undefined>(undefined);
+  const folderRefused = signal(false);
+  const folder = () => folderDraft() ?? settings()?.copyTo ?? "";
+  const saveFolder = () =>
+    void act("folder", async () => {
+      folderRefused.set(false);
+      try {
+        await host.call("data", "setSettings", {
+          copyTo: folder().trim() || null,
+        });
+        folderDraft.set(undefined);
+      } catch (error) {
+        logProblem(error);
+        folderRefused.set(true);
+      }
     });
 
   // Walking the data directory can take a while, so it runs apart from the other actions, which
@@ -671,6 +694,46 @@ export function DataPage(props: { phone: boolean }) {
                   </ActionMenu>
                 }
               />
+              <If when={current().copyTo !== undefined}>
+                <View
+                  style={{
+                    ...under,
+                    paddingRight: space[16],
+                    paddingVertical: space[12],
+                  }}
+                >
+                  <FormField
+                    label={uiText("dataCopyTo")}
+                    hint={uiText("dataCopyToHint")}
+                    error={
+                      folderRefused() ? uiText("dataCopyToRefused") : undefined
+                    }
+                  >
+                    <View style={{ ...row, gap: space[8] }}>
+                      <Field
+                        label={uiText("dataCopyTo")}
+                        placeholder={uiText("dataCopyToNone")}
+                        value={folder()}
+                        compact
+                        invalid={folderRefused()}
+                        style={{ flex: 1, minWidth: 0 }}
+                        onChange={(next) => {
+                          folderDraft.set(next);
+                          folderRefused.set(false);
+                        }}
+                        onSubmit={saveFolder}
+                      />
+                      <Button
+                        label={uiText("save")}
+                        size={size()}
+                        disabled={folderDraft() === undefined}
+                        busy={busy() === "folder"}
+                        onPress={saveFolder}
+                      />
+                    </View>
+                  </FormField>
+                </View>
+              </If>
             </If>
           </>
         )}

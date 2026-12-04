@@ -183,6 +183,7 @@ let backupSettings: BackupSettings = {
   auto: page !== "off",
   keepDaily: 7,
   maxBytes: 1024 * 1024 * 1024,
+  copyTo: null,
 };
 
 const settings: DiagnosticsSettingsView = {
@@ -255,6 +256,14 @@ function Fixture() {
                       at: now - 2 * 3_600_000,
                       message:
                         "EACCES: permission denied, open '/Users/jo/.eta/backups/daily-20261204T070000Z-1.0.0.sqlite'",
+                    }
+                  : null,
+              copyFailed:
+                page === "failing"
+                  ? {
+                      at: now - 3_600_000,
+                      message:
+                        "ENOENT: no such file or directory, stat '/Volumes/Backup/eta'",
                     }
                   : null,
             },
@@ -383,6 +392,8 @@ function Fixture() {
       return {};
     },
     setSettings(args) {
+      if (typeof args.copyTo === "string" && !args.copyTo.startsWith("/"))
+        throw new Error("invalid_setting: copyTo: it is not a full path");
       backupSettings = { ...backupSettings, ...args };
       return backupSettings;
     },
