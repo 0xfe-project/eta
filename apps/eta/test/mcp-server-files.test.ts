@@ -6,6 +6,8 @@
 import type { McpFileScope } from "@eta/client-contracts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { McpHost } from "@eta/daemon";
 import { McpFileError } from "@eta/mcp";
 import { Database } from "bun:sqlite";
 import { describe, expect, it, vi } from "vitest";
@@ -204,5 +206,73 @@ describe("mcp.deleteServer", () => {
     expect(() => mcp.deleteServer(GLOBAL, "gone")).toThrow(
       "There is no server named",
     );
+  });
+});
+
+describe("a saved server, in a new session", () => {
+  it("starts the command the form wrote and answers a tools list; the project's file overrides the global one", async () => {
+    const projectDir = await tempDir("eta-mcp-files-project-");
+    const { mcp, home, dataDir } = await service({
+      projectDirectory: (projectId) =>
+        projectId === "p1" ? { path: projectDir } : undefined,
+    });
+    // A real stdio MCP server, reached the way a `command` entry reaches one.
+    const server = fileURLToPath(
+      new URL(
+        "../../../packages/eta-mcp/test/fixtures/stdio-server.ts",
+        import.meta.url,
+      ),
+    );
+    const starts = join(projectDir, "starts.log");
+    const entry = (toolName: string) => ({
+      command: "bun",
+      args: [server],
+      env: {
+        FAKE_MCP: JSON.stringify({
+          tools: [{ name: toolName, description: `${toolName} tool` }],
+        }),
+        FAKE_MCP_STARTS: starts,
+      },
+    });
+    mcp.saveServer(GLOBAL, { name: "shared", ...entry("global-tool") });
+    mcp.saveServer(project(), { name: "shared", ...entry("project-tool") });
+
+    const host = new McpHost({
+      dataDir,
+      home,
+      warn: () => undefined,
+      manager: { resolvers: false, checkIntervalMs: 0 },
+    });
+    try {
+      // The status page's view (no session directory): the user's file's entry.
+      expect(host.inspect("a1").definition("shared")).toMatchObject({
+        source: "~/.eta/mcp.json",
+        command: "bun",
+      });
+      // A session in the project's directory reads both files; the project's wins.
+      const wiring = host.sessionMcp({
+        id: "s1",
+        createdAt: 0,
+        cwd: projectDir,
+        agentId: "a1",
+      } as never);
+      expect(wiring).toBeDefined();
+      const [{ scope }] = host.scopes();
+      expect(scope!.definition("shared")).toMatchObject({
+        source: ".mcp.json",
+      });
+      const outcome = await scope!.connect("shared");
+      expect(outcome.ok).toBe(true);
+      expect(scope!.tools("shared")?.map((t) => t.name)).toEqual([
+        "project-tool",
+      ]);
+      wiring!.dispose?.();
+    } finally {
+      await host.close();
+    }
+    // Lazy: nothing started until the session connected, and it started once.
+    expect(
+      readFileSync(starts, "utf8").split("\n").filter(Boolean),
+    ).toHaveLength(1);
   });
 });
