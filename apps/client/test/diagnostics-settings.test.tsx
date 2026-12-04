@@ -259,3 +259,29 @@ test("a host without diagnostics asks to be updated", async () => {
   const app = await open(FIXTURE, at("old"));
   await app.waitFor("text:Update the host to see its logs and runs.");
 });
+
+test("Data makes a backup now and lists it", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Data]");
+  await app.waitFor("text:Daily · 1.0.0 · 40 MB");
+  await app.press("label:Back up now");
+  await app.waitFor("text:Made by you · 1.0.0 · 40 MB");
+});
+
+test("a backup is deleted once that is confirmed", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Data]");
+  await app.waitFor("text:Daily · 1.0.0 · 40 MB");
+  await app.press("label:Delete");
+  await app.waitFor("text:It cannot be brought back.");
+  await app.press("label:Delete for good");
+  await app.waitFor("text:No backups yet");
+});
+
+test("the daily backups keep as many as chosen", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Data]");
+  await app.press("label:Keep");
+  await app.press("label:14 backups");
+  await app.waitFor("text:14 backups");
+});
