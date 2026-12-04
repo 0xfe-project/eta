@@ -291,3 +291,46 @@ describe("the app as the host's service", () => {
     expect(server?.busy()).toBe(false);
   });
 });
+
+describe("a host whose migrations run", () => {
+  /** A host that says its migrations run, and is ready `after` ms later. */
+  const migrating = (after: number) => String.raw`
+const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
+console.log(JSON.stringify({ phase: "migrating" }));
+await Bun.sleep(${after});
+const server = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response("ok") });
+console.log(JSON.stringify({ port: server.port }));
+process.on("SIGTERM", () => process.exit(0));
+setInterval(() => {}, 1000);
+`;
+
+  async function start(after: number, migratingMs: number) {
+    const fake = join(dir, "migrating.ts");
+    await writeFile(fake, migrating(after));
+    let told = 0;
+    host = new LocalHost({
+      command: [process.execPath, fake],
+      cwd: dir,
+      env: process.env,
+      summary: join(dir, "summary"),
+      onMigrating: () => (told += 1),
+      readyMs: 200,
+      migratingMs,
+    });
+    await host.spawn();
+    return { told: () => told };
+  }
+
+  it("is waited for past the usual time, and says so", async () => {
+    const { told } = await start(800, 10_000);
+    expect(await host!.ready()).toBeGreaterThan(0);
+    expect(told()).toBe(1);
+  });
+
+  it("is given up on when they take longer than they may", async () => {
+    await start(5000, 300);
+    await expect(host!.ready()).rejects.toThrow(
+      "the host's migrations did not end in time",
+    );
+  });
+});

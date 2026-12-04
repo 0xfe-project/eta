@@ -82,6 +82,7 @@ async function main() {
     cwd: home,
     env,
     summary: join(runtime, "host.json"),
+    onMigrating: () => output({ phase: "migrating" }),
   });
   const service = startServiceServer({ host, program, dir: runtime, env });
   Object.assign(env, service.env);

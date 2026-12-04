@@ -49,7 +49,7 @@ import { createAcpRuntimes } from "@eta/runtime-acp";
 import { createOarRuntimes } from "@eta/runtime-oar";
 import { assembleServer, composeRuntimes } from "@eta/server";
 import { createAccess } from "./access";
-import { backupBeforeMigrating } from "./backups";
+import { backupBeforeMigrating, migrationsToRun } from "./backups";
 import {
   checkDatabaseIfDue,
   DatabaseFailure,
@@ -102,6 +102,11 @@ export interface HostOptions {
    * is checked once a week.
    */
   checkDatabase?: boolean;
+  /**
+   * Told before migrations run on a database that has been migrated before, which may take a
+   * while: whoever waits for the host waits longer.
+   */
+  onMigrating?: () => void;
   /** Zero, the default, means any free port. */
   port?: number;
   /** The interface to listen on. Defaults to loopback; anything else turns the token gate on. */
@@ -280,6 +285,7 @@ function prepareDatabase(db: Database, options: HostOptions): void {
       force: options.checkDatabase === true,
       now: Date.now(),
     });
+    if (migrationsToRun(db, migrations).length > 0) options.onMigrating?.();
     // What the migrations change can be gone back to.
     backup = backupBeforeMigrating(
       options.dataDir,

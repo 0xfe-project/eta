@@ -243,6 +243,22 @@ const tunnel: HostTunnelOption | undefined =
 // Before anything of the host runs: a start that fails is in the log as well.
 const diagnostics = openDiagnostics(dataDir);
 captureConsole(diagnostics);
+/** The launcher reads `{"phase":"migrating"}` before the ready line: `ETA_HOST_PHASES=1`. */
+const migratingNotice = process.env.ETA_HOST_PHASES === "1";
+delete process.env.ETA_HOST_PHASES;
+/**
+ * A stop asked for while the host starts waits for it to be up, so a migration is never cut short:
+ * the stop handlers below take it then. A second one ends the process at once.
+ */
+let stopAsked: "SIGINT" | "SIGTERM" | undefined;
+const askToStop = (signal: "SIGINT" | "SIGTERM"): void => {
+  if (stopAsked !== undefined) process.exit(signal === "SIGINT" ? 130 : 143);
+  stopAsked = signal;
+};
+process.on("SIGINT", askToStop);
+process.on("SIGTERM", askToStop);
+// On Windows a stop comes over a pipe, as a SIGTERM.
+listenForStop();
 // A host that is running beside this one has not stopped, and its place is not taken.
 const beside = await findRunningHost({
   dataDir,
@@ -258,6 +274,11 @@ const host = await startHost({
   dataDir,
   diagnostics,
   checkDatabase: unclean,
+  // The first line on stdout while migrations run, for a launcher that asked for it: an older one
+  // takes the first line for the ready one. Whoever started the host then waits longer.
+  onMigrating: () => {
+    if (migratingNotice) console.log(JSON.stringify({ phase: "migrating" }));
+  },
   port,
   hostname: listen,
   // The tailnet's computers can be found and added as machines, and the user's own let in.
@@ -325,6 +346,8 @@ process.on("exit", () => forget());
  * line, and a SIGTERM with no handler yet ends the process on the spot.
  */
 let closing = false;
+process.off("SIGINT", askToStop);
+process.off("SIGTERM", askToStop);
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
     if (closing) return;
@@ -342,6 +365,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     });
   });
 }
+if (stopAsked !== undefined) process.emit(stopAsked, stopAsked);
 
 // Before the summary: whoever reads that may end the process at once.
 diagnostics.log({
@@ -389,5 +413,3 @@ if (tunnel !== undefined) {
     );
   }
 }
-
-listenForStop();
