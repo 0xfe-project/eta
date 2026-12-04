@@ -48,9 +48,10 @@ jobs:
         with:
           bun-version-file: package.json
 
-      - uses: 0xfe-project/setup-xmas@v1
+      - uses: 0xfe-project/setup-xmas@8a0f39e41d897d332c8078f813b65c1b56dfdb07 # variant-input PR #1; switch to @v1 once merged
         with:
           xmas-version-file: .xmas-version
+          variant: libc
           cache: false
 
       # The page is not what this tests: an empty one is embedded instead of building it.

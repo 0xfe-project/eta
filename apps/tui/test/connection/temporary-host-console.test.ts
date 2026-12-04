@@ -43,7 +43,8 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let sendTerminalSignal;
 if (process.platform === "win32") {
-  const { dlopen, FFIType } = await import("bun:ffi");
+  const ffiModule = typeof process.versions?.xmas === "string" ? "xmas:ffi" : "bun:ffi";
+  const { dlopen, FFIType } = await import(ffiModule);
   const kernel32 = dlopen("kernel32.dll", {
     GenerateConsoleCtrlEvent: { args: [FFIType.u32, FFIType.u32], returns: FFIType.i32 },
     SetConsoleCtrlHandler: { args: [FFIType.ptr, FFIType.i32], returns: FFIType.i32 },

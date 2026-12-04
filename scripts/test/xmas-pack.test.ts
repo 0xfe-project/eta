@@ -153,7 +153,7 @@ describe("XMAS_TARGETS", () => {
     for (const platform of platforms) {
       expect(isXmasPlatform(platform)).toBe(true);
       const target: XmasTarget = XMAS_TARGETS[platform];
-      expect(target.archive).toContain("v0.10.0-rc.3");
+      expect(target.archive.startsWith("xmas-libc-v0.10.0-rc.5-")).toBe(true);
     }
     expect(isXmasPlatform("freebsd-x64")).toBe(false);
   });
@@ -165,11 +165,11 @@ describe("parseSha256Sums", () => {
     const b = "b".repeat(64);
     expect(
       parseSha256Sums(
-        `${a}  xmas-v0.10.0-rc.3-x86_64-unknown-linux-gnu.tar.gz\n\n${b} *xmas-v0.10.0-rc.3-x86_64-pc-windows-msvc.zip\n`,
+        `${a}  xmas-libc-v0.10.0-rc.5-x86_64-unknown-linux-gnu.tar.gz\n\n${b} *xmas-libc-v0.10.0-rc.5-x86_64-pc-windows-msvc.zip\n`,
       ),
     ).toEqual({
-      "xmas-v0.10.0-rc.3-x86_64-unknown-linux-gnu.tar.gz": "a".repeat(64),
-      "xmas-v0.10.0-rc.3-x86_64-pc-windows-msvc.zip": b,
+      "xmas-libc-v0.10.0-rc.5-x86_64-unknown-linux-gnu.tar.gz": "a".repeat(64),
+      "xmas-libc-v0.10.0-rc.5-x86_64-pc-windows-msvc.zip": b,
     });
   });
 });
@@ -292,7 +292,7 @@ function preparePackWorkspace(prefix: string):
   const defaultCached = join(
     process.env.ETA_XMAS_CACHE?.trim() ||
       join(process.env.HOME ?? "", ".cache", "xmas"),
-    "v0.10.0-rc.3",
+    "v0.10.0-rc.5-libc",
     target.binary,
   );
   const sourceXmas =
@@ -301,7 +301,7 @@ function preparePackWorkspace(prefix: string):
 
   const work = makeTempDir(prefix);
   const cacheDir = join(work, "cache");
-  const runtimeDir = join(cacheDir, "v0.10.0-rc.3");
+  const runtimeDir = join(cacheDir, "v0.10.0-rc.5-libc");
   mkdirSync(runtimeDir, { recursive: true });
   copyFileSync(sourceXmas, join(runtimeDir, target.binary));
   return { work, platform, target, cacheDir };
@@ -777,5 +777,76 @@ console.log(
         proxyServer.close(() => resolveClose()),
       );
     }
+  }, 60_000);
+
+  it("loads xmas:ffi inside a packed executable and calls native C symbols", async () => {
+    const setup = preparePackWorkspace("eta-xmas-ffi-pack-");
+    if (setup === undefined) return;
+    const { work, platform, cacheDir } = setup;
+
+    const entryTs = join(work, "ffi-entry.ts");
+    const bundleFile = join(work, "main.js");
+    writeFileSync(
+      entryTs,
+      `const spec: string = "xmas:ffi";
+const { dlopen } = await import(spec);
+const libc =
+  process.platform === "win32"
+    ? "ucrtbase.dll"
+    : process.platform === "darwin"
+      ? "/usr/lib/libSystem.B.dylib"
+      : "libc.so.6";
+const { symbols, close } = dlopen(libc, {
+  strlen: { args: ["cstring"], returns: "usize" },
+});
+const len = symbols.strlen("hello");
+close();
+console.log(JSON.stringify({ len: String(len), kind: typeof len }));
+`,
+    );
+
+    await bundleForXmas({
+      entrypoint: entryTs,
+      outfile: bundleFile,
+      minify: true,
+    });
+
+    const outfile = join(
+      work,
+      platform.startsWith("win32") ? "ffi-test.exe" : "ffi-test",
+    );
+    await packXmasBinary({
+      platform,
+      mainJs: readFileSync(bundleFile),
+      outfile,
+      cacheDir,
+    });
+
+    const home = join(work, "home");
+    mkdirSync(home, { recursive: true });
+    const result = await new Promise<{
+      stdout: string;
+      stderr: string;
+      code: number | null;
+    }>((resolveRun, rejectRun) => {
+      const child = spawn(outfile, [], {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout?.on("data", (chunk: Buffer | string) => {
+        stdout += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      });
+      child.stderr?.on("data", (chunk: Buffer | string) => {
+        stderr += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      });
+      child.on("error", rejectRun);
+      child.on("close", (code) => resolveRun({ stdout, stderr, code }));
+    });
+
+    expect(result.stderr).toBe("");
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ len: "5", kind: "bigint" });
   }, 60_000);
 });

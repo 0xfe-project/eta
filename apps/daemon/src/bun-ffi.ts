@@ -1,13 +1,14 @@
 /**
- * Narrow runtime boundary for Windows `bun:ffi` and Windows SCM `Bun` host APIs.
+ * Narrow runtime boundary for Windows FFI (`xmas:ffi` on Xmas.JS `v0.10.0-rc.5` libc build,
+ * falling back to `bun:ffi` under Bun) and Windows SCM host APIs.
  *
  * `windows-api.ts` and `windows-shell.ts` are lazy-loaded only on `win32` when managing Windows
- * services, and still depend on FFI/Worker/spawn primitives not yet present in Xmas.JS /
- * `xmas-types` (`v0.10.0-rc.3`). Pending Xmas.JS FFI support, this module resolves `bun:ffi` lazily
- * at call time via `createRequire` so non-Windows hosts can load and typecheck `apps/daemon`
- * under strict `xmas-types` without enabling global `bun-types`.
+ * services. `xmas:ffi` provides `dlopen`, `JSCallback` (non-threadsafe), `ptr`, `read`, and
+ * `toArrayBuffer`, while `cc()` (TinyCC runtime C compilation), threadsafe callbacks, `Worker`,
+ * and `Bun.spawn`/`Bun.sleepSync` remain unavailable in Xmas.JS (`v0.10.0-rc.5` libc).
  */
 import { createRequire } from "node:module";
+import process from "node:process";
 
 export type Pointer = number;
 
@@ -85,7 +86,7 @@ interface BunFfiModule {
     path: string,
     symbols: T,
   ): Library<T>;
-  cc<T extends Record<string, FFIFunction>>(options: {
+  cc?<T extends Record<string, FFIFunction>>(options: {
     source: string;
     symbols: T;
   }): { symbols: Library<T>["symbols"] };
@@ -122,7 +123,28 @@ interface BlobWorker {
   terminate(): void;
 }
 
+const isXmas =
+  typeof (process.versions as Record<string, string | undefined>).xmas ===
+  "string";
+let xmasFfi: BunFfiModule | undefined;
+let xmasFfiError: unknown;
+
+if (isXmas) {
+  try {
+    const spec: string = "xmas:ffi";
+    xmasFfi = (await import(spec)) as unknown as BunFfiModule;
+  } catch (error) {
+    xmasFfiError = error;
+  }
+}
+
 function loadBunFfi(): BunFfiModule {
+  if (isXmas) {
+    if (xmasFfi !== undefined) return xmasFfi;
+    throw xmasFfiError instanceof Error
+      ? xmasFfiError
+      : new Error(String(xmasFfiError ?? "xmas:ffi is unavailable"));
+  }
   const req = createRequire(import.meta.url);
   return req("bun:ffi") as BunFfiModule;
 }
@@ -148,7 +170,15 @@ export function cc<T extends Record<string, FFIFunction>>(options: {
   source: string;
   symbols: T;
 }): { symbols: Library<T>["symbols"] } {
-  return loadBunFfi().cc(options);
+  const ffi = loadBunFfi();
+  if (typeof ffi.cc !== "function") {
+    throw new Error(
+      isXmas
+        ? "xmas:ffi does not provide cc() (TinyCC runtime C compilation)"
+        : "bun:ffi cc() is unavailable",
+    );
+  }
+  return ffi.cc(options);
 }
 
 export function ptr(value: ArrayBufferView): Pointer {

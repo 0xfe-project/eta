@@ -1,6 +1,6 @@
 /**
  * Bundle & pack ESM entrypoints and assets into standalone executables using
- * Xmas.JS `v0.10.0-rc.3`'s native `XMASPKG\0` self-extracting binary layout:
+ * Xmas.JS `v0.10.0-rc.5` (libc build)'s native `XMASPKG\0` self-extracting binary layout:
  *
  *   [prebuilt xmas binary][gzipped POSIX/PAX tar payload][payload_len: u64 LE][b"XMASPKG\0"]
  *
@@ -30,7 +30,9 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync, inflateRawSync } from "node:zlib";
 
-const XMAS_VERSION = "v0.10.0-rc.3";
+const XMAS_VERSION = "v0.10.0-rc.5";
+const XMAS_VARIANT = "libc";
+const XMAS_CACHE_KEY = `${XMAS_VERSION}-${XMAS_VARIANT}`;
 const XMAS_RELEASE_BASE = `https://github.com/0xfe-project/Xmas.JS/releases/download/${XMAS_VERSION}`;
 const XMASPKG_MAGIC = Buffer.from("XMASPKG\0", "ascii");
 const TAR_BLOCK = 512;
@@ -124,27 +126,27 @@ export interface XmasTarget {
 
 export const XMAS_TARGETS: Readonly<Record<XmasPlatform, XmasTarget>> = {
   "linux-x64": {
-    archive: `xmas-${XMAS_VERSION}-x86_64-unknown-linux-gnu.tar.gz`,
+    archive: `xmas-${XMAS_VARIANT}-${XMAS_VERSION}-x86_64-unknown-linux-gnu.tar.gz`,
     format: "tar.gz",
     binary: "xmas",
   },
   "linux-arm64": {
-    archive: `xmas-${XMAS_VERSION}-aarch64-unknown-linux-gnu.tar.gz`,
+    archive: `xmas-${XMAS_VARIANT}-${XMAS_VERSION}-aarch64-unknown-linux-gnu.tar.gz`,
     format: "tar.gz",
     binary: "xmas",
   },
   "darwin-x64": {
-    archive: `xmas-${XMAS_VERSION}-x86_64-apple-darwin.tar.gz`,
+    archive: `xmas-${XMAS_VARIANT}-${XMAS_VERSION}-x86_64-apple-darwin.tar.gz`,
     format: "tar.gz",
     binary: "xmas",
   },
   "darwin-arm64": {
-    archive: `xmas-${XMAS_VERSION}-aarch64-apple-darwin.tar.gz`,
+    archive: `xmas-${XMAS_VARIANT}-${XMAS_VERSION}-aarch64-apple-darwin.tar.gz`,
     format: "tar.gz",
     binary: "xmas",
   },
   "win32-x64": {
-    archive: `xmas-${XMAS_VERSION}-x86_64-pc-windows-msvc.zip`,
+    archive: `xmas-${XMAS_VARIANT}-${XMAS_VERSION}-x86_64-pc-windows-msvc.zip`,
     format: "zip",
     binary: "xmas.exe",
   },
@@ -1258,20 +1260,20 @@ async function ensureXmasBinary(
   const here = `${process.platform}-${process.arch}`;
 
   if (platform === here) {
-    const local = join(cacheRoot, XMAS_VERSION, target.binary);
+    const local = join(cacheRoot, XMAS_CACHE_KEY, target.binary);
     if (isPlainXmasBinary(local)) return local;
   }
 
   const cached = join(
     cacheRoot,
-    XMAS_VERSION,
+    XMAS_CACHE_KEY,
     "targets",
     platform,
     target.binary,
   );
   if (isPlainXmasBinary(cached)) return cached;
 
-  const sumsPath = join(cacheRoot, XMAS_VERSION, "targets", "SHA256SUMS");
+  const sumsPath = join(cacheRoot, XMAS_CACHE_KEY, "targets", "SHA256SUMS");
   let sums: Record<string, string> = existsSync(sumsPath)
     ? parseSha256Sums(readFileSync(sumsPath, "utf8"))
     : {};

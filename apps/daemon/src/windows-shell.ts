@@ -95,9 +95,15 @@ interface ShellState {
   error?: string;
 }
 
+const DISPATCHER_FFI_MODULE =
+  typeof (process.versions as Record<string, string | undefined>).xmas ===
+  "string"
+    ? "xmas:ffi"
+    : "bun:ffi";
+
 /** The Worker: a file would need bundling as a second entry, and this is the one call it makes. */
 const DISPATCHER = String.raw`
-import { dlopen, FFIType, JSCallback, ptr } from "bun:ffi";
+import { dlopen, FFIType, JSCallback, ptr } from "__FFI_MODULE__";
 self.onmessage = ({ data }) => {
   const { symbols } = dlopen("advapi32.dll", {
     StartServiceCtrlDispatcherW: { args: [FFIType.ptr], returns: FFIType.i32 },
@@ -117,7 +123,7 @@ self.onmessage = ({ data }) => {
   const ok = symbols.StartServiceCtrlDispatcherW(ptr(table));
   postMessage({ returned: ok, keep: [handler.ptr, name.length, table.length] });
 };
-`;
+`.replace("__FFI_MODULE__", DISPATCHER_FFI_MODULE);
 
 function openLog(path: string): number {
   try {
