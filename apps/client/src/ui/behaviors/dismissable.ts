@@ -7,7 +7,6 @@ import { cleanup, keymap, signal } from "nsh";
 interface DismissEntry {
   dismiss: () => void;
   enabled: () => boolean;
-  escapable: () => boolean;
 }
 
 const stack = signal<DismissEntry[]>([]);
@@ -20,7 +19,7 @@ function ensureBound() {
     "escape",
     () => {
       const top = stack().at(-1);
-      if (top && top.escapable() && top.enabled()) top.dismiss();
+      if (top && top.enabled()) top.dismiss();
     },
     { when: "always" },
   );
@@ -34,17 +33,14 @@ function ensureBound() {
 export function createDismissable(options: {
   onDismiss: () => void;
   enabled?: () => boolean;
-  escapable?: () => boolean;
 }) {
   ensureBound();
   const enabled = () => (options.enabled ? options.enabled() : true);
-  const escapable = () => (options.escapable ? options.escapable() : true);
   const entry: DismissEntry = {
     dismiss: () => {
       if (enabled()) options.onDismiss();
     },
     enabled,
-    escapable,
   };
   stack.update((all) => [...all, entry]);
   cleanup(() => {

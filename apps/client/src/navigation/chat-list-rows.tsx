@@ -10,7 +10,7 @@ import { avatar, space } from "../components/tokens";
 import { relativeTime, useHost } from "../services/host";
 import { RailEntry } from "./rail-controls";
 
-export const groupRowHeight = { phone: 64, regular: 52 } as const;
+const groupRowHeight = { phone: 64, regular: 52 } as const;
 /** A phone's group row: its members' faces, overlapped. */
 const facesWidth = 36;
 

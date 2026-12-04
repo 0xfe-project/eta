@@ -14,7 +14,15 @@ import type { Layout } from "../../components";
 import type { ArtifactFilters } from "./artifacts/filter";
 import type { PanelTab } from "./conversation-panel";
 import type { Focus, HistoryWindow, MessageAnchor } from "./history-window";
-import { computed, effect, signal, untracked, View, windowSize } from "nsh";
+import {
+  cleanup,
+  computed,
+  effect,
+  signal,
+  untracked,
+  View,
+  windowSize,
+} from "nsh";
 import { desktopPanelOpen, setDesktopPanelOpen } from "../../app/desktop-panel";
 import { paneWidth } from "../../app/pane-width";
 import {
@@ -56,6 +64,7 @@ import { ConversationPanel, panelAttention } from "./conversation-panel";
 import { ConversationTimeline } from "./conversation-timeline";
 import { ProjectFilePreview } from "./files/file-preview";
 import {
+  anchorClaimed,
   claimAnchor,
   focusIn,
   latestWindow,
@@ -425,10 +434,35 @@ export function Conversation(props: {
       );
     paging.set(false);
   }
+  /*
+   * Opened to go to a message (a search result): the list stays hidden until it is at the message,
+   * so the latest rows (or the page loaded before) never show for a frame first, and it is put there
+   * in place rather than scrolled to from the end. A message asked for in a conversation already
+   * open is scrolled to as before.
+   */
+  const openedAt = untracked(() => props.anchor);
+  const hiddenFor = signal(
+    openedAt &&
+      openedAt.conversationId === props.id &&
+      !anchorClaimed(openedAt.token)
+      ? openedAt.token
+      : 0,
+  );
+  function shownAt(token: number) {
+    if (hiddenFor() === token) hiddenFor.set(0);
+  }
+  // However the search goes (no such row, the host does not answer), the list shows in the end.
+  effect(() => {
+    const token = hiddenFor();
+    if (!token) return;
+    const timer = setTimeout(shownAt, 1500, token);
+    cleanup(() => clearTimeout(timer));
+  });
   async function locate(seq: number, token: number) {
+    const jump = hiddenFor() === token;
     const shown = listRows().find((message) => message.seq === seq);
     if (shown) {
-      focus.set({ messageId: shown.id, highlight: true, token });
+      focus.set({ messageId: shown.id, highlight: true, token, jump });
       return;
     }
     const id = props.id;
@@ -450,8 +484,10 @@ export function Conversation(props: {
           messageId: target.message.id,
           highlight: target.exact,
           token,
+          jump,
         });
-    }
+      else shownAt(token);
+    } else shownAt(token);
     paging.set(false);
   }
   effect(() => {
@@ -794,6 +830,8 @@ export function Conversation(props: {
               hasOlder={windowState().hasOlder ?? timeline()?.hasMore}
               hasNewer={windowState().detached}
               focus={focus()}
+              hidden={hiddenFor() !== 0}
+              onFocused={shownAt}
               toEnd={toEnd()}
               paging={paging()}
               phone={phone()}
