@@ -86,8 +86,10 @@ export default {
         // The Native Shell runtime provides them; nothing installs them.
         "nsh",
         "websocket",
-        // An nshm module: nsh.json "dependencies" installs it, not package.json.
+        // nshm modules: nsh.json "dependencies" installs them, not package.json.
         "nsh-directories",
+        "nsh-file-dialogs",
+        "nsh-extra",
         // scripts/nsh-client.ts stages these packages as bundled WebView assets.
         "es-module-lexer",
         "html2canvas-pro",

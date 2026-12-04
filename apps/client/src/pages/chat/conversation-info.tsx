@@ -18,7 +18,11 @@ import {
   SmoothScroll,
 } from "../../components";
 import { AgentFace } from "../../components/agent-face";
-import { ContextRing, useContextUsage } from "../../components/context-ring";
+import {
+  ContextRing,
+  useCompaction,
+  useContextUsage,
+} from "../../components/context-ring";
 import { EmptyState } from "../../components/empty-state";
 import { BackButton, CloseButton } from "../../components/navigation-buttons";
 import { StatusDot } from "../../components/status-dot";
@@ -408,8 +412,10 @@ function MemberRow(props: {
 }) {
   const host = useHost();
   const usage = useContextUsage(() => props.member.sessionId ?? undefined);
+  const compaction = useCompaction(() => props.member.sessionId);
+  const compacting = () => Boolean(compaction()?.active);
   const detail = () => {
-    const status = memberStatus(props.member.status);
+    const status = memberStatus(props.member.status, compacting());
     const current = usage();
     return current
       ? `${status} · ${current.label === "N/A" ? current.detail : current.label}`
@@ -443,7 +449,12 @@ function MemberRow(props: {
           </View>
         }
       >
-        <ContextRing usage={usage} size={avatar.lg} label={false}>
+        <ContextRing
+          usage={usage}
+          size={avatar.lg}
+          label={false}
+          compacting={compacting()}
+        >
           <AgentFace id={props.member.agentId} size={avatar.md} />
         </ContextRing>
       </If>

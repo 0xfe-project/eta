@@ -2,10 +2,14 @@ import type { AgentMessage, ViewMessageRow } from "../src/index";
 import { describe, expect, it } from "vitest";
 import {
   logBlocks,
+  publishedRefs,
   runBlocks,
+  savedArtifacts,
   savedSteps,
   savedTools,
   splitReply,
+  uniqueArtifactRefs,
+  withRealmCalls,
 } from "../src/index";
 
 let seq = 0;
@@ -580,5 +584,146 @@ describe("a run's log", () => {
       undefined,
     );
     expect(blocks).toEqual([]);
+  });
+});
+
+describe("realm calls and saved artifacts", () => {
+  it("extracts published artifacts and widgets from saved esmrun and esmrunandkeep steps via withRealmCalls", () => {
+    const steps = savedSteps({
+      thinking: "",
+      data: {
+        activity: [
+          {
+            id: "c1",
+            name: "esmrun",
+            input: { script: "..." },
+            status: "completed",
+            details: {
+              calls: [
+                {
+                  tool: "publish_artifact",
+                  isError: false,
+                  details: { artifactId: "a1", title: "Report", version: 1 },
+                },
+                {
+                  tool: "publish_artifact",
+                  isError: true,
+                  details: { artifactId: "a-bad", title: "Broken", version: 1 },
+                },
+                {
+                  tool: "show_widget",
+                  isError: false,
+                  details: { title: "Chart", widget_code: "<svg></svg>" },
+                },
+              ],
+            },
+          },
+          {
+            id: "c2",
+            name: "esmrunandkeep",
+            input: { name: "make", script: "..." },
+            status: "completed",
+            details: {
+              calls: [
+                {
+                  tool: "publish_artifact",
+                  isError: false,
+                  details: { artifactId: "a2", title: "Kept", version: 2 },
+                },
+              ],
+            },
+          },
+          {
+            id: "c3",
+            name: "esmrun",
+            input: { script: "throw new Error('boom')" },
+            status: "failed",
+            details: {
+              calls: [
+                {
+                  tool: "publish_artifact",
+                  isError: false,
+                  details: {
+                    artifactId: "a3",
+                    title: "Before Error",
+                    version: 1,
+                  },
+                },
+              ],
+            },
+          },
+        ],
+        process: [
+          { type: "tool", id: "c1" },
+          { type: "tool", id: "c2" },
+          { type: "tool", id: "c3" },
+          { type: "text", text: "Done." },
+        ],
+      },
+    });
+
+    // Without withRealmCalls, nested realm calls are invisible to publishedRefs.
+    expect(publishedRefs(steps)).toEqual([]);
+
+    const expanded = withRealmCalls(steps);
+    expect(publishedRefs(expanded)).toEqual([
+      { id: "c1.0", artifactId: "a1", title: "Report", version: 1 },
+      { id: "c2.0", artifactId: "a2", title: "Kept", version: 2 },
+      { id: "c3.0", artifactId: "a3", title: "Before Error", version: 1 },
+    ]);
+    expect(
+      expanded.find((b) => b.type === "tool" && b.name === "show_widget"),
+    ).toEqual({
+      type: "tool",
+      id: "c1.2",
+      name: "show_widget",
+      input: undefined,
+      details: { title: "Chart", widget_code: "<svg></svg>" },
+      status: "completed",
+    });
+  });
+
+  it("reads validated savedArtifacts from message data and ignores malformed entries", () => {
+    expect(savedArtifacts({})).toEqual([]);
+    expect(savedArtifacts({ artifacts: "bad" })).toEqual([]);
+    expect(
+      savedArtifacts({
+        artifacts: [
+          null,
+          "bad",
+          { id: "", artifactId: "a1", title: "T", version: 1 },
+          { id: "1", artifactId: "", title: "T", version: 1 },
+          { id: "1", artifactId: "a1", title: 123, version: 1 },
+          { id: "1", artifactId: "a1", title: "T", version: 0 },
+          { id: "1", artifactId: "a1", title: "T", version: -1 },
+          { id: "1", artifactId: "a1", title: "T", version: 1.5 },
+          { id: "1", artifactId: "a1", title: "T", version: Number.NaN },
+          { id: "1", artifactId: "a1", title: "T", version: "1" },
+          {
+            id: "act-1",
+            artifactId: "a1",
+            title: "Valid",
+            version: 2,
+            extra: "dropped",
+          },
+        ],
+      }),
+    ).toEqual([{ id: "act-1", artifactId: "a1", title: "Valid", version: 2 }]);
+  });
+
+  it("deduplicates artifact refs by artifactId and version while preserving order and distinct versions", () => {
+    expect(
+      uniqueArtifactRefs([
+        { id: "c1.0", artifactId: "a1", title: "Report", version: 1 },
+        { id: "c1.1", artifactId: "a1", title: "Report", version: 2 },
+        { id: "saved-1", artifactId: "a1", title: "Report", version: 1 },
+        { id: "saved-2", artifactId: "a2", title: "Spec", version: 1 },
+        { id: "dup-2", artifactId: "a2", title: "Spec", version: 1 },
+      ]),
+    ).toEqual([
+      { id: "c1.0", artifactId: "a1", title: "Report", version: 1 },
+      { id: "c1.1", artifactId: "a1", title: "Report", version: 2 },
+      { id: "saved-2", artifactId: "a2", title: "Spec", version: 1 },
+    ]);
   });
 });

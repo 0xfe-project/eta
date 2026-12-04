@@ -34,6 +34,7 @@ import type { PromptIn } from "./channels/decisions";
 import type { DiscordOptions } from "./channels/discord";
 import type { ChannelFetch } from "./channels/service";
 import type { StoredTarget } from "./channels/store";
+import type { DiagnosticsStore } from "./diagnostics/store";
 import type { DaemonBuilds } from "./machines/builds";
 import type { SshRunner } from "./machines/install";
 import type { TailscaleProbe } from "./machines/remote-access";
@@ -48,7 +49,7 @@ import type { TaskRecord } from "./tasks/store";
 import type { UpgradePluginOptions } from "./upgrade/plugin";
 import type { WebOptions } from "./web/service";
 import { readFile } from "node:fs/promises";
-import { homedir, hostname, platform } from "node:os";
+import { arch, homedir, hostname, platform, release } from "node:os";
 import { join } from "node:path";
 import { WELL_KNOWN_HOST_PATH } from "@eta/client-contracts";
 import { kernelOn, thinkingLevelsFor } from "@eta/core";
@@ -68,6 +69,7 @@ import { createArtifactRoutes } from "./artifacts/routes";
 import { ArtifactService } from "./artifacts/service";
 import { ArtifactStore } from "./artifacts/store";
 import { artifactSessionTools } from "./artifacts/tools";
+import { DailyBackups } from "./backups";
 import { CaptainAudit } from "./captain/audit";
 import { CaptainMemory } from "./captain/memory";
 import { repairCaptainToolPin } from "./captain/pin";
@@ -102,7 +104,14 @@ import { ConversationPolicies } from "./conversations/policy";
 import { ConversationStore } from "./conversations/store";
 import { ConversationTargets } from "./conversations/targets";
 import { Timeline } from "./conversations/timeline";
+import { EncryptedCredentialTable } from "./credentials/table";
+import { dataPlugin } from "./data-plugin";
 import { databasePath } from "./db";
+import { linkEntry } from "./diagnostics/events";
+import { Exporter } from "./diagnostics/exporter";
+import { diagnosticsPlugin } from "./diagnostics/plugin";
+import { hostSecrets } from "./diagnostics/secrets";
+import { runTracer } from "./diagnostics/tracer";
 import { Inbox } from "./inbox/inbox";
 import { inboxPlugin } from "./inbox/plugin";
 import { InteractionStore } from "./inbox/store";
@@ -176,6 +185,7 @@ import { upgradePlugin, upgradeRoutes, upstreamOf } from "./upgrade/plugin";
 import { usagePlugin } from "./usage/plugin";
 import { entryOf } from "./usage/recorder";
 import { UsageStore } from "./usage/store";
+import { VERSION, VERSION_LINE } from "./version";
 import { Web } from "./web/service";
 import { webSessionTools } from "./web/tools";
 import { widgetSessionTools } from "./widget/tools";
@@ -302,6 +312,8 @@ export interface Product {
   /** What puts quiet finished tasks away; `sweep()` for a test whose timer is off. */
   readonly archiver: TaskArchiver;
   readonly draftExpirer: TaskDraftExpirer;
+  /** Sends the log and the runs' timings to the user's collector. */
+  readonly exporter: Exporter;
   /** The links to other machines. */
   readonly hub: MachineHub;
   /** Remote access & Tailscale HTTPS controller for this primary host. */
@@ -363,6 +375,8 @@ const MOUNT_TIMEOUT_MS = 10_000;
 export function createProduct(options: {
   db: Database;
   dataDir: string;
+  /** The host's log and its runs' timings; whoever opened it closes it. */
+  diagnostics: DiagnosticsStore;
   warn: (message: string) => void;
   /** The interface the host listens on, for the address a new machine is told to dial. */
   hostname?: string | undefined;
@@ -438,7 +452,7 @@ export function createProduct(options: {
   fileWatch?: FileWatchTuning | undefined;
   search?: Partial<SearchTiming> | undefined;
 }): Product {
-  const { db, dataDir, warn } = options;
+  const { db, dataDir, diagnostics, warn } = options;
   const captainOn = options.captain !== false;
   const agents = new AgentStore(db);
   const machines = new MachineStore(db);
@@ -654,6 +668,13 @@ export function createProduct(options: {
       : { maxBatch: options.routines.maxBatch }),
   });
   const secretKey = loadSecretKey(dataDir);
+  const exporter = new Exporter({
+    store: diagnostics,
+    settings: new SettingStore(db),
+    credentials: new EncryptedCredentialTable(db, secretKey),
+    resource: { version: VERSION, os: platform() },
+    changed: () => wire?.pushNow("diagnostics"),
+  });
   const rssTriggers = new RssTriggerProvider({
     settings: new SettingStore(db),
     now: options.rss?.now ?? now,
@@ -804,6 +825,10 @@ export function createProduct(options: {
       later.taskRunner?.pump();
     },
     warn,
+    linked: (event) =>
+      diagnostics.log(
+        linkEntry(event, machines.get(event.machineId)?.name ?? ""),
+      ),
     builds: options.daemonBuilds,
     ...(options.tailscale === undefined
       ? {}
@@ -894,6 +919,18 @@ export function createProduct(options: {
     fetchFn: mcp.refreshFetch,
   });
   later.plugins = plugins;
+  const storedSecrets = hostSecrets(
+    new EncryptedCredentialTable(db, secretKey),
+    join(dataDir, "config.json"),
+  );
+  diagnostics.setSecrets(() => [
+    ...[options.access?.token ?? options.accessToken].filter(
+      (token) => token !== undefined,
+    ),
+    ...exporter.secrets(),
+    ...plugins.redactionsFor(undefined).map(({ value }) => value),
+    ...storedSecrets(),
+  ]);
   const router = new RemoteSessionsRouter({
     conversations,
     runs: runRows,
@@ -1517,6 +1554,15 @@ export function createProduct(options: {
     warn,
   });
   draftExpirer.start();
+  // A copy of the database a day, as the backup settings say.
+  const dailyBackups = new DailyBackups({
+    dataDir,
+    settings: new SettingStore(db),
+    version: VERSION,
+    timer: options.routines?.timer ?? true,
+    warn,
+  });
+  dailyBackups.start();
 
   const limits = { ...DEFAULT_LIMITS, ...options.artifactLimits };
   const artifactsRoot = join(dataDir, "artifacts");
@@ -1651,6 +1697,19 @@ export function createProduct(options: {
         runner: taskRunner,
         asks: taskAsks,
         workspaceFor: taskWorkspaceFor,
+        groupInfo: (conversationId, agentId) => {
+          const conversation = conversations.get(conversationId);
+          if (
+            conversation?.kind !== "group" ||
+            !conversations
+              .participants(conversationId)
+              .some((member) => member.agentId === agentId)
+          )
+            throw new Error(
+              "The linked group is unavailable or you are not a member.",
+            );
+          return engine.describe(conversationId, agentId);
+        },
         captain: {
           isCaptain: (agentId) => captain.identity()?.agentId === agentId,
         },
@@ -1662,6 +1721,19 @@ export function createProduct(options: {
         board,
         limits,
         taskOfRun,
+        workingRunOf: (taskId, agentId, sessionId) => {
+          const bySession = runRows.bySession(sessionId);
+          if (
+            bySession !== undefined &&
+            bySession.taskId === taskId &&
+            (bySession.status === "starting" || bySession.status === "running")
+          )
+            return bySession.id;
+          const task = taskRows.get(taskId);
+          const lane =
+            task !== undefined && executorOf(task) === agentId ? null : agentId;
+          return taskRunner.workingRunOf(taskId, lane)?.id;
+        },
         isCaptain: (agentId) => captain.identity()?.agentId === agentId,
         agentName: (agentId) => agents.get(agentId)?.name,
       }),
@@ -1691,6 +1763,7 @@ export function createProduct(options: {
     },
     ...(web === undefined ? [] : [{ sessionTools: webSessionTools(web) }]),
     { sessionTools: widgetSessionTools() },
+    runTracer(diagnostics),
   ];
   // What the product's tools are, as a daemon's sessions get them (specs the daemon calls back).
   later.hooks = combineSessionHooks(productHooks);
@@ -1702,6 +1775,7 @@ export function createProduct(options: {
     board,
     archiver,
     draftExpirer,
+    exporter,
     hub,
     remoteAccess,
     captain,
@@ -1760,9 +1834,11 @@ export function createProduct(options: {
     close: async () => {
       // Before anything closes: a startup reconcile still running must not publish a route now.
       remoteAccess.close();
+      await exporter.close();
       // The runs stop first: they work through the links and the session host.
       archiver.stop();
       draftExpirer.stop();
+      dailyBackups.stop();
       captainSupervisor.stop();
       await channels.stop();
       await triggerHub.stop();
@@ -1808,6 +1884,8 @@ export function createProduct(options: {
         "inbox",
         "notifications",
         "usage",
+        "diagnostics",
+        "data",
         "plugins",
         "mcp",
         "skills",
@@ -2186,6 +2264,40 @@ export function createProduct(options: {
         ),
       );
       server.mount("usage", usagePlugin(usage, applied("usage")));
+      server.mount(
+        "data",
+        dataPlugin(
+          { dataDir, db, settings: new SettingStore(db), version: VERSION },
+          applied("data"),
+        ),
+      );
+      server.mount(
+        "diagnostics",
+        diagnosticsPlugin(
+          {
+            store: diagnostics,
+            exporter,
+            dataDir,
+            version: VERSION,
+            about: () => [
+              VERSION_LINE,
+              `${platform()} ${release()} ${arch()}, Bun ${Bun.version}`,
+              ...server
+                .mounted()
+                .flatMap((plugin) =>
+                  plugin.error === undefined
+                    ? []
+                    : [
+                        diagnostics.scrub(
+                          `plugin ${plugin.name}: ${plugin.error}`,
+                        ),
+                      ],
+                ),
+            ],
+          },
+          applied("diagnostics"),
+        ),
+      );
       server.mount(
         "upgrade",
         upgradePlugin(

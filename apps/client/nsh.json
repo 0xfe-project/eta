@@ -47,7 +47,7 @@
       ]
     },
     "openUrl": {
-      "schemes": ["http", "https", "mailto"]
+      "schemes": ["http", "https", "mailto", "x-apple.systempreferences"]
     },
     "statusBar": true,
     "process": {
@@ -83,10 +83,20 @@
       }
     }
   },
+  "features": ["websocket"],
   "dependencies": {
     "nsh-directories": {
       "github": "AkaraChen/nsh-directories",
-      "version": "^0.1.0"
+      "tag": "v0.2.0",
+      "version": "^0.2.0"
+    },
+    "nsh-extra": {
+      "version": "^0.8.0",
+      "features": ["share"]
+    },
+    "nsh-file-dialogs": {
+      "github": "Fldicoahkiin/nsh-file-dialogs",
+      "version": "^0.3.0"
     }
   }
 }

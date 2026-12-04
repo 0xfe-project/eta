@@ -76,6 +76,11 @@ export interface SessionRuntime {
    * runtime's, so this is the one way to it: eta's compaction is not installed on such a session.
    */
   compact?: (config: KernelConfig) => Promise<RuntimeCompaction>;
+  /**
+   * Whether `compact` can do anything on this runtime, as the runtime declares it; `reason` says
+   * why not. Absent: `compact` is tried wherever it exists.
+   */
+  manualCompaction?: () => { supported: boolean; reason?: string };
   /** Let the runtime go: its process, and anything it served for the session. */
   dispose: () => Promise<void>;
   /**

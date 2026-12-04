@@ -42,7 +42,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { toToolResultMessage } from "@eta/core";
+import { reasoningOption, toToolResultMessage } from "@eta/core";
 import { Type } from "typebox";
 import { convertToLlm } from "./prompts/summaries";
 import { Agent, snippetSource } from "./realm";
@@ -457,7 +457,11 @@ export function openEsmSession(options: EsmSessionOptions): EsmSession {
       const reply = await models.completeSimple(
         modelOf(),
         { systemPrompt: state.systemPrompt, messages, tools: state.tools },
-        signal === undefined ? {} : { signal },
+        {
+          ...state.streamOptions,
+          ...reasoningOption(state.thinkingLevel),
+          ...(signal === undefined ? {} : { signal }),
+        },
       );
       if (reply.stopReason === "error" || reply.stopReason === "aborted") {
         status = "cancelled";

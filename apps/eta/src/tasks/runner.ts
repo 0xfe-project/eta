@@ -1,4 +1,5 @@
 import type {
+  ArtifactRef,
   BoardTaskDetail,
   BoardTaskStatus,
   MessageView,
@@ -819,7 +820,12 @@ export class TaskRunner implements TaskRuns {
     if (!split)
       this.#deps.board.update(task.id, { status: submission.status }, executor);
     live.reported = true;
-    this.#post(task, executor, summary);
+    this.#post(
+      task,
+      executor,
+      summary,
+      this.#runArtifacts(task.id, run, executor),
+    );
     // A mentioned agent's run answers in the thread; only the executor's run reports a result.
     if (run.agentId === null && !split)
       this.#wakeMaker(task, submission.status, summary);
@@ -828,8 +834,62 @@ export class TaskRunner implements TaskRuns {
       : `Task #${task.number} is now [${submission.status}] and your summary is posted.`;
   }
 
+  /**
+   * The artifacts published for this task during `run`, deduplicated by `artifactId` keeping the
+   * latest version published in this run, in first-publish order.
+   */
+  #runArtifacts(
+    taskId: string,
+    run: RunRecord,
+    executor: TaskActor,
+  ): ArtifactRef[] {
+    const startAt = run.startedAt ?? run.createdAt;
+    const byArtifact = new Map<string, ArtifactRef>();
+    for (const entry of this.#deps.board.activity(taskId)) {
+      if (entry.kind !== "artifact") continue;
+      if (typeof entry.data.runId === "string") {
+        if (entry.data.runId !== run.id) continue;
+      } else if (
+        entry.createdAt < startAt ||
+        entry.actor.kind !== "agent" ||
+        executor.agentId === null ||
+        entry.actor.agentId !== executor.agentId
+      ) {
+        continue;
+      }
+      const { artifactId, title, version } = entry.data as {
+        artifactId?: unknown;
+        title?: unknown;
+        version?: unknown;
+      };
+      if (
+        typeof artifactId !== "string" ||
+        artifactId === "" ||
+        typeof title !== "string" ||
+        typeof version !== "number" ||
+        !Number.isInteger(version) ||
+        version < 1
+      )
+        continue;
+      const previous = byArtifact.get(artifactId);
+      if (previous === undefined || version >= previous.version)
+        byArtifact.set(artifactId, {
+          id: entry.id,
+          artifactId,
+          title,
+          version,
+        });
+    }
+    return [...byArtifact.values()];
+  }
+
   /** The result goes where the task came from, in the executor's name. */
-  #post(task: TaskRecord, executor: TaskActor, summary: string): void {
+  #post(
+    task: TaskRecord,
+    executor: TaskActor,
+    summary: string,
+    artifacts: readonly ArtifactRef[] = [],
+  ): void {
     const conversationId = task.originConversationId;
     if (conversationId === null || executor.agentId === null) return;
     try {
@@ -839,7 +899,11 @@ export class TaskRunner implements TaskRuns {
         author: "agent",
         agentId: executor.agentId,
         text: `#${task.number} ${task.title}\n\n${summary}`,
-        data: { event: "task_result", taskId: task.id },
+        data: {
+          event: "task_result",
+          taskId: task.id,
+          ...(artifacts.length > 0 ? { artifacts } : {}),
+        },
       });
       this.#deps.changed([row.conversationId]);
     } catch (error) {

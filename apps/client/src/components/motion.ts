@@ -65,6 +65,11 @@ export const motion = {
    * first; a digit fades out `fade` em (not points) past the wheel's edge. `appear` is the fade
    * of the number coming in, and of a mark beside it (the `≈` of an estimate). */
   counter: { period: 700, presence: 600, stagger: 40, fade: 0.3, appear: 120 },
+  /** A context ring (`ContextRing`): the arc drawing to a new reading over `settle` (on the
+   * opening curve), the sweep going round the track once per `sweep` while the context is
+   * compacted (slower than a spinner: it is a long wait, not a busy one), and the sweep and the
+   * dimmed arc coming and going over `fade`. */
+  ring: { settle: 600, sweep: 1600, fade: 160 },
 } as const;
 
 /** Where something comes from as it fades in: below (a dialog, a sheet), the trailing edge (a
@@ -99,19 +104,27 @@ export function fadeOut(from: MotionFrom, duration: number): MotionSpec {
 
 /**
  * A popup menu growing out of its trigger's corner and going back into it, as a popup's
- * `popupStyle` (its transition), `popupStartingStyle` and `popupEndingStyle`: `align` is the
- * trigger's edge the menu lines up with. With less motion asked for it has none of them: it comes
- * and goes at once, as before.
+ * `popupStyle` (its transition), `popupStartingStyle` and `popupEndingStyle`. `align` is the
+ * trigger's edge the menu lines up with. `placement` is the side it actually opened on: upward
+ * (`top`) grows from the bottom edge, beside the trigger; a downward menu grows from the top.
+ * It only fades and scales. A translation would push an upward menu out through the window edge.
+ * With less motion asked for it has none of them: it comes and goes at once, as before.
  */
-export function menuMotion(align: "start" | "end", reduced: boolean) {
+export function menuMotion(
+  align: "start" | "end",
+  reduced: boolean,
+  placement: "top" | "bottom" | "left" | "right" = "bottom",
+) {
   if (reduced) return { style: {}, starting: undefined, ending: undefined };
   const away: ViewStyle = {
     opacity: 0,
-    transform: [{ translateY: -space[4] }, { scale: motion.menuScale }],
+    transform: [{ scale: motion.menuScale }],
   };
+  const vertical = placement === "top" ? "bottom" : "top";
+  const horizontal = align === "end" ? "right" : "left";
   return {
     style: {
-      transformOrigin: align === "end" ? "top right" : "top left",
+      transformOrigin: `${vertical} ${horizontal}`,
       transitionProperty: "opacity, transform",
       transitionDuration: motion.menuIn,
       transitionTimingFunction: curve(motion.open),

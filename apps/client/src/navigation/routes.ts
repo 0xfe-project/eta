@@ -6,6 +6,7 @@ export type Page =
   | "tasks"
   | "routines"
   | "plugins"
+  | "usage"
   | "settings"
   | "captain"
   | "pending"
@@ -19,6 +20,7 @@ export const sections: Destination[] = [
   ["tasks", "tasks", "tasks"],
   ["routines", "routines", "routines"],
   ["plugins", "plugins", "plugins"],
+  ["usage", "usage", "usage"],
 ];
 
 export interface Navigation {

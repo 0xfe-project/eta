@@ -16,6 +16,7 @@ import type {
  */
 import type { Database } from "bun:sqlite";
 import type { SiteLimits } from "./artifacts/files";
+import type { DiagnosticsStore } from "./diagnostics/store";
 import type { LlmOptions, LlmRuntime } from "./llm/runtime";
 import type { DaemonBuilds } from "./machines/builds";
 import type { SshRunner } from "./machines/install";
@@ -49,12 +50,28 @@ import { createAcpRuntimes } from "@eta/runtime-acp";
 import { createOarRuntimes } from "@eta/runtime-oar";
 import { assembleServer, composeRuntimes } from "@eta/server";
 import { createAccess } from "./access";
+import { backupBeforeMigrating, listBackups, migrationsToRun } from "./backups";
+import {
+  checkDatabaseIfDue,
+  DatabaseFailure,
+  databaseFailure,
+  noteChecked,
+} from "./database-failure";
+import {
+  advanceMark,
+  highestMark,
+  keepMarking,
+  keepRolledBack,
+  rollbackOf,
+} from "./database-mark";
 import {
   applyMigrations,
   databasePath,
   loadMigrations,
   openDatabase,
 } from "./db";
+import { transportEntry } from "./diagnostics/events";
+import { openDiagnostics } from "./diagnostics/store";
 import { createWebRoutes } from "./http";
 import { GatewayModels } from "./llm/models";
 import { llmPlugin } from "./llm/plugin";
@@ -74,6 +91,7 @@ import { createProduct } from "./product";
 import { COMPILED } from "./resources";
 import { localOrigin } from "./running";
 import { SettingStore } from "./settings/store";
+import { VERSION } from "./version";
 
 interface TunnelRunnerOverrides {
   binary?: string | undefined;
@@ -87,6 +105,16 @@ export type HostTunnelOption = boolean | (TunnelConfig & TunnelRunnerOverrides);
 export interface HostOptions {
   /** Everything the host owns: the database, the sessions, the providers config. */
   dataDir: string;
+  /**
+   * Check the database before it is used, as after a host that did not stop normally. Otherwise it
+   * is checked once a week.
+   */
+  checkDatabase?: boolean;
+  /**
+   * Told before migrations run on a database that has been migrated before, which may take a
+   * while: whoever waits for the host waits longer.
+   */
+  onMigrating?: () => void;
   /** Zero, the default, means any free port. */
   port?: number;
   /** The interface to listen on. Defaults to loopback; anything else turns the token gate on. */
@@ -193,6 +221,11 @@ export interface HostOptions {
    */
   daemonBuilds?: boolean | string | DaemonBuilds;
   /**
+   * The host's log, when the caller opened it (to catch what is said before the host is up); the
+   * caller closes it then. By default the host opens the one in its data directory.
+   */
+  diagnostics?: DiagnosticsStore;
+  /**
    * Managed `cloudflared` tunnel for Tailscale-free remote HTTPS access: `true` starts a Quick
    * Tunnel, or pass `{ mode: "quick" | "named", ... }` (with optional test overrides). Enabling
    * a tunnel always forces the token gate on, even when bound to loopback.
@@ -249,6 +282,98 @@ function resolveTunnelOption(
   };
 }
 
+/**
+ * A database that holds less than the host last left in it (`database-mark.ts`): its write-ahead
+ * log is copied first. With a backup that holds more, the start stops there; otherwise it goes on
+ * and says so in the log, where Problems shows it.
+ */
+function noteRollback(db: Database, dataDir: string): void {
+  const rollback = rollbackOf(db, dataDir, listBackups(dataDir));
+  if (rollback === undefined) return;
+  const kept = keepRolledBack(dataDir, rollback.expected);
+  const lost = `the database lost what was written after ${rollback.found === undefined ? "it was made" : new Date(rollback.found.at).toISOString()} (mark ${rollback.found?.count ?? "none"}, last left at ${rollback.expected.count})${kept === undefined ? "" : `; its write-ahead log is kept as ${kept}`}`;
+  if (rollback.newer !== undefined)
+    throw new DatabaseFailure("rolledback", lost, {
+      backup: rollback.newer.name,
+    });
+  console.error(`[eta] database: ${lost}, and no backup holds more`);
+}
+
+/**
+ * The first mark of this run, above every one known. A file that cannot be written (a scanner
+ * holding it) leaves the mark behind, which is the safe side: the start goes on.
+ */
+function markStart(db: Database, dataDir: string): void {
+  try {
+    advanceMark(db, dataDir, {
+      now: Date.now(),
+      floor: highestMark(dataDir, listBackups(dataDir)),
+    });
+  } catch (error) {
+    console.warn(
+      `[eta] database: the mark was not set: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+/**
+ * The database checked when it is due, copied when migrations are to run, and migrated. What goes
+ * wrong with it is a `DatabaseFailure`.
+ */
+function prepareDatabase(db: Database, options: HostOptions): void {
+  const migrations = loadMigrations();
+  let backup: string | undefined;
+  try {
+    const checked = checkDatabaseIfDue(db, {
+      force: options.checkDatabase === true,
+      now: Date.now(),
+    });
+    noteRollback(db, options.dataDir);
+    if (migrationsToRun(db, migrations).length > 0) options.onMigrating?.();
+    // What the migrations change can be gone back to.
+    backup = backupBeforeMigrating(
+      options.dataDir,
+      db,
+      migrations,
+      VERSION,
+    )?.path;
+    // A migration may need the providers config (0050 does); it is staged, then gone.
+    stageMigrationInput(db, join(options.dataDir, "config.json"));
+    try {
+      applyMigrations(db, migrations);
+    } finally {
+      clearMigrationInput(db);
+    }
+    if (checked) noteChecked(new SettingStore(db), Date.now());
+    markStart(db, options.dataDir);
+  } catch (error) {
+    const known = databaseFailure(error);
+    if (known !== undefined) throw known;
+    let applied: Set<string>;
+    try {
+      applied = new Set(
+        db
+          .query<{ id: string }, []>("SELECT id FROM eta_migrations")
+          .all()
+          .map((row) => row.id),
+      );
+    } catch {
+      throw error;
+    }
+    const failed = migrations.find(({ id }) => !applied.has(id))?.id;
+    if (failed === undefined) throw error;
+    throw new DatabaseFailure(
+      "migration",
+      `migration ${failed} failed: ${error instanceof Error ? error.message : String(error)}`,
+      {
+        cause: error,
+        migration: failed,
+        ...(backup === undefined ? {} : { backup }),
+      },
+    );
+  }
+}
+
 export async function startHost(options: HostOptions): Promise<Host> {
   const hostname = options.hostname ?? "127.0.0.1";
   const tunnelOption = resolveTunnelOption(options.tunnel, options.publicUrl);
@@ -269,7 +394,16 @@ export async function startHost(options: HostOptions): Promise<Host> {
     access.allowOrigin(tunnelOption.publicUrl);
   }
 
-  const db = openDatabase(databasePath(options.dataDir));
+  let db: Database;
+  try {
+    db = openDatabase(databasePath(options.dataDir));
+  } catch (error) {
+    throw databaseFailure(error) ?? error;
+  }
+  const diagnostics = options.diagnostics ?? openDiagnostics(options.dataDir);
+  const closeDiagnostics = (): void => {
+    if (options.diagnostics === undefined) diagnostics.close();
+  };
   let server: AssembledServer;
   let product: Product;
   let llm: LlmRuntime | undefined;
@@ -280,13 +414,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
 
   const gatewayModels = new GatewayModels();
   try {
-    // A migration may need the providers config (0050 does); it is staged, then gone.
-    stageMigrationInput(db, join(options.dataDir, "config.json"));
-    try {
-      applyMigrations(db, loadMigrations());
-    } finally {
-      clearMigrationInput(db);
-    }
+    prepareDatabase(db, options);
     const persistedTailscaleServe = readTailscaleServePreference(
       new SettingStore(db),
     );
@@ -334,6 +462,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
           ]);
     product = createProduct({
       db,
+      diagnostics,
       dataDir: options.dataDir,
       warn,
       ...(options.routines === undefined ? {} : { routines: options.routines }),
@@ -437,6 +566,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
         : {}),
       ...(options.home === undefined ? {} : { home: options.home }),
       ...(options.network === undefined ? {} : { network: options.network }),
+      observe: (event) => diagnostics.log(transportEntry(event)),
       // `web.privateNetwork` in the config, now and whenever it changes: no restart.
       onPrivateNetwork: (privateNetwork) =>
         product.setPrivateNetwork(privateNetwork),
@@ -518,10 +648,12 @@ export async function startHost(options: HostOptions): Promise<Host> {
       throw error;
     }
   } catch (error) {
+    closeDiagnostics();
     db.close();
     throw error;
   }
 
+  const marking = keepMarking(db, options.dataDir);
   let closing: Promise<void> | undefined;
   return {
     port: server.server.port,
@@ -548,6 +680,8 @@ export async function startHost(options: HostOptions): Promise<Host> {
         await product.close();
         await server.close();
         await llm?.close();
+        marking.close();
+        closeDiagnostics();
         db.close();
       })();
       return closing;

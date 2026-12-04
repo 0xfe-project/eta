@@ -15,7 +15,11 @@ import { uiText } from "../../i18n";
 import { isFlatpak } from "../../services/flatpak";
 import { addressFrom, useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
-import { ConnectionError, LostPhoneConnection } from "./connection-errors";
+import {
+  ConnectionError,
+  databaseMessage,
+  LostPhoneConnection,
+} from "./connection-errors";
 import { diagnose } from "./diagnostics";
 import { DownloadStatus } from "./download-progress";
 import { HostFields } from "./host-fields";
@@ -38,6 +42,7 @@ const failureText = {
   "not-eta": ["connectWrongHost", "connectCheckPort"],
   unknown: ["connectNotOpened", "connectNotOpenedDetail"],
   local: ["connectStartFailed", "connectFixOrSwitch"],
+  database: ["connectStartFailed", "connectDatabaseDamaged"],
   offline: ["connectDownloadOffline", "connectRetryNetwork"],
   checksum: ["connectChecksumFailure", "connectChecksumDetails"],
   lost: ["connectLostTitle", "connectAgentsContinue"],
@@ -91,6 +96,10 @@ export function Connection(props: {
   const unavailable = () => uiText("connectScannerUnavailable");
   const starting = signal(false);
   const error = signal("");
+  /** Why the local host stopped at its database, when it did. */
+  const databaseKind = signal<string | undefined>(undefined);
+  const databaseProgram = signal<string | undefined>(undefined);
+  const databaseArgv = signal<readonly string[] | undefined>(undefined);
   const problem = signal<ConnectionFailure | undefined>(
     host.paused() && !props.choosingHost ? "lost" : undefined,
   );
@@ -134,6 +143,7 @@ export function Connection(props: {
   const busy = () => connecting() || localBusy();
   const failure = () => {
     const next = problem();
+    if (next === "database") return databaseMessage(databaseKind());
     return next && next !== "token"
       ? failureText[next].map((key) => uiText(key))
       : undefined;
@@ -218,12 +228,23 @@ export function Connection(props: {
     } catch (cause) {
       error.set(problemText(cause));
       const kind = cause instanceof LocalHostError ? cause.kind : "start";
+      databaseKind.set(
+        cause instanceof LocalHostError ? cause.database : undefined,
+      );
+      databaseProgram.set(
+        cause instanceof LocalHostError ? cause.program : undefined,
+      );
+      databaseArgv.set(
+        cause instanceof LocalHostError ? cause.argv : undefined,
+      );
       problem.set(
         kind === "checksum"
           ? "checksum"
-          : kind === "offline" || kind === "interrupted"
-            ? "offline"
-            : "local",
+          : kind === "database"
+            ? "database"
+            : kind === "offline" || kind === "interrupted"
+              ? "offline"
+              : "local",
       );
     } finally {
       starting.set(false);
@@ -260,7 +281,7 @@ export function Connection(props: {
 
   function retryConnection() {
     if (
-      ["local", "offline", "checksum"].includes(problem() ?? "") ||
+      ["local", "offline", "checksum", "database"].includes(problem() ?? "") ||
       attempt()?.local
     )
       void launch();
@@ -366,6 +387,8 @@ export function Connection(props: {
             problem={problem()}
             address={attempt()}
             error={error() || detail()}
+            program={databaseProgram()}
+            argv={databaseArgv()}
             lastOnline={host.lastOnline()}
             onRetry={retryConnection}
             onChange={

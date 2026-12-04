@@ -1,7 +1,7 @@
 import type { Layout } from "../../components";
 import type { HostAddress } from "../../services/host";
 import type { ConnectionFailure } from "./diagnostics";
-import { View } from "nsh";
+import { platform, View } from "nsh";
 import {
   Button,
   colors,
@@ -14,6 +14,8 @@ import {
 } from "../../components";
 import { control, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
+import { CopyButton } from "../../ui";
+import { DatabaseRepair } from "./database-repair";
 import { cardWidth } from "./visuals";
 
 function Mono(props: { children?: string; lines?: number }) {
@@ -27,6 +29,38 @@ function Mono(props: { children?: string; lines?: number }) {
     >
       {props.children}
     </Label>
+  );
+}
+
+/** The host the app runs, as a terminal reaches it. */
+/** Where the desktop app keeps its host, for a host too old to say how it was started. */
+const desktopHost = (): string =>
+  platform.os === "windows"
+    ? '& "$env:USERPROFILE\\.eta\\desktop\\host\\eta-host.exe"'
+    : "~/.eta/desktop/host/eta-host";
+
+/** What a host that stopped at its database can be helped with, from a terminal. */
+function DatabaseCommands(props: { program?: string }) {
+  const program = () => props.program ?? desktopHost();
+  const command = (text: string, label: string) => (
+    <View style={{ ...row, alignItems: "flex-start", gap: space[8] }}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Mono>{text}</Mono>
+      </View>
+      <CopyButton
+        label={label}
+        tooltip={label}
+        value={text}
+        size={control.sm}
+        iconOnly
+      />
+    </View>
+  );
+  return (
+    <View style={{ gap: space[8] }}>
+      {command(`${program()} restore`, uiText("connectCopyBackups"))}
+      {command(`${program()} diagnose --bundle`, uiText("connectCopyBundle"))}
+    </View>
   );
 }
 
@@ -44,6 +78,22 @@ function lastSeen(address?: HostAddress, lastOnline?: number | null) {
     : host;
 }
 
+/** What the connection page says of a host that stopped at its database, by the kind it named. */
+export function databaseMessage(kind: string | undefined): readonly string[] {
+  return [
+    uiText("connectStartFailed"),
+    uiText(
+      kind === "migration"
+        ? "connectDatabaseMigration"
+        : kind === "disk"
+          ? "connectDatabaseDisk"
+          : kind === "rolledback"
+            ? "connectDatabaseRolledBack"
+            : "connectDatabaseDamaged",
+    ),
+  ];
+}
+
 interface RetryProps {
   address?: HostAddress;
   onRetry: () => void;
@@ -55,6 +105,10 @@ export function ConnectionError(
     message: readonly string[];
     problem?: ConnectionFailure;
     error: string;
+    /** How to run the host that stopped, as it said. */
+    program?: string;
+    /** The same as words: the app runs its `restore` itself. */
+    argv?: readonly string[];
     layout: Layout;
     tablet: boolean;
     lastOnline: number | null;
@@ -103,13 +157,25 @@ export function ConnectionError(
         </Label>
         <If
           when={
-            (props.problem === "local" || props.problem === "unknown") &&
+            (props.problem === "local" ||
+              props.problem === "unknown" ||
+              props.problem === "database") &&
             props.error
           }
         >
           <Mono lines={props.problem === "unknown" ? 3 : undefined}>
             {props.error}
           </Mono>
+        </If>
+        <If when={props.problem === "database"}>
+          <If
+            when={props.argv}
+            else={<DatabaseCommands program={props.program} />}
+          >
+            {(argv) => (
+              <DatabaseRepair argv={argv()} onRestored={props.onRetry} />
+            )}
+          </If>
         </If>
       </View>
       <View

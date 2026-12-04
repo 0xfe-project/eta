@@ -40,6 +40,27 @@ export const connectionMessages = {
     "Fix it and retry, or connect to an existing host.",
     "修复后重试，或连接已有主机。",
   ],
+  connectDatabaseDamaged: [
+    "Its database is damaged. Restore one of its backups.",
+    "数据库已损坏。恢复其中一份备份即可。",
+  ],
+  connectDatabaseMigration: [
+    "Upgrading its database failed. The database from before was backed up: restore that backup.",
+    "数据库升级失败。升级前的数据库已备份，恢复这份备份即可。",
+  ],
+  connectDatabaseRolledBack: [
+    "Its database reverted to an older state and lost what was written since. A newer backup exists: restore it.",
+    "数据库回到了较早的状态，之后写入的内容已丢失。有一份更新的备份，恢复它即可。",
+  ],
+  connectDatabaseDisk: [
+    "Its database could not be written: the disk is full, or the data directory cannot be written to.",
+    "数据库无法写入：磁盘已满，或数据目录没有写入权限。",
+  ],
+  connectCopyBackups: ["Copy command to list backups", "复制列出备份的命令"],
+  connectCopyBundle: [
+    "Copy command to write a diagnostics bundle",
+    "复制生成诊断包的命令",
+  ],
   connectDownloadOffline: [
     "Can't reach the download server",
     "无法连接下载服务器",
@@ -160,5 +181,12 @@ export const connectionMessages = {
   yourMachinesInYourPocket: [
     "Your machines, in your pocket.",
     "随身访问你的机器。",
+  ],
+  connectRestoreBackup: ["Restore a backup…", "从备份恢复…"],
+  connectSaveBundle: ["Save diagnostics bundle", "保存诊断包"],
+  connectChooseBackup: ["Choose a backup", "选择备份"],
+  connectNoBackups: [
+    "There is no backup that passed its check.",
+    "没有通过检查的备份。",
   ],
 } as const;
