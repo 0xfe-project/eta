@@ -101,7 +101,10 @@ export function McpSettings(props: { layout: Layout; onBack: () => void }) {
               count={list().length || undefined}
               description={uiText("mcpServersHint")}
             >
-              <If when={canEdit()}>
+              {/* One way to add at a time: the header's only over a list to sit
+                  above — on an empty (or still loading) page the empty state's
+                  own entry is the only one. */}
+              <If when={canEdit() && list().length > 0}>
                 <Button
                   label={uiText("mcpAddServer")}
                   size={control.sm}

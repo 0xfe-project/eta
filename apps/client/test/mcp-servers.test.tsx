@@ -172,3 +172,25 @@ test("a plugin's server is only shown, and its files are the editable ones", asy
   await app.press("label:plugin-only >> nth=0");
   await app.waitFor("text:plugin:tools");
 });
+
+test("an empty page's only add entry is the empty state's", async () => {
+  const app = await open("./fixtures/mcp-servers-empty.tsx", {
+    width: 1440,
+    height: 900,
+  });
+  await app.waitFor("text:No MCP servers yet");
+  // One add entry on the page, and it is the empty state's: the header's
+  // stands down while there is no list to sit above.
+  expect(app.count("label:Add server")).toBe(1);
+  expect(app.shows("text:No MCP servers yet")).toBe(true);
+  // The entry opens the form.
+  await app.press("label:Add server");
+  await app.waitFor("text:Servers in this file");
+});
+
+test("a page with servers adds from the header alone", async () => {
+  const app = await settings(1440, 900);
+  await app.waitFor("text:fake-server");
+  expect(app.count("label:Add server")).toBe(1);
+  expect(app.shows("text:No MCP servers yet")).toBe(false);
+});
