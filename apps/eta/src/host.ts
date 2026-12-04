@@ -16,6 +16,7 @@ import type {
  */
 import type { Database } from "bun:sqlite";
 import type { SiteLimits } from "./artifacts/files";
+import type { DiagnosticsStore } from "./diagnostics/store";
 import type { LlmOptions, LlmRuntime } from "./llm/runtime";
 import type { DaemonBuilds } from "./machines/builds";
 import type { SshRunner } from "./machines/install";
@@ -54,6 +55,7 @@ import {
   loadMigrations,
   openDatabase,
 } from "./db";
+import { openDiagnostics } from "./diagnostics/store";
 import { createWebRoutes } from "./http";
 import { GatewayModels } from "./llm/models";
 import { llmPlugin } from "./llm/plugin";
@@ -191,6 +193,11 @@ export interface HostOptions {
    */
   daemonBuilds?: boolean | string | DaemonBuilds;
   /**
+   * The host's log, when the caller opened it (to catch what is said before the host is up); the
+   * caller closes it then. By default the host opens the one in its data directory.
+   */
+  diagnostics?: DiagnosticsStore;
+  /**
    * Managed `cloudflared` tunnel for Tailscale-free remote HTTPS access: `true` starts a Quick
    * Tunnel, or pass `{ mode: "quick" | "named", ... }` (with optional test overrides). Enabling
    * a tunnel always forces the token gate on, even when bound to loopback.
@@ -268,6 +275,10 @@ export async function startHost(options: HostOptions): Promise<Host> {
   }
 
   const db = openDatabase(databasePath(options.dataDir));
+  const diagnostics = options.diagnostics ?? openDiagnostics(options.dataDir);
+  const closeDiagnostics = (): void => {
+    if (options.diagnostics === undefined) diagnostics.close();
+  };
   let server: AssembledServer;
   let product: Product;
   let llm: LlmRuntime | undefined;
@@ -332,6 +343,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
           ]);
     product = createProduct({
       db,
+      diagnostics,
       dataDir: options.dataDir,
       warn,
       ...(options.routines === undefined ? {} : { routines: options.routines }),
@@ -515,6 +527,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
       throw error;
     }
   } catch (error) {
+    closeDiagnostics();
     db.close();
     throw error;
   }
@@ -545,6 +558,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
         await product.close();
         await server.close();
         await llm?.close();
+        closeDiagnostics();
         db.close();
       })();
       return closing;
