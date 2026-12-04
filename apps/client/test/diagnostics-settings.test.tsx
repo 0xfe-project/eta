@@ -305,3 +305,18 @@ test("the overview opens first, and a line leads to its tab", async () => {
   await app.press("label:Backups");
   await app.waitFor("label:Back up now");
 });
+
+test("the element picker is turned on in Tools", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await app.press("label:Tools");
+  expect(app.accessibility("label:Element picker")?.checked).toBe("false");
+  await app.press("label:Element picker");
+  await app.waitUntil(
+    () => app.accessibility("label:Element picker")?.checked === "true",
+  );
+});
+
+test("the element picker is there on a host without diagnostics", async () => {
+  const app = await open(FIXTURE, at("old"));
+  await app.waitFor("label:Element picker");
+});
