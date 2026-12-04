@@ -31,11 +31,43 @@ import type {
   MountedPlugin,
   PluginPanelDescriptor,
 } from "@eta/client-contracts";
+import type { ChannelAdaptersApi } from "@eta/plugin-sdk";
 import type { Context } from "cordis";
 import { existsSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { Service } from "cordis";
+
+const manifestName = Symbol("eta.plugin.manifestName");
+
+/** Cordis supplies the calling plugin's context when it injects this service. */
+export class ManifestChannelAdapters
+  extends Service
+  implements ChannelAdaptersApi
+{
+  private readonly adapters: ChannelAdaptersApi;
+
+  constructor(ctx: Context, adapters: ChannelAdaptersApi) {
+    super(ctx, "channelAdapters");
+    this.adapters = adapters;
+  }
+
+  get register(): ChannelAdaptersApi["register"] {
+    const owner: unknown = Reflect.get(this.ctx, manifestName);
+    const { adapters } = this;
+    return (registration) => {
+      if (
+        typeof owner !== "string" ||
+        registration?.adapter?.platform !== owner
+      )
+        throw new Error(
+          "Channel platform id must match the plugin manifest name",
+        );
+      return adapters.register(registration);
+    };
+  }
+}
 
 /** What a plugin's `package.json` says about itself. */
 export interface PluginManifest {
@@ -435,10 +467,9 @@ export class PluginManager {
     const before = wireSnapshot(ctx);
 
     try {
-      const fiber = ctx.plugin(
-        plugin as never,
-        undefined as never,
-      ) as unknown as {
+      const fiber = ctx
+        .extend({ [manifestName]: manifest.name })
+        .plugin(plugin as never, undefined as never) as unknown as {
         dispose: () => Promise<void>;
       };
       // `await fiber` is what makes a load failure *this* plugin's: cordis reports an `apply`

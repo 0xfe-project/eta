@@ -10,7 +10,7 @@ import { chatText, shownFiles } from "../../components/eta-editor";
 import { avatar, border, space, weight } from "../../components/tokens";
 import { useHost } from "../../services/host";
 import { replyBlockGap } from "./message";
-import { accountName, senderName, SocialFace } from "./social-face";
+import { senderName, SocialFace, useAccountName } from "./social-face";
 
 /**
  * What a channel wrote: a row the host authored (`author` is "system"; its `kind` is "message" as
@@ -77,6 +77,7 @@ export function ChannelMessage(props: {
 }) {
   const c = colors();
   const host = useHost();
+  const accountName = useAccountName();
   const parts = () => partsOf(props.item.text, props.mark);
   const name = () => {
     const { channelId, platform, senderId } = props.mark;

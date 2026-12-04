@@ -37,12 +37,12 @@
  *   them. Whether the gateway does is not verified without a live token.
  */
 import type {
-  ChannelAdapter,
   ChannelEvent,
   ChannelFile,
   ChannelHttp,
   ChannelMessage,
-} from "./adapter";
+} from "@eta/plugin-sdk";
+import type { ChannelAdapter } from "./adapter";
 import { Buffer } from "node:buffer";
 import {
   createCipheriv,

@@ -5,7 +5,7 @@ import { avatar, sizes, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { channelMarkOf } from "./channel-message";
-import { accountName, senderName, SocialFace } from "./social-face";
+import { senderName, SocialFace, useAccountName } from "./social-face";
 
 /** One white-listed account of a channel bound to the conversation. */
 interface Account {
@@ -28,6 +28,7 @@ export function SocialAccounts(props: {
   captain?: boolean;
 }) {
   const host = useHost();
+  const accountName = useAccountName();
   const c = colors();
   const accounts = (): Account[] =>
     host
