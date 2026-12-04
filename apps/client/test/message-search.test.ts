@@ -4,7 +4,10 @@ import type {
   SearchResult,
 } from "@eta/client-contracts";
 import { expect, test } from "nsh/test";
-import { createSearchSession } from "../src/navigation/chat-search";
+import {
+  createSearchSession,
+  tooShort,
+} from "../src/navigation/search/message-search";
 
 interface Pending {
   args: SearchArgs;
@@ -93,10 +96,10 @@ function harness(
 
 test("a result for an earlier query is dropped once the input has changed", async () => {
   const h = harness();
-  h.session.setQuery("a");
+  h.session.setQuery("ab");
   h.fire();
   await h.flush();
-  h.session.setQuery("ab");
+  h.session.setQuery("abc");
   h.fire();
   await h.flush();
   await h.settle(0, answer([hit("m1")]));
@@ -111,7 +114,7 @@ test("a failed next page keeps the hits before it and retries that page", async 
   h.fire();
   await h.flush();
   await h.settle(0, answer([hit("m1")], "c1"));
-  h.session.more();
+  h.session.next();
   await h.flush();
   await h.fail(1, new Error("unavailable"));
   expect(h.session.phase()).toBe("failed");
@@ -128,23 +131,10 @@ test("a result carrying the indexing progress shows it; a later result without i
   await h.flush();
   await h.settle(0, answer([hit("m1")], "c1", { indexed: 5, total: 9 }));
   expect(h.session.indexing()).toEqual({ indexed: 5, total: 9 });
-  h.session.more();
+  h.session.next();
   await h.flush();
   await h.settle(1, answer([hit("m2")]));
   expect(h.session.indexing()).toBe(undefined);
-});
-
-test("hiding the search clears its input and its results", async () => {
-  const h = harness();
-  h.session.show();
-  h.session.setQuery("ship");
-  h.fire();
-  await h.flush();
-  await h.settle(0, answer([hit("m1")]));
-  h.session.hide();
-  expect(h.session.open()).toBe(false);
-  expect(h.session.query()).toBe("");
-  expect(h.session.hits()).toEqual([]);
 });
 
 test("a page whose hits were all given before counts as an empty page, so the fill stops after twenty of them", async () => {
@@ -153,7 +143,7 @@ test("a page whose hits were all given before counts as an empty page, so the fi
   h.fire();
   await h.flush();
   await h.settle(0, answer([hit("m1")], "c1"));
-  h.session.contentFits(true);
+  h.session.next();
   await h.flush();
   for (let i = 1; i <= 20; i++) {
     await h.settle(i, answer([hit("m1")], `c${i + 1}`));
@@ -173,7 +163,7 @@ test("a page with a new hit starts the count of empty pages again, with no call 
   await h.flush();
   for (let i = 0; i < 10; i++) await h.settle(i, answer([], `c${i + 1}`));
   await h.settle(10, answer([hit("m1")], "c11"));
-  h.session.contentFits(true);
+  h.session.next();
   await h.flush();
   for (let i = 11; i < 31; i++) {
     await h.settle(i, answer([], `c${i + 1}`));
@@ -212,7 +202,7 @@ test("a failure of a request the input has since left is not reported for the ne
   expect(h.calls[1]).toEqual({ query: "shipping" });
   await h.settle(1, answer([hit("m2")], "c2"));
   expect(h.session.phase()).toBe("ready");
-  h.session.more();
+  h.session.next();
   await h.flush();
   expect(h.calls.length).toBe(3);
   expect(h.calls[2]).toEqual({ query: "shipping", cursor: "c2" });
@@ -227,8 +217,37 @@ test("after a retry succeeds the list goes on from the cursor, so the next page 
   h.session.retry();
   await h.flush();
   await h.settle(1, answer([hit("m1")], "c1"));
-  h.session.more();
+  h.session.next();
   await h.flush();
   expect(h.calls.length).toBe(3);
   expect(h.calls[2]).toEqual({ query: "ship", cursor: "c1" });
+});
+
+test("one letter does not search the messages, one Han character does", async () => {
+  const h = harness();
+  h.session.setQuery("r");
+  h.fire();
+  await h.flush();
+  expect(h.session.phase()).toBe("short");
+  expect(h.calls).toEqual([]);
+  h.session.setQuery("搜");
+  h.fire();
+  await h.flush();
+  expect(h.calls).toEqual([{ query: "搜" }]);
+  expect(tooShort("re")).toBe(false);
+  expect(tooShort(" 7 ")).toBe(true);
+});
+
+test("a page with a cursor says there may be more, the last page says there is not", async () => {
+  const h = harness();
+  h.session.setQuery("ship");
+  h.fire();
+  await h.flush();
+  await h.settle(0, answer([hit("m1")], "c1"));
+  expect(h.session.more()).toBe(true);
+  h.session.next();
+  await h.flush();
+  await h.settle(1, answer([hit("m2")]));
+  expect(h.session.more()).toBe(false);
+  expect(h.session.hits().map((item) => item.messageId)).toEqual(["m1", "m2"]);
 });

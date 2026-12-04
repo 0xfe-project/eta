@@ -10,7 +10,12 @@ import { NavItem } from "./sidebar";
 
 const captainHeight = 56;
 
-export function TabletRail(props: Navigation) {
+export function TabletRail(
+  props: Navigation & {
+    /** Opens the search palette, from the top of the rail. */
+    onSearch?: () => void;
+  },
+) {
   const text = useText();
   const c = colors();
   const host = useHost();
@@ -48,6 +53,14 @@ export function TabletRail(props: Navigation) {
       >
         <CaptainFace size={avatar.lg} />
       </View>
+      <If when={props.onSearch}>
+        <NavItem
+          item={["chat", "searchConversations", "search"]}
+          layout="tablet"
+          selected={false}
+          onPress={() => props.onSearch?.()}
+        />
+      </If>
       <Each of={sections}>
         {(item) => (
           <NavItem
