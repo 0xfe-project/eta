@@ -1,6 +1,6 @@
 # Diagnostics
 
-What the host logs. Code: `apps/eta/src/diagnostics`; types: `packages/client-contracts/src/diagnostics.ts`.
+What the host logs and how long its runs took. Code: `apps/eta/src/diagnostics`; types: `packages/client-contracts/src/diagnostics.ts`.
 
 ## The whole path
 
@@ -11,26 +11,32 @@ flowchart LR
     pulse["pulse<br/>alive, blocked loop"]
     pipe["client sockets<br/>and refused calls"]
     links["machine links"]
+    events["session events<br/>runs, models, tools"]
   end
   console --> log
   pulse --> log
   pipe --> log
   links --> log
+  events --> log
+  events --> span
   log["store.log<br/>clip, scrub, fingerprint"] --> db
-  db[("logs.sqlite<br/>14 days, 50,000 rows")]
+  span["store.span<br/>clip, scrub"] --> db
+  db[("logs.sqlite<br/>14 days, 50,000 rows each")]
   db --> wire["diagnostics target"]
   db --> report["copied report"]
 ```
 
 Everything goes through one store. Scrubbing happens on the way in, so no reader can skip it. The wire and the report read what is stored and know nothing of where it came from; a source knows nothing of who reads.
 
-| source                        | file         | entries                             | level                         |
-| ----------------------------- | ------------ | ----------------------------------- | ----------------------------- |
-| console, uncaught errors      | `console.ts` | `web`, `llm`, `cpa`, …, else `host` | as printed; uncaught is error |
-| start, stop, an unclean end   | `main.ts`    | `host`                              | info; unclean end is warn     |
-| pulse                         | `pulse.ts`   | `host`                              | warn blocked, info not run    |
-| client sockets, refused calls | `events.ts`  | `client`, `call`                    | debug opened, info otherwise  |
-| machine links                 | `events.ts`  | `machine`                           | info                          |
+| source                            | file         | entries                             | level                         |
+| --------------------------------- | ------------ | ----------------------------------- | ----------------------------- |
+| console, uncaught errors          | `console.ts` | `web`, `llm`, `cpa`, …, else `host` | as printed; uncaught is error |
+| start, stop, an unclean end       | `main.ts`    | `host`                              | info; unclean end is warn     |
+| pulse                             | `pulse.ts`   | `host`                              | warn blocked, info not run    |
+| client sockets, refused calls     | `events.ts`  | `client`, `call`                    | debug opened, info otherwise  |
+| machine links                     | `events.ts`  | `machine`                           | info                          |
+| a run that failed, or never ended | `tracer.ts`  | `run`                               | error; never ended is warn    |
+| runs, model calls, tools          | `tracer.ts`  | spans                               |                               |
 
 A disconnect or a refused call is ordinary, so neither is a problem; they are there to be read beside one.
 
@@ -60,18 +66,38 @@ A disconnect or a refused call is ordinary, so neither is a problem; they are th
 - A timer that comes late says that nothing else ran either. With the processor busy for a fifth of that time the loop was blocked (from 2 s); with it idle the host was not run (from 10 s).
 - The exit status and the signal are seen only by the process that started the host, and are not here. Neither is what a native crash prints.
 
+## Runs
+
+`runTracer` is a session hook that listens to the session's own events, on eta's loop and on external runtimes alike. A run is one trace:
+
+```text
+invoke_agent              gen_ai.agent.id, gen_ai.conversation.id, eta.runtime, eta.run.status, error.type
+├─ chat <model>           gen_ai.provider.name, gen_ai.usage.*, eta.stop_reason; one per attempt
+├─ execute_tool <tool>    gen_ai.tool.name, gen_ai.tool.call.id, error.type, process.exit.code
+└─ compaction             eta.compaction.reason, eta.compaction.status
+```
+
+Spans hold names, times, token counts and outcomes; not what was said, what a tool was given or what it answered. A failure is a kind (`unknown_tool`, `exit` with its status, `tool_error`, the model layer's code), never its words. A tool name that is not shaped like one is `unknown`, since the model writes it. A model call is timed from its request, so the wait for the first token counts; an attempt that was interrupted or retried is a failed span of its own.
+
+A failed run is also an entry (`source: run`) with its trace id, which is how a log line leads to its run.
+
+Spans are written when they end, so a run shows once it finished. A run that has started is also in `open_run` until then: what the next host finds there is an entry with its start, agent, session and trace id. It is not in the list of runs, since when it ended is not known.
+
 ## Wire
 
-Target `diagnostics`. Section `status`: the newest id, errors of the last 24 hours, size. Entries are not state: they are read by calls, a page at a time, and the newest id says when there is something to read.
+Target `diagnostics`. Section `status`: newest ids, errors of the last 24 hours, size. Entries are not state: they are read by calls, a page at a time, and the newest ids say when there is something to read.
 
-| action     | does                                                                                   |
-| ---------- | -------------------------------------------------------------------------------------- |
-| `logs`     | entries by level, text or fingerprint, newest first                                    |
-| `problems` | grouped warnings and errors                                                            |
-| `report`   | build, system, failed plugins, how the host came and went, the latest warnings as text |
-| `clear`    | delete every entry                                                                     |
+| action          | does                                                                                                |
+| --------------- | --------------------------------------------------------------------------------------------------- |
+| `logs`          | entries by level, text or fingerprint, newest first                                                 |
+| `problems`      | grouped warnings and errors                                                                         |
+| `runs`, `trace` | finished runs; one run's spans and entries                                                          |
+| `report`        | build, system, failed plugins, how the host came and went, failed runs, the latest warnings as text |
+| `clear`         | delete every entry and span                                                                         |
 
 ## Not covered
 
-- A daemon machine: its own log is in its process. The host logs that its link came and went.
+- A daemon machine: its sessions' runs and its own log are in its process. The host logs that its link came and went.
 - The client's own errors, and the desktop app's starter (`eta-bootstrap`).
+- Metrics: token counts and times are on spans, and nothing is summed.
+- Trace context is not passed on to model providers, MCP servers or external runtimes, so a trace ends at the host.

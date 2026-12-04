@@ -1,10 +1,12 @@
 /**
- * Diagnostics: what the host logs and how it is found again.
+ * Diagnostics: what the host logs and how it is found again, and what a run leaves behind.
  */
 import type {
   DiagnosticsStatus,
   LogPage,
   ProblemGroup,
+  RunPage,
+  TraceDetail,
 } from "@eta/client-contracts";
 import type { Client } from "./support/client";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -18,6 +20,7 @@ import { DiagnosticsStore, openDiagnostics } from "../src/diagnostics/store";
 import { loadSecretKey } from "../src/secret";
 import { connect, until } from "./support/client";
 import { tempDir, testHost } from "./support/host";
+import { call, say, scriptedModels } from "./support/models";
 import { remoteWorld } from "./support/remote";
 import { world } from "./support/world";
 
@@ -235,6 +238,40 @@ describe("credentials", () => {
     expect(text).not.toContain("plain-words-for-a-token");
   });
 
+  it("are not kept in part when a long span name is cut", () => {
+    const store = memoryStore();
+    store.setSecrets(() => ["plain-words-for-a-token"]);
+    store.span({
+      traceId: "t",
+      spanId: "s",
+      parentId: null,
+      kind: "tool",
+      name: `${"x".repeat(990)} plain-words-for-a-token`,
+      startedAt: 0,
+      endedAt: 1,
+      ok: true,
+      attributes: {},
+    });
+    expect(JSON.stringify(store.trace("t"))).not.toContain("plain-wor");
+  });
+
+  it("in a span's name and attributes are taken out as well", () => {
+    const store = memoryStore();
+    store.setSecrets(() => ["plain words"]);
+    store.span({
+      traceId: "t",
+      spanId: "s",
+      parentId: null,
+      kind: "tool",
+      name: "execute_tool plain words",
+      startedAt: 0,
+      endedAt: 1,
+      ok: true,
+      attributes: { "gen_ai.tool.call.id": "plain words" },
+    });
+    expect(JSON.stringify(store.trace("t"))).not.toContain("plain words");
+  });
+
   it("of the model services and sign-ins a host holds are known to it", async () => {
     const dataDir = await tempDir();
     await writeFile(
@@ -446,16 +483,115 @@ describe("over the wire", () => {
     ).rejects.toThrow("no such level");
   });
 
-  it("a report has the build, how the host came and went, and warnings", async () => {
+  it("a report has the build, how the host came and went, failed runs and warnings", async () => {
     const { w, store } = await diagnosed();
     warn(store, "no such host");
     store.log({ level: "info", source: "host", message: "stopped (SIGTERM)" });
+    store.span({
+      traceId: "0af7651916cd43dd8448eb211c80319c",
+      spanId: "b7ad6b7169203331",
+      parentId: null,
+      kind: "run",
+      name: "invoke_agent",
+      startedAt: 0,
+      endedAt: 1500,
+      ok: false,
+      attributes: { "eta.run.status": "failed" },
+    });
     const { text } = (await w.client.call("diagnostics", "report")) as {
       text: string;
     };
     expect(text).toContain("eta-host dev");
     expect(text).toContain("WARN [web] no such host");
     expect(text).toContain("INFO [host] stopped (SIGTERM)");
+    expect(text).toContain("failed 1500 ms");
+  });
+});
+
+describe("a run", () => {
+  it("leaves its model calls and tools, with times and without what was said", async () => {
+    const { models } = scriptedModels((request) =>
+      request.lastRole === "toolResult"
+        ? say("the private answer")
+        : call("no_such_tool", { secret: "the private argument" }),
+    );
+    const { w, store } = await diagnosed({ models });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id]);
+    await w.send(group.id, "the private question");
+    await until(() => store.runs({}).runs.length > 0);
+
+    const { runs } = (await w.client.call("diagnostics", "runs")) as RunPage;
+    expect(runs[0]).toMatchObject({
+      agentId: ada.id,
+      status: "completed",
+      modelCalls: 2,
+      toolCalls: 1,
+      toolErrors: 1,
+    });
+    const trace = (await w.client.call("diagnostics", "trace", {
+      traceId: runs[0]!.traceId,
+    })) as TraceDetail;
+    expect(trace.spans.map((span) => span.kind)).toEqual([
+      "run",
+      "model",
+      "tool",
+      "model",
+    ]);
+    expect(new Set(trace.spans.slice(1).map((span) => span.parentId))).toEqual(
+      new Set([trace.spans[0]!.spanId]),
+    );
+    expect(JSON.stringify(trace)).not.toContain("private");
+    const tool = trace.spans.find((span) => span.kind === "tool")!;
+    expect(tool.attributes["error.type"]).toBe("unknown_tool");
+  });
+
+  it("counts the wait for a model's answer as the model's", async () => {
+    const answered = Promise.withResolvers<void>();
+    const asked = Promise.withResolvers<void>();
+    const { models } = scriptedModels(async () => {
+      asked.resolve();
+      await answered.promise;
+      return say("done");
+    });
+    const { w, store } = await diagnosed({ models });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id]);
+    await w.send(group.id, "hello");
+    await asked.promise;
+    const waited = Date.now();
+    await until(() => Date.now() > waited + 20);
+    answered.resolve();
+    await until(() => store.runs({}).runs.length > 0);
+    const { spans } = store.trace(store.runs({}).runs[0]!.traceId);
+    const model = spans.find((span) => span.kind === "model")!;
+    expect(model.startedAt).toBeLessThanOrEqual(waited);
+    expect(model.endedAt).toBeGreaterThan(waited + 20);
+  });
+
+  it("that fails is an error in the log, tied to the run", async () => {
+    const { models } = scriptedModels(() => ({
+      ...say(""),
+      stopReason: "error",
+      errorMessage: "invalid api request",
+    }));
+    const { w, store } = await diagnosed({ models });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id]);
+    await w.send(group.id, "hello");
+    await until(() => store.runs({}).runs.length > 0);
+    const [run] = store.runs({}).runs;
+    expect(run!.status).toBe("failed");
+    const { logs, spans } = store.trace(run!.traceId);
+    expect(logs).toMatchObject([
+      { level: "error", source: "run", attributes: { agent: ada.id } },
+    ]);
+    const asked = spans.filter((span) => span.kind === "model");
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((span) => !span.ok)).toBe(true);
   });
 });
 

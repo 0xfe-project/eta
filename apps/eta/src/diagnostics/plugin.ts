@@ -1,5 +1,5 @@
 /**
- * The `diagnostics` plugin: the host's log, for the settings page.
+ * The `diagnostics` plugin: the host's log and its runs' timings, for the settings page.
  *
  * The entries are read by calls, a page at a time; the state only says what the newest are, so a
  * page that shows them knows when to read again.
@@ -18,6 +18,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_SEARCH = 200;
 /** How much of each a report holds. */
 const REPORT_LIFECYCLE = 30;
+const REPORT_RUNS = 50;
 const REPORT_WARNINGS = 50;
 
 export interface DiagnosticsPluginDeps {
@@ -58,8 +59,11 @@ const reportLines = (entry: LogEntry): string =>
       : entry.detail.split("\n").map((line) => `    ${line}`)),
   ].join("\n");
 
-/** The host, how it came and went, and its warnings: text to paste. */
+/** The host, how it came and went, the runs that failed, and its warnings: text to paste. */
 function reportOf({ store, about }: DiagnosticsPluginDeps): string {
+  const failed = store
+    .runs({ limit: REPORT_RUNS })
+    .runs.filter((run) => run.status === "failed" || run.toolErrors > 0);
   const host = store.lifecycle(REPORT_LIFECYCLE);
   const listed = new Set(host.map((entry) => entry.id));
   const section = (title: string, lines: string[]): string[] =>
@@ -67,6 +71,13 @@ function reportOf({ store, about }: DiagnosticsPluginDeps): string {
   return [
     ...about(),
     ...section("Host", host.map(reportLines)),
+    ...section(
+      "Runs that failed or had tool errors",
+      failed.map(
+        (run) =>
+          `${new Date(run.startedAt).toISOString()} ${run.status} ${run.endedAt - run.startedAt} ms, ${run.modelCalls} model calls, ${run.toolErrors}/${run.toolCalls} tool errors, trace ${run.traceId}`,
+      ),
+    ),
     ...section(
       "Warnings and errors",
       store
@@ -91,6 +102,7 @@ export function diagnosticsPlugin(
         publish(wire, "diagnostics", {
           status: (): DiagnosticsStatus => ({
             lastLogId: store.lastId("log"),
+            lastSpanId: store.lastId("span"),
             errors: store.errorsSince(Date.now() - DAY_MS),
             bytes: store.bytes(),
             keepDays: KEEP_DAYS,
@@ -101,6 +113,18 @@ export function diagnosticsPlugin(
         })),
         wire.handle("diagnostics", "problems", () => ({
           result: store.problems(),
+        })),
+        wire.handle("diagnostics", "runs", (call) => {
+          const args = new Args(call);
+          return {
+            result: store.runs({
+              before: args.optionalInteger("before"),
+              limit: args.optionalInteger("limit"),
+            }),
+          };
+        }),
+        wire.handle("diagnostics", "trace", (call) => ({
+          result: store.trace(new Args(call).string("traceId")),
         })),
         wire.handle("diagnostics", "report", () => ({
           result: { text: reportOf(deps) },
