@@ -4,6 +4,7 @@
  */
 import { spawnSync } from "node:child_process";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { hostProgram } from "../src/program";
 
@@ -62,6 +63,27 @@ describe("the command to paste", () => {
         { encoding: "utf8" },
       );
       expect(ran.stdout.trim()).toBe("it's|a b");
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "carries the home a host was started with when it is not the account's own",
+    () => {
+      const program = fileURLToPath(
+        new URL("../src/program.ts", import.meta.url),
+      );
+      const said = spawnSync(
+        process.execPath,
+        [
+          "-e",
+          `import { hostProgram } from ${JSON.stringify(program)}; console.log(hostProgram());`,
+        ],
+        {
+          encoding: "utf8",
+          env: { ...process.env, HOME: "/tmp/eta-other-home" },
+        },
+      );
+      expect(said.stdout.trim()).toMatch(/^HOME=\/tmp\/eta-other-home /);
     },
   );
 });

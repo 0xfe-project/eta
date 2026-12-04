@@ -41,6 +41,8 @@ const KEPT = new Set([
   "upgrade.json",
   "upgrade-status.json",
   "upgrade.lock",
+  "maintenance-status.json",
+  "host-output.log",
 ]);
 
 /** What lets phones and browsers in, and opens what the host sealed: kept by a data reset. */

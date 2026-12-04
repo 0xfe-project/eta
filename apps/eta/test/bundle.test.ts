@@ -116,6 +116,26 @@ describe("a bundle", () => {
     ).toHaveLength(1);
   });
 
+  it("says in one line why it could not be written, where the page shows it", async () => {
+    const { dataDir } = await stocked();
+    const out = await tempDir("eta-out-");
+    const said: string[] = [];
+    const { error } = console;
+    console.error = (...words: unknown[]) => said.push(words.join(" "));
+    closers.push(() => {
+      console.error = error;
+    });
+    expect(
+      await diagnoseCommand(["--bundle", join("missing", "mine.json")], {
+        dataDir,
+        cwd: out,
+      }),
+    ).toBe(1);
+    expect(said.at(-1)).toMatch(
+      /^eta-host diagnose: could not write .*mine\.json: /,
+    );
+  });
+
   it("is made by the host over the wire", async () => {
     const store = new DiagnosticsStore(":memory:");
     closers.push(() => store.close());

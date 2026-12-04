@@ -1,7 +1,7 @@
 /** A start that stops at the database says which kind of trouble it is, and how to get out. */
 import type { ChildProcess } from "node:child_process";
 import { Buffer } from "node:buffer";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   closeSync,
@@ -39,6 +39,8 @@ function damage(dataDir: string): void {
   );
   const insert = db.prepare("INSERT INTO filler (v) VALUES (?)");
   for (let i = 0; i < 2000; i++) insert.run(`value ${i} ${"x".repeat(50)}`);
+  // A statement left open keeps the file open past `close()`, and Windows will not delete it.
+  insert.finalize();
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   db.close();
   const size = statSync(databasePath(dataDir)).size;
@@ -139,11 +141,17 @@ it.skipIf(process.platform === "win32")(
     const [code] = (await once(child, "close")) as [number | null];
     expect(code).toBe(DATABASE_EXIT);
     const lines = stderr.trim().split("\n");
-    expect(JSON.parse(lines.at(-1)!)).toMatchObject({
-      failure: "database",
-      kind: "notadb",
-    });
+    const said = JSON.parse(lines.at(-1)!) as { argv: string[] };
+    expect(said).toMatchObject({ failure: "database", kind: "notadb" });
     expect(lines.at(-2)).toContain("eta-host restore");
+    // The words it gave run its own restore, as the desktop app does with them.
+    const [program, ...words] = said.argv;
+    const listed = spawnSync(program!, [...words, "restore", "--json"], {
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, ETA_TOKEN: "" },
+    });
+    expect(listed.status).toBe(0);
+    expect(JSON.parse(listed.stdout)).toEqual({ backups: [], resets: [] });
   },
   60_000,
 );

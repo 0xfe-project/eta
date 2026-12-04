@@ -15,6 +15,7 @@ import {
 import { control, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { CopyButton } from "../../ui";
+import { DatabaseRepair } from "./database-repair";
 import { cardWidth } from "./visuals";
 
 function Mono(props: { children?: string; lines?: number }) {
@@ -46,7 +47,13 @@ function DatabaseCommands(props: { program?: string }) {
       <View style={{ flex: 1, minWidth: 0 }}>
         <Mono>{text}</Mono>
       </View>
-      <CopyButton label={label} value={text} size={control.sm} />
+      <CopyButton
+        label={label}
+        tooltip={label}
+        value={text}
+        size={control.sm}
+        iconOnly
+      />
     </View>
   );
   return (
@@ -100,6 +107,8 @@ export function ConnectionError(
     error: string;
     /** How to run the host that stopped, as it said. */
     program?: string;
+    /** The same as words: the app runs its `restore` itself. */
+    argv?: readonly string[];
     layout: Layout;
     tablet: boolean;
     lastOnline: number | null;
@@ -159,7 +168,14 @@ export function ConnectionError(
           </Mono>
         </If>
         <If when={props.problem === "database"}>
-          <DatabaseCommands program={props.program} />
+          <If
+            when={props.argv}
+            else={<DatabaseCommands program={props.program} />}
+          >
+            {(argv) => (
+              <DatabaseRepair argv={argv()} onRestored={props.onRetry} />
+            )}
+          </If>
         </If>
       </View>
       <View

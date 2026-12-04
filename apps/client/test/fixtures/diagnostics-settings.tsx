@@ -8,6 +8,8 @@ import type {
   DiagnosticsStatus,
   LogEntry,
   LogQuery,
+  MaintenanceAction,
+  MaintenanceStatus,
   ProblemGroup,
   RunTrace,
   SpanView,
@@ -29,6 +31,7 @@ import {
   ElementPicking,
 } from "../../src/components/element-picker";
 import { DiagnosticsSettings } from "../../src/pages/settings/diagnostics";
+import { NotificationHost } from "../../src/components/notifications";
 import { createLanguagePreference } from "../../src/i18n";
 import { createHost, Host } from "../../src/services/host";
 
@@ -198,6 +201,8 @@ const problems = (): ProblemGroup[] =>
         },
       ];
 
+let maintenance: MaintenanceStatus | null = null;
+
 let release = () => {};
 const held = new Promise<void>((resolve) => {
   release = resolve;
@@ -263,6 +268,7 @@ function Fixture() {
               },
             ],
             program: "/Applications/Eta.app/Contents/eta-host",
+            maintenance,
           },
         },
       },
@@ -310,6 +316,10 @@ function Fixture() {
       logs: logs.filter((item) => item.traceId === traceId),
     }),
     report: () => ({ text: "eta report" }),
+    bundle: () => ({
+      name: "eta-diagnostics-20261203T010000Z.json",
+      text: "{}",
+    }),
     backupNow() {
       const name = `manual-${backups.length}-1.0.0.sqlite`;
       backups = [
@@ -339,6 +349,19 @@ function Fixture() {
     },
     stopWorktrees: () => ({}),
     reveal: () => ({}),
+    maintain(args) {
+      maintenance = {
+        id: "m1",
+        action: args as unknown as MaintenanceAction,
+        state: "running",
+        phase: "stopping",
+        error: null,
+        startedAt: Date.now(),
+        endedAt: null,
+        output: [],
+      };
+      return { id: "m1" };
+    },
     sources: () => ["llm", "web"],
     delete({ name }) {
       backups = backups.filter((one) => one.name !== name);
@@ -424,6 +447,7 @@ function Fixture() {
           </View>
         </Host.Provider>
         <ElementPickerOverlay />
+        <NotificationHost />
       </ElementPicking.Provider>
     </Palette.Provider>
   );

@@ -12,6 +12,12 @@ import { follow, useHost } from "../../../services/host";
 import { logProblem, problemText } from "../../../services/problem-text";
 import { ConfirmDialog, Tabs } from "../../../ui";
 import { createFileSaver, savedNotice } from "../../chat/artifacts/file";
+import { namedDownloadDir } from "../../chat/artifacts/system-downloads";
+import {
+  hasSaveDialog,
+  revealSaved,
+  saveWithDialog,
+} from "../../chat/artifacts/system-save";
 import { emptyStyle, SectionHeader } from "../section";
 import { DataPage } from "./data";
 import { ExportPage } from "./export";
@@ -115,6 +121,23 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
         "bundle",
         {},
       );
+      // A desktop asks where, starting in Downloads; elsewhere the share sheet asks.
+      if (await hasSaveDialog()) {
+        const path = await saveWithDialog(bundle.name, bundle.text, {
+          directory: (await namedDownloadDir()) ?? undefined,
+          filters: [{ name: "JSON", extensions: ["json"] }],
+        });
+        if (path === null) return;
+        showToast({
+          title: uiText("diagnosticsBundleSaved"),
+          body: path,
+          action: {
+            label: uiText("diagnosticsRevealSaved"),
+            onPress: () => void revealSaved(path).catch(logProblem),
+          },
+        });
+        return;
+      }
       const saved = await files.save(
         new TextEncoder().encode(bundle.text),
         bundle.name,

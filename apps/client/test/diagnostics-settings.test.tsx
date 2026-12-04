@@ -298,6 +298,39 @@ test("restoring shows the whole command for the host's machine, ready to copy", 
   await app.waitUntil(() => app.clipboard() === command);
 });
 
+test("a backup is restored from the page: the host is asked, and the page says where it is", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Data]");
+  await app.waitFor("text:Daily · 1.0.0 · 40 MB");
+  await app.press("label:Restore…");
+  await app.waitFor(
+    "text:Or stop the host yourself and run this in a terminal on its machine:",
+  );
+  await app.press("label:Restore");
+  await app.waitFor("text:Restoring: stopping the host…");
+});
+
+test("a factory reset is not started from another device, and its command still is there", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Data]");
+  await app.press("label:Factory reset…");
+  await app.waitUntil(() =>
+    app
+      .texts()
+      .some((text) =>
+        text.startsWith("Only from Eta on the host's own computer"),
+      ),
+  );
+  expect(app.enabled("role:button[Factory reset]")).toBe(false);
+  await app.waitUntil(() =>
+    app
+      .texts()
+      .includes(
+        "/Applications/Eta.app/Contents/eta-host reset --factory --yes",
+      ),
+  );
+});
+
 test("the space is measured when the page opens, and the tasks' checkouts when asked", async () => {
   const app = await open(FIXTURE, SIZE);
   await app.press("role:tab[Data]");
@@ -411,4 +444,54 @@ test("where the host keeps things is said in full, and can be copied; a remote h
   expect(app.shows("label:Open")).toBe(false);
   await app.press("label:Copy path >> nth=0");
   await app.waitUntil(() => app.clipboard() === "/Users/jo/.eta");
+});
+
+test("the bundle is saved where the user picks, starting in Downloads, and shown in its folder", async () => {
+  const saved: unknown[][] = [];
+  const shown: string[] = [];
+  const app = await open(FIXTURE, {
+    ...SIZE,
+    modules: {
+      "nsh-file-dialogs": {
+        "FileDialogs.available": () => true,
+        "FileDialogs.save": (...args: unknown[]) => {
+          saved.push(args);
+          return "/Users/jo/Desktop/eta-diagnostics.json";
+        },
+        "FileDialogs.reveal": (path: string) => {
+          shown.push(path);
+        },
+      },
+    },
+  });
+  await app.press("label:Save…");
+  await app.waitFor("text:Diagnostics bundle saved");
+  expect(saved[0]![0]).toBe("eta-diagnostics-20261203T010000Z.json");
+  expect(saved[0]![2]).toMatchObject({
+    filters: [{ name: "JSON", extensions: ["json"] }],
+  });
+  await app.press("label:Show in folder");
+  await app.waitUntil(
+    () => shown[0] === "/Users/jo/Desktop/eta-diagnostics.json",
+  );
+});
+
+test("a save the user cancels says nothing", async () => {
+  let asked = 0;
+  const app = await open(FIXTURE, {
+    ...SIZE,
+    modules: {
+      "nsh-file-dialogs": {
+        "FileDialogs.available": () => true,
+        "FileDialogs.save": () => {
+          asked += 1;
+          return null;
+        },
+      },
+    },
+  });
+  await app.press("label:Save…");
+  await app.waitUntil(() => asked === 1);
+  await app.press("label:Log actions");
+  expect(app.shows("text:Diagnostics bundle saved")).toBe(false);
 });

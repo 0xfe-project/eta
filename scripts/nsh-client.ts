@@ -193,6 +193,11 @@ try {
       join(staging, "src/pages/chat/artifacts/system-downloads.ts"),
       `/** HarmonyOS has no nsh-directories build. Saves fall back to ~/Downloads. */\nexport async function namedDownloadDir(): Promise<string | null | undefined> {\n  return undefined;\n}\n`,
     );
+    // Nor has nsh-file-dialogs: saves there go through the share sheet.
+    writeFileSync(
+      join(staging, "src/pages/chat/artifacts/system-save.ts"),
+      `/** HarmonyOS has no nsh-file-dialogs build. Saves go through the share sheet. */\nexport async function hasSaveDialog(): Promise<boolean> {\n  return false;\n}\nexport async function saveWithDialog(): Promise<string | null> {\n  return null;\n}\nexport async function revealSaved(): Promise<void> {}\n`,
+    );
     const harmonyosLock = join(cwd, "harmonyos.nsh.lock");
     if (existsSync(harmonyosLock))
       copyFileSync(harmonyosLock, join(staging, "nsh.lock"));

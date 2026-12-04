@@ -8,6 +8,14 @@
       "commit": "36bc66b1a3acf0bc012135e9b58a8dfa4519d4ae",
       "dir": "github.com/AkaraChen/nsh-directories/0.1.0",
       "module": "nsh-directories"
+    },
+    {
+      "name": "nsh-file-dialogs",
+      "version": "0.2.4",
+      "source": "git+https://github.com/Fldicoahkiin/nsh-file-dialogs",
+      "commit": "5f37a06c1a38dc84be34e63cfc62c5efd558e3c4",
+      "dir": "github.com/Fldicoahkiin/nsh-file-dialogs/0.2.4",
+      "module": "nsh-file-dialogs"
     }
   ]
 }

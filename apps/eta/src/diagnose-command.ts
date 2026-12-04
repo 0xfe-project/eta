@@ -61,7 +61,15 @@ export async function diagnoseCommand(
       ],
     });
     const path = resolve(options.cwd ?? ".", positionals[0] ?? bundle.name);
-    writeFileSync(path, bundle.text, { mode: 0o600 });
+    try {
+      writeFileSync(path, bundle.text, { mode: 0o600 });
+    } catch (error) {
+      // One line: the desktop app shows the last of stderr as the reason.
+      console.error(
+        `eta-host diagnose: could not write ${path}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return 1;
+    }
     console.log(`Wrote ${path}.`);
     return 0;
   } finally {
