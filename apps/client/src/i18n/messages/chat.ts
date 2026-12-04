@@ -88,6 +88,10 @@ export const chatMessages = {
     "Picture too large to show: {{name}} ({{size}})",
     "图片过大，未显示：{{name}}（{{size}}）",
   ],
+  fileLinkUnavailable: [
+    "This preview cannot open {{link}}.",
+    "无法在预览中打开 {{link}}。",
+  ],
   filesOpenBrowser: ["Browse workspace", "浏览工作目录"],
   todayDate: ["Today", "今天"],
   yesterdayDate: ["Yesterday", "昨天"],

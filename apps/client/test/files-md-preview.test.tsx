@@ -65,6 +65,54 @@ test("the preview speaks English too (en-US)", async () => {
   );
 });
 
+test("a preview's links open project files in the layer, the rest outside (zh-CN)", async () => {
+  const app = await open(fixture, {
+    width: 1440,
+    height: 900,
+    locale: "zh-CN",
+  });
+  await app.press("label:文件");
+  await app.waitFor("text:README.md");
+  await app.press("label:README.md");
+  await app.waitFor("label:预览");
+  await app.press("label:预览");
+  await app.waitFor("text:Details");
+
+  // A relative Markdown link swaps the layer's file, straight into its
+  // rendered view.
+  await app.press("text:Guide");
+  await app.waitFor("text:Guidebook");
+  expect(app.texts().some((text) => text.includes("# Guidebook"))).toBe(false);
+
+  // From there, a `..` link to a plain text file: the layer follows it, into
+  // the source a non-Markdown file has, with no toggle to speak of.
+  await app.press("text:Notes");
+  await app.waitFor("text:plain notes line");
+  expect(app.shows("label:预览")).toBe(false);
+
+  // Back to the README through a link too, rendered as it landed before.
+  await app.press("label:关闭");
+  await app.press("label:README.md");
+  await app.waitFor("label:预览");
+  await app.press("label:预览");
+  await app.waitFor("text:Details");
+
+  // A link out of the project is refused, with a word about it, and the layer
+  // stays on the file it showed.
+  await app.press("text:Out");
+  await app.waitFor("text:无法在预览中打开 ../outside.md。");
+  expect(app.shows("text:Details")).toBe(true);
+
+  // A heading of this document and a link off the internet are simply left
+  // alone: no refusal, no change of file.
+  await app.press("text:Anchor");
+  expect(app.shows("text:无法在预览中打开")).toBe(false);
+  expect(app.shows("text:Details")).toBe(true);
+  await app.press("text:Site");
+  expect(app.shows("text:无法在预览中打开")).toBe(false);
+  expect(app.shows("text:Details")).toBe(true);
+});
+
 test("a plain file has no toggle, and a picture file draws whole", async () => {
   const app = await open(fixture, {
     width: 1440,

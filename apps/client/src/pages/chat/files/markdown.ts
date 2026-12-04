@@ -42,3 +42,17 @@ export function resolveMarkdownImage(
   }
   return parts.length ? parts.join("/") : undefined;
 }
+
+/**
+ * The project-relative path a link of the Markdown file at `mdPath` points at,
+ * or `undefined` when it is not one — a URL, an absolute path, a Windows path,
+ * or one whose `..` climbs out of the project — with the same bounds an image
+ * ref keeps. A `#fragment` is dropped, so a heading link opens the file; the
+ * view lands at its top, it does not scroll to the heading.
+ */
+export function resolveMarkdownLink(
+  mdPath: string,
+  ref: string,
+): string | undefined {
+  return resolveMarkdownImage(mdPath, ref.split("#")[0]);
+}
