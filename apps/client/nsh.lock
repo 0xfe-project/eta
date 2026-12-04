@@ -3,18 +3,26 @@
   "packages": [
     {
       "name": "nsh-directories",
-      "version": "0.1.1",
-      "source": "git+https://github.com/AkaraChen/nsh-directories?rev=16b3d33db782420fd08b9e858ca1480f46b8d94d",
-      "commit": "16b3d33db782420fd08b9e858ca1480f46b8d94d",
-      "dir": "github.com/AkaraChen/nsh-directories/16b3d33db782",
+      "version": "0.2.0",
+      "source": "git+https://github.com/AkaraChen/nsh-directories?tag=v0.2.0",
+      "commit": "1bf2d4eb26849acf73e740a62b755d7becf1f3b2",
+      "dir": "github.com/AkaraChen/nsh-directories/0.2.0",
       "module": "nsh-directories"
     },
     {
+      "name": "nsh-extra",
+      "version": "0.8.0",
+      "source": "crates.io",
+      "checksum": "sha256-dd474cb7e7fb78e7d804e5baffd45adbcd182d69eac736152861625c58a3b8cb",
+      "dir": "nsh-extra/0.8.0",
+      "module": "nsh-extra"
+    },
+    {
       "name": "nsh-file-dialogs",
-      "version": "0.2.4",
+      "version": "0.3.0",
       "source": "git+https://github.com/Fldicoahkiin/nsh-file-dialogs",
-      "commit": "5f37a06c1a38dc84be34e63cfc62c5efd558e3c4",
-      "dir": "github.com/Fldicoahkiin/nsh-file-dialogs/0.2.4",
+      "commit": "a979f8f18eadb6167b9c555d1914aaf4af702b87",
+      "dir": "github.com/Fldicoahkiin/nsh-file-dialogs/0.3.0",
       "module": "nsh-file-dialogs"
     }
   ]
