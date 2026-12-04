@@ -914,11 +914,45 @@ export type ProjectFileContent =
       truncated: boolean;
     }
   | {
+      kind: "image";
+      path: string;
+      size: number;
+      /** The image's MIME type (`image/png`), from its extension. */
+      mime: string;
+      /**
+       * The bytes, as standard base64. Absent when the image is over the preview cap (`MAX_PREVIEW_BYTES`):
+       * a half image is never sent, the caller says so instead.
+       */
+      data?: string;
+    }
+  | {
       kind: "binary";
       path: string;
       size: number;
       reason: "binary";
     };
+
+/**
+ * The image extensions `projects.readFile` answers with bytes, with their MIME types. Kept with the
+ * contract so the host that reads and the client that renders agree on the set.
+ */
+export const PROJECT_IMAGE_MIME: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  bmp: "image/bmp",
+  avif: "image/avif",
+};
+
+/** The image's MIME type when `path` names a previewable image, else `undefined`. */
+export function projectImageMime(path: string): string | undefined {
+  const name = (path.split("/").pop() ?? path).toLowerCase();
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return undefined;
+  return PROJECT_IMAGE_MIME[name.slice(dot + 1)];
+}
 
 /** `projects.terminals.<id>` section `status`. */
 export interface ProjectTerminalStatus {

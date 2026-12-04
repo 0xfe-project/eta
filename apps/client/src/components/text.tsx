@@ -1,4 +1,9 @@
-import type { TextViewDocument, TextViewSelectionEvent } from "nsh/base";
+import type { JSX } from "nsh";
+import type {
+  TextViewDocument,
+  TextViewImage,
+  TextViewSelectionEvent,
+} from "nsh/base";
 import type { TextVariant } from "./theme";
 import { TextView } from "nsh/base";
 import { selectShown, takeShownCopies } from "./eta-editor/shown-selection";
@@ -37,6 +42,10 @@ export function Markdown(props: {
     space?: number;
     after?: number;
   };
+  /** Shows a Markdown image in place of the default, as `TextView`'s
+   * `renderImage` does: the file preview draws a project-relative image's
+   * bytes there. */
+  renderImage?: (value: TextViewImage) => JSX.Element;
   onSelectionChange?: (event: TextViewSelectionEvent) => void;
 }) {
   const c = colors();
@@ -79,6 +88,7 @@ export function Markdown(props: {
         props.onSelectionChange?.(event);
       }}
       links="open"
+      renderImage={props.renderImage}
       styles={{
         root: {
           fontFamily: fontFamily(fonts().interface),
