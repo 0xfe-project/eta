@@ -18,7 +18,6 @@
  *   cuts the token out of any error that does).
  */
 import type {
-  ChannelAdapter,
   ChannelButton,
   ChannelCallback,
   ChannelCommand,
@@ -27,7 +26,8 @@ import type {
   ChannelImage,
   ChannelMessage,
   ChannelPoll,
-} from "./adapter";
+} from "@eta/plugin-sdk";
+import type { ChannelAdapter } from "./adapter";
 import {
   ChannelAuthError,
   ChannelConflictError,

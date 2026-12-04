@@ -47,3 +47,17 @@ test("a channel whose platform can always send has no such line", async () => {
     app.texts().filter((text) => text.includes("pushed messages")),
   ).toHaveLength(1);
 });
+
+test("a missing plugin shows its ID and allows disable and delete, not editing", async () => {
+  const app = await open_("missing");
+  expect(app.shows("text:Plugin unavailable")).toBe(true);
+  expect(app.texts().some((text) => text.includes("sample.office"))).toBe(true);
+  await app.press("label:Enable Office bot");
+  await app.waitFor('text:setEnabled {"channelId":"c1","enabled":false}');
+  await app.press("label:Office bot");
+  await app.waitFor("label:Delete");
+  expect(app.shows("label:Edit")).toBe(false);
+  await app.press("label:Delete");
+  await app.press("label:Delete channel");
+  await app.waitFor('text:remove {"channelId":"c1"}');
+});

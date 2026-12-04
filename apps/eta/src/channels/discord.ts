@@ -44,7 +44,6 @@
  * - Errors this file makes never carry a request URL: an interaction's token is in its URL.
  */
 import type {
-  ChannelAdapter,
   ChannelButton,
   ChannelCallback,
   ChannelCommand,
@@ -53,7 +52,8 @@ import type {
   ChannelImage,
   ChannelMessage,
   ChannelPoll,
-} from "./adapter";
+} from "@eta/plugin-sdk";
+import type { ChannelAdapter } from "./adapter";
 import process from "node:process";
 import {
   ChannelAuthError,
@@ -429,7 +429,7 @@ export function createDiscordAdapter(
           );
         },
         // The interaction is answered here, the ephemeral note after it. Neither needs the bot token.
-        answer: async (callbackId, text) => {
+        answer: async (callbackId, text, canRespond) => {
           const command = callbackId.startsWith(COMMAND_CALLBACK);
           const [id, interactionToken] = callbackId
             .slice(command ? COMMAND_CALLBACK.length : 0)
@@ -454,7 +454,7 @@ export function createDiscordAdapter(
             `/interactions/${id}/${interactionToken}/callback`,
             { type: 7, data: { components: [] } },
           );
-          if (text === undefined || text === "") return;
+          if (text === undefined || text === "" || !canRespond()) return;
           await call<unknown>(
             http,
             undefined,
@@ -895,7 +895,8 @@ function pressOf(
   guilds: boolean,
 ): ChannelCallback | undefined {
   if (press.type !== 3) return undefined;
-  if (press.guild_id !== undefined && !guilds) return undefined;
+  if (press.guild_id !== undefined && (!guilds || !press.channel_id))
+    return undefined;
   const user = press.user ?? press.member?.user;
   const data = press.data?.custom_id;
   if (user === undefined || user.bot === true) return undefined;
@@ -905,6 +906,7 @@ function pressOf(
     id: press.id,
     cursor: press.id,
     senderId: user.id,
+    ...(press.guild_id === undefined ? {} : { chat: press.channel_id }),
     // What `answer` needs: the interaction and its token.
     callbackId: `${press.id}/${press.token}`,
     data,

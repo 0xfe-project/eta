@@ -22,7 +22,7 @@ import type {
   WeixinLoginFailure,
   WeixinLoginView,
 } from "@eta/client-contracts";
-import type { ChannelHttp } from "./adapter";
+import type { ChannelHttp } from "@eta/plugin-sdk";
 import { randomUUID } from "node:crypto";
 import { ChannelTimeoutError } from "./adapter";
 import {

@@ -31,6 +31,7 @@ import type {
   KernelModels,
 } from "@eta/core";
 import type { MemorySessionKind } from "@eta/harness";
+import type { ChannelAdaptersApi } from "@eta/plugin-sdk";
 import type { ProvidersPluginOptions } from "./bundled/providers";
 import type { RemoteSessions } from "./bundled/sessions";
 import type { SessionManagerOptions } from "./manager";
@@ -53,7 +54,7 @@ import { parseModelId } from "./model-id";
 import { initializeNetwork } from "./network";
 import { observedModels } from "./observed-models";
 import { discoverPersonas } from "./personas";
-import { PluginManager } from "./plugins";
+import { ManifestChannelAdapters, PluginManager } from "./plugins";
 import { buildModels, withSessionHeader } from "./providers/runtime";
 import {
   defaultConfigPath,
@@ -69,6 +70,8 @@ import { WireService } from "./wire-service";
 export interface AssembleOptions {
   /** Where sessions live: one directory each. */
   dataDir: string;
+  /** Product-owned service supplied before user plugins are loaded. */
+  channelAdapters?: ChannelAdaptersApi;
   /** The providers config file. Defaults to `~/.eta/config.json`. */
   configPath?: string;
   /** The port to listen on. Zero means "any free one". */
@@ -289,6 +292,8 @@ export async function assembleServer(
   const warn = options.warn ?? ((message: string) => console.warn(message));
   const configPath = options.configPath ?? defaultConfigPath(homedir());
   const ctx = new Context();
+  if (options.channelAdapters !== undefined)
+    void new ManifestChannelAdapters(ctx, options.channelAdapters);
   const wire = new WireService(ctx, { warn });
   const providers = new ProviderConfigStore({
     path: configPath,

@@ -27,8 +27,7 @@ import {
   loginStateLabel,
   mentionsPrivateNetwork,
   needsAttention,
-  platformLabel,
-  platforms,
+  platformName,
   platformText,
   startLanguage,
   statusLabel,
@@ -37,6 +36,11 @@ import {
   targetProblem,
   updateArgs,
 } from "../src/pages/settings/channels/model";
+import { officeChat } from "./fixtures/sample-channel-platform";
+
+const telegram = { id: "telegram", label: "Telegram", guilds: false };
+const discord = { id: "discord", label: "Discord", guilds: true };
+const wechat = { id: "weixin", label: "WeChat", guilds: false };
 
 const statuses: ChannelStatus[] = [
   "connecting",
@@ -45,6 +49,7 @@ const statuses: ChannelStatus[] = [
   "error",
   "conflict",
   "target_unavailable",
+  "plugin_missing",
   "disabled",
 ];
 
@@ -98,6 +103,7 @@ test("the statuses that ask something of the user say what, in both languages", 
   expect(hinted.sort()).toEqual([
     "conflict",
     "needs_reauth",
+    "plugin_missing",
     "target_unavailable",
   ]);
   for (const status of hinted) {
@@ -105,7 +111,7 @@ test("the statuses that ask something of the user say what, in both languages", 
     expect(en).not.toBe("");
     expect(zh).not.toBe("");
   }
-  expect(clientMessages[hintFor("needs_reauth")!][1]).toContain("token");
+  expect(clientMessages[hintFor("plugin_missing")!][1]).toContain("插件");
 });
 
 test("a channel needs attention when it is on and not reading by itself", () => {
@@ -117,6 +123,7 @@ test("a channel needs attention when it is on and not reading by itself", () => 
     "error",
     "conflict",
     "target_unavailable",
+    "plugin_missing",
   ] as const)
     expect(needsAttention(on(status))).toBe(true);
   expect(needsAttention(channel({ enabled: false, status: "disabled" }))).toBe(
@@ -141,6 +148,7 @@ test("a status's dot says whether it is reading, waiting for the user, or off", 
   expect(statusTone("error")).toBe("red");
   expect(statusTone("conflict")).toBe("warning");
   expect(statusTone("target_unavailable")).toBe("warning");
+  expect(statusTone("plugin_missing")).toBe("warning");
   expect(statusTone("connecting")).toBe("muted");
   expect(statusTone("disabled")).toBe("muted");
 });
@@ -216,6 +224,7 @@ test("a channel is enabled only with somebody on its list", () => {
 });
 
 const form = {
+  platform: telegram,
   name: " Home ",
   token: " 123:abc ",
   senders: [] as string[],
@@ -253,6 +262,7 @@ test("adding without a target sends none, and Captain is only sent when chosen",
 });
 
 const edit = {
+  platform: telegram,
   name: "Home",
   token: "",
   senders: ["111"],
@@ -371,18 +381,79 @@ const weixin = (patch: Partial<ChannelView> = {}) =>
     ...patch,
   });
 
-test("every platform is offered, each with words in both languages", () => {
-  expect(platforms).toEqual(["telegram", "weixin", "discord"]);
-  for (const key of [
-    ...Object.values(platformLabel),
-    ...Object.values(platformText).flatMap((texts) => Object.values(texts)),
-  ]) {
-    const [en, zh] = clientMessages[key];
-    expect(en).not.toBe("");
-    expect(zh).not.toBe("");
+test("built-in and plugin prompts have words in both languages", () => {
+  for (const { id } of [telegram, discord, wechat, officeChat]) {
+    for (const prompt of [
+      "namePlaceholder",
+      "tokenHint",
+      "sendersHint",
+      "senderPlaceholder",
+    ] as const) {
+      const [en, zh] = clientMessages[platformText(prompt, id)];
+      expect(en).not.toBe("");
+      expect(zh).not.toBe("");
+    }
   }
-  expect(clientMessages[platformLabel.weixin]).toEqual(["WeChat", "微信"]);
-  expect(clientMessages[platformLabel.discord]).toEqual(["Discord", "Discord"]);
+  expect(platformName(officeChat.id, officeChat)).toBe("Office Chat");
+  expect(platformName(officeChat.id)).toBe("sample.office");
+});
+
+test("plugins accept stable opaque sender IDs, not display names", () => {
+  expect(addSenders(["ann:01"], "ann:01\ncn/@BO-9", officeChat.id)).toEqual({
+    senders: ["ann:01", "cn/@BO-9"],
+  });
+  expect(addSenders([], "Ann Li", officeChat.id).problem).toBe(
+    "channelSenderInvalidPlugin",
+  );
+});
+
+test("adding a plugin channel requires each declared field and sends only its config", () => {
+  const plugin = { ...form, platform: officeChat, guilds: true };
+  expect(addReady(plugin)).toBe(false);
+  expect(addReady({ ...plugin, config: { account: "bot", secret: " " } })).toBe(
+    false,
+  );
+  const complete = {
+    ...plugin,
+    config: { account: "bot", secret: " exact ", unused: "old value" },
+  };
+  expect(addReady(complete)).toBe(true);
+  expect(addArgs(complete)).toEqual({
+    platform: officeChat.id,
+    name: "Home",
+    config: { account: "bot", secret: " exact " },
+    allowedSenders: [],
+    language: "en",
+    guilds: true,
+    enabled: false,
+  });
+});
+
+test("plugin edits preserve all blank or omitted fields and respect group capability", () => {
+  const saved = channel({ platform: officeChat.id, guilds: true });
+  const plugin = { ...edit, platform: officeChat };
+  expect(
+    updateArgs(saved, { ...plugin, config: { account: "   " } }),
+  ).toBeUndefined();
+  expect(
+    updateArgs(saved, {
+      ...plugin,
+      token: "not a plugin field",
+      config: { account: "", secret: "replacement" },
+      guilds: false,
+    }),
+  ).toEqual({
+    channelId: "c1",
+    config: { secret: "replacement" },
+    guilds: false,
+  });
+  expect(
+    updateArgs(saved, {
+      ...plugin,
+      platform: { ...officeChat, guilds: false },
+      guilds: false,
+    }),
+  ).toBeUndefined();
 });
 
 test("a Discord sender is a number of 17 to 20 digits, and nothing else is let in", () => {
@@ -405,7 +476,7 @@ test("a Discord sender is a number of 17 to 20 digits, and nothing else is let i
 
 test("adding a Discord channel sends the platform and no gateway address", () => {
   const added = addArgs({
-    platform: "discord",
+    platform: discord,
     baseUrl: "https://example.com",
     name: " My Discord ",
     token: " tok ",
@@ -423,24 +494,29 @@ test("adding a Discord channel sends the platform and no gateway address", () =>
   expect("baseUrl" in added).toBe(false);
 });
 
-test("server channels are Discord only: sent when on, and an edit sends them only when they changed", () => {
-  const discord = {
+test("the group capability is sent when on, and an edit sends it only when changed", () => {
+  const discordForm = {
     ...form,
-    platform: "discord" as const,
+    platform: discord,
     senders: ["123456789012345678"],
   };
-  expect("guilds" in addArgs(discord)).toBe(false);
-  expect(addArgs({ ...discord, guilds: true }).guilds).toBe(true);
+  expect("guilds" in addArgs(discordForm)).toBe(false);
+  expect(addArgs({ ...discordForm, guilds: true }).guilds).toBe(true);
   expect("guilds" in addArgs({ ...form, guilds: true })).toBe(false);
   const saved = channel({ platform: "discord" });
-  expect(updateArgs(saved, { ...edit, guilds: false })).toBeUndefined();
-  expect(updateArgs(saved, { ...edit, guilds: true })).toEqual({
+  expect(
+    updateArgs(saved, { ...edit, platform: discord, guilds: false }),
+  ).toBeUndefined();
+  expect(
+    updateArgs(saved, { ...edit, platform: discord, guilds: true }),
+  ).toEqual({
     channelId: "c1",
     guilds: true,
   });
   expect(
     updateArgs(channel({ platform: "discord", guilds: true }), {
       ...edit,
+      platform: discord,
       guilds: false,
     }),
   ).toEqual({ channelId: "c1", guilds: false });
@@ -469,7 +545,7 @@ test("a WeChat sender is an id that ends in @im.wechat, and a Telegram one is st
 test("adding a WeChat channel sends the platform and the gateway address, and Telegram sends none", () => {
   const added = addArgs({
     ...form,
-    platform: "weixin",
+    platform: wechat,
     baseUrl: " https://ilinkai.weixin.qq.com ",
   });
   expect(added).toMatchObject({
@@ -477,7 +553,7 @@ test("adding a WeChat channel sends the platform and the gateway address, and Te
     baseUrl: "https://ilinkai.weixin.qq.com",
   });
   expect(
-    "baseUrl" in addArgs({ ...form, platform: "weixin", baseUrl: " " }),
+    "baseUrl" in addArgs({ ...form, platform: wechat, baseUrl: " " }),
   ).toBe(false);
   // An address left in the form after switching back is not sent to Telegram.
   const telegram = addArgs({ ...form, baseUrl: "https://x.weixin.qq.com" });
@@ -487,7 +563,12 @@ test("adding a WeChat channel sends the platform and the gateway address, and Te
 
 test("an edit of a WeChat channel sends the gateway address only when it differs", () => {
   const saved = weixin();
-  const same = { ...edit, senders: ["ann@im.wechat"], baseUrl: saved.baseUrl };
+  const same = {
+    ...edit,
+    platform: wechat,
+    senders: ["ann@im.wechat"],
+    baseUrl: saved.baseUrl,
+  };
   expect(updateArgs(saved, same)).toBeUndefined();
   expect(updateArgs(saved, { ...same, baseUrl: "" })).toBeUndefined();
   expect(
