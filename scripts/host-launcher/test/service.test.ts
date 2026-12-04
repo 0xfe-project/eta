@@ -57,6 +57,7 @@ setInterval(() => {}, 1000);
 
 /** A job that writes its argv and environment where the test can read them, then waits. */
 const FAKE_JOB = String.raw`
+import { renameSync } from "node:fs";
 import { createServer } from "node:net";
 const out = process.env.JOB_OUT ?? "";
 const payload = JSON.stringify({
@@ -64,6 +65,11 @@ const payload = JSON.stringify({
   passed: process.env.PASSED ?? null,
   service: process.env.ETA_DESKTOP_SERVICE ?? null,
 });
+// Whole or not there: the test reads the file as soon as it exists.
+const write = async () => {
+  await Bun.write(out + ".part", payload);
+  renameSync(out + ".part", out);
+};
 process.on("SIGTERM", () => process.exit(130));
 if (process.env.ETA_STOP_PIPE) {
   const pipe = createServer((conn) => {
@@ -72,11 +78,9 @@ if (process.env.ETA_STOP_PIPE) {
       process.exit(130);
     });
   });
-  pipe.listen(process.env.ETA_STOP_PIPE, async () => {
-    await Bun.write(out, payload);
-  });
+  pipe.listen(process.env.ETA_STOP_PIPE, write);
 } else {
-  await Bun.write(out, payload);
+  await write();
 }
 setInterval(() => {}, 1000);
 `;
