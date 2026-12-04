@@ -1020,13 +1020,14 @@ describe("a comment that wakes the task", () => {
         status: "in_review",
       });
       await r.w.client.call("tasks", "update", { taskId: r.task.id, status });
-      const before = r.requests.length;
+      // Only the executor's requests count: the conversation's reply to "hello" may still come.
+      const before = r.requests.filter(isRun).length;
+      // The comment decides at once whether a run is queued, so nothing needs waiting for.
       await r.w.client.call("tasks", "comment", {
         taskId: r.task.id,
         body: "changed my mind",
       });
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      expect(r.requests.length).toBe(before);
+      expect(r.requests.filter(isRun)).toHaveLength(before);
       expect(runStatuses(r.w, r.task.id)).toEqual(["completed"]);
       // The words are kept, where a person reading the task will find them.
       expect(
@@ -1054,7 +1055,6 @@ describe("a comment that wakes the task", () => {
       taskId: task.id,
       body: "while you're there",
     });
-    await new Promise((resolve) => setTimeout(resolve, 30));
     expect(r.requests.filter(isRun)).toHaveLength(0);
     expect(runsOf(r.w, task.id)).toEqual([]);
   });
