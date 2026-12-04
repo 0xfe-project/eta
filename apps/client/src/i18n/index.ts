@@ -114,6 +114,8 @@ const messages = {
     "Couldn't list this machine's fonts. Type a font name instead.",
     "无法列出本机字体，可手动输入字体名称。",
   ],
+  fontSearch: ["Search fonts", "搜索字体"],
+  fontSearchEmpty: ["No fonts match", "没有匹配的字体"],
   conversationRail: ["Conversation rail", "对话索引"],
   conversationRailHint: [
     "When on, the chat's right edge shows a rail of replies (squares) and your messages (circles); click one to jump to it.",

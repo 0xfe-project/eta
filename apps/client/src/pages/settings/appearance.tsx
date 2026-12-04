@@ -18,7 +18,7 @@ import {
   textStyle,
 } from "../../components";
 import { pickerTarget } from "../../components/element-picker";
-import { canHover, MenuFrame } from "../../components/menu";
+import { canHover, MenuFrame, MenuRule } from "../../components/menu";
 import { flavors, paletteIds } from "../../components/palettes";
 import { ToggleSwitch } from "../../components/toggle-switch";
 import { control, icon, space } from "../../components/tokens";
@@ -265,6 +265,17 @@ export function FontRow(props: {
   const open = signal(false);
   const unavailable = signal(false);
   const manual = () => !query || unavailable();
+  /** What the menu's search field holds; every opening starts over. */
+  const search = signal("");
+
+  /** The families the search keeps: a case-insensitive substring of the name. */
+  const matched = () => {
+    const all = families() ?? [];
+    const needle = search().trim().toLowerCase();
+    return needle
+      ? all.filter((family) => family.toLowerCase().includes(needle))
+      : all;
+  };
 
   function commit() {
     const value = draft().trim();
@@ -329,6 +340,9 @@ export function FontRow(props: {
             align="end"
             open={open()}
             onOpenChange={(next) => {
+              // A fresh menu each time: the search starts over whatever the
+              // last opening left in the field.
+              search.set("");
               if (next) void listFonts();
               else open.set(false);
             }}
@@ -374,12 +388,29 @@ export function FontRow(props: {
               </View>
             }
           >
+            <View style={{ paddingHorizontal: space[8], paddingTop: space[4] }}>
+              <Field
+                label={text("fontSearch")}
+                value={search()}
+                placeholder={text("fontSearch")}
+                compact
+                autoFocus
+                onChange={(value) => search.set(value)}
+                style={{
+                  borderWidth: 0,
+                  borderBottomWidth: 1,
+                  borderColor: c().border,
+                  borderRadius: 0,
+                }}
+              />
+            </View>
+            <MenuRule style={{ height: 1, backgroundColor: c().border }} />
             <ActionItem
               label={mono() ? text("sameAsInterface") : text("defaultFonts")}
               checked={name() === ""}
               onSelect={() => choose("")}
             />
-            <Each of={families() ?? []}>
+            <Each of={matched()}>
               {(family) => (
                 <ActionItem
                   label={family()}
@@ -388,6 +419,24 @@ export function FontRow(props: {
                 />
               )}
             </Each>
+            <If
+              when={
+                families() !== undefined &&
+                families()!.length > 0 &&
+                matched().length === 0
+              }
+            >
+              <Label
+                variant="small"
+                tone="muted"
+                style={{
+                  paddingHorizontal: space[12],
+                  paddingVertical: space[8],
+                }}
+              >
+                {text("fontSearchEmpty")}
+              </Label>
+            </If>
           </MenuFrame>
         }
       >

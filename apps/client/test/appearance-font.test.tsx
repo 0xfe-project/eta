@@ -72,6 +72,34 @@ test("a press lists the machine's fonts: one of each, by name, to choose", async
   await app.waitFor("text:fonts:/Menlo");
 });
 
+test("the menu's search narrows the families, and the default row stays put", async () => {
+  const app = await open("./fixtures/font-row-listed.tsx", zh);
+  await app.press("id:font-interface-trigger");
+  await app.waitFor("label:默认（Eta Sans）");
+  // A case-insensitive substring: "nl" keeps Menlo alone of these names.
+  await app.type("label:搜索字体", "nl");
+  expect(app.shows("label:Menlo")).toBe(true);
+  expect(app.shows("label:Arial")).toBe(false);
+  expect(app.shows("label:Zapfino")).toBe(false);
+  expect(app.shows("label:思源黑体")).toBe(false);
+  // The default row sits above the filtering, and still chooses.
+  expect(app.shows("label:默认（Eta Sans）")).toBe(true);
+  await app.press("label:默认（Eta Sans）");
+  await app.waitFor("text:fonts:/");
+});
+
+test("a search that matches nothing says so, and clearing brings the list back", async () => {
+  const app = await open("./fixtures/font-row-listed.tsx", zh);
+  await app.press("id:font-mono-trigger");
+  await app.waitFor("label:跟随界面字体");
+  await app.type("label:搜索字体", "Courier");
+  await app.waitFor("text:没有匹配的字体");
+  expect(app.shows("label:Menlo")).toBe(false);
+  await app.clear("label:搜索字体");
+  await app.waitFor("label:Menlo");
+  expect(app.shows("text:没有匹配的字体")).toBe(false);
+});
+
 test("a family the menu chooses persists in the same shape, capped at 100", async () => {
   const app = await open("./fixtures/font-row-stored.tsx", zh);
   // The family the fixture's machine answers with (its name alone is longer
