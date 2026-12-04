@@ -4,6 +4,7 @@ import { chatMessages } from "./chat";
 import { commonMessages } from "./common";
 import { connectionMessages } from "./connection";
 import { conversationsMessages } from "./conversations";
+import { diagnosticsMessages } from "./diagnostics";
 import { filesMessages } from "./files";
 import { machinesMessages } from "./machines";
 import { modelSourcesMessages } from "./model-sources";
@@ -23,6 +24,7 @@ export const clientMessages = {
   ...commonMessages,
   ...connectionMessages,
   ...conversationsMessages,
+  ...diagnosticsMessages,
   ...filesMessages,
   ...machinesMessages,
   ...modelSourcesMessages,

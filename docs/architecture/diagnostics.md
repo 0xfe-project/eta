@@ -1,6 +1,6 @@
 # Diagnostics
 
-What the host logs, how long its runs took, and the export of both over OpenTelemetry. Code: `apps/eta/src/diagnostics`; types: `packages/client-contracts/src/diagnostics.ts`.
+What the host logs, how long its runs took, and the export of both over OpenTelemetry. Code: `apps/eta/src/diagnostics`; types: `packages/client-contracts/src/diagnostics.ts`; UI: Settings → Logs & debugging.
 
 ## The whole path
 
@@ -22,12 +22,12 @@ flowchart LR
   log["store.log<br/>clip, scrub, fingerprint"] --> db
   span["store.span<br/>clip, scrub"] --> db
   db[("logs.sqlite<br/>14 days, 50,000 rows each")]
-  db --> wire["diagnostics target"]
+  db --> wire["diagnostics target"] --> panel["Settings:<br/>Logs, Problems"]
   db --> report["copied report"]
   db --> exporter["Exporter<br/>cursor by row id"] --> collector["OpenTelemetry collector<br/>OTLP/HTTP JSON"]
 ```
 
-Everything goes through one store. Scrubbing happens on the way in, so no reader can skip it. The report and the export read what is stored and know nothing of where it came from; a source knows nothing of who reads.
+Everything goes through one store. Scrubbing happens on the way in, so no reader can skip it. The panel, the report and the export read what is stored and know nothing of where it came from; a source knows nothing of who reads.
 
 | source                            | file         | entries                             | level                         |
 | --------------------------------- | ------------ | ----------------------------------- | ----------------------------- |

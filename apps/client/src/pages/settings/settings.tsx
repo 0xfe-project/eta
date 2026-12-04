@@ -30,6 +30,7 @@ import { AgentEditor } from "./agents/editor";
 import { Appearance } from "./appearance";
 import { ArchiveSettings } from "./archive";
 import { ChannelSettings } from "./channels/channel-list";
+import { DiagnosticsSettings } from "./diagnostics";
 import { ExternalAgentDetail } from "./external-agent";
 import {
   acpMachines,
@@ -165,7 +166,10 @@ export function Settings(
             : undefined;
   /** Panes that draw their own header instead of the section header. */
   const ownHeader = (name: SettingsSection) =>
-    name === "Machines" || name === "MCP servers" || !!showingProvider();
+    name === "Machines" ||
+    name === "MCP servers" ||
+    name === "Diagnostics" ||
+    !!showingProvider();
   /** The phone and the tablet page draw the section header's row and buttons 28px tall. */
   const tall = () => phone() || props.layout === "tablet";
   const actionSize = () => (tall() ? 28 : undefined);
@@ -480,6 +484,12 @@ export function Settings(
               </If>
               <If when={current() === "Network"}>
                 <NetworkSettings phone={phone()} />
+              </If>
+              <If when={current() === "Diagnostics"}>
+                <DiagnosticsSettings
+                  layout={props.layout}
+                  onBack={() => section.set(undefined)}
+                />
               </If>
               <If when={current() === "Archived"}>
                 <ArchiveSettings phone={phone()} />
