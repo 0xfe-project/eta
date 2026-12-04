@@ -1,14 +1,18 @@
 /**
- * The `diagnostics` plugin: the host's log and its runs' timings, for the settings page.
+ * The `diagnostics` plugin: the host's log, its runs' timings and their export, for the settings
+ * page.
  *
  * The entries are read by calls, a page at a time; the state only says what the newest are, so a
  * page that shows them knows when to read again.
  */
 import type {
+  DiagnosticsSettings,
   DiagnosticsStatus,
+  ExportSettings,
   LogEntry,
   LogQuery,
 } from "@eta/client-contracts";
+import type { Exporter } from "./exporter";
 import type { DiagnosticsStore } from "./store";
 import { LOG_LEVELS } from "@eta/client-contracts";
 import { Args, productPlugin, publish } from "../wire";
@@ -23,6 +27,7 @@ const REPORT_WARNINGS = 50;
 
 export interface DiagnosticsPluginDeps {
   store: DiagnosticsStore;
+  exporter: Exporter;
   /** What a copied report says about the host. */
   about: () => string[];
 }
@@ -45,6 +50,17 @@ function queryOf(args: Args): LogQuery {
     ...(before === undefined ? {} : { before }),
     ...(limit === undefined ? {} : { limit }),
   };
+}
+
+function exportOf(args: Args): Partial<ExportSettings> {
+  const change: Partial<ExportSettings> = {};
+  const endpoint = args.optionalString("endpoint");
+  if (endpoint !== undefined) change.endpoint = endpoint;
+  for (const key of ["enabled", "logs", "traces"] as const) {
+    const value = args.optionalBoolean(key);
+    if (value !== undefined) change[key] = value;
+  }
+  return change;
 }
 
 const reportLines = (entry: LogEntry): string =>
@@ -92,7 +108,7 @@ export function diagnosticsPlugin(
   deps: DiagnosticsPluginDeps,
   applied: () => void,
 ) {
-  const { store } = deps;
+  const { store, exporter } = deps;
   return productPlugin(
     "diagnostics",
     ({ wire }) => {
@@ -100,12 +116,17 @@ export function diagnosticsPlugin(
         // Paced: a burst of entries is a bounded number of frames.
         store.onChange(() => wire.push("diagnostics")),
         publish(wire, "diagnostics", {
+          settings: (): DiagnosticsSettings => ({
+            export: exporter.settings,
+            headers: exporter.headerNames,
+          }),
           status: (): DiagnosticsStatus => ({
             lastLogId: store.lastId("log"),
             lastSpanId: store.lastId("span"),
             errors: store.errorsSince(Date.now() - DAY_MS),
             bytes: store.bytes(),
             keepDays: KEEP_DAYS,
+            export: exporter.status(),
           }),
         }),
         wire.handle("diagnostics", "logs", (call) => ({
@@ -134,6 +155,21 @@ export function diagnosticsPlugin(
           wire.pushNow("diagnostics");
           return { result: {} };
         }),
+        wire.handle("diagnostics", "setExport", (call) => ({
+          result: exporter.set(exportOf(new Args(call))),
+        })),
+        wire.handle("diagnostics", "setHeader", (call) => {
+          const args = new Args(call);
+          const value = args.nullableString("value");
+          if (value === undefined)
+            throw new Error("diagnostics.setHeader needs value");
+          return {
+            result: { headers: exporter.setHeader(args.string("name"), value) },
+          };
+        }),
+        wire.handle("diagnostics", "testExport", async () => ({
+          result: await exporter.test(),
+        })),
       ];
       return () => {
         for (const off of offs.splice(0)) off();

@@ -104,6 +104,7 @@ import { ConversationTargets } from "./conversations/targets";
 import { Timeline } from "./conversations/timeline";
 import { EncryptedCredentialTable } from "./credentials/table";
 import { linkEntry } from "./diagnostics/events";
+import { Exporter } from "./diagnostics/exporter";
 import { diagnosticsPlugin } from "./diagnostics/plugin";
 import { hostSecrets } from "./diagnostics/secrets";
 import { runTracer } from "./diagnostics/tracer";
@@ -179,7 +180,7 @@ import { upgradePlugin, upgradeRoutes, upstreamOf } from "./upgrade/plugin";
 import { usagePlugin } from "./usage/plugin";
 import { entryOf } from "./usage/recorder";
 import { UsageStore } from "./usage/store";
-import { VERSION_LINE } from "./version";
+import { VERSION, VERSION_LINE } from "./version";
 import { Web } from "./web/service";
 import { webSessionTools } from "./web/tools";
 import { widgetSessionTools } from "./widget/tools";
@@ -306,6 +307,8 @@ export interface Product {
   /** What puts quiet finished tasks away; `sweep()` for a test whose timer is off. */
   readonly archiver: TaskArchiver;
   readonly draftExpirer: TaskDraftExpirer;
+  /** Sends the log and the runs' timings to the user's collector. */
+  readonly exporter: Exporter;
   /** The links to other machines. */
   readonly hub: MachineHub;
   /** Remote access & Tailscale HTTPS controller for this primary host. */
@@ -651,6 +654,13 @@ export function createProduct(options: {
       : { maxBatch: options.routines.maxBatch }),
   });
   const secretKey = loadSecretKey(dataDir);
+  const exporter = new Exporter({
+    store: diagnostics,
+    settings: new SettingStore(db),
+    credentials: new EncryptedCredentialTable(db, secretKey),
+    resource: { version: VERSION, os: platform() },
+    changed: () => wire?.pushNow("diagnostics"),
+  });
   const rssTriggers = new RssTriggerProvider({
     settings: new SettingStore(db),
     now: options.rss?.now ?? now,
@@ -903,6 +913,7 @@ export function createProduct(options: {
     ...[options.access?.token ?? options.accessToken].filter(
       (token) => token !== undefined,
     ),
+    ...exporter.secrets(),
     ...plugins.redactionsFor(undefined).map(({ value }) => value),
     ...storedSecrets(),
   ]);
@@ -1741,6 +1752,7 @@ export function createProduct(options: {
     board,
     archiver,
     draftExpirer,
+    exporter,
     hub,
     remoteAccess,
     captain,
@@ -1799,6 +1811,7 @@ export function createProduct(options: {
     close: async () => {
       // Before anything closes: a startup reconcile still running must not publish a route now.
       remoteAccess.close();
+      await exporter.close();
       // The runs stop first: they work through the links and the session host.
       archiver.stop();
       draftExpirer.stop();
@@ -2228,6 +2241,7 @@ export function createProduct(options: {
         diagnosticsPlugin(
           {
             store: diagnostics,
+            exporter,
             about: () => [
               VERSION_LINE,
               `${platform()} ${release()} ${arch()}, Bun ${Bun.version}`,

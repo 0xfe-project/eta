@@ -1,13 +1,16 @@
 /**
- * Diagnostics: what the host logs and how it is found again, and what a run leaves behind.
+ * Diagnostics: what the host logs and how it is found again, what a run leaves behind, and what
+ * an OpenTelemetry collector (a fake one on loopback) gets of both.
  */
 import type {
+  DiagnosticsSettings,
   DiagnosticsStatus,
   LogPage,
   ProblemGroup,
   RunPage,
   TraceDetail,
 } from "@eta/client-contracts";
+import type { Server } from "bun";
 import type { Client } from "./support/client";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -408,6 +411,44 @@ describe("the console", () => {
   });
 });
 
+/** One request the collector got. */
+interface Received {
+  path: string;
+  headers: Headers;
+  body: unknown;
+}
+
+function collector(answer: () => Response = () => Response.json({})): {
+  url: string;
+  received: Received[];
+  answerWith: (next: () => Response) => void;
+} {
+  const received: Received[] = [];
+  let current = answer;
+  const server: Server<undefined> = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      received.push({
+        path: new URL(request.url).pathname,
+        headers: request.headers,
+        body: await request.json(),
+      });
+      return current();
+    },
+  });
+  closers.push(() => server.stop(true));
+  return {
+    url: `http://127.0.0.1:${server.port}`,
+    received,
+    answerWith: (next) => {
+      current = next;
+    },
+  };
+}
+
+const settingsOf = (client: Client) =>
+  client.section<DiagnosticsSettings>("diagnostics", "settings");
 const statusOf = (client: Client) =>
   client.section<DiagnosticsStatus>("diagnostics", "status");
 
@@ -418,7 +459,7 @@ async function diagnosed(
   const store = memoryStore();
   const w = await world({ ...options, diagnostics: store });
   w.client.subscribe("diagnostics");
-  await until(() => statusOf(w.client) !== undefined);
+  await until(() => settingsOf(w.client) !== undefined);
   return { w, store };
 }
 
@@ -592,6 +633,277 @@ describe("a run", () => {
     const asked = spans.filter((span) => span.kind === "model");
     expect(asked.length).toBeGreaterThan(0);
     expect(asked.every((span) => !span.ok)).toBe(true);
+  });
+});
+
+describe("the export", () => {
+  it("is off until a collector is named", async () => {
+    const { w } = await diagnosed();
+    expect(settingsOf(w.client)!.export).toMatchObject({
+      enabled: false,
+      endpoint: "",
+    });
+    await expect(
+      w.client.call("diagnostics", "setExport", { enabled: true }),
+    ).rejects.toThrow("invalid_endpoint");
+  });
+
+  it.each([
+    "collector:4318",
+    "ftp://x.test",
+    "https://user:pass@x.test",
+    "https://x.test/?key=1",
+  ])("refuses the address %s", async (endpoint) => {
+    const { w } = await diagnosed();
+    await expect(
+      w.client.call("diagnostics", "setExport", { endpoint }),
+    ).rejects.toThrow("invalid_endpoint");
+  });
+
+  it("sends what is written from then on, as OTLP, with the headers", async () => {
+    const { url, received } = collector();
+    const { w, store } = await diagnosed();
+    warn(store, "before it was on");
+    await w.client.call("diagnostics", "setExport", {
+      endpoint: `${url}/`,
+      enabled: true,
+    });
+    await w.client.call("diagnostics", "setHeader", {
+      name: "X-Team",
+      value: "blue-team-value",
+    });
+    store.log({
+      level: "error",
+      source: "llm",
+      message: "gateway is down",
+      traceId: "0af7651916cd43dd8448eb211c80319c",
+    });
+    await w.host.product.exporter.flush();
+
+    expect(received.map(({ path }) => path)).toEqual(["/v1/logs"]);
+    expect(received[0]!.headers.get("x-team")).toBe("blue-team-value");
+    expect(received[0]!.headers.get("content-type")).toBe("application/json");
+    expect(received[0]!.body).toMatchObject({
+      resourceLogs: [
+        {
+          resource: {
+            attributes: expect.arrayContaining([
+              { key: "service.name", value: { stringValue: "eta-host" } },
+            ]),
+          },
+          scopeLogs: [
+            {
+              logRecords: [
+                {
+                  severityNumber: 17,
+                  severityText: "ERROR",
+                  body: { stringValue: "gateway is down" },
+                  traceId: "0af7651916cd43dd8448eb211c80319c",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("sends spans under their parent", async () => {
+    const { url, received } = collector();
+    const { w, store } = await diagnosed();
+    await w.client.call("diagnostics", "setExport", {
+      endpoint: url,
+      enabled: true,
+      logs: false,
+    });
+    store.span({
+      traceId: "0af7651916cd43dd8448eb211c80319c",
+      spanId: "b7ad6b7169203331",
+      parentId: "00f067aa0ba902b7",
+      kind: "tool",
+      name: "execute_tool read",
+      startedAt: 1000,
+      endedAt: 1250,
+      ok: false,
+      attributes: { "gen_ai.tool.name": "read", count: 2 },
+    });
+    warn(store, "not asked for");
+    await w.host.product.exporter.flush();
+
+    expect(received.map(({ path }) => path)).toEqual(["/v1/traces"]);
+    expect(received[0]!.body).toMatchObject({
+      resourceSpans: [
+        {
+          scopeSpans: [
+            {
+              spans: [
+                {
+                  spanId: "b7ad6b7169203331",
+                  parentSpanId: "00f067aa0ba902b7",
+                  startTimeUnixNano: "1000000000",
+                  endTimeUnixNano: "1250000000",
+                  attributes: [
+                    { key: "gen_ai.tool.name", value: { stringValue: "read" } },
+                    { key: "count", value: { intValue: "2" } },
+                  ],
+                  status: { code: 2 },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("keeps what a collector that is away did not take, and says why", async () => {
+    const { url, received, answerWith } = collector(
+      () => new Response("", { status: 503 }),
+    );
+    const { w, store } = await diagnosed();
+    await w.client.call("diagnostics", "setExport", {
+      endpoint: url,
+      enabled: true,
+    });
+    warn(store, "one");
+    await w.host.product.exporter.flush();
+    await until(() => statusOf(w.client)!.export.error === "HTTP 503");
+    expect(w.host.product.exporter.status().pending).toBe(1);
+    expect(store.logs({ level: "warn" }).entries).toHaveLength(1);
+
+    answerWith(() => Response.json({}));
+    await w.host.product.exporter.flush();
+    expect(received).toHaveLength(2);
+    expect(w.host.product.exporter.status()).toMatchObject({
+      pending: 0,
+      error: null,
+    });
+  });
+
+  it("is not held up by a batch the collector will never take", async () => {
+    const { url, answerWith } = collector(
+      () => new Response("", { status: 400 }),
+    );
+    const { w, store } = await diagnosed();
+    await w.client.call("diagnostics", "setExport", {
+      endpoint: url,
+      enabled: true,
+    });
+    warn(store, "one");
+    await w.host.product.exporter.flush();
+    expect(w.host.product.exporter.status()).toMatchObject({
+      pending: 0,
+      error: "HTTP 400",
+    });
+    answerWith(() => Response.json({}));
+    warn(store, "two");
+    await w.host.product.exporter.flush();
+    expect(w.host.product.exporter.status().error).toBeNull();
+  });
+
+  it("does not follow a redirect with the headers", async () => {
+    const elsewhere = collector();
+    const { url } = collector(() => Response.redirect(elsewhere.url, 307));
+    const { w, store } = await diagnosed();
+    await w.client.call("diagnostics", "setExport", {
+      endpoint: url,
+      enabled: true,
+    });
+    warn(store, "one");
+    await w.host.product.exporter.flush();
+    expect(elsewhere.received).toEqual([]);
+    expect(w.host.product.exporter.status().pending).toBe(1);
+  });
+
+  it("says a header's name and never its value, which the log does not hold either", async () => {
+    const { w, store } = await diagnosed();
+    await w.client.call("diagnostics", "setExport", {
+      endpoint: "http://collector.test:4318",
+    });
+    await w.client.call("diagnostics", "setHeader", {
+      name: "x-team",
+      value: "blue-team-value",
+    });
+    await until(() => settingsOf(w.client)!.headers.length === 1);
+    expect(settingsOf(w.client)!.headers).toEqual(["x-team"]);
+    warn(store, "sent blue-team-value");
+    expect(store.logs({}).entries[0]!.message).toBe("sent [redacted]");
+    expect(JSON.stringify(w.client.frames)).not.toContain("blue-team-value");
+  });
+
+  it("gives its headers to no other collector", async () => {
+    const first = collector();
+    const second = collector();
+    const { w } = await diagnosed();
+    const { client } = w;
+    await client.call("diagnostics", "setExport", { endpoint: first.url });
+    await client.call("diagnostics", "setHeader", {
+      name: "x-team",
+      value: "blue-team-value",
+    });
+    // Another path at the same place is the same collector.
+    await client.call("diagnostics", "setExport", {
+      endpoint: `${first.url}/otlp`,
+    });
+    expect(w.host.product.exporter.headerNames).toEqual(["x-team"]);
+    await client.call("diagnostics", "setExport", { endpoint: second.url });
+    await client.call("diagnostics", "testExport");
+    expect(second.received[0]!.headers.has("x-team")).toBe(false);
+  });
+
+  it("takes no header before there is a collector", async () => {
+    const { w } = await diagnosed();
+    await expect(
+      w.client.call("diagnostics", "setHeader", { name: "x-team", value: "v" }),
+    ).rejects.toThrow("invalid_endpoint");
+  });
+
+  it.each([
+    ["content-type", "text/plain"],
+    ["two words", "value"],
+    ["x-team", "one\r\nx-other: two"],
+  ])("refuses the header %s", async (name, value) => {
+    const { w } = await diagnosed();
+    await w.client.call("diagnostics", "setExport", {
+      endpoint: "http://collector.test:4318",
+    });
+    await expect(
+      w.client.call("diagnostics", "setHeader", { name, value }),
+    ).rejects.toThrow("invalid_header");
+  });
+
+  it("is tried before it is on, and the answer is said", async () => {
+    const { url, received, answerWith } = collector();
+    const { w } = await diagnosed();
+    await w.client.call("diagnostics", "setExport", { endpoint: url });
+    expect(await w.client.call("diagnostics", "testExport")).toEqual({
+      ok: true,
+    });
+    expect(received).toHaveLength(1);
+    answerWith(() => new Response("", { status: 401 }));
+    expect(await w.client.call("diagnostics", "testExport")).toEqual({
+      ok: false,
+      error: "HTTP 401",
+    });
+  });
+
+  it("says how many a collector left out", async () => {
+    const { url } = collector(() =>
+      Response.json({
+        partialSuccess: { rejectedLogRecords: "1", errorMessage: "too old" },
+      }),
+    );
+    const { w, store } = await diagnosed();
+    await w.client.call("diagnostics", "setExport", {
+      endpoint: url,
+      enabled: true,
+    });
+    warn(store, "one");
+    await w.host.product.exporter.flush();
+    expect(w.host.product.exporter.status()).toMatchObject({
+      pending: 0,
+      error: "the collector left out 1: too old",
+    });
   });
 });
 
