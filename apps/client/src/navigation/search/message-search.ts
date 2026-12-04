@@ -19,7 +19,7 @@ const indexingPollMs = 1500;
  * `waiting` for the pause after typing, `loading`, `ready`, `failed`, `long` past 200 UTF-16
  * units, `off` when the host cannot search.
  */
-export type SearchPhase =
+type SearchPhase =
   | "none"
   | "short"
   | "waiting"

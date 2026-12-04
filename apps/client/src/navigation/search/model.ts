@@ -21,7 +21,7 @@ export type Scope =
   | "actions";
 
 /** The prefixes that narrow the palette to one kind, typed at the start of the input. */
-export const prefixes = {
+const prefixes = {
   "#": "tasks",
   "@": "agents",
   ">": "actions",
@@ -82,7 +82,7 @@ export interface Section {
 }
 
 /** How many rows a section shows when the palette lists everything; one kind shows `scopedLimit`. */
-export const limits = {
+const limits = {
   recent: 5,
   groups: 3,
   tasks: 4,
@@ -92,7 +92,7 @@ export const limits = {
   actions: 2,
   emptyActions: 3,
 } as const;
-export const scopedLimit = 50;
+const scopedLimit = 50;
 
 const fold = (text: string) => text.normalize("NFKC").toLowerCase();
 
