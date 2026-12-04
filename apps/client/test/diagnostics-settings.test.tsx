@@ -9,7 +9,7 @@ const at = (page: string) => ({ ...SIZE, urlScheme: `eta://test/${page}` });
 type App = Awaited<ReturnType<typeof open>>;
 
 async function saveAddress(app: App, address: string) {
-  await app.press("role:tab[Export]");
+  await app.press("role:tab[OpenTelemetry]");
   await app.waitFor("label:Collector address");
   await app.clear("label:Collector address");
   await app.type("label:Collector address", address);
@@ -77,11 +77,8 @@ test("the late answer of an earlier search is dropped", async () => {
   expect(app.shows("text:host started")).toBe(true);
 });
 
-test("a problem narrows the log to its entries, and removing the chip shows all again", async () => {
+test("a problem on the overview narrows the log to its entries, and removing the chip shows all again", async () => {
   const app = await open(FIXTURE, SIZE);
-  await app.press("role:tab[Logs]");
-  await app.waitFor("text:host started");
-  await app.press("role:tab[Problems]");
   await app.waitFor("text:2 times");
   await app.press("text:2 times");
   await app.waitFor("label:Show all entries");
@@ -91,10 +88,9 @@ test("a problem narrows the log to its entries, and removing the chip shows all 
   await app.waitFor("text:host started");
 });
 
-test("no problems says that nothing has gone wrong", async () => {
+test("with nothing wrong, the overview says so", async () => {
   const app = await open(FIXTURE, at("clean"));
-  await app.press("role:tab[Problems]");
-  await app.waitFor("text:Nothing has gone wrong");
+  await app.waitFor("text:Nothing needs a look");
 });
 
 test("Load more appends older entries and goes away with the last of them", async () => {
@@ -179,8 +175,7 @@ test("Clear asks first, and then the log is empty", async () => {
   const app = await open(FIXTURE, SIZE);
   await app.press("role:tab[Logs]");
   await app.waitFor("text:host started");
-  await app.press("label:Log actions");
-  await app.press("label:Clear…");
+  await app.press("label:Clear logs…");
   await app.waitFor("text:Clear logs and runs?");
   expect(app.shows("text:host started")).toBe(true);
   await app.press("label:Clear");
@@ -189,7 +184,7 @@ test("Clear asks first, and then the log is empty", async () => {
 
 test("the export switch and the headers are off until there is an address", async () => {
   const app = await open(FIXTURE, SIZE);
-  await app.press("role:tab[Export]");
+  await app.press("role:tab[OpenTelemetry]");
   await app.waitFor("label:Send to the collector");
   expect(app.enabled("label:Send to the collector")).toBe(false);
   expect(app.accessibility("label:Header name")?.disabled).toBe(true);
@@ -277,7 +272,7 @@ test("Data makes a backup now and lists it", async () => {
   await app.press("role:tab[Data]");
   await app.waitFor("text:Daily · 1.0.0 · 40 MB");
   await app.press("label:Back up now");
-  await app.waitFor("text:Made by you · 1.0.0 · 40 MB");
+  await app.waitFor("text:Manual · 1.0.0 · 40 MB");
 });
 
 test("a backup is deleted once that is confirmed", async () => {
@@ -286,7 +281,7 @@ test("a backup is deleted once that is confirmed", async () => {
   await app.waitFor("text:Daily · 1.0.0 · 40 MB");
   await app.press("label:Backup actions");
   await app.press("label:Delete…");
-  await app.waitFor("text:It cannot be brought back.");
+  await app.waitFor("text:This cannot be undone.");
   await app.press("label:Delete");
   await app.waitFor("text:No backups yet");
 });
@@ -297,7 +292,6 @@ test("restoring shows the whole command for the host's machine, ready to copy", 
     "/Applications/Eta.app/Contents/eta-host restore daily-20261201T090000Z-1.0.0.sqlite --yes";
   await app.press("role:tab[Data]");
   await app.waitFor("text:Daily · 1.0.0 · 40 MB");
-  await app.press("label:Backup actions");
   await app.press("label:Restore…");
   await app.waitUntil(() => app.texts().includes(command));
   await app.press("label:Copy");
@@ -307,8 +301,10 @@ test("restoring shows the whole command for the host's machine, ready to copy", 
 test("the space is measured when the page opens, and can be measured again", async () => {
   const app = await open(FIXTURE, SIZE);
   await app.press("role:tab[Data]");
-  await app.waitFor("text:worktrees");
+  await app.waitFor("text:300 MB in all");
   expect(app.enabled("label:Back up now")).toBe(true);
+  await app.press("text:300 MB in all");
+  await app.waitFor("text:worktrees");
   await app.press("label:Measure again");
   await app.waitFor("text:worktrees");
 });
@@ -316,24 +312,26 @@ test("the space is measured when the page opens, and can be measured again", asy
 test("the daily backups keep as many as chosen", async () => {
   const app = await open(FIXTURE, SIZE);
   await app.press("role:tab[Data]");
+  await app.press("label:Backup settings");
   await app.press("label:Keep");
   await app.press("label:14 backups");
   await app.waitFor("text:14 backups");
 });
 
-test("the overview opens first, and a line leads to its tab", async () => {
+test("the overview opens first, and what needs a look leads to its tab", async () => {
   const app = await open(FIXTURE, SIZE);
-  await app.waitFor("text:Different errors: 1");
-  await app.waitFor("text:Not checked yet");
-  await app.press("label:Backups");
+  await app.waitFor("text:2 times");
+  await app.waitFor("text:Bo");
+  await app.press("text:The database has not been checked");
   await app.waitFor("label:Back up now");
 });
 
-test("the element picker is turned on in Tools", async () => {
+test("the element picker is turned on from the panel's menu", async () => {
   const app = await open(FIXTURE, SIZE);
-  await app.press("label:Tools");
+  await app.press("label:Log actions");
   expect(app.accessibility("label:Element picker")?.checked).toBe("false");
   await app.press("label:Element picker");
+  await app.press("label:Log actions");
   await app.waitUntil(
     () => app.accessibility("label:Element picker")?.checked === "true",
   );
@@ -341,18 +339,19 @@ test("the element picker is turned on in Tools", async () => {
 
 test("the element picker is there on a host without diagnostics", async () => {
   const app = await open(FIXTURE, at("old"));
+  await app.press("label:Log actions");
   await app.waitFor("label:Element picker");
 });
 
 test("no runs says what a run is", async () => {
   const app = await open(FIXTURE, SIZE);
-  await app.press("label:Log actions");
-  await app.press("label:Clear…");
+  await app.press("role:tab[Logs]");
+  await app.press("label:Clear logs…");
   await app.press("label:Clear");
   await app.press("role:tab[Runs]");
   await app.waitFor("text:No runs yet");
   expect(
-    app.texts().some((text) => text.includes("each model call and tool")),
+    app.texts().some((text) => text.includes("model calls and tool calls")),
   ).toBe(true);
 });
 
@@ -362,8 +361,8 @@ test("the element picker outlines the rows of the panel", async () => {
     platform: "macos",
     storage: { "eta.appearance.element-picker": "true" },
   });
-  await app.press("role:tab[Tools]");
-  await app.hover("text:Element picker");
+  await app.press("role:tab[Data]");
+  await app.hover("text:Integrity check");
   await app.waitFor("text:<ListRow> ⇧⌘E");
   await app.press("role:tab[Logs]");
   await app.hover("text:host started");

@@ -235,7 +235,7 @@ function Fixture() {
           sections: {
             backups: { backups: [...backups], resets: [] },
             settings: { ...backupSettings },
-            check: { at: null },
+            check: { at: page === "clean" ? Date.now() : null },
             space: measured,
             program: "/Applications/Eta.app/Contents/eta-host",
           },

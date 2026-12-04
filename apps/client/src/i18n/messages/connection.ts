@@ -41,27 +41,24 @@ export const connectionMessages = {
     "修复后重试，或连接已有主机。",
   ],
   connectDatabaseDamaged: [
-    "Its database is damaged. List the backups in a terminal and put one back, then retry.",
-    "它的数据库已损坏。在终端列出备份并复原其中一份，然后重试。",
+    "Its database is damaged. List the backups in a terminal and restore one, then retry.",
+    "数据库已损坏。在终端列出备份并恢复其中一份，然后重试。",
   ],
   connectDatabaseMigration: [
-    "Updating its database failed. The database from before was backed up: list the backups in a terminal and put it back, then retry.",
-    "数据库升级失败。升级前的数据库已备份：在终端列出备份并复原它，然后重试。",
+    "Upgrading its database failed. The database from before was backed up: list the backups in a terminal and restore it, then retry.",
+    "数据库升级失败。升级前的数据库已备份：在终端列出备份并恢复它，然后重试。",
   ],
   connectDatabaseRolledBack: [
-    "Its database went back to an older state and lost what was written since. A backup holds more: list the backups in a terminal and put that one back, then retry.",
-    "它的数据库回到了更早的状态，之后写入的内容丢了。有一份备份比它新：在终端列出备份并复原那一份，然后重试。",
+    "Its database reverted to an older state and lost what was written since. A newer backup exists: list the backups in a terminal and restore it, then retry.",
+    "数据库回到了较早的状态，之后写入的内容已丢失。有一份更新的备份：在终端列出备份并恢复它，然后重试。",
   ],
   connectDatabaseDisk: [
-    "Its database could not be written: the disk is full, or the data folder cannot be written to.",
+    "Its database could not be written: the disk is full, or the data directory cannot be written to.",
     "数据库无法写入：磁盘已满，或数据目录没有写入权限。",
   ],
-  connectCopyBackups: [
-    "Copy the command that lists backups",
-    "复制列出备份的命令",
-  ],
+  connectCopyBackups: ["Copy command to list backups", "复制列出备份的命令"],
   connectCopyBundle: [
-    "Copy the command that writes a diagnostics bundle",
+    "Copy command to write a diagnostics bundle",
     "复制生成诊断包的命令",
   ],
   connectDownloadOffline: [

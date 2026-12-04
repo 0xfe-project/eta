@@ -114,6 +114,42 @@ describe("the log", () => {
   });
 });
 
+describe("the host before this one", () => {
+  it("is said to have stopped when it was asked to and did", async () => {
+    const dir = await tempDir();
+    const before = openDiagnostics(dir);
+    before.begin();
+    before.log({ level: "info", source: "host", message: "stopped (SIGTERM)" });
+    before.end();
+    before.close();
+    const next = openDiagnostics(dir);
+    closers.push(() => next.close());
+    next.begin();
+    expect(next.run().previous).toMatchObject({ kind: "stopped" });
+  });
+
+  it("is said to have ended uncleanly when it was killed", async () => {
+    const dir = await tempDir();
+    const before = openDiagnostics(dir);
+    before.begin();
+    before.log({ level: "info", source: "host", message: "stopped (SIGTERM)" });
+    before.end();
+    before.begin();
+    before.close();
+    const next = openDiagnostics(dir);
+    closers.push(() => next.close());
+    next.begin();
+    expect(next.run().previous).toMatchObject({ kind: "unclean" });
+  });
+
+  it("is none on the first start", async () => {
+    const store = openDiagnostics(await tempDir());
+    closers.push(() => store.close());
+    store.begin();
+    expect(store.run().previous).toBeNull();
+  });
+});
+
 describe("problems", () => {
   it("are the warnings and errors that say the same thing, the latest first", () => {
     const store = memoryStore();

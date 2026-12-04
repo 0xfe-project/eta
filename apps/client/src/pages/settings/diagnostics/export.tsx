@@ -185,10 +185,12 @@ function ExportForm(props: {
     label: string,
     key: "enabled" | "logs" | "traces",
     hint?: () => string | undefined,
+    under = false,
   ) => (
     <ListRow
       title={label}
       detail={hint?.()}
+      style={under ? { paddingLeft: space[32] } : undefined}
       trailing={
         <ToggleSwitch
           label={label}
@@ -222,6 +224,10 @@ function ExportForm(props: {
 
   return (
     <SmoothScroll style={grow} scrollbar={false}>
+      <SectionHeader
+        title={uiText("diagnosticsConnection")}
+        phone={props.phone}
+      />
       {block(
         <>
           <Label variant="small" tone="muted">
@@ -262,68 +268,6 @@ function ExportForm(props: {
           </If>
         </>,
       )}
-      {toggle(uiText("diagnosticsEnabled"), "enabled", () =>
-        addressed() ? undefined : uiText("diagnosticsEnabledHint"),
-      )}
-      {toggle(uiText("diagnosticsLogs"), "logs")}
-      {toggle(uiText("diagnosticsRuns"), "traces")}
-      <If when={switchProblem()}>
-        {block(
-          <Label variant="small" tone="red">
-            {switchProblem()}
-          </Label>,
-        )}
-      </If>
-      <SectionHeader title={uiText("diagnosticsStatus")} phone={props.phone}>
-        <Button
-          label={uiText("diagnosticsTest")}
-          size={props.phone ? control.md : control.sm}
-          disabled={!settledAddress()}
-          busy={testing()}
-          onPress={() => void test()}
-        />
-      </SectionHeader>
-      <View
-        style={{
-          gap: space[8],
-          paddingHorizontal: space[16],
-          paddingVertical: space[12],
-          borderBottomWidth: 1,
-          borderColor: c().border,
-        }}
-      >
-        <If when={answer()}>
-          {(result) => (
-            <View accessibilityLiveRegion="polite">
-              <Label
-                variant="small"
-                tone={result().ok ? "green" : "red"}
-                style={{ userSelect: "text" }}
-              >
-                {testText(result())}
-              </Label>
-            </View>
-          )}
-        </If>
-        <If when={props.status?.export}>
-          {(sent) => (
-            <>
-              {fact(
-                uiText("diagnosticsSentAt"),
-                sent().sentAt === null
-                  ? uiText("diagnosticsNeverSent")
-                  : stamp(sent().sentAt!),
-              )}
-              {fact(uiText("diagnosticsPending"), String(sent().pending))}
-              <If when={sent().error}>
-                {(error) =>
-                  fact(uiText("diagnosticsExportError"), error(), "red")
-                }
-              </If>
-            </>
-          )}
-        </If>
-      </View>
       <SectionHeader
         title={uiText("diagnosticsHeaders")}
         description={uiText("diagnosticsHeadersHint")}
@@ -422,6 +366,89 @@ function ExportForm(props: {
           </If>
         </>,
       )}
+      {block(
+        <>
+          <View style={{ ...row, gap: space[8] }}>
+            <Label
+              variant="small"
+              tone="muted"
+              style={{ flex: 1, minWidth: 0 }}
+            >
+              {uiText("diagnosticsTestHint")}
+            </Label>
+            <Button
+              label={uiText("diagnosticsTest")}
+              size={size()}
+              disabled={!settledAddress()}
+              busy={testing()}
+              onPress={() => void test()}
+            />
+          </View>
+          <If when={answer()}>
+            {(result) => (
+              <View accessibilityLiveRegion="polite">
+                <Label
+                  variant="small"
+                  tone={result().ok ? "green" : "red"}
+                  style={{ userSelect: "text" }}
+                >
+                  {testText(result())}
+                </Label>
+              </View>
+            )}
+          </If>
+        </>,
+      )}
+      <SectionHeader
+        title={uiText("diagnosticsWhatToSend")}
+        phone={props.phone}
+      />
+      {toggle(uiText("diagnosticsEnabled"), "enabled", () =>
+        addressed() ? undefined : uiText("diagnosticsEnabledHint"),
+      )}
+      {toggle(uiText("diagnosticsLogs"), "logs", undefined, true)}
+      {toggle(uiText("diagnosticsRuns"), "traces", undefined, true)}
+      <If when={switchProblem()}>
+        {block(
+          <Label variant="small" tone="red">
+            {switchProblem()}
+          </Label>,
+        )}
+      </If>
+      <If when={saved().enabled}>
+        <SectionHeader
+          title={uiText("diagnosticsStatus")}
+          phone={props.phone}
+        />
+        <View
+          style={{
+            gap: space[8],
+            paddingHorizontal: space[16],
+            paddingVertical: space[12],
+            borderBottomWidth: 1,
+            borderColor: c().border,
+          }}
+        >
+          <If when={props.status?.export}>
+            {(sent) => (
+              <>
+                {fact(
+                  uiText("diagnosticsSentAt"),
+                  sent().sentAt === null
+                    ? uiText("diagnosticsNeverSent")
+                    : stamp(sent().sentAt!),
+                )}
+                {fact(uiText("diagnosticsPending"), String(sent().pending))}
+                <If when={sent().error}>
+                  {(error) =>
+                    fact(uiText("diagnosticsExportError"), error(), "red")
+                  }
+                </If>
+              </>
+            )}
+          </If>
+        </View>
+      </If>
     </SmoothScroll>
   );
 }
