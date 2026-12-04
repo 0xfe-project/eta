@@ -176,6 +176,48 @@ export const settingsMessages = {
     "This signs out every agent using this server.",
     "使用此服务器的所有智能体都会退出登录。",
   ],
+  mcpAddServer: ["Add server", "添加服务器"],
+  mcpEditServer: ["Edit {{server}}", "编辑 {{server}}"],
+  mcpSaveWhere: ["Where to save it", "保存位置"],
+  mcpScopeGlobal: ["Global (~/.eta/mcp.json)", "全局（~/.eta/mcp.json）"],
+  mcpScopeGlobalHint: [
+    "Every project's sessions see it.",
+    "所有项目的会话都能使用。",
+  ],
+  mcpScopeProjectHint: [
+    "Only sessions in this project see it.",
+    "只有该项目的会话能使用。",
+  ],
+  mcpTransportUrl: ["URL", "URL"],
+  mcpServerUrl: ["URL", "URL"],
+  mcpDisabledHint: [
+    "A disabled server is not started, and sessions see no tools from it.",
+    "禁用后不启动该服务器，会话也看不到它的工具。",
+  ],
+  mcpNameReplaceHint: [
+    "This file already has a server with this name; saving replaces it.",
+    "此文件中已有同名服务器，保存会替换它。",
+  ],
+  mcpErrorNameRequired: ["Give it a name.", "给它起个名字。"],
+  mcpErrorUrlRequired: ["Enter the server's address.", "填写服务器的地址。"],
+  mcpErrorUrlInvalid: [
+    "It should be an http(s) address.",
+    "应当是 http(s) 地址。",
+  ],
+  mcpFileServers: ["Servers in this file", "此文件中的服务器"],
+  mcpSavedHint: [
+    "Saved. New sessions pick it up; the sessions already open keep the servers they started with.",
+    "已保存。新会话会加载它；已开启的会话保持原来的服务器。",
+  ],
+  mcpDeleteConfirm: ["Remove {{server}}?", "移除 {{server}}？"],
+  mcpDeleteHint: [
+    "It is taken out of {{file}}. Sessions already open keep the servers they started with; new sessions no longer see it.",
+    "会把它从 {{file}} 中移除。已开启的会话保持原来的服务器；新会话不再看到它。",
+  ],
+  mcpDeleteAction: ["Remove", "移除"],
+  mcpSaveFailed: ["Saving failed: {{message}}", "保存失败：{{message}}"],
+  mcpDeleteFailed: ["Removing failed: {{message}}", "移除失败：{{message}}"],
+  mcpServersDidNotRead: ["The file could not be read.", "无法读取该文件。"],
   settingsNeedsAttentionCount: [
     "{{count}} needs attention",
     "{{count}} 项需要处理",
@@ -608,8 +650,8 @@ export const settingsMessages = {
   loadingMcpServers: ["Loading MCP servers…", "正在读取 MCP 服务器…"],
   mcpDidNotLoad: ["MCP servers didn't load", "MCP 服务器没加载出来"],
   mcpEmptyHint: [
-    "Add servers to ~/.eta/mcp.json or a project’s .mcp.json.",
-    "在 ~/.eta/mcp.json 或项目的 .mcp.json 里添加。",
+    "Add servers here, or by editing ~/.eta/mcp.json and a project’s .mcp.json by hand.",
+    "在这里添加服务器，也可以直接编辑 ~/.eta/mcp.json 或项目的 .mcp.json。",
   ],
   notifyWhenWaiting: ["Tell me when something waits", "有东西等着我时告诉我"],
   notifyWhenWaitingHint: [
