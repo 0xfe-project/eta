@@ -23,7 +23,7 @@ export class LocalHostError extends Error {
   constructor(
     readonly kind: string,
     message: string,
-    /** For a host that stopped at its database: `notadb`, `corrupt`, `migration` or `disk`. */
+    /** For a host that stopped at its database: `notadb`, `corrupt`, `migration`, `disk` or `rolledback`. */
     readonly database?: string,
   ) {
     super(message);

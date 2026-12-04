@@ -1,9 +1,12 @@
 /* eslint-disable no-console -- a command line */
+import type { DatabaseMark } from "./database-mark";
 /** `eta-host restore`: list the database's backups and the reset archives, and put one back. */
 import { parseArgs } from "node:util";
+import { Database } from "bun:sqlite";
 import { listBackups, restoreBackup } from "./backups";
 import { parseFailure } from "./cli";
-import { loadMigrations } from "./db";
+import { holdsMore, markOf, stampPutBack } from "./database-mark";
+import { databasePath, loadMigrations } from "./db";
 import { openDiagnostics } from "./diagnostics/store";
 import { listResets, restoreReset } from "./reset";
 import { findRunningHost } from "./running";
@@ -11,9 +14,11 @@ import { VERSION } from "./version";
 
 const USAGE = `Usage: eta-host restore [--json]
        eta-host restore <backup> --yes
+       eta-host restore --keep-current --yes
 
 Without a backup, list the backups in ~/.eta/backups, newest first: when, why, which version made
-it, how big, and whether it passed its check; then what \`eta-host reset\` moved aside.
+it, how big, whether it passed its check, what the database had been written up to, and whether it
+holds more than the database now; then what \`eta-host reset\` moved aside.
 
 With one, put it back as the database. No host may be running on ~/.eta: stop the service or
 quit the desktop app first. The database as it is now is kept as a backup of its own (restore-…),
@@ -23,11 +28,27 @@ backup stay on disk but are not listed.
 
 A reset archive (reset-…) is put back whole; what is there now is moved aside the same way first.
 
-  --json   the list as JSON: { backups, resets }
-  --yes    put the backup back; without it, only say what would happen`;
+  --json          the list as JSON: { backups, resets }
+  --keep-current  after the database went back: start from it as it is, putting nothing back
+  --yes           do it; without it, only say what would happen`;
+
+/** The database's mark; undefined when it has none or does not open. */
+function currentMark(dataDir: string): DatabaseMark | undefined {
+  try {
+    const db = new Database(databasePath(dataDir), { readonly: true });
+    try {
+      return markOf(db);
+    } finally {
+      db.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
 
 const OPTIONS = {
   json: { type: "boolean" },
+  "keep-current": { type: "boolean" },
   yes: { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } as const;
@@ -72,15 +93,39 @@ export async function restoreCommand(
     return 2;
   }
 
+  if (values["keep-current"] === true) {
+    if (name !== undefined) {
+      console.error(
+        `eta-host restore: a backup or --keep-current, not both\n\n${USAGE}`,
+      );
+      return 2;
+    }
+    return keepCurrent(dataDir, values.yes === true, options.running);
+  }
+
   if (name === undefined) {
     const backups = listBackups(dataDir);
     const resets = listResets(dataDir);
     if (values.json === true) console.log(JSON.stringify({ backups, resets }));
     else if (backups.length + resets.length === 0) console.log("No backups.");
     else {
+      const current = currentMark(dataDir);
       for (const one of backups)
         console.log(
-          `${one.name}  ${new Date(one.at).toISOString()}  ${one.reason}  ${one.version}  ${size(one.bytes)}  ${one.check ?? "not checked"}`,
+          [
+            one.name,
+            new Date(one.at).toISOString(),
+            one.reason,
+            one.version,
+            size(one.bytes),
+            one.check ?? "not checked",
+            ...(one.mark === null
+              ? []
+              : [`written up to ${new Date(one.mark.at).toISOString()}`]),
+            ...(current !== undefined && holdsMore(one, current)
+              ? ["holds more than the database now"]
+              : []),
+          ].join("  "),
         );
       for (const one of resets)
         console.log(
@@ -176,6 +221,32 @@ export async function restoreCommand(
 }
 
 /** A warning in the host's log: what was put back, for whoever reads it later. */
+/** Start from the database as it is, after it went back: what it lost stays lost. */
+async function keepCurrent(
+  dataDir: string,
+  yes: boolean,
+  running: (() => Promise<unknown>) | undefined,
+): Promise<number> {
+  if (!yes) {
+    console.log(
+      "This keeps the database as it is, and the host starts from it; what it lost stays lost, and the backups stay. Run again with --yes.",
+    );
+    return 1;
+  }
+  if (
+    (await (running ?? (() => findRunningHost({ dataDir })))()) !== undefined
+  ) {
+    console.error(
+      "eta-host restore: a host is running on this data directory; stop it first",
+    );
+    return 1;
+  }
+  stampPutBack(dataDir, listBackups(dataDir), Date.now());
+  console.log("The database stays as it is; the host starts from it.");
+  logged(dataDir, "the database was kept as it is after it went back", {});
+  return 0;
+}
+
 export function logged(
   dataDir: string,
   message: string,

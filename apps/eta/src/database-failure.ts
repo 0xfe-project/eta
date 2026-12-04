@@ -1,6 +1,7 @@
 /**
  * Why a start stopped at the database, in a few kinds a person can act on: the file is not a
- * database, it is damaged, a migration failed, or the disk refused. The host exits with
+ * database, it is damaged, a migration failed, the disk refused, or it went back to an older state
+ * that a backup holds more than. The host exits with
  * `DATABASE_EXIT` and its last line on stderr is `{"failure":"database","kind":…}`, which the
  * desktop app and the command line read.
  */
@@ -10,13 +11,18 @@ import type { SettingStore } from "./settings/store";
 /** The exit status of a host that did not start because of its database. */
 export const DATABASE_EXIT = 3;
 
-export type DatabaseFailureKind = "notadb" | "corrupt" | "migration" | "disk";
+export type DatabaseFailureKind =
+  | "notadb"
+  | "corrupt"
+  | "migration"
+  | "disk"
+  | "rolledback";
 
 export class DatabaseFailure extends Error {
   readonly kind: DatabaseFailureKind;
   /** The migration that failed. */
   readonly migration: string | undefined;
-  /** The copy made before the migrations ran. */
+  /** The copy made before the migrations ran; for `rolledback`, the backup that holds more. */
   readonly backup: string | undefined;
 
   constructor(
@@ -129,5 +135,7 @@ export function failureHint(failure: DatabaseFailure): string {
         : `${failure.message}. The database as it was before is ${failure.backup}; \`eta-host restore\` puts it back.`;
     case "disk":
       return `the database could not be written (${failure.message}): look at the free space and the permissions of the data directory.`;
+    case "rolledback":
+      return `${failure.message}. The backup ${failure.backup} holds more: \`eta-host restore\` lists the backups and puts one back, and \`eta-host restore --keep-current --yes\` starts from the database as it is.`;
   }
 }
