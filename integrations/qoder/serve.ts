@@ -1,13 +1,14 @@
+import type { ModelCatalog } from "./types.ts";
 import { randomBytes } from "node:crypto";
 import process from "node:process";
 import { parseArgs } from "node:util";
-import { accountModels, modelCatalog } from "./catalog.mjs";
-import { connectEta } from "./eta.mjs";
-import { assertQoderPlatform, createGeneration } from "./generation.mjs";
-import { startBridge } from "./http.mjs";
-import { qoderNetworkEnv, qoderProfileEnv } from "./network.mjs";
+import { accountModels, modelCatalog } from "./catalog.ts";
+import { connectEta } from "./eta.ts";
+import { assertQoderPlatform, createGeneration } from "./generation.ts";
+import { startBridge } from "./http.ts";
+import { qoderNetworkEnv, qoderProfileEnv } from "./network.ts";
 
-const usage = `Usage: bun integrations/qoder/serve.mjs <login | status | serve> [options]
+const usage = `Usage: bun integrations/qoder/serve.ts <login | status | serve> [options]
   login   Sign in through the official Qoder CLI, then start the local bridge.
   status  Show the CLI's login status and exit; no bridge or Eta changes.
   serve   Start the bridge using an existing browser login.
@@ -48,7 +49,11 @@ async function main() {
     );
   // This integration is explicitly for the local browser identity, never an inherited PAT.
   const profile = qoderProfileEnv(process.env);
-  const env = { ...process.env, ...qoderNetworkEnv(process.env), ...profile };
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...qoderNetworkEnv(process.env),
+    ...profile,
+  };
   delete env.QODER_PERSONAL_ACCESS_TOKEN;
   if (positionals[0] !== "serve") {
     if (positionals[0] === "login") delete env.CI;
@@ -74,13 +79,21 @@ async function main() {
     stderr: "ignore",
   });
   const deadline = setTimeout(() => status.kill("SIGKILL"), 60000);
-  let signedIn;
+  let signedIn: unknown;
   try {
     const [body, code] = await Promise.all([
       new Response(status.stdout).text(),
       status.exited,
     ]);
-    if (code === 0) signedIn = JSON.parse(body).logged_in;
+    if (code === 0) {
+      const statusReply: unknown = JSON.parse(body);
+      if (
+        statusReply &&
+        typeof statusReply === "object" &&
+        "logged_in" in statusReply
+      )
+        signedIn = statusReply.logged_in;
+    }
   } catch {
     /* Never echo CLI output with account identifiers. */
   } finally {
@@ -109,21 +122,23 @@ async function main() {
       ...qoderNetworkEnv(env, values["inference-proxy"]),
     },
   });
-  let revision;
-  const load = (signal) => accountModels(command, env, signal);
-  const models = modelCatalog(load, async (next, initial, signal) => {
-    revision = await connectEta({
-      ...target,
-      token,
-      models: next,
-      revision,
-      selectCaptain: values.captain,
-      signal,
-    });
-    if (!initial) generation.reset();
-  });
+  let revision: string | undefined;
+  const models = modelCatalog(
+    (signal) => accountModels(command, env, signal),
+    async (next, initial, signal) => {
+      revision = await connectEta({
+        ...target,
+        token,
+        models: next,
+        revision,
+        selectCaptain: values.captain,
+        signal,
+      });
+      if (!initial) generation.reset();
+    },
+  );
   // A user-triggered model check can follow a different login with identical entitlements.
-  const catalog = {
+  const catalog: ModelCatalog = {
     current: models.current,
     refresh: (signal) => {
       signal?.throwIfAborted();
@@ -131,7 +146,7 @@ async function main() {
       return models.refresh(signal);
     },
   };
-  let server;
+  let server: Bun.Server<undefined>;
   try {
     server = startBridge({
       port,
@@ -140,7 +155,8 @@ async function main() {
       complete: generation.complete,
     });
   } catch (err) {
-    if (err.code !== "EADDRINUSE") throw err;
+    if (!(err instanceof Error && "code" in err && err.code === "EADDRINUSE"))
+      throw err;
     throw new Error(
       `Bridge port ${port} is occupied. Stop the existing listener and run serve again. No Eta settings changed.`,
     );

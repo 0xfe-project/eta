@@ -8,7 +8,7 @@ Install the [official Qoder CLI](https://docs.qoder.com/cli/installation) alongs
 
 ```sh
 (cd integrations/qoder && bun install --frozen-lockfile --ignore-scripts)
-bun integrations/qoder/serve.mjs login --eta http://127.0.0.1:8787 --captain
+bun integrations/qoder/serve.ts login --eta http://127.0.0.1:8787 --captain
 ```
 
 `login` opens Qoder's browser sign-in and starts the bridge. If you already signed in, use `serve` instead of `login`. `status` checks the CLI account without changing Eta. Use your actual loopback Eta address; if the host requires authentication, pass `--eta-token-file /path/to/access-token`. The bridge does not listen on a LAN interface. Do not put secrets in the command line.
@@ -34,7 +34,8 @@ Install the repository's workspace dependencies as well as the bridge dependenci
 ```sh
 bun install --frozen-lockfile
 (cd integrations/qoder && bun install --frozen-lockfile --ignore-scripts)
-bun test integrations/qoder/*.test.mjs
+bun run --cwd integrations/qoder typecheck
+bun test integrations/qoder/*.test.ts
 ```
 
 The automated tests do not require a Qoder subscription. A live browser sign-in and the model/tool smoke test above require an eligible account. See [Qoder authentication](https://docs.qoder.com/cli/authentication) and the [CLI reference](https://docs.qoder.com/cli/cli-reference).

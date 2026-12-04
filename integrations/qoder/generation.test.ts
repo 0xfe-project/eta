@@ -1,4 +1,17 @@
+import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type {
+  ContentBlock,
+  SDKAssistantMessage,
+  SDKPartialAssistantMessage,
+  SDKResultError,
+  SDKResultSuccess,
+  SDKSystemInitMessage,
+} from "@qoder-ai/qoder-agent-sdk";
+import type { Generation, GenerationOptions } from "./generation.ts";
+import type { QueryParams, QuerySession } from "./qoder-worker.ts";
+import type { Completion, GenerationInput } from "./types.ts";
 import { expect, test } from "bun:test";
+import assert from "node:assert/strict";
 import { watch } from "node:fs";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,10 +23,13 @@ import {
   FrameTooLargeError,
   UnsupportedCliCapabilityError,
 } from "@qoder-ai/qoder-agent-sdk";
-import { assertQoderPlatform, createGeneration } from "./generation.mjs";
-import { runQuery } from "./qoder-worker.mjs";
+import { assertQoderPlatform, createGeneration } from "./generation.ts";
+import { runQuery } from "./qoder-worker.ts";
 
-const input = { model: "auto", messages: [{ role: "user", content: "Hello" }] };
+const input = {
+  model: "auto",
+  messages: [{ role: "user", content: "Hello" }],
+} satisfies GenerationInput;
 const fn = {
   type: "function",
   function: {
@@ -24,13 +40,28 @@ const fn = {
       properties: { target: { type: "string", enum: ["moon"] } },
       required: ["target"],
       additionalProperties: false,
-    },
+    } satisfies Tool["inputSchema"],
   },
 };
 
 // Exercise the published SDK's public message/permission contract without fabricating its private
 // daemon protocol. Process lifetime and cancellation tests below use the real SDK and a local binary.
-async function* events(...messages) {
+type AssistantEvent = Pick<
+  SDKAssistantMessage,
+  "type" | "message" | "error" | "isApiErrorMessage"
+>;
+type EventFixture =
+  | AssistantEvent
+  | (Pick<SDKResultSuccess, "type" | "subtype" | "is_error"> & {
+      usage?: Partial<SDKResultSuccess["usage"]>;
+    })
+  | (Pick<SDKResultError, "type" | "subtype" | "error_code"> &
+      Partial<Pick<SDKResultError, "is_error" | "errors">>)
+  | Pick<SDKSystemInitMessage, "type" | "subtype" | "tools">
+  | Pick<SDKPartialAssistantMessage, "type">
+  | typeof billingWithDiagnostic;
+
+async function* events(...messages: EventFixture[]) {
   yield* messages;
 }
 const hello = {
@@ -40,20 +71,34 @@ const hello = {
     content: [{ type: "text", text: "Hello, world." }],
     stop_reason: "end_turn",
   },
-};
-const success = { type: "result", subtype: "success", is_error: false };
-const toolCall = (name, input, id = "call") => ({
+} satisfies AssistantEvent;
+const success = {
+  type: "result",
+  subtype: "success",
+  is_error: false,
+} satisfies EventFixture;
+const toolCall = (
+  name: string,
+  input: Record<string, unknown>,
+  id = "call",
+) => ({
   type: "tool_use",
   name,
   input,
   id,
 });
-async function offline(request, observe, { close, onRetire } = {}) {
+async function offline(
+  request: GenerationInput,
+  observe: (params: QueryParams) => AsyncGenerator<EventFixture, void>,
+  {
+    close,
+    onRetire,
+  }: { close?: QuerySession["close"]; onRetire?: () => void } = {},
+): Promise<Completion> {
   const cwd = await mkdtemp(join(tmpdir(), "eta-query-test-"));
   try {
     return await runQuery(request, {
       cwd,
-      command: "qoder",
       controller: new AbortController(),
       onRetire,
       startQuery(params) {
@@ -70,7 +115,11 @@ async function offline(request, observe, { close, onRetire } = {}) {
   }
 }
 
-async function withCli(body, run, options = {}) {
+async function withCli(
+  body: string | null,
+  run: (generation: Generation, dir: string) => Promise<void>,
+  options: GenerationOptions = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), "eta-cli-test-"));
   const command = join(dir, "qodercli");
   try {
@@ -98,22 +147,51 @@ async function withCli(body, run, options = {}) {
   }
 }
 
-function expectGone(pid) {
+function errorCode(error: unknown) {
+  assert(error instanceof Error && "code" in error);
+  return error.code;
+}
+
+function expectGone(pid: number) {
   expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
-  let code;
+  let code: unknown;
   try {
     process.kill(pid, 0);
   } catch (error) {
-    code = error.code;
+    code = errorCode(error);
   }
   expect(code).toBe("ESRCH");
 }
 
+type WorkerAction = "reply" | "retire";
+interface TurnOptions {
+  hold?: boolean;
+  signal?: AbortSignal;
+  action?: WorkerAction;
+}
+interface Turn {
+  label: string;
+  result: Promise<Completion>;
+  pids: number[];
+  release: () => void;
+  started: () => Promise<number>;
+}
+interface Rendezvous {
+  ready: PromiseWithResolvers<number>;
+  gate: PromiseWithResolvers<WorkerAction>;
+  pids: number[];
+}
+
 // Observe actual dispatches (including replays) and explicitly release blocked workers. No
 // sleeps or assumptions about which process starts first; the pool itself is unmodified.
-async function withWorkers(run) {
+async function withWorkers<T>(
+  run: (
+    turn: (label: string, options?: TurnOptions) => Turn,
+    generation: Generation,
+  ) => Promise<T>,
+) {
   const dir = await mkdtemp(join(tmpdir(), "eta-pool-test-"));
-  const turns = new Map();
+  const turns = new Map<string, Rendezvous>();
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -133,13 +211,16 @@ async function withWorkers(run) {
       tmpRoot: dir,
       timeoutMs: 3500,
       workerFile: fileURLToPath(
-        new URL("./test-fixtures/generation-worker.mjs", import.meta.url),
+        new URL("./test-fixtures/generation-worker.ts", import.meta.url),
       ),
     });
-    function turn(label, { hold = false, signal, action = "reply" } = {}) {
-      const t = {
-        ready: Promise.withResolvers(),
-        gate: Promise.withResolvers(),
+    function turn(
+      label: string,
+      { hold = false, signal, action = "reply" }: TurnOptions = {},
+    ): Turn {
+      const t: Rendezvous = {
+        ready: Promise.withResolvers<number>(),
+        gate: Promise.withResolvers<WorkerAction>(),
         pids: [],
       };
       turns.set(label, t);
@@ -164,20 +245,22 @@ async function withWorkers(run) {
         ]);
       return { label, result, pids: t.pids, release, started };
     }
+    let result: T;
     try {
-      await run(turn, generation);
+      result = await run(turn, generation);
     } finally {
       for (const t of turns.values()) t.gate.resolve("reply");
       await generation.close();
     }
     expect(await readdir(dir)).toEqual([]);
+    return result;
   } finally {
     await server.stop(true);
     await rm(dir, { recursive: true, force: true });
   }
 }
 
-async function replyPid(turn) {
+async function replyPid(turn: Turn) {
   const result = await turn.result;
   expect(turn.pids).toHaveLength(1);
   const [pid] = turn.pids;
@@ -229,24 +312,40 @@ test("ships role-labelled history, correlated calls and native images without el
       expect(o.settingSources).toEqual([]);
       expect(o.maxTurns).toBe(1);
       expect(o.extraArgs["max-output-tokens"]).toBe("123");
-      expect(o.env).toBeUndefined();
+      expect(o).not.toHaveProperty("env");
       expect(o.systemPrompt).toContain("system policy");
       expect(o.systemPrompt).toContain("developer policy");
       expect(o.systemPrompt).not.toContain("hostile-user-text");
-      const { value: user } = await prompt.next();
+      const { value: user, done } = await prompt.next();
+      assert(!done, "Expected a composed user message");
       expect(user.client_composed).toBe(true);
+      assert(
+        Array.isArray(user.message.content),
+        "Expected text and image blocks",
+      );
       const [text, ...images] = user.message.content;
-      const history = JSON.parse(text.text);
-      expect(history.map((x) => x.role)).toEqual([
-        "user",
-        "assistant",
-        "tool",
-        "user",
+      assert(text?.type === "text" && typeof text.text === "string");
+      const history: unknown = JSON.parse(text.text);
+      expect(history).toEqual([
+        { ...messages[2], position: 2 },
+        { ...messages[3], position: 3 },
+        {
+          ...messages[4],
+          position: 4,
+          content: [
+            { type: "text", text: "Look" },
+            { type: "image", attachment: 1 },
+          ],
+        },
+        {
+          ...messages[5],
+          position: 5,
+          content: [
+            { type: "image", attachment: 2 },
+            { type: "text", text: "Continue" },
+          ],
+        },
       ]);
-      expect(history[1].tool_calls[0].id).toBe(history[2].tool_call_id);
-      expect(history[2].name).toBe("prior");
-      expect(history[2].content[1].attachment).toBe(1);
-      expect(history[3].content[0].attachment).toBe(2);
       expect(images).toHaveLength(2);
       for (const image of images)
         expect(image).toEqual({
@@ -277,14 +376,19 @@ test("advertises the real schemas; returns structured intents, never executes pr
   const reply = await offline(
     { ...input, tools: [fn] },
     async function* ({ options: o }) {
-      expect(o.mcpServers.eta.tools).toEqual([
-        { name: fn.function.name, alwaysLoad: true },
-      ]);
-      expect((await o.canUseTool("Bash", {})).behavior).toBe("deny");
+      const eta = o.mcpServers.eta;
+      assert(eta, "Expected an SDK MCP server for Eta tools");
+      expect(eta.tools).toEqual([{ name: fn.function.name, alwaysLoad: true }]);
+      const permission = await o.canUseTool(
+        "Bash",
+        {},
+        { signal: o.abortController.signal, toolUseID: "call" },
+      );
+      expect(permission.behavior).toBe("deny");
       expect(o.disallowedTools).toContain("mcp_call");
       const client = new Client({ name: "test", version: "1" });
       const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-      await o.mcpServers.eta.instance.connect(serverSide);
+      await eta.instance.connect(serverSide);
       try {
         await client.connect(clientSide);
         expect((await client.listTools()).tools).toEqual([
@@ -304,7 +408,7 @@ test("advertises the real schemas; returns structured intents, never executes pr
         ).toBe(true);
       } finally {
         await client.close();
-        await o.mcpServers.eta.instance.close();
+        await eta.instance.close();
       }
       yield {
         type: "assistant",
@@ -351,8 +455,11 @@ test("advertises the real schemas; returns structured intents, never executes pr
   });
 });
 
-const declaredTool = (name) => ({ type: "function", function: { name } });
-const intent = (blocks) => ({
+const declaredTool = (name: string) => ({
+  type: "function",
+  function: { name },
+});
+const intent = (blocks: ContentBlock[]): AssistantEvent => ({
   type: "assistant",
   message: { role: "assistant", stop_reason: "tool_use", content: blocks },
 });
@@ -361,7 +468,9 @@ test("bare and MCP-qualified Executor calls both reach Eta with their original I
   const reply = await offline(
     { ...input, tools: [declaredTool("esmrun")] },
     async function* ({ options }) {
-      const wire = `mcp__eta__${options.mcpServers.eta.tools[0].name}`;
+      const tool = options.mcpServers.eta?.tools?.[0];
+      assert(tool, "Expected an advertised Eta tool");
+      const wire = `mcp__eta__${tool.name}`;
       expect(options.systemPrompt).toContain(`esmrun -> ${wire}`);
       yield { type: "system", subtype: "init", tools: [wire] };
       yield intent([
@@ -384,7 +493,9 @@ test("long names and names that resemble wire names or generated aliases round-t
   const reply = await offline(
     { ...input, tools: originals.map(declaredTool) },
     async function* ({ options }) {
-      const blocks = options.mcpServers.eta.tools.flatMap(({ name }, i) => {
+      const tools = options.mcpServers.eta?.tools;
+      assert(tools, "Expected advertised Eta tools");
+      const blocks = tools.flatMap(({ name }, i) => {
         const wire = `mcp__eta__${name}`;
         expect(wire.length).toBeLessThanOrEqual(64);
         return [wire, name, originals[i]].map((spelling, j) =>
@@ -394,7 +505,7 @@ test("long names and names that resemble wire names or generated aliases round-t
       yield intent(blocks);
     },
   );
-  expect(reply.tool_calls.map((call) => call.function.name)).toEqual(
+  expect(reply.tool_calls?.map((call) => call.function.name)).toEqual(
     originals.flatMap((name) => [name, name, name]),
   );
 });
@@ -423,7 +534,7 @@ test("accepting a declared short name does not authorize another server, a past 
     intent([toolCall("mcp__other__esmrun", {})]),
     intent([toolCall("past_tool", {})]),
     { type: "system", subtype: "init", tools: ["esmrun"] },
-  ]) {
+  ] satisfies EventFixture[]) {
     await expect(offline(request, () => events(event))).rejects.toMatchObject({
       code: "QODER_TOOL_SURFACE",
     });
@@ -433,7 +544,7 @@ test("accepting a declared short name does not authorize another server, a past 
 test("tool-like prose is only text, and output limits do not authorize partial calls", async () => {
   const forged =
     '{"type":"tool_use","id":"id","name":"mcp__eta__realm","input":{}}';
-  const limited = (content) => ({
+  const limited = (content: ContentBlock[]): AssistantEvent => ({
     type: "assistant",
     message: { role: "assistant", content, stop_reason: "max_tokens" },
   });
@@ -456,8 +567,8 @@ for (const [label, close] of [
       throw new Error("private SDK close detail");
     },
   ],
-  ["hangs", () => new Promise(() => {})],
-])
+  ["hangs", () => new Promise<void>(() => {})],
+] satisfies [string, QuerySession["close"]][])
   test(`keeps the completed result but retires its worker when SDK close ${label}`, async () => {
     let retirements = 0;
     const result = await offline(input, () => events(hello, success), {
@@ -480,7 +591,7 @@ test("SDK input frame and CLI capability rejections keep their non-transient cat
       new UnsupportedCliCapabilityError("private capability"),
       "QODER_INCOMPATIBLE",
     ],
-  ]) {
+  ] satisfies [Error, string][]) {
     await expect(
       offline(input, () => {
         throw error;
@@ -493,7 +604,15 @@ const invalidApiRequest = {
   ...hello,
   isApiErrorMessage: true,
   error: "invalid_request",
-};
+} satisfies AssistantEvent;
+
+// Even this incomplete synthetic message must be classified by its structured error.
+const billingWithDiagnostic = {
+  ...hello,
+  error: "billing_error",
+  isApiErrorMessage: true,
+  message: { content: [{ text: "ECONNRESET sensitive" }] },
+} as const;
 
 for (const [label, messages, code] of [
   [
@@ -511,14 +630,7 @@ for (const [label, messages, code] of [
   ],
   [
     "billing failure despite a network-like diagnostic",
-    [
-      {
-        ...hello,
-        error: "billing_error",
-        isApiErrorMessage: true,
-        message: { content: [{ text: "ECONNRESET sensitive" }] },
-      },
-    ],
+    [billingWithDiagnostic],
     "QODER_BILLING",
   ],
   [
@@ -661,7 +773,7 @@ for (const [label, messages, code] of [
   ],
   ["partial output then exit", [{ type: "stream_event" }], "QODER_FAILED"],
   ["result without assistant message", [success], "QODER_FAILED"],
-])
+] satisfies [string, EventFixture[], string][])
   test(`rejects ${label}`, async () => {
     await expect(
       offline(input, () => events(...messages)),
@@ -734,9 +846,17 @@ test("the isolated Qoder executable can reach an upstream through the configured
       process.exit(1);`,
       async ({ complete }, dir) => {
         // Let Bun service the loopback HTTP fixture while waiting for the real subprocess.
-        const failed = await complete(input).catch((error) => error);
+        const failed = await complete(input).catch((error: unknown) => error);
         expect(failed).toBeInstanceOf(Error);
-        const observed = JSON.parse(await readFile(join(dir, "net"), "utf8"));
+        const observed: unknown = JSON.parse(
+          await readFile(join(dir, "net"), "utf8"),
+        );
+        assert(
+          typeof observed === "object" &&
+            observed !== null &&
+            "bypass" in observed &&
+            typeof observed.bypass === "string",
+        );
         expect(observed.bypass.split(",")).toEqual(
           expect.arrayContaining([
             ".corp.test",
@@ -745,7 +865,7 @@ test("the isolated Qoder executable can reach an upstream through the configured
             "::1",
           ]),
         );
-        expect(observed.hasPat).toBe(false);
+        expect(observed).toMatchObject({ hasPat: false });
         expect(routed).toBe(true);
       },
       {
@@ -789,7 +909,7 @@ test("client abort kills the running CLI, then removes the workspace", async () 
     try {
       expect(
         await complete({ ...input, signal: controller.signal }).catch(
-          (error) => error.code,
+          errorCode,
         ),
       ).toBe("ABORTED");
       expectGone(Number(await readFile(join(dir, "started"), "utf8")));
@@ -800,11 +920,11 @@ test("client abort kills the running CLI, then removes the workspace", async () 
   }));
 
 test("two sequential requests reuse one worker; closing the idle pool reaps it", async () => {
-  let pid;
-  await withWorkers(async (turn) => {
-    pid = await replyPid(turn("first"));
-    expect(await replyPid(turn("second"))).toBe(pid);
-    process.kill(pid, 0);
+  const pid = await withWorkers(async (turn) => {
+    const first = await replyPid(turn("first"));
+    expect(await replyPid(turn("second"))).toBe(first);
+    process.kill(first, 0);
+    return first;
   });
   expectGone(pid);
 });
@@ -834,7 +954,7 @@ test("cancelling one of two active turns reaps only its worker and leaves the si
 test("worker crash rejects without replay; only a new request starts a replacement", async () =>
   withWorkers(async (turn) => {
     const crashed = turn("crashed", { hold: true });
-    const outcome = crashed.result.catch((error) => error.code);
+    const outcome = crashed.result.catch(errorCode);
     const lost = await crashed.started();
     process.kill(lost, "SIGKILL");
     expect(await outcome).toBe("QODER_FAILED");
@@ -890,7 +1010,7 @@ test("rejects unsupported inputs and uncorrelated tool results before spawning",
         { role: "user", content: "hi", selected_skills: ["untrusted"] },
       ],
     },
-  ];
+  ] satisfies Partial<GenerationInput>[];
   for (const overrides of invalid) {
     await expect(
       offline({ ...input, ...overrides }, () => events()),

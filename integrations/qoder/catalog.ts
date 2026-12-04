@@ -1,9 +1,16 @@
+import type { ModelInfo } from "@qoder-ai/qoder-agent-sdk";
+import type { AccountModel, ModelCatalog } from "./types.ts";
 import { qodercliAuth, startDaemon } from "@qoder-ai/qoder-agent-sdk";
-import { qoderProxy } from "./network.mjs";
+import { qoderProxy } from "./network.ts";
+import { isRecord } from "./types.ts";
+
+// The SDK declares displayName as a string but does not validate each record returned by the CLI.
+type LiveModel = Omit<ModelInfo, "displayName"> & { displayName?: unknown };
+const controlCharacter = /\p{Cc}/u;
 
 // SDK value is the selector accepted by query({options:{model}}). Display names are not IDs.
-export function catalogFrom(records) {
-  const models = new Map();
+export function catalogFrom(records: readonly LiveModel[]): AccountModel[] {
+  const models = new Map<string, AccountModel>();
   for (const entry of records) {
     if (entry.isEnabled === false) continue;
     const id = entry.value;
@@ -11,21 +18,27 @@ export function catalogFrom(records) {
       typeof id !== "string" ||
       !id.trim() ||
       id !== id.trim() ||
-      /\p{Cc}/u.test(id)
+      controlCharacter.test(id)
     )
       throw new Error("Invalid Qoder model ID");
     if (models.has(id)) throw new Error("Duplicate Qoder model ID");
     const contextWindow = entry.defaultContextWindow ?? entry.maxInputTokens;
+    const name = entry.displayName;
     models.set(id, {
       id,
-      name: entry.displayName || id,
+      name:
+        typeof name === "string" && name.trim() && !controlCharacter.test(name)
+          ? name
+          : id,
       isDefault: entry.isDefault === true,
       ...(typeof entry.isVl === "boolean" && {
         input: entry.isVl ? ["text", "image"] : ["text"],
       }),
-      ...(Number.isSafeInteger(contextWindow) &&
+      ...(contextWindow !== undefined &&
+        Number.isSafeInteger(contextWindow) &&
         contextWindow > 0 && { contextWindow }),
-      ...(Number.isSafeInteger(entry.maxOutputTokens) &&
+      ...(entry.maxOutputTokens !== undefined &&
+        Number.isSafeInteger(entry.maxOutputTokens) &&
         entry.maxOutputTokens > 0 && { maxTokens: entry.maxOutputTokens }),
     });
   }
@@ -34,7 +47,11 @@ export function catalogFrom(records) {
   return [...models.values()];
 }
 
-export async function accountModels(command, env, signal) {
+export async function accountModels(
+  command: string,
+  env: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+): Promise<AccountModel[]> {
   try {
     signal?.throwIfAborted();
     const daemon = await startDaemon({
@@ -51,14 +68,16 @@ export async function accountModels(command, env, signal) {
         signal?.throwIfAborted();
         return daemon.getModels({ fetchStrategy: "live" });
       };
-      let records;
+      let records: ModelInfo[];
       try {
         records = await live();
       } catch (error) {
         // A cold daemon may still be resolving endpoints at its first read-only RPC deadline.
         if (
           daemon.state !== "ready" ||
-          !/^Request timed out after \d+ms\.?$/i.test(error?.message ?? "")
+          !isRecord(error) ||
+          typeof error.message !== "string" ||
+          !/^Request timed out after \d+ms\.?$/i.test(error.message)
         )
           throw error;
         records = await live();
@@ -76,9 +95,16 @@ export async function accountModels(command, env, signal) {
 }
 
 // Publish a complete snapshot only after Eta accepted it. A failing refresh cannot erase a working catalog.
-export function modelCatalog(load, publish) {
-  let current = [];
-  let inFlight;
+export function modelCatalog(
+  load: (signal?: AbortSignal) => AccountModel[] | Promise<AccountModel[]>,
+  publish: (
+    models: AccountModel[],
+    initial: boolean,
+    signal?: AbortSignal,
+  ) => void | Promise<void>,
+): ModelCatalog {
+  let current: AccountModel[] = [];
+  let inFlight: Promise<AccountModel[]> | undefined;
   return {
     current: () => current,
     async refresh(signal) {
@@ -96,7 +122,7 @@ export function modelCatalog(load, publish) {
         inFlight = undefined;
       });
       if (!signal) return inFlight;
-      const cancelled = Promise.withResolvers();
+      const cancelled = Promise.withResolvers<never>();
       const abort = () => cancelled.reject(signal.reason);
       signal.addEventListener("abort", abort, { once: true });
       if (signal.aborted) abort();

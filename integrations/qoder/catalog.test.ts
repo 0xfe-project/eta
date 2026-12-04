@@ -1,30 +1,48 @@
+import type { ModelInfo } from "@qoder-ai/qoder-agent-sdk";
+import type { AccountModel } from "./types.ts";
 import { expect, test } from "bun:test";
-import { catalogFrom, modelCatalog } from "./catalog.mjs";
+import { catalogFrom, modelCatalog } from "./catalog.ts";
 
-const first = [
+const first: ModelInfo[] = [
   {
     value: "smodel",
     displayName: "Sonus",
+    description: "",
     isVl: true,
     defaultContextWindow: 200000,
   },
-  { value: "disabled", isEnabled: false },
+  {
+    value: "disabled",
+    displayName: "Disabled",
+    description: "",
+    isEnabled: false,
+  },
 ];
-const second = [
+const second: ModelInfo[] = [
   {
     value: "qmodel_latest",
     displayName: "Qwen4-Max",
+    description: "",
     isVl: false,
     isDefault: true,
   },
 ];
 
+test("malformed SDK display names fall back to the validated model ID", () => {
+  for (const displayName of [undefined, {}, 42, "", "   ", "bad\nname"]) {
+    const [model] = catalogFrom([{ ...first[0], displayName }]);
+    expect(model.name).toBe("smodel");
+  }
+});
+
 test("after account change the picker contains current enabled IDs, not display names or prior entitlements", async () => {
   let records = first;
-  const published = [];
+  const published: { models: AccountModel[]; initial: boolean }[] = [];
   const catalog = modelCatalog(
     async () => catalogFrom(records),
-    async (models, initial) => published.push({ models, initial }),
+    (models, initial) => {
+      published.push({ models, initial });
+    },
   );
   await catalog.refresh();
   expect(catalog.current()).toEqual([
@@ -66,12 +84,14 @@ test("failed discovery or registration never replaces the working account catalo
 });
 
 test("a timed-out explicit discovery cannot publish its late SDK result", async () => {
-  const late = Promise.withResolvers();
-  const published = [];
-  let result = catalogFrom(first);
+  const late = Promise.withResolvers<AccountModel[]>();
+  const published: AccountModel[][] = [];
+  let result: AccountModel[] | Promise<AccountModel[]> = catalogFrom(first);
   const catalog = modelCatalog(
     () => result,
-    (models) => published.push(models),
+    (models) => {
+      published.push(models);
+    },
   );
   const before = await catalog.refresh();
   result = late.promise;
@@ -89,7 +109,7 @@ test("a timed-out explicit discovery cannot publish its late SDK result", async 
 });
 
 test("a disconnected caller joining an independent poll does not cancel that poll", async () => {
-  const late = Promise.withResolvers();
+  const late = Promise.withResolvers<AccountModel[]>();
   const catalog = modelCatalog(
     () => late.promise,
     () => {},

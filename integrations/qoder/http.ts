@@ -1,6 +1,14 @@
+import type {
+  AccountModel,
+  Completion,
+  GenerationRequest,
+  ModelCatalog,
+  ToolCall,
+} from "./types.ts";
 import { Buffer } from "node:buffer";
 import { timingSafeEqual } from "node:crypto";
-import { publicFailure } from "./qoder-wire.mjs";
+import { publicFailure } from "./qoder-wire.ts";
+import { isRecord } from "./types.ts";
 
 const MAX_BODY = 16 * 1024 * 1024;
 const MAX_CONCURRENT = 4;
@@ -18,10 +26,9 @@ const OPTIONS = new Set([
   "max_tokens",
   "max_completion_tokens",
 ]);
-const isRecord = (value) =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
+const isArray: (value: unknown) => value is unknown[] = Array.isArray;
 
-function errorResponse(status, code, message) {
+function errorResponse(status: number, code: string, message: string) {
   const type =
     status === 402
       ? "billing_error"
@@ -41,25 +48,41 @@ function errorResponse(status, code, message) {
   );
 }
 
-function providerError(error) {
+function providerError(error: unknown) {
   // The provider may have stderr, prompts or auth data in an exception. Only expose known codes.
-  const response = errorResponse(...publicFailure(error?.code));
+  const response = errorResponse(
+    ...publicFailure(isRecord(error) ? error.code : undefined),
+  );
   // A failed generation may have been billed. Do not let an OpenAI transport retry the POST.
   // Eta's higher-level retry/repair policy is independent of this header.
   response.headers.set("x-should-retry", "false");
   return response;
 }
 
-function validate(body, models) {
-  const invalid = (message) => errorResponse(400, "invalid_request", message);
+interface ChatRequest {
+  request: GenerationRequest;
+  stream: boolean;
+  includeUsage: boolean;
+}
+
+function validate(
+  body: unknown,
+  models: AccountModel[],
+  signal: AbortSignal,
+): ChatRequest | Response {
+  const invalid = (message: string) =>
+    errorResponse(400, "invalid_request", message);
   if (!isRecord(body)) return invalid("Expected a JSON object.");
-  if (!models.some((m) => m.id === body.model))
+  if (
+    typeof body.model !== "string" ||
+    !models.some((m) => m.id === body.model)
+  )
     return errorResponse(
       404,
       "model_not_found",
       "This model is not in the signed-in Qoder account's catalog.",
     );
-  if (!Array.isArray(body.messages) || body.messages.length === 0)
+  if (!isArray(body.messages) || body.messages.length === 0)
     return invalid("Expected a non-empty messages array.");
   if (Object.keys(body).some((key) => !OPTIONS.has(key)))
     return invalid("Unsupported chat completion option.");
@@ -92,23 +115,26 @@ function validate(body, models) {
   }
   if (body.max_tokens !== undefined && body.max_completion_tokens !== undefined)
     return invalid("Specify only one token limit.");
-  for (const key of ["max_tokens", "max_completion_tokens"]) {
-    const limit = body[key];
-    if (
-      limit !== undefined &&
-      (!Number.isSafeInteger(limit) || limit <= 0 || limit > 0x7fffffff)
-    ) {
-      return invalid(
-        "The output token limit must be a positive 32-bit integer.",
-      );
-    }
+  const maxTokens =
+    body.max_tokens !== undefined
+      ? body.max_tokens
+      : body.max_completion_tokens;
+  if (
+    maxTokens !== undefined &&
+    (typeof maxTokens !== "number" ||
+      !Number.isSafeInteger(maxTokens) ||
+      maxTokens <= 0 ||
+      maxTokens > 0x7fffffff)
+  ) {
+    return invalid("The output token limit must be a positive 32-bit integer.");
   }
   if (
     body.tools !== undefined &&
-    (!Array.isArray(body.tools) ||
+    (!isArray(body.tools) ||
       body.tools.some(
         (tool) =>
-          tool?.type !== "function" ||
+          !isRecord(tool) ||
+          tool.type !== "function" ||
           !isRecord(tool.function) ||
           (tool.function.strict !== undefined &&
             tool.function.strict !== false),
@@ -125,20 +151,48 @@ function validate(body, models) {
       return invalid("Unsupported message or legacy function call.");
     }
     if (
-      Array.isArray(msg.content) &&
+      isArray(msg.content) &&
       msg.content.some(
         (part) =>
-          part?.type === "image_url" &&
-          part.image_url?.detail !== undefined &&
+          isRecord(part) &&
+          part.type === "image_url" &&
+          isRecord(part.image_url) &&
+          part.image_url.detail !== undefined &&
           part.image_url.detail !== "auto",
       )
     ) {
       return invalid("Image detail selection is not supported.");
     }
   }
+  return {
+    request: {
+      model: body.model,
+      messages: body.messages,
+      tools: body.tools ?? [],
+      signal,
+      ...(maxTokens !== undefined && { maxTokens }),
+    },
+    stream: body.stream === true,
+    includeUsage: body.stream_options?.include_usage === true,
+  };
 }
 
-function completionResponse(result, model, streaming, includeUsage) {
+interface StreamChoice {
+  index: number;
+  delta: {
+    role?: "assistant";
+    content?: string;
+    tool_calls?: (ToolCall & { index: number })[];
+  };
+  finish_reason: Completion["finish_reason"] | null;
+}
+
+function completionResponse(
+  result: Completion,
+  model: string,
+  streaming: boolean,
+  includeUsage: boolean,
+) {
   const meta = {
     id: `chatcmpl-${crypto.randomUUID()}`,
     created: Math.floor(Date.now() / 1000),
@@ -162,15 +216,17 @@ function completionResponse(result, model, streaming, includeUsage) {
     );
   }
 
-  const frame = (choices, usageField) =>
+  const frame = (choices: StreamChoice[], usageField?: Completion["usage"]) =>
     `data: ${JSON.stringify({
       ...meta,
       object: "chat.completion.chunk",
       choices,
       ...(includeUsage && { usage: usageField ?? null }),
     })}\n\n`;
-  const delta = (value, reason = null) =>
-    frame([{ index: 0, delta: value, finish_reason: reason }]);
+  const delta = (
+    value: StreamChoice["delta"],
+    reason: StreamChoice["finish_reason"] = null,
+  ) => frame([{ index: 0, delta: value, finish_reason: reason }]);
   return new Response(
     async function* () {
       yield delta({ role: "assistant" });
@@ -192,7 +248,19 @@ function completionResponse(result, model, streaming, includeUsage) {
   );
 }
 
-export function startBridge({ port = 0, token, complete, catalog }) {
+export interface BridgeOptions {
+  port?: number;
+  token: string;
+  complete: (request: GenerationRequest) => Promise<Completion>;
+  catalog: ModelCatalog;
+}
+
+export function startBridge({
+  port = 0,
+  token,
+  complete,
+  catalog,
+}: BridgeOptions) {
   if (typeof token !== "string" || !/^[\w.~+/=-]+$/.test(token))
     throw new Error("A local bearer token is required.");
   if (typeof complete !== "function")
@@ -279,7 +347,7 @@ export function startBridge({ port = 0, token, complete, catalog }) {
         );
       active++;
       try {
-        let body;
+        let body: unknown;
         try {
           body = await req.json();
         } catch {
@@ -289,27 +357,19 @@ export function startBridge({ port = 0, token, complete, catalog }) {
             "Invalid JSON request body.",
           );
         }
-        const rejected = validate(body, catalog.current());
-        if (rejected) return rejected;
+        const chat = validate(body, catalog.current(), req.signal);
+        if (chat instanceof Response) return chat;
         // Keep the normal idle limit on body reads. Once acquired, the CLI owns its deadline;
         // a disconnected client still cancels it through the native request signal.
         server.timeout(req, 0);
-        const { model, messages, tools = [], stream, stream_options } = body;
-        const maxTokens = body.max_completion_tokens ?? body.max_tokens;
-        const result = await complete({
-          model,
-          messages,
-          tools,
-          signal: req.signal,
-          ...(maxTokens !== undefined && { maxTokens }),
-        });
+        const result = await complete(chat.request);
         // Only open a successful stream after generation succeeds. Errors are proper HTTP errors,
         // not a truncated SSE stream that clients could mistake for a completed assistant turn.
         return completionResponse(
           result,
-          model,
-          stream,
-          stream_options?.include_usage,
+          chat.request.model,
+          chat.stream,
+          chat.includeUsage,
         );
       } catch (error) {
         return providerError(error);

@@ -1,7 +1,10 @@
 {
   "name": "eta-qoder-login-adapter",
-  "private": true,
   "type": "module",
+  "private": true,
+  "scripts": {
+    "typecheck": "bun --bun tsc --noEmit -p tsconfig.json"
+  },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "@qoder-ai/qoder-agent-sdk": "1.0.61",

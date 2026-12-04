@@ -58,7 +58,7 @@ export default antfu(
     rules: { "antfu/no-top-level-await": "off", "no-console": "off" },
   },
   {
-    files: ["packages/*/test/*.smoke.mjs", "integrations/qoder/*.mjs"],
+    files: ["packages/*/test/*.smoke.mjs"],
     languageOptions: { globals: globals.bunBuiltin },
   },
   {

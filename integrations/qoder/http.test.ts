@@ -1,11 +1,32 @@
+import type {
+  Context,
+  Model,
+  SimpleStreamOptions,
+  StreamFunction,
+  ToolResultMessage,
+  UserMessage,
+} from "@earendil-works/pi-ai";
+import type { BridgeOptions } from "./http.ts";
+import type {
+  AccountModel,
+  GenerationRequest,
+  ModelCatalog,
+  ToolCall,
+} from "./types.ts";
 import { afterEach, expect, test } from "bun:test";
+import { once } from "node:events";
 import { connect } from "node:net";
 import { join } from "node:path";
-import { startBridge } from "./http.mjs";
+import { startBridge } from "./http.ts";
+import { isRecord } from "./types.ts";
 
 // Use the exact public pi-ai transport imported by eta-server, including its request builder,
 // OpenAI SDK, SSE parser, and tool history conversion. Only the CLI-backed generator is replaced.
-const { streamSimple } = await import(
+const {
+  streamSimple,
+}: {
+  streamSimple: StreamFunction<"openai-completions", SimpleStreamOptions>;
+} = await import(
   Bun.resolveSync(
     "@earendil-works/pi-ai/api/openai-completions",
     join(import.meta.dir, "../../packages/eta-server"),
@@ -16,7 +37,11 @@ const headers = {
   Authorization: `Bearer ${token}`,
   "Content-Type": "application/json",
 };
-const user = { role: "user", content: "Check the order.", timestamp: 1 };
+const user = {
+  role: "user",
+  content: "Check the order.",
+  timestamp: 1,
+} satisfies UserMessage;
 const body = {
   model: "auto",
   messages: [{ role: "user", content: user.content }],
@@ -31,21 +56,24 @@ const lookup = {
     required: ["id"],
   },
 };
-const toolCalls = ["A", "B"].map((id) => ({
+const toolCalls = ["A", "B"].map<ToolCall>((id) => ({
   id: `call-${id}`,
   type: "function",
   function: { name: lookup.name, arguments: JSON.stringify({ id }) },
 }));
 const png =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
-const servers = [];
-const models = [
+const servers: Bun.Server<undefined>[] = [];
+const models: AccountModel[] = [
   { id: "auto", name: "Auto" },
   { id: "smodel", name: "Sonus", input: ["text", "image"] },
 ];
 function bridge(
-  complete,
-  catalog = { current: () => models, refresh: async () => models },
+  complete: BridgeOptions["complete"],
+  catalog: ModelCatalog = {
+    current: () => models,
+    refresh: async () => models,
+  },
 ) {
   const server = startBridge({
     token,
@@ -59,7 +87,7 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => server.stop(true)));
 });
 
-function post(base, data, options = {}) {
+function post(base: string, data: unknown, options: RequestInit = {}) {
   return fetch(`${base}/chat/completions`, {
     method: "POST",
     headers,
@@ -67,7 +95,7 @@ function post(base, data, options = {}) {
     ...options,
   });
 }
-function modelFor(baseUrl) {
+function modelFor(baseUrl: string): Model<"openai-completions"> {
   return {
     api: "openai-completions",
     provider: "qoder",
@@ -84,7 +112,7 @@ function modelFor(baseUrl) {
 }
 
 test("Eta's installed pi-ai streams multiple tool intents, then replays their results and an image", async () => {
-  const received = [];
+  const received: GenerationRequest[] = [];
   const base = bridge(async (input) => {
     received.push(input);
     if (received.length === 1)
@@ -97,8 +125,8 @@ test("Eta's installed pi-ai streams multiple tool intents, then replays their re
     return { content: "Both orders are ready.", finish_reason: "stop", usage };
   });
   const model = modelFor(base);
-  const options = { apiKey: token, maxRetries: 0 };
-  const context = {
+  const options: SimpleStreamOptions = { apiKey: token, maxRetries: 0 };
+  const context: Context = {
     systemPrompt: "Assist the captain.",
     tools: [lookup],
     messages: [user],
@@ -124,15 +152,19 @@ test("Eta's installed pi-ai streams multiple tool intents, then replays their re
     ],
   });
 
-  const history = first.content.map((call) => ({
-    role: "toolResult",
-    toolCallId: call.id,
-    toolName: lookup.name,
-    content: [{ type: "text", text: `Ready: ${call.arguments.id}` }],
-    isError: false,
-    timestamp: 2,
-  }));
-  const follow = {
+  const history = first.content.map<ToolResultMessage<unknown>>((call) => {
+    if (call.type !== "toolCall" || typeof call.arguments.id !== "string")
+      throw new Error("Expected a lookup tool call with a string order ID.");
+    return {
+      role: "toolResult",
+      toolCallId: call.id,
+      toolName: call.name,
+      content: [{ type: "text", text: `Ready: ${call.arguments.id}` }],
+      isError: false,
+      timestamp: 2,
+    };
+  });
+  const follow: UserMessage = {
     role: "user",
     timestamp: 3,
     content: [
@@ -204,7 +236,12 @@ test("JSON and SSE preserve choice metadata, tool indices, finish and opt-in usa
     expect(res.headers.get("Content-Type")).toContain("text/event-stream");
     const frames = (await res.text()).trim().split("\n\n");
     expect(frames.pop()).toBe("data: [DONE]");
-    const chunks = frames.map((f) => JSON.parse(f.slice("data: ".length)));
+    const chunks = frames.map((frame) => {
+      const chunk: unknown = JSON.parse(frame.slice("data: ".length));
+      if (!isRecord(chunk))
+        throw new Error("Expected a JSON object in the SSE frame.");
+      return chunk;
+    });
     const id = chunks[0].id;
     expect(id).toMatch(/^chatcmpl-/);
     expect(
@@ -218,18 +255,24 @@ test("JSON and SSE preserve choice metadata, tool indices, finish and opt-in usa
     if (include_usage)
       expect(chunks.pop()).toMatchObject({ usage, choices: [] });
     else expect(chunks.some((c) => "usage" in c)).toBe(false);
-    expect(chunks.map((c) => c.choices[0])).toEqual([
-      { index: 0, delta: { role: "assistant" }, finish_reason: null },
-      { index: 0, delta: { content: "Looking up both." }, finish_reason: null },
-      {
-        index: 0,
-        delta: {
-          tool_calls: toolCalls.map((call, index) => ({ ...call, index })),
+    expect(chunks.map((c) => c.choices)).toEqual(
+      [
+        { index: 0, delta: { role: "assistant" }, finish_reason: null },
+        {
+          index: 0,
+          delta: { content: "Looking up both." },
+          finish_reason: null,
         },
-        finish_reason: null,
-      },
-      { index: 0, delta: {}, finish_reason: "tool_calls" },
-    ]);
+        {
+          index: 0,
+          delta: {
+            tool_calls: toolCalls.map((call, index) => ({ ...call, index })),
+          },
+          finish_reason: null,
+        },
+        { index: 0, delta: {}, finish_reason: "tool_calls" },
+      ].map((choice) => [choice]),
+    );
   }
 });
 
@@ -254,12 +297,16 @@ test("only exact local bearer can discover account models or submit a completion
     expect(res.headers.has("Access-Control-Allow-Origin")).toBe(false);
   }
   expect((await fetch(`${base}/models`)).status).toBe(401);
-  const models = await (await fetch(`${base}/models`, { headers })).json();
-  expect(models.object).toBe("list");
-  expect(models.data.map(({ id, name }) => [id, name])).toEqual([
-    ["auto", "Auto"],
-    ["smodel", "Sonus"],
-  ]);
+  const catalog: unknown = await (
+    await fetch(`${base}/models`, { headers })
+  ).json();
+  expect(catalog).toEqual({
+    object: "list",
+    data: [
+      expect.objectContaining({ id: "auto", name: "Auto" }),
+      expect.objectContaining({ id: "smodel", name: "Sonus" }),
+    ],
+  });
   expect(calls).toBe(0);
 });
 
@@ -301,7 +348,9 @@ test("invalid and unrepresentable requests never reach generation", async () => 
   ]) {
     const res = await post(base, { ...body, ...extra });
     expect(res.status >= 400 && res.status < 500).toBe(true);
-    expect((await res.json()).error.type).toBe("invalid_request_error");
+    expect(await res.json()).toMatchObject({
+      error: { type: "invalid_request_error" },
+    });
   }
   expect((await post(base, body, { body: "{" })).status).toBe(400);
   expect(
@@ -330,7 +379,7 @@ test("provider failures are closed HTTP errors even for stream clients; exceptio
     ["INVALID_INPUT", 400, "invalid_input"],
     ["QODER_TIMEOUT", 504, "qoder_timeout"],
     ["unknown", 502, "qoder_failed"],
-  ]) {
+  ] satisfies [string, number, string][]) {
     let calls = 0;
     const base = bridge(async () => {
       calls++;
@@ -343,7 +392,7 @@ test("provider failures are closed HTTP errors even for stream clients; exceptio
     expect(text).not.toContain(token);
     expect(text).not.toContain(user.content);
     expect(text).not.toContain("[DONE]");
-    expect(JSON.parse(text).error.code).toBe(publicCode);
+    expect(JSON.parse(text)).toMatchObject({ error: { code: publicCode } });
     if (
       [
         "QODER_AUTH",
@@ -368,38 +417,41 @@ test("provider failures are closed HTTP errors even for stream clients; exceptio
 });
 
 test("disconnecting a model check cancels its live catalog refresh", async () => {
-  const entered = Promise.withResolvers();
-  const stopped = Promise.withResolvers();
-  const base = bridge(() => {}, {
-    current: () => models,
-    async refresh(signal) {
-      entered.resolve(signal);
-      await new Promise((resolve) =>
-        signal.addEventListener("abort", resolve, { once: true }),
-      );
-      stopped.resolve();
-      signal.throwIfAborted();
+  const entered = Promise.withResolvers<AbortSignal | undefined>();
+  const stopped = Promise.withResolvers<void>();
+  const base = bridge(
+    async () => {
+      throw new Error("A catalog refresh must not run generation.");
     },
-  });
+    {
+      current: () => models,
+      async refresh(signal) {
+        entered.resolve(signal);
+        if (!signal) throw new Error("Expected catalog cancellation signal.");
+        await once(signal, "abort");
+        stopped.resolve();
+        throw signal.reason;
+      },
+    },
+  );
   const controller = new AbortController();
   const pending = fetch(`${base}/models`, {
     headers,
     signal: controller.signal,
-  }).catch((e) => e);
+  }).catch((error: unknown) => error);
   expect(await entered.promise).toBeInstanceOf(AbortSignal);
   controller.abort();
-  expect((await pending).name).toBe("AbortError");
+  expect(await pending).toMatchObject({ name: "AbortError" });
   await stopped.promise;
 });
 
 test("closing the HTTP client aborts in-flight generation", async () => {
-  const entered = Promise.withResolvers();
-  const aborted = Promise.withResolvers();
+  const entered = Promise.withResolvers<void>();
+  const aborted = Promise.withResolvers<void>();
   const base = bridge(async ({ signal }) => {
     entered.resolve();
-    await new Promise((resolve) =>
-      signal.addEventListener("abort", resolve, { once: true }),
-    );
+    if (!signal) throw new Error("Expected generation cancellation signal.");
+    await once(signal, "abort");
     aborted.resolve();
     throw Object.assign(new Error("Generation aborted"), { code: "ABORTED" });
   });
@@ -408,16 +460,16 @@ test("closing the HTTP client aborts in-flight generation", async () => {
     base,
     { ...body, stream: true },
     { signal: controller.signal },
-  ).catch((e) => e);
+  ).catch((error: unknown) => error);
   await entered.promise;
   controller.abort();
-  expect((await pending).name).toBe("AbortError");
+  expect(await pending).toMatchObject({ name: "AbortError" });
   await aborted.promise;
 });
 
 test("concurrent admissions and request body bytes are bounded", async () => {
-  const full = Promise.withResolvers();
-  const release = Promise.withResolvers();
+  const full = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
   let calls = 0;
   const base = bridge(async () => {
     if (++calls === 4) full.resolve();
@@ -432,30 +484,31 @@ test("concurrent admissions and request body bytes are bounded", async () => {
     release.resolve();
   }
   for (const res of await Promise.all(pending))
-    expect((await res.json()).choices[0].finish_reason).toBe("length");
+    expect(await res.json()).toMatchObject({
+      choices: [{ finish_reason: "length" }],
+    });
   expect((await post(base, body)).status).toBe(200);
   // Exercise early admission without allocating an oversized buffer.
-  const response = await new Promise((resolve, reject) => {
-    const socket = connect(Number(new URL(base).port), "127.0.0.1", () => {
-      socket.write(
-        [
-          "POST /v1/chat/completions HTTP/1.1",
-          "Host: 127.0.0.1",
-          `Authorization: Bearer ${token}`,
-          "Content-Type: application/json",
-          `Content-Length: ${17 * 1024 * 1024}`,
-          "Connection: close",
-          "",
-          "",
-        ].join("\r\n"),
-      );
-    });
-    socket.on("error", reject);
-    socket.once("data", (bytes) => {
-      resolve(bytes.toString());
-      socket.destroy();
-    });
+  const response = Promise.withResolvers<string>();
+  const socket = connect(Number(new URL(base).port), "127.0.0.1", () => {
+    socket.write(
+      [
+        "POST /v1/chat/completions HTTP/1.1",
+        "Host: 127.0.0.1",
+        `Authorization: Bearer ${token}`,
+        "Content-Type: application/json",
+        `Content-Length: ${17 * 1024 * 1024}`,
+        "Connection: close",
+        "",
+        "",
+      ].join("\r\n"),
+    );
   });
-  expect(response).toMatch(/^HTTP\/1\.1 413 /);
+  socket.on("error", response.reject);
+  socket.once("data", (bytes) => {
+    response.resolve(bytes.toString());
+    socket.destroy();
+  });
+  expect(await response.promise).toMatch(/^HTTP\/1\.1 413 /);
   expect(calls).toBe(5);
 });

@@ -1,3 +1,11 @@
+import type {
+  Daemon,
+  McpSdkServerConfigWithInstance,
+  Options,
+  SDKUserMessage,
+} from "@qoder-ai/qoder-agent-sdk";
+import type { WorkerReply } from "./generation.ts";
+import type { Completion, GenerationInput } from "./types.ts";
 import { Buffer } from "node:buffer";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -12,8 +20,9 @@ import {
   startDaemon,
   UnsupportedCliCapabilityError,
 } from "@qoder-ai/qoder-agent-sdk";
-import { qoderNetworkEnv, qoderProfileEnv, qoderProxy } from "./network.mjs";
-import { failure, qoderTurn, sdkFailure } from "./qoder-wire.mjs";
+import { qoderNetworkEnv, qoderProfileEnv, qoderProxy } from "./network.ts";
+import { failure, qoderTurn, sdkFailure } from "./qoder-wire.ts";
+import { isRecord } from "./types.ts";
 
 const MiB = 1024 * 1024;
 const MAX_INPUT = 32 * MiB;
@@ -21,26 +30,61 @@ const MAX_OUTPUT = 16 * MiB;
 const MAX_STDERR = 128 * 1024;
 const CLOSE_GRACE_MS = 1500;
 
-function safeError(error) {
-  if (error?.exitCode === 41) return failure("QODER_AUTH");
+export interface QuerySession {
+  next: () => Promise<IteratorResult<unknown, unknown>>;
+  close: () => unknown;
+}
+
+export interface QueryParams {
+  prompt: AsyncGenerator<SDKUserMessage, void>;
+  options: Options &
+    Required<Pick<Options, "abortController" | "canUseTool" | "extraArgs">> & {
+      mcpServers: { eta?: McpSdkServerConfigWithInstance };
+    };
+}
+
+export interface RunQueryOptions {
+  cwd: string;
+  controller: AbortController;
+  startQuery: (params: QueryParams) => QuerySession | Promise<QuerySession>;
+  onRetire?: () => void;
+}
+
+function isGenerationInput(input: unknown): input is GenerationInput {
+  return (
+    isRecord(input) &&
+    typeof input.model === "string" &&
+    Array.isArray(input.messages) &&
+    (input.tools === undefined || Array.isArray(input.tools)) &&
+    (input.maxTokens === undefined || typeof input.maxTokens === "number")
+  );
+}
+
+function safeError(error: unknown) {
+  if (isRecord(error) && error.exitCode === 41) return failure("QODER_AUTH");
   if (
     error instanceof ProtocolVersionMismatchError ||
     error instanceof UnsupportedCliCapabilityError
   )
     return failure("QODER_INCOMPATIBLE");
-  if (["ENOENT", "EACCES", "ENOEXEC"].includes(error?.cause?.code))
+  if (
+    isRecord(error) &&
+    isRecord(error.cause) &&
+    (error.cause.code === "ENOENT" ||
+      error.cause.code === "EACCES" ||
+      error.cause.code === "ENOEXEC")
+  )
     return failure("QODER_UNAVAILABLE");
-  return sdkFailure(error) ?? failure(error?.code);
+  return sdkFailure(error) ?? failure(isRecord(error) ? error.code : undefined);
 }
 
-async function closedInTime(session) {
-  let timer;
+async function closedInTime(session: QuerySession) {
+  const deadline = Promise.withResolvers<boolean>();
+  const timer = setTimeout(deadline.resolve, CLOSE_GRACE_MS, false);
   try {
     return await Promise.race([
       Promise.resolve(session.close()).then(() => true),
-      new Promise((resolve) => {
-        timer = setTimeout(resolve, CLOSE_GRACE_MS, false);
-      }),
+      deadline.promise,
     ]);
   } catch {
     return false;
@@ -51,12 +95,12 @@ async function closedInTime(session) {
 
 // All mutable query state belongs to this invocation, never to the warm daemon or the pool.
 export async function runQuery(
-  input,
-  { cwd, controller, startQuery, onRetire },
-) {
+  input: GenerationInput,
+  { cwd, controller, startQuery, onRetire }: RunQueryOptions,
+): Promise<Completion> {
   const { user, systemPrompt, declarations, receive, incompleteError } =
     qoderTurn(input);
-  const mcpServers = {};
+  const mcpServers: QueryParams["options"]["mcpServers"] = {};
   if (declarations.length) {
     const instance = new McpServer(
       { name: "eta", version: "1" },
@@ -73,7 +117,7 @@ export async function runQuery(
       tools: declarations.map(({ name }) => ({ name, alwaysLoad: true })),
     };
   }
-  const options = {
+  const options: QueryParams["options"] = {
     model: input.model,
     cwd,
     systemPrompt,
@@ -108,8 +152,10 @@ export async function runQuery(
       onRetire?.();
     },
   };
-  let session, abort;
+  let session: QuerySession | undefined;
   const { signal } = controller;
+  const interrupted = Promise.withResolvers<never>();
+  const abort = () => interrupted.reject(signal.reason);
   async function readTurn() {
     session = await startQuery({
       prompt: (async function* () {
@@ -131,24 +177,21 @@ export async function runQuery(
   }
   try {
     signal.throwIfAborted();
-    const interrupted = new Promise((_, reject) => {
-      abort = () => reject(signal.reason);
-      signal.addEventListener("abort", abort, { once: true });
-    });
-    return await Promise.race([readTurn(), interrupted]);
+    signal.addEventListener("abort", abort, { once: true });
+    return await Promise.race([readTurn(), interrupted.promise]);
   } catch (error) {
     throw safeError(signal.aborted ? signal.reason : error);
   } finally {
-    if (abort) signal.removeEventListener("abort", abort);
+    signal.removeEventListener("abort", abort);
     controller.abort();
     // Some SDK closes stall after tool_use. Preserve the answer; never reuse an unsettled session's lane.
     if (session && !(await closedInTime(session))) onRetire?.();
   }
 }
 
-function serveWorker(command) {
-  let daemon;
-  let active;
+function serveWorker(command: string | undefined) {
+  let daemon: Daemon | undefined;
+  let active: AbortController | undefined;
   let retired = false;
   let stopping = false;
   let sends = 0;
@@ -159,7 +202,7 @@ function serveWorker(command) {
     stopping = true;
     active?.abort(failure("ABORTED"));
     const exit = () => process.exit(1);
-    if (!daemon) exit();
+    if (!daemon) return exit();
     setTimeout(exit, CLOSE_GRACE_MS);
     daemon.stop().then(exit, exit);
   }
@@ -167,16 +210,16 @@ function serveWorker(command) {
     retired = true;
     if (!active && !sends) shutdown();
   }
-  function daemonFailed(error) {
+  function daemonFailed(error: unknown) {
     retire();
     active?.abort(safeError(error));
   }
-  async function openQuery({ prompt, options }) {
+  async function openQuery({ prompt, options }: QueryParams) {
     if (!daemon) {
       try {
         if (!command || (typeof Bun !== "undefined" && !Bun.which(command)))
           throw failure("QODER_UNAVAILABLE");
-        const env = {
+        const env: Record<string, string | undefined> = {
           HOME: process.env.HOME,
           PATH: process.env.PATH,
           TMPDIR: process.cwd(),
@@ -214,12 +257,13 @@ function serveWorker(command) {
   process.once("disconnect", shutdown);
   process.once("SIGTERM", shutdown);
   process.once("SIGINT", shutdown);
-  process.on("message", async (message) => {
+  process.on("message", async (message: unknown) => {
     if (
       stopping ||
       retired ||
       active ||
-      typeof message?.id !== "string" ||
+      !isRecord(message) ||
+      typeof message.id !== "string" ||
       !message.id
     ) {
       shutdown();
@@ -228,12 +272,11 @@ function serveWorker(command) {
     const { id, input } = message;
     active = new AbortController();
     stderrBytes = 0;
-    let cwd, reply;
+    let cwd: string | undefined;
+    let reply: WorkerReply;
     try {
       if (
-        !input ||
-        typeof input !== "object" ||
-        Array.isArray(input) ||
+        !isGenerationInput(input) ||
         Buffer.byteLength(JSON.stringify(input)) > MAX_INPUT
       )
         throw failure("INVALID_INPUT");
@@ -261,7 +304,7 @@ function serveWorker(command) {
       )
         retire();
     } finally {
-      // A retired lane is killed as a group, then its whole private root is removed by generation.mjs.
+      // A retired lane is killed as a group, then its whole private root is removed by generation.ts.
       if (cwd && !retired) {
         try {
           await rm(cwd, { recursive: true, force: true });
@@ -275,6 +318,7 @@ function serveWorker(command) {
     active = undefined;
     ++sends;
     try {
+      if (!process.send) return shutdown();
       process.send(reply, (error) => {
         --sends;
         // If an idle daemon died while a healthy reply was being flushed, finish that write first.

@@ -10,11 +10,25 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { z } from "zod";
 
-const entry = fileURLToPath(new URL("./serve.mjs", import.meta.url));
+const entry = fileURLToPath(new URL("./serve.ts", import.meta.url));
+
+const cliCall = z.object({
+  command: z.string(),
+  home: z.string(),
+  config: z.string(),
+  pat: z.boolean(),
+});
+
+interface CliFixture {
+  dir: string;
+  invoke: (...args: string[]) => Promise<{ code: number; stderr: string }>;
+  calls: () => Promise<z.infer<typeof cliCall>[]>;
+}
 
 // Run the real CLI entry and SDK offline; the only Qoder executable on PATH records its invocation.
-async function withCli(run) {
+async function withCli(run: (fixture: CliFixture) => Promise<void>) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "eta-qoder-cli-")));
   try {
     await writeFile(
@@ -28,7 +42,7 @@ else if (command !== 'login') { console.error('PRIVATE-CLI-DIAGNOSTIC'); process
 `,
       { mode: 0o700 },
     );
-    const invoke = async (...args) => {
+    const invoke = async (...args: string[]) => {
       const child = Bun.spawn([process.execPath, entry, ...args], {
         cwd: dir,
         env: {
@@ -53,7 +67,7 @@ else if (command !== 'login') { console.error('PRIVATE-CLI-DIAGNOSTIC'); process
       (await readFile(join(dir, "calls"), "utf8"))
         .trimEnd()
         .split("\n")
-        .map((line) => JSON.parse(line));
+        .map((line) => cliCall.parse(JSON.parse(line)));
     await run({ invoke, calls, dir });
   } finally {
     await rm(dir, { recursive: true, force: true });

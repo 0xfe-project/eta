@@ -1,10 +1,14 @@
+import type { AccountModel } from "./types.ts";
 import { expect, spyOn, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startHost } from "../../apps/eta/src/host.ts";
 import { connect } from "../../apps/eta/test/support/client.ts";
-import { connectEta } from "./eta.mjs";
+import { ProviderConfigStore } from "../../packages/eta-server";
+import { modelCatalog } from "./catalog.ts";
+import { connectEta } from "./eta.ts";
+import { isRecord } from "./types.ts";
 
 // Test the real provider store and Captain wire, without starting Qoder or using a Qoder account.
 test("a live host selects Qoder without a restart; a different bridge cannot overwrite its address", async () => {
@@ -17,7 +21,7 @@ test("a live host selects Qoder without a restart; a different bridge cannot ove
     runtimes: false,
   });
   try {
-    const models = [
+    const models: AccountModel[] = [
       { id: "auto", name: "Auto" },
       {
         id: "smodel",
@@ -51,7 +55,7 @@ test("a live host selects Qoder without a restart; a different bridge cannot ove
       "different provider",
     );
     expect(host.server.models.getModel("qoder", "auto")?.baseUrl).toBe(
-      model.baseUrl,
+      "http://127.0.0.1:41397/v1",
     );
   } finally {
     await host.close();
@@ -65,6 +69,7 @@ test("a bridge credential is not sent to a remote Eta URL", async () => {
       etaUrl: "https://example.com",
       bridgePort: 41397,
       token: "not-for-network",
+      models: [{ id: "smodel", name: "Sonus" }],
     }),
   ).rejects.toThrow("loopback");
 });
@@ -84,10 +89,25 @@ test("refresh honors operator settings and leaves Captain's replacement to the o
   const config = { etaUrl, bridgePort: 41397, token: "test-local-token" };
   const models = [{ id: "first", name: "First" }];
   const next = [{ id: "next", name: "Next" }];
-  const providers = async () =>
-    JSON.parse(await readFile(join(dataDir, "config.json"), "utf8")).providers;
+  const store = new ProviderConfigStore({ path: join(dataDir, "config.json") });
+  const providers = async () => {
+    const { config } = await store.read();
+    if (!config.providers) throw new Error("Expected a saved providers list.");
+    return config.providers;
+  };
   try {
+    await client.call("providers", "save", {
+      revision: (await store.read()).revision,
+      provider: {
+        id: "qoder",
+        name: "My Qoder account",
+        kind: "openai-compatible",
+        baseUrl: `http://127.0.0.1:${config.bridgePort}/v1`,
+        models,
+      },
+    });
     let revision = await connectEta({ ...config, models, selectCaptain: true });
+    expect((await providers())[0].name).toBe("My Qoder account");
     revision = await connectEta({
       ...config,
       revision,
@@ -95,6 +115,7 @@ test("refresh honors operator settings and leaves Captain's replacement to the o
       selectCaptain: true,
     });
     expect((await providers())[0].models.map((m) => m.id)).toEqual(["next"]);
+    expect((await providers())[0].name).toBe("My Qoder account");
     expect(host.product.captain.identity()?.model).toBe("qoder:first");
     const removedModel = expect.stringContaining("Choose a replacement");
     expect(warning).toHaveBeenCalledWith(removedModel);
@@ -115,17 +136,19 @@ test("refresh honors operator settings and leaves Captain's replacement to the o
     expect(warning).not.toHaveBeenCalledWith(removedModel);
 
     // A key-only replacement is indistinguishable from our source on the public wire.
-    const { revision: changed } = await client.call("providers", "save", {
+    const saved = await client.call("providers", "save", {
       revision,
       provider: { ...(await providers())[0], apiKey: "operator-replacement" },
     });
+    if (!isRecord(saved) || typeof saved.revision !== "string")
+      throw new Error("Expected a saved provider revision.");
     await expect(connectEta({ ...config, revision, models })).rejects.toThrow(
       "changed",
     );
     expect((await providers())[0].apiKey).toBe("operator-replacement");
     await client.call("providers", "delete", {
       id: "qoder",
-      revision: changed,
+      revision: saved.revision,
     });
     await expect(connectEta({ ...config, revision, models })).rejects.toThrow(
       "changed",
@@ -134,6 +157,88 @@ test("refresh honors operator settings and leaves Captain's replacement to the o
   } finally {
     warning.mockRestore();
     client.close();
+    await host.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("a caller detaching after save cannot lose its acknowledged catalog revision", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "eta-qoder-ack-"));
+  const host = await startHost({
+    home: dataDir,
+    dataDir,
+    port: 0,
+    network: false,
+    runtimes: false,
+  });
+  const config = {
+    etaUrl: `http://127.0.0.1:${host.port}`,
+    bridgePort: 41397,
+    token: "test-local-token",
+    selectCaptain: true,
+  };
+  const store = new ProviderConfigStore({ path: join(dataDir, "config.json") });
+  const committed = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const dispatch = host.server.wire.dispatch.bind(host.server.wire);
+  const delayed = spyOn(host.server.wire, "dispatch").mockImplementation(
+    async (call, context) => {
+      const outcome = await dispatch(call, context);
+      if (call.target === "providers" && call.action === "save") {
+        committed.resolve();
+        await release.promise;
+      }
+      return outcome;
+    },
+  );
+  try {
+    await host.product.captain.setModel("other:chosen");
+    let models = [{ id: "first", name: "First" }];
+    let revision: string | undefined;
+    const catalog = modelCatalog(
+      () => models,
+      async (next, _initial, signal) => {
+        revision = await connectEta({
+          ...config,
+          revision,
+          models: next,
+          signal,
+        });
+      },
+    );
+    const controller = new AbortController();
+    const explicit = catalog.refresh(controller.signal);
+    const poll = catalog.refresh();
+    await Promise.race([committed.promise, explicit]);
+    controller.abort(new Error("disconnected"));
+    await expect(explicit).rejects.toThrow("disconnected");
+    expect(catalog.current()).toEqual([]);
+    release.resolve();
+    expect(await poll).toEqual(models);
+    expect(revision).toBe((await store.read()).revision);
+    expect(host.product.captain.identity()?.model).toBe("other:chosen");
+
+    models = [{ id: "second", name: "Second" }];
+    expect(await catalog.refresh()).toEqual(models);
+    const saved = await store.read();
+    expect(revision).toBe(saved.revision);
+    const provider = saved.config.providers?.[0];
+    if (!provider) throw new Error("Expected the registered provider.");
+    expect(provider.name).toBe("Qoder (CLI login)");
+    expect(provider.models.map((model) => model.id)).toEqual(["second"]);
+    await store.save({
+      revision: saved.revision,
+      provider: { ...provider, apiKey: "operator-key" },
+    });
+    models = [{ id: "third", name: "Third" }];
+    await expect(catalog.refresh()).rejects.toThrow("changed");
+    expect(catalog.current().map((model) => model.id)).toEqual(["second"]);
+    expect((await store.read()).config.providers?.[0]?.apiKey).toBe(
+      "operator-key",
+    );
+  } finally {
+    release.resolve();
+    delayed.mockRestore();
     await host.close();
     await rm(dataDir, { recursive: true, force: true });
   }

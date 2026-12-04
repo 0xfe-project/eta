@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.scripts.json",
+  "compilerOptions": {
+    "lib": ["ES2024"],
+    "paths": {
+      "@earendil-works/pi-ai": [
+        "../../packages/eta-server/node_modules/@earendil-works/pi-ai"
+      ]
+    },
+    "allowImportingTsExtensions": true
+  },
+  "include": ["./*.ts", "./test-fixtures/*.ts"]
+}
