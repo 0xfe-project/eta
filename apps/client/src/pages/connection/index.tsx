@@ -281,7 +281,7 @@ export function Connection(props: {
 
   function retryConnection() {
     if (
-      ["local", "offline", "checksum"].includes(problem() ?? "") ||
+      ["local", "offline", "checksum", "database"].includes(problem() ?? "") ||
       attempt()?.local
     )
       void launch();

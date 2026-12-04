@@ -57,22 +57,21 @@ test("a backup is put back from the page by the host itself, and the host is sta
           return {
             code: 0,
             stderr: "",
-            stdout:
-              args[1] === "--json"
-                ? JSON.stringify({
-                    backups: [
-                      {
-                        name: "daily-20261201T090000Z-1.0.0.sqlite",
-                        at: Date.UTC(2026, 11, 1, 9),
-                        reason: "daily",
-                        version: "1.0.0",
-                        bytes: 40 * 1024 * 1024,
-                        check: "ok",
-                      },
-                    ],
-                    resets: [],
-                  })
-                : "",
+            stdout: args.includes("--json")
+              ? JSON.stringify({
+                  backups: [
+                    {
+                      name: "daily-20261201T090000Z-1.0.0.sqlite",
+                      at: Date.UTC(2026, 11, 1, 9),
+                      reason: "daily",
+                      version: "1.0.0",
+                      bytes: 40 * 1024 * 1024,
+                      check: "ok",
+                    },
+                  ],
+                  resets: [],
+                })
+              : "",
           };
         },
       },
@@ -86,7 +85,9 @@ test("a backup is put back from the page by the host itself, and the host is sta
   await app.press("text:daily · 1.0.0 · 40 MB");
   await app.press("label:Restore");
   await app.waitFor("text:retried 1");
-  expect(ran.at(-1)).toEqual([
+  // Through `env` or `cmd.exe /d /c call`: the app may not start the host's path itself.
+  expect(["env", "cmd.exe"]).toContain(ran.at(-1)?.[0]);
+  expect(ran.at(-1)?.slice(-4)).toEqual([
     "/Users/Jo Ann/.eta/desktop/host/eta-host",
     "restore",
     "daily-20261201T090000Z-1.0.0.sqlite",

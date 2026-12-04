@@ -4,7 +4,7 @@ import { run } from "process";
  * that host's own `restore` and `diagnose`, the commands shown beside these buttons, then starts
  * the host again.
  */
-import { signal, View } from "nsh";
+import { platform, signal, View } from "nsh";
 import { Button, Label, Modal, row } from "../../components";
 import { showToast } from "../../components/toast";
 import { control, space } from "../../components/tokens";
@@ -37,10 +37,18 @@ const when = (at: number): string =>
     hourCycle: "h23",
   });
 
-/** The host's own words, then these; the last line it wrote to stderr when it fails. */
+/**
+ * The host's own words, then these; the last line it wrote to stderr when it fails. The app may
+ * start only the commands `nsh.json` names, by their exact text, and the host's path is not one of
+ * them, so it goes through the same trampoline the launcher does (`host-launcher.ts`).
+ */
 async function host(argv: readonly string[], args: string[]): Promise<string> {
-  const [program, ...words] = argv;
-  const done = await run(program!, [...words, ...args], { timeoutMs: RUN_MS });
+  const done =
+    platform.os === "windows"
+      ? await run("cmd.exe", ["/d", "/c", "call", ...argv, ...args], {
+          timeoutMs: RUN_MS,
+        })
+      : await run("env", [...argv, ...args], { timeoutMs: RUN_MS });
   if (done.code !== 0)
     throw new Error(
       done.stderr.trim().split("\n").at(-1) ||
