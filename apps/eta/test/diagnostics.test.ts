@@ -150,6 +150,26 @@ describe("the host before this one", () => {
   });
 });
 
+describe("the log, narrowed", () => {
+  it("to one run, one source, or what is recent", () => {
+    const store = memoryStore();
+    store.log({ level: "info", source: "web", message: "old", traceId: "t1" });
+    store.log({
+      level: "info",
+      source: "llm",
+      message: "in the run",
+      traceId: "t1",
+    });
+    store.log({ level: "info", source: "llm", message: "elsewhere" });
+    const messages = (query: Parameters<typeof store.logs>[0]) =>
+      store.logs(query).entries.map((entry) => entry.message);
+    expect(messages({ traceId: "t1" })).toEqual(["in the run", "old"]);
+    expect(messages({ source: "llm" })).toEqual(["elsewhere", "in the run"]);
+    expect(messages({ since: Date.now() + 60_000 })).toEqual([]);
+    expect(store.sources()).toEqual(["llm", "web"]);
+  });
+});
+
 describe("problems", () => {
   it("are the warnings and errors that say the same thing, the latest first", () => {
     const store = memoryStore();
@@ -790,6 +810,35 @@ describe("the export", () => {
         },
       ],
     });
+  });
+
+  it("shows a run's conversation title here and never sends it", async () => {
+    const { url, received } = collector();
+    const { w, store } = await diagnosed();
+    await w.client.call("diagnostics", "setExport", {
+      endpoint: url,
+      enabled: true,
+      logs: false,
+    });
+    store.span({
+      traceId: "0af7651916cd43dd8448eb211c80319c",
+      spanId: "b7ad6b7169203331",
+      parentId: null,
+      kind: "run",
+      name: "invoke_agent",
+      startedAt: 1000,
+      endedAt: 1250,
+      ok: true,
+      attributes: {
+        "gen_ai.conversation.id": "s1",
+        "eta.session.title": "my private plans",
+      },
+    });
+    await w.host.product.exporter.flush();
+
+    const { runs } = (await w.client.call("diagnostics", "runs")) as RunPage;
+    expect(runs[0]!.title).toBe("my private plans");
+    expect(JSON.stringify(received)).not.toContain("private plans");
   });
 
   it("keeps what a collector that is away did not take, and says why", async () => {

@@ -13,6 +13,7 @@ import type {
   DataBackups,
   DatabaseCheck,
   DataSpace,
+  DataWorktrees,
 } from "@eta/client-contracts";
 import type { Database } from "bun:sqlite";
 import type { SettingStore } from "./settings/store";
@@ -38,25 +39,61 @@ export interface DataPluginDeps {
   version: string;
 }
 
+/** How far a long walk has got, and what stops it. */
+interface Walk {
+  files: number;
+  signal?: AbortSignal;
+}
+
 /** The size of a file, or of a directory and everything in it; links are not followed. */
-async function sizeOf(path: string): Promise<number> {
+async function sizeOf(path: string, walk?: Walk): Promise<number> {
+  walk?.signal?.throwIfAborted();
   const stat = await lstat(path).catch(() => undefined);
   if (stat === undefined) return 0;
+  if (walk !== undefined) walk.files += 1;
   if (!stat.isDirectory()) return stat.size;
   const names = await readdir(path).catch(() => []);
   let total = 0;
-  for (const name of names) total += await sizeOf(join(path, name));
+  for (const name of names) total += await sizeOf(join(path, name), walk);
   return total;
 }
 
+/** The tasks' checkouts: on a busy machine millions of files, so walked only when asked. */
+const WORKTREES = "worktrees";
+
+/**
+ * What the data directory holds, biggest first, in a few seconds: the worktrees are listed with
+ * no size (`worktreesOf` walks them) and left out of the total.
+ */
 export async function spaceOf(dataDir: string): Promise<DataSpace> {
   const names = await readdir(dataDir).catch(() => []);
   const entries = await Promise.all(
     names.map(async (name) => ({
       name,
-      bytes: await sizeOf(join(dataDir, name)),
+      bytes: name === WORKTREES ? null : await sizeOf(join(dataDir, name)),
     })),
   );
+  entries.sort((a, b) => (b.bytes ?? -1) - (a.bytes ?? -1));
+  return {
+    at: Date.now(),
+    total: entries.reduce((sum, { bytes }) => sum + (bytes ?? 0), 0),
+    entries,
+  };
+}
+
+/** Each task's checkout under `worktrees/<project>/<task>`, biggest first. */
+async function worktreesOf(
+  dataDir: string,
+  walk: Walk,
+): Promise<DataWorktrees> {
+  const root = join(dataDir, WORKTREES);
+  const entries: DataWorktrees["entries"] = [];
+  for (const project of await readdir(root).catch(() => []))
+    for (const task of await readdir(join(root, project)).catch(() => []))
+      entries.push({
+        name: task,
+        bytes: await sizeOf(join(root, project, task), walk),
+      });
   entries.sort((a, b) => b.bytes - a.bytes);
   return {
     at: Date.now(),
@@ -100,6 +137,8 @@ export function dataPlugin(deps: DataPluginDeps, applied: () => void) {
       // for again only when someone does.
       let space: DataSpace | null = null;
       let measuring: Promise<DataSpace> | undefined;
+      let worktrees: DataWorktrees | null = null;
+      let walking: { walk: Walk; stop: AbortController } | undefined;
       const measure = (): Promise<DataSpace> =>
         (measuring ??= spaceOf(dataDir)
           .then((measured) => {
@@ -116,10 +155,15 @@ export function dataPlugin(deps: DataPluginDeps, applied: () => void) {
           settings: (): BackupSettings => backupSettings(settings),
           check: (): DatabaseCheck => ({ at: checkedAt(db) ?? null }),
           space: (): DataSpace | null => space,
+          worktrees: (): DataWorktrees | null => worktrees,
+          walking: (): { files: number } | null =>
+            walking === undefined ? null : { files: walking.walk.files },
           program: (): string => program,
         }),
         wire.handle("data", "backupNow", () => {
           const made = backupDatabase(dataDir, "manual", version);
+          // The copy read every page and passed its check: the database is whole as of now.
+          if (made !== undefined) noteChecked(settings, Date.now());
           changed();
           return { result: { name: made?.name ?? null } };
         }),
@@ -141,6 +185,27 @@ export function dataPlugin(deps: DataPluginDeps, applied: () => void) {
         wire.handle("data", "space", async () => ({
           result: await measure(),
         })),
+        wire.handle("data", "measureWorktrees", async () => {
+          if (walking !== undefined) return { result: {} };
+          const stop = new AbortController();
+          walking = { walk: { files: 0, signal: stop.signal }, stop };
+          // How far it has got, a few times a second while it walks.
+          const progress = setInterval(changed, 500);
+          try {
+            worktrees = await worktreesOf(dataDir, walking.walk);
+          } catch (error) {
+            if (!stop.signal.aborted) throw error;
+          } finally {
+            clearInterval(progress);
+            walking = undefined;
+            changed();
+          }
+          return { result: {} };
+        }),
+        wire.handle("data", "stopWorktrees", () => {
+          walking?.stop.abort();
+          return { result: {} };
+        }),
         wire.handle("data", "check", (): { result: CheckResult } => {
           const now = Date.now();
           try {

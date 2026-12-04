@@ -87,8 +87,14 @@ export function spanName(span: SpanView) {
 }
 
 /** An agent's name, or enough of the session's id to tell it from others. */
-export const runTitle = (agent: string | undefined, session: string) =>
-  agent ?? session.slice(0, 8);
+/** "Title · Agent": the conversation's title and who ran it, as far as either is known. */
+export const runTitle = (
+  agent: string | undefined,
+  session: string,
+  title?: string | null,
+) =>
+  [title ?? undefined, agent].filter(Boolean).join(" · ") ||
+  session.slice(0, 8);
 
 /** What a failed setting says, in the reader's words; undefined when it is none of these. */
 export function settingProblem(error: unknown): string | undefined {

@@ -418,6 +418,18 @@ export class DiagnosticsStore {
       where.push("fingerprint = ?");
       values.push(query.fingerprint);
     }
+    if (query.source !== undefined) {
+      where.push("source = ?");
+      values.push(query.source);
+    }
+    if (query.traceId !== undefined) {
+      where.push("trace_id = ?");
+      values.push(query.traceId);
+    }
+    if (query.since !== undefined) {
+      where.push("at >= ?");
+      values.push(query.since);
+    }
     if (query.before !== undefined) {
       where.push("id < ?");
       values.push(query.before);
@@ -431,6 +443,16 @@ export class DiagnosticsStore {
       entries: rows.slice(0, limit).map(logOf),
       more: rows.length > limit,
     };
+  }
+
+  /** The sources entries were written from, most used first. */
+  sources(): string[] {
+    return this.#db
+      .query<{ source: string }, []>(
+        "SELECT source FROM log GROUP BY source ORDER BY COUNT(*) DESC",
+      )
+      .all()
+      .map((row) => row.source);
   }
 
   /** What the host said of itself starting, stopping and being alive, the latest first. */
@@ -500,11 +522,13 @@ export class DiagnosticsStore {
       runs: rows.slice(0, limit).map((row) => {
         const { attributes, startedAt, endedAt } = spanOf(row);
         const agentId = attributes["gen_ai.agent.id"];
+        const title = attributes["eta.session.title"];
         const status = attributes["eta.run.status"];
         return {
           id: row.id,
           traceId: row.trace_id,
           agentId: typeof agentId === "string" ? agentId : null,
+          title: typeof title === "string" && title !== "" ? title : null,
           sessionId: String(attributes["gen_ai.conversation.id"] ?? ""),
           startedAt,
           endedAt,

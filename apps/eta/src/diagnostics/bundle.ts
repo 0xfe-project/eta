@@ -139,7 +139,9 @@ export async function diagnosticBundle(
     providers: providersOf(dataDir),
     failedRuns: store
       .runs({ limit: 200 })
-      .runs.filter((run) => run.status !== "completed" || run.toolErrors > 0),
+      .runs.filter((run) => run.status !== "completed" || run.toolErrors > 0)
+      // A conversation's title can be its first words, and the bundle holds none of what was said.
+      .map(({ title: _title, ...run }) => run),
     log: entries.slice(0, MAX_ENTRIES),
     crashReports: crashReportsOf(input, now),
   };

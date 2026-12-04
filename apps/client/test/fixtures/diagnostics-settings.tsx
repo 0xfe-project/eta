@@ -3,6 +3,7 @@ import type {
   BackupSettings,
   BackupView,
   DataSpace,
+  DataWorktrees,
   DiagnosticsSettings as DiagnosticsSettingsView,
   DiagnosticsStatus,
   LogEntry,
@@ -80,6 +81,7 @@ const runs: RunTrace[] = [
     id: 2,
     traceId: "trace-2",
     agentId: null,
+    title: null,
     sessionId: "0123456789abcdef",
     startedAt: now,
     endedAt: now,
@@ -92,6 +94,7 @@ const runs: RunTrace[] = [
     id: 1,
     traceId: "trace-1",
     agentId: "a-bo",
+    title: "Plan the trip",
     sessionId: "s-1",
     startedAt: now - 4000,
     endedAt: now,
@@ -168,6 +171,7 @@ let backups: BackupView[] = [
   },
 ];
 let measured: DataSpace | null = null;
+let worktrees: DataWorktrees | null = null;
 let backupSettings: BackupSettings = {
   auto: true,
   keepDaily: 7,
@@ -237,6 +241,8 @@ function Fixture() {
             settings: { ...backupSettings },
             check: { at: page === "clean" ? Date.now() : null },
             space: measured,
+            worktrees,
+            walking: null,
             program: "/Applications/Eta.app/Contents/eta-host",
           },
         },
@@ -270,6 +276,9 @@ function Fixture() {
             LOG_LEVELS.indexOf(query.level ?? "debug") &&
           item.message.includes(query.search ?? "") &&
           item.fingerprint === (query.fingerprint ?? item.fingerprint) &&
+          item.source === (query.source ?? item.source) &&
+          item.traceId === (query.traceId ?? item.traceId) &&
+          item.at >= (query.since ?? 0) &&
           item.id < (query.before ?? Number.MAX_SAFE_INTEGER),
       );
       const limit = query.limit ?? 100;
@@ -293,14 +302,24 @@ function Fixture() {
     space() {
       measured = {
         at: Date.now(),
-        total: 300 * 1024 * 1024,
+        total: 100 * 1024 * 1024,
         entries: [
-          { name: "worktrees", bytes: 200 * 1024 * 1024 },
           { name: "eta.sqlite", bytes: 100 * 1024 * 1024 },
+          { name: "worktrees", bytes: null },
         ],
       };
       return measured;
     },
+    measureWorktrees() {
+      worktrees = {
+        at: Date.now(),
+        total: 200 * 1024 * 1024,
+        entries: [{ name: "task-1", bytes: 200 * 1024 * 1024 }],
+      };
+      return {};
+    },
+    stopWorktrees: () => ({}),
+    sources: () => ["llm", "web"],
     delete({ name }) {
       backups = backups.filter((one) => one.name !== name);
       return {};

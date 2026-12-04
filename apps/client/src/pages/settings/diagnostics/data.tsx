@@ -6,8 +6,10 @@ import type {
   DataBackups,
   DatabaseCheck,
   DataSpace,
+  DataWorktrees,
   ResetView,
 } from "@eta/client-contracts";
+import type { ViewStyle } from "nsh";
 import { effect, signal, View } from "nsh";
 import {
   ActionItem,
@@ -235,10 +237,12 @@ export function DataPage(props: { phone: boolean }) {
     detail?: string;
     open: boolean;
     onToggle: () => void;
+    style?: ViewStyle;
   }) => (
     <ListRow
       title={line.title}
       detail={line.detail}
+      style={line.style}
       accessibilityLabel={line.title}
       trailing={
         <Icon name={line.open ? "down" : "right"} size={icon.sm} tone="muted" />
@@ -296,6 +300,92 @@ export function DataPage(props: { phone: boolean }) {
         })
       : uiText("dataBackupSettingsOff");
   const under = { paddingLeft: space[32] };
+  const deeper = { paddingLeft: space[48] };
+
+  // The tasks' checkouts can be millions of files: measured only when asked, and stoppable.
+  const worktrees = () =>
+    host.section<DataWorktrees | null>("data", "worktrees");
+  const walking = () =>
+    host.section<{ files: number } | null>("data", "walking");
+  const showTasks = signal(false);
+  const worktreesRow = () => (
+    <>
+      <If
+        when={walking()}
+        else={
+          <If
+            when={worktrees()}
+            else={
+              <ListRow
+                title="worktrees"
+                detail={uiText("dataWorktreesHint")}
+                style={under}
+                trailing={
+                  <Button
+                    label={uiText("dataMeasureWorktrees")}
+                    size={size()}
+                    onPress={() =>
+                      void host
+                        .call("data", "measureWorktrees", {})
+                        .catch((error: unknown) => {
+                          logProblem(error);
+                          problem.set(problemText(error));
+                        })
+                    }
+                  />
+                }
+              />
+            }
+          >
+            {(measuredTrees) =>
+              fold({
+                title: `worktrees · ${formatFileSize(measuredTrees().total)}`,
+                detail: uiText("dataWorktreesTasks", {
+                  count: String(measuredTrees().entries.length),
+                  at: when(measuredTrees().at),
+                }),
+                open: showTasks(),
+                onToggle: () => showTasks.update((open) => !open),
+                style: under,
+              })
+            }
+          </If>
+        }
+      >
+        {(progress) => (
+          <ListRow
+            title="worktrees"
+            detail={uiText("dataWorktreesWalking", {
+              files: progress().files.toLocaleString(),
+            })}
+            style={under}
+            trailing={
+              <Button
+                label={uiText("dataStop")}
+                size={size()}
+                onPress={() => void host.call("data", "stopWorktrees", {})}
+              />
+            }
+          />
+        )}
+      </If>
+      <If when={showTasks() && worktrees()}>
+        <Each of={worktrees()!.entries}>
+          {(task) => (
+            <ListRow
+              title={task().name}
+              style={deeper}
+              trailing={
+                <Label variant="small" tone="muted">
+                  {formatFileSize(task().bytes)}
+                </Label>
+              }
+            />
+          )}
+        </Each>
+      </If>
+    </>
+  );
 
   return (
     <SmoothScroll style={grow} scrollbar={false}>
@@ -457,15 +547,17 @@ export function DataPage(props: { phone: boolean }) {
             <If when={showSpace()}>
               <Each of={taken().entries}>
                 {(entry) => (
-                  <ListRow
-                    title={entry().name}
-                    style={under}
-                    trailing={
-                      <Label variant="small" tone="muted">
-                        {formatFileSize(entry().bytes)}
-                      </Label>
-                    }
-                  />
+                  <If when={entry().bytes !== null} else={worktreesRow()}>
+                    <ListRow
+                      title={entry().name}
+                      style={under}
+                      trailing={
+                        <Label variant="small" tone="muted">
+                          {formatFileSize(entry().bytes!)}
+                        </Label>
+                      }
+                    />
+                  </If>
                 )}
               </Each>
             </If>

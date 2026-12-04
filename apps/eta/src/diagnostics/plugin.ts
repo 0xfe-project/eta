@@ -45,12 +45,18 @@ function queryOf(args: Args): LogQuery {
   if (search !== undefined && search.length > MAX_SEARCH)
     throw new Error("diagnostics.logs: that search is too long");
   const fingerprint = args.optionalString("fingerprint");
+  const source = args.optionalString("source");
+  const traceId = args.optionalString("traceId");
+  const since = args.optionalInteger("since");
   const before = args.optionalInteger("before");
   const limit = args.optionalInteger("limit");
   return {
     ...(known === undefined ? {} : { level: known }),
     ...(search === undefined ? {} : { search }),
     ...(fingerprint === undefined ? {} : { fingerprint }),
+    ...(source === undefined ? {} : { source }),
+    ...(traceId === undefined ? {} : { traceId }),
+    ...(since === undefined ? {} : { since }),
     ...(before === undefined ? {} : { before }),
     ...(limit === undefined ? {} : { limit }),
   };
@@ -139,6 +145,9 @@ export function diagnosticsPlugin(
         }),
         wire.handle("diagnostics", "logs", (call) => ({
           result: store.logs(queryOf(new Args(call))),
+        })),
+        wire.handle("diagnostics", "sources", () => ({
+          result: store.sources(),
         })),
         wire.handle("diagnostics", "problems", () => ({
           result: store.problems(),

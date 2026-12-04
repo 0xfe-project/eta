@@ -8,16 +8,25 @@ import type {
 import type { ViewStyle } from "nsh";
 import type { Reading } from "./feed";
 import { signal, View } from "nsh";
-import { colors, grow, Label, row } from "../../../components";
+import {
+  Button,
+  colors,
+  focusRing,
+  grow,
+  Label,
+  row,
+} from "../../../components";
 import { EmptyState } from "../../../components/empty-state";
 import {
   DetailSkeleton,
   ListSkeleton,
 } from "../../../components/loading-skeleton";
-import { space } from "../../../components/tokens";
+import { canHover } from "../../../components/menu";
+import { control, space } from "../../../components/tokens";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import { CopyButton } from "../../../ui";
 import { emptyStyle, EntityRow, PaneBack, SectionHeader } from "../section";
 import { createFeed, createReading } from "./feed";
 import { FeedList, MoreButton } from "./feed-list";
@@ -93,7 +102,7 @@ export function RunRow(props: {
         : []),
     ].join(" · ");
   const title = (run: RunTrace) =>
-    runTitle(host.agent(run.agentId)?.name, run.sessionId);
+    runTitle(host.agent(run.agentId)?.name, run.sessionId, run.title);
   return (
     <EntityRow
       title={title(props.run)}
@@ -170,8 +179,12 @@ export function RunsPage(props: {
 
 type TimelineItem =
   | { kind: "span"; span: SpanView }
+  | { kind: "gap"; ms: number }
   | { kind: "logs"; count: number }
   | { kind: "log"; entry: LogEntry };
+
+/** Less than this of a run's time unaccounted for is not worth a line. */
+const GAP_SHOWN_MS = 100;
 
 const spanOf = (item: TimelineItem) =>
   item.kind === "span" ? item.span : undefined;
@@ -195,10 +208,20 @@ export function RunTimeline(props: {
   phone: boolean;
   tall: boolean;
   onClose: () => void;
+  /** Opens the log on this run's entries. */
+  onLogs: (traceId: string) => void;
 }) {
   const host = useHost();
   const outcome = useOutcome();
+  const c = colors();
   const open = signal<ReadonlySet<number>>(new Set());
+  const openSpans = signal<ReadonlySet<string>>(new Set());
+  const toggleSpan = (id: string) =>
+    openSpans.update((all) => {
+      const next = new Set(all);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   const reading: Reading<TraceDetail> = createReading({
     key: () => props.traceId,
     // A run opened from the log before it ended: its parts come as they end.
@@ -220,6 +243,7 @@ export function RunTimeline(props: {
       ? runTitle(
           host.agent(attribute("gen_ai.agent.id"))?.name,
           attribute("gen_ai.conversation.id") ?? props.traceId,
+          attribute("eta.session.title"),
         )
       : uiText("diagnosticsRun");
   const description = () => {
@@ -251,8 +275,29 @@ export function RunTimeline(props: {
     );
     return { start, length: Math.max(1, end - start) };
   };
+  /** The run's time that no part of it accounts for: waiting, queueing, the host's own work. */
+  const gap = () => {
+    const run = root();
+    if (!run) return 0;
+    const parts = spans()
+      .filter((span) => span !== run)
+      .map((span) => [span.startedAt, span.endedAt] as const)
+      .sort((a, b) => a[0] - b[0]);
+    let covered = 0;
+    let reach = run.startedAt;
+    for (const [start, end] of parts) {
+      const from = Math.max(start, reach);
+      if (end > from) covered += end - from;
+      reach = Math.max(reach, end);
+    }
+    return Math.max(0, run.endedAt - run.startedAt - covered);
+  };
+  /** What the run itself said when it failed, in its own words. */
+  const reason = () =>
+    entries().find((entry) => entry.level === "error")?.message;
   const items = (): TimelineItem[] => [
     ...spans().map((span) => ({ kind: "span" as const, span })),
+    ...(gap() >= GAP_SHOWN_MS ? [{ kind: "gap" as const, ms: gap() }] : []),
     ...(entries().length
       ? [{ kind: "logs" as const, count: entries().length }]
       : []),
@@ -284,7 +329,21 @@ export function RunTimeline(props: {
         description={description()}
         leading={<PaneBack onPress={props.onClose} />}
         phone={props.tall}
-      />
+      >
+        <View style={{ ...row, gap: space[4] }}>
+          <Button
+            label={uiText("diagnosticsRunLogs")}
+            tone="ghost"
+            size={props.tall ? control.md : control.sm}
+            onPress={() => props.onLogs(props.traceId)}
+          />
+          <CopyButton
+            label={uiText("diagnosticsCopyTraceId")}
+            value={props.traceId}
+            size={props.tall ? control.md : control.sm}
+          />
+        </View>
+      </SectionHeader>
       <If
         when={items().length}
         else={
@@ -313,13 +372,66 @@ export function RunTimeline(props: {
           id={itemId}
           rowHeight={spanRowHeight}
           hold
-          header={() => <If when={!spans().length}>{noTimeline()}</If>}
+          header={() => (
+            <>
+              <If when={reason()}>
+                {(said) => (
+                  <View
+                    style={{
+                      paddingHorizontal: space[16],
+                      paddingVertical: space[8],
+                      borderBottomWidth: 1,
+                      borderColor: c().border,
+                    }}
+                  >
+                    <Label
+                      variant="small"
+                      tone="red"
+                      mono
+                      style={{ userSelect: "text" }}
+                    >
+                      {said()}
+                    </Label>
+                  </View>
+                )}
+              </If>
+              <If when={!spans().length}>{noTimeline()}</If>
+            </>
+          )}
           row={(item) => (
             <>
               <If when={spanOf(item())}>
                 {(span) => (
-                  <SpanRow span={span()} frame={frame()} phone={props.phone} />
+                  <SpanRow
+                    span={span()}
+                    frame={frame()}
+                    phone={props.phone}
+                    open={openSpans().has(span().spanId)}
+                    onToggle={() => toggleSpan(span().spanId)}
+                  />
                 )}
+              </If>
+              <If when={item().kind === "gap"}>
+                <View
+                  style={{
+                    ...row,
+                    minHeight: space[32],
+                    paddingHorizontal: space[16],
+                    borderBottomWidth: 1,
+                    borderColor: c().border,
+                  }}
+                >
+                  <Label variant="small" tone="muted" style={{ flex: 1 }}>
+                    {uiText("diagnosticsGap")}
+                  </Label>
+                  <Label
+                    variant="small"
+                    tone="muted"
+                    style={{ fontVariant: ["tabular-nums"] }}
+                  >
+                    {duration(gap())}
+                  </Label>
+                </View>
               </If>
               <If when={item().kind === "logs"}>
                 <SectionHeader
@@ -351,6 +463,8 @@ function SpanRow(props: {
   span: SpanView;
   frame: { start: number; length: number };
   phone: boolean;
+  open: boolean;
+  onToggle: () => void;
 }) {
   const c = colors();
   const span = () => props.span;
@@ -447,6 +561,11 @@ function SpanRow(props: {
   );
   return (
     <View
+      role="button"
+      accessibilityState={{ expanded: props.open }}
+      onPress={props.onToggle}
+      hoverStyle={canHover ? { backgroundColor: c().selected } : undefined}
+      focusVisibleStyle={focusRing(c(), "inset")}
       accessibilityLabel={[
         spanName(span()),
         took(),
@@ -457,6 +576,7 @@ function SpanRow(props: {
         .filter(Boolean)
         .join(", ")}
       style={{
+        cursor: "pointer",
         minHeight: spanRowHeight,
         justifyContent: "center",
         gap: space[4],
@@ -472,6 +592,30 @@ function SpanRow(props: {
         {time()}
       </View>
       <If when={props.phone}>{track({ alignSelf: "stretch" })}</If>
+      <If when={props.open}>
+        <View style={{ gap: space[2], paddingTop: space[4] }}>
+          <Label
+            variant="caption"
+            tone="muted"
+            mono
+            style={{ userSelect: "text" }}
+          >
+            {`${uiText("diagnosticsStartedAt")} ${stamp(span().startedAt)}`}
+          </Label>
+          <Each of={Object.entries(span().attributes)}>
+            {(entry) => (
+              <Label
+                variant="caption"
+                tone="muted"
+                mono
+                style={{ userSelect: "text" }}
+              >
+                {`${entry()[0]}: ${String(entry()[1])}`}
+              </Label>
+            )}
+          </Each>
+        </View>
+      </If>
     </View>
   );
 }

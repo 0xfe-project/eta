@@ -63,7 +63,16 @@ export type CheckResult =
 export interface DataSpace {
   /** When it was measured, epoch milliseconds. */
   at: number;
+  /** Without the worktrees. */
   total: number;
-  /** Biggest first. */
+  /** Biggest first; the worktrees have no size here (`DataWorktrees`). */
+  entries: { name: string; bytes: number | null }[];
+}
+
+/** The tasks' checkouts, measured when asked. */
+export interface DataWorktrees {
+  at: number;
+  total: number;
+  /** One per task, biggest first. */
   entries: { name: string; bytes: number }[];
 }

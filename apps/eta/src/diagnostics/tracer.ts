@@ -61,6 +61,7 @@ const runAttributes = (meta: SessionMeta): DiagnosticAttributes => ({
   "gen_ai.conversation.id": meta.id,
   ...(meta.agentId === undefined ? {} : { "gen_ai.agent.id": meta.agentId }),
   ...(meta.runtime === undefined ? {} : { "eta.runtime": meta.runtime }),
+  ...(meta.title === undefined ? {} : { "eta.session.title": meta.title }),
 });
 
 /** The session hook that times every run of the sessions this host holds. */

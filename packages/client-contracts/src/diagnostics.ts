@@ -29,6 +29,12 @@ export interface LogQuery {
   /** Text the message, detail or source contains, whatever its case. */
   search?: string;
   fingerprint?: string;
+  /** Where entries come from, such as `llm` or `host`. */
+  source?: string;
+  /** The entries of one run. */
+  traceId?: string;
+  /** Entries written at or after this time, epoch milliseconds. */
+  since?: number;
   /** Entries older than this one, for the next page. */
   before?: number;
   limit?: number;
@@ -70,6 +76,8 @@ export interface RunTrace {
   id: number;
   traceId: string;
   agentId: string | null;
+  /** The conversation's title when the run started; null when it had none. */
+  title: string | null;
   sessionId: string;
   startedAt: number;
   endedAt: number;

@@ -28,6 +28,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
+import { noteChecked } from "./database-failure";
 import { markOf, stampPutBack } from "./database-mark";
 import { databasePath } from "./db";
 
@@ -380,7 +381,7 @@ const FIRST_LOOK = 60 * 1000;
 
 interface DailyBackupsDeps {
   dataDir: string;
-  settings: Pick<SettingStore, "get">;
+  settings: Pick<SettingStore, "get" | "set">;
   version: string;
   /** False leaves the clock off; `look()` is then the only way it backs up. */
   timer?: boolean;
@@ -430,6 +431,8 @@ export class DailyBackups {
         new Date(now),
         settings.keepDaily,
       );
+      // The copy read every page and passed its check: the database is whole as of now.
+      if (made !== undefined) noteChecked(this.#deps.settings, now);
       if (settings.maxBytes !== null) {
         let total = 0;
         for (const [index, one] of listBackups(dataDir)
