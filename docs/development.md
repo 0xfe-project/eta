@@ -124,6 +124,11 @@ Codex). Running it again after `git pull` is one way to upgrade; the daemons fol
 On a headless Linux box, `loginctl enable-linger` keeps user services up without a login.
 `~/.local/share/eta/host/eta-host uninstall-service` removes the service; the data stays in `~/.eta`.
 
+`host:install` and the `package:web` below build the page the same way: the pinned `nsh` builds
+its wasm modules with the `wasm-bindgen` CLI of the version it names (`0.2.129` for `v0.8.0`).
+Install that first with `cargo install wasm-bindgen-cli --version <version> --locked`, or the build
+stops and names it.
+
 Or run the host by hand:
 
 ```sh
