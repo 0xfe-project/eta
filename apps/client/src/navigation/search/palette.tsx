@@ -1106,10 +1106,15 @@ function PaletteRow(props: {
             <Icon name="more" size={icon.md} tone="muted" />
           </View>
           <Label variant="small" tone="muted" style={{ flex: 1 }}>
-            {localizedText(
-              "More messages — press ↵ to see them all",
-              "还有更多消息，按 ↵ 查看全部",
-            )}
+            {props.phone
+              ? localizedText(
+                  "More messages — see them all",
+                  "还有更多消息，查看全部",
+                )
+              : localizedText(
+                  "More messages — press ↵ to see them all",
+                  "还有更多消息，按 ↵ 查看全部",
+                )}
           </Label>
         </>,
       );

@@ -137,6 +137,44 @@ test("a result carrying the indexing progress shows it; a later result without i
   expect(h.session.indexing()).toBe(undefined);
 });
 
+test("while the host is indexing, the first page is asked again, its hits in place of the shown ones, until indexing is done", async () => {
+  const h = harness();
+  h.session.setQuery("ship");
+  h.fire();
+  await h.flush();
+  await h.settle(0, answer([hit("m1")], undefined, { indexed: 5, total: 9 }));
+  h.fire();
+  await h.flush();
+  expect(h.calls[1]).toEqual({ query: "ship" });
+  expect(h.session.phase()).toBe("ready");
+  expect(h.session.hits().map((item) => item.messageId)).toEqual(["m1"]);
+  await h.settle(
+    1,
+    answer([hit("m3"), hit("m1")], undefined, { indexed: 8, total: 9 }),
+  );
+  expect(h.session.indexing()).toEqual({ indexed: 8, total: 9 });
+  expect(h.session.hits().map((item) => item.messageId)).toEqual(["m3", "m1"]);
+  h.fire();
+  await h.flush();
+  await h.settle(2, answer([hit("m3"), hit("m2"), hit("m1")]));
+  expect(h.session.indexing()).toBe(undefined);
+  h.fire();
+  await h.flush();
+  expect(h.calls.length).toBe(3);
+});
+
+test("a new query stops asking the old one again", async () => {
+  const h = harness();
+  h.session.setQuery("ship");
+  h.fire();
+  await h.flush();
+  await h.settle(0, answer([], undefined, { indexed: 5, total: 9 }));
+  h.session.setQuery("");
+  h.fire();
+  await h.flush();
+  expect(h.calls.length).toBe(1);
+});
+
 test("a page whose hits were all given before counts as an empty page, so the fill stops after twenty of them", async () => {
   const h = harness();
   h.session.setQuery("ship");

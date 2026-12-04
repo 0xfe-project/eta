@@ -10,6 +10,8 @@ import { signal } from "nsh";
 const maxQueryUnits = 200;
 const pauseMs = 200;
 const maxEmptyPages = 20;
+/** While the host is still indexing, how long before the first page is asked for again. */
+const indexingPollMs = 1500;
 
 /**
  * Where the message search is: `none` with no query, `short` for a query of one character that
@@ -62,6 +64,9 @@ export interface SearchSession {
 interface Wish {
   args: SearchArgs;
   generation: number;
+  /** The first page asked again while the host indexes: its hits replace the shown ones, and the
+   * rows stay up meanwhile. */
+  again?: boolean;
 }
 
 const defaultSchedule = (run: () => void, ms: number) => {
@@ -108,6 +113,7 @@ export function createSearchSession(
   let cursor: string | undefined;
   let emptyPages = 0;
   let failure: Wish | undefined;
+  let cancelAgain: (() => void) | undefined;
 
   const argsOf = (next?: string): SearchArgs => ({
     query: text,
@@ -120,6 +126,8 @@ export function createSearchSession(
   function cancelWaiting() {
     cancelPending?.();
     cancelPending = undefined;
+    cancelAgain?.();
+    cancelAgain = undefined;
   }
 
   function clearResults() {
@@ -140,7 +148,7 @@ export function createSearchSession(
       return;
     }
     busy = true;
-    phase.set("loading");
+    if (!wish.again) phase.set("loading");
     new Promise<SearchResult>((resolve) =>
       resolve(options.search(wish.args)),
     ).then(
@@ -164,7 +172,7 @@ export function createSearchSession(
 
   function failed(wish: Wish) {
     busy = false;
-    if (wish.generation === generation) {
+    if (wish.generation === generation && !wish.again) {
       failure = wish;
       phase.set("failed");
     }
@@ -172,6 +180,12 @@ export function createSearchSession(
   }
 
   function apply(wish: Wish, result: SearchResult) {
+    if (wish.again) {
+      seen.clear();
+      hits.set([]);
+      emptyPages = 0;
+      stalled.set(false);
+    }
     const fresh = result.hits.filter((item) => !seen.has(item.messageId));
     for (const item of fresh) seen.add(item.messageId);
     if (fresh.length > 0) {
@@ -190,6 +204,19 @@ export function createSearchSession(
       stalled.set(true);
     }
     phase.set("ready");
+    // Only the first page: asking it again would take away the pages the user has asked for since.
+    if (result.indexing && wish.args.cursor === undefined)
+      askAgain(wish.generation);
+  }
+
+  /** Asks for the first page again in a moment, for the rows the host has indexed since. */
+  function askAgain(wish: number) {
+    cancelAgain?.();
+    cancelAgain = schedule(() => {
+      cancelAgain = undefined;
+      if (wish === generation)
+        dispatch({ args: argsOf(), generation: wish, again: true });
+    }, indexingPollMs);
   }
 
   function setQuery(value: string) {
