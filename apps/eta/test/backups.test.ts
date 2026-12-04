@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   backupBeforeMigrating,
   backupDatabase,
+  DailyBackups,
   listBackups,
 } from "../src/backups";
 import {
@@ -17,6 +18,7 @@ import {
   loadMigrations,
   openDatabase,
 } from "../src/db";
+import { SettingStore } from "../src/settings/store";
 import { tempDir } from "./support/host";
 
 const open: Connection[] = [];
@@ -155,5 +157,67 @@ describe("a backup", () => {
         key: null,
       },
     ]);
+  });
+});
+
+describe("daily backups", () => {
+  const HOUR = 60 * 60 * 1000;
+
+  /** Daily backups on a clock the test moves. */
+  async function daily(settings: Record<string, unknown> = {}) {
+    const { dataDir, db } = await migrated();
+    const store = new SettingStore(db);
+    for (const [key, value] of Object.entries(settings)) store.set(key, value);
+    let now = Date.UTC(2026, 11, 1, 9);
+    const backups = new DailyBackups({
+      dataDir,
+      settings: store,
+      version: "1.0.0",
+      timer: false,
+      now: () => now,
+    });
+    const after = (hours: number) => {
+      now += hours * HOUR;
+      return backups.look();
+    };
+    const kept = () =>
+      listBackups(dataDir).filter(({ reason }) => reason === "daily");
+    return { dataDir, backups, after, kept };
+  }
+
+  it("are made once a day", async () => {
+    const { backups, after, kept } = await daily();
+    expect(backups.look()).toMatchObject({ reason: "daily", check: "ok" });
+    expect(after(23)).toBeUndefined();
+    expect(after(1)).toMatchObject({ reason: "daily" });
+    expect(kept()).toHaveLength(2);
+  });
+
+  it("are not made while they are off", async () => {
+    const { backups, kept } = await daily({ "backup.auto": false });
+    expect(backups.look()).toBeUndefined();
+    expect(kept()).toEqual([]);
+  });
+
+  it("are as many as the setting keeps", async () => {
+    const { backups, after, kept } = await daily({ "backup.keepDaily": 3 });
+    backups.look();
+    for (const _ of [1, 2, 3, 4]) after(24);
+    expect(kept().map(({ at }) => new Date(at).getUTCDate())).toEqual([
+      5, 4, 3,
+    ]);
+  });
+
+  it("over the size limit lose the oldest, and the newest stays", async () => {
+    const { dataDir, backups, after, kept } = await daily({
+      "backup.maxBytes": 1,
+    });
+    backupDatabase(dataDir, "migration", "1.0.0");
+    backups.look();
+    const newest = after(24);
+    expect(kept()).toEqual([newest]);
+    expect(
+      listBackups(dataDir).filter(({ reason }) => reason === "migration"),
+    ).toHaveLength(1);
   });
 });
