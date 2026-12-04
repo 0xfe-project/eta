@@ -18,11 +18,11 @@ runs:
         target="$RUNNER_TEMP/eta-nsh"
         mkdir -p "$target"
         cd "$target"
-        # Pinned to v0.7.1: v0.7.0 is the first stable release containing the Windows
-        # IME fix (longbridge/nsh#2497, merge commit d474e13), and v0.7.1 is its patch
-        # release (Windows title-bar accent leak, HiDPI Input wheel scrolling, and
-        # runtime GStreamer loading on Linux).
-        url="https://github.com/longbridge/nsh/releases/download/v0.7.1/$archive"
+        # Pinned to v0.8.0: the release that moved Share into nsh-extra
+        # (nsh add nsh-extra --features share, longbridge/nsh#3529) and put the
+        # native WebSocket behind the websocket feature (longbridge/nsh#3222).
+        # apps/client/nsh.json declares that feature and the nsh-extra module.
+        url="https://github.com/longbridge/nsh/releases/download/v0.8.0/$archive"
         curl --fail --silent --show-error --location --retry 3 --output "$archive" "$url"
         curl --fail --silent --show-error --location --retry 3 --output checksum "$url.sha256"
         digest=$(awk 'NR == 1 { print $1 }' checksum)

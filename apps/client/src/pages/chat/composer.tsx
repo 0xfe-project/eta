@@ -483,7 +483,11 @@ function ComposerBody(
         sending={queuing()}
         onRetry={(id) => retryOutgoing(store, host, origin, conversationId, id)}
         onEdit={restore}
-        onDiscard={(id) => edit({ outgoing: removeOutgoing(id) })}
+        onDiscard={(id) => {
+          edit({ outgoing: removeOutgoing(id) });
+          editor.focus();
+        }}
+        onSettled={() => editor.focus()}
         conversationId={conversationId}
         phone={props.phone}
         onPullBack={pullBack}

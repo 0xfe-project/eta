@@ -89,6 +89,7 @@ export default {
         // nshm modules: nsh.json "dependencies" installs them, not package.json.
         "nsh-directories",
         "nsh-file-dialogs",
+        "nsh-extra",
         // scripts/nsh-client.ts stages these packages as bundled WebView assets.
         "es-module-lexer",
         "html2canvas-pro",

@@ -14,14 +14,16 @@ ARG TARGETARCH
 # git fetches the nshm; gcc builds what Cargo runs here, clang and llvm-ar the C it compiles to wasm.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git gcc libc6-dev clang llvm \
   && rm -rf /var/lib/apt/lists/*
-# nsh-directories is a Rust nshm: the page links its wasm build.
+# nsh-directories and nsh-extra are Rust nshms: the page links their wasm builds.
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
 RUN curl -fsSL --retry 3 https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path \
     --target wasm32-unknown-unknown
+# nsh 0.8 names the wasm-bindgen CLI its web runtime links (0.2.129): the nshms' glue is built with it.
+RUN cargo install wasm-bindgen-cli --version 0.2.129 --locked
 # The nsh .github/actions/setup-nsh pins.
 RUN case "${TARGETARCH:-amd64}" in amd64) arch=x86_64 ;; arm64) arch=arm64 ;; *) exit 1 ;; esac \
   && archive="nsh-linux-$arch.tar.gz" \
-  && url="https://github.com/longbridge/nsh/releases/download/v0.7.1/$archive" \
+  && url="https://github.com/longbridge/nsh/releases/download/v0.8.0/$archive" \
   && curl -fsSL --retry 3 "$url" -o "/tmp/$archive" \
   && curl -fsSL --retry 3 "$url.sha256" -o /tmp/nsh-checksum \
   && cd /tmp \
