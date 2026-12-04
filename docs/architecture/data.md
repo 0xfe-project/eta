@@ -10,7 +10,7 @@ No second root is allowed here. There used to be a `--data-dir`: it only moved c
 <data directory>/
   eta.sqlite(-wal, -shm)    product database
   logs.sqlite(-wal, -shm)   the host's log and its runs' timings (see [diagnostics](diagnostics.md)); can be deleted while no host runs
-  backups/                  copies of eta.sqlite to go back to: <reason>-<time>-<version>.sqlite, its manifest (.json) and the config.json of that moment (.config.json). Before migrations and upgrades (3 of each kept), and once a day while the host runs (`backup.auto`, `backup.keepDaily` copies, `backup.maxBytes` together; on, 7, 1 GB by default); see `src/backups.ts`
+  backups/                  copies of eta.sqlite to go back to: <reason>-<time>-<version>.sqlite, its manifest (.json) and the config.json of that moment (.config.json). Before migrations, upgrades and restores (3 of each kept), and once a day while the host runs (`backup.auto`, `backup.keepDaily` copies, `backup.maxBytes` together; on, 7, 1 GB by default); `eta-host restore` lists them and puts one back; see `src/backups.ts`
   config.json               upstream settings (models, providers, etc.; maintained by the providers plugin)
   llm/                      state of the LLM gateway: auths/ credentials, models.json, config.yaml (CPA's config, including the Gemini key)
   unpacked/<name>-<content hash>/   files for the packaged host, unpacked on first use: cpa-…/ (CLIProxyAPI and cpa-launcher), daemon-…/ (the build for machines). Delete them and they are unpacked again; directories from old versions are cleaned up automatically

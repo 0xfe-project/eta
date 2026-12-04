@@ -39,6 +39,7 @@ export const USAGE = `Usage:
   eta-host install-service [flags]    run it with these flags at login, and now
   eta-host uninstall-service          remove that service; the data stays
   eta-host upgrade [version]          replace this file with a release (eta-host upgrade --help)
+  eta-host restore [backup --yes]     list the database backups, or put one back (eta-host restore --help)
   eta-host --version [--json]         print the build
   eta-host --help                     print this
 

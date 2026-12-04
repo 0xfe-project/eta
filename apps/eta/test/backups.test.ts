@@ -5,12 +5,13 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   backupBeforeMigrating,
   backupDatabase,
   DailyBackups,
   listBackups,
+  restoreBackup,
 } from "../src/backups";
 import {
   applyMigrations,
@@ -18,6 +19,8 @@ import {
   loadMigrations,
   openDatabase,
 } from "../src/db";
+import { openDiagnostics } from "../src/diagnostics/store";
+import { restoreCommand } from "../src/restore-command";
 import { SettingStore } from "../src/settings/store";
 import { tempDir } from "./support/host";
 
@@ -219,5 +222,134 @@ describe("daily backups", () => {
     expect(
       listBackups(dataDir).filter(({ reason }) => reason === "migration"),
     ).toHaveLength(1);
+  });
+});
+
+describe("restoring", () => {
+  /** A database that says `then`, backed up, and then says `now`. */
+  async function changed() {
+    const dataDir = await tempDir("eta-restore-");
+    const db = openDatabase(databasePath(dataDir));
+    applyMigrations(db, loadMigrations());
+    db.exec("CREATE TABLE said (value TEXT); INSERT INTO said VALUES ('then')");
+    db.close();
+    const backup = backupDatabase(dataDir, "daily", "1.0.0")!;
+    const again = openDatabase(databasePath(dataDir));
+    again.exec("UPDATE said SET value = 'now'");
+    again.close();
+    return { dataDir, backup };
+  }
+
+  const said = (path: string): unknown => {
+    const db = new Database(path, { readonly: true });
+    try {
+      return db.query<{ value: string }, []>("SELECT value FROM said").get()
+        ?.value;
+    } finally {
+      db.close();
+    }
+  };
+
+  const build = { version: "1.0.0", migrations: loadMigrations() };
+
+  it("puts the backup back and keeps what was there as a backup", async () => {
+    const { dataDir, backup } = await changed();
+    const done = restoreBackup(dataDir, backup.name, build);
+    expect(said(databasePath(dataDir))).toBe("then");
+    expect(done.kept).toMatchObject({ reason: "restore" });
+    expect(said(done.kept!.path)).toBe("now");
+    expect(done).toMatchObject({ keyChanged: false, ahead: false });
+  });
+
+  it("moves a database that cannot be read aside instead", async () => {
+    const { dataDir, backup } = await changed();
+    writeFileSync(databasePath(dataDir), "not a database at all, sixteen+");
+    const done = restoreBackup(dataDir, backup.name, build);
+    expect(done.kept).toBeUndefined();
+    expect(readFileSync(done.broken!, "utf8")).toBe(
+      "not a database at all, sixteen+",
+    );
+    expect(said(databasePath(dataDir))).toBe("then");
+  });
+
+  it("says when the backup was sealed under another key", async () => {
+    const { dataDir } = await changed();
+    writeFileSync(join(dataDir, "secret.key"), Buffer.alloc(32, 1));
+    const sealed = backupDatabase(dataDir, "daily", "1.0.0")!;
+    writeFileSync(join(dataDir, "secret.key"), Buffer.alloc(32, 2));
+    expect(restoreBackup(dataDir, sealed.name, build).keyChanged).toBe(true);
+  });
+
+  it("says when the backup is ahead of this build", async () => {
+    const { dataDir, backup } = await changed();
+    expect(
+      restoreBackup(dataDir, backup.name, { ...build, migrations: [] }).ahead,
+    ).toBe(true);
+  });
+
+  describe("from the command line", () => {
+    const quiet = () => {
+      const lines: string[] = [];
+      vi.spyOn(console, "log").mockImplementation((line: string) => {
+        lines.push(line);
+      });
+      vi.spyOn(console, "error").mockImplementation((line: string) => {
+        lines.push(line);
+      });
+      return lines;
+    };
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+    const none = () => Promise.resolve(undefined);
+
+    it("lists the backups", async () => {
+      const { dataDir, backup } = await changed();
+      const lines = quiet();
+      expect(await restoreCommand(["--json"], { dataDir, running: none })).toBe(
+        0,
+      );
+      expect(JSON.parse(lines[0]!)).toMatchObject([{ name: backup.name }]);
+    });
+
+    it("only says what it would do without --yes", async () => {
+      const { dataDir, backup } = await changed();
+      const lines = quiet();
+      expect(
+        await restoreCommand([backup.name], { dataDir, running: none }),
+      ).toBe(1);
+      expect(lines.join("\n")).toContain("Run again with --yes");
+      expect(said(databasePath(dataDir))).toBe("now");
+    });
+
+    it("leaves the database alone while a host runs on it", async () => {
+      const { dataDir, backup } = await changed();
+      const lines = quiet();
+      expect(
+        await restoreCommand([backup.name, "--yes"], {
+          dataDir,
+          running: () => Promise.resolve({}),
+        }),
+      ).toBe(1);
+      expect(lines.join("\n")).toContain("stop it first");
+      expect(said(databasePath(dataDir))).toBe("now");
+    });
+
+    it("restores, and the log says so", async () => {
+      const { dataDir, backup } = await changed();
+      quiet();
+      expect(
+        await restoreCommand([backup.name, "--yes"], {
+          dataDir,
+          running: none,
+        }),
+      ).toBe(0);
+      expect(said(databasePath(dataDir))).toBe("then");
+      const log = openDiagnostics(dataDir);
+      expect(log.logs({ search: "restored" }).entries).toMatchObject([
+        { level: "warn", attributes: { backup: backup.name } },
+      ]);
+      log.close();
+    });
   });
 });
