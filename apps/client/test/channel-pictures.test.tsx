@@ -43,3 +43,16 @@ test("a channel message with no picture, and an agent's reply, show no picture c
   expect(attachmentRequests(app).length).toBe(1);
   expect(app.shows("text:agent reply text")).toBe(true);
 });
+
+test("plugin messages render with the catalog name, or the ID after uninstall", async () => {
+  const app = await desktop();
+  expect(app.shows("text:Office Chat account")).toBe(true);
+  expect(app.shows("text:message from office")).toBe(true);
+  expect(app.shows("text:sample.legacy account")).toBe(true);
+  expect(app.shows("text:archived plugin message")).toBe(true);
+  expect(
+    app
+      .texts()
+      .some((text) => text.includes("member-7") || text.includes("member-8")),
+  ).toBe(false);
+});

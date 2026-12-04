@@ -1,6 +1,7 @@
 import type {
   ChannelLanguage,
   ChannelPlatform,
+  ChannelPlatformDescriptor,
   ChannelResults,
   ChannelView,
 } from "@eta/client-contracts";
@@ -32,16 +33,16 @@ import {
   canEnable,
   channelProblem,
   choiceOf,
+  configValue,
   DEFAULT_WEIXIN_BASE_URL,
   editProblem,
   groupOptions,
-  groupPrefix,
   languageLabel,
-  platformLabel,
-  platforms,
+  platformName,
   platformText,
   startLanguage,
   updateArgs,
+  useChannelPlatforms,
   withSender,
 } from "./model";
 import { WeixinConnect } from "./weixin-connect";
@@ -69,7 +70,12 @@ export function ChannelForm(props: {
       .list<ChannelView>("channels")
       .find((item) => item.id === channel?.id) ?? channel;
   const name = signal(channel?.name ?? "");
-  const platform = signal<ChannelPlatform>(channel?.platform ?? "telegram");
+  const platforms = useChannelPlatforms();
+  const platform = signal<ChannelPlatform>(
+    channel?.platform ?? platforms()[0]?.id ?? "",
+  );
+  const descriptor = () => platforms().find((item) => item.id === platform());
+  const config = signal<Record<string, string>>({});
   const token = signal("");
   const baseUrl = signal(channel?.baseUrl ?? "");
   const senders = signal<string[]>([...(channel?.allowedSenders ?? [])]);
@@ -93,6 +99,8 @@ export function ChannelForm(props: {
   const groups = () => groupOptions(host.conversations(), channel?.target);
   const enabled = () => wantsEnabled() && canEnable(senders());
   const reauth = () => live()?.status === "needs_reauth";
+  const guildsLabel = () =>
+    uiText(platform() === "discord" ? "channelGuilds" : "channelGuildsPlugin");
   const kinds = (): Kind[] =>
     channel ? ["group", "captain"] : ["new", "group", "captain"];
   const kindLabel = {
@@ -106,6 +114,7 @@ export function ChannelForm(props: {
     if (next === platform()) return;
     platform.set(next);
     token.set("");
+    config.set({});
     baseUrl.set("");
     senders.set([]);
     names.set({});
@@ -138,8 +147,9 @@ export function ChannelForm(props: {
     commitDraft();
   }
 
-  const edit = () => ({
-    platform: platform(),
+  const edit = (platform: ChannelPlatformDescriptor) => ({
+    platform,
+    config: config(),
     baseUrl: baseUrl(),
     name: name(),
     token: token(),
@@ -151,26 +161,34 @@ export function ChannelForm(props: {
     guilds: guilds(),
   });
   const blocked = () => {
+    const selected = descriptor();
+    if (!selected) return uiText("channelHintPluginMissing");
     const found = channel
-      ? editProblem(live()!, edit())
-      : addProblem({ ...edit(), enabled: enabled() });
+      ? editProblem(live()!, edit(selected))
+      : addProblem({ ...edit(selected), enabled: enabled() });
     return found ? uiText(found) : undefined;
   };
-  const ready = () =>
-    name().trim() !== "" &&
-    (channel
-      ? editProblem(live()!, edit()) === undefined
-      : addReady({ ...edit(), enabled: enabled() }));
+  const ready = () => {
+    const selected = descriptor();
+    return (
+      selected !== undefined &&
+      name().trim() !== "" &&
+      (channel
+        ? editProblem(live()!, edit(selected)) === undefined
+        : addReady({ ...edit(selected), enabled: enabled() }))
+    );
+  };
 
   async function save() {
-    if (busy() || !ready()) return;
+    const selected = descriptor();
+    if (!selected || busy() || !ready()) return;
     const list = commitDraft();
     if (!list) return;
     busy.set(true);
     problem.set("");
     try {
       if (channel) {
-        const args = updateArgs(live()!, { ...edit(), senders: list });
+        const args = updateArgs(live()!, { ...edit(selected), senders: list });
         if (args)
           await host.call<ChannelResults["update"]>("channels", "update", args);
       } else {
@@ -178,7 +196,7 @@ export function ChannelForm(props: {
           "channels",
           "add",
           addArgs({
-            ...edit(),
+            ...edit(selected),
             senders: list,
             enabled: enabled() && canEnable(list),
           }),
@@ -222,21 +240,21 @@ export function ChannelForm(props: {
             </Label>
             <If
               when={!channel}
-              else={<Label>{uiText(platformLabel[platform()])}</Label>}
+              else={<Label>{platformName(platform(), descriptor())}</Label>}
             >
               <ActionMenu
                 label={uiText("channelPlatform")}
-                value={uiText(platformLabel[platform()])}
+                value={platformName(platform(), descriptor())}
                 triggerStyle={{
                   height: props.phone ? control.touch : control.md,
                 }}
               >
-                <Each of={platforms} key={(item) => item}>
+                <Each of={platforms()} key={(item) => item.id}>
                   {(item) => (
                     <ActionItem
-                      label={uiText(platformLabel[item()])}
-                      checked={platform() === item()}
-                      onSelect={() => pickPlatform(item())}
+                      label={platformName(item().id, item())}
+                      checked={platform() === item().id}
+                      onSelect={() => pickPlatform(item().id)}
                     />
                   )}
                 </Each>
@@ -257,7 +275,7 @@ export function ChannelForm(props: {
           <FormField label={uiText("channelName")}>
             <Field
               label={uiText("channelName")}
-              placeholder={uiText(platformText.namePlaceholder[platform()])}
+              placeholder={uiText(platformText("namePlaceholder", platform()))}
               value={name()}
               compact
               autoFocus={!channel}
@@ -266,32 +284,56 @@ export function ChannelForm(props: {
               onSubmit={() => void save()}
             />
           </FormField>
-          <FormField
-            label={uiText("channelToken")}
-            hint={
-              channel?.tokenSet
-                ? uiText("channelTokenSaved")
-                : uiText(platformText.tokenHint[platform()])
-            }
-          >
-            <If when={reauth()}>
-              <WarningLine
-                text={uiText("channelTokenReauth", {
-                  platform: groupPrefix[platform()],
-                })}
-              />
-            </If>
-            <Field
+          <If when={descriptor() && descriptor()?.fields === undefined}>
+            <FormField
               label={uiText("channelToken")}
-              value={token()}
-              masked
-              compact
-              autoFocus={reauth()}
-              style={fieldStyle()}
-              onChange={token.set}
-              onSubmit={() => void save()}
-            />
-          </FormField>
+              hint={
+                channel?.tokenSet
+                  ? uiText("channelTokenSaved")
+                  : uiText(platformText("tokenHint", platform()))
+              }
+            >
+              <If when={reauth()}>
+                <WarningLine
+                  text={uiText("channelTokenReauth", {
+                    platform: platformName(platform(), descriptor()),
+                  })}
+                />
+              </If>
+              <Field
+                label={uiText("channelToken")}
+                value={token()}
+                masked
+                compact
+                autoFocus={reauth()}
+                style={fieldStyle()}
+                onChange={token.set}
+                onSubmit={() => void save()}
+              />
+            </FormField>
+          </If>
+          <Each of={descriptor()?.fields ?? []} key={(field) => field.key}>
+            {(field) => (
+              <FormField
+                label={field().label}
+                hint={uiText(
+                  channel ? "channelConfigKeep" : "channelConfigHint",
+                )}
+              >
+                <Field
+                  label={field().label}
+                  value={configValue(config(), field().key)}
+                  masked={field().secret === true}
+                  compact
+                  style={fieldStyle()}
+                  onChange={(value) =>
+                    config.set({ ...config(), [field().key]: value })
+                  }
+                  onSubmit={() => void save()}
+                />
+              </FormField>
+            )}
+          </Each>
           <If when={platform() === "weixin"}>
             <FormField
               label={uiText("channelBaseUrl")}
@@ -310,7 +352,7 @@ export function ChannelForm(props: {
           </If>
           <FormField
             label={uiText("channelSenders")}
-            hint={uiText(platformText.sendersHint[platform()])}
+            hint={uiText(platformText("sendersHint", platform()))}
             error={senderProblem() ? uiText(senderProblem()!) : undefined}
           >
             <Each of={senders()} key={(id) => id}>
@@ -349,7 +391,7 @@ export function ChannelForm(props: {
                           )
                         : id()
                     }
-                    value={names()[id()] ?? ""}
+                    value={configValue(names(), id())}
                     compact
                     style={fieldStyle()}
                     onChange={(value) =>
@@ -366,7 +408,9 @@ export function ChannelForm(props: {
             <View style={{ ...row, gap: space[8] }}>
               <Field
                 label={uiText("channelSenders")}
-                placeholder={uiText(platformText.senderPlaceholder[platform()])}
+                placeholder={uiText(
+                  platformText("senderPlaceholder", platform()),
+                )}
                 value={draft()}
                 compact
                 style={{ flex: 1, minWidth: 0, ...fieldStyle() }}
@@ -385,20 +429,22 @@ export function ChannelForm(props: {
               />
             </View>
           </FormField>
-          <If when={platform() === "discord"}>
+          <If when={descriptor()?.guilds}>
             <View style={{ gap: space[4] }}>
               <View style={{ ...row, gap: space[16] }}>
-                <Label style={{ flex: 1, minWidth: 0 }}>
-                  {uiText("channelGuilds")}
-                </Label>
+                <Label style={{ flex: 1, minWidth: 0 }}>{guildsLabel()}</Label>
                 <ToggleSwitch
-                  label={uiText("channelGuilds")}
+                  label={guildsLabel()}
                   checked={guilds()}
                   onChange={guilds.set}
                 />
               </View>
               <Label variant="small" tone="muted">
-                {uiText("channelGuildsHint")}
+                {uiText(
+                  platform() === "discord"
+                    ? "channelGuildsHint"
+                    : "channelGuildsHintPlugin",
+                )}
               </Label>
             </View>
           </If>
@@ -441,7 +487,7 @@ export function ChannelForm(props: {
             <If when={target().kind === "new"}>
               <Label variant="small" tone="muted">
                 {uiText("channelTargetNewHint", {
-                  platform: groupPrefix[platform()],
+                  platform: descriptor()?.label ?? platform(),
                   name: name().trim() || "…",
                 })}
               </Label>

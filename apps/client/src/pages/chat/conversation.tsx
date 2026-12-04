@@ -162,6 +162,8 @@ export function Conversation(props: {
   const model = signal("");
   const target = () => `conversations.${props.id}`;
   follow(target);
+  // Sender names and platform labels are needed even before Settings has been opened.
+  follow(() => "channels");
   const reloadArtifacts = follow(() => "artifacts");
   const info = () => host.section<ConversationInfo>(target(), "info");
   const summary = () => host.conversation(props.id);
