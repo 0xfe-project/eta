@@ -164,12 +164,12 @@ describe("over the wire", () => {
     await until(() => section<DatabaseCheck>("check")!.at !== null);
   });
 
-  it("runs on a database a newer build wrote, and says which migrations it does not carry", async () => {
+  it("runs on a database another build wrote, and says which migrations it does not carry", async () => {
     const dataDir = await tempDir("eta-ahead-");
     await (await testHost({ dataDir })).close();
     const db = openDatabase(databasePath(dataDir));
     db.query("INSERT INTO eta_migrations (id, applied_at) VALUES (?, ?)").run(
-      "9999-from-a-newer-build",
+      "9999-from-another-build",
       new Date().toISOString(),
     );
     db.close();
@@ -180,8 +180,8 @@ describe("over the wire", () => {
     });
     await until(() => section<DatabaseCheck>("check") !== undefined);
     expect(section<DatabaseCheck>("check")!.ahead).toEqual([
-      "9999-from-a-newer-build",
+      "9999-from-another-build",
     ]);
-    expect(warned.join("\n")).toContain("9999-from-a-newer-build");
+    expect(warned.join("\n")).toContain("9999-from-another-build");
   });
 });

@@ -39,7 +39,7 @@ import { createHost, Host } from "../../src/services/host";
 // text and fingerprint, pages with `before`, keeps header names only, and refuses what it cannot
 // use. The address picks the host: `.../old` has no diagnostics, `.../many` more than one page of
 // entries, `.../clean` no problems, `.../held` answers a search for "slow" only when told to,
-// `.../ahead` a database a newer build wrote.
+// `.../ahead` a database another build wrote.
 // "Log one more" writes an entry.
 
 const page = UrlScheme.url()?.split("/").at(-1);

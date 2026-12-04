@@ -168,8 +168,9 @@ function brokenReferences(db: Database): Set<string> {
 }
 
 /**
- * The migrations a migrated database has that are not among `migrations`: a newer build ran them.
- * This build reads and writes such a database as it would its own.
+ * The migrations a migrated database has that are not among `migrations`: another build ran them,
+ * a newer one or one from another branch. This build reads and writes such a database as it would
+ * its own.
  */
 export function migrationsAhead(
   db: Database,
