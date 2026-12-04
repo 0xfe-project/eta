@@ -52,6 +52,8 @@ export interface BackupSettings {
 export interface DatabaseCheck {
   /** When `quick_check` last said the database is whole; null before the first time. */
   at: number | null;
+  /** The migrations the database has that the host's build does not carry, when it has any. */
+  ahead?: string[];
 }
 
 /** What `check` answers. */

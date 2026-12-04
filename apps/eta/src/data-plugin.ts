@@ -31,6 +31,7 @@ import {
   setBackupSettings,
 } from "./backups";
 import { checkDatabaseIfDue, checkedAt, noteChecked } from "./database-failure";
+import { loadMigrations, migrationsAhead } from "./db";
 import { readMaintenance, startMaintenance } from "./maintenance";
 import { placesOf, revealPlace } from "./places";
 import { hostProgram } from "./program";
@@ -140,6 +141,7 @@ export function dataPlugin(deps: DataPluginDeps, applied: () => void) {
     "data",
     ({ wire }) => {
       const changed = () => wire.pushNow("data");
+      const ahead = migrationsAhead(db, loadMigrations());
       // Measuring walks the whole data directory, worktrees and all, so it is kept, and asked
       // for again only when someone does.
       let space: DataSpace | null = null;
@@ -160,7 +162,10 @@ export function dataPlugin(deps: DataPluginDeps, applied: () => void) {
         publish(wire, "data", {
           backups: (): DataBackups => backupsOf(dataDir),
           settings: (): BackupSettings => backupSettings(settings),
-          check: (): DatabaseCheck => ({ at: checkedAt(db) ?? null }),
+          check: (): DatabaseCheck => ({
+            at: checkedAt(db) ?? null,
+            ...(ahead.length === 0 ? {} : { ahead }),
+          }),
           space: (): DataSpace | null => space,
           worktrees: (): DataWorktrees | null => worktrees,
           walking: (): { files: number } | null =>
