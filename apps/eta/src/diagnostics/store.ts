@@ -15,6 +15,7 @@ import type {
   LogQuery,
   ProblemGroup,
 } from "@eta/client-contracts";
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
@@ -48,6 +49,13 @@ export interface LogInput {
   attributes?: DiagnosticAttributes | undefined;
 }
 
+/** What a running host notes of itself. */
+interface Alive {
+  pid: number;
+  at: number;
+  rss: number;
+}
+
 interface LogRow {
   id: number;
   at: number;
@@ -77,6 +85,7 @@ CREATE TABLE IF NOT EXISTS log (
 CREATE INDEX IF NOT EXISTS log_fingerprint ON log (fingerprint, id);
 CREATE INDEX IF NOT EXISTS log_at ON log (at);
 CREATE INDEX IF NOT EXISTS log_trace ON log (trace_id) WHERE trace_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
 const severity = (level: LogLevel): number => LOG_LEVELS.indexOf(level);
@@ -109,6 +118,8 @@ function fingerprintOf(
   return Bun.hash(`${level}\n${source}\n${shape}`).toString(36);
 }
 
+const iso = (at: number): string => new Date(at).toISOString();
+
 const clip = (text: string, max: number): string =>
   text.length > max ? `${text.slice(0, max)}…` : text;
 
@@ -139,6 +150,8 @@ export class DiagnosticsStore {
   #sincePrune = 0;
   #complained = false;
   #closed = false;
+  /** Which process is writing, while it has not said that it stops. */
+  #process: string | undefined;
 
   constructor(path: string, now: () => number = Date.now) {
     this.#now = now;
@@ -188,6 +201,70 @@ export class DiagnosticsStore {
           input.spanId ?? null,
           JSON.stringify(cleanAttributes(input.attributes ?? {}, secrets)),
         );
+    });
+  }
+
+  /**
+   * A host starts writing here. One before it that did not stop normally is an entry: a process that
+   * is killed says nothing itself.
+   */
+  begin(
+    crashReport: (pid: number, aliveAt: number) => string | undefined = () =>
+      undefined,
+  ): void {
+    this.#guard(() => {
+      const before = this.#meta("process");
+      this.#process = randomUUID();
+      this.#setMeta("process", this.#process);
+      if (before !== undefined) {
+        const last = this.#db
+          .query<{ at: number }, []>(
+            "SELECT at FROM log ORDER BY id DESC LIMIT 1",
+          )
+          .get();
+        const alive = this.#lastAlive();
+        const report =
+          alive === undefined ? undefined : crashReport(alive.pid, alive.at);
+        this.log({
+          level: "warn",
+          source: "host",
+          message: [
+            "the host before this one did not stop normally",
+            last === null
+              ? "it left no entries"
+              : `its last entry is from ${iso(last.at)}`,
+            ...(alive === undefined
+              ? []
+              : [`it was last alive at ${iso(alive.at)}`]),
+          ].join("; "),
+          attributes: {
+            ...(alive === undefined
+              ? {}
+              : { pid: alive.pid, rssMb: Math.round(alive.rss / 1024 / 1024) }),
+            ...(report === undefined ? {} : { crashReport: report }),
+          },
+        });
+      }
+    });
+  }
+
+  /** The host that began still runs. One row, written over. */
+  alive(rss: number): void {
+    this.#guard(() => {
+      if (this.#process === undefined) return;
+      const note: Alive = { pid: process.pid, at: this.#now(), rss };
+      this.#setMeta("alive", JSON.stringify(note));
+    });
+  }
+
+  /** The host that began stops, as it was told to. */
+  end(): void {
+    this.#guard(() => {
+      if (this.#process === undefined) return;
+      this.#db
+        .query("DELETE FROM meta WHERE key = 'process' AND value = ?")
+        .run(this.#process);
+      this.#process = undefined;
     });
   }
 
@@ -333,6 +410,27 @@ export class DiagnosticsStore {
       // What a stopping host, or one that failed to start, still says has to be kept.
     }
     return this.#knownSecrets;
+  }
+
+  #lastAlive(): Alive | undefined {
+    const note = this.#meta("alive");
+    return note === undefined ? undefined : (JSON.parse(note) as Alive);
+  }
+
+  #meta(key: string): string | undefined {
+    return this.#db
+      .query<{ value: string }, [string]>(
+        "SELECT value FROM meta WHERE key = ?",
+      )
+      .get(key)?.value;
+  }
+
+  #setMeta(key: string, value: string): void {
+    this.#db
+      .query(
+        "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+      )
+      .run(key, value);
   }
 
   #changed(): void {
