@@ -203,7 +203,7 @@ try {
     // nsh-extra has no build for it either, so Share is stubbed as unavailable.
     writeFileSync(
       join(staging, "src/pages/chat/artifacts/system-share.ts"),
-      `/** HarmonyOS has no nsh-extra build. Nothing shares there. */\nexport async function shareAvailable(): Promise<boolean> {\n  return false;\n}\nexport async function showShare(): Promise<{ action: "dismissed" }> {\n  return { action: "dismissed" };\n}\n`,
+      `/** HarmonyOS has no nsh-extra build. Nothing shares there. */\nexport async function shareAvailable(): Promise<boolean> {\n  return false;\n}\nexport async function showShare(content: { title: string; files: string[] }): Promise<{ action: "dismissed" }> {\n  return { action: "dismissed" };\n}\n`,
     );
     const harmonyosLock = join(cwd, "harmonyos.nsh.lock");
     if (existsSync(harmonyosLock))

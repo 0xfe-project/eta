@@ -21,7 +21,10 @@ runs:
         # Pinned to v0.8.0: the release that moved Share into nsh-extra
         # (nsh add nsh-extra --features share, longbridge/nsh#3529) and put the
         # native WebSocket behind the websocket feature (longbridge/nsh#3222).
-        # apps/client/nsh.json declares that feature and the nsh-extra module.
+        # apps/client/nsh.json declares that feature and the nsh-extra module: none of it
+        # carries a version, and neither does the wasm-bindgen CLI nsh 0.8 names (0.2.129) —
+        # setup-nsh installs it for the jobs that ask, its version following this pin, and the
+        # Dockerfile installs it on its own.
         url="https://github.com/longbridge/nsh/releases/download/v0.8.0/$archive"
         curl --fail --silent --show-error --location --retry 3 --output "$archive" "$url"
         curl --fail --silent --show-error --location --retry 3 --output checksum "$url.sha256"
