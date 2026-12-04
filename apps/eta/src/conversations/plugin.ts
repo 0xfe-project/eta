@@ -358,11 +358,13 @@ export function conversationsPlugin(
             throw new Error("conversations.search needs query");
           const cursor = args.optionalString("cursor");
           const limit = args.optionalInteger("limit");
+          const snippetBefore = args.optionalInteger("snippetBefore");
           return {
             result: deps.search.search({
               query,
               ...(cursor === undefined ? {} : { cursor }),
               ...(limit === undefined ? {} : { limit }),
+              ...(snippetBefore === undefined ? {} : { snippetBefore }),
             }),
           };
         }),

@@ -4,6 +4,11 @@ export interface SearchArgs {
   query: string;
   cursor?: string;
   limit?: number;
+  /**
+   * How many code points of the message a snippet keeps before the hit: 0 to 30, 30 when absent.
+   * A narrow row asks for fewer, so the hit is in its first part and is not cut off at its end.
+   */
+  snippetBefore?: number;
 }
 
 export interface SearchHit {
@@ -14,7 +19,16 @@ export interface SearchHit {
   agentId?: string;
   createdAt: number;
   archived: boolean;
-  snippet: { text: string; before: boolean; after: boolean };
+  snippet: {
+    text: string;
+    before: boolean;
+    after: boolean;
+    /**
+     * Where the hit is in `text`, as [start, end) UTF-16 offsets: the text the query matched,
+     * folded as the host folds it. Absent from a host older than it.
+     */
+    match?: [number, number];
+  };
 }
 
 export interface SearchResult {
