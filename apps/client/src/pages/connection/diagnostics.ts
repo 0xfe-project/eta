@@ -37,15 +37,19 @@ function stoppedAtDatabase(text: string): HostDatabaseFailure | undefined {
 }
 
 /**
- * How the host said to run it, when that reads as a path and nothing else: it is shown as a
- * command to paste, and what answers at an address is not always the host. Words of path
- * characters or in single quotes, with `HOME=` before them when the host has another home.
+ * How the host said to run it, when that is the path of an `eta-host` and nothing else: it is
+ * shown as a command to paste, and what answers at an address is not always the host. One word
+ * of path characters or in single quotes, with `HOME=` before it when the host has another home.
  */
 function plainProgram(program: unknown): string | undefined {
-  const word = String.raw`(?:[\w@%+=:,./~\\-]+|'[^']*')`;
+  const path = String.raw`[\w@%+=:,./~\\-]*`;
+  const word = (end: string) => `(?:${path}${end}|'[^']*${end}')`;
   return typeof program === "string" &&
     program.length <= 400 &&
-    new RegExp(`^${word}(?: ${word})*$`, "u").test(program)
+    new RegExp(
+      `^(?:HOME=${word("")} )?${word(String.raw`eta-host(?:\.exe)?`)}$`,
+      "u",
+    ).test(program)
     ? program
     : undefined;
 }

