@@ -15,10 +15,11 @@ import { emptyStyle, SectionHeader } from "../section";
 import { DataPage } from "./data";
 import { ExportPage } from "./export";
 import { LogsPage, useLogs } from "./logs";
+import { OverviewPage } from "./overview";
 import { ProblemsPage } from "./problems";
 import { RunsPage, RunTimeline, useRuns } from "./runs";
 
-type Tab = "logs" | "problems" | "runs" | "export" | "data";
+type Tab = "overview" | "logs" | "problems" | "runs" | "export" | "data";
 
 /** A page that keeps what it shows while another is in its place. */
 const shownIf = (shown: boolean): ViewStyle => ({
@@ -76,7 +77,7 @@ export function DiagnosticsSettings(props: {
 function Diagnostics(props: { layout: Layout; onBack: () => void }) {
   const host = useHost();
   const text = useText();
-  const tab = signal<Tab>("logs");
+  const tab = signal<Tab>("overview");
   /** The run whose timeline is open, over whichever list it was opened from. */
   const run = signal<string | undefined>(undefined);
   const clearing = signal(false);
@@ -189,6 +190,7 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
         </SectionHeader>
         <Tabs<Tab>
           options={[
+            { value: "overview", label: uiText("diagnosticsOverview") },
             { value: "logs", label: uiText("diagnosticsLogs") },
             { value: "problems", label: uiText("diagnosticsProblems") },
             { value: "runs", label: uiText("diagnosticsRuns") },
@@ -201,6 +203,9 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
           stretch={phone()}
           onChange={(next) => tab.set(next)}
         />
+        <If when={tab() === "overview"}>
+          <OverviewPage status={status()} onOpen={(next) => tab.set(next)} />
+        </If>
         <View style={shownIf(tab() === "logs")}>
           <LogsPage
             logs={logs}
