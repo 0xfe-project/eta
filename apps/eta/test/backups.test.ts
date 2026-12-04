@@ -4,8 +4,10 @@ import { Buffer } from "node:buffer";
 import {
   appendFileSync,
   existsSync,
+  readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { mkdir } from "node:fs/promises";
@@ -16,9 +18,11 @@ import {
   backupBeforeMigrating,
   backupDatabase,
   backupFailure,
+  copyBackups,
   DailyBackups,
   listBackups,
   restoreBackup,
+  setBackupSettings,
 } from "../src/backups";
 import {
   applyMigrations,
@@ -268,6 +272,83 @@ describe("daily backups", () => {
   });
 });
 
+describe("copies to another folder", () => {
+  const HOUR = 60 * 60 * 1000;
+
+  /** Daily backups that are also copied to a folder outside the data directory. */
+  async function copied(settings: Record<string, unknown> = {}) {
+    const { dataDir, db } = await migrated();
+    const folder = await tempDir("eta-copies-");
+    const store = new SettingStore(db);
+    for (const [key, value] of Object.entries(settings)) store.set(key, value);
+    setBackupSettings(store, { copyTo: folder }, dataDir);
+    let now = Date.UTC(2026, 11, 1, 9);
+    const backups = new DailyBackups({
+      dataDir,
+      settings: store,
+      version: "1.0.0",
+      timer: false,
+      now: () => now,
+    });
+    /** A look `hours` on, and the copying it started done. */
+    const after = async (hours: number) => {
+      now += hours * HOUR;
+      const made = backups.look();
+      await copyBackups(dataDir, store);
+      return made;
+    };
+    const inFolder = () => readdirSync(folder).sort();
+    return { dataDir, folder, store, after, inFolder };
+  }
+
+  it("get the daily backups with their manifests, and not the ones made before a change", async () => {
+    const { dataDir, after, inFolder } = await copied();
+    backupDatabase(dataDir, "migration", "1.0.0");
+    const made = (await after(0))!;
+    expect(inFolder()).toEqual([
+      made.name.replace(/sqlite$/, "json"),
+      made.name,
+    ]);
+  });
+
+  it("lose what this host no longer keeps, and keep what something else put there", async () => {
+    const { folder, after, inFolder } = await copied({ "backup.keepDaily": 1 });
+    const others = "daily-20261101T090000Z-0.9.0.sqlite";
+    writeFileSync(join(folder, others), "another computer's");
+    await after(0);
+    const newest = (await after(24))!;
+    expect(inFolder()).toEqual([
+      others,
+      newest.name.replace(/sqlite$/, "json"),
+      newest.name,
+    ]);
+  });
+
+  it("fail without failing the backup while the folder is away, and catch up when it is back", async () => {
+    const { folder, store, after, inFolder } = await copied();
+    renameSync(folder, `${folder}.away`);
+    const made = (await after(0))!;
+    expect(made).toMatchObject({ reason: "daily", check: "ok" });
+    expect(backupFailure(store, "copy")).toMatchObject({
+      message: expect.stringContaining("ENOENT"),
+    });
+    renameSync(`${folder}.away`, folder);
+    await after(1);
+    expect(inFolder()).toContain(made.name);
+    expect(backupFailure(store, "copy")).toBeNull();
+  });
+
+  it("go only to a folder that is there, by its full path, outside the data directory", async () => {
+    const { dataDir, db } = await migrated();
+    const store = new SettingStore(db);
+    const to = (copyTo: string) => () =>
+      setBackupSettings(store, { copyTo }, dataDir);
+    expect(to(join(dataDir, "backups"))).toThrow(/inside the data directory/);
+    expect(to("copies")).toThrow(/not a full path/);
+    expect(to(join(dataDir, "..", "nowhere-at-all"))).toThrow(/ENOENT/);
+  });
+});
+
 describe("restoring", () => {
   /** A database that says `then`, backed up, and then says `now`. */
   async function changed() {
@@ -329,6 +410,14 @@ describe("restoring", () => {
     writeFileSync(join(dataDir, "secret.key"), Buffer.alloc(32, 1));
     const sealed = backupDatabase(dataDir, "daily", "1.0.0")!;
     writeFileSync(join(dataDir, "secret.key"), Buffer.alloc(32, 2));
+    expect(restoreBackup(dataDir, sealed.name, build).keyChanged).toBe(true);
+  });
+
+  it("says so when the data directory has no key, as on another computer", async () => {
+    const { dataDir } = await changed();
+    writeFileSync(join(dataDir, "secret.key"), Buffer.alloc(32, 1));
+    const sealed = backupDatabase(dataDir, "daily", "1.0.0")!;
+    rmSync(join(dataDir, "secret.key"));
     expect(restoreBackup(dataDir, sealed.name, build).keyChanged).toBe(true);
   });
 

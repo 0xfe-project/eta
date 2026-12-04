@@ -42,6 +42,8 @@ export interface DataBackups {
   resets: ResetView[];
   /** The last daily backup that failed, until one succeeds; absent from a host older than this. */
   failed?: BackupFailure | null;
+  /** The last copy to the `copyTo` folder that failed, until all are there. */
+  copyFailed?: BackupFailure | null;
 }
 
 export interface BackupFailure {
@@ -57,6 +59,11 @@ export interface BackupSettings {
   keepDaily: number;
   /** What the daily backups may take together; null is no limit. */
   maxBytes: number | null;
+  /**
+   * A folder on the host's computer that also gets the daily backups and the ones the user made;
+   * null is none. Absent from a host older than this.
+   */
+  copyTo?: string | null;
 }
 
 /** The `check` section. */

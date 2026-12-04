@@ -112,6 +112,7 @@ describe("over the wire", () => {
       auto: true,
       keepDaily: 7,
       maxBytes: 1024 * 1024 * 1024,
+      copyTo: null,
     });
     await w.client.call("data", "setSettings", {
       auto: false,
@@ -123,6 +124,7 @@ describe("over the wire", () => {
       auto: false,
       keepDaily: 14,
       maxBytes: null,
+      copyTo: null,
     });
     await expect(
       w.client.call("data", "setSettings", { keepDaily: 0 }),
