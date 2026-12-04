@@ -39,6 +39,8 @@ function damage(dataDir: string): void {
   );
   const insert = db.prepare("INSERT INTO filler (v) VALUES (?)");
   for (let i = 0; i < 2000; i++) insert.run(`value ${i} ${"x".repeat(50)}`);
+  // A statement left open keeps the file open past `close()`, and Windows will not delete it.
+  insert.finalize();
   db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   db.close();
   const size = statSync(databasePath(dataDir)).size;
