@@ -24,6 +24,7 @@ import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
   backupDatabase,
+  backupFailure,
   backupSettings,
   keyFingerprint,
   listBackups,
@@ -109,16 +110,26 @@ async function worktreesOf(
   };
 }
 
-function backupsOf(dataDir: string): DataBackups {
+function backupsOf(
+  dataDir: string,
+  settings: Pick<SettingStore, "get">,
+): DataBackups {
   const key = keyFingerprint(dataDir);
   return {
     backups: listBackups(dataDir).map(
-      ({ path: _path, key: theirs, mark: _mark, ...backup }): BackupView => ({
+      ({
+        path: _path,
+        key: theirs,
+        mark: _mark,
+        sha256: _sha256,
+        ...backup
+      }): BackupView => ({
         ...backup,
         sameKey: key === null || theirs === null ? null : key === theirs,
       }),
     ),
     resets: listResets(dataDir).map(({ path: _path, ...reset }) => reset),
+    failed: backupFailure(settings),
   };
 }
 
@@ -158,7 +169,7 @@ export function dataPlugin(deps: DataPluginDeps, applied: () => void) {
           }));
       const offs = [
         publish(wire, "data", {
-          backups: (): DataBackups => backupsOf(dataDir),
+          backups: (): DataBackups => backupsOf(dataDir, settings),
           settings: (): BackupSettings => backupSettings(settings),
           check: (): DatabaseCheck => ({ at: checkedAt(db) ?? null }),
           space: (): DataSpace | null => space,

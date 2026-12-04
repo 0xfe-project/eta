@@ -3,24 +3,33 @@
  *
  * `VACUUM INTO` writes one consistent file, with the write-ahead log folded in, even under a
  * running host, and every copy is checked before anything depends on it. Beside each one: a
- * manifest (`.json`) that says what it is, and the `config.json` of that moment (`.config.json`).
+ * manifest (`.json`) that says what it is, with the hash its file is read against later, and the
+ * `config.json` of that moment (`.config.json`).
  * `secret.key` stays where it is: the manifest keeps its fingerprint, so that a restore can tell
  * whether the values sealed in the copy still open.
  *
  * Each reason keeps its own newest few. A file of any other name is not ours to touch.
  */
-import type { BackupReason, BackupSettings } from "@eta/client-contracts";
+import type {
+  BackupFailure,
+  BackupReason,
+  BackupSettings,
+} from "@eta/client-contracts";
 import type { DatabaseMark } from "./database-mark";
 import type { Migration } from "./db";
 import type { SettingStore } from "./settings/store";
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  closeSync,
   copyFileSync,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   renameSync,
   rmSync,
   statSync,
@@ -114,8 +123,12 @@ export interface Backup {
   /** The last migration the copy has; null when its manifest is missing. */
   migration: string | null;
   bytes: number;
-  /** What `PRAGMA quick_check` said of the copy; null when its manifest is missing. */
+  /** `ok`, or what is wrong with the file; null when its manifest is missing. */
   check: string | null;
+  /** When the file was last read and found as `check` says; null when it never was. */
+  checkedAt: number | null;
+  /** The file's SHA-256 when it passed its check; null when an older host made it. */
+  sha256: string | null;
   /** The fingerprint of `secret.key` when it was made; null when there was none. */
   key: string | null;
   /** The database's mark (`database-mark.ts`); null when it had none or the manifest says none. */
@@ -167,6 +180,60 @@ function checkDatabase(path: string): string {
   } finally {
     db.close();
   }
+}
+
+/** The SHA-256 of a file, read a piece at a time: a backup is as big as the database. */
+function hashOf(path: string): string {
+  const hash = createHash("sha256");
+  const piece = Buffer.allocUnsafe(1024 * 1024);
+  const file = openSync(path, "r");
+  try {
+    let read = readSync(file, piece);
+    while (read > 0) {
+      hash.update(piece.subarray(0, read));
+      read = readSync(file, piece);
+    }
+  } finally {
+    closeSync(file);
+  }
+  return hash.digest("hex");
+}
+
+/**
+ * Read a backup's file again: `ok`, or what is wrong with it. A file whose hash is the one it had
+ * when it passed its check is the same file; one without a hash is checked as a database.
+ */
+function readBackup(backup: Pick<Backup, "path" | "sha256">): string {
+  try {
+    if (backup.sha256 !== null)
+      return hashOf(backup.path) === backup.sha256
+        ? "ok"
+        : "the file changed after the backup was made";
+    return checkDatabase(backup.path);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/** Read a backup's file again and note in its manifest what was found, and when. */
+export function verifyBackup(backup: Backup, now: number): Backup {
+  const check = readBackup(backup);
+  const { name, path, ...manifest } = backup;
+  const verified: Manifest = {
+    ...manifest,
+    check,
+    checkedAt: now,
+    // An older host's copy is read against this hash from now on.
+    sha256: backup.sha256 ?? (check === "ok" ? hashOf(path) : null),
+  };
+  writeManifest(path, verified);
+  return { name, path, ...verified };
+}
+
+function writeManifest(path: string, manifest: Manifest): void {
+  writeFileSync(manifestPath(path), `${JSON.stringify(manifest, null, 2)}\n`, {
+    mode: 0o600,
+  });
 }
 
 /** The migrations that have run on `db`; none when it has never been migrated. */
@@ -231,12 +298,12 @@ export function backupDatabase(
     migration,
     bytes: statSync(path).size,
     check,
+    checkedAt: at.getTime(),
+    sha256: hashOf(path),
     key: keyFingerprint(dataDir),
     mark,
   };
-  writeFileSync(manifestPath(path), `${JSON.stringify(manifest, null, 2)}\n`, {
-    mode: 0o600,
-  });
+  writeManifest(path, manifest);
   const config = join(dataDir, "config.json");
   if (existsSync(config)) {
     copyFileSync(config, configPath(path));
@@ -270,6 +337,8 @@ export function listBackups(dataDir: string): Backup[] {
         migration: null,
         bytes: statSync(path).size,
         check: null,
+        checkedAt: null,
+        sha256: null,
         key: null,
         mark: null,
       };
@@ -323,10 +392,10 @@ export function restoreBackup(
 ): Restored {
   const restored = listBackups(dataDir).find((one) => one.name === name);
   if (restored === undefined) throw new Error(`there is no backup ${name}`);
-  const check = checkDatabase(restored.path);
+  const now = new Date();
+  const { check } = verifyBackup(restored, now.getTime());
   if (check !== "ok")
     throw new Error(`the backup ${name} is damaged: ${check}`);
-  const now = new Date();
   let kept: Backup | undefined;
   let broken: string | undefined;
   try {
@@ -376,6 +445,19 @@ export function backupBeforeMigrating(
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
+/** How long a backup goes before its file is read again. */
+const VERIFY_EVERY = 7 * DAY;
+const FAILED_SETTING = "backup.failed";
+
+/** The last daily backup that failed, until one succeeds. */
+export function backupFailure(
+  settings: Pick<SettingStore, "get">,
+): BackupFailure | null {
+  const failed = settings.get(FAILED_SETTING) as Partial<BackupFailure> | null;
+  return typeof failed?.at === "number" && typeof failed.message === "string"
+    ? { at: failed.at, message: failed.message }
+    : null;
+}
 /** The first look waits for the host to be up: a start is not held up by a copy. */
 const FIRST_LOOK = 60 * 1000;
 
@@ -391,7 +473,8 @@ interface DailyBackupsDeps {
 
 /**
  * A copy a day while the host runs: looked at a minute after the start and every hour, made when
- * the newest is a day old. The settings are read on every look.
+ * the newest is a day old. The settings are read on every look. Each look also reads one backup's
+ * file again, the one longest unread, so that a copy that went bad is known before it is needed.
  */
 export class DailyBackups {
   readonly #deps: DailyBackupsDeps;
@@ -417,13 +500,41 @@ export class DailyBackups {
 
   /** Back up if a day has gone by, then keep what the settings allow. The copy it made, if any. */
   look(): Backup | undefined {
+    const now = this.#deps.now?.() ?? Date.now();
+    try {
+      return this.#backUp(now);
+    } finally {
+      this.#verifyOne(now);
+    }
+  }
+
+  #verifyOne(now: number): void {
+    try {
+      const due = listBackups(this.#deps.dataDir)
+        .filter(
+          (one) =>
+            (one.check === null || one.check === "ok") &&
+            now - (one.checkedAt ?? 0) >= VERIFY_EVERY,
+        )
+        .sort((a, b) => (a.checkedAt ?? 0) - (b.checkedAt ?? 0))[0];
+      if (due === undefined) return;
+      const { check } = verifyBackup(due, now);
+      if (check !== "ok")
+        this.#deps.warn?.(`[eta] the backup ${due.name} is damaged: ${check}`);
+    } catch (error) {
+      this.#deps.warn?.(
+        `[eta] the backups could not be verified: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  #backUp(now: number): Backup | undefined {
     const { dataDir, version } = this.#deps;
     const settings = backupSettings(this.#deps.settings);
     if (!settings.auto) return undefined;
-    const now = this.#deps.now?.() ?? Date.now();
-    const newest = listBackups(dataDir).find((one) => one.reason === "daily");
-    if (newest !== undefined && now - newest.at < DAY) return undefined;
     try {
+      const newest = listBackups(dataDir).find((one) => one.reason === "daily");
+      if (newest !== undefined && now - newest.at < DAY) return undefined;
       const made = backupDatabase(
         dataDir,
         "daily",
@@ -433,6 +544,8 @@ export class DailyBackups {
       );
       // The copy read every page and passed its check: the database is whole as of now.
       if (made !== undefined) noteChecked(this.#deps.settings, now);
+      if (backupFailure(this.#deps.settings) !== null)
+        this.#deps.settings.set(FAILED_SETTING, null);
       if (settings.maxBytes !== null) {
         let total = 0;
         for (const [index, one] of listBackups(dataDir)
@@ -445,9 +558,9 @@ export class DailyBackups {
       }
       return made;
     } catch (error) {
-      this.#deps.warn?.(
-        `[eta] the daily database backup failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      const message = error instanceof Error ? error.message : String(error);
+      this.#deps.settings.set(FAILED_SETTING, { at: now, message });
+      this.#deps.warn?.(`[eta] the daily database backup failed: ${message}`);
       return undefined;
     }
   }

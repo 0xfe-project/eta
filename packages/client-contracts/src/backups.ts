@@ -18,8 +18,10 @@ export interface BackupView {
   /** The last migration it has; null when an older host made it. */
   migration: string | null;
   bytes: number;
-  /** What `PRAGMA quick_check` said of it; null when an older host made it. */
+  /** `ok`, or what is wrong with its file; null when an older host made it and none has read it. */
   check: string | null;
+  /** When its file was last read and found as `check` says; absent from a host older than this. */
+  checkedAt?: number | null;
   /** Whether what it sealed opens under this host's key; null when that is not known. */
   sameKey: boolean | null;
 }
@@ -38,6 +40,15 @@ export interface ResetView {
 export interface DataBackups {
   backups: BackupView[];
   resets: ResetView[];
+  /** The last daily backup that failed, until one succeeds; absent from a host older than this. */
+  failed?: BackupFailure | null;
+}
+
+export interface BackupFailure {
+  /** Epoch milliseconds. */
+  at: number;
+  /** The error as the host had it. */
+  message: string;
 }
 
 /** The `settings` section: the daily backups. */
