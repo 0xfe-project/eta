@@ -18,6 +18,8 @@ import { MachineField } from "./machine-field";
 /** The name field, and the runtime menu: wide enough for a name and its reason on one line. */
 const nameWidth = 200;
 const runtimeMenuWidth = 260;
+/** A runtime's model menu: wide enough for a long name and its provider on one line. */
+const modelMenuWidth = 336;
 
 const agentNameLimit = 100;
 export function AgentGeneral(props: {
@@ -265,6 +267,7 @@ export function AgentGeneral(props: {
             >
               <ActionMenu
                 label={uiText("model")}
+                popupWidth={modelMenuWidth}
                 value={
                   external()?.models.find(
                     (entry) => `${runtime()}:${entry.id}` === model(),
@@ -276,6 +279,7 @@ export function AgentGeneral(props: {
               >
                 <ActionItem
                   label={uiText("runtimeDefault")}
+                  lines={1}
                   checked={!model()}
                   onSelect={() => chooseModel("")}
                 />
@@ -283,6 +287,7 @@ export function AgentGeneral(props: {
                   {(entry) => (
                     <ActionItem
                       label={entry().name}
+                      lines={1}
                       checked={`${runtime()}:${entry().id}` === model()}
                       onSelect={() => chooseModel(`${runtime()}:${entry().id}`)}
                     />

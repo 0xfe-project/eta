@@ -10,6 +10,10 @@ import type { MotionFrom } from "../components/motion";
 import type { Flavor, PaletteId } from "../components/palettes";
 import type { Page } from "../navigation/routes";
 import type { MessageAnchor } from "../pages/chat/history-window";
+import type {
+  OnboardingFlow,
+  OnboardingStep,
+} from "../pages/onboarding/record";
 import type { PluginsTab } from "../pages/plugins/plugins";
 import type { ChatWidth, Theme } from "../pages/settings/appearance";
 import type { SettingsSection } from "../pages/settings/overview";
@@ -45,6 +49,12 @@ import { More } from "../pages/more";
 import { NewConversation } from "../pages/new-conversation";
 import { Onboard } from "../pages/onboarding";
 import { PhoneHostSetup } from "../pages/onboarding/phone-host-setup";
+import {
+  fullOnboarding,
+  onboardingSteps,
+  readOnboarded,
+  saveOnboarded,
+} from "../pages/onboarding/record";
 import { Plugins } from "../pages/plugins/plugins";
 import { Routines } from "../pages/routines/routines";
 import { Settings } from "../pages/settings/settings";
@@ -57,6 +67,7 @@ import {
   TemplateGallery,
 } from "../pages/templates/gallery";
 import { requestedTemplate } from "../pages/templates/link";
+import { UsagePage } from "../pages/usage/usage-page";
 import { follow, useHost } from "../services/host";
 import { dismissTop, topDismissable } from "../ui/behaviors";
 import { backAction } from "./back";
@@ -121,13 +132,7 @@ export function Workspace(props: {
   }
   const desktopRail = () => props.layout === "desktop" && collapsed();
   const narrowChat = () => desktopRail() && props.chatWidth === "standard";
-  const settings = signal<SettingsSection | undefined>(
-    start.page === "settings"
-      ? start.update
-        ? "Update"
-        : "Agents"
-      : undefined,
-  );
+  const settings = signal<SettingsSection | undefined>(start.settings);
   const conversationWidth = () =>
     props.chatWidth === "extra-narrow"
       ? 600
@@ -223,8 +228,20 @@ export function Workspace(props: {
     templateGallery.set(id);
   });
   const newTask = signal(false);
-  const setup = signal(start.page === "onboard");
+  /** The onboarding when it is open: the steps it asks, and whether it opens on the welcome. */
+  const setup = signal<OnboardingFlow | undefined>(
+    start.page === "onboard" ? fullOnboarding : undefined,
+  );
+  /** The onboarding steps this device has been through; null until read. */
+  const onboarded = signal<OnboardingStep[] | undefined | null>(null);
+  void readOnboarded().then(onboarded.set);
   let checkedSetup = false;
+  /** Leaves the onboarding, finished or skipped: it does not open by itself again. */
+  function leaveSetup() {
+    saveOnboarded();
+    setup.set(undefined);
+    link("chat");
+  }
   const models = useModels();
   const phoneTabs = () => phone() && !keyboardShown();
   const localDismissedPhoneSetup = signal<string | undefined>(undefined);
@@ -272,8 +289,8 @@ export function Workspace(props: {
             ? "chat"
             : next.page,
         );
-        setup.set(next.page === "onboard");
-        settings.set(next.page === "settings" ? "Agents" : undefined);
+        setup.set(next.page === "onboard" ? fullOnboarding : undefined);
+        settings.set(next.settings);
         conversation.set(next.conversation);
         showConversation(Boolean(next.conversation));
       }),
@@ -291,7 +308,7 @@ export function Workspace(props: {
           phone: phone(),
           page: page(),
           conversation: mobileOpen(),
-          onboarding: setup(),
+          onboarding: Boolean(setup()),
         });
         switch (action.kind) {
           case "dismiss-overlay":
@@ -307,8 +324,7 @@ export function Workspace(props: {
             back();
             break;
           case "leave-onboarding":
-            setup.set(false);
-            link("chat");
+            leaveSetup();
             break;
           case "exit-app":
             BackHandler.exitApp();
@@ -452,20 +468,34 @@ export function Workspace(props: {
     (page() === "captain" || !phone() || mobileOpen() || chatPush.leaving());
   effect(() => {
     const providers = host.section<ProvidersView>("providers", "config");
+    const record = onboarded();
     if (
       !checkedSetup &&
+      record !== null &&
       providers &&
       host.state().targets.agents &&
+      (!host.can("llm.refresh") || host.state().targets.llm) &&
       host.state().status === "open"
     ) {
       checkedSetup = true;
-      if (
-        start.page === "chat" &&
-        !phone() &&
-        !host.people().length &&
-        !host.conversations().some((item) => item.kind === "group")
-      )
-        setup.set(true);
+      const agentsSetUp =
+        host.people().length > 0 ||
+        host.conversations().some((item) => item.kind === "group");
+      const missing: Record<OnboardingStep, boolean> = {
+        model: !models().length,
+        agents: !agentsSetUp,
+      };
+      // A version that kept no record opened its onboarding only on a host without agents or
+      // groups: a host that has them went through every step there is.
+      const handled = record ?? (agentsSetUp ? onboardingSteps : []);
+      const pending = onboardingSteps.filter(
+        (step) => !handled.includes(step) && missing[step],
+      );
+      if (start.page === "chat" && !phone() && pending.length)
+        setup.set({
+          steps: pending,
+          welcome: pending.length === onboardingSteps.length,
+        });
     }
     const all = host.conversations();
     if (
@@ -729,6 +759,20 @@ export function Workspace(props: {
               }
             />
           </If>
+          <If when={page() === "usage"}>
+            <UsagePage
+              layout={props.layout}
+              onOpenModelServices={() => showSettings("Model services")}
+              onBack={
+                phone()
+                  ? () => {
+                      navigate("more");
+                      step("start");
+                    }
+                  : undefined
+              }
+            />
+          </If>
           <If when={page() === "pending"}>
             <Pending
               layout={props.layout}
@@ -759,13 +803,14 @@ export function Workspace(props: {
         />
       </If>
       <If when={setup()}>
-        <Onboard
-          phone={phone()}
-          onClose={() => {
-            setup.set(false);
-            link("chat");
-          }}
-        />
+        {(flow) => (
+          <Onboard
+            phone={phone()}
+            steps={flow().steps}
+            welcome={flow().welcome}
+            onClose={leaveSetup}
+          />
+        )}
       </If>
       <If
         when={

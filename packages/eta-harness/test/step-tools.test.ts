@@ -8,14 +8,14 @@
  */
 import { SessionLog } from "@eta/core/session";
 import { MemoryStorage } from "@eta/core/storage";
-import { fakeModels } from "@eta/core/testing";
+import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { describe, expect, it } from "vitest";
 import { openSession } from "../src/open";
 import { journaledKernel } from "../src/testing";
 import { createStepTools } from "../src/tools/tasks";
 import { toKernelTool } from "../src/tools/tool";
 
-const _userMsg = (text: string) => ({
+const userMsg = (text: string) => ({
   role: "user" as const,
   content: [{ type: "text" as const, text }],
   timestamp: 0,
@@ -57,12 +57,14 @@ describe("step tools", () => {
     );
     expect(textOf(created)).toContain("Created t1.");
     expect(textOf(created)).toContain("Updated steps.");
+    expect(textOf(created)).not.toContain("<current_steps>");
     const second = await tools.execute(
       "create_step",
       { content: "then ship it", deps: ["t1"] },
       call,
     );
     expect(textOf(second)).toContain("Created t2.");
+    expect(textOf(second)).not.toContain("<current_steps>");
 
     const listed = textOf(await tools.execute("list_steps", {}, call));
     expect(listed).toContain("<current_steps>");
@@ -72,9 +74,90 @@ describe("step tools", () => {
     const one = textOf(await tools.execute("get_step", { id: "t2" }, call));
     expect(one).toContain('"dependsOn":["t1"]');
 
-    await tools.execute("update_step", { id: "t1", status: "completed" }, call);
+    const updated = await tools.execute(
+      "update_step",
+      { id: "t1", status: "completed" },
+      call,
+    );
+    expect(textOf(updated)).toContain("Updated t1.");
+    expect(textOf(updated)).not.toContain("<current_steps>");
     const after = textOf(await tools.execute("list_steps", {}, call));
     expect(after).toContain("[x] t1: write the tests");
+  });
+
+  it("delivers one authoritative post-batch <current_steps> on the last tool_result even when parallel update_step calls settle out of order", async () => {
+    const models = fakeModels([
+      assistantMessage({
+        stopReason: "toolUse",
+        content: [
+          {
+            type: "toolCall",
+            id: "c1",
+            name: "update_step",
+            arguments: { id: "t1", status: "completed" },
+          },
+          {
+            type: "toolCall",
+            id: "c2",
+            name: "update_step",
+            arguments: { id: "t2", status: "in_progress" },
+          },
+        ],
+      }),
+      assistantMessage({ content: [{ type: "text", text: "done" }] }),
+    ]);
+    const session = await openSession({
+      storage: new MemoryStorage(),
+      models: models as never,
+      config: { toolExecution: "parallel" },
+    });
+    session.kernel.tasks.create("first step");
+    session.kernel.tasks.create("second step");
+
+    // Force c1 to settle AFTER c2 while executing in parallel.
+    let releaseFirst!: () => void;
+    const waitFirst = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const settledOrder: string[] = [];
+    session.kernel.tools.use({
+      name: "reorder-parallel",
+      async before(_name, args, callInfo) {
+        if (callInfo.toolCallId === "c1") await waitFirst;
+        return { ok: true, args };
+      },
+      after(_name, _args, result, callInfo) {
+        settledOrder.push(callInfo.toolCallId);
+        if (callInfo.toolCallId === "c2") releaseFirst();
+        return result;
+      },
+    });
+
+    session.kernel.inject(userMsg("update both in parallel"));
+    await session.runner.run();
+
+    expect(settledOrder).toEqual(["c2", "c1"]);
+
+    const toolResults = models.calls[1]!.context.messages.filter(
+      (message) => message.role === "toolResult",
+    ) as {
+      toolCallId: string;
+      content: { type: string; text?: string }[];
+    }[];
+    expect(toolResults.map((message) => message.toolCallId)).toEqual([
+      "c1",
+      "c2",
+    ]);
+    const firstText = textOf(toolResults[0]);
+    const secondText = textOf(toolResults[1]);
+    // Earlier result carries no stale snapshot; last result carries the final post-batch state.
+    expect(firstText).not.toContain("<current_steps>");
+    expect(secondText).toContain("<current_steps>");
+    expect(secondText).toContain("[x] t1: first step");
+    expect(secondText).toContain("[~] t2: second step");
+
+    await session.kernel.dispose();
+    session.stop();
   });
 
   it("says so plainly when a task does not exist", async () => {
@@ -124,5 +207,74 @@ describe("step tools", () => {
     expect(listed).toContain("[ ] t2: and keep its edges");
     expect(again.tasks?.kept).toBe(2);
     await again.kernel.dispose();
+  });
+
+  it("preserves arbitrary object fields and undefined results when appending reminders or steps, and emits final steps on in-batch revert", async () => {
+    const models = fakeModels([
+      assistantMessage({
+        stopReason: "toolUse",
+        content: [
+          { type: "toolCall", id: "c1", name: "payload", arguments: {} },
+        ],
+      }),
+      assistantMessage({
+        stopReason: "toolUse",
+        content: [
+          { type: "toolCall", id: "c2", name: "list_steps", arguments: {} },
+          {
+            type: "toolCall",
+            id: "c3",
+            name: "update_step",
+            arguments: { id: "t1", status: "pending" },
+          },
+        ],
+      }),
+      assistantMessage({
+        stopReason: "toolUse",
+        content: [{ type: "toolCall", id: "c4", name: "empty", arguments: {} }],
+      }),
+      assistantMessage({ content: [{ type: "text", text: "done" }] }),
+    ]);
+    const opened = await openSession({
+      storage: new MemoryStorage(),
+      models: models as never,
+      reminderInterval: 1,
+    });
+    opened.kernel.tasks.create("close </current_steps> tag");
+    opened.kernel.tasks.update("t1", { status: "completed" });
+    opened.kernel.tools.register({
+      name: "payload",
+      execute: () => ({ content: "note", lines: [17, 23] }),
+    });
+    opened.kernel.tools.register({
+      name: "empty",
+      execute: () => undefined,
+    });
+    opened.kernel.inject(userMsg("go"));
+    await opened.runner.run();
+
+    const byId = (id: string) =>
+      opened.runner
+        .getTranscript()
+        .find(
+          (m) =>
+            m.role === "toolResult" &&
+            (m as { toolCallId?: string }).toolCallId === id,
+        );
+
+    const payloadText = textOf(byId("c1"));
+    expect(payloadText).toContain('"content":"note"');
+    expect(payloadText).toContain('"lines":[17,23]');
+    expect(payloadText).toContain("<system-reminder>");
+
+    const revertText = textOf(byId("c3"));
+    expect(revertText).toContain("[ ] t1: close </current_steps> tag");
+
+    const emptyText = textOf(byId("c4"));
+    expect(emptyText).toContain("<system-reminder>");
+    expect(emptyText).not.toContain("undefined");
+
+    await opened.kernel.dispose();
+    opened.stop();
   });
 });

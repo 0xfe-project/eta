@@ -27,6 +27,7 @@ Architecture notes:
 - [Access control](architecture/access.md): origin checks, token gate, capability routing
 - [LLM gateway](architecture/llm-gateway.md): subscription accounts (Codex, Grok) and Gemini keys, CLIProxyAPI run as a child process of the host
 - [Web](architecture/web.md): `web_fetch` and `web_search`, in the host process; SSRF guard, paging, the SearXNG it runs
+- [Diagnostics](architecture/diagnostics.md): the host's log, its runs' timings, the OpenTelemetry export
 - [Tasks](architecture/tasks.md): an agent proposes, the user confirms, the same agent executes in a fresh session
 - [Tasks, artifacts and routines](architecture/tasks-artifacts-routines.md)
 - [TUI](architecture/tui.md): the terminal interface `eta`, its connection, settings files and how to add a command or a screen; [commands](tui/commands.md)
@@ -122,6 +123,11 @@ login and restarts on failure, with the PATH you installed from (so agents find 
 Codex). Running it again after `git pull` is one way to upgrade; the daemons follow on their next connect.
 On a headless Linux box, `loginctl enable-linger` keeps user services up without a login.
 `~/.local/share/eta/host/eta-host uninstall-service` removes the service; the data stays in `~/.eta`.
+
+`host:install` and the `package:web` below build the page the same way: the pinned `nsh` builds
+its wasm modules with the `wasm-bindgen` CLI of the version it names (`0.2.129` for `v0.8.0`).
+Install that first with `cargo install wasm-bindgen-cli --version <version> --locked`, or the build
+stops and names it.
 
 Or run the host by hand:
 

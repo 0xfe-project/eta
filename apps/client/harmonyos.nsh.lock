@@ -3,10 +3,10 @@
   "packages": [
     {
       "name": "nsh-platform-harmonyos",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "source": "git+https://github.com/huacnlee/nsh-platform-harmonyos",
-      "commit": "59259fbb364282a765de8ff8ecf7ae8ada7ceb2a",
-      "dir": "github.com/huacnlee/nsh-platform-harmonyos/0.7.0",
+      "commit": "146f9f1843b73aea6d96fcc7866f17f0f4f86937",
+      "dir": "github.com/huacnlee/nsh-platform-harmonyos/0.8.0",
       "platform": "harmonyos"
     }
   ]

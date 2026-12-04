@@ -429,6 +429,38 @@ export const chatMessages = {
     "上次生成的输出速度，按它报告的输出 token 实测",
   ],
   contextRing: ["Context {{detail}}", "上下文 {{detail}}"],
+  contextRingCompacting: [
+    "Compacting context, was {{label}}",
+    "正在压缩上下文，压缩前 {{label}}",
+  ],
+  contextCompacting: ["Compacting the context…", "正在压缩上下文…"],
+  memberCompacting: ["compacting", "压缩中"],
+  compactContext: ["Compact context", "压缩上下文"],
+  compactingContext: ["Compacting…", "压缩中…"],
+  compactUnsupported: ["not supported", "不支持"],
+  compactWhenIdle: ["when idle", "空闲时可用"],
+  compactDone: ["Compacted {{name}}'s context", "已压缩 {{name}} 的上下文"],
+  compactFailed: [
+    "Could not compact {{name}}'s context",
+    "压缩 {{name}} 的上下文失败",
+  ],
+  compactNothing: [
+    "Nothing to compact yet: the conversation is still short.",
+    "还没有可压缩的内容：对话还很短。",
+  ],
+  compactBusy: [
+    "{{name}} is in the middle of something. Try again once it is idle.",
+    "{{name}} 正在忙，等它空闲后再试。",
+  ],
+  compactUnsupportedBody: [
+    "{{runtime}} does not offer a way to compact from here.",
+    "{{runtime}} 不支持从这里压缩上下文。",
+  ],
+  compactStopped: ["The compaction was stopped.", "压缩被中止了。"],
+  compactUnconfirmed: [
+    "{{runtime}} did not confirm it finished; it may still be compacting.",
+    "{{runtime}} 没有确认压缩完成，可能还在进行。",
+  ],
   waitingForYouCaption: ["Waiting for you", "等你处理"],
   confirmationRequestFrom: [
     "{{name}} · Confirmation request",

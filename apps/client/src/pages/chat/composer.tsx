@@ -33,6 +33,7 @@ import {
   row,
   textFaces,
 } from "../../components";
+import { pickerTarget } from "../../components/element-picker";
 import {
   attachment,
   chatText,
@@ -140,6 +141,11 @@ function ComposerBody(
 ) {
   const host = useHost();
   const c = colors();
+  const picker = pickerTarget(
+    "Composer",
+    "apps/client/src/pages/chat/composer.tsx",
+    { touch: false },
+  );
   const { store, origin } = props;
   const conversationId = props.id;
   const flush = () => void drainOutbox(store, host, origin, conversationId);
@@ -435,6 +441,7 @@ function ComposerBody(
   const attachDisabled = () => !!props.blocked || offline();
   return (
     <View
+      {...picker}
       testID="conversation-composer"
       style={{
         position: "relative",
@@ -476,7 +483,11 @@ function ComposerBody(
         sending={queuing()}
         onRetry={(id) => retryOutgoing(store, host, origin, conversationId, id)}
         onEdit={restore}
-        onDiscard={(id) => edit({ outgoing: removeOutgoing(id) })}
+        onDiscard={(id) => {
+          edit({ outgoing: removeOutgoing(id) });
+          editor.focus();
+        }}
+        onSettled={() => editor.focus()}
         conversationId={conversationId}
         phone={props.phone}
         onPullBack={pullBack}

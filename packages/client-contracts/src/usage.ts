@@ -87,3 +87,46 @@ export interface UsageSections {
   /** Every provider with usage in the retention window, the most tokens in 30 days first. */
   providers: ProviderUsage[];
 }
+
+/** The RPC actions the `usage` target exposes. */
+export const USAGE_ACTIONS = ["query"] as const;
+export type UsageAction = (typeof USAGE_ACTIONS)[number];
+
+export interface UsageQueryArgs {
+  window: UsageWindow;
+  provider?: string | undefined;
+}
+
+export interface UsageDayBucket extends DayUsage {
+  /** USD cost per provider on that UTC day, rounded to 1e-6. */
+  costByProvider: Record<string, number>;
+}
+
+export interface UsageProviderSummary extends UsageTotals {
+  provider: string;
+}
+
+export interface UsageAgentSummary extends UsageTotals {
+  agentId: string | null;
+}
+
+export interface UsageRoutineSummary extends UsageTotals {
+  routineId: string;
+}
+
+export interface UsageQueryResult {
+  window: UsageWindow;
+  provider: string | null;
+  asOf: number;
+  totals: UsageTotals;
+  priorTotals: UsageTotals | null;
+  days: UsageDayBucket[];
+  models: ModelUsage[];
+  providers: UsageProviderSummary[];
+  agents: UsageAgentSummary[];
+  routines: UsageRoutineSummary[];
+}
+
+export interface UsageArgs {
+  query: UsageQueryArgs;
+}

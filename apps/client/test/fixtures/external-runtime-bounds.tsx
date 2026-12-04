@@ -83,7 +83,15 @@ const runtimes: AgentRuntimeInfo[] = [
     id: "claude",
     label: "Claude Code",
     status: "available",
-    models: [{ id: "sonnet", name: "Sonnet", default: true, efforts: [] }],
+    models: [
+      { id: "sonnet", name: "Sonnet", default: true, efforts: [] },
+      {
+        id: "long",
+        name: `Long ${"Northstar-Reasoning-Preview".repeat(4)} · OpenCode Zen`,
+        default: false,
+        efforts: [],
+      },
+    ],
   },
 ];
 

@@ -16,7 +16,10 @@ import {
   row,
   SmoothScroll,
 } from "../../../components";
-import { useContextUsage } from "../../../components/context-ring";
+import {
+  useCompaction,
+  useContextUsage,
+} from "../../../components/context-ring";
 import { control, icon, space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { follow, followSession, useHost } from "../../../services/host";
@@ -96,6 +99,7 @@ export function MemberContext(props: {
     return props.session || undefined;
   });
   const usage = useContextUsage(() => props.session || undefined);
+  const compaction = useCompaction(() => props.session || undefined);
   const open = signal<Record<string, boolean>>({});
   const copied = signal("");
 
@@ -147,6 +151,7 @@ export function MemberContext(props: {
     }));
   };
   const summary = () => {
+    if (compaction()?.active) return uiText("contextCompacting");
     const current = usage();
     if (!current) return "";
     const epoch = section("branch")?.compactionEpoch ?? 0;

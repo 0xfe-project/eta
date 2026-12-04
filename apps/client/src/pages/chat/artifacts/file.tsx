@@ -10,9 +10,10 @@ import {
   writeFile,
 } from "fs/promises";
 import { homedir } from "os";
-import { cleanup, platform, Share, signal, WebView } from "nsh";
+import { cleanup, platform, signal, WebView } from "nsh";
 import { uiText } from "../../../i18n";
 import { namedDownloadDir } from "./system-downloads";
+import { shareAvailable, showShare } from "./system-share";
 
 // NSH expands these placeholders when its file and share APIs access app storage and the home directory.
 const exportsDirectory = `\${dataDir}/artifact-exports`;
@@ -347,7 +348,7 @@ export function createFileSaver() {
           return { path, name: saved, downloads: true };
         }
       }
-      const sharing = await Share.available();
+      const sharing = await shareAvailable();
       if (stopped()) return;
       directory = `${exportsDirectory}/${sharing ? "share-" : ""}${id}`;
       const path = `${directory}/${name}`;
@@ -357,7 +358,7 @@ export function createFileSaver() {
       await write(path);
       if (stopped()) return;
       if (sharing) {
-        const result = await Share.show({ title: name, files: [path] });
+        const result = await showShare({ title: name, files: [path] });
         keep = platform.os === "android" && result.action === "shared";
         if (folder)
           return { path: "", name, downloads: false, outside: folder.shown };

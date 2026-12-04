@@ -38,10 +38,24 @@ import { parseArgs } from "node:util";
 import { installedEnv } from "@eta/daemon";
 import { runMcpBridge } from "@eta/runtime-oar";
 import { parseFailure, RUN_OPTIONS, USAGE } from "./cli";
+import {
+  DATABASE_EXIT,
+  databaseFailure,
+  failureHint,
+} from "./database-failure";
 import { loadMigrations } from "./db";
+import { diagnoseCommand } from "./diagnose-command";
+import { captureConsole } from "./diagnostics/console";
+import { crashReportOf } from "./diagnostics/crash-report";
+import { startPulse } from "./diagnostics/pulse";
+import { openDiagnostics } from "./diagnostics/store";
 import { startHost } from "./host";
 import { Tailscale } from "./machines/tailscale";
+import { keepForRestart, maintainCommand } from "./maintenance";
+import { hostArgv, hostProgram } from "./program";
+import { resetCommand } from "./reset-command";
 import { COMPILED, embeddedFiles } from "./resources";
+import { restoreCommand } from "./restore-command";
 import { findRunningHost, recordRunning } from "./running";
 import { listenForStop } from "./stop";
 import { upgradeCommand } from "./upgrade/command";
@@ -53,6 +67,8 @@ import { webFetchCommand } from "./web/command";
 // Capture and scrub before any subcommand or helper can spawn a child process.
 const envTunnelToken = process.env.ETA_TUNNEL_TOKEN;
 delete process.env.ETA_TUNNEL_TOKEN;
+// A start the page asks for (`maintenance.ts`) has it again.
+keepForRestart("ETA_TUNNEL_TOKEN", envTunnelToken);
 
 // A subcommand comes first; every other argument is a flag of the run.
 const [command, ...rest] = process.argv.slice(2);
@@ -72,6 +88,14 @@ takeDesktopShell();
 const dataDir = join(homedir(), ".eta");
 
 if (command === "upgrade") process.exit(await upgradeCommand(rest));
+if (command === "restore")
+  process.exit(await restoreCommand(rest, { dataDir }));
+if (command === "reset") process.exit(await resetCommand(rest, { dataDir }));
+if (command === "diagnose")
+  process.exit(await diagnoseCommand(rest, { dataDir }));
+// The page's restore and reset, with the host stopped and started around it. Not in the usage.
+if (command === "maintain")
+  process.exit(await maintainCommand(rest, { dataDir }));
 if (command === "running") {
   const running = await findRunningHost({ dataDir });
   if (running && rest[0] === "--connection") {
@@ -228,10 +252,45 @@ const tunnel: HostTunnelOption | undefined =
       ? { mode: "quick" }
       : undefined;
 
+// Before anything of the host runs: a start that fails is in the log as well.
+const diagnostics = openDiagnostics(dataDir);
+captureConsole(diagnostics);
+/** The launcher reads `{"phase":"migrating"}` before the ready line: `ETA_HOST_PHASES=1`. */
+const migratingNotice = process.env.ETA_HOST_PHASES === "1";
+delete process.env.ETA_HOST_PHASES;
+/**
+ * A stop asked for while the host starts waits for it to be up, so a migration is never cut short:
+ * the stop handlers below take it then. A second one ends the process at once.
+ */
+let stopAsked: "SIGINT" | "SIGTERM" | undefined;
+const askToStop = (signal: "SIGINT" | "SIGTERM"): void => {
+  if (stopAsked !== undefined) process.exit(signal === "SIGINT" ? 130 : 143);
+  stopAsked = signal;
+};
+process.on("SIGINT", askToStop);
+process.on("SIGTERM", askToStop);
+// On Windows a stop comes over a pipe, as a SIGTERM.
+listenForStop();
+// A host that is running beside this one has not stopped, and its place is not taken.
+const beside = await findRunningHost({
+  dataDir,
+  installed: () => Promise.resolve(undefined),
+});
+// After a host that did not stop normally, the database is checked before it is used.
+const unclean = beside === undefined && diagnostics.begin(crashReportOf);
+if (beside === undefined) startPulse(diagnostics);
+
 let updateRunningToken: ((tokenFile: string | undefined) => void) | undefined;
 
 const host = await startHost({
   dataDir,
+  diagnostics,
+  checkDatabase: unclean,
+  // The first line on stdout while migrations run, for a launcher that asked for it: an older one
+  // takes the first line for the ready one. Whoever started the host then waits longer.
+  onMigrating: () => {
+    if (migratingNotice) console.log(JSON.stringify({ phase: "migrating" }));
+  },
   port,
   hostname: listen,
   // The tailnet's computers can be found and added as machines, and the user's own let in.
@@ -260,6 +319,16 @@ const host = await startHost({
   // The flag wins over the environment; an empty value means none.
   ...(publicUrl === undefined || publicUrl === "" ? {} : { publicUrl }),
   ...(tunnel === undefined ? {} : { tunnel }),
+}).catch((error: unknown) => {
+  const failure = databaseFailure(error);
+  if (failure === undefined) throw error;
+  console.error(`eta-host: ${failureHint(failure)}`);
+  // The last line, for whoever started the host.
+  console.error(failure.statusLine(hostProgram(), hostArgv()));
+  // It stopped on purpose: the next start does not take it for a crash.
+  diagnostics.end();
+  diagnostics.close();
+  process.exit(DATABASE_EXIT);
 });
 
 // Said where another start looks before it opens the same database (`running.ts`).
@@ -289,14 +358,34 @@ process.on("exit", () => forget());
  * line, and a SIGTERM with no handler yet ends the process on the spot.
  */
 let closing = false;
+process.off("SIGINT", askToStop);
+process.off("SIGTERM", askToStop);
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
     if (closing) return;
     closing = true;
     forget();
-    void host.close().then(() => process.exit(0));
+    void host.close().then(() => {
+      diagnostics.log({
+        level: "info",
+        source: "host",
+        message: `stopped (${signal})`,
+      });
+      diagnostics.end();
+      diagnostics.close();
+      process.exit(0);
+    });
   });
 }
+if (stopAsked !== undefined) process.emit(stopAsked, stopAsked);
+
+// Before the summary: whoever reads that may end the process at once.
+diagnostics.log({
+  level: "info",
+  source: "host",
+  message: `${VERSION_LINE} listening on ${host.hostname}:${String(host.port)}`,
+  attributes: { pid: process.pid },
+});
 
 console.log(
   JSON.stringify({
@@ -336,5 +425,3 @@ if (tunnel !== undefined) {
     );
   }
 }
-
-listenForStop();

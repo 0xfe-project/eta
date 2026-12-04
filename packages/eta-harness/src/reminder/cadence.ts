@@ -53,12 +53,31 @@ export function evaluateToolResult(
   hasTasks: boolean,
   config: CadenceConfig,
 ): { markDue: boolean } {
-  if (config.stepToolNames.has(toolName)) {
+  return evaluateToolBatch(state, [toolName], hasTasks, config);
+}
+
+/**
+ * Decide what a settled tool batch implies for the cadence; mutates state once
+ * for the whole turn batch. Any step-tool call or step-ledger mutation in the
+ * batch resets the cadence without marking a reminder due.
+ */
+export function evaluateToolBatch(
+  state: CadenceState,
+  toolNames: readonly string[],
+  hasTasks: boolean,
+  config: CadenceConfig,
+  options: { stepsTouched?: boolean } = {},
+): { markDue: boolean } {
+  if (
+    options.stepsTouched === true ||
+    toolNames.some((name) => config.stepToolNames.has(name))
+  ) {
     state.lastTaskToolUseTurn = state.currentTurn;
     state.reminderInjectedThisCycle = false;
     state.reminderDue = false;
     return { markDue: false };
   }
+  if (toolNames.length === 0) return { markDue: false };
   if (state.currentTurn - state.lastTaskToolUseTurn < config.reminderInterval)
     return { markDue: false };
   if (state.reminderInjectedThisCycle) return { markDue: false };

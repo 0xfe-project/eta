@@ -1,0 +1,655 @@
+import type { RoutineSummary, UsageQueryResult } from "@eta/client-contracts";
+import type { Layout } from "../../components";
+import { signal, View } from "nsh";
+import { Button, colors, focusRing, Label, row } from "../../components";
+import { control, space, weight } from "../../components/tokens";
+import { uiText } from "../../i18n";
+import { useHost } from "../../services/host";
+import { SearchField, Segmented } from "../../ui";
+import { formatInt, formatTokens, formatUsd, pctWidth } from "./format";
+
+type LeaderboardTab = "models" | "providers" | "agents" | "routines";
+type SortKey = "total" | "requests" | "cost";
+
+const searchWidth = 192;
+const shareColWidth = 120;
+const sharePctWidth = 36;
+const numColWidth = 80;
+const sortColWidth = 88;
+const meterHeight = 4;
+
+interface LeaderboardRow {
+  key: string;
+  label: string;
+  sub?: string | undefined;
+  input: number;
+  output: number;
+  cacheRead: number;
+  total: number;
+  requests: number;
+  failed: number;
+  cost: number;
+}
+
+export function LeaderboardCard(props: {
+  layout: Layout;
+  providerFilter: string;
+  report: UsageQueryResult;
+  providerName: (id: string) => string;
+}) {
+  const host = useHost();
+  const c = colors();
+  const tab = signal<LeaderboardTab>("models");
+  const sortKey = signal<SortKey>("cost");
+  const sortDir = signal<"desc" | "asc">("desc");
+  const query = signal("");
+
+  const routines = () => host.list<RoutineSummary>("routines");
+
+  const unfilteredRows = (): LeaderboardRow[] => {
+    const activeTab = tab();
+    if (activeTab === "models") {
+      return props.report.models.map((item) => ({
+        key: `${item.provider}:${item.model}`,
+        label: item.model,
+        sub: props.providerName(item.provider),
+        input: item.input,
+        output: item.output,
+        cacheRead: item.cacheRead,
+        total: item.total,
+        requests: item.requests,
+        failed: item.failed,
+        cost: item.cost,
+      }));
+    }
+    if (activeTab === "providers") {
+      const list =
+        props.providerFilter === "all"
+          ? props.report.providers
+          : props.report.providers.filter(
+              (item) => item.provider === props.providerFilter,
+            );
+      return list.map((item) => {
+        const display = props.providerName(item.provider);
+        return {
+          key: item.provider,
+          label: display,
+          sub: display !== item.provider ? item.provider : undefined,
+          input: item.input,
+          output: item.output,
+          cacheRead: item.cacheRead,
+          total: item.total,
+          requests: item.requests,
+          failed: item.failed,
+          cost: item.cost,
+        };
+      });
+    }
+    if (activeTab === "agents") {
+      return props.report.agents.map((item) => {
+        const agent = item.agentId ? host.agent(item.agentId) : undefined;
+        return {
+          key: item.agentId ?? "__unassigned__",
+          label: item.agentId
+            ? (agent?.name ?? item.agentId)
+            : uiText("usageUnassignedSession"),
+          sub: agent?.model ?? undefined,
+          input: item.input,
+          output: item.output,
+          cacheRead: item.cacheRead,
+          total: item.total,
+          requests: item.requests,
+          failed: item.failed,
+          cost: item.cost,
+        };
+      });
+    }
+    return props.report.routines.map((item) => {
+      const routine = routines().find((entry) => entry.id === item.routineId);
+      return {
+        key: item.routineId,
+        label: routine?.name ?? item.routineId,
+        input: item.input,
+        output: item.output,
+        cacheRead: item.cacheRead,
+        total: item.total,
+        requests: item.requests,
+        failed: item.failed,
+        cost: item.cost,
+      };
+    });
+  };
+
+  const rows = () => {
+    const q = query().trim().toLowerCase();
+    const k = sortKey();
+    const dir = sortDir();
+    return unfilteredRows()
+      .filter(
+        (item) =>
+          !q ||
+          item.label.toLowerCase().includes(q) ||
+          (item.sub && item.sub.toLowerCase().includes(q)),
+      )
+      .slice()
+      .sort((a, b) => (dir === "desc" ? b[k] - a[k] : a[k] - b[k]));
+  };
+
+  const shareDenom = () => {
+    const k = sortKey();
+    return unfilteredRows().reduce((acc, item) => acc + item[k], 0);
+  };
+
+  const toggleSort = (next: SortKey) => {
+    if (sortKey() === next) {
+      sortDir.set(sortDir() === "desc" ? "asc" : "desc");
+    } else {
+      sortKey.set(next);
+      sortDir.set("desc");
+    }
+  };
+
+  const sortArrow = (k: SortKey) =>
+    sortKey() === k ? (sortDir() === "desc" ? " ↓" : " ↑") : "";
+
+  const tabOptions = () =>
+    [
+      { value: "models" as const, label: uiText("usageTabModels") },
+      { value: "providers" as const, label: uiText("usageTabProviders") },
+      { value: "agents" as const, label: uiText("usageTabAgents") },
+      { value: "routines" as const, label: uiText("usageTabRoutines") },
+    ] as const;
+
+  const sortOptions = () =>
+    [
+      { value: "cost" as const, label: uiText("usageColCost") },
+      { value: "total" as const, label: uiText("usageColTotalTokens") },
+      { value: "requests" as const, label: uiText("usageColRequests") },
+    ] as const;
+
+  const phone = () => props.layout === "phone";
+  const desktop = () => props.layout === "desktop";
+
+  return (
+    <View
+      style={{
+        borderWidth: 1,
+        borderColor: c().border,
+        backgroundColor: c().canvas,
+      }}
+    >
+      <View
+        style={{
+          ...row,
+          flexWrap: "wrap",
+          justifyContent: "space-between",
+          gap: space[8],
+          paddingHorizontal: space[12],
+          paddingVertical: space[8],
+          borderBottomWidth: 1,
+          borderColor: c().border,
+          backgroundColor: c().surface,
+        }}
+      >
+        <Segmented
+          options={tabOptions()}
+          value={tab()}
+          height={control.md}
+          boldActive
+          onChange={tab.set}
+        />
+        <View
+          style={{ ...row, gap: space[8], width: phone() ? "100%" : undefined }}
+        >
+          <SearchField
+            label={uiText("search")}
+            placeholder={uiText("usageFilterPlaceholder")}
+            value={query()}
+            compact
+            style={{ width: phone() ? "100%" : searchWidth }}
+            onChange={query.set}
+          />
+        </View>
+      </View>
+
+      <If when={phone() && rows().length > 0}>
+        <View
+          style={{
+            ...row,
+            justifyContent: "space-between",
+            paddingHorizontal: space[12],
+            paddingVertical: space[8],
+            borderBottomWidth: 1,
+            borderColor: c().border,
+            backgroundColor: c().surface,
+          }}
+        >
+          <Label variant="caption" tone="muted">
+            {uiText("usageSortBy")}
+          </Label>
+          <Segmented
+            options={sortOptions()}
+            value={sortKey()}
+            height={control.sm}
+            boldActive
+            onChange={(next) => toggleSort(next)}
+          />
+        </View>
+      </If>
+
+      <If
+        when={rows().length > 0}
+        else={
+          <View
+            style={{
+              padding: space[24],
+              alignItems: "center",
+              gap: space[8],
+            }}
+          >
+            <Label variant="small" tone="muted">
+              {query().trim()
+                ? uiText("usageEmptyFilter")
+                : uiText("usageEmptyWindow")}
+            </Label>
+            <If when={query().trim().length > 0}>
+              <Button
+                label={uiText("clearFilters")}
+                size={control.sm}
+                onPress={() => query.set("")}
+              />
+            </If>
+          </View>
+        }
+      >
+        <If
+          when={!phone()}
+          else={
+            <View>
+              <Each of={rows()} key={(item) => item.key}>
+                {(item, index) => {
+                  const sPct = () => {
+                    const denom = shareDenom();
+                    return denom > 0
+                      ? Math.min(100, (item()[sortKey()] / denom) * 100)
+                      : 0;
+                  };
+                  return (
+                    <View
+                      style={{
+                        paddingHorizontal: space[12],
+                        paddingVertical: space[12],
+                        gap: space[4],
+                        borderTopWidth: index() === 0 ? 0 : 1,
+                        borderColor: c().border,
+                      }}
+                    >
+                      <View
+                        style={{
+                          ...row,
+                          justifyContent: "space-between",
+                          gap: space[8],
+                        }}
+                      >
+                        <View
+                          style={{
+                            ...row,
+                            gap: space[4],
+                            flex: 1,
+                            minWidth: 0,
+                          }}
+                        >
+                          <Label
+                            variant="small"
+                            weight={weight.strong}
+                            lines={1}
+                          >
+                            {item().label}
+                          </Label>
+                          <If when={item().sub}>
+                            <Label variant="caption" tone="muted" lines={1}>
+                              {item().sub}
+                            </Label>
+                          </If>
+                        </View>
+                        <Label variant="small" weight={weight.strong} mono>
+                          {formatUsd(item().cost)}
+                        </Label>
+                      </View>
+                      <View style={{ ...row, gap: space[8] }}>
+                        <View
+                          style={{
+                            flex: 1,
+                            height: meterHeight,
+                            backgroundColor: c().selected,
+                          }}
+                        >
+                          <View
+                            style={{
+                              height: "100%",
+                              width: pctWidth(sPct()),
+                              backgroundColor: c().ink,
+                            }}
+                          />
+                        </View>
+                        <Label variant="caption" tone="muted" mono>
+                          {`${Math.round(sPct())}%`}
+                        </Label>
+                      </View>
+                      <View
+                        style={{
+                          ...row,
+                          flexWrap: "wrap",
+                          columnGap: space[12],
+                          rowGap: space[2],
+                        }}
+                      >
+                        <Label variant="caption" tone="muted" mono>
+                          {uiText("usageMobileTotal", {
+                            value: formatTokens(item().total),
+                          })}
+                        </Label>
+                        <Label variant="caption" tone="muted" mono>
+                          {uiText("usageMobileIn", {
+                            value: formatTokens(item().input),
+                          })}
+                        </Label>
+                        <Label variant="caption" tone="muted" mono>
+                          {uiText("usageMobileOut", {
+                            value: formatTokens(item().output),
+                          })}
+                        </Label>
+                        <Label variant="caption" tone="muted" mono>
+                          {uiText("usageMobileReq", {
+                            value: formatInt(item().requests),
+                          })}
+                        </Label>
+                        <If when={item().failed > 0}>
+                          <Label variant="caption" tone="red" mono>
+                            {`(${formatInt(item().failed)})`}
+                          </Label>
+                        </If>
+                      </View>
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
+          }
+        >
+          <View>
+            <View
+              style={{
+                ...row,
+                paddingHorizontal: space[12],
+                paddingVertical: space[8],
+                gap: space[12],
+                borderBottomWidth: 1,
+                borderColor: c().border,
+                backgroundColor: c().surface,
+              }}
+            >
+              <Label
+                variant="caption"
+                tone="muted"
+                weight={weight.strong}
+                style={{ flex: 1, minWidth: 0 }}
+              >
+                {uiText("usageColName")}
+              </Label>
+              <Label
+                variant="caption"
+                tone="muted"
+                weight={weight.strong}
+                style={{ width: shareColWidth, flexShrink: 0 }}
+              >
+                {uiText("usageColShare")}
+              </Label>
+              <If when={desktop()}>
+                <Label
+                  variant="caption"
+                  tone="muted"
+                  weight={weight.strong}
+                  style={{
+                    width: numColWidth,
+                    textAlign: "right",
+                    flexShrink: 0,
+                  }}
+                >
+                  {uiText("usageInput")}
+                </Label>
+                <Label
+                  variant="caption"
+                  tone="muted"
+                  weight={weight.strong}
+                  style={{
+                    width: numColWidth,
+                    textAlign: "right",
+                    flexShrink: 0,
+                  }}
+                >
+                  {uiText("usageOutput")}
+                </Label>
+                <Label
+                  variant="caption"
+                  tone="muted"
+                  weight={weight.strong}
+                  style={{
+                    width: numColWidth,
+                    textAlign: "right",
+                    flexShrink: 0,
+                  }}
+                >
+                  {uiText("usageLegendCacheRead")}
+                </Label>
+              </If>
+              <SortHeader
+                label={`${uiText("usageColTotalTokens")}${sortArrow("total")}`}
+                active={sortKey() === "total"}
+                onPress={() => toggleSort("total")}
+              />
+              <SortHeader
+                label={`${uiText("usageColRequests")}${sortArrow("requests")}`}
+                active={sortKey() === "requests"}
+                onPress={() => toggleSort("requests")}
+              />
+              <SortHeader
+                label={`${uiText("usageColCost")}${sortArrow("cost")}`}
+                active={sortKey() === "cost"}
+                onPress={() => toggleSort("cost")}
+              />
+            </View>
+            <Each of={rows()} key={(item) => item.key}>
+              {(item, index) => {
+                const sPct = () => {
+                  const denom = shareDenom();
+                  return denom > 0
+                    ? Math.min(100, (item()[sortKey()] / denom) * 100)
+                    : 0;
+                };
+                return (
+                  <View
+                    hoverStyle={{ backgroundColor: c().selectedSoft }}
+                    style={{
+                      ...row,
+                      paddingHorizontal: space[12],
+                      paddingVertical: space[8],
+                      gap: space[12],
+                      borderTopWidth: index() === 0 ? 0 : 1,
+                      borderColor: c().border,
+                    }}
+                  >
+                    <View
+                      style={{
+                        ...row,
+                        gap: space[4],
+                        flex: 1,
+                        minWidth: 0,
+                      }}
+                    >
+                      <Label variant="small" weight={weight.strong} lines={1}>
+                        {item().label}
+                      </Label>
+                      <If when={item().sub}>
+                        <Label variant="caption" tone="muted" lines={1}>
+                          {item().sub}
+                        </Label>
+                      </If>
+                    </View>
+                    <View
+                      style={{
+                        ...row,
+                        width: shareColWidth,
+                        gap: space[8],
+                        flexShrink: 0,
+                      }}
+                    >
+                      <View
+                        style={{
+                          flex: 1,
+                          height: meterHeight,
+                          backgroundColor: c().selected,
+                        }}
+                      >
+                        <View
+                          style={{
+                            height: "100%",
+                            width: pctWidth(sPct()),
+                            backgroundColor: c().ink,
+                          }}
+                        />
+                      </View>
+                      <Label
+                        variant="caption"
+                        tone="mutedInk"
+                        mono
+                        style={{ width: sharePctWidth, textAlign: "right" }}
+                      >
+                        {`${Math.round(sPct())}%`}
+                      </Label>
+                    </View>
+                    <If when={desktop()}>
+                      <Label
+                        variant="small"
+                        mono
+                        lines={1}
+                        style={{
+                          width: numColWidth,
+                          textAlign: "right",
+                          flexShrink: 0,
+                        }}
+                      >
+                        {formatTokens(item().input)}
+                      </Label>
+                      <Label
+                        variant="small"
+                        mono
+                        lines={1}
+                        style={{
+                          width: numColWidth,
+                          textAlign: "right",
+                          flexShrink: 0,
+                        }}
+                      >
+                        {formatTokens(item().output)}
+                      </Label>
+                      <Label
+                        variant="small"
+                        mono
+                        lines={1}
+                        style={{
+                          width: numColWidth,
+                          textAlign: "right",
+                          flexShrink: 0,
+                        }}
+                      >
+                        {formatTokens(item().cacheRead)}
+                      </Label>
+                    </If>
+                    <Label
+                      variant="small"
+                      weight={weight.strong}
+                      mono
+                      lines={1}
+                      style={{
+                        width: sortColWidth,
+                        textAlign: "right",
+                        flexShrink: 0,
+                      }}
+                    >
+                      {formatTokens(item().total)}
+                    </Label>
+                    <View
+                      style={{
+                        ...row,
+                        width: sortColWidth,
+                        justifyContent: "flex-end",
+                        gap: space[4],
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Label variant="small" mono lines={1}>
+                        {formatInt(item().requests)}
+                      </Label>
+                      <If when={item().failed > 0}>
+                        <Label variant="small" tone="red" mono lines={1}>
+                          {`(${formatInt(item().failed)})`}
+                        </Label>
+                      </If>
+                    </View>
+                    <Label
+                      variant="small"
+                      weight={weight.strong}
+                      mono
+                      lines={1}
+                      style={{
+                        width: sortColWidth,
+                        textAlign: "right",
+                        flexShrink: 0,
+                      }}
+                    >
+                      {formatUsd(item().cost)}
+                    </Label>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
+        </If>
+      </If>
+    </View>
+  );
+}
+
+function SortHeader(props: {
+  label: string;
+  active: boolean;
+  onPress: () => void;
+}) {
+  const c = colors();
+  return (
+    <View
+      role="button"
+      focusable
+      accessibilityLabel={props.label}
+      accessibilityState={{ selected: props.active }}
+      focusVisibleStyle={focusRing(c(), "inset")}
+      onPress={props.onPress}
+      style={{
+        width: sortColWidth,
+        flexShrink: 0,
+        alignItems: "flex-end",
+        cursor: "pointer",
+      }}
+    >
+      <Label
+        variant="caption"
+        tone={props.active ? "ink" : "muted"}
+        weight={weight.strong}
+        lines={1}
+      >
+        {props.label}
+      </Label>
+    </View>
+  );
+}

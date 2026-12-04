@@ -61,6 +61,7 @@ export {
   type KernelModels,
   kernelThinking,
   providerReasoning,
+  reasoningOption,
   type RecordedAssistantMessage,
   recordThinking,
   THINKING_LEVELS,
@@ -87,6 +88,7 @@ export {
   type RunnerJournal,
   type RunnerOptions,
   type RunResult,
+  type ToolBatchOutcome,
   toToolResultMessage,
 } from "./kernel/runner";
 export { TaskService } from "./kernel/tasks";

@@ -23,6 +23,7 @@ import {
   DEFAULT_REMINDER_INTERVAL,
   DEFAULT_STEP_TOOL_NAMES,
   drainReminderForContext,
+  evaluateToolBatch,
   evaluateToolResult,
   onTurnStart,
 } from "./reminder/cadence";
@@ -42,6 +43,7 @@ export class TaskReminderService extends Service {
   private readonly tasks: TaskService;
   private readonly config: CadenceConfig;
   private readonly state: CadenceState = createCadenceState();
+  private batchEvaluatedTurn = -1;
   private readonly offs: (() => boolean)[] = [];
 
   constructor(ctx: Context, options: TaskReminderServiceOptions) {
@@ -57,6 +59,7 @@ export class TaskReminderService extends Service {
         onTurnStart(this.state);
       }),
       on("tool:end", (event) => {
+        if (this.batchEvaluatedTurn === this.state.currentTurn) return;
         evaluateToolResult(
           this.state,
           event.toolName,
@@ -65,6 +68,32 @@ export class TaskReminderService extends Service {
         );
       }),
     );
+  }
+
+  /** Whether a tool name counts as step-tool activity that resets the cadence. */
+  isStepTool(toolName: string): boolean {
+    return this.config.stepToolNames.has(toolName);
+  }
+
+  /**
+   * Evaluate a settled tool batch once and immediately drain if a reminder is due.
+   * Used by the post-batch finalizer so reminders attach directly onto the batch's
+   * trailing `tool_result` (append-only, preserving interleaved CoT and prompt-cache
+   * breakpoints) without per-call ordering hazards or `tool:end` double-firing.
+   */
+  consumeForBatch(
+    toolNames: readonly string[],
+    options?: { stepsTouched?: boolean },
+  ): boolean {
+    this.batchEvaluatedTurn = this.state.currentTurn;
+    evaluateToolBatch(
+      this.state,
+      toolNames,
+      this.tasks.list().length > 0,
+      this.config,
+      options,
+    );
+    return drainReminderForContext(this.state);
   }
 
   /**
