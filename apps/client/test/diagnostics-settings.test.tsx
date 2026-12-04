@@ -93,6 +93,14 @@ test("with nothing wrong, the overview says so", async () => {
   await app.waitFor("text:Nothing needs a look");
 });
 
+test("a database a newer version wrote is brought up, with the migration this one lacks", async () => {
+  const app = await open(FIXTURE, at("ahead"));
+  await app.waitFor("text:A newer version of the host wrote this database");
+  expect(
+    app.texts().some((text) => text.includes("the last 0072-run-labels")),
+  ).toBe(true);
+});
+
 test("Load more appends older entries and goes away with the last of them", async () => {
   const app = await open(FIXTURE, at("many"));
   await app.press("role:tab[Logs]");

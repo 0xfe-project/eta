@@ -38,7 +38,8 @@ import { createHost, Host } from "../../src/services/host";
 // Settings › Logs & debugging over a host that answers as the real one does: it filters by level,
 // text and fingerprint, pages with `before`, keeps header names only, and refuses what it cannot
 // use. The address picks the host: `.../old` has no diagnostics, `.../many` more than one page of
-// entries, `.../clean` no problems, `.../held` answers a search for "slow" only when told to.
+// entries, `.../clean` no problems, `.../held` answers a search for "slow" only when told to,
+// `.../ahead` a database a newer build wrote.
 // "Log one more" writes an entry.
 
 const page = UrlScheme.url()?.split("/").at(-1);
@@ -244,7 +245,10 @@ function Fixture() {
           sections: {
             backups: { backups: [...backups], resets: [] },
             settings: { ...backupSettings },
-            check: { at: page === "clean" ? Date.now() : null },
+            check: {
+              at: page === "clean" ? Date.now() : null,
+              ...(page === "ahead" ? { ahead: ["0072-run-labels"] } : {}),
+            },
             space: measured,
             worktrees,
             walking: null,
