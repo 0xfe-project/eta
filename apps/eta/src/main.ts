@@ -51,6 +51,7 @@ import { startPulse } from "./diagnostics/pulse";
 import { openDiagnostics } from "./diagnostics/store";
 import { startHost } from "./host";
 import { Tailscale } from "./machines/tailscale";
+import { hostProgram } from "./program";
 import { resetCommand } from "./reset-command";
 import { COMPILED, embeddedFiles } from "./resources";
 import { restoreCommand } from "./restore-command";
@@ -317,7 +318,7 @@ const host = await startHost({
   if (failure === undefined) throw error;
   console.error(`eta-host: ${failureHint(failure)}`);
   // The last line, for whoever started the host.
-  console.error(failure.statusLine());
+  console.error(failure.statusLine(hostProgram()));
   // It stopped on purpose: the next start does not take it for a crash.
   diagnostics.end();
   diagnostics.close();

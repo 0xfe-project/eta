@@ -32,28 +32,27 @@ function Mono(props: { children?: string; lines?: number }) {
 }
 
 /** The host the app runs, as a terminal reaches it. */
+/** Where the desktop app keeps its host, for a host too old to say how it was started. */
 const desktopHost = (): string =>
   platform.os === "windows"
-    ? "%USERPROFILE%\\.eta\\desktop\\host\\eta-host.exe"
+    ? '& "$env:USERPROFILE\\.eta\\desktop\\host\\eta-host.exe"'
     : "~/.eta/desktop/host/eta-host";
 
 /** What a host that stopped at its database can be helped with, from a terminal. */
-function DatabaseCommands() {
+function DatabaseCommands(props: { program?: string }) {
+  const program = () => props.program ?? desktopHost();
   const command = (text: string, label: string) => (
-    <View style={{ ...row, gap: space[8] }}>
+    <View style={{ ...row, alignItems: "flex-start", gap: space[8] }}>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Mono lines={1}>{text}</Mono>
+        <Mono>{text}</Mono>
       </View>
       <CopyButton label={label} value={text} size={control.sm} />
     </View>
   );
   return (
     <View style={{ gap: space[8] }}>
-      {command(`${desktopHost()} restore`, uiText("connectCopyBackups"))}
-      {command(
-        `${desktopHost()} diagnose --bundle`,
-        uiText("connectCopyBundle"),
-      )}
+      {command(`${program()} restore`, uiText("connectCopyBackups"))}
+      {command(`${program()} diagnose --bundle`, uiText("connectCopyBundle"))}
     </View>
   );
 }
@@ -72,6 +71,22 @@ function lastSeen(address?: HostAddress, lastOnline?: number | null) {
     : host;
 }
 
+/** What the connection page says of a host that stopped at its database, by the kind it named. */
+export function databaseMessage(kind: string | undefined): readonly string[] {
+  return [
+    uiText("connectStartFailed"),
+    uiText(
+      kind === "migration"
+        ? "connectDatabaseMigration"
+        : kind === "disk"
+          ? "connectDatabaseDisk"
+          : kind === "rolledback"
+            ? "connectDatabaseRolledBack"
+            : "connectDatabaseDamaged",
+    ),
+  ];
+}
+
 interface RetryProps {
   address?: HostAddress;
   onRetry: () => void;
@@ -83,6 +98,8 @@ export function ConnectionError(
     message: readonly string[];
     problem?: ConnectionFailure;
     error: string;
+    /** How to run the host that stopped, as it said. */
+    program?: string;
     layout: Layout;
     tablet: boolean;
     lastOnline: number | null;
@@ -142,7 +159,7 @@ export function ConnectionError(
           </Mono>
         </If>
         <If when={props.problem === "database"}>
-          <DatabaseCommands />
+          <DatabaseCommands program={props.program} />
         </If>
       </View>
       <View

@@ -23,7 +23,7 @@ import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { logProblem, problemText } from "../../../services/problem-text";
-import { FormField } from "../../../ui";
+import { FormField, ListRow } from "../../../ui";
 import { emptyStyle, SectionHeader } from "../section";
 import { leavesOrigin, settingProblem, stamp } from "./format";
 
@@ -186,34 +186,20 @@ function ExportForm(props: {
     key: "enabled" | "logs" | "traces",
     hint?: () => string | undefined,
   ) => (
-    <View
-      style={{
-        ...row,
-        minHeight: props.phone ? space[48] : space[40],
-        gap: space[16],
-        paddingHorizontal: space[16],
-        paddingVertical: space[8],
-        borderBottomWidth: 1,
-        borderColor: c().border,
-      }}
-    >
-      <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-        <Label>{label}</Label>
-        <If when={hint?.()}>
-          <Label variant="small" tone="muted">
-            {hint?.()}
-          </Label>
-        </If>
-      </View>
-      <ToggleSwitch
-        label={label}
-        checked={saved()[key]}
-        disabled={saving() || (key === "enabled" && !addressed())}
-        onChange={(checked) =>
-          void change(switchProblem, () => setExport({ [key]: checked }))
-        }
-      />
-    </View>
+    <ListRow
+      title={label}
+      detail={hint?.()}
+      trailing={
+        <ToggleSwitch
+          label={label}
+          checked={saved()[key]}
+          disabled={saving() || (key === "enabled" && !addressed())}
+          onChange={(checked) =>
+            void change(switchProblem, () => setExport({ [key]: checked }))
+          }
+        />
+      }
+    />
   );
   const fact = (label: string, text: string, tone?: "red") => (
     <View style={{ ...row, alignItems: "flex-start", gap: space[16] }}>

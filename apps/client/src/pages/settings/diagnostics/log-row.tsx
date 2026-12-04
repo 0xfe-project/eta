@@ -1,6 +1,7 @@
 import type { LogEntry } from "@eta/client-contracts";
 import { View } from "nsh";
 import { Button, colors, focusRing, Label, row } from "../../../components";
+import { pickerTarget } from "../../../components/element-picker";
 import { canHover } from "../../../components/menu";
 import { StatusDot } from "../../../components/status-dot";
 import { control, space } from "../../../components/tokens";
@@ -57,8 +58,13 @@ export function LogRow(props: {
       {entry().message}
     </Label>
   );
+  const picker = pickerTarget(
+    "LogRow",
+    "apps/client/src/pages/settings/diagnostics/log-row.tsx",
+  );
   return (
     <View
+      {...picker}
       style={{
         flexShrink: 0,
         borderBottomWidth: 1,
