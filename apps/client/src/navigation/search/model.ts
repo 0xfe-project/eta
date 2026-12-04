@@ -165,7 +165,7 @@ export interface PaletteData {
   /** The message search's hits so far, and whether the host may have more. */
   hits: readonly SearchHit[];
   moreHits: boolean;
-  /** A message search is on its way or was asked for (the section shows while it is). */
+  /** A message search is on its way, or has a note to show (the section shows while it is). */
   searchingMessages: boolean;
 }
 

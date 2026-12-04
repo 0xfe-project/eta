@@ -208,7 +208,9 @@ export function SearchPalette(
       const read = readPrefix(value);
       if (read.scope) {
         scope.set(read.scope);
-        input.set(read.query);
+        // The input shows what was typed first, so taking the prefix out is a change it follows.
+        input.set(value);
+        setTimeout(() => input.set(read.query), 0);
         return;
       }
     }
@@ -229,7 +231,11 @@ export function SearchPalette(
         recent: recentPlaces(),
         hits: search.hits(),
         moreHits: search.more(),
-        searchingMessages: searchingMessages(),
+        // A note in the messages' place (one more character, unavailable) keeps their section.
+        searchingMessages:
+          searchingMessages() ||
+          (wantsMessages() &&
+            ["short", "failed", "long"].includes(search.phase())),
       },
       scope(),
       query(),
@@ -408,7 +414,6 @@ export function SearchPalette(
   const messageNotes = () => (
     <>
       <If when={wantsMessages() && search.phase() === "short"}>
-        <SectionHeading title={uiText("searchMessages")} phone={phone()} />
         <Note>
           {localizedText(
             "Type one more character to search messages (one Chinese character is enough)",
@@ -510,7 +515,8 @@ export function SearchPalette(
               count={
                 section().key === "recent" ||
                 section().key === "actions" ||
-                section().key === "try"
+                section().key === "try" ||
+                section().items.length === 0
                   ? undefined
                   : `${section().count ?? section().items.length}${section().more ? "+" : ""}`
               }
