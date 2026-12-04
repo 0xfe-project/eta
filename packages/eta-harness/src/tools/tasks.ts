@@ -19,11 +19,11 @@
  * survives a restart because it was written down — not because it was echoed
  * back from a snapshot.
  */
-import type { StoredTask, Task, TaskService, TaskStatus } from "@eta/core";
+import type { Task, TaskService, TaskStatus } from "@eta/core";
 import type { TSchema } from "typebox";
 import type { HarnessTool, ToolResult } from "./tool";
 import { Type } from "typebox";
-import { STEP_UPDATE_SUCCESS } from "../prompts/tasks";
+import { renderCurrentSteps, STEP_UPDATE_SUCCESS } from "../prompts/tasks";
 
 export type { TaskStatus };
 
@@ -97,7 +97,7 @@ export function createStepTools(
       description: "Show the current step list.",
       parameters: listSchema,
       execute(): ToolResult<unknown> {
-        const rendered = renderSteps(tasks.list());
+        const rendered = renderCurrentSteps(tasks.list());
         return {
           content: [{ type: "text", text: rendered }],
           details: { tasks: tasks.list() },
@@ -155,18 +155,4 @@ export function createStepTools(
       },
     },
   ];
-}
-
-/** The list a model reads: one line per step, marked by status. */
-function renderSteps(list: StoredTask[]): string {
-  const marks: Record<TaskStatus, string> = {
-    pending: "[ ]",
-    in_progress: "[~]",
-    completed: "[x]",
-    cancelled: "[-]",
-  };
-  const body = list
-    .map((task) => `${marks[task.status]} ${task.id}: ${task.content}`)
-    .join("\n");
-  return `<current_steps>\n${body}\n</current_steps>`;
 }

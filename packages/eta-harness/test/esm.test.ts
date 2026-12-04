@@ -289,6 +289,99 @@ describe("eta.ask", () => {
     expect(nested.some((m) => m.role === "toolResult")).toBe(true);
     session.stop();
   });
+
+  it("shares the parent sessionId and inherits thinkingLevel on nested completeSimple calls", async () => {
+    const root = await mkdtemp(join(tmpdir(), "esm-ask-"));
+    const models = fakeModels([
+      call("esmrun", {
+        script: 'import eta from "eta";\n(await eta.ask("check effort")).text',
+      }),
+      stop("nested ok"),
+      stop(),
+    ]);
+    const session = await openSession({
+      storage: new MemoryStorage(),
+      models: models as never,
+      sessionId: "sess-parent-shared",
+      cwd: root,
+      esm: { root },
+      config: { thinkingLevel: "medium" },
+    });
+    session.kernel.nextRun(userMsg("go"));
+    await session.runner.run();
+
+    expect(models.calls[0]!.options?.sessionId).toBe("sess-parent-shared");
+    expect(models.calls[1]!.options?.sessionId).toBe("sess-parent-shared");
+    expect(models.calls[1]!.options?.reasoning).toBe("medium");
+    await session.kernel.dispose();
+    session.stop();
+  });
+
+  it("delivers updated <current_steps> onto parent esmrun tool_result when steps mutate via eta.ask or eta.platform, without busting systemPrompt or triggering reminders", async () => {
+    const root = await mkdtemp(join(tmpdir(), "esm-nested-steps-"));
+    const models = fakeModels([
+      // Parent Turn 1: esmrun calls eta.ask, which updates t1 to completed.
+      call(
+        "esmrun",
+        {
+          script:
+            'import eta from "eta";\n(await eta.ask("finish step t1")).text',
+        },
+        "c-esm-ask",
+      ),
+      // Nested eta.ask turn 1: child calls update_step.
+      call("update_step", { id: "t1", status: "completed" }, "c-nested-update"),
+      // Nested eta.ask turn 2: child finishes without printing <current_steps>.
+      stop("marked done"),
+      // Parent Turn 2: esmrun creates t2 via eta.platform.create_step.
+      call(
+        "esmrun",
+        {
+          script:
+            'import eta from "eta";\nawait eta.platform.create_step({ content: "follow-up from esm" });\n"ok"',
+        },
+        "c-esm-platform",
+      ),
+      // Parent Turn 3: stop.
+      stop("all done"),
+    ]);
+    const session = await openSession({
+      storage: new MemoryStorage(),
+      models: models as never,
+      sessionId: "sess-nested-steps",
+      reminderInterval: 1,
+      cwd: root,
+      esm: { root },
+    });
+    session.kernel.tasks.create("initial nested step");
+    session.kernel.nextRun(userMsg("go"));
+    await session.runner.run();
+
+    // Parent Turn 1, nested eta.ask turns, Parent Turn 2, and Parent Turn 3 all share
+    // the exact byte-identical systemPrompt (free of step mutations).
+    const basePrompt = models.calls[0]!.context.systemPrompt;
+    expect(basePrompt).not.toContain("initial nested step");
+    for (const modelCall of models.calls) {
+      expect(modelCall.context.systemPrompt).toBe(basePrompt);
+    }
+
+    // Parent esmrun result after eta.ask carries the updated <current_steps> and no reminder.
+    const askParentResult = resultOf(session, "c-esm-ask");
+    expect(askParentResult).toContain("marked done");
+    expect(askParentResult).toContain("<current_steps>");
+    expect(askParentResult).toContain("[x] t1: initial nested step");
+    expect(askParentResult).not.toContain("<system-reminder>");
+
+    // Parent esmrun result after eta.platform.create_step carries t2 and no reminder.
+    const platformParentResult = resultOf(session, "c-esm-platform");
+    expect(platformParentResult).toContain("<current_steps>");
+    expect(platformParentResult).toContain("[x] t1: initial nested step");
+    expect(platformParentResult).toContain("[ ] t2: follow-up from esm");
+    expect(platformParentResult).not.toContain("<system-reminder>");
+
+    await session.kernel.dispose();
+    session.stop();
+  });
 });
 
 describe("esmrun across calls", () => {

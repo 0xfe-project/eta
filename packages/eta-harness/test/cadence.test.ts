@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import {
   createCadenceState,
   DEFAULT_STEP_TOOL_NAMES,
+  evaluateToolBatch,
   evaluateToolResult,
   onTurnStart,
 } from "../src/reminder/cadence";
@@ -42,5 +43,28 @@ describe("cadence state machine", () => {
     expect(evaluateToolResult(state, "read", true, config).markDue).toBe(false);
     turns(state, 1);
     expect(evaluateToolResult(state, "read", true, config).markDue).toBe(true);
+  });
+
+  it("evaluateToolBatch resets when any tool in the batch is a step tool or steps were touched", () => {
+    const state = createCadenceState();
+    turns(state, 5);
+    expect(
+      evaluateToolBatch(state, ["read", "update_step"], true, config).markDue,
+    ).toBe(false);
+    expect(state.reminderDue).toBe(false);
+    expect(state.lastTaskToolUseTurn).toBe(5);
+
+    turns(state, 5);
+    expect(
+      evaluateToolBatch(state, ["esmrun"], true, config, {
+        stepsTouched: true,
+      }).markDue,
+    ).toBe(false);
+    expect(state.lastTaskToolUseTurn).toBe(10);
+
+    turns(state, 5);
+    expect(
+      evaluateToolBatch(state, ["read", "grep"], true, config).markDue,
+    ).toBe(true);
   });
 });
