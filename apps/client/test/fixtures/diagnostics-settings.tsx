@@ -38,10 +38,13 @@ import { createHost, Host } from "../../src/services/host";
 // Settings › Logs & debugging over a host that answers as the real one does: it filters by level,
 // text and fingerprint, pages with `before`, keeps header names only, and refuses what it cannot
 // use. The address picks the host: `.../old` has no diagnostics, `.../many` more than one page of
-// entries, `.../clean` no problems, `.../held` answers a search for "slow" only when told to.
+// entries, `.../clean` no problems, `.../held` answers a search for "slow" only when told to,
+// `.../failing` a daily backup that failed and a copy that went bad, `.../off` no problems, the
+// daily backups off and the newest three days old.
 // "Log one more" writes an entry.
 
 const page = UrlScheme.url()?.split("/").at(-1);
+const clean = page === "clean" || page === "off";
 const now = Date.now();
 
 const entry = (id: number, change: Partial<LogEntry>): LogEntry => ({
@@ -165,18 +168,19 @@ let backups: BackupView[] = [
   {
     name: "daily-20261201T090000Z-1.0.0.sqlite",
     reason: "daily",
-    at: now - 3_600_000,
+    at: now - (page === "off" ? 72 : 1) * 3_600_000,
     version: "1.0.0",
     migration: "0071-drop-conversation-goal",
     bytes: 40 * 1024 * 1024,
-    check: "ok",
+    check:
+      page === "failing" ? "the file changed after the backup was made" : "ok",
     sameKey: true,
   },
 ];
 let measured: DataSpace | null = null;
 let worktrees: DataWorktrees | null = null;
 let backupSettings: BackupSettings = {
-  auto: true,
+  auto: page !== "off",
   keepDaily: 7,
   maxBytes: 1024 * 1024 * 1024,
 };
@@ -187,7 +191,7 @@ const settings: DiagnosticsSettingsView = {
 };
 
 const problems = (): ProblemGroup[] =>
-  page === "clean" || !logs.some((item) => item.fingerprint === "refused")
+  clean || !logs.some((item) => item.fingerprint === "refused")
     ? []
     : [
         {
@@ -242,9 +246,20 @@ function Fixture() {
           version: 1,
           revisions: {},
           sections: {
-            backups: { backups: [...backups], resets: [] },
+            backups: {
+              backups: [...backups],
+              resets: [],
+              failed:
+                page === "failing"
+                  ? {
+                      at: now - 2 * 3_600_000,
+                      message:
+                        "EACCES: permission denied, open '/Users/jo/.eta/backups/daily-20261204T070000Z-1.0.0.sqlite'",
+                    }
+                  : null,
+            },
             settings: { ...backupSettings },
-            check: { at: page === "clean" ? Date.now() : null },
+            check: { at: clean ? Date.now() : null },
             space: measured,
             worktrees,
             walking: null,
