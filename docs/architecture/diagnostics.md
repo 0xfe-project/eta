@@ -9,9 +9,13 @@ flowchart LR
   subgraph sources [In the host process]
     console["console.*<br/>and uncaught errors"]
     pulse["pulse<br/>alive, blocked loop"]
+    pipe["client sockets<br/>and refused calls"]
+    links["machine links"]
   end
   console --> log
   pulse --> log
+  pipe --> log
+  links --> log
   log["store.log<br/>clip, scrub, fingerprint"] --> db
   db[("logs.sqlite<br/>14 days, 50,000 rows")]
   db --> wire["diagnostics target"]
@@ -20,11 +24,15 @@ flowchart LR
 
 Everything goes through one store. Scrubbing happens on the way in, so no reader can skip it. The wire and the report read what is stored and know nothing of where it came from; a source knows nothing of who reads.
 
-| source                      | file         | entries                             | level                         |
-| --------------------------- | ------------ | ----------------------------------- | ----------------------------- |
-| console, uncaught errors    | `console.ts` | `web`, `llm`, `cpa`, …, else `host` | as printed; uncaught is error |
-| start, stop, an unclean end | `main.ts`    | `host`                              | info; unclean end is warn     |
-| pulse                       | `pulse.ts`   | `host`                              | warn blocked, info not run    |
+| source                        | file         | entries                             | level                         |
+| ----------------------------- | ------------ | ----------------------------------- | ----------------------------- |
+| console, uncaught errors      | `console.ts` | `web`, `llm`, `cpa`, …, else `host` | as printed; uncaught is error |
+| start, stop, an unclean end   | `main.ts`    | `host`                              | info; unclean end is warn     |
+| pulse                         | `pulse.ts`   | `host`                              | warn blocked, info not run    |
+| client sockets, refused calls | `events.ts`  | `client`, `call`                    | debug opened, info otherwise  |
+| machine links                 | `events.ts`  | `machine`                           | info                          |
+
+A disconnect or a refused call is ordinary, so neither is a problem; they are there to be read beside one.
 
 ## Log
 
@@ -65,5 +73,5 @@ Target `diagnostics`. Section `status`: the newest id, errors of the last 24 hou
 
 ## Not covered
 
-- A daemon machine: its own log is in its process.
+- A daemon machine: its own log is in its process. The host logs that its link came and went.
 - The client's own errors, and the desktop app's starter (`eta-bootstrap`).
