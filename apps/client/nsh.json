@@ -87,7 +87,7 @@
   "dependencies": {
     "nsh-directories": {
       "github": "ArnoChenFx/nsh-directories",
-      "rev": "nsh-0.8"
+      "rev": "5771b061c204978c0f945a286e0125b2b0e153ea"
     },
     "nsh-extra": {
       "version": "^0.8.0",
