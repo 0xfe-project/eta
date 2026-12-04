@@ -1,0 +1,67 @@
+/** The `data` target: the database's backups, what a reset moved aside, and the data directory. */
+
+export type BackupReason =
+  | "upgrade"
+  | "migration"
+  | "daily"
+  | "restore"
+  | "manual";
+
+export interface BackupView {
+  /** Its file's name in `backups/`, which says what it is. */
+  name: string;
+  reason: BackupReason;
+  /** Epoch milliseconds. */
+  at: number;
+  /** The host's version that made it. */
+  version: string;
+  /** The last migration it has; null when an older host made it. */
+  migration: string | null;
+  bytes: number;
+  /** What `PRAGMA quick_check` said of it; null when an older host made it. */
+  check: string | null;
+  /** Whether what it sealed opens under this host's key; null when that is not known. */
+  sameKey: boolean | null;
+}
+
+/** What `eta-host reset` moved aside, to be put back whole. */
+export interface ResetView {
+  name: string;
+  at: number;
+  /** The access token and `secret.key` went too. */
+  factory: boolean;
+  /** What it holds, as named in the data directory. */
+  entries: string[];
+}
+
+/** The `backups` section, newest first. */
+export interface DataBackups {
+  backups: BackupView[];
+  resets: ResetView[];
+}
+
+/** The `settings` section: the daily backups. */
+export interface BackupSettings {
+  auto: boolean;
+  keepDaily: number;
+  /** What the daily backups may take together; null is no limit. */
+  maxBytes: number | null;
+}
+
+/** The `check` section. */
+export interface DatabaseCheck {
+  /** When `quick_check` last said the database is whole; null before the first time. */
+  at: number | null;
+}
+
+/** What `check` answers. */
+export type CheckResult =
+  | { ok: true; at: number }
+  | { ok: false; result: string };
+
+/** What `space` answers: the data directory, each entry at its top level. */
+export interface DataSpace {
+  total: number;
+  /** Biggest first. */
+  entries: { name: string; bytes: number }[];
+}

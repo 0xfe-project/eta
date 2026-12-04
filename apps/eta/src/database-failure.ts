@@ -67,7 +67,7 @@ const WEEK = 7 * 24 * 60 * 60 * 1000;
 const CHECKED_SETTING = "database.checkedAt";
 
 /** When `PRAGMA quick_check` last said ok; undefined for a database that has no settings yet. */
-function checkedAt(db: Database): number | undefined {
+export function checkedAt(db: Database): number | undefined {
   const settings = db
     .query("SELECT 1 FROM sqlite_master WHERE name = 'setting'")
     .get();
@@ -110,7 +110,10 @@ export function checkDatabaseIfDue(
 }
 
 /** Note that the check passed, once the settings can be written. */
-export function noteChecked(settings: SettingStore, now: number): void {
+export function noteChecked(
+  settings: Pick<SettingStore, "set">,
+  now: number,
+): void {
   settings.set(CHECKED_SETTING, now);
 }
 
