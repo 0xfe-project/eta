@@ -325,6 +325,13 @@ function App() {
     }
     if (host.hasConnected() && current) savedHosts.remember(current);
   });
+  // After the effect above has saved the host: its first `hello` comes before `hasConnected`.
+  effect(() => {
+    if (!host.hasConnected()) return;
+    const build = host.state().build;
+    const current = untracked(host.address);
+    if (build && current) savedHosts.noteVersion(current.origin, build);
+  });
   const gate = () => ({
     connected: host.hasConnected(),
     everConnected: host.everConnected(),
