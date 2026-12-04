@@ -78,3 +78,48 @@ test("the token field says where the token comes from", async () => {
   expect(app.shows("label:重新扫描")).toBe(true);
   expect(app.shows("label:重试")).toBe(true);
 });
+
+const desktop = (token: string, reply = "database") =>
+  open(fixture, {
+    width: 1440,
+    height: 900,
+    locale: "en-US",
+    platform: "macos",
+    storage: { reply, token, layout: "desktop" },
+  });
+
+test("a host on another computer that stopped at its database says so, with what to run there", async () => {
+  const app = await desktop("secret-token-0123456789");
+  await app.waitFor("text:The host stopped at its database");
+  expect(app.texts()).toContain(
+    "Its database is damaged. Restore one of its backups.",
+  );
+  expect(app.texts()).toContain("database disk image is malformed");
+  expect(app.texts()).toContain("http://studio.example.ts.net:8787");
+  expect(app.texts()).toContain(
+    "/home/jo/.local/share/eta/host/eta-host restore",
+  );
+  // Nothing here can restore a database on another computer.
+  expect(app.shows("label:Restore a backup…")).toBe(false);
+});
+
+test("without its token the kind is still said, and the command is the plain one", async () => {
+  const app = await desktop("");
+  await app.waitFor("text:The host stopped at its database");
+  expect(app.texts()).toContain("eta-host restore");
+  expect(app.texts()).not.toContain("database disk image is malformed");
+});
+
+test("a phone says the host stopped at its database, not that nothing answered", async () => {
+  const app = await failing("database", "secret-token-0123456789");
+  await app.waitFor("text:The host stopped at its database");
+  expect(app.shows("text:Can't reach this address")).toBe(false);
+  expect(app.shows("label:Retry")).toBe(true);
+});
+
+test("what the address says to run is shown only when it is a path: the plain command otherwise", async () => {
+  const app = await desktop("secret-token-0123456789", "database-odd");
+  await app.waitFor("text:The host stopped at its database");
+  expect(app.texts()).toContain("eta-host restore");
+  expect(app.texts().join("\n")).not.toContain("curl");
+});
