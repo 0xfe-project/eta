@@ -243,6 +243,25 @@ function Fixture() {
             space: measured,
             worktrees,
             walking: null,
+            places: [
+              { key: "data", path: "/Users/jo/.eta", kind: "folder" },
+              {
+                key: "database",
+                path: "/Users/jo/.eta/eta.sqlite",
+                kind: "file",
+              },
+              { key: "logs", path: "/Users/jo/.eta/logs.sqlite", kind: "file" },
+              {
+                key: "backups",
+                path: "/Users/jo/.eta/backups",
+                kind: "folder",
+              },
+              {
+                key: "worktrees",
+                path: "/Users/jo/.eta/worktrees",
+                kind: "folder",
+              },
+            ],
             program: "/Applications/Eta.app/Contents/eta-host",
           },
         },
@@ -319,6 +338,7 @@ function Fixture() {
       return {};
     },
     stopWorktrees: () => ({}),
+    reveal: () => ({}),
     sources: () => ["llm", "web"],
     delete({ name }) {
       backups = backups.filter((one) => one.name !== name);

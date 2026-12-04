@@ -128,3 +128,12 @@ export function leavesOrigin(saved: string, next: string) {
   const to = origin(next);
   return to !== undefined && to !== origin(saved);
 }
+
+/** Whether the host runs on this machine: then its folders can be opened here. */
+export function onThisMachine(
+  address: { origin: string; local?: boolean } | null | undefined,
+) {
+  if (address?.local) return true;
+  const name = address ? new URL(address.origin).hostname : "";
+  return name === "127.0.0.1" || name === "localhost" || name === "[::1]";
+}
