@@ -47,7 +47,13 @@ function DatabaseCommands(props: { program?: string }) {
       <View style={{ flex: 1, minWidth: 0 }}>
         <Mono>{text}</Mono>
       </View>
-      <CopyButton label={label} value={text} size={control.sm} />
+      <CopyButton
+        label={label}
+        tooltip={label}
+        value={text}
+        size={control.sm}
+        iconOnly
+      />
     </View>
   );
   return (
@@ -162,12 +168,14 @@ export function ConnectionError(
           </Mono>
         </If>
         <If when={props.problem === "database"}>
-          <If when={props.argv}>
+          <If
+            when={props.argv}
+            else={<DatabaseCommands program={props.program} />}
+          >
             {(argv) => (
               <DatabaseRepair argv={argv()} onRestored={props.onRetry} />
             )}
           </If>
-          <DatabaseCommands program={props.program} />
         </If>
       </View>
       <View

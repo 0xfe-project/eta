@@ -78,6 +78,9 @@ test("a backup is put back from the page by the host itself, and the host is sta
       },
     },
   });
+  await app.waitFor("label:Restore a backup…");
+  // The page does what the commands would, so it does not also show them.
+  expect(app.texts()).not.toContain(`${PROGRAM} restore`);
   await app.press("label:Restore a backup…");
   await app.waitFor("text:daily · 1.0.0 · 40 MB");
   await app.press("text:daily · 1.0.0 · 40 MB");
