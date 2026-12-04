@@ -1,5 +1,12 @@
 name: Set up Native Shell
 description: Install the pinned NSH CLI and verify the release archive.
+inputs:
+  wasm-bindgen:
+    description: >-
+      wasm-bindgen CLI version to install, for example 0.2.129. The default installs nothing:
+      nsh 0.8 only runs that CLI for a web build whose runtime calls into wasm-bindgen (the
+      nshms' glue).
+    default: ""
 runs:
   using: composite
   steps:
@@ -44,3 +51,66 @@ runs:
         "$bin/nsh" --version 2>/dev/null || "$bin/nsh.exe" --version 2>/dev/null || true
         if [[ "$RUNNER_PLATFORM" == Windows ]]; then bin=$(cygpath -w "$bin"); fi
         echo "$bin" >> "$GITHUB_PATH"
+
+    - name: Install the wasm-bindgen CLI
+      if: inputs.wasm-bindgen != ''
+      shell: bash
+      env:
+        RUNNER_PLATFORM: ${{ runner.os }}
+        RUNNER_CPU: ${{ runner.arch }}
+        WASM_BINDGEN_VERSION: ${{ inputs.wasm-bindgen }}
+      run: |
+        # nsh builds the nshms' web glue with this CLI and takes the version it names, so the
+        # version must be the wasm-bindgen crate the pinned nsh-extra resolves (0.2.129 for 0.8.0).
+        # deploy/Dockerfile installs the same version from source; both move together.
+        # Prebuilt rather than cargo install: that takes minutes on every matrix leg.
+        case "$RUNNER_PLATFORM/$RUNNER_CPU" in
+          Linux/X64) target=x86_64-unknown-linux-musl ;;
+          Linux/ARM64) target=aarch64-unknown-linux-musl ;;
+          macOS/ARM64) target=aarch64-apple-darwin ;;
+          macOS/X64) target=x86_64-apple-darwin ;;
+          Windows/X64) target=x86_64-pc-windows-msvc ;;
+          *) echo "Unsupported wasm-bindgen runner: $RUNNER_PLATFORM/$RUNNER_CPU" >&2; exit 1 ;;
+        esac
+        asset="wasm-bindgen-$WASM_BINDGEN_VERSION-$target.tar.gz"
+        url="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$WASM_BINDGEN_VERSION/$asset"
+        dir="$RUNNER_TEMP/eta-wasm-bindgen"
+        mkdir -p "$dir"
+        cd "$dir"
+        curl --fail --silent --show-error --location --retry 3 --output "$asset" "$url"
+        curl --fail --silent --show-error --location --retry 3 --output checksum "$url.sha256sum"
+        # The checksum names the archive under gh-release/, so compare the digest, not the name.
+        digest=$(awk 'NR == 1 { print $1 }' checksum)
+        if command -v sha256sum >/dev/null; then
+          printf '%s  %s\n' "$digest" "$asset" | sha256sum -c -
+        else
+          printf '%s  %s\n' "$digest" "$asset" | shasum -a 256 -c -
+        fi
+        tar -xzf "$asset"
+        exe=$(find "$dir" -type f \( -name wasm-bindgen -o -name wasm-bindgen.exe \) -print -quit)
+        test -n "$exe"
+        chmod +x "$exe"
+        # nsh reads NSH_WASM_BINDGEN before it looks on PATH: pin the absolute path so a different
+        # wasm-bindgen already on PATH cannot be the one that runs.
+        if [[ "$RUNNER_PLATFORM" == Windows ]]; then exe=$(cygpath -w "$exe"); fi
+        bin=$(dirname "$exe")
+        # Printed so the log records where the CLI came from.
+        echo "wasm-bindgen $WASM_BINDGEN_VERSION -> $exe"
+        echo "$bin" >> "$GITHUB_PATH"
+        echo "NSH_WASM_BINDGEN=$exe" >> "$GITHUB_ENV"
+
+    - name: Verify the wasm-bindgen CLI
+      if: inputs.wasm-bindgen != ''
+      shell: bash
+      env:
+        WASM_BINDGEN_VERSION: ${{ inputs.wasm-bindgen }}
+      run: |
+        # NSH_WASM_BINDGEN and PATH come from the previous step, so this checks both.
+        for exe in "$NSH_WASM_BINDGEN" wasm-bindgen; do
+          got=$("$exe" --version)
+          if [[ "$got" != "wasm-bindgen $WASM_BINDGEN_VERSION" ]]; then
+            echo "::error::$exe --version says '$got', not 'wasm-bindgen $WASM_BINDGEN_VERSION'."
+            exit 1
+          fi
+          echo "$exe -> $got"
+        done

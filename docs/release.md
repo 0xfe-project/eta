@@ -74,7 +74,7 @@ The host is a single file containing the page, database migrations and CLIProxyA
 
 `bun apps/eta/scripts/build-host.ts` on its own builds a host no release knows: it builds the daemons too and lays them out in `daemon/` beside the executable, where that host serves them from.
 
-Build the same file locally with `bun run --cwd apps/client package:web && bun apps/eta/scripts/build-host.ts`; the artifact is in `apps/eta/out/host/`. The web build compiles the nshms' wasm glue with the `wasm-bindgen` CLI of the version `nsh package` names (0.2.129 for the pinned v0.8.0): `cargo install wasm-bindgen-cli --version <version> --locked` installs it, and `NSH_WASM_BINDGEN` points at one elsewhere than on `PATH`.
+Build the same file locally with `bun run --cwd apps/client package:web && bun apps/eta/scripts/build-host.ts`; the artifact is in `apps/eta/out/host/`. The web build compiles the nshms' wasm glue with the `wasm-bindgen` CLI of the version `nsh package` names (0.2.129 for the pinned v0.8.0): `cargo install wasm-bindgen-cli --version <version> --locked` installs it, and `NSH_WASM_BINDGEN` points at one elsewhere than on `PATH`. CI installs nothing by hand: the release, nightly and host-upgrade-e2e jobs pass that version to `./.github/actions/setup-nsh` as its `wasm-bindgen` input, which downloads the prebuilt archive for the runner's platform, checks its `.sha256sum`, and exports `NSH_WASM_BINDGEN`.
 
 The CLIProxyAPI bundled in the host depends on the machine that builds it, so each platform must be built on its own runner. Adding a platform means adding a row to the `build` matrix; verify that the platform compiles first. There is no `darwin-x64` and no Windows daemon (it is not in the platform table in `apps/daemon/scripts/build.ts`).
 
