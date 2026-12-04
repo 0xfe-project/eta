@@ -2715,7 +2715,15 @@ describe("naming a member", () => {
         .map((sent) => sent.text)
         .sort(),
     ).toEqual(["Ada：\non it", "Forge：\non it"]);
-    // What the conversation keeps is what the agent said, with no name added.
+    // What the conversation keeps is what the agent said, with no name added. A reply goes out
+    // before its row is written in full.
+    await until(
+      () =>
+        t.w
+          .rows(group.id)
+          .filter((row) => row.author === "agent" && row.status === "done")
+          .length === 2,
+    );
     const kept = t.w
       .rows(group.id)
       .filter((row) => row.author === "agent")
