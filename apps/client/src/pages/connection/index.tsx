@@ -38,6 +38,7 @@ const failureText = {
   "not-eta": ["connectWrongHost", "connectCheckPort"],
   unknown: ["connectNotOpened", "connectNotOpenedDetail"],
   local: ["connectStartFailed", "connectFixOrSwitch"],
+  database: ["connectStartFailed", "connectDatabaseDamaged"],
   offline: ["connectDownloadOffline", "connectRetryNetwork"],
   checksum: ["connectChecksumFailure", "connectChecksumDetails"],
   lost: ["connectLostTitle", "connectAgentsContinue"],
@@ -91,6 +92,8 @@ export function Connection(props: {
   const unavailable = () => uiText("connectScannerUnavailable");
   const starting = signal(false);
   const error = signal("");
+  /** Why the local host stopped at its database, when it did. */
+  const databaseKind = signal<string | undefined>(undefined);
   const problem = signal<ConnectionFailure | undefined>(
     host.paused() && !props.choosingHost ? "lost" : undefined,
   );
@@ -134,6 +137,17 @@ export function Connection(props: {
   const busy = () => connecting() || localBusy();
   const failure = () => {
     const next = problem();
+    if (next === "database")
+      return [
+        uiText("connectStartFailed"),
+        uiText(
+          databaseKind() === "migration"
+            ? "connectDatabaseMigration"
+            : databaseKind() === "disk"
+              ? "connectDatabaseDisk"
+              : "connectDatabaseDamaged",
+        ),
+      ];
     return next && next !== "token"
       ? failureText[next].map((key) => uiText(key))
       : undefined;
@@ -218,12 +232,17 @@ export function Connection(props: {
     } catch (cause) {
       error.set(problemText(cause));
       const kind = cause instanceof LocalHostError ? cause.kind : "start";
+      databaseKind.set(
+        cause instanceof LocalHostError ? cause.database : undefined,
+      );
       problem.set(
         kind === "checksum"
           ? "checksum"
-          : kind === "offline" || kind === "interrupted"
-            ? "offline"
-            : "local",
+          : kind === "database"
+            ? "database"
+            : kind === "offline" || kind === "interrupted"
+              ? "offline"
+              : "local",
       );
     } finally {
       starting.set(false);

@@ -6,6 +6,7 @@ export type ConnectionFailure =
   | "not-eta"
   | "unknown"
   | "local"
+  | "database"
   | "offline"
   | "checksum"
   | "lost";

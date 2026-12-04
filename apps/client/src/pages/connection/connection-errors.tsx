@@ -1,7 +1,7 @@
 import type { Layout } from "../../components";
 import type { HostAddress } from "../../services/host";
 import type { ConnectionFailure } from "./diagnostics";
-import { View } from "nsh";
+import { platform, View } from "nsh";
 import {
   Button,
   colors,
@@ -14,6 +14,7 @@ import {
 } from "../../components";
 import { control, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
+import { CopyButton } from "../../ui";
 import { cardWidth } from "./visuals";
 
 function Mono(props: { children?: string; lines?: number }) {
@@ -27,6 +28,33 @@ function Mono(props: { children?: string; lines?: number }) {
     >
       {props.children}
     </Label>
+  );
+}
+
+/** The host the app runs, as a terminal reaches it. */
+const desktopHost = (): string =>
+  platform.os === "windows"
+    ? "%USERPROFILE%\\.eta\\desktop\\host\\eta-host.exe"
+    : "~/.eta/desktop/host/eta-host";
+
+/** What a host that stopped at its database can be helped with, from a terminal. */
+function DatabaseCommands() {
+  const command = (text: string, label: string) => (
+    <View style={{ ...row, gap: space[8] }}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Mono lines={1}>{text}</Mono>
+      </View>
+      <CopyButton label={label} value={text} size={control.sm} />
+    </View>
+  );
+  return (
+    <View style={{ gap: space[8] }}>
+      {command(`${desktopHost()} restore`, uiText("connectCopyBackups"))}
+      {command(
+        `${desktopHost()} diagnose --bundle`,
+        uiText("connectCopyBundle"),
+      )}
+    </View>
   );
 }
 
@@ -103,13 +131,18 @@ export function ConnectionError(
         </Label>
         <If
           when={
-            (props.problem === "local" || props.problem === "unknown") &&
+            (props.problem === "local" ||
+              props.problem === "unknown" ||
+              props.problem === "database") &&
             props.error
           }
         >
           <Mono lines={props.problem === "unknown" ? 3 : undefined}>
             {props.error}
           </Mono>
+        </If>
+        <If when={props.problem === "database"}>
+          <DatabaseCommands />
         </If>
       </View>
       <View
