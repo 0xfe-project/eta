@@ -3,8 +3,9 @@ import type {
   ProjectResults,
   ProjectView,
 } from "@eta/client-contracts";
+import type { TextViewLinkPressEvent } from "nsh/base";
 import type { Layout } from "../../../components";
-import { cleanup, computed, effect, Image, signal, View } from "nsh";
+import { cleanup, computed, effect, Image, openUrl, signal, View } from "nsh";
 import {
   Button,
   colors,
@@ -30,7 +31,7 @@ import {
   isMarkdownPath,
   languageForPath,
 } from "./format";
-import { resolveMarkdownImage } from "./markdown";
+import { resolveMarkdownImage, resolveMarkdownLink } from "./markdown";
 
 /** Desktop preview modal height. */
 const previewHeight = "80%" as const;
@@ -59,10 +60,25 @@ export function ProjectFilePreview(props: {
   // not, so a push does not blank the preview or read the file again.
   const projectId = computed(() => props.project.id);
   const filePath = computed(() => props.path);
+  /** The file the layer shows now. It opens at the caller's path, and a link
+   * in a rendered Markdown moves it to the link's target. */
+  const activePath = signal(props.path);
+  /** Whether that move came from a link, so a Markdown target lands rendered
+   * rather than in its source. A fresh path from the caller lands in source. */
+  const landPreview = signal(false);
+  effect(() => {
+    activePath.set(filePath());
+    landPreview.set(false);
+  });
+  /** Opens a file this file linked to, here in this layer. */
+  const openLinked = (path: string) => {
+    landPreview.set(isMarkdownPath(path));
+    activePath.set(path);
+  };
 
   effect(() => {
     const id = projectId();
-    const path = filePath();
+    const path = activePath();
     void attempt();
     let active = true;
     cleanup(() => {
@@ -71,7 +87,7 @@ export function ProjectFilePreview(props: {
     loading.set(true);
     error.set(undefined);
     content.set(undefined);
-    mode.set("source");
+    mode.set(landPreview() ? "preview" : "source");
     void host
       .call<ProjectResults["readFile"]>("projects", "readFile", {
         projectId: id,
@@ -89,10 +105,10 @@ export function ProjectFilePreview(props: {
       });
   });
 
-  const fileName = () => props.path.split("/").pop() ?? props.path;
+  const fileName = () => activePath().split("/").pop() ?? activePath();
   const subtitle = () => {
     const data = content();
-    const parts = [props.path];
+    const parts = [activePath()];
     if (data) parts.push(formatFileSize(data.size));
     return parts.join(" · ");
   };
@@ -107,7 +123,7 @@ export function ProjectFilePreview(props: {
       phonePage={phone()}
       headerActions={
         <View style={{ ...row, gap: space[4] }}>
-          <If when={isMarkdownPath(props.path)}>
+          <If when={isMarkdownPath(activePath())}>
             <Segmented
               options={[
                 { value: "source", label: uiText("fileSourceView") },
@@ -118,7 +134,7 @@ export function ProjectFilePreview(props: {
             />
           </If>
           <CopyButton
-            value={props.path}
+            value={activePath()}
             label={uiText("filesCopyPath")}
             tooltip={uiText("filesCopyPath")}
             iconOnly={!phone()}
@@ -134,7 +150,7 @@ export function ProjectFilePreview(props: {
               tone="plain"
               size={control.md}
               onPress={() => {
-                props.onMention?.(props.path);
+                props.onMention?.(activePath());
                 props.onClose();
               }}
             />
@@ -227,8 +243,9 @@ export function ProjectFilePreview(props: {
                           {() => (
                             <MarkdownPreview
                               project={props.project}
-                              path={props.path}
+                              path={activePath()}
                               text={textFile().text}
+                              onOpenPath={openLinked}
                             />
                           )}
                         </If>
@@ -312,35 +329,82 @@ function ImageBody(props: {
 }
 
 /** The rendered view of a Markdown file's preview: the `Markdown` body, its
- * project-relative images read and drawn in place, like the skills reader. */
+ * project-relative images read and drawn in place, its project-relative links
+ * opened in the layer that holds the file and the rest opened outside, the
+ * way the skills reader draws its documents. */
 function MarkdownPreview(props: {
   project: ProjectView;
   path: string;
   text: string;
+  /** Opens a file this document linked to, in the layer that holds it. */
+  onOpenPath: (path: string) => void;
 }) {
+  const c = colors();
+  /** The link a press could not follow, if one could not be. */
+  const refused = signal<string | undefined>(undefined);
+  const press = (event: TextViewLinkPressEvent) => {
+    const url = event.url;
+    // A heading or footnote of this very document: nothing to follow.
+    if (url.startsWith("#")) return;
+    // A URL the platform can reach (`https://…`, `mailto:…`) goes outside; a
+    // Windows drive letter is a path, not a scheme.
+    if (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^[a-z]:/i.test(url)) {
+      refused.set(undefined);
+      void openUrl(url);
+      return;
+    }
+    const target = resolveMarkdownLink(props.path, url);
+    if (target) {
+      refused.set(undefined);
+      props.onOpenPath(target);
+    } else {
+      refused.set(uiText("fileLinkUnavailable", { link: url }));
+    }
+  };
   return (
-    <SmoothScroll style={grow}>
-      <View style={{ padding: space[12] }}>
-        <Markdown
-          value={props.text}
-          renderImage={({ src, alt }) => {
-            const image = resolveMarkdownImage(props.path, src);
-            return image ? (
-              <PreviewMarkdownImage
-                project={props.project}
-                path={image}
-                name={src.split("/").pop() ?? src}
-                alt={alt}
-              />
-            ) : (
-              <Label variant="small" tone="muted">
-                {alt || uiText("imageUnavailable")}
-              </Label>
-            );
-          }}
-        />
-      </View>
-    </SmoothScroll>
+    <View style={grow}>
+      <SmoothScroll style={grow}>
+        <View style={{ padding: space[12] }}>
+          <Markdown
+            value={props.text}
+            onLinkPress={press}
+            renderImage={({ src, alt }) => {
+              const image = resolveMarkdownImage(props.path, src);
+              return image ? (
+                <PreviewMarkdownImage
+                  project={props.project}
+                  path={image}
+                  name={src.split("/").pop() ?? src}
+                  alt={alt}
+                />
+              ) : (
+                <Label variant="small" tone="muted">
+                  {alt || uiText("imageUnavailable")}
+                </Label>
+              );
+            }}
+          />
+        </View>
+      </SmoothScroll>
+      <If when={refused()}>
+        {(line) => (
+          <View
+            style={{
+              paddingHorizontal: space[12],
+              paddingVertical: space[8],
+              borderTopWidth: 1,
+              borderColor: c().border,
+              backgroundColor: c().surface,
+              flexShrink: 0,
+            }}
+          >
+            <Label variant="caption" tone="muted">
+              {line()}
+            </Label>
+          </View>
+        )}
+      </If>
+    </View>
   );
 }
 

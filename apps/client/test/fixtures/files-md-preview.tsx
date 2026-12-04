@@ -105,6 +105,26 @@ const readme = [
   "![Big](assets/big.png)",
   "![Remote](https://example.com/pic.png)",
   "",
+  // One link a paragraph, so each is its own pressable in a test.
+  "[Guide](docs/guide.md)",
+  "",
+  "[Notes](./notes.txt)",
+  "",
+  "[Out](../outside.md)",
+  "",
+  "[Anchor](#zenith)",
+  "",
+  "[Site](https://example.com)",
+  "",
+].join("\n");
+
+const guide = [
+  "# Guidebook",
+  "",
+  "Follow the steps.",
+  "",
+  "[Notes](../notes.txt)",
+  "",
 ].join("\n");
 
 const files: Record<string, ProjectFileContent> = {
@@ -113,6 +133,20 @@ const files: Record<string, ProjectFileContent> = {
     path: "README.md",
     text: readme,
     size: readme.length,
+    truncated: false,
+  },
+  "docs/guide.md": {
+    kind: "text",
+    path: "docs/guide.md",
+    text: guide,
+    size: guide.length,
+    truncated: false,
+  },
+  "notes.txt": {
+    kind: "text",
+    path: "notes.txt",
+    text: "plain notes line\n",
+    size: 17,
     truncated: false,
   },
   "docs/banner.png": {

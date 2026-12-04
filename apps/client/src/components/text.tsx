@@ -2,6 +2,7 @@ import type { JSX } from "nsh";
 import type {
   TextViewDocument,
   TextViewImage,
+  TextViewLinkPressEvent,
   TextViewSelectionEvent,
 } from "nsh/base";
 import type { TextVariant } from "./theme";
@@ -47,6 +48,10 @@ export function Markdown(props: {
    * bytes there. */
   renderImage?: (value: TextViewImage) => JSX.Element;
   onSelectionChange?: (event: TextViewSelectionEvent) => void;
+  /** A press on one of the document's links, reported instead of opened: the
+   * app decides what a link does. Without it a link opens as the platform
+   * opens a URL. */
+  onLinkPress?: (event: TextViewLinkPressEvent) => void;
 }) {
   const c = colors();
   const fonts = Fonts();
@@ -87,7 +92,8 @@ export function Markdown(props: {
         selectShown(self, event.text, () => event.text);
         props.onSelectionChange?.(event);
       }}
-      links="open"
+      links={props.onLinkPress ? "report" : "open"}
+      onLinkPress={props.onLinkPress}
       renderImage={props.renderImage}
       styles={{
         root: {
