@@ -265,7 +265,7 @@ function readBackup(backup: Pick<Backup, "path" | "sha256">): string {
 }
 
 /** Read a backup's file again and note in its manifest what was found, and when. */
-export function verifyBackup(backup: Backup, now: number): Backup {
+function verifyBackup(backup: Backup, now: number): Backup {
   const check = readBackup(backup);
   const { name, path, ...manifest } = backup;
   const verified: Manifest = {
