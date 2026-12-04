@@ -188,7 +188,7 @@ describe("the token gate", () => {
     expect(exchange.headers.get("location")).toBe("/workspace?tab=1");
     const setCookie = exchange.headers.get("set-cookie") ?? "";
     expect(setCookie).toMatch(/HttpOnly/);
-    expect(setCookie).toMatch(/SameSite=Strict/);
+    expect(setCookie).toMatch(/SameSite=Lax/);
     expect(setCookie).toMatch(/Path=\//);
     expect(setCookie).not.toMatch(/Secure/);
     // The cookie is not the token.
@@ -481,7 +481,7 @@ describe("the token gate", () => {
     const httpSetCookie = httpRes.headers.get("set-cookie") ?? "";
     expect(httpSetCookie).toMatch(/^eta_session=/);
     expect(httpSetCookie).toMatch(/HttpOnly/);
-    expect(httpSetCookie).toMatch(/SameSite=Strict/);
+    expect(httpSetCookie).toMatch(/SameSite=Lax/);
     expect(httpSetCookie).toMatch(/Path=\//);
     expect(httpSetCookie).not.toMatch(/Secure/);
     const httpCookie = (httpSetCookie.split(";")[0] ?? "").trim();
