@@ -544,6 +544,15 @@ export function copyBackups(
   return run;
 }
 
+/**
+ * Copy `from` to `to`.part as a new file: what is at that name already, a link left there to
+ * lead the write elsewhere included, is removed and never written through.
+ */
+async function copyAside(from: string, to: string): Promise<void> {
+  await rm(`${to}.part`, { force: true });
+  await copyFile(from, `${to}.part`, constants.COPYFILE_EXCL);
+}
+
 async function copyOut(
   dataDir: string,
   settings: Pick<SettingStore, "get" | "set">,
@@ -579,7 +588,7 @@ async function copyOut(
     )
       continue;
     const target = join(folder, one.name);
-    await copyFile(one.path, `${target}.part`);
+    await copyAside(one.path, target);
     if (
       one.sha256 !== null &&
       (await hashOfSlowly(`${target}.part`)) !== one.sha256
@@ -592,9 +601,11 @@ async function copyOut(
     await rename(`${target}.part`, target);
     copied.add(one.name);
     note();
-    if (existsSync(configPath(one.path)))
-      await copyFile(configPath(one.path), configPath(target));
-    await copyFile(manifestPath(one.path), manifestPath(target));
+    for (const beside of [configPath, manifestPath]) {
+      if (!existsSync(beside(one.path))) continue;
+      await copyAside(beside(one.path), beside(target));
+      await rename(`${beside(target)}.part`, beside(target));
+    }
   }
 }
 
