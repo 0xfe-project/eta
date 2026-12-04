@@ -11,11 +11,12 @@ import { follow, useHost } from "../../../services/host";
 import { logProblem, problemText } from "../../../services/problem-text";
 import { ConfirmDialog, Tabs } from "../../../ui";
 import { emptyStyle, SectionHeader } from "../section";
+import { ExportPage } from "./export";
 import { LogsPage, useLogs } from "./logs";
 import { ProblemsPage } from "./problems";
 import { RunsPage, RunTimeline, useRuns } from "./runs";
 
-type Tab = "logs" | "problems" | "runs";
+type Tab = "logs" | "problems" | "runs" | "export";
 
 /** A page that keeps what it shows while another is in its place. */
 const shownIf = (shown: boolean): ViewStyle => ({
@@ -162,6 +163,7 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
             { value: "logs", label: uiText("diagnosticsLogs") },
             { value: "problems", label: uiText("diagnosticsProblems") },
             { value: "runs", label: uiText("diagnosticsRuns") },
+            { value: "export", label: uiText("diagnosticsExport") },
           ]}
           value={tab()}
           stretch={phone()}
@@ -189,6 +191,9 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
             onRun={(traceId) => run.set(traceId)}
           />
         </View>
+        <If when={tab() === "export"}>
+          <ExportPage phone={phone()} status={status()} />
+        </If>
       </View>
       <If when={run()}>
         {(traceId) => (

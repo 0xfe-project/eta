@@ -6,6 +6,16 @@ const FIXTURE = "./fixtures/diagnostics-settings.tsx";
 
 const at = (page: string) => ({ ...SIZE, urlScheme: `eta://test/${page}` });
 
+type App = Awaited<ReturnType<typeof open>>;
+
+async function saveAddress(app: App, address: string) {
+  await app.press("role:tab[Export]");
+  await app.waitFor("label:Collector address");
+  await app.clear("label:Collector address");
+  await app.type("label:Collector address", address);
+  await app.press("label:Save");
+}
+
 test("the entries are listed and one opens in place to all it says", async () => {
   const app = await open(FIXTURE, SIZE);
   await app.waitFor("text:host started");
@@ -164,6 +174,76 @@ test("Clear asks first, and then the log is empty", async () => {
   expect(app.shows("text:host started")).toBe(true);
   await app.press("label:Clear");
   await app.waitFor("text:Nothing logged yet");
+});
+
+test("the export switch and the headers are off until there is an address", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Export]");
+  await app.waitFor("label:Send to the collector");
+  expect(app.enabled("label:Send to the collector")).toBe(false);
+  expect(app.accessibility("label:Header name")?.disabled).toBe(true);
+  await saveAddress(app, "http://localhost:4318");
+  await app.waitUntil(() => app.enabled("label:Send to the collector"));
+  expect(app.accessibility("label:Header name")?.disabled).toBe(false);
+});
+
+test("an address that is not one is explained", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await saveAddress(app, "nowhere");
+  await app.waitFor(
+    "text:Enter a full address, such as http://localhost:4318.",
+  );
+});
+
+test("a saved header shows its name and not its value", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await saveAddress(app, "http://localhost:4318");
+  await app.waitUntil(() => app.enabled("label:Send to the collector"));
+  await app.type("label:Header name", "Authorization");
+  await app.type("label:Header value", "Bearer secret");
+  await app.press("label:Add header");
+  await app.waitFor("text:authorization");
+  expect(app.value("label:Header value")).toBe("");
+  expect(app.texts().some((text) => text.includes("secret"))).toBe(false);
+});
+
+test("an address elsewhere warns that the saved headers go with the old one", async () => {
+  const app = await open(FIXTURE, SIZE);
+  const warning =
+    "text:Saving this address removes the headers saved for the current one.";
+  await saveAddress(app, "http://localhost:4318");
+  await app.waitUntil(() => app.enabled("label:Send to the collector"));
+  await app.type("label:Header name", "x-token");
+  await app.type("label:Header value", "secret");
+  await app.press("label:Add header");
+  await app.waitFor("text:x-token");
+  await app.type("label:Collector address", "/otlp");
+  expect(app.shows(warning)).toBe(false);
+  await app.clear("label:Collector address");
+  await app.type("label:Collector address", "http://other.test:4318");
+  expect(app.shows(warning)).toBe(true);
+  await app.press("label:Save");
+  await app.waitFor("text:x-token", { state: "gone" });
+});
+
+test("a header is not added while the address shown is not the saved one", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await saveAddress(app, "http://localhost:4318");
+  await app.waitUntil(() => app.enabled("label:Send to the collector"));
+  await app.type("label:Header name", "x-token");
+  await app.type("label:Header value", "secret");
+  expect(app.enabled("label:Add header")).toBe(true);
+  await app.clear("label:Collector address");
+  await app.type("label:Collector address", "http://other.test:4318");
+  expect(app.enabled("label:Add header")).toBe(false);
+});
+
+test("a test shows the collector's own answer", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await saveAddress(app, "http://localhost:4318");
+  await app.waitUntil(() => app.enabled("label:Send test"));
+  await app.press("label:Send test");
+  await app.waitFor("text:HTTP 401");
 });
 
 test("on a phone the log and a run open too", async () => {
