@@ -4,9 +4,9 @@
     {
       "name": "nsh-directories",
       "version": "0.1.1",
-      "source": "git+https://github.com/ArnoChenFx/nsh-directories?rev=5771b061c204978c0f945a286e0125b2b0e153ea",
-      "commit": "5771b061c204978c0f945a286e0125b2b0e153ea",
-      "dir": "github.com/ArnoChenFx/nsh-directories/5771b061c204",
+      "source": "git+https://github.com/AkaraChen/nsh-directories?rev=16b3d33db782420fd08b9e858ca1480f46b8d94d",
+      "commit": "16b3d33db782420fd08b9e858ca1480f46b8d94d",
+      "dir": "github.com/AkaraChen/nsh-directories/16b3d33db782",
       "module": "nsh-directories"
     },
     {

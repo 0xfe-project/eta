@@ -86,8 +86,8 @@
   "features": ["websocket"],
   "dependencies": {
     "nsh-directories": {
-      "github": "ArnoChenFx/nsh-directories",
-      "rev": "5771b061c204978c0f945a286e0125b2b0e153ea"
+      "github": "AkaraChen/nsh-directories",
+      "rev": "16b3d33db782420fd08b9e858ca1480f46b8d94d"
     },
     "nsh-extra": {
       "version": "^0.8.0",
