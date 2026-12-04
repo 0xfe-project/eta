@@ -11,10 +11,10 @@
     },
     {
       "name": "nsh-file-dialogs",
-      "version": "0.2.2",
+      "version": "0.2.4",
       "source": "git+https://github.com/Fldicoahkiin/nsh-file-dialogs",
-      "commit": "918848bcb659c208ab05b3b7d9ab5ab3d0bad92a",
-      "dir": "github.com/Fldicoahkiin/nsh-file-dialogs/0.2.2",
+      "commit": "5f37a06c1a38dc84be34e63cfc62c5efd558e3c4",
+      "dir": "github.com/Fldicoahkiin/nsh-file-dialogs/0.2.4",
       "module": "nsh-file-dialogs"
     }
   ]
