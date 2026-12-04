@@ -47,7 +47,7 @@
       ]
     },
     "openUrl": {
-      "schemes": ["http", "https", "mailto"]
+      "schemes": ["http", "https", "mailto", "x-apple.systempreferences"]
     },
     "statusBar": true,
     "process": {
