@@ -31,6 +31,7 @@ export const sections = [
   ["Diagnostics", "scroll", "diagnostics"],
   ["Archived", "archive", "archived"],
   ["Notifications", "bell", "notifications"],
+  ["Permissions", "lock", "permissions"],
   ["Appearance", "palette", "appearance"],
   ["Hosts", "link", "hosts"],
   ["Update", "arrowCircleUp", "update"],
@@ -178,6 +179,8 @@ export function useSettingsOverview(theme: () => AppearanceProps["theme"]) {
           ),
         };
       case "Notifications":
+        return { text: "" };
+      case "Permissions":
         return { text: "" };
       case "Appearance":
         return {

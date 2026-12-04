@@ -3,15 +3,28 @@ import { expect, open, test } from "nsh/test";
 
 const fixture = "./fixtures/mac-permissions.tsx";
 
-/** macOS as the app asks it: its answer for notifications, and every prompt the app raised. */
+/** macOS as the app asks it: its answer for notifications, the folders it refuses, and every
+ * prompt and folder listing the app caused. */
 function macos(answer: NotificationPermission) {
-  const mac = { answer, prompts: 0 };
+  const mac = {
+    answer,
+    prompts: 0,
+    refused: new Set<string>(),
+    listed: [] as string[],
+  };
   const modules = {
     nsh: {
       "Notifications.permission": () => mac.answer,
       "Notifications.requestPermission": () => {
         mac.prompts += 1;
         return mac.answer;
+      },
+    },
+    "fs/promises": {
+      readdir: (path: string) => {
+        mac.listed.push(path);
+        if (mac.refused.has(path)) throw new Error("Operation not permitted");
+        return [];
       },
     },
   };
@@ -21,8 +34,8 @@ function macos(answer: NotificationPermission) {
 async function openOn(answer: NotificationPermission) {
   const { mac, modules } = macos(answer);
   const app = await open(fixture, { platform: "macos", modules });
-  // Every state arrives at once, from the first reading.
-  await app.waitFor("text:localNetwork: unknown");
+  // Every state arrives at once, from the first check.
+  await app.waitFor("text:/^localNetwork: (?:unknown|granted)/");
   return { app, mac };
 }
 
@@ -42,13 +55,19 @@ test("a build that shows no notifications reads as unknown", async () => {
   expect(app.shows("text:notifications: unknown")).toBe(true);
 });
 
-test("the folders and the local network read as unknown", async () => {
-  const { app } = await openOn("granted");
-  for (const name of ["desktop", "documents", "downloads", "localNetwork"])
-    expect(app.shows(`text:${name}: unknown`)).toBe(true);
+test("folders Eta has not used are not used yet, and no folder is listed", async () => {
+  const { app, mac } = await openOn("granted");
+  for (const name of ["desktop", "documents", "downloads"])
+    expect(app.shows(`text:${name}: notUsed`)).toBe(true);
+  expect(mac.listed).toEqual([]);
 });
 
-test("coming back to the front reads again what changed in System Settings", async () => {
+test("the local network reads as unknown: macOS does not say", async () => {
+  const { app } = await openOn("granted");
+  expect(app.shows("text:localNetwork: unknown")).toBe(true);
+});
+
+test("coming back to the front checks again what changed in System Settings", async () => {
   const { app, mac } = await openOn("denied");
   await app.setLifecycle("inactive");
   mac.answer = "granted";

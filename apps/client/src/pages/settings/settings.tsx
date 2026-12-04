@@ -26,6 +26,7 @@ import { control, icon, space } from "../../components/tokens";
 import { uiText, useText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { onMac } from "../../services/mac-permissions";
 import { AgentEditor } from "./agents/editor";
 import { Appearance } from "./appearance";
 import { ArchiveSettings } from "./archive";
@@ -50,6 +51,7 @@ import { SettingsNavigation } from "./navigation";
 import { NetworkSettings } from "./network";
 import { NotificationSettings } from "./notifications";
 import { sections, useSettingsOverview } from "./overview";
+import { MacPermissionList } from "./permissions";
 import { PluginSettings } from "./plugins";
 import { RuntimeList } from "./runtimes/runtime-list";
 import { emptyStyle, SectionHeader } from "./section";
@@ -500,6 +502,9 @@ export function Settings(
                   enabled={() => props.notifications?.enabled() ?? false}
                   changeEnabled={(on) => props.notifications?.changeEnabled(on)}
                 />
+              </If>
+              <If when={onMac && current() === "Permissions"}>
+                <MacPermissionList phone={phone()} />
               </If>
               <If when={current() === "Appearance"}>
                 <Appearance
