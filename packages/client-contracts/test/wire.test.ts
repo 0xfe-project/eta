@@ -33,7 +33,7 @@ class Socket {
 
 const hello = (
   state: Record<string, object> = {},
-  extra: { heartbeat?: true } = {},
+  extra: { heartbeat?: true; build?: string } = {},
 ) => ({
   type: "hello",
   ops: [{ name: "a.go", target: "a", action: "go" }],
@@ -436,5 +436,20 @@ describe("waking", () => {
     expect(state().status).toBe("reconnecting");
     vi.advanceTimersByTime(100);
     expect(sockets).toHaveLength(2);
+  });
+});
+
+describe("the host's build", () => {
+  it("is what the last hello said, and gone after a hello from a host that says none", () => {
+    const { last, state } = setup();
+    last().events.open();
+    last().receive(hello({}, { build: "0.5.0" }));
+    expect(state().build).toBe("0.5.0");
+
+    last().events.close();
+    vi.advanceTimersByTime(100);
+    last().events.open();
+    last().receive(hello());
+    expect(state().build).toBeUndefined();
   });
 });

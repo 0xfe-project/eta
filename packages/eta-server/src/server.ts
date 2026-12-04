@@ -143,6 +143,8 @@ export interface AssembleOptions {
   sessionAttach?: SessionManagerOptions["sessionAttach"] | undefined;
   /** Told of connections that come and go, and of calls that fail. */
   observe?: TransportDeps["observe"];
+  /** Which build the host is, said in every `hello`. */
+  build?: string | undefined;
   warn?: ((message: string) => void) | undefined;
 }
 
@@ -536,7 +538,13 @@ export async function assembleServer(
     ...manager.mounted(),
   ];
   const server = serveWire(
-    { wire, mounted: listMounted, warn, observe: options.observe },
+    {
+      wire,
+      mounted: listMounted,
+      warn,
+      observe: options.observe,
+      build: options.build,
+    },
     {
       port: options.port ?? 0,
       ...(options.hostname === undefined ? {} : { hostname: options.hostname }),
