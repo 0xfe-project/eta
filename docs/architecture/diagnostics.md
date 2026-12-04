@@ -22,7 +22,7 @@ flowchart LR
   log["store.log<br/>clip, scrub, fingerprint"] --> db
   span["store.span<br/>clip, scrub"] --> db
   db[("logs.sqlite<br/>14 days, 50,000 rows each")]
-  db --> wire["diagnostics target"] --> panel["Settings:<br/>Logs, Problems"]
+  db --> wire["diagnostics target"] --> panel["Settings:<br/>Logs, Problems, Runs"]
   db --> report["copied report"]
   db --> exporter["Exporter<br/>cursor by row id"] --> collector["OpenTelemetry collector<br/>OTLP/HTTP JSON"]
 ```
@@ -80,7 +80,7 @@ invoke_agent              gen_ai.agent.id, gen_ai.conversation.id, eta.runtime, 
 
 Spans hold names, times, token counts and outcomes; not what was said, what a tool was given or what it answered. A failure is a kind (`unknown_tool`, `exit` with its status, `tool_error`, the model layer's code), never its words. A tool name that is not shaped like one is `unknown`, since the model writes it. A model call is timed from its request, so the wait for the first token counts; an attempt that was interrupted or retried is a failed span of its own.
 
-A failed run is also an entry (`source: run`) with its trace id, which is how a log line leads to its run.
+A failed run is also an entry (`source: run`) with its trace id, which is how the panel and a collector go from a log line to the run.
 
 Spans are written when they end, so a run shows once it finished. A run that has started is also in `open_run` until then: what the next host finds there is an entry with its start, agent, session and trace id. It is not in the list of runs, since when it ended is not known.
 

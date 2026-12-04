@@ -109,6 +109,8 @@ export function createReading<T>(options: {
   };
 }
 
+export type Reading<T> = ReturnType<typeof createReading<T>>;
+
 /** A list read a page at a time, newest first, that grows at both ends. */
 export function createFeed<T extends { id: number }>(options: {
   key: () => string;

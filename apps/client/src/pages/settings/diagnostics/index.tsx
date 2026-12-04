@@ -13,8 +13,9 @@ import { ConfirmDialog, Tabs } from "../../../ui";
 import { emptyStyle, SectionHeader } from "../section";
 import { LogsPage, useLogs } from "./logs";
 import { ProblemsPage } from "./problems";
+import { RunsPage, RunTimeline, useRuns } from "./runs";
 
-type Tab = "logs" | "problems";
+type Tab = "logs" | "problems" | "runs";
 
 /** A page that keeps what it shows while another is in its place. */
 const shownIf = (shown: boolean): ViewStyle => ({
@@ -73,6 +74,8 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
   const host = useHost();
   const text = useText();
   const tab = signal<Tab>("logs");
+  /** The run whose timeline is open, over whichever list it was opened from. */
+  const run = signal<string | undefined>(undefined);
   const clearing = signal(false);
   const clearBusy = signal(false);
   const clearProblem = signal("");
@@ -82,6 +85,7 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
   const tall = () => props.layout !== "desktop";
   const status = () => host.section<DiagnosticsStatus>("diagnostics", "status");
   const logs = useLogs(() => status()?.lastLogId, cleared);
+  const runs = useRuns(() => status()?.lastSpanId, cleared);
 
   async function copyReport() {
     try {
@@ -120,55 +124,82 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
 
   return (
     <View style={grow}>
-      <If when={phone()}>
-        <Header
-          title={text("settings")}
-          layout="phone"
-          onBack={props.onBack}
-          backIconSize={icon.md}
-        />
-      </If>
-      <SectionHeader title={text("diagnostics")} phone={tall()}>
-        <ActionMenu
-          label={uiText("diagnosticsMenu")}
-          triggerStyle={{
-            minWidth: tall() ? control.md : control.sm,
-            height: tall() ? control.md : control.sm,
-            paddingHorizontal: 0,
-          }}
-        >
-          <ActionItem
-            label={uiText("diagnosticsCopyReport")}
-            onSelect={() => void copyReport()}
+      {/* The lists stay made under an open run, so closing it finds them as they were. */}
+      <View style={shownIf(!run())}>
+        <If when={phone()}>
+          <Header
+            title={text("settings")}
+            layout="phone"
+            onBack={props.onBack}
+            backIconSize={icon.md}
           />
-          <ActionItem
-            label={uiText("diagnosticsClear")}
-            tone="red"
-            onSelect={() => {
-              clearProblem.set("");
-              clearing.set(true);
+        </If>
+        <SectionHeader title={text("diagnostics")} phone={tall()}>
+          <ActionMenu
+            label={uiText("diagnosticsMenu")}
+            triggerStyle={{
+              minWidth: tall() ? control.md : control.sm,
+              height: tall() ? control.md : control.sm,
+              paddingHorizontal: 0,
             }}
-          />
-        </ActionMenu>
-      </SectionHeader>
-      <Tabs<Tab>
-        options={[
-          { value: "logs", label: uiText("diagnosticsLogs") },
-          { value: "problems", label: uiText("diagnosticsProblems") },
-        ]}
-        value={tab()}
-        stretch={phone()}
-        onChange={(next) => tab.set(next)}
-      />
-      <View style={shownIf(tab() === "logs")}>
-        <LogsPage logs={logs} status={status()} phone={phone()} />
-      </View>
-      <If when={tab() === "problems"}>
-        <ProblemsPage
-          moved={() => status()?.lastLogId}
-          cleared={cleared}
-          onProblem={narrow}
+          >
+            <ActionItem
+              label={uiText("diagnosticsCopyReport")}
+              onSelect={() => void copyReport()}
+            />
+            <ActionItem
+              label={uiText("diagnosticsClear")}
+              tone="red"
+              onSelect={() => {
+                clearProblem.set("");
+                clearing.set(true);
+              }}
+            />
+          </ActionMenu>
+        </SectionHeader>
+        <Tabs<Tab>
+          options={[
+            { value: "logs", label: uiText("diagnosticsLogs") },
+            { value: "problems", label: uiText("diagnosticsProblems") },
+            { value: "runs", label: uiText("diagnosticsRuns") },
+          ]}
+          value={tab()}
+          stretch={phone()}
+          onChange={(next) => tab.set(next)}
         />
+        <View style={shownIf(tab() === "logs")}>
+          <LogsPage
+            logs={logs}
+            status={status()}
+            phone={phone()}
+            onRun={(traceId) => run.set(traceId)}
+          />
+        </View>
+        <If when={tab() === "problems"}>
+          <ProblemsPage
+            moved={() => status()?.lastLogId}
+            cleared={cleared}
+            onProblem={narrow}
+          />
+        </If>
+        <View style={shownIf(tab() === "runs")}>
+          <RunsPage
+            runs={runs}
+            phone={phone()}
+            onRun={(traceId) => run.set(traceId)}
+          />
+        </View>
+      </View>
+      <If when={run()}>
+        {(traceId) => (
+          <RunTimeline
+            traceId={traceId()}
+            moved={() => status()?.lastSpanId}
+            phone={phone()}
+            tall={tall()}
+            onClose={() => run.set(undefined)}
+          />
+        )}
       </If>
       <If when={clearing()}>
         <ConfirmDialog
