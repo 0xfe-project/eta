@@ -1,24 +1,41 @@
 /**
- * What the search page offers: the path as typed when it can be opened, then the recent places
- * that match, then what the machine found, each place once.
+ * A directly openable path, or the best directory completions from recent places and the machine.
  *
  * Adapted from Paseo (`packages/app/src/utils/working-directory-suggestions.ts` and
- * `buildProjectPickerOptions`, commit `b24eab7`, Apache License 2.0; see `./LICENSE`). The
- * machine's matches come already ranked with the same `scorePathMatch`; the client only filters
- * what it remembers with it, and keeps the remembered order.
+ * `buildProjectPickerOptions`, commit `b24eab7`, Apache License 2.0; see `./LICENSE`).
  */
 import type { PathFlavor, PlaceRef } from "./types";
 import { scorePathMatch } from "./match";
 import { isOpenablePath } from "./openable";
 
+/** Never a native absolute path. Only the unambiguous equivalent of the typed row can inherit it. */
+export const TYPED_PATH_KEY = "typed-path";
+
+interface ListedSuggestion<T extends PlaceRef> {
+  kind: "recent" | "found";
+  place: T;
+  alternateKey?: string;
+}
+
 export type Suggestion<T extends PlaceRef> =
   | { kind: "typed"; path: string }
-  | { kind: "recent"; place: T }
-  | { kind: "found"; place: T };
+  | ListedSuggestion<T>;
 
-/** For matching: `scorePathMatch` ignores case whatever the machine. */
-const normalized = (value: string): string =>
-  value.trim().replace(/\\/g, "/").toLowerCase();
+/** Rank a relative query against the last path segments, not a substring of an ancestor's name. */
+function completion(
+  path: string,
+  query: string,
+  parentLength: number,
+): "exact" | "prefix" | undefined {
+  const start = path.lastIndexOf("/") + 1 - parentLength;
+  if (
+    start < 0 ||
+    (start > 0 && path[start - 1] !== "/") ||
+    !path.startsWith(query, start)
+  )
+    return undefined;
+  return start + query.length === path.length ? "exact" : "prefix";
+}
 
 /**
  * Whether a machine's filesystem treats `/Home` and `/home` as one: Windows and macOS by default,
@@ -31,50 +48,120 @@ export function foldsCase(
   return flavor === "win32" || os === "win32" || os === "darwin";
 }
 
-/**
- * A remembered place matches by what a person sees of it (`~/…`), not by the home's own path,
- * which would match whatever is in the home's name.
- */
-function recentMatches(place: PlaceRef, query: string): boolean {
-  const q = normalized(query);
-  if (q === "~" || q === "~/") return true;
-  return scorePathMatch(q, normalized(place.display)) !== null;
-}
-
 export function buildSuggestions<T extends PlaceRef>(input: {
   query: string;
   flavor: PathFlavor;
   /** The machine's `process.platform`: whether a typed path equals a listed one ignoring case. */
   os?: string | null | undefined;
+  home?: string | null | undefined;
   recent: readonly T[];
   found: readonly T[];
 }): Suggestion<T>[] {
   const query = input.query.trim();
+  const separators = (value: string) =>
+    input.flavor === "win32" ? value.replace(/\\/g, "/") : value;
+  const openable = isOpenablePath(query, input.flavor);
+  const relative = !openable && query !== "";
+  const needle = relative
+    ? separators(query).replace(/\/+/g, "/")
+    : separators(query);
+  const lower = needle.toLowerCase();
+  const parentLength = needle.lastIndexOf("/") + 1;
+  const lowerParentLength = lower.lastIndexOf("/") + 1;
+  const listChildren = relative && needle.endsWith("/");
   const seen = new Set<string>();
-  const out: Suggestion<T>[] = [];
+  // Stable within each tier: keep recency and the machine's existing order without sorting.
+  const exact: ListedSuggestion<T>[] = [];
+  const foldedExact: ListedSuggestion<T>[] = [];
+  const prefix: ListedSuggestion<T>[] = [];
+  const foldedPrefix: ListedSuggestion<T>[] = [];
+  const other: ListedSuggestion<T>[] = [];
   const add = (kind: "recent" | "found", place: T) => {
     if (seen.has(place.path)) return;
+    let bucket = other;
+    if (relative) {
+      // The abbreviation `~/api` can hide the parent of a qualified query like `work/api`.
+      const candidate = separators(
+        parentLength ? place.path : place.display,
+      ).replace(/\/+$/, "");
+      // A UNC share is a root, not a child of a directory named after its server.
+      if (
+        listChildren &&
+        input.flavor === "win32" &&
+        /^\/\/[^/]+\/+[^/]+$/.test(candidate)
+      )
+        return;
+      const match = completion(candidate, needle, parentLength);
+      if (match === "exact") bucket = exact;
+      else if (match === "prefix") bucket = prefix;
+      else {
+        const text = candidate.toLowerCase();
+        const folded = completion(text, lower, lowerParentLength);
+        if (folded === "exact") bucket = foldedExact;
+        else if (folded === "prefix") bucket = foldedPrefix;
+        // Neither fuzzy recents nor machine fallback hits belong in a child listing.
+        else if (listChildren) return;
+      }
+    }
+    // Match what a person sees (`~/…`), not the home's own name.
+    if (
+      bucket === other &&
+      kind === "recent" &&
+      needle !== "" &&
+      needle !== "~" &&
+      needle !== "~/" &&
+      scorePathMatch(needle, separators(place.display)) === null
+    )
+      return;
     seen.add(place.path);
-    out.push({ kind, place } as Suggestion<T>);
+    bucket.push({ kind, place });
   };
-  for (const place of input.recent)
-    if (query === "" || recentMatches(place, query)) add("recent", place);
+  for (const place of input.recent) add("recent", place);
   if (query !== "") for (const place of input.found) add("found", place);
-  if (!isOpenablePath(query, input.flavor)) return out;
-  // The same place, by the machine's rules: on Linux `/home` is not `/Home`, and a typed `/home`
-  // must stay openable even when only `/Home` was found.
-  const fold = foldsCase(input.os, input.flavor);
-  const same = (value: string): string => {
-    const text = value.trim().replace(/\\/g, "/").replace(/\/+$/, "");
-    return fold ? text.toLowerCase() : text;
-  };
-  const typed = same(query);
-  const listed = out.some(
-    (entry) =>
-      entry.kind !== "typed" &&
-      (same(entry.place.display) === typed || same(entry.place.path) === typed),
-  );
-  return listed ? out : [{ kind: "typed", path: query }, ...out];
+  if (relative) return exact.concat(foldedExact, prefix, foldedPrefix, other);
+  if (!openable) return other;
+  const normalize = (value: string) =>
+    separators(value)
+      .replace(/([^/])\/{2,}/g, "$1/")
+      .replace(/\/+$/, "");
+  const shorthand = normalize(query);
+  const fromHome = shorthand === "~" || shorthand.startsWith("~/");
+  const typed =
+    fromHome && input.home
+      ? normalize(input.home) + shorthand.slice(1)
+      : shorthand;
+  const folded = foldsCase(input.os, input.flavor)
+    ? typed.toLowerCase()
+    : undefined;
+  let equivalent = -1;
+  let ambiguous = false;
+  for (let i = 0; i < other.length; i++) {
+    const row = other[i]!;
+    const spelling = normalize(
+      fromHome && !input.home ? row.place.display : row.place.path,
+    );
+    if (spelling === typed) {
+      equivalent = i;
+      ambiguous = false;
+      break;
+    }
+    if (folded !== undefined && spelling.toLowerCase() === folded) {
+      ambiguous = equivalent !== -1;
+      equivalent = i;
+    }
+  }
+  // Never give two native paths the same row key, even on a normally case-insensitive machine.
+  // If there is no clear equivalent, let the machine resolve the explicit spelling on Enter.
+  if (equivalent === -1 || ambiguous)
+    return [{ kind: "typed", path: query }, ...other];
+  const match = other[equivalent]!;
+  match.alternateKey = TYPED_PATH_KEY;
+  // It replaces the typed row at the top without changing the order of any other results.
+  if (equivalent > 0) {
+    other.copyWithin(1, 0, equivalent);
+    other[0] = match;
+  }
+  return other;
 }
 
 /**

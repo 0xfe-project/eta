@@ -18,7 +18,7 @@ import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { MachinePlaces } from "./on-machine";
 import type { PlaceStore } from "./store";
-import { repoName } from "@eta/client-contracts";
+import { isOpenablePath, repoName } from "@eta/client-contracts";
 import { PlaceError } from "@eta/places";
 import { Args, productPlugin, publish } from "../wire";
 import { RECENT_PER_MACHINE } from "./store";
@@ -58,70 +58,75 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
     return machine;
   };
 
-  /** Which project a path on a machine is, by the machine's own idea of equal paths. */
-  const projectsOn = (machine: MachineRecord) => {
+  /** Annotate only the returned paths. For equivalent Windows spellings the newest
+   * active project wins, consistently across recent places, listing and search. */
+  const withProjects = <T extends { path: string; projectId: string | null }>(
+    machine: MachineRecord,
+    items: T[],
+  ): T[] => {
+    if (!items.length) return items;
     const rules = onMachine.rules(machine);
-    const byPath = new Map(
-      projects
-        .list()
-        .filter(
-          (project) => project.machineId === machine.id && !project.archived,
-        )
-        .map((project) => [rules.key(project.path), project.id]),
-    );
-    return (path: string): string | null => byPath.get(rules.key(path)) ?? null;
+    const ids = new Map<string, string | null>();
+    for (const item of items) ids.set(rules.key(item.path), null);
+    let remaining = ids.size;
+    for (const project of projects.activePathsOn(machine.id)) {
+      const key = rules.key(project.path);
+      if (ids.get(key) !== null) continue;
+      ids.set(key, project.id);
+      if (--remaining === 0) break;
+    }
+    return items.map((item) => ({
+      ...item,
+      projectId: ids.get(rules.key(item.path)) ?? null,
+    }));
+  };
+
+  const pickerPaths = (machine: MachineRecord) => {
+    const rules = onMachine.rules(machine);
+    const paths = new Map<string, { path: string; usedAt: number }>();
+    for (const row of places.pickerCandidates(machine.id)) {
+      const key = rules.key(row.path);
+      if (!paths.has(key)) paths.set(key, row);
+      if (paths.size === RECENT_PER_MACHINE * 2) break;
+    }
+    return paths.values();
+  };
+
+  const knownDirsOn = (machine: MachineRecord) => {
+    const rules = onMachine.rules(machine);
+    const dirs = new Map<string, string>();
+    const add = (path: string) => {
+      const key = rules.key(path);
+      if (!dirs.has(key)) dirs.set(key, path);
+    };
+    for (const { path } of pickerPaths(machine)) {
+      const parent = rules.parent(path);
+      if (parent !== null) add(parent);
+      add(path);
+    }
+    return [...dirs.values()];
   };
 
   const recent = (): RecentPlace[] => {
     const out: RecentPlace[] = [];
-    const rows = places.recent();
     for (const machine of machines.list()) {
       const rules = onMachine.rules(machine);
-      const projectAt = projectsOn(machine);
-      const seen = new Set<string>();
       const mine: RecentPlace[] = [];
-      const parentOf = (path: string): PlaceRef | null => {
+      for (const { path, usedAt } of pickerPaths(machine)) {
         const parent = rules.parent(path);
-        return parent === null
-          ? null
-          : { path: parent, display: rules.display(parent) };
-      };
-      for (const row of rows) {
-        if (row.machineId !== machine.id) continue;
-        const rowKey = rules.key(row.path);
-        if (seen.has(rowKey)) continue;
-        seen.add(rowKey);
         mine.push({
           machineId: machine.id,
-          path: row.path,
-          display: rules.display(row.path),
-          projectId: projectAt(row.path),
-          parent: parentOf(row.path),
-          usedAt: row.usedAt,
+          path,
+          display: rules.display(path),
+          projectId: null,
+          parent:
+            parent === null
+              ? null
+              : { path: parent, display: rules.display(parent) },
+          usedAt,
         });
       }
-      // The projects never used from a picker still are places to go back to.
-      for (const project of projects.list()) {
-        if (
-          project.machineId !== machine.id ||
-          project.archived ||
-          project.kind !== "project"
-        )
-          continue;
-        const projectKey = rules.key(project.path);
-        if (seen.has(projectKey)) continue;
-        seen.add(projectKey);
-        mine.push({
-          machineId: machine.id,
-          path: project.path,
-          display: rules.display(project.path),
-          projectId: project.id,
-          parent: parentOf(project.path),
-          usedAt: project.updatedAt,
-        });
-      }
-      mine.sort((a, b) => b.usedAt - a.usedAt);
-      out.push(...mine.slice(0, RECENT_PER_MACHINE * 2));
+      out.push(...withProjects(machine, mine));
     }
     return out;
   };
@@ -177,19 +182,6 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
           ),
         }));
 
-      const withProjects = <
-        T extends { path: string; projectId: string | null },
-      >(
-        machine: MachineRecord,
-        items: T[],
-      ): T[] => {
-        const projectAt = projectsOn(machine);
-        return items.map((item) => ({
-          ...item,
-          projectId: projectAt(item.path),
-        }));
-      };
-
       const offs = [
         publish(wire, "places", { recent, clones: cloneViews }),
 
@@ -226,12 +218,23 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
         handle("search", async (args) => {
           const machine = machineOf(args);
           const limit = args.optionalInteger("limit");
+          const query = args.string("query");
+          const typed = query.trim();
+          const hints =
+            typed !== "" &&
+            !isOpenablePath(typed, onMachine.rules(machine).flavor)
+              ? knownDirsOn(machine)
+              : [];
           const found = await onMachine.ask(machine, {
             op: "search",
-            query: args.string("query"),
+            query,
+            ...(hints.length ? { knownDirs: hints } : {}),
             ...(limit === undefined ? {} : { limit }),
           });
-          return { ...found, matches: withProjects(machine, found.matches) };
+          return {
+            ...found,
+            matches: withProjects(machine, found.matches),
+          };
         }),
 
         handle(

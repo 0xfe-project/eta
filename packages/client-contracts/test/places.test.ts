@@ -1,6 +1,7 @@
 import type { FlowMachine, PlaceRef } from "../src";
 import { describe, expect, it } from "vitest";
 import {
+  activeRowIndex,
   back,
   buildSuggestions,
   chooseMachine,
@@ -16,7 +17,6 @@ import {
   manualRepoChoices,
   methodOptions,
   moveActive,
-  moveSelection,
   openBrowse,
   openFlow,
   repoName,
@@ -27,6 +27,7 @@ import {
   setMachines,
   setQuery,
   setShowHidden,
+  TYPED_PATH_KEY,
 } from "../src";
 
 const primary: FlowMachine = {
@@ -121,6 +122,131 @@ describe("suggestions", () => {
     ]);
   });
 
+  it("ranks exact segment suffixes and prefixes above fuzzy recent paths, without merging roots or case", () => {
+    const fuzzy = ref("/tmp/not-open-source/weapp-vite/notes");
+    const wrongCase = ref("/a/Open-Source/Weapp-Vite");
+    const prefix = ref("/a/open-source/weapp-vite-tools");
+    const one = ref("/b/open-source/weapp-vite");
+    const two = ref("/c/open-source/weapp-vite");
+    expect(
+      buildSuggestions({
+        query: "open-source/weapp-vite",
+        flavor: "posix",
+        recent: [fuzzy, wrongCase, prefix],
+        found: [one, two, wrongCase],
+      }),
+    ).toEqual([
+      { kind: "found", place: one },
+      { kind: "found", place: two },
+      { kind: "recent", place: wrongCase },
+      { kind: "recent", place: prefix },
+      { kind: "recent", place: fuzzy },
+    ]);
+    expect(
+      buildSuggestions({
+        query: "weapp-v",
+        flavor: "posix",
+        recent: [fuzzy, wrongCase],
+        found: [one],
+      })[0],
+    ).toEqual({ kind: "found", place: one });
+  });
+
+  it("ranks a qualified native path even when the home abbreviation hides its parent", () => {
+    const exact = ref("/home/work/api", "~/api");
+    const prefix = ref("/srv/work/api-old");
+    const fuzzy = ref("/home/work/not-work/archives", "~/not-work/archives");
+    expect(
+      buildSuggestions({
+        query: "work/api",
+        flavor: "posix",
+        recent: [prefix, fuzzy],
+        found: [exact],
+      }),
+    ).toEqual([
+      { kind: "found", place: exact },
+      { kind: "recent", place: prefix },
+    ]);
+  });
+
+  it("lists only direct children for a trailing relative separator, even with noisy machine results", () => {
+    const child = ref("/work/src/playground");
+    const hiddenHome = ref("/home/src/tools", "~/tools");
+    const noise = [
+      ref("/work/src"),
+      ref("/work/not-src/logs"),
+      ref("/work/src/a/b"),
+    ];
+    for (const query of ["src/", "src///"]) {
+      const input = { query, flavor: "posix" as const, recent: noise };
+      expect(buildSuggestions({ ...input, found: noise })).toEqual([]);
+      expect(
+        buildSuggestions({
+          ...input,
+          recent: [child, ...noise],
+          found: [...noise, hiddenHome],
+        }),
+      ).toEqual([
+        { kind: "recent", place: child },
+        { kind: "found", place: hiddenHome },
+      ]);
+    }
+  });
+
+  it("lists the children of a Windows share, not the share root", () => {
+    const root = ref("\\\\nas\\share\\");
+    const child = ref("\\\\nas\\share\\tools");
+    for (const query of ["share\\", "share/\\"]) {
+      expect(
+        buildSuggestions({
+          query,
+          flavor: "win32",
+          recent: [root],
+          found: [child, root],
+        }),
+      ).toEqual([{ kind: "found", place: child }]);
+    }
+    expect(
+      buildSuggestions({
+        query: "nas/",
+        flavor: "win32",
+        recent: [root],
+        found: [root, child],
+      }),
+    ).toEqual([]);
+    const query = "\\\\nas\\share\\";
+    expect(
+      buildSuggestions({
+        query,
+        flavor: "win32",
+        recent: [],
+        found: [child],
+      })[0],
+    ).toEqual({ kind: "typed", path: query });
+  });
+
+  it("uses the target machine's separators without rewriting the selected path", () => {
+    const child = ref("D:\\projects\\open-source\\weapp-vite");
+    const fuzzy = ref("C:\\archive\\not-open-source\\weapp-vite\\notes");
+    expect(
+      buildSuggestions({
+        query: "open-source/weapp-v",
+        flavor: "win32",
+        recent: [fuzzy],
+        found: [child],
+      })[0],
+    ).toEqual({ kind: "found", place: child });
+    const literal = ref("/work/open-source\\weapp-vite");
+    expect(
+      buildSuggestions({
+        query: "open-source\\weapp-v",
+        flavor: "posix",
+        recent: [ref("/work/open-source/weapp-vite")],
+        found: [literal],
+      })[0],
+    ).toEqual({ kind: "found", place: literal });
+  });
+
   it("tells /home from /Home where the machine does, and only there", () => {
     // Linux: `/Home` is there, `/home` is not; typing `/home` keeps its own row.
     const found = [ref("/Home", "/Home")];
@@ -151,6 +277,37 @@ describe("suggestions", () => {
     expect(win.map((s) => s.kind)).toEqual(["found"]);
     expect(foldsCase("linux", "posix")).toBe(false);
     expect(foldsCase(undefined, "win32")).toBe(true);
+  });
+
+  it("resolves a typed selection to one native spelling, not a different case sibling", () => {
+    const exact = ref("/home/user/repo", "~/repo");
+    const upper = ref("/home/user/Repo", "~/Repo");
+    const input = {
+      flavor: "posix" as const,
+      os: "darwin",
+      home: "/home/user",
+      recent: [],
+      found: [upper, exact],
+    };
+    expect(buildSuggestions({ ...input, query: "~/repo/" })).toEqual([
+      { kind: "found", place: exact, alternateKey: TYPED_PATH_KEY },
+      { kind: "found", place: upper },
+    ]);
+    expect(buildSuggestions({ ...input, query: "~/REPO" })).toEqual([
+      { kind: "typed", path: "~/REPO" },
+      { kind: "found", place: upper },
+      { kind: "found", place: exact },
+    ]);
+    const win = ref("D:\\Home\\User\\Repo");
+    expect(
+      buildSuggestions({
+        query: "~\\repo/",
+        home: "d:\\home\\user",
+        flavor: "win32",
+        recent: [],
+        found: [win],
+      }),
+    ).toEqual([{ kind: "found", place: win, alternateKey: TYPED_PATH_KEY }]);
   });
 
   it("matches what a person sees, not the home's own name", () => {
@@ -294,7 +451,7 @@ describe("the flow", () => {
   it("keeps what was typed on a page when going back and coming in again", () => {
     let state = openFlow({ machines: [primary, box] });
     state = setQuery(state, "gpu");
-    state = setActive(state, 1);
+    state = setActive(state, "m2");
     state = chooseMachine(state, "m2");
     state = chooseMethod(state, "m2", "search");
     state = setQuery(state, "eta web");
@@ -309,7 +466,7 @@ describe("the flow", () => {
     expect(currentPage(state)).toMatchObject({
       kind: "machine",
       query: "gpu",
-      activeIndex: 1,
+      activeKey: "m2",
     });
   });
 
@@ -362,13 +519,51 @@ describe("the flow", () => {
   });
 
   it("moves round the ends, over the rows that cannot be taken", () => {
-    expect(moveSelection(2, [true, true, true], "next")).toBe(0);
-    expect(moveSelection(0, [true, true, true], "previous")).toBe(2);
-    expect(moveSelection(0, [true, false, true], "next")).toBe(2);
-    expect(moveSelection(0, [false, false], "next")).toBe(0);
+    const rows = [{ key: "a" }, { key: "b", disabled: true }, { key: "c" }];
     let state = openFlow({ machines: [primary] });
-    state = moveActive(state, [true, false, true, true], "next");
-    expect(currentPage(state).activeIndex).toBe(2);
+    for (const [direction, index] of [
+      ["previous", 2],
+      ["next", 0],
+      ["next", 2],
+    ] as const) {
+      state = moveActive(state, rows, direction);
+      expect(activeRowIndex(currentPage(state), rows)).toBe(index);
+    }
+    expect(
+      activeRowIndex(currentPage(state), [{ key: "c", disabled: true }]),
+    ).toBe(-1);
+  });
+
+  it("follows an explicit path across ranking changes but never substitutes a different row", () => {
+    const apple = { key: "/a/apple" };
+    const appUI = { key: "/a/app-ui" };
+    const exact = { key: "/a/app" };
+    const local = [apple, appUI];
+    const reply = [exact, ...local];
+    let state = chooseMethod(
+      openFlow({ machines: [primary, box] }),
+      "m1",
+      "new",
+    );
+    state = setQuery(state, "app");
+    const at = (rows: typeof local) =>
+      rows[activeRowIndex(currentPage(state), rows)];
+    expect(at(local)).toBe(apple);
+    expect(at(reply)).toBe(exact);
+    state = moveActive(state, local, "next");
+    expect(at(reply)).toBe(appUI);
+    expect(at([exact, { key: "/b/app-ui" }])).toBeUndefined();
+    state = moveActive(state, [exact], "next");
+    expect(at(reply)).toBe(exact);
+    state = setActive(state, appUI.key);
+    state = back(chooseNewParent(state, ref(appUI.key)))!;
+    expect(at(reply)).toBe(exact);
+    state = setActive(state, appUI.key);
+    state = setQuery(state, "ap");
+    expect(at(reply)).toBe(exact);
+    state = setActive(state, appUI.key);
+    state = chooseMethod(back(state)!, "m2", "new");
+    expect(at(reply)).toBe(exact);
   });
 
   it("holds a page's busy state and its error until the next keystroke", () => {
