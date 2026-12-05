@@ -7,20 +7,22 @@ import { cleanup, keymap, signal } from "nsh";
 interface DismissEntry {
   dismiss: () => void;
   enabled: () => boolean;
-  escapable: () => boolean;
 }
 
 const stack = signal<DismissEntry[]>([]);
-let bound = false;
 
-function ensureBound() {
-  if (bound) return;
-  bound = true;
+/*
+ * Escape is bound by each layer, for as long as the layer is there: a binding made while a
+ * component renders leaves with the component, so one shared binding made by the first layer
+ * would be gone once that layer closed (Escape then did nothing in every later one). The newest
+ * binding fires, and each dismisses the top of the stack.
+ */
+function bindEscape() {
   keymap.bind(
     "escape",
     () => {
       const top = stack().at(-1);
-      if (top && top.escapable() && top.enabled()) top.dismiss();
+      if (top && top.enabled()) top.dismiss();
     },
     { when: "always" },
   );
@@ -34,17 +36,14 @@ function ensureBound() {
 export function createDismissable(options: {
   onDismiss: () => void;
   enabled?: () => boolean;
-  escapable?: () => boolean;
 }) {
-  ensureBound();
+  bindEscape();
   const enabled = () => (options.enabled ? options.enabled() : true);
-  const escapable = () => (options.escapable ? options.escapable() : true);
   const entry: DismissEntry = {
     dismiss: () => {
       if (enabled()) options.onDismiss();
     },
     enabled,
-    escapable,
   };
   stack.update((all) => [...all, entry]);
   cleanup(() => {

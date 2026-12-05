@@ -250,20 +250,17 @@ export const chatMessages = {
     "Ask it anything, or have it set up groups and hand out tasks.",
     "问它任何事，或让它帮你建群组、派任务。",
   ],
-  noSearchMatches: [
-    "Nothing matches “{{query}}”",
-    "没有找到「{{query}}」相关的内容",
+  noGroupsMatch: [
+    "No groups match “{{query}}”",
+    "没有找到「{{query}}」相关的群组",
   ],
   searchUnfinished: [
     "Nothing yet for “{{query}}”. Earlier messages have not been searched.",
     "还没有找到「{{query}}」，更早的消息还没搜完",
   ],
   keepSearching: ["Keep searching", "继续搜索"],
-  searchGroupsAndMessages: ["Search groups and messages", "搜索群组和消息"],
   searchMessages: ["Messages", "消息"],
-  searchArchivedMessages: ["In archived groups", "已归档群组中的消息"],
   searchSearching: ["Searching messages…", "正在搜索消息…"],
-  searchDidNotLoad: ["Search didn't finish", "搜索没有完成"],
   searchTooLong: [
     "Keep the search to 200 characters or fewer",
     "搜索内容请控制在 200 个字符以内",

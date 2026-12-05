@@ -305,7 +305,12 @@ describe("which messages can be found", () => {
       author: "user",
       createdAt: plain.createdAt,
       archived: false,
-      snippet: { text: "无人 shapeword", before: false, after: false },
+      snippet: {
+        text: "无人 shapeword",
+        before: false,
+        after: false,
+        match: [3, 12],
+      },
     });
     expect(second).toStrictEqual({
       conversationId: archived,
@@ -315,7 +320,12 @@ describe("which messages can be found", () => {
       agentId: "ada",
       createdAt: row.createdAt,
       archived: true,
-      snippet: { text: "形状 shapeword", before: false, after: false },
+      snippet: {
+        text: "形状 shapeword",
+        before: false,
+        after: false,
+        match: [3, 12],
+      },
     });
   });
 });
@@ -430,6 +440,38 @@ describe("a budget of 25 milliseconds on the main thread", () => {
         [...ids].reverse().slice(0, 10),
       );
       expect(page.nextCursor).toBeDefined();
+    } finally {
+      reader.close();
+    }
+  });
+
+  it("finds an unarchived group's hit on the first page however many newer rows of an archived group match", () => {
+    const live = world.timeline.append({
+      conversationId: world.group("活跃"),
+      kind: "message",
+      author: "user",
+      text: "旧消息 spinword",
+    });
+    const archived = world.group("大归档", true);
+    for (let i = 0; i < 400; i++)
+      world.timeline.append({
+        conversationId: archived,
+        kind: "message",
+        author: "user",
+        text: `填充 spinword ${i}`,
+      });
+    search.writer.sync({ full: true });
+    // Each look at the clock is a millisecond: confirming the archived rows one by one would spend
+    // the 25 ms budget many times over before reaching the live group's row.
+    const clock = { now: 0 };
+    const reader = new SearchIndexReader(world.indexPath, world.db, () => {
+      clock.now += 1;
+      return clock.now;
+    });
+    try {
+      const first = reader.search({ query: "spinword", limit: 30 });
+      expect(first.hits[0]?.messageId).toBe(live.id);
+      expect(first.hits[0]?.archived).toBe(false);
     } finally {
       reader.close();
     }

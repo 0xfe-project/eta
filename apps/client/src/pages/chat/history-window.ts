@@ -10,6 +10,8 @@ export interface Focus {
   messageId: string;
   highlight: boolean;
   token: number;
+  /** Scroll to it in place, with nothing drawn in between: the list was hidden until it is there. */
+  jump?: boolean;
 }
 
 interface Latest {
@@ -44,6 +46,11 @@ let anchors = 0;
 export function anchorAt(conversationId: string, seq: number): MessageAnchor {
   anchors += 1;
   return { conversationId, seq, token: anchors };
+}
+
+/** Whether a conversation went to the anchor already. */
+export function anchorClaimed(token: number): boolean {
+  return claimed.has(token);
 }
 
 export function claimAnchor(token: number): boolean {

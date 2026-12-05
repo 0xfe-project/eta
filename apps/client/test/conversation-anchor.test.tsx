@@ -82,12 +82,14 @@ test("a message off the timeline is loaded around its seq, and the list shows th
   expect(inside(app, laterButton)).toBe(false);
 });
 
-test("the lit row goes back to plain after a moment", async () => {
+test("the lit row stays lit for a few seconds, then goes back to plain", async () => {
   const app = await openAt();
   await app.press("label:Open 100");
   await app.waitFor("text:Reply number 100.");
   await app.waitUntil(() => centred(app, 100));
   await app.wait(1500);
+  expect(background(app, 100)).not.toBe(background(app, 99));
+  await app.wait(3000);
   expect(background(app, 100)).toBe(background(app, 99));
 });
 

@@ -33,6 +33,10 @@ import { createQuoteSelection, QuoteSelectionOverlay } from "./quote-selection";
 import { isSystemNotice, SystemNotice } from "./system-notice";
 import { TaskDraftDetail } from "./task-draft-detail";
 
+/** How long the message gone to stays lit, then how long it takes to fade. */
+const litFor = 3000;
+const litFade = 900;
+
 export function ConversationTimeline(props: {
   projectName?: string;
   title: string;
@@ -62,6 +66,10 @@ export function ConversationTimeline(props: {
   focus?: Focus;
   /** Scrolls to the end of the list each time it changes. */
   toEnd?: number;
+  /** The list is not drawn (it is on its way to `focus`). */
+  hidden?: boolean;
+  /** The list is at `focus` of this token. */
+  onFocused?: (token: number) => void;
   paging: boolean;
   phone: boolean;
   compact?: boolean;
@@ -145,13 +153,27 @@ export function ConversationTimeline(props: {
     // After the row is laid out.
     setTimeout(() => transcriptList?.scrollToEnd({ animated: true }), 0);
   });
-  const flashed = signal("");
+  /*
+   * The message gone to stays lit for a while, then fades. Only that row ever has a transition: a
+   * row the list reuses for its neighbour (as it pages or scrolls) must not fade the light out
+   * there.
+   */
+  const flashed = signal<{ id: string; fading: boolean }>({
+    id: "",
+    fading: false,
+  });
   let flashTimer: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => clearTimeout(flashTimer));
   function light(id: string) {
     clearTimeout(flashTimer);
-    flashed.set(id);
-    flashTimer = setTimeout(() => flashed.set(""), 1200);
+    flashed.set({ id, fading: false });
+    flashTimer = setTimeout(() => {
+      flashed.set({ id, fading: true });
+      flashTimer = setTimeout(
+        () => flashed.set({ id: "", fading: false }),
+        litFade,
+      );
+    }, litFor);
   }
   let focusApplied = 0;
   function applyFocus() {
@@ -162,8 +184,15 @@ export function ConversationTimeline(props: {
     );
     if (index < 0) return;
     focusApplied = request.token;
-    transcriptList.scrollToIndex({ index, viewPosition: 0.5, animated: true });
+    const list = transcriptList;
+    list.scrollToIndex({ index, viewPosition: 0.5, animated: !request.jump });
     if (request.highlight) light(request.messageId);
+    if (!request.jump) return;
+    // Rows measured on the way in can move it: put it in the middle again, then show the list.
+    setTimeout(() => {
+      list.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+      setTimeout(() => props.onFocused?.(request.token), 0);
+    }, 0);
   }
   effect(() => {
     void rows();
@@ -309,7 +338,7 @@ export function ConversationTimeline(props: {
         style={{ ...grow, position: "relative" }}
       >
         <List
-          style={grow}
+          style={{ ...grow, opacity: props.hidden ? 0 : 1 }}
           ref={(node) => {
             transcriptList = node;
             if (node) setTimeout(applyFocus, 0);
@@ -491,11 +520,14 @@ export function ConversationTimeline(props: {
                 testID={`message-${message().id}`}
                 style={{
                   backgroundColor:
-                    flashed() === message().id
+                    flashed().id === message().id && !flashed().fading
                       ? c().warningFill
                       : "transparent",
                   transitionProperty: "backgroundColor",
-                  transitionDuration: flashed() === message().id ? 0 : 900,
+                  transitionDuration:
+                    flashed().id === message().id && flashed().fading
+                      ? litFade
+                      : 0,
                 }}
               >
                 {onWindows ? <View onWheel={glide.onWheel}>{row}</View> : row}

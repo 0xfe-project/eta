@@ -26,7 +26,7 @@ import {
   MIN_LIMIT,
 } from "./rules";
 import { hasSchema } from "./schema";
-import { snippetAt } from "./snippet";
+import { endOfCodePoint, snippetAt } from "./snippet";
 import { queryTerms } from "./tokens";
 
 interface CandidateRow {
@@ -37,6 +37,13 @@ interface CandidateRow {
   agentId: string | null;
   createdAt: number;
   text: string;
+}
+
+function snippetBeforeOf(before: number | undefined): number | undefined {
+  if (before === undefined) return undefined;
+  if (!Number.isInteger(before))
+    throw new Error("snippetBefore must be a whole number");
+  return before;
 }
 
 function limitOf(limit: number | undefined): number {
@@ -116,13 +123,21 @@ export class SearchIndexReader {
         `a search query is at most ${MAX_QUERY_UNITS} UTF-16 units`,
       );
     const limit = limitOf(args.limit);
+    const before = snippetBeforeOf(args.snippetBefore);
     const start = decodeCursor(args.cursor);
     if (query.length === 0) return { hits: [] };
     const index = this.#open();
     if (index === undefined) return this.#finish([], undefined, undefined);
     try {
       const needle = fold(query);
-      const scan = this.#scan(index, queryTerms(needle), needle, start, limit);
+      const scan = this.#scan(
+        index,
+        queryTerms(needle),
+        needle,
+        start,
+        limit,
+        before,
+      );
       return this.#finish(scan.hits, scan.nextCursor, index);
     } catch (error) {
       if (error instanceof DamagedIndex) {
@@ -154,19 +169,23 @@ export class SearchIndexReader {
     needle: string,
     start: Position,
     limit: number,
+    before: number | undefined,
   ): { hits: SearchHit[]; nextCursor?: string } {
     const hits: SearchHit[] = [];
     let deadline: number | undefined;
     let segment = start.segment;
     let upper = start.upper;
     for (; segment <= ARCHIVED; segment += 1, upper = Number.MAX_SAFE_INTEGER) {
+      // The index's numbers of the segment's groups: the candidates are only their rows, so the rows
+      // of the other segment (a large archived group's, newest of all) are never read one by one.
+      const groups = this.#groupsIn(index, segment);
       for (;;) {
-        const candidates = this.#candidates(index, terms, upper);
+        const candidates = this.#candidates(index, terms, upper, groups);
         deadline ??= this.#now() + BUDGET_MS;
         if (candidates.length === 0) break;
         for (const rowid of candidates) {
           upper = rowid;
-          const hit = this.#confirm(rowid, segment, needle);
+          const hit = this.#confirm(rowid, segment, needle, before);
           if (hit !== undefined) hits.push(hit);
           if (hits.length === limit || this.#now() >= deadline)
             return { hits, nextCursor: encodeCursor({ segment, upper }) };
@@ -176,13 +195,41 @@ export class SearchIndexReader {
     return { hits };
   }
 
-  #candidates(index: Database, terms: string, upper: number): number[] {
+  /** The index's numbers for the groups archived (or not) now, as a JSON array. */
+  #groupsIn(index: Database, segment: number): string {
+    const ids = this.#main
+      .query<{ id: string }, [number]>(
+        `SELECT id FROM conversation WHERE kind = '${GROUP_KIND}' AND archived = ?`,
+      )
+      .all(segment)
+      .map((row) => row.id);
+    return JSON.stringify(
+      readIndex(() =>
+        index
+          .query<{ n: number }, [string]>(
+            "SELECT n FROM conv WHERE id IN (SELECT value FROM json_each(?))",
+          )
+          .all(JSON.stringify(ids))
+          .map((row) => row.n),
+      ),
+    );
+  }
+
+  #candidates(
+    index: Database,
+    terms: string,
+    upper: number,
+    groups: string,
+  ): number[] {
     return readIndex(() =>
       index
-        .query<{ rowid: number }, [string, number, number]>(
-          "SELECT rowid FROM f WHERE f MATCH ? AND rowid < ? ORDER BY rowid DESC LIMIT ?",
+        .query<{ rowid: number }, [string, number, string, number]>(
+          `SELECT f.rowid AS rowid FROM f JOIN doc d ON d.rowid = f.rowid
+            WHERE f MATCH ? AND f.rowid < ?
+              AND d.conv IN (SELECT value FROM json_each(?))
+            ORDER BY f.rowid DESC LIMIT ?`,
         )
-        .all(terms, upper, CANDIDATE_BATCH)
+        .all(terms, upper, groups, CANDIDATE_BATCH)
         .map((row) => row.rowid),
     );
   }
@@ -191,6 +238,7 @@ export class SearchIndexReader {
     rowid: number,
     segment: number,
     needle: string,
+    before: number | undefined,
   ): SearchHit | undefined {
     const row = this.#main
       .query<CandidateRow, [number, number]>(
@@ -214,7 +262,15 @@ export class SearchIndexReader {
       ...(row.agentId === null ? {} : { agentId: row.agentId }),
       createdAt: row.createdAt,
       archived: segment === ARCHIVED,
-      snippet: snippetAt(row.text, folded.originalOffsetOf(at)),
+      snippet: snippetAt(
+        row.text,
+        folded.originalOffsetOf(at),
+        endOfCodePoint(
+          row.text,
+          folded.originalOffsetOf(at + needle.length - 1),
+        ),
+        before,
+      ),
     };
   }
 

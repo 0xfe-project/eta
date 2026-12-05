@@ -136,6 +136,9 @@ export function Modal(props: {
   blurBackdrop?: boolean;
   modalFocus?: boolean;
   panelStyle?: ViewStyle;
+  /** A centred dialog's distance from the top of the window, in place of the middle: a palette
+   * whose height follows its results stays where it opened. */
+  top?: number;
   overPhoneNavigation?: boolean;
   children?: JSX.Element;
   /** Return false to keep the modal open without starting its exit animation. */
@@ -177,6 +180,7 @@ export function Modal(props: {
   const sideDrawer = () => Boolean(props.side) && !props.phone;
   const centred = () => !props.phone && !props.side;
   const stepHeader = () => Boolean(props.stepHeader) && centred();
+  const top = () => (centred() ? props.top : undefined);
   const popupStyle = (): ViewStyle => ({
     width: props.phone ? "100%" : (props.width ?? dialogWidth.md),
     maxWidth: "100%",
@@ -324,7 +328,12 @@ export function Modal(props: {
     return (
       <NativeDialog
         accessibilityLabel={props.title}
-        style={{ ...fill, alignItems: "center", justifyContent: "center" }}
+        style={{
+          ...fill,
+          alignItems: "center",
+          justifyContent: top() === undefined ? "center" : "flex-start",
+          paddingTop: top(),
+        }}
         animation="none"
         closeOnEscape={false}
         closeOnBackdropPress={false}
@@ -341,13 +350,17 @@ export function Modal(props: {
     <View
       style={{
         ...fill,
-        paddingTop: overlay ? insets().top : 0,
+        paddingTop: (overlay ? insets().top : 0) + (top() ?? 0),
         paddingBottom: overlay ? insets().bottom : 0,
         paddingLeft: overlay ? insets().left : 0,
         paddingRight: overlay ? insets().right : 0,
         zIndex: layer.modal,
         alignItems: props.side ? "flex-end" : "center",
-        justifyContent: props.phone ? "flex-end" : "center",
+        justifyContent: props.phone
+          ? "flex-end"
+          : top() === undefined
+            ? "center"
+            : "flex-start",
       }}
     >
       {panel()}
