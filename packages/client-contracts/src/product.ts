@@ -449,6 +449,14 @@ export interface AgentRuntimeAccount {
           usedRatio: number;
           /** ISO 8601, when the runtime says. */
           resetsAt?: string;
+          /** The runtime's stable key for the window; absent from older hosts and daemons. */
+          id?: string;
+          /** The window's length; absent when the runtime does not say. */
+          durationMs?: number;
+          /** What the window limits: the account, or a model (group) by the runtime's name. */
+          scope?:
+            | { kind: "account" }
+            | { kind: "model" | "models"; name: string };
         }[];
       }
     /** Signed out, or its sign-in cannot read usage: `reason` is the runtime's code. */

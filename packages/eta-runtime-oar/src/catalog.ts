@@ -6,6 +6,7 @@
  * lookup needs; `list` is the fresh-enough read a settings screen needs.
  */
 import type {
+  AccountUsageReadOptions,
   AvailableInstallation,
   Runtime,
   RuntimeRegistry,
@@ -84,7 +85,16 @@ export interface RuntimeAccount {
         plan?: string;
         email?: string;
         rateLimited: boolean;
-        windows: { label: string; usedRatio: number; resetsAt?: string }[];
+        windows: {
+          label: string;
+          usedRatio: number;
+          resetsAt?: string;
+          id?: string;
+          durationMs?: number;
+          scope?:
+            | { kind: "account" }
+            | { kind: "model" | "models"; name: string };
+        }[];
       }
     | { kind: "reauth_required"; reason?: string }
     | { kind: "unsupported"; reason?: string }
@@ -93,6 +103,55 @@ export interface RuntimeAccount {
 
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
+
+/**
+ * A runtime's own usage read, as eta says it. oar's `unavailable` is an expired access token: a
+ * sign-in the CLI renews the next time it runs, said as `reauth_required` with oar's reason
+ * (`access_token_expired`), which a caller can tell from a sign-in that is missing or rejected.
+ */
+function readUsage(
+  read: NonNullable<Runtime["accountUsage"]>,
+  installation: AvailableInstallation,
+  options: AccountUsageReadOptions,
+): Promise<RuntimeAccount["usage"]> {
+  return read(installation, options).then(
+    (snapshot): RuntimeAccount["usage"] =>
+      snapshot.kind === "available"
+        ? {
+            kind: "available",
+            ...(snapshot.plan === undefined ? {} : { plan: snapshot.plan }),
+            ...(snapshot.email === undefined ? {} : { email: snapshot.email }),
+            rateLimited: snapshot.rateLimited,
+            windows: snapshot.windows.map((window) => ({
+              label: window.label,
+              usedRatio: window.usedRatio,
+              ...(window.resetsAt === undefined
+                ? {}
+                : { resetsAt: window.resetsAt }),
+              ...(window.id === undefined ? {} : { id: window.id }),
+              ...(window.durationMs === undefined
+                ? {}
+                : { durationMs: window.durationMs }),
+              ...(window.scope === undefined
+                ? {}
+                : { scope: { ...window.scope } }),
+            })),
+          }
+        : {
+            kind:
+              snapshot.kind === "unavailable"
+                ? "reauth_required"
+                : snapshot.kind,
+            ...(snapshot.reason === undefined
+              ? {}
+              : { reason: snapshot.reason }),
+          },
+    (error: unknown): RuntimeAccount["usage"] => ({
+      kind: "error",
+      detail: messageOf(error),
+    }),
+  );
+}
 
 interface Entry {
   info: RuntimeInfo;
@@ -197,46 +256,29 @@ export class RuntimeCatalog {
           ),
       runtime.accountUsage === undefined
         ? undefined
-        : runtime.accountUsage(installation, options).then(
-            (snapshot): RuntimeAccount["usage"] =>
-              snapshot.kind === "available"
-                ? {
-                    kind: "available",
-                    ...(snapshot.plan === undefined
-                      ? {}
-                      : { plan: snapshot.plan }),
-                    ...(snapshot.email === undefined
-                      ? {}
-                      : { email: snapshot.email }),
-                    rateLimited: snapshot.rateLimited,
-                    windows: snapshot.windows.map((window) => ({
-                      label: window.label,
-                      usedRatio: window.usedRatio,
-                      ...(window.resetsAt === undefined
-                        ? {}
-                        : { resetsAt: window.resetsAt }),
-                    })),
-                  }
-                : {
-                    // oar's `unavailable` is an expired access token: a sign-in to renew, as said.
-                    kind:
-                      snapshot.kind === "unavailable"
-                        ? "reauth_required"
-                        : snapshot.kind,
-                    ...(snapshot.reason === undefined
-                      ? {}
-                      : { reason: snapshot.reason }),
-                  },
-            (error: unknown): RuntimeAccount["usage"] => ({
-              kind: "error",
-              detail: messageOf(error),
-            }),
-          ),
+        : readUsage(runtime.accountUsage, installation, options),
     ]);
     return {
       ...(auth === undefined ? {} : { auth }),
       ...(usage === undefined ? {} : { usage }),
     };
+  }
+
+  /**
+   * Only the plan usage, with the runtime's own read-only usage query and nothing else: no sign-in
+   * status query (`account` asks that too, and some CLIs answer it by renewing their stored
+   * sign-in). Undefined for a runtime that is not one of these; null for one with no usage query.
+   */
+  async usage(id: string): Promise<RuntimeAccount["usage"] | null | undefined> {
+    if (!isRuntimeId(id)) return undefined;
+    const runtime = this.#registry.require(id);
+    if (runtime.accountUsage === undefined) return null;
+    const installation = await this.installation(id);
+    return await readUsage(runtime.accountUsage, installation, {
+      timeoutMs: this.#timeoutMs,
+      // A page that looks often asks only for the count of limit resets.
+      limitResetDetails: false,
+    });
   }
 
   async #entry(id: RuntimeId, fresh: boolean): Promise<Entry> {

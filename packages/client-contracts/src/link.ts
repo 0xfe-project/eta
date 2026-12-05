@@ -244,6 +244,12 @@ export interface DaemonServiceParams {
   /** One of this machine's runtimes' sign-in and plan usage, as it reports them. */
   runtimeAccount: { runtime: string };
   /**
+   * Only the plan usage of one of this machine's runtimes, with the CLI's own read-only usage
+   * query: no sign-in status query, which some CLIs answer by renewing their sign-in. Absent
+   * (`null`) for a runtime that has no usage query.
+   */
+  runtimeUsage: { runtime: string };
+  /**
    * The ACP agents in this machine's own `~/.eta/acp.json`, as the settings page shows them: as
    * known now, or (`settled`) once every look under way has finished. A file that cannot be read
    * whole is an error saying so.
@@ -304,6 +310,7 @@ export interface DaemonServiceResults {
   upgrade: { ok: true } | { ok: false; reason: string };
   runtimes: { runtimes: AgentRuntimeInfo[] };
   runtimeAccount: AgentRuntimeAccount;
+  runtimeUsage: { usage: AgentRuntimeAccount["usage"] | null };
   acpList: { agents: AcpAgentView[] };
   acpSave: AcpAgentView;
   acpDelete: Record<string, never>;

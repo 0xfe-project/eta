@@ -22,7 +22,7 @@ import { SettingStore } from "../src/settings/store";
 import { tempDir, testHost } from "./support/host";
 
 const DAY = 24 * 60 * 60 * 1000;
-const LAST = "0071-drop-conversation-goal";
+const LAST = "0072-usage-sources";
 
 /** A data directory whose database a host has migrated, and that no host holds now. */
 async function migrated(): Promise<string> {
