@@ -83,7 +83,7 @@ export function OverviewPage(props: {
         });
     }
     if (data() && backups() !== undefined) {
-      const { backups: all, failed } = backups()!;
+      const { backups: all, failed, copyFailed } = backups()!;
       const newest = all[0];
       const damaged = all.filter(
         (one) => one.check !== null && one.check !== "ok",
@@ -104,6 +104,12 @@ export function OverviewPage(props: {
       )
         found.push({
           title: uiText("overviewBackupOld", { at: when(newest.at) }),
+          target: "data",
+        });
+      if (copyFailed)
+        found.push({
+          title: uiText("overviewCopyFailed", { at: when(copyFailed.at) }),
+          detail: copyFailed.message,
           target: "data",
         });
       if (damaged > 0)

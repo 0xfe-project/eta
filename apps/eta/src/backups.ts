@@ -9,6 +9,10 @@
  * whether the values sealed in the copy still open.
  *
  * Each reason keeps its own newest few. A file of any other name is not ours to touch.
+ *
+ * The daily backups and the ones the user made can also be copied to a folder elsewhere, on
+ * another disk or one that is synced: `backups/` stays what a restore reads, and the folder is for
+ * when the computer is lost. `secret.key` is not copied there.
  */
 import type {
   BackupFailure,
@@ -21,9 +25,12 @@ import type { SettingStore } from "./settings/store";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import {
+  accessSync,
   chmodSync,
   closeSync,
+  constants,
   copyFileSync,
+  createReadStream,
   existsSync,
   mkdirSync,
   openSync,
@@ -35,7 +42,8 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { copyFile, rename, rm, stat } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { Database } from "bun:sqlite";
 import { noteChecked } from "./database-failure";
 import { markOf, stampPutBack } from "./database-mark";
@@ -56,26 +64,52 @@ export const BACKUPS_KEPT: Record<
 
 const MB = 1024 * 1024;
 
-const DEFAULT_BACKUP_SETTINGS: BackupSettings = {
+const DEFAULT_BACKUP_SETTINGS: Required<BackupSettings> = {
   auto: true,
   keepDaily: 7,
   maxBytes: 1024 * MB,
+  copyTo: null,
 };
 
 const SETTING = {
   auto: "backup.auto",
   keepDaily: "backup.keepDaily",
   maxBytes: "backup.maxBytes",
+  copyTo: "backup.copyTo",
 } as const;
+
+const COPY_FAILED_SETTING = "backup.copyFailed";
+/** The names this host copied to the folder: what it may remove from there. */
+const COPIED_SETTING = "backup.copied";
 
 const positive = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value > 0;
+
+/** Why `folder` cannot take copies of the backups; undefined when it can. */
+function unfit(folder: string, dataDir: string): string | undefined {
+  if (!isAbsolute(folder)) return "it is not a full path";
+  const inside = relative(resolve(dataDir), resolve(folder));
+  if (inside === "" || (!inside.startsWith("..") && !isAbsolute(inside)))
+    return "it is inside the data directory";
+  try {
+    if (!statSync(folder).isDirectory()) return "it is not a folder";
+    accessSync(folder, constants.W_OK);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  return undefined;
+}
 
 /** Change what is given; a value that is not one is an error. */
 export function setBackupSettings(
   settings: Pick<SettingStore, "get" | "set">,
   change: Partial<BackupSettings>,
-): BackupSettings {
+  dataDir: string,
+): Required<BackupSettings> {
+  if (typeof change.copyTo === "string") {
+    const why = unfit(change.copyTo, dataDir);
+    if (why !== undefined) throw new Error(`invalid_setting: copyTo: ${why}`);
+  }
   if (change.keepDaily !== undefined && !positive(change.keepDaily))
     throw new Error("invalid_setting: keepDaily");
   if (
@@ -89,17 +123,24 @@ export function setBackupSettings(
     settings.set(SETTING.keepDaily, change.keepDaily);
   if (change.maxBytes !== undefined)
     settings.set(SETTING.maxBytes, change.maxBytes);
+  if (change.copyTo !== undefined) {
+    settings.set(SETTING.copyTo, change.copyTo);
+    // What went wrong with another folder is not this one's.
+    settings.set(COPY_FAILED_SETTING, null);
+  }
   return backupSettings(settings);
 }
 
 /** The settings as stored; a value that is not one is the default. */
 export function backupSettings(
   settings: Pick<SettingStore, "get">,
-): BackupSettings {
+): Required<BackupSettings> {
   const auto = settings.get(SETTING.auto);
   const keepDaily = settings.get(SETTING.keepDaily);
   const maxBytes = settings.get(SETTING.maxBytes);
+  const copyTo = settings.get(SETTING.copyTo);
   return {
+    copyTo: typeof copyTo === "string" ? copyTo : null,
     auto: typeof auto === "boolean" ? auto : DEFAULT_BACKUP_SETTINGS.auto,
     keepDaily: positive(keepDaily)
       ? keepDaily
@@ -196,6 +237,14 @@ function hashOf(path: string): string {
   } finally {
     closeSync(file);
   }
+  return hash.digest("hex");
+}
+
+/** The same, without holding the host while a slow disk answers. */
+async function hashOfSlowly(path: string): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const piece of createReadStream(path))
+    hash.update(piece as Buffer);
   return hash.digest("hex");
 }
 
@@ -412,7 +461,8 @@ export function restoreBackup(
     restored,
     ...(kept === undefined ? {} : { kept }),
     ...(broken === undefined ? {} : { broken }),
-    keyChanged: restored.key !== null && key !== null && restored.key !== key,
+    // With no key here a new one is made at the next start, and that is another key too.
+    keyChanged: restored.key !== null && restored.key !== key,
     ahead:
       restored.migration !== null &&
       !build.migrations.some(({ id }) => id === restored.migration),
@@ -449,17 +499,115 @@ const DAY = 24 * HOUR;
 const VERIFY_EVERY = 7 * DAY;
 const FAILED_SETTING = "backup.failed";
 
-/** The last daily backup that failed, until one succeeds. */
+/** The last daily backup that failed, until one succeeds; of `copy`, the last copy to the folder. */
 export function backupFailure(
   settings: Pick<SettingStore, "get">,
+  of: "daily" | "copy" = "daily",
 ): BackupFailure | null {
-  const failed = settings.get(FAILED_SETTING) as Partial<BackupFailure> | null;
+  const failed = settings.get(
+    of === "daily" ? FAILED_SETTING : COPY_FAILED_SETTING,
+  ) as Partial<BackupFailure> | null;
   return typeof failed?.at === "number" && typeof failed.message === "string"
     ? { at: failed.at, message: failed.message }
     : null;
 }
 /** The first look waits for the host to be up: a start is not held up by a copy. */
 const FIRST_LOOK = 60 * 1000;
+
+const copying = new Map<string, Promise<void>>();
+
+/**
+ * Bring the folder the settings name up to the daily backups and the ones the user made: copy
+ * what it lacks, each read back against its hash, and remove what this host put there and no
+ * longer keeps. One at a time for a data directory; a failure is kept until a run gets through.
+ */
+export function copyBackups(
+  dataDir: string,
+  settings: Pick<SettingStore, "get" | "set">,
+  now: number = Date.now(),
+): Promise<void> {
+  const running = copying.get(dataDir);
+  if (running !== undefined) return running;
+  const run = copyOut(dataDir, settings)
+    .then(() => {
+      if (backupFailure(settings, "copy") !== null)
+        settings.set(COPY_FAILED_SETTING, null);
+    })
+    .catch((error: unknown) => {
+      settings.set(COPY_FAILED_SETTING, {
+        at: now,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    })
+    .finally(() => copying.delete(dataDir));
+  copying.set(dataDir, run);
+  return run;
+}
+
+/**
+ * Copy `from` to `to`.part as a new file: what is at that name already, a link left there to
+ * lead the write elsewhere included, is removed and never written through.
+ */
+async function copyAside(from: string, to: string): Promise<void> {
+  await rm(`${to}.part`, { force: true });
+  await copyFile(from, `${to}.part`, constants.COPYFILE_EXCL);
+}
+
+async function copyOut(
+  dataDir: string,
+  settings: Pick<SettingStore, "get" | "set">,
+): Promise<void> {
+  const folder = backupSettings(settings).copyTo;
+  if (folder === null) return;
+  // A folder that is away, a disk unplugged, is said as it is: nothing is taken as removed.
+  await stat(folder);
+  const kept = listBackups(dataDir).filter(
+    (one) =>
+      (one.reason === "daily" || one.reason === "manual") && one.check === "ok",
+  );
+  const stored = settings.get(COPIED_SETTING);
+  const copied = new Set(
+    Array.isArray(stored)
+      ? stored.filter((name): name is string => typeof name === "string")
+      : [],
+  );
+  const note = (): void => settings.set(COPIED_SETTING, [...copied]);
+  for (const name of [...copied]) {
+    if (kept.some((one) => one.name === name)) continue;
+    for (const file of [name, manifestPath(name), configPath(name)])
+      await rm(join(folder, file), { force: true });
+    copied.delete(name);
+    note();
+  }
+  // Oldest first: a run that is cut short has the earlier ones whole.
+  for (const one of [...kept].reverse()) {
+    // The manifest goes last, so a copy that has one is whole.
+    if (
+      copied.has(one.name) &&
+      existsSync(join(folder, manifestPath(one.name)))
+    )
+      continue;
+    const target = join(folder, one.name);
+    await copyAside(one.path, target);
+    if (
+      one.sha256 !== null &&
+      (await hashOfSlowly(`${target}.part`)) !== one.sha256
+    ) {
+      await rm(`${target}.part`, { force: true });
+      throw new Error(
+        `the copy of ${one.name} in ${folder} does not read back as written`,
+      );
+    }
+    await rename(`${target}.part`, target);
+    copied.add(one.name);
+    note();
+    for (const beside of [configPath, manifestPath]) {
+      if (!existsSync(beside(one.path))) continue;
+      await copyAside(beside(one.path), beside(target));
+      await rename(`${beside(target)}.part`, beside(target));
+    }
+  }
+}
 
 interface DailyBackupsDeps {
   dataDir: string;
@@ -505,6 +653,7 @@ export class DailyBackups {
       return this.#backUp(now);
     } finally {
       this.#verifyOne(now);
+      void copyBackups(this.#deps.dataDir, this.#deps.settings, now);
     }
   }
 

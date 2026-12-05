@@ -109,6 +109,33 @@ test("a backup that went bad is brought up, and leads to the backups", async () 
   await app.waitFor("label:Back up now");
 });
 
+test("a copy to the other folder that failed is brought up with the host's reason", async () => {
+  const app = await open(FIXTURE, at("failing"));
+  await app.waitUntil(() =>
+    app
+      .texts()
+      .some((text) =>
+        text.startsWith("Copying backups to the other folder failed"),
+      ),
+  );
+  expect(app.texts().some((text) => text.startsWith("ENOENT"))).toBe(true);
+});
+
+test("the folder that also gets the backups is saved, and one the host refuses is said", async () => {
+  const app = await open(FIXTURE, SIZE);
+  await app.press("role:tab[Data]");
+  await app.press("label:Backup settings");
+  await app.type("label:Also copy to", "/Volumes/Backup/eta");
+  await app.press("label:Save");
+  await app.waitUntil(() => !app.enabled("label:Save"));
+  await app.clear("label:Also copy to");
+  await app.type("label:Also copy to", "copies");
+  await app.press("label:Save");
+  await app.waitUntil(() =>
+    app.texts().some((text) => text.startsWith("The host can't use this")),
+  );
+});
+
 test("with the daily backups off, an old newest backup is not brought up", async () => {
   const app = await open(FIXTURE, at("off"));
   await app.waitFor("text:Nothing needs a look");
