@@ -1,7 +1,7 @@
 /**
  * The parts of `scripts/upgrade-e2e` that decide something without a service: what the seed check
- * leaves out on a host that has since started (the Captain a later build makes for itself, and
- * nothing else), how the button's driver reads the pre-release switch, and whether the workflow
+ * leaves out on a host that has since started (the Captain a later build makes for itself, the
+ * `database.*` settings it writes, and nothing else), how the button's driver reads the pre-release switch, and whether the workflow
  * still runs for the client files the browser scenario presses. The views are over the real schema,
  * so a migration that renames what they read breaks this, not a release.
  *
@@ -26,11 +26,12 @@ import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 const SAMPLES = [
   "SELECT name, model FROM agent ORDER BY name",
   "SELECT name FROM conversation ORDER BY name",
+  "SELECT key FROM setting ORDER BY key",
 ];
 
 /**
  * What a seed holds: a person's agents (one of them called Captain), a group and a talk with each
- * agent alone (a private chat, before 0061 made those groups of one).
+ * agent alone (a private chat, before 0061 made those groups of one), and a setting.
  */
 function seedDatabase(): Database {
   const db = openDatabase(":memory:");
@@ -50,6 +51,8 @@ function seedDatabase(): Database {
       ('group', 'mine', 1),
       ('ada-direct', 'ada', 1),
       ('mine-direct', 'mine', 1);
+    INSERT INTO setting (key, value, updated_at) VALUES
+      ('approvals', '"ask"', 1);
   `);
   return db;
 }
@@ -62,7 +65,10 @@ function manifestOf(db: Database): Manifest {
     version: "0.0.0",
     home: "/tmp/eta-seed-home",
     counts: Object.fromEntries(
-      ["agent", "conversation", "participant"].map((t) => [t, count(t)]),
+      ["agent", "conversation", "participant", "setting"].map((t) => [
+        t,
+        count(t),
+      ]),
     ),
     samples: Object.fromEntries(
       SAMPLES.map((query) => [query, db.query(query).all()]),
@@ -72,9 +78,15 @@ function manifestOf(db: Database): Manifest {
   };
 }
 
-/** What a later build adds when it starts: Captain, its own conversation, and a place in the group. */
+/**
+ * What a later build adds when it starts: Captain, its own conversation, a place in the group, and
+ * the marks it keeps on the database (#1264).
+ */
 function hostStarted(db: Database): void {
   db.exec(`
+    INSERT INTO setting (key, value, updated_at) VALUES
+      ('database.checkedAt', '2', 2),
+      ('database.mark', '1', 2);
     INSERT INTO agent (id, name, model, system_role, created_at, updated_at) VALUES
       ('captain', 'Captain', 'fake:m2', 'captain', 2, 2);
     INSERT INTO conversation (id, project_id, kind, name, created_at, updated_at) VALUES
@@ -158,6 +170,59 @@ describe("leaveOutSystemData", () => {
       "conversation: 2 rows of 3",
       `SELECT name, model FROM agent ORDER BY name: [{"name":"Adele","model":"fake:m1"},{"name":"Captain","model":"fake:m1"}], was [{"name":"Ada","model":"fake:m1"},{"name":"Captain","model":"fake:m1"}]`,
       `SELECT name FROM conversation ORDER BY name: [{"name":"My Captain alone"},{"name":"Seed talk"}], was [{"name":"Ada alone"},{"name":"My Captain alone"},{"name":"Seed talk"}]`,
+    ]);
+  });
+
+  it("finds the seed intact on a host that wrote its database.* settings", () => {
+    const db = seedDatabase();
+    const manifest = manifestOf(db);
+    hostStarted(db);
+    leaveOutSystemData(db);
+    expect(problemsIn(manifest, db, KEY)).toEqual([]);
+    expect(db.query("SELECT key FROM main.setting ORDER BY key").all()).toEqual(
+      [
+        { key: "approvals" },
+        { key: "database.checkedAt" },
+        { key: "database.mark" },
+      ],
+    );
+  });
+
+  it("still reports a seed setting that is gone or renamed", () => {
+    const db = seedDatabase();
+    const manifest = manifestOf(db);
+    hostStarted(db);
+    db.exec("DELETE FROM main.setting WHERE key = 'approvals'");
+    leaveOutSystemData(db);
+    expect(problemsIn(manifest, db, KEY)).toEqual([
+      "setting: 0 rows of 1",
+      `SELECT key FROM setting ORDER BY key: [], was [{"key":"approvals"}]`,
+    ]);
+
+    const renamed = seedDatabase();
+    hostStarted(renamed);
+    renamed.exec(
+      "UPDATE main.setting SET key = 'approval' WHERE key = 'approvals'",
+    );
+    leaveOutSystemData(renamed);
+    expect(problemsIn(manifest, renamed, KEY)).toEqual([
+      `SELECT key FROM setting ORDER BY key: [{"key":"approval"}], was [{"key":"approvals"}]`,
+    ]);
+  });
+
+  it("leaves out only the database. prefix", () => {
+    const db = seedDatabase();
+    const manifest = manifestOf(db);
+    hostStarted(db);
+    db.exec(`
+      INSERT INTO setting (key, value, updated_at) VALUES
+        ('backup.copied', '1', 2),
+        ('Database.mark', '1', 2),
+        ('databases.mark', '1', 2);
+    `);
+    leaveOutSystemData(db);
+    expect(problemsIn(manifest, db, KEY)).toEqual([
+      `SELECT key FROM setting ORDER BY key: [{"key":"Database.mark"},{"key":"approvals"},{"key":"backup.copied"},{"key":"databases.mark"}], was [{"key":"approvals"}]`,
     ]);
   });
 

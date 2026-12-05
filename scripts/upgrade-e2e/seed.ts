@@ -157,8 +157,18 @@ export function restoreSeed(seed: string, dataDir: string, home: string): void {
  * reports it as drift although the seed is intact. Then leave out whatever that build makes, by how
  * it marks it, not by dropping the `kind` test: a person's group with Captain in it must still be
  * checked. apps/eta/test/upgrade-e2e.test.ts holds both rules.
+ *
+ * `setting` leaves out the keys under `database.` (`database.mark`, `database.checkedAt`): a build
+ * that says when another one wrote its database writes them the first time it opens one, so an
+ * upgraded host always has them and no seed does. Only that prefix: every other setting a seed
+ * has, `approvals` among them, is still checked, gone or changed.
  */
 export function leaveOutSystemData(db: Database): void {
+  if (tables(db).includes("setting"))
+    db.exec(`
+      CREATE TEMP VIEW setting AS
+        SELECT * FROM main.setting WHERE key NOT GLOB 'database.*';
+    `);
   const columns = db
     .query<{ name: string }, []>("PRAGMA table_info(agent)")
     .all();
