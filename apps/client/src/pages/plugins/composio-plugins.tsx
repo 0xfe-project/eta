@@ -29,7 +29,12 @@ export function useComposioPlugins() {
   const list = signal<ComposioPluginView[]>(listed.get(host) ?? []);
   async function read() {
     const answer = await host
-      .call<PluginResults["composioPlugins"]>("plugins", "composioPlugins", {})
+      .call<PluginResults["composioPlugins"]>(
+        "plugins",
+        "composioPlugins",
+        {},
+        { silent: true },
+      )
       .catch(() => undefined);
     list.set(Array.isArray(answer?.plugins) ? answer.plugins : []);
   }

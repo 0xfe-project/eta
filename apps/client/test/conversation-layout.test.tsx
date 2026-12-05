@@ -73,8 +73,10 @@ test("a phone that lost the host before any message shows the error in the messa
     urlScheme: "eta://fixture/offline",
     clock: {},
   });
-  // Said only once the connection has been gone for the grace period.
+  // Remains silent/loading through a brief reconnect window (2s) and reports offline after LOAD_PATIENCE_MS (15s).
   await app.clock!.runFor(2_000);
+  expect(app.shows(`${messages} >> text:Can't reach the host`)).toBe(false);
+  await app.clock!.runFor(13_000);
   expect(app.shows(`${messages} >> text:Can't reach the host`)).toBe(true);
   expect(app.shows(skeleton)).toBe(false);
   expect(app.shows(composer)).toBe(true);

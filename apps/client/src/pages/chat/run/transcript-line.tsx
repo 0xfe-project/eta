@@ -266,11 +266,16 @@ function TranscriptImages(props: {
             return;
           asked.add(key);
           void host
-            .call<SessionImage>("sessions", "image", {
-              session: props.session,
-              entryId: image.entryId,
-              index: image.index,
-            })
+            .call<SessionImage>(
+              "sessions",
+              "image",
+              {
+                session: props.session,
+                entryId: image.entryId,
+                index: image.index,
+              },
+              { silent: true },
+            )
             .then(
               (found) => {
                 if (found.data)

@@ -282,6 +282,7 @@ export function Market(props: {
         "plugins",
         "composioConnected",
         {},
+        { silent: true },
       )
       .catch(() => undefined);
     if (!answer || !Array.isArray(answer.slugs)) return;
@@ -294,7 +295,12 @@ export function Market(props: {
   const isAdded = (slug: string) => added().includes(slug);
   async function refreshAdded(): Promise<void> {
     const answer = await host
-      .call<PluginResults["composioAdded"]>("plugins", "composioAdded", {})
+      .call<PluginResults["composioAdded"]>(
+        "plugins",
+        "composioAdded",
+        {},
+        { silent: true },
+      )
       .catch(() => undefined);
     if (answer && Array.isArray(answer.slugs)) added.set(answer.slugs);
   }

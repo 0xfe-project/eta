@@ -383,7 +383,12 @@ export function Conversation(props: {
       return;
     previousRead = visible;
     void host
-      .call("conversations", "read", { conversationId: props.id, seq: visible })
+      .call(
+        "conversations",
+        "read",
+        { conversationId: props.id, seq: visible },
+        { silent: true },
+      )
       .catch(() => {
         if (previousRead === visible) previousRead = 0;
       });
