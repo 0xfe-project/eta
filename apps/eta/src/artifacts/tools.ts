@@ -4,7 +4,8 @@ import type { KernelTool } from "@eta/core";
  * Artifacts from a session: `publish_artifact`, and the read-only `search_artifacts` and
  * `read_artifact` (`reading.ts` says what each session may see).
  *
- * The directory is read from this machine's disk, relative to the session's working directory. What
+ * The directory is read from this machine's disk, relative to the session's working directory, so
+ * a session on another machine is refused rather than handed this machine's files. What
  * is packed is judged by the service (`kinds/site.ts`) and stored as a new version. A version published
  * for a task goes on the task's timeline and into its cards.
  *
@@ -128,6 +129,13 @@ export function artifactSessionTools(deps: {
     agentId: string,
     sessionId: string,
   ) => string | undefined;
+  /**
+   * Where a session runs, when that is not the machine eta runs on: the session's machine and
+   * eta's, by name. Absent, or `undefined` for a session, is this machine.
+   */
+  placeOf?: (
+    sessionId: string,
+  ) => { machine: string; host: string } | undefined;
   /** Captain sees every artifact. */
   isCaptain: (agentId: string) => boolean;
   /** An agent's name, for who published what. */
@@ -147,7 +155,9 @@ export function artifactSessionTools(deps: {
         "names the artifact's id. To revise an artifact, publish again with that id as " +
         "`artifactId`: it adds a version to the same artifact instead of making a second one. " +
         "If the id is lost, `artifactId` also takes the exact title of an artifact you published " +
-        "in this conversation or for this task. Symbolic links are refused; .git and node_modules are left out. The page " +
+        "in this conversation or for this task. Symbolic links are refused; .git and node_modules are left out. " +
+        "The directory is read on the machine eta runs on, so a session on another machine " +
+        "cannot use it. The page " +
         "runs in a sandbox: it can use scripts, but it cannot reach the host's API, cookies or " +
         "anything else of the user's. localStorage, cookies, IndexedDB and Service Workers are " +
         "not available, and there is no backend: only GET requests for the published files.\n\n" +
@@ -162,6 +172,15 @@ export function artifactSessionTools(deps: {
       parameters: parameters(),
       async execute(args, run) {
         try {
+          // The directory is read from this machine's disk: a path of another machine's names
+          // nothing here, or, worse, a directory of the same name here that is not the session's.
+          const away = deps.placeOf?.(meta.id);
+          if (away !== undefined)
+            throw new ArtifactError(
+              `You run on ${away.machine}, another machine than the one eta runs on ` +
+                `(${away.host}): publish_artifact reads the directory on eta's machine, so it ` +
+                `cannot publish one from yours.`,
+            );
           const task =
             args.taskId === undefined
               ? undefined

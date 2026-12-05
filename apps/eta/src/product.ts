@@ -1230,6 +1230,15 @@ export function createProduct(options: {
   // The executors of tasks: a fresh session of the agent that made a task for each run, on the
   // machine of the task's project.
   const transport = (machine: MachineRecord) => transportOn(machine, hub);
+  /** Where a session runs: its row knows, and a session with no row is this process's. */
+  const machineOfSession = (sessionId: string): MachineRecord | undefined => {
+    const machineId =
+      conversations.ofSession(sessionId)?.machineId ??
+      runRows.bySession(sessionId)?.machineId;
+    return machineId === undefined || machineId === null
+      ? machines.primary()
+      : machines.get(machineId);
+  };
   const taskWorkspaceFor = workspaceChooser({
     conversations,
     projects,
@@ -1721,6 +1730,14 @@ export function createProduct(options: {
         board,
         limits,
         taskOfRun,
+        placeOf: (sessionId) => {
+          const machine = machineOfSession(sessionId);
+          if (machine?.kind === "primary") return undefined;
+          return {
+            machine: machine?.name ?? "a machine eta no longer knows",
+            host: machines.primary()?.name ?? "the eta machine",
+          };
+        },
         workingRunOf: (taskId, agentId, sessionId) => {
           const bySession = runRows.bySession(sessionId);
           if (
@@ -1742,14 +1759,7 @@ export function createProduct(options: {
       sessionTools: pluginSessionTools({
         plugins,
         transportOf: (meta) => {
-          // Where the session runs: its row knows, and a session with no row is this process's.
-          const machineId =
-            conversations.ofSession(meta.id)?.machineId ??
-            runRows.bySession(meta.id)?.machineId;
-          const machine =
-            machineId === undefined || machineId === null
-              ? machines.primary()
-              : machines.get(machineId);
+          const machine = machineOfSession(meta.id);
           if (machine === undefined) throw new Error("no such machine");
           return transport(machine);
         },

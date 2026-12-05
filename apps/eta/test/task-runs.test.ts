@@ -15,7 +15,7 @@ import type { Request } from "./support/models";
 import type { World } from "./support/world";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readdir, realpath } from "node:fs/promises";
+import { mkdir, readdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DaemonLink, DaemonNode } from "@eta/daemon";
 import { describe, expect, it } from "vitest";
@@ -1256,6 +1256,34 @@ describe("a task run on a daemon's machine", () => {
       .rows(group.id)
       .find((row) => row.data.event === "task_result")!;
     expect(result.text).toContain("Done over there.");
+  });
+
+  it("is refused publish_artifact, rather than handed eta's copy of its directory", async () => {
+    let refusal = "";
+    const { r, ada, group } = await remote((request) => {
+      if (!isRun(request)) return say("ok");
+      if (request.lastRole !== "toolResult")
+        return refusal === ""
+          ? call("publish_artifact", { path: "site", title: "Remote site" })
+          : call("finish_task", { summary: "reported" });
+      if (refusal === "") refusal = request.last;
+      return refusal === request.last
+        ? call("finish_task", { summary: "reported" })
+        : say("finished");
+    });
+    // The same path exists on eta's machine too (one disk in the test).
+    await mkdir(join(r.dir, "site"));
+    await writeFile(join(r.dir, "site", "index.html"), "<h1>eta's copy</h1>");
+    const task = make({ w: r, ada, group }, "Publish over there");
+    await until(() => reviewed(r, task.id));
+    expect(refusal).toContain(
+      `You run on ${machineView(r.client, r.daemon.machineId)!.name}, another machine`,
+    );
+    expect(
+      r.host.db
+        .query<{ n: number }, []>("SELECT COUNT(*) AS n FROM artifact")
+        .get()!.n,
+    ).toBe(0);
   });
 
   it.skipIf(process.platform === "win32")(
