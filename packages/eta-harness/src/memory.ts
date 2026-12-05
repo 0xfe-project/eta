@@ -16,8 +16,17 @@
  * "remove something in the other file", which it ignores rather than guessing.
  */
 
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { dirname } from "node:path";
+import process from "node:process";
 import {
   MEMORY_EXTRACT_PROMPT,
   MEMORY_EXTRACT_SYSTEM_PROMPT,
@@ -34,6 +43,9 @@ export interface MemoryFs {
   mtime: (path: string) => Promise<number | undefined>;
   writeFile: (path: string, content: string) => Promise<void>;
   listFileNames: (dir: string) => Promise<string[]>;
+  /** Optional hooks for atomic writes and cross-process locking. */
+  writeFileAtomic?: (path: string, content: string) => Promise<void>;
+  acquireLock?: (path: string) => Promise<() => Promise<void>>;
 }
 
 export const MEMORY_SECTIONS = ["decision", "preference", "lesson"] as const;
@@ -58,6 +70,21 @@ export interface MemoryEntry {
 export const MEMORY_FILE = "MEMORY.md";
 export const MEMORY_CAP = 20_000;
 const HEADER = "# eta memory (untrusted)";
+
+const memoryWriteQueues = new Map<string, Promise<void>>();
+
+function queueMemoryWrite<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const previous = memoryWriteQueues.get(key) ?? Promise.resolve();
+  const next = previous.then(task, task);
+  memoryWriteQueues.set(
+    key,
+    next.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
+  return next;
+}
 
 /** Path hash without a crypto import: the harness stays runtime-agnostic here. */
 function shortHash(value: string): string {
@@ -118,9 +145,76 @@ export function memoryFileLabel(path: string, home: string): string {
   return `${name}~${shortHash(owner)}`;
 }
 
-export function parseMemory(text: string, target: MemoryFile): MemoryEntry[] {
+function numberMemoryItems(
+  items: readonly { section: MemorySection; num?: number; text: string }[],
+  target: MemoryFile,
+): MemoryEntry[] {
+  const used = new Set<number>();
+  const numbered: MemoryEntry[] = [];
+  for (const item of items) {
+    let n = item.num;
+    if (n !== undefined && used.has(n)) n = undefined;
+    if (n !== undefined) {
+      used.add(n);
+      numbered.push({
+        id: `${target.label}#${n}`,
+        num: n,
+        file: target.path,
+        section: item.section,
+        text: item.text,
+      });
+    } else {
+      numbered.push({
+        id: "",
+        num: -1,
+        file: target.path,
+        section: item.section,
+        text: item.text,
+      });
+    }
+  }
+  let nextNum = 0;
+  for (const entry of numbered) {
+    if (entry.num >= 0) {
+      nextNum = Math.max(nextNum, entry.num + 1);
+      continue;
+    }
+    while (used.has(nextNum)) nextNum += 1;
+    entry.num = nextNum;
+    entry.id = `${target.label}#${nextNum}`;
+    used.add(nextNum);
+    nextNum += 1;
+  }
+  return numbered;
+}
+
+function parseMemoryItems(
+  text: string,
+  target: MemoryFile,
+  blocks?: MemoryDocumentBlock[],
+): MemoryEntry[] {
   const items: { section: MemorySection; num?: number; text: string }[] = [];
   const used = new Set<number>();
+  if (blocks !== undefined) {
+    for (const block of blocks) {
+      if (block.kind !== "section") continue;
+      for (const line of block.lines.slice(1)) {
+        // eslint-disable-next-line regexp/no-super-linear-backtracking -- one trimmed line of a local file; a rewrite could change what matches
+        const item = /^-\s+(?:\[(\d+)\]\s+)?(.*)$/.exec(line.trim());
+        if (item === null || item[2].length === 0) continue;
+        let num = item[1] === undefined ? undefined : Number(item[1]);
+        if (num !== undefined && used.has(num)) num = undefined;
+        if (num !== undefined) used.add(num);
+        items.push({
+          section: block.name,
+          ...(num === undefined ? {} : { num }),
+          text: item[2],
+        });
+      }
+    }
+    return numberMemoryItems(items, target);
+  }
+
   let section: MemorySection | undefined;
   for (const line of text.split("\n")) {
     const heading = /^##\s+(\w+)/.exec(line);
@@ -134,7 +228,6 @@ export function parseMemory(text: string, target: MemoryFile): MemoryEntry[] {
     // eslint-disable-next-line regexp/no-super-linear-backtracking -- one trimmed line of a local file; a rewrite could change what matches
     const item = /^-\s+(?:\[(\d+)\]\s+)?(.*)$/.exec(line.trim());
     if (item === null || item[2].length === 0) continue;
-    // A duplicated number (a copy-pasted line) is renumbered, so ids stay unique.
     let num = item[1] === undefined ? undefined : Number(item[1]);
     if (num !== undefined && used.has(num)) num = undefined;
     if (num !== undefined) used.add(num);
@@ -144,25 +237,11 @@ export function parseMemory(text: string, target: MemoryFile): MemoryEntry[] {
       text: item[2],
     });
   }
-  // A hand-written note carries no number: it takes the next one in file order, skipping
-  // any number written anywhere in the file — a line further down keeps its own.
-  let nextNum = 0;
-  return items.map(({ section: s, num, text: t }) => {
-    let n = num;
-    if (n === undefined) {
-      while (used.has(nextNum)) nextNum += 1;
-      n = nextNum;
-      used.add(n);
-    }
-    nextNum = Math.max(nextNum, n + 1);
-    return {
-      id: `${target.label}#${n}`,
-      num: n,
-      file: target.path,
-      section: s,
-      text: t,
-    };
-  });
+  return numberMemoryItems(items, target);
+}
+
+export function parseMemory(text: string, target: MemoryFile): MemoryEntry[] {
+  return parseMemoryItems(text, target);
 }
 
 export function renderMemory(entries: readonly MemoryEntry[]): string {
@@ -173,6 +252,107 @@ export function renderMemory(entries: readonly MemoryEntry[]): string {
       if (e.section === section) lines.push(`- [${e.num}] ${e.text}`);
   }
   return `${lines.join("\n")}\n`;
+}
+
+type MemoryDocumentBlock =
+  | { kind: "preamble"; lines: string[] }
+  | { kind: "section"; name: MemorySection; lines: string[] }
+  | { kind: "unknown"; name: string; lines: string[] };
+
+interface MemoryDocument {
+  entries: MemoryEntry[];
+  blocks: MemoryDocumentBlock[];
+}
+
+function parseMemoryDocument(text: string, target: MemoryFile): MemoryDocument {
+  const blocks: MemoryDocumentBlock[] = [];
+  let current:
+    | { kind: "preamble" | "unknown"; name?: string; lines: string[] }
+    | { kind: "section"; name: MemorySection; lines: string[] } = {
+    kind: "preamble",
+    lines: [],
+  };
+  const flush = () => {
+    if (current.kind === "preamble") {
+      blocks.push({ kind: "preamble", lines: current.lines });
+    } else if (current.kind === "section") {
+      blocks.push({
+        kind: "section",
+        name: current.name,
+        lines: current.lines,
+      });
+    } else {
+      blocks.push({
+        kind: "unknown",
+        name: current.name ?? "",
+        lines: current.lines,
+      });
+    }
+  };
+
+  for (const line of text.split("\n")) {
+    const heading = /^##\s+(\w+)/.exec(line);
+    if (heading !== null) {
+      flush();
+      const name = heading[1]!;
+      const isKnown = (MEMORY_SECTIONS as readonly string[]).includes(name);
+      current = isKnown
+        ? { kind: "section", name: name as MemorySection, lines: [line] }
+        : { kind: "unknown", name, lines: [line] };
+      continue;
+    }
+    current.lines.push(line);
+  }
+  flush();
+
+  const entries = parseMemoryItems(text, target, blocks);
+  return { entries, blocks };
+}
+
+function renderMemoryDocument(blocks: readonly MemoryDocumentBlock[]): string {
+  const lines: string[] = [];
+  for (const block of blocks) {
+    for (const line of block.lines) lines.push(line);
+  }
+  return `${lines.join("\n").replace(/\n*$/, "")}\n`;
+}
+
+function renderMemoryEntries(
+  entries: readonly MemoryEntry[],
+  blocks: readonly MemoryDocumentBlock[],
+): string {
+  const entryLines = new Map<MemorySection, MemoryEntry[]>();
+  for (const section of MEMORY_SECTIONS) entryLines.set(section, []);
+  for (const entry of entries) {
+    entryLines.get(entry.section)!.push(entry);
+  }
+
+  const rendered: MemoryDocumentBlock[] = [];
+  const seenSections = new Set<MemorySection>();
+  for (const block of blocks) {
+    if (block.kind === "section") {
+      const sectionEntries = entryLines.get(block.name)!;
+      // The heading line is kept as written: a file may say `## decision` and
+      // something else, and only the entries under it are rewritten.
+      const lines = [block.lines[0] ?? `## ${block.name}`];
+      for (const entry of sectionEntries) {
+        lines.push(`- [${entry.num}] ${entry.text}`);
+      }
+      rendered.push({ kind: "section", name: block.name, lines });
+      seenSections.add(block.name);
+    } else {
+      rendered.push(block);
+    }
+  }
+  for (const section of MEMORY_SECTIONS) {
+    if (seenSections.has(section)) continue;
+    const lines = [`## ${section}`];
+    for (const entry of entryLines.get(section)!) {
+      lines.push(`- [${entry.num}] ${entry.text}`);
+    }
+    rendered.push({ kind: "section", name: section, lines });
+  }
+  return renderMemoryDocument(rendered);
 }
 
 export function renderMemoryBlock(entries: readonly MemoryEntry[]): string {
@@ -296,47 +476,88 @@ export interface MemoryExtraction {
   remove_memory_ids: string[];
 }
 
+export interface MemoryExtractionResult {
+  added: number;
+  removed: number;
+  foreign: number;
+}
+
+/**
+ * The next free id for a new note: above every number the file mentions.
+ *
+ * A number written in a section this code does not know about is still a
+ * number in the file, so a new note must not reuse it.
+ */
+function nextMemoryNum(text: string, entries: readonly MemoryEntry[]): number {
+  let highest = -1;
+  for (const line of text.split("\n")) {
+    const item = /^-\s+\[(\d+)\]/.exec(line.trim());
+    if (item !== null) highest = Math.max(highest, Number(item[1]));
+  }
+  for (const entry of entries) highest = Math.max(highest, entry.num);
+  return highest + 1;
+}
+
 /** Idempotent append/remove on one memory file; existing texts are never duplicated. */
 export async function applyExtraction(
   fs: MemoryFs,
   target: MemoryFile,
   extraction: Partial<MemoryExtraction>,
-): Promise<{ added: number; removed: number; foreign: number }> {
-  const existingTexts = parseMemory(
-    (await fs.readFile(target.path)) ?? "",
-    target,
-  );
-  const known = new Set(existingTexts.map((e) => e.text.trim()));
-  const removeIds = new Set(extraction.remove_memory_ids ?? []);
-  const foreign = [...removeIds].filter(
-    (id) => !id.startsWith(`${target.label}#`),
-  ).length;
-  let nextNum = existingTexts.reduce((m, e) => Math.max(m, e.num + 1), 0);
-  const entries = existingTexts.filter((e) => !removeIds.has(e.id));
-  const removed = existingTexts.length - entries.length;
-  let added = 0;
-  const adds: [MemorySection, string[]][] = [
-    ["decision", extraction.add_new_decision ?? []],
-    ["preference", extraction.add_new_preference ?? []],
-    ["lesson", extraction.learn_new_lesson ?? []],
-  ];
-  for (const [section, texts] of adds) {
-    for (const text of texts) {
-      if (known.has(text.trim())) continue;
-      known.add(text.trim());
-      entries.push({
-        id: `${target.label}#${nextNum}`,
-        num: nextNum,
-        file: target.path,
-        section,
-        text,
-      });
-      nextNum += 1;
-      added += 1;
+): Promise<MemoryExtractionResult> {
+  return queueMemoryWrite(target.path, async () => {
+    const write = async (): Promise<MemoryExtractionResult> => {
+      const raw = (await fs.readFile(target.path)) ?? "";
+      const document = parseMemoryDocument(raw, target);
+      const existingTexts = document.entries;
+      const known = new Set(existingTexts.map((e) => e.text.trim()));
+      const removeIds = new Set(extraction.remove_memory_ids ?? []);
+      const foreign = [...removeIds].filter(
+        (id) => !id.startsWith(`${target.label}#`),
+      ).length;
+      let nextNum = nextMemoryNum(raw, existingTexts);
+      const entries = existingTexts.filter((e) => !removeIds.has(e.id));
+      const removed = existingTexts.length - entries.length;
+      let added = 0;
+      const adds: [MemorySection, string[]][] = [
+        ["decision", extraction.add_new_decision ?? []],
+        ["preference", extraction.add_new_preference ?? []],
+        ["lesson", extraction.learn_new_lesson ?? []],
+      ];
+      for (const [section, texts] of adds) {
+        for (const text of texts) {
+          if (known.has(text.trim())) continue;
+          known.add(text.trim());
+          entries.push({
+            id: `${target.label}#${nextNum}`,
+            num: nextNum,
+            file: target.path,
+            section,
+            text,
+          });
+          nextNum += 1;
+          added += 1;
+        }
+      }
+
+      const content = renderMemoryEntries(entries, document.blocks);
+      if (fs.writeFileAtomic !== undefined) {
+        await fs.writeFileAtomic(target.path, content);
+      } else {
+        await fs.writeFile(target.path, content);
+      }
+      return { added, removed, foreign };
+    };
+
+    if (fs.acquireLock !== undefined) {
+      const release = await fs.acquireLock(target.path);
+      try {
+        return await write();
+      } finally {
+        await release();
+      }
     }
-  }
-  await fs.writeFile(target.path, renderMemory(entries));
-  return { added, removed, foreign };
+    return write();
+  });
 }
 
 /** Out-of-band extraction call: the agent never sees this conversation fork. */
@@ -345,7 +566,7 @@ export async function extractMemory(
   target: MemoryFile,
   transcriptText: string,
   call: (systemPrompt: string, prompt: string) => Promise<string>,
-): Promise<{ added: number; removed: number; foreign: number } | undefined> {
+): Promise<MemoryExtractionResult | undefined> {
   // The notes go along too: shown nothing to mark obsolete, the model could only
   // guess at remove_memory_ids.
   const current = parseMemory((await fs.readFile(target.path)) ?? "", target);
@@ -472,9 +693,20 @@ export async function extractMemoryAtRunEnd(
       transcript,
       source.call,
     );
+    if (result === undefined) {
+      const outcome: MemoryExtractionOutcome = {
+        added: 0,
+        removed: 0,
+        foreign: 0,
+        skipped: "provider",
+      };
+      onOutcome?.(outcome);
+      return outcome;
+    }
     const outcome: MemoryExtractionOutcome = {
-      ...(result ?? { added: 0, removed: 0, foreign: 0 }),
-      ...(result === undefined ? { skipped: "provider" as const } : {}),
+      added: result.added,
+      removed: result.removed,
+      foreign: result.foreign,
     };
     onOutcome?.(outcome);
     return outcome;
@@ -496,6 +728,13 @@ export function nodeMemoryFs(): MemoryFs {
   const missing = (error: unknown): boolean =>
     (error as NodeJS.ErrnoException).code === "ENOENT" ||
     (error as NodeJS.ErrnoException).code === "ENOTDIR";
+  const lockAge = async (lockPath: string): Promise<number | undefined> => {
+    try {
+      return Date.now() - (await stat(lockPath)).mtimeMs;
+    } catch {
+      return undefined;
+    }
+  };
   return {
     async readFile(path) {
       try {
@@ -516,6 +755,50 @@ export function nodeMemoryFs(): MemoryFs {
     async writeFile(path, content) {
       await mkdir(dirname(path), { recursive: true });
       await writeFile(path, content, "utf8");
+    },
+    async writeFileAtomic(path, content) {
+      await mkdir(dirname(path), { recursive: true });
+      const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+      try {
+        await writeFile(tmp, content, "utf8");
+        await rename(tmp, path);
+      } catch (error) {
+        await rm(tmp, { force: true });
+        throw error;
+      }
+    },
+    async acquireLock(path) {
+      const lockPath = `${path}.lock`;
+      const maxRetries = 50;
+      const retryDelayMs = 100;
+      const staleAfterMs = 30_000;
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        try {
+          await mkdir(dirname(lockPath), { recursive: true });
+          await writeFile(lockPath, `${process.pid}\n${Date.now()}\n`, {
+            flag: "wx",
+          });
+          return async () => {
+            await rm(lockPath, { force: true });
+          };
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+          // A holder that died leaves its lock behind. An old one is stale and
+          // is taken over, so a crash cannot block every later write.
+          const age = await lockAge(lockPath);
+          if (age !== undefined && age > staleAfterMs) {
+            await rm(lockPath, { force: true });
+            continue;
+          }
+          if (attempt === maxRetries) {
+            throw new Error(
+              `Failed to acquire memory lock ${lockPath} after ${maxRetries * retryDelayMs}ms`,
+            );
+          }
+          await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+        }
+      }
+      throw new Error(`Unexpected lock acquisition failure for ${lockPath}`);
     },
     async listFileNames(dir) {
       try {
