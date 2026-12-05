@@ -43,7 +43,13 @@ function Fixture() {
         revisions: {},
         sections: {
           list: [
-            { id: "local", kind: "primary", name: "Local", status: "online", os: "linux" },
+            {
+              id: "local",
+              kind: "primary",
+              name: "Local",
+              status: "online",
+              os: "linux",
+            },
           ],
         },
       },
@@ -51,24 +57,22 @@ function Fixture() {
         version: 1,
         revisions: {},
         sections: {
-          recent: [
-            {
-              path: `${home}/open-source/weapp-local/demo`,
-              display: "~/open-source/weapp-local/demo",
+          recent: ["open-source/weapp-local", "apple", "app-ui"].map(
+            (name) => ({
+              path: `${home}/${name}/demo`,
+              display: `~/${name}/demo`,
               machineId: "local",
               projectId: null,
-              parent: {
-                path: `${home}/open-source/weapp-local`,
-                display: "~/open-source/weapp-local",
-              },
+              parent: { path: `${home}/${name}`, display: `~/${name}` },
               usedAt: 1,
-            },
-          ],
+            }),
+          ),
         },
       },
     },
   }));
   const results: Record<string, PlaceMatch[]> = {
+    app: [match("/srv/app")],
     "open-source/": [match(`${home}/open-source/weapp-older`)],
     "open-source/weapp-": [match(`${home}/open-source/weapp-obsolete`)],
     "open-source/weapp-v": [
@@ -103,6 +107,18 @@ function Fixture() {
     <Host.Provider value={host}>
       <View>
         <Picker />
+        <Button
+          label="Clear recents"
+          onPress={() =>
+            host.state.update((state) => ({
+              ...state,
+              targets: {
+                ...state.targets,
+                places: { version: 2, revisions: {}, sections: { recent: [] } },
+              },
+            }))
+          }
+        />
         <Each of={requests()} key={(request) => request.query}>
           {(request) => (
             <Button
@@ -110,7 +126,9 @@ function Fixture() {
               onPress={() => {
                 const answered = request();
                 answered.reply();
-                requests.update((waiting) => waiting.filter((r) => r !== answered));
+                requests.update((waiting) =>
+                  waiting.filter((r) => r !== answered),
+                );
               }}
             />
           )}

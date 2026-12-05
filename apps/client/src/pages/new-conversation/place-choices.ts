@@ -32,7 +32,7 @@ type Flow = ReturnType<typeof openFlow>;
 type DirectoryTarget = PlaceRef & { projectId?: string | null; name?: string };
 
 export interface ChoiceRow {
-  id: string;
+  key: string;
   label: string;
   detail?: string;
   icon: IconName;
@@ -93,7 +93,7 @@ export function placeChoices(context: {
     case "machine":
       return machineOptions(flow().machines, current.query).map(
         ({ machine: entry, closed }) => ({
-          id: entry.id,
+          key: entry.id,
           label: entry.name,
           icon: "panel",
           disabled: !!closed,
@@ -148,7 +148,7 @@ export function placeChoices(context: {
       return methodOptions(caps).map(({ id, disabled, note }) => {
         const [label, detail, icon, permission] = descriptions[id];
         return {
-          id,
+          key: id,
           label,
           icon,
           disabled: disabled || !host.can(permission),
@@ -190,7 +190,7 @@ export function placeChoices(context: {
       }).map((choice) => {
         if (choice.kind === "typed")
           return {
-            id: choice.path,
+            key: choice.path,
             label: choice.path,
             icon: "folder",
             detail: localizedText("Open this path", "打开此路径"),
@@ -219,7 +219,7 @@ export function placeChoices(context: {
             ? repoName(current.repo.cloneUrl)
             : undefined;
         return {
-          id: target.path,
+          key: target.path,
           label: cloneName
             ? childDisplay(target, cloneName, flavor)
             : (title ?? target.display),
@@ -243,7 +243,7 @@ export function placeChoices(context: {
         flow.update((state) => openBrowse(state, current.machineId, path));
       return [
         {
-          id: "here",
+          key: "here",
           label: uiText("useThisDirectory"),
           detail: found.display,
           icon: "check",
@@ -252,7 +252,7 @@ export function placeChoices(context: {
         ...(found.parent
           ? [
               {
-                id: "parent",
+                key: "parent",
                 label: uiText("parentDirectory"),
                 detail: found.parent.display,
                 icon: "back" as const,
@@ -267,7 +267,7 @@ export function placeChoices(context: {
               entry.name.toLowerCase().includes(query().toLowerCase()),
           )
           .map((entry) => ({
-            id: entry.path,
+            key: entry.path,
             label: entry.name,
             detail: entry.display,
             icon: "folder" as const,
@@ -281,7 +281,7 @@ export function placeChoices(context: {
         manualRepoChoices(current.query),
         found?.available ? found.repos : [],
       ).map((repo) => ({
-        id: repo.id,
+        key: repo.id,
         label: repo.nameWithOwner,
         detail: repo.protocol?.toUpperCase() ?? repo.description ?? undefined,
         icon: "archive",
@@ -293,7 +293,7 @@ export function placeChoices(context: {
       return name
         ? [
             {
-              id: "create",
+              key: "create",
               label: localizedText("Create directory", "创建目录"),
               detail: childDisplay(
                 current.parent,

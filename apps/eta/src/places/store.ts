@@ -7,12 +7,6 @@ import type { Database } from "bun:sqlite";
 /** How many directories each machine remembers. */
 export const RECENT_PER_MACHINE = 20;
 
-export interface RecentRow {
-  machineId: string;
-  path: string;
-  usedAt: number;
-}
-
 export class PlaceStore {
   readonly #db: Database;
   readonly #now: () => number;
@@ -22,28 +16,21 @@ export class PlaceStore {
     this.#now = now;
   }
 
-  /** Most recent first, every machine's. */
-  recent(): RecentRow[] {
-    return this.#db
-      .query<{ machine_id: string; path: string; used_at: number }, []>(
-        "SELECT machine_id, path, used_at FROM place_recent ORDER BY used_at DESC, path",
-      )
-      .all()
-      .map((row) => ({
-        machineId: row.machine_id,
-        path: row.path,
-        usedAt: row.used_at,
-      }));
-  }
-
-  /** Search hints; bounded by the same per-machine limit as `remember` and `import`. */
-  recentPaths(machineId: string): string[] {
-    return this.#db
-      .query<{ path: string }, [string]>(
-        "SELECT path FROM place_recent WHERE machine_id = ? ORDER BY used_at DESC, path",
-      )
-      .all(machineId)
-      .map((row) => row.path);
+  /** Recent places and active user projects in a single recency order. Break after the
+   * picker's limit of distinct native paths, not before Windows aliases are deduplicated. */
+  *pickerCandidates(machineId: string) {
+    using statement = this.#db.prepare<
+      { path: string; usedAt: number },
+      [string, string]
+    >(
+      `SELECT path, usedAt FROM (
+           SELECT path, used_at AS usedAt, 0 AS source FROM place_recent WHERE machine_id = ?
+           UNION ALL
+           SELECT path, updated_at AS usedAt, 1 AS source FROM project
+           WHERE machine_id = ? AND archived = 0 AND kind = 'project'
+         ) ORDER BY usedAt DESC, source, path`,
+    );
+    yield* statement.iterate(machineId, machineId);
   }
 
   /** Put a directory first. */

@@ -219,6 +219,46 @@ describe("/new, the ways", () => {
 });
 
 describe("/new, searching", () => {
+  it("keeps the highlighted directory when the machine inserts a better match", async () => {
+    const { w, work } = await placesWorld();
+    for (const name of ["app-ui", "apple"]) {
+      const path = join(work, name);
+      await mkdir(path);
+      await w.raw.call("places", "remember", { path });
+    }
+    await w.agent("Ada");
+    const r = await w.showHome();
+    await w.agentsArrived(1);
+    await enter(r, "/new");
+    await way(r, "Search directories");
+    const held = w.holdOn("places.search");
+    await r.type("app");
+    await held.asked;
+    await r.press(KEYS.down);
+    const chosen = cursorRow(r).split(/\s+/)[0];
+    expect([tilde("work/apple"), tilde("work/app-ui")]).toContain(chosen);
+    held.release();
+    await screenShows(r, (screen) =>
+      screen
+        .split("\n")
+        .some(
+          (line) =>
+            line.replace(/[│›]/g, "").trim().split(/\s+/)[0] ===
+            tilde("work/app"),
+        ),
+    );
+    expect(cursorRow(r).split(/\s+/)[0]).toBe(chosen);
+    await r.press(KEYS.enter);
+    await until(
+      () => askedStarting(w.wire, "projects.create").length > 0,
+      10_000,
+      "the chosen project",
+    );
+    expect(askedStarting(w.wire, "projects.create")[0]?.args.path).toBe(
+      join(work, chosen === tilde("work/apple") ? "apple" : "app-ui"),
+    );
+  }, 60_000);
+
   it("lists the projects first, and starts in the one chosen with the only agent", async () => {
     const { w, proj } = await placesWorld();
     const ada = await w.agent("Ada");

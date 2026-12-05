@@ -9,7 +9,12 @@ export function fakeFs(
   flavor: "posix" | "win32",
   paths: string[],
   options: { denied?: string[]; links?: Record<string, string> } = {},
-): PlaceFs & { dirs: Set<string>; removed: string[]; listed: string[]; walked: string[] } {
+): PlaceFs & {
+  dirs: Set<string>;
+  removed: string[];
+  listed: string[];
+  walked: string[];
+} {
   const sep = flavor === "win32" ? "\\" : "/";
   const norm = (path: string) =>
     flavor === "win32" ? path.toLowerCase().replace(/\//g, "\\") : path;

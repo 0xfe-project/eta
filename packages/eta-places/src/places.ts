@@ -25,6 +25,7 @@ import type {
   RepoChoice,
   ReposResult,
 } from "@eta/client-contracts";
+import type { KnownListing } from "./search-known";
 import type { FsEntry, PlaceFs, PlaceRunner } from "./system";
 import {
   compareMatchScores,
@@ -36,7 +37,7 @@ import { fdir as Fdir } from "fdir";
 import { LRUCache } from "lru-cache";
 import { clone } from "./clone";
 import { pathModule, PathRules } from "./rules";
-import { type KnownListing, MAX_KNOWN_READS, searchKnown } from "./search-known";
+import { KNOWN_WAIT_MS, MAX_KNOWN_READS, searchKnown } from "./search-known";
 import {
   classifyNetwork,
   fsFailure,
@@ -119,9 +120,10 @@ export class Places {
   readonly #now: () => number;
   readonly #capabilitiesMs: number;
   /** What each directory held, for a moment (`lru-cache`, bounded by count and age). */
-  readonly #listings: LRUCache<string, FsEntry[]>;
-  readonly #knownListings: LRUCache<string, KnownListing | false>;
-  #activeKnownReads = 0;
+  readonly #listings: LRUCache<string, FsEntry[], string>;
+  readonly #knownListings: LRUCache<string, KnownListing | false, string>;
+  #activeSearchIO = 0;
+  readonly #pendingGit = new Map<string, Promise<boolean | undefined>>();
   /** The home's directories as the last walk found them, for the next keystrokes' searches. */
   readonly #walks: LRUCache<string, { dirs: string[]; truncated: boolean }>;
   #capabilities:
@@ -138,13 +140,13 @@ export class Places {
     this.#run = options.run ?? nodeRunner;
     this.#git = options.git;
     this.#now = options.now ?? Date.now;
-    this.#listings = new LRUCache<string, FsEntry[]>({
+    this.#listings = new LRUCache({
       max: SEARCH_LIMITS.cacheEntries,
       ttl: SEARCH_LIMITS.cacheMs,
       perf: { now: () => this.#now() },
       ttlResolution: 0,
       ignoreFetchAbort: true,
-      fetchMethod: (path) => this.#fs.list(path),
+      fetchMethod: (_key, _stale, { context: path }) => this.#fs.list(path),
     });
     this.#knownListings = new LRUCache({
       max: 64,
@@ -152,9 +154,9 @@ export class Places {
       perf: { now: () => this.#now() },
       ttlResolution: 0,
       ignoreFetchAbort: true,
-      fetchMethod: async (path) => {
-        if (this.#activeKnownReads >= MAX_KNOWN_READS) return undefined;
-        this.#activeKnownReads++;
+      fetchMethod: async (_key, _stale, { context: path }) => {
+        if (this.#activeSearchIO >= MAX_KNOWN_READS) return undefined;
+        this.#activeSearchIO++;
         try {
           const cap = SEARCH_LIMITS.maxScanned;
           const entries = await this.#fs.list(path, cap + 1);
@@ -169,7 +171,7 @@ export class Places {
           // Stale or inaccessible hints are normal. Don't probe them on every keystroke.
           return false;
         } finally {
-          this.#activeKnownReads--;
+          this.#activeSearchIO--;
         }
       },
     });
@@ -269,15 +271,14 @@ export class Places {
   }
 
   async #entries(path: string, fresh = false): Promise<FsEntry[]> {
-    return await this.#listings.forceFetch(path, { forceRefresh: fresh });
+    return await this.#listings.forceFetch(this.rules.key(path), {
+      context: path,
+      forceRefresh: fresh,
+    });
   }
 
   async #isRepo(path: string): Promise<boolean> {
-    return (
-      (await this.#fs
-        .stat(this.rules.join(path, ".git"))
-        .catch(() => undefined)) !== undefined
-    );
+    return (await this.#fs.stat(this.rules.join(path, ".git"))) !== undefined;
   }
 
   async #drives(): Promise<string[]> {
@@ -313,7 +314,7 @@ export class Places {
           ...this.ref(at),
           name: entry.name,
           hidden: this.#hidden(entry),
-          git: await this.#isRepo(at),
+          git: await this.#isRepo(at).catch(() => false),
           projectId: null,
         };
       }),
@@ -360,23 +361,43 @@ export class Places {
         .some((part) => part === "." || part === "..")
     )
       return { query, matches: [], truncated: false };
+    const q = this.flavor === "win32" ? typed.replaceAll("\\", "/") : typed;
     if (knownDirs?.length) {
+      const deadline = performance.now() + KNOWN_WAIT_MS;
       const found = await searchKnown(
         this.rules,
         typed,
         knownDirs,
         max,
         (name) => this.#skipped(name),
-        (dir) => this.#knownListings.fetch(dir),
+        (dir) =>
+          this.#knownListings.fetch(this.rules.key(dir), { context: dir }),
+        deadline,
       );
-      if (found) {
-        const matches = await Promise.all(
-          found.paths.map((path) => this.#match(path)),
+      if (found !== undefined) {
+        // A partial bare name can hide a better match anywhere in the home walk.
+        if (
+          found.recognizedParent ||
+          (found.paths.length &&
+            (q.includes("/") || this.rules.name(found.paths[0]!) === q))
+        ) {
+          return {
+            query,
+            matches: await this.#matches(found.paths, deadline),
+            truncated: found.truncated,
+          };
+        }
+        return await this.#searchHome(
+          query,
+          q,
+          max,
+          found.paths,
+          found.truncated,
+          deadline,
         );
-        return { query, matches, truncated: found.truncated };
       }
     }
-    return await this.#searchHome(query, typed, max);
+    return await this.#searchHome(query, q, max);
   }
 
   /**
@@ -399,14 +420,14 @@ export class Places {
       (this.flavor === "win32" && typed.endsWith("\\")) ||
       typed === "~";
     const exact = await this.#fs.stat(resolved).catch(() => undefined);
-    const matches: PlaceMatch[] = [];
-    if (exact?.directory === true) matches.push(await this.#match(resolved));
-    const parent =
-      endsInSeparator && exact?.directory === true
-        ? resolved
-        : this.rules.parent(resolved);
+    const paths = exact?.directory === true ? [resolved] : [];
+    if (endsInSeparator && !paths.length)
+      return { query, matches: [], truncated: false };
+    const parent = endsInSeparator ? resolved : this.rules.parent(resolved);
     const term = endsInSeparator ? "" : this.rules.name(resolved);
-    if (parent === null) return { query, matches, truncated: false };
+    if (parent === null)
+      return { query, matches: await this.#matches(paths), truncated: false };
+    const exactKey = this.rules.key(resolved);
     const entries = await this.#entries(parent).catch(() => [] as FsEntry[]);
     const ranked = entries
       .filter(
@@ -423,27 +444,86 @@ export class Places {
         } =>
           found.score !== null &&
           (term.startsWith(".") || !found.entry.name.startsWith(".")) &&
-          this.rules.join(parent, found.entry.name) !== resolved,
+          this.rules.key(this.rules.join(parent, found.entry.name)) !==
+            exactKey,
       )
       .sort(
         (a, b) =>
           compareMatchScores(a.score, b.score) ||
           byName(a.entry.name, b.entry.name),
       );
+    const truncated = ranked.length + paths.length > max;
     for (const { entry } of ranked) {
-      if (matches.length >= max) break;
-      matches.push(await this.#match(this.rules.join(parent, entry.name)));
+      if (paths.length >= max) break;
+      paths.push(this.rules.join(parent, entry.name));
     }
-    return { query, matches, truncated: ranked.length + 1 > max };
+    return { query, matches: await this.#matches(paths), truncated };
   }
 
-  async #match(path: string): Promise<PlaceMatch> {
-    return {
+  /** Return every ranked row even when its optional repository badge cannot be checked in time. */
+  async #matches(
+    paths: string[],
+    deadline = performance.now() + KNOWN_WAIT_MS,
+  ): Promise<PlaceMatch[]> {
+    const matches: PlaceMatch[] = paths.map((path) => ({
       ...this.ref(path),
       name: this.rules.name(path),
-      git: await this.#isRepo(path),
       projectId: null,
+    }));
+    if (!matches.length || performance.now() >= deadline) return matches;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<undefined>((resolve) => {
+      timer = setTimeout(resolve, deadline - performance.now(), undefined);
+    });
+
+    let next = 0;
+    let stopped = false;
+    const inspect = async () => {
+      while (next < matches.length) {
+        if (stopped || performance.now() >= deadline) return;
+        const match = matches[next++]!;
+        const git = await this.#probeGit(match.path, expired);
+        if (!stopped && git !== undefined && performance.now() < deadline)
+          match.git = git;
+      }
     };
+    try {
+      await Promise.race([
+        Promise.all(
+          Array.from(
+            { length: Math.min(matches.length, MAX_KNOWN_READS) },
+            inspect,
+          ),
+        ),
+        expired,
+      ]);
+    } finally {
+      stopped = true;
+      clearTimeout(timer);
+    }
+    return matches;
+  }
+
+  #probeGit(
+    path: string,
+    expired: Promise<undefined>,
+  ): Promise<boolean | undefined> | undefined {
+    const key = this.rules.key(path);
+    const pending = this.#pendingGit.get(key);
+    if (pending !== undefined) return pending;
+    if (this.#activeSearchIO >= MAX_KNOWN_READS) return undefined;
+    this.#activeSearchIO++;
+    // The real I/O owns its slot until it settles, but nobody waits on a hung stat
+    // after its first deadline, including future keystrokes looking at the same path.
+    const checked = this.#isRepo(path)
+      .catch(() => undefined)
+      .finally(() => {
+        this.#activeSearchIO--;
+        this.#pendingGit.delete(key);
+      });
+    const bounded = Promise.race([checked, expired]);
+    this.#pendingGit.set(key, bounded);
+    return bounded;
   }
 
   /**
@@ -473,12 +553,19 @@ export class Places {
 
   async #searchHome(
     query: string,
-    typed: string,
+    q: string,
     max: number,
+    hints: string[] = [],
+    hintsTruncated = false,
+    deadline?: number,
   ): Promise<PlaceSearchResult> {
     const p = pathModule(this.flavor);
     const home = this.rules.home;
-    const q = this.flavor === "win32" ? typed.replaceAll("\\", "/") : typed;
+    const folded = q.toLowerCase();
+    const parentSuffix = q.endsWith("/")
+      ? `/${q.replace(/\/+/g, "/").slice(0, -1)}`
+      : undefined;
+    const foldedParent = parentSuffix?.toLowerCase();
     const { dirs: found, truncated } = await this.#walks.forceFetch(home);
     const ranked: {
       path: string;
@@ -487,22 +574,63 @@ export class Places {
       offset: number;
       spread: number;
     }[] = [];
+    const hintKeys = new Set<string>();
+    // Hints are already ranked within completion tiers. Keep that order when mixing
+    // them with home results; in particular, put any exact basename before a prefix.
+    for (const path of hints) {
+      hintKeys.add(this.rules.key(path));
+      ranked.push({
+        path,
+        tier: bareTier(this.rules.name(path), q, folded),
+        depth: 0,
+        offset: ranked.length,
+        spread: 0,
+      });
+    }
     for (const dir of found) {
       const path = p.resolve(dir);
       const relative = p.relative(home, path);
       if (relative === "" || relative.startsWith("..")) continue;
       const segments = relative.split(p.sep);
-      const name = scoreMatch(q, segments.at(-1)!);
+      const basename = segments.at(-1)!;
+      if (parentSuffix !== undefined) {
+        const parent = `/${segments.slice(0, -1).join("/")}`;
+        const exact = parent.endsWith(parentSuffix);
+        if (exact || parent.toLowerCase().endsWith(foldedParent!)) {
+          ranked.push({
+            path,
+            tier: exact ? 0 : 1,
+            depth: segments.length,
+            offset: 0,
+            spread: 0,
+          });
+        }
+        continue;
+      }
+      const name = scoreMatch(q, basename);
       const whole =
         name === null || name.tier > 4
           ? scorePathMatch(q, segments.join("/"))
           : null;
       const score = name !== null && name.tier <= 4 ? name : whole;
-      if (score === null) continue;
+      if (
+        score === null ||
+        (hintKeys.size && hintKeys.has(this.rules.key(path)))
+      )
+        continue;
+      const tier = score === name ? score.tier : 10 + score.tier;
+      const completion = hintKeys.size
+        ? bareTier(basename, q, folded)
+        : undefined;
       ranked.push({
         path,
         // A match in the name beats one that runs across the path.
-        tier: score === name ? score.tier : 10 + score.tier,
+        tier:
+          completion === undefined
+            ? tier
+            : completion < 4
+              ? completion
+              : 4 + tier,
         depth: segments.length,
         offset: score.offset,
         spread: score.spread ?? 0,
@@ -516,10 +644,15 @@ export class Places {
         a.spread - b.spread ||
         byName(a.path, b.path),
     );
-    const matches = await Promise.all(
-      ranked.slice(0, max).map(async ({ path }) => await this.#match(path)),
+    const matches = await this.#matches(
+      ranked.slice(0, max).map(({ path }) => path),
+      deadline,
     );
-    return { query, matches, truncated: truncated || ranked.length > max };
+    return {
+      query,
+      matches,
+      truncated: hintsTruncated || truncated || ranked.length > max,
+    };
   }
 
   /* ---------------------------------------------------------------- mkdir */
@@ -530,10 +663,15 @@ export class Places {
     const parent = await this.directory(parentRaw);
     const path = this.rules.join(parent, name);
     await this.#fs.mkdir(path);
-    this.#listings.delete(parent);
-    this.#knownListings.delete(parent);
-    this.#walks.clear();
+    this.#invalidateParent(parent);
     return this.ref(path);
+  }
+
+  #invalidateParent(parent: string): void {
+    const key = this.rules.key(parent);
+    this.#listings.delete(key);
+    this.#knownListings.delete(key);
+    this.#walks.clear();
   }
 
   /* ---------------------------------------------------------------- GitHub */
@@ -647,9 +785,7 @@ export class Places {
         ? {}
         : { onProgress: options.onProgress }),
     });
-    this.#listings.delete(parent);
-    this.#knownListings.delete(parent);
-    this.#walks.clear();
+    this.#invalidateParent(parent);
     return this.ref(target);
   }
 
@@ -699,6 +835,14 @@ export class Places {
         );
     }
   }
+}
+
+function bareTier(name: string, literal: string, folded: string): number {
+  if (name === literal) return 0;
+  const lower = name.toLowerCase();
+  if (lower === folded) return 1;
+  if (name.startsWith(literal)) return 2;
+  return lower.startsWith(folded) ? 3 : 4;
 }
 
 /** Whatever the case, the order a person reads; the raw name settles a tie. */

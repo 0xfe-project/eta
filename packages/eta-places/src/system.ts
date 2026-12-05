@@ -9,7 +9,12 @@ import { lstat, mkdir, opendir, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { execa } from "execa";
 
-export type EntryKind = "directory" | "file" | "link-directory" | "link-other" | "other";
+export type EntryKind =
+  | "directory"
+  | "file"
+  | "link-directory"
+  | "link-other"
+  | "other";
 
 export interface FsEntry {
   name: string;
@@ -77,7 +82,8 @@ export const nodeFs: PlaceFs = {
     let entries: Dirent[];
     try {
       if (entryLimit !== undefined) {
-        if (!(await lstat(path)).isDirectory()) throw new PlaceError("not_directory");
+        if (!(await lstat(path)).isDirectory())
+          throw new PlaceError("not_directory");
         const out: FsEntry[] = [];
         // Streaming matters for speculative reads: a store of a million files shouldn't
         // materialize a million Dirents or resolve a single symlink on the typing path.

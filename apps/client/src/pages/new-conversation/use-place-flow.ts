@@ -12,8 +12,8 @@ import type {
 } from "@eta/client-contracts";
 import type { ChoiceRow } from "./place-choices";
 import {
+  activeRowIndex,
   chooseNewParent,
-  clampActive,
   currentPage,
   openFlow,
   parentsOf,
@@ -318,8 +318,7 @@ export function usePlaceFlow() {
       projectName: (id) => projectNames().get(id),
     }),
   );
-  const options = computed(() => rows().map((entry) => !entry.disabled));
-  const selected = computed(() => clampActive(page().activeIndex, options()));
+  const selected = computed(() => activeRowIndex(page(), rows()));
   function select(entry: ChoiceRow | undefined) {
     if (!busy() && !clone() && entry && !entry.disabled) {
       error.set(undefined);
@@ -339,7 +338,6 @@ export function usePlaceFlow() {
     loading,
     machineId,
     machineName,
-    options,
     page,
     place,
     query,

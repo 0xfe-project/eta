@@ -71,16 +71,15 @@ export class ProjectStore {
   }
 
   /** The active project paths on just this machine, most recently updated first. */
-  activePathsOn(machineId: string) {
-    return this.#db
-      .query<
-        Pick<ProjectRecord, "id" | "path" | "kind" | "updatedAt">,
-        [string]
-      >(
-        `SELECT id, path, kind, updated_at AS updatedAt FROM project WHERE machine_id = ? AND archived = 0
-         ORDER BY updated_at DESC, path`,
-      )
-      .all(machineId);
+  *activePathsOn(machineId: string) {
+    using statement = this.#db.prepare<
+      Pick<ProjectRecord, "id" | "path">,
+      [string]
+    >(
+      `SELECT id, path FROM project WHERE machine_id = ? AND archived = 0
+         ORDER BY updated_at DESC, created_at DESC, rowid DESC`,
+    );
+    yield* statement.iterate(machineId);
   }
 
   get(id: string): ProjectRecord | undefined {

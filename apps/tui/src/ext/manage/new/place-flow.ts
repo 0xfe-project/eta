@@ -23,6 +23,7 @@ import type { WireClient } from "../../../connection/types";
 import type { Translate as TranslateOf } from "../../../i18n/messages";
 import type { manageMessages } from "../messages";
 import {
+  activeRowIndex,
   back,
   buildSuggestions,
   childDisplay,
@@ -30,7 +31,6 @@ import {
   chooseMethod,
   chooseNewParent,
   chooseRepo,
-  clampActive,
   currentPage,
   machineOptions,
   manualRepoChoices,
@@ -42,7 +42,6 @@ import {
   PLACE_PROBLEMS,
   repoName,
   repoOptions,
-  setActive,
   setBusy,
   setError,
   setMachines,
@@ -383,7 +382,7 @@ export function usePlaceFlow(options: {
         }).map((suggestion) => {
           if (suggestion.kind === "typed")
             return {
-              key: `typed:${suggestion.path}`,
+              key: suggestion.path,
               label: t("openPath", { path: suggestion.path }),
               disabled: false,
               take: () =>
@@ -403,7 +402,7 @@ export function usePlaceFlow(options: {
               : []),
           ];
           return {
-            key: `${suggestion.kind}:${place.path}`,
+            key: place.path,
             label:
               name === undefined
                 ? place.display
@@ -497,8 +496,7 @@ export function usePlaceFlow(options: {
     }
   })();
 
-  const selectable = rows.map((row) => !row.disabled);
-  const active = clampActive(page.activeIndex, selectable);
+  const active = activeRowIndex(page, rows);
 
   /** What a key does; false when it is the caller's (Esc on the first page closes). */
   const key = (
@@ -506,11 +504,7 @@ export function usePlaceFlow(options: {
   ): boolean => {
     if (name === "up" || name === "down") {
       update((now) =>
-        moveActive(
-          setActive(now, active),
-          selectable,
-          name === "down" ? "next" : "previous",
-        ),
+        moveActive(now, rows, name === "down" ? "next" : "previous"),
       );
       return true;
     }

@@ -51,13 +51,15 @@ export function buildSuggestions<T extends PlaceRef>(input: {
   const query = input.query.trim();
   const separators = (value: string) =>
     input.flavor === "win32" ? value.replace(/\\/g, "/") : value;
-  const needle = separators(query);
+  const openable = isOpenablePath(query, input.flavor);
+  const relative = !openable && query !== "";
+  const needle = relative
+    ? separators(query).replace(/\/+/g, "/")
+    : separators(query);
   const lower = needle.toLowerCase();
   const parentLength = needle.lastIndexOf("/") + 1;
   const lowerParentLength = lower.lastIndexOf("/") + 1;
-  const openable = isOpenablePath(query, input.flavor);
-  const relative = !openable && query !== "";
-  const self = relative && lower.endsWith("/") ? lower.slice(0, -1) : "";
+  const listChildren = relative && needle.endsWith("/");
   const seen = new Set<string>();
   // Stable within each tier: keep recency and the machine's existing order without sorting.
   const exact: Suggestion<T>[] = [];
@@ -67,19 +69,21 @@ export function buildSuggestions<T extends PlaceRef>(input: {
   const other: Suggestion<T>[] = [];
   const add = (kind: "recent" | "found", place: T) => {
     if (seen.has(place.path)) return;
-    const display = separators(place.display);
+    // A listing is about the actual parent, even when the display abbreviates it with `~`.
+    const display = separators(listChildren ? place.path : place.display);
     let bucket = other;
     if (relative) {
-      const match = completion(display, needle, parentLength);
+      const candidate = display.replace(/\/+$/, "");
+      const match = completion(candidate, needle, parentLength);
       if (match === "exact") bucket = exact;
       else if (match === "prefix") bucket = prefix;
       else {
-        const text = display.toLowerCase();
+        const text = candidate.toLowerCase();
         const folded = completion(text, lower, lowerParentLength);
         if (folded === "exact") bucket = foldedExact;
         else if (folded === "prefix") bucket = foldedPrefix;
-        // A trailing separator asks for a child, not the remembered parent itself.
-        else if (self && (text === self || text.endsWith(`/${self}`))) return;
+        // Neither fuzzy recents nor machine fallback hits belong in a child listing.
+        else if (listChildren) return;
       }
     }
     // Match what a person sees (`~/…`), not the home's own name.
