@@ -7,8 +7,10 @@ import {
   currentUser,
   isElevated,
   queryService,
+  startService,
   stdinIsConsole,
   terminateJob,
+  WindowsError,
 } from "../src/windows-api";
 
 describe("a failed Windows call", () => {
@@ -67,34 +69,28 @@ if (process.platform === "win32") {
         );
 
         process.env.ETA_REQUIRE_WIN32_SHIM = "1";
-        let shimRequiredError = "";
+        results.push(probe("isElevated (shim required)", () => isElevated()));
+        // A call that has to fail, with the code Windows gave it, read in the shim (#367).
+        let missing: unknown;
         try {
-          isElevated();
-          results.push({
-            label: "isElevated (ETA_REQUIRE_WIN32_SHIM=1)",
-            ok: true,
-            detail: "returned without throwing",
-          });
+          startService("eta-nonexistent-ffi-probe");
         } catch (error) {
-          shimRequiredError = errorText(error);
-          results.push({
-            label: "isElevated (ETA_REQUIRE_WIN32_SHIM=1)",
-            ok: false,
-            detail: shimRequiredError,
-          });
+          missing = error;
         }
-        expect(shimRequiredError).toMatch(
-          /the Windows error-code shim did not compile.*ETA_REQUIRE_WIN32_SHIM=1/,
-        );
-
-        process.env.ETA_REQUIRE_WIN32_SHIM = "0";
-        results.push(probe("isElevated (shim off)", () => isElevated()));
-        results.push(probe("currentUser (shim off)", () => currentUser()));
-        results.push(
-          probe("queryService nonexistent (shim off)", () =>
+        results.push({
+          label: "startService nonexistent (shim required)",
+          ok: false,
+          detail: errorText(missing),
+        });
+        expect(missing).toBeInstanceOf(WindowsError);
+        expect((missing as WindowsError).code).toBe(1060);
+        expect(
+          probe("queryService nonexistent (shim required)", () =>
             queryService("eta-nonexistent-ffi-probe"),
           ),
-        );
+        ).toMatchObject({ ok: true, detail: '{"installed":false}' });
+
+        results.push(probe("currentUser", () => currentUser()));
         results.push(probe("stdinIsConsole", () => stdinIsConsole()));
         results.push(
           probe("createKillJob + terminateJob", () => {

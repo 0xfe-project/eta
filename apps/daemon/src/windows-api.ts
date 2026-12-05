@@ -9,18 +9,16 @@
  */
 import type { FFIFunction, Library, Pointer, TypedArray } from "./bun-ffi";
 import { Buffer } from "node:buffer";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
 import process from "node:process";
 import {
   ptr as addressOf,
-  cc,
   dlopen,
   FFIType,
   read,
   toArrayBuffer,
 } from "./bun-ffi";
+import { win32ShimPaths } from "./win32-shim";
 
 const { i32, ptr, u32 } = FFIType;
 
@@ -207,50 +205,6 @@ function wideAt(address: number): string {
 const out = (): BigUint64Array => new BigUint64Array(1);
 const handleIn = (slot: BigUint64Array): number => Number(slot[0]);
 
-/**
- * Calls a Win32 function and reads its `GetLastError` in native code, at once. Read with a second
- * `bun:ffi` call it is not the call's: a garbage collection or a turn of the event loop in between
- * runs Windows calls of Bun's own on this thread, and those set it, mostly to 0 (#367). The error is
- * cleared first, so a 0 here means the call failed without saying why.
- *
- * What it can call: the shim passes every function 13 64-bit integer slots and takes a 64-bit
- * integer back. That is right for a function that takes at most 13 arguments, each an integer, a
- * handle or a pointer, and returns one of those, in the 64-bit Windows convention, where those go in
- * RCX, RDX, R8, R9 and then the stack, and the caller owns the stack. It is wrong for a function
- * that takes or returns a float or a double (those go in XMM registers, which the shim leaves
- * unset), takes a struct by value, or is variadic like `wsprintfW`: call those directly, and read
- * their errors some other way.
- */
-const SHIM = String.raw`
-typedef unsigned long long u64;
-typedef u64 (*win32_call)(u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64);
-static unsigned int (*get_last_error)(void);
-static void (*set_last_error)(unsigned int);
-
-void bind_errors(void *get, void *set) {
-  get_last_error = (unsigned int (*)(void))get;
-  set_last_error = (void (*)(unsigned int))set;
-}
-
-static u64 invoke(void *f, unsigned int *code, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5,
-                  u64 a6, u64 a7, u64 a8, u64 a9, u64 a10, u64 a11, u64 a12) {
-  set_last_error(0);
-  u64 result = ((win32_call)f)(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12);
-  *code = get_last_error();
-  return result;
-}
-
-void *call_pointer(void *f, unsigned int *code, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5,
-                   u64 a6, u64 a7, u64 a8, u64 a9, u64 a10, u64 a11, u64 a12) {
-  return (void *)invoke(f, code, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12);
-}
-
-int call_int(void *f, unsigned int *code, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5,
-             u64 a6, u64 a7, u64 a8, u64 a9, u64 a10, u64 a11, u64 a12) {
-  return (int)invoke(f, code, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12);
-}
-`;
-
 type Arg = number | Pointer | null | TypedArray;
 type Native = (...args: never[]) => unknown;
 
@@ -272,23 +226,23 @@ const SHIM_SYMBOLS = {
 type ShimSymbols = Library<typeof SHIM_SYMBOLS>["symbols"];
 
 /**
- * Set to 1 where a build must use the shim: a call then throws when it did not compile, instead of
+ * Set to 1 where a build must use the shim: a call then throws when it did not load, instead of
  * reading its code the old way. The Windows CI jobs set it, so a build that loses the shim fails
  * there rather than going back quietly to the codes #367 lost.
  */
 const REQUIRE_SHIM = "ETA_REQUIRE_WIN32_SHIM";
 
 /**
- * The shim, compiled by Bun's TinyCC, or why it was not. In the 64-bit Windows convention the
- * caller owns the arguments, so a function called with more than it takes ignores the rest.
+ * The shim, opened from its DLL, or why it was not. In the 64-bit Windows convention the caller owns
+ * the arguments, so a function called with more than it takes ignores the rest.
  */
 const shim = load((): { symbols: ShimSymbols } | { failed: string } => {
-  let dir: string | undefined;
   try {
-    dir = mkdtempSync(join(tmpdir(), "eta-ffi-"));
-    const source = join(dir, "last-error.c");
-    writeFileSync(source, SHIM);
-    const { symbols } = cc({ source, symbols: SHIM_SYMBOLS });
+    const paths = win32ShimPaths(import.meta.dirname);
+    const path = paths.find((candidate) => existsSync(candidate));
+    if (path === undefined)
+      throw new Error(`not found at ${paths.join(" or ")}`);
+    const { symbols } = dlopen(path, SHIM_SYMBOLS);
     const { GetLastError, SetLastError } = kernel32().symbols;
     symbols.bind_errors(pointerOf(GetLastError), pointerOf(SetLastError));
     return { symbols };
@@ -296,17 +250,9 @@ const shim = load((): { symbols: ShimSymbols } | { failed: string } => {
     const failed = error instanceof Error ? error.message : String(error);
     if (process.env[REQUIRE_SHIM] !== "1")
       console.warn(
-        `eta: the Windows error-code shim did not compile (${failed}): a failed Windows call's error code is read after it, and may come back as 0`,
+        `eta: the Windows error-code shim did not load (${failed}): a failed Windows call's error code is read after it, and may come back as 0`,
       );
     return { failed };
-  } finally {
-    if (dir !== undefined) {
-      try {
-        rmSync(dir, { recursive: true, force: true });
-      } catch {
-        // A file in the temporary folder.
-      }
-    }
   }
 });
 
@@ -318,21 +264,36 @@ interface Called {
 
 const codeSlot = new Uint32Array(1);
 
+/**
+ * Calls a Win32 function and reads its `GetLastError` in native code, at once, through the shim
+ * (`apps/daemon/native/last-error.c`, built ahead of time into a DLL: `./win32-shim.ts`). Read with
+ * a second FFI call it is not the call's: a garbage collection or a turn of the event loop in between
+ * runs Windows calls of Bun's own on this thread, and those set it, mostly to 0 (#367). The error is
+ * cleared first, so a 0 here means the call failed without saying why.
+ *
+ * What it can call: the shim passes every function 13 64-bit integer slots and takes a 64-bit
+ * integer back. That is right for a function that takes at most 13 arguments, each an integer, a
+ * handle or a pointer, and returns one of those, in the 64-bit Windows convention, where those go in
+ * RCX, RDX, R8, R9 and then the stack, and the caller owns the stack. It is wrong for a function
+ * that takes or returns a float or a double (those go in XMM registers, which the shim leaves
+ * unset), takes a struct by value, or is variadic like `wsprintfW`: call those directly, and read
+ * their errors some other way.
+ */
 function invoke(
   returns: "pointer" | "int",
   fn: Native,
   args: readonly Arg[],
 ): Called {
-  const compiled = shim();
-  if ("failed" in compiled) {
+  const loaded = shim();
+  if ("failed" in loaded) {
     if (process.env[REQUIRE_SHIM] === "1")
       throw new Error(
-        `the Windows error-code shim did not compile, and ${REQUIRE_SHIM}=1: ${compiled.failed}`,
+        `the Windows error-code shim did not load, and ${REQUIRE_SHIM}=1: ${loaded.failed}`,
       );
     const value = (fn as (...given: Arg[]) => number | null)(...args) ?? 0;
     return { value, code: lastCode() };
   }
-  const native = compiled.symbols;
+  const native = loaded.symbols;
   const padded = [...args];
   while (padded.length < SHIM_ARGS) padded.push(0);
   codeSlot[0] = 0;
@@ -391,17 +352,25 @@ function explainCode(code: number): string {
   return text === "" ? String(code) : `${code} (${text})`;
 }
 
-/** `CreateServiceW(io.eta.host) failed: 1072 ERROR_SERVICE_MARKED_FOR_DELETE` */
-export const callFailed = (
+/**
+ * `CreateServiceW(io.eta.host) failed: 1072 ERROR_SERVICE_MARKED_FOR_DELETE`. With
+ * ETA_WIN32_TRACE=1 each one is also written to stderr, the ones a caller expects and handles
+ * (a service that is not there) too: what Windows answered, when nothing else says.
+ */
+export function callFailed(
   call: string,
   code: number,
   subject?: string,
-): WindowsError =>
-  new WindowsError(
+): WindowsError {
+  const error = new WindowsError(
     `${call}${subject === undefined ? "" : `(${subject})`} failed: ${explainCode(code)}`,
     code,
     call,
   );
+  if (process.env.ETA_WIN32_TRACE === "1")
+    console.error(`eta: ${error.message}`);
+  return error;
+}
 
 function fail(call: string, code: number, subject?: string): never {
   throw callFailed(call, code, subject);

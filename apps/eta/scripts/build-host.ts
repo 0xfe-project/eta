@@ -16,6 +16,7 @@
  *   daemon/         the manifest of the eta-daemon builds made with it: the version, and each
  *                   platform's file, hash and size
  *   workers/        bundled worker thread entrypoints
+ *   native/         on Windows, the error-code shim DLL (`apps/daemon/native`, `windows-api.ts`)
  *
  * The daemons themselves are not in the file (`apps/eta/src/machines/builds.ts`). A release builds
  * them once and publishes each beside the host, and its hosts are built with `ETA_DAEMON_DIST`
@@ -45,6 +46,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { parseUpstream } from "../../../packages/releases/src/upstream";
+import { WIN32_SHIM, win32ShimFile } from "../../daemon/src/win32-shim";
 import {
   bundleForXmas,
   isXmasPlatform,
@@ -225,6 +227,14 @@ try {
       mode: 0o644,
     });
   }
+
+  // The Windows error-code shim, beside `main.js` where `windows-api.ts` opens it.
+  if (process.platform === "win32")
+    assets.push({
+      name: WIN32_SHIM,
+      data: readFileSync(win32ShimFile()),
+      mode: 0o644,
+    });
 
   for (const file of embedded.files) {
     const mode =

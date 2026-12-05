@@ -33,7 +33,7 @@ jobs:
     defaults:
       run:
         shell: bash
-    # A build that cannot compile the error-code shim fails, rather than reading codes the old way.
+    # A build that cannot load the error-code shim fails, rather than reading codes the old way.
     env:
       ETA_REQUIRE_WIN32_SHIM: "1"
     steps:

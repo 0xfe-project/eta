@@ -37,6 +37,7 @@ import {
   isXmasPlatform,
   packXmasBinary,
 } from "../../../scripts/xmas-pack";
+import { WIN32_SHIM, win32ShimFile } from "../src/win32-shim";
 
 const PLATFORMS = [
   "linux-x64",
@@ -118,6 +119,18 @@ try {
     await packXmasBinary({
       platform,
       mainJs,
+      // The Windows error-code shim, beside `main.js` where `windows-api.ts` opens it.
+      ...(platform.startsWith("win32")
+        ? {
+            assets: [
+              {
+                name: WIN32_SHIM,
+                data: readFileSync(win32ShimFile()),
+                mode: 0o644,
+              },
+            ],
+          }
+        : {}),
       outfile,
     });
     const bytes = readFileSync(outfile);

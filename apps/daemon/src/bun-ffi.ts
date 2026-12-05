@@ -4,8 +4,9 @@
  *
  * `windows-api.ts` and `windows-shell.ts` are lazy-loaded only on `win32` when managing Windows
  * services. `xmas:ffi` provides `dlopen`, `JSCallback` (non-threadsafe), `ptr`, `read`, and
- * `toArrayBuffer`, while `cc()` (TinyCC runtime C compilation), threadsafe callbacks, `Worker`,
- * and `Bun.spawn`/`Bun.sleepSync` remain unavailable in Xmas.JS (`v0.10.0-rc.5` libc).
+ * `toArrayBuffer`, while threadsafe callbacks, `Worker`, and `Bun.spawn`/`Bun.sleepSync` remain
+ * unavailable in Xmas.JS (`v0.10.0-rc.5` libc). It has no `cc()` either, so the native code these
+ * calls need is a prebuilt DLL (`win32-shim.ts`).
  */
 import { createRequire } from "node:module";
 import process from "node:process";
@@ -86,10 +87,6 @@ interface BunFfiModule {
     path: string,
     symbols: T,
   ): Library<T>;
-  cc?<T extends Record<string, FFIFunction>>(options: {
-    source: string;
-    symbols: T;
-  }): { symbols: Library<T>["symbols"] };
   JSCallback: new (
     callback: (...args: number[]) => number | void,
     definition: FFIFunction,
@@ -164,21 +161,6 @@ export function dlopen<T extends Record<string, FFIFunction>>(
   symbols: T,
 ): Library<T> {
   return loadBunFfi().dlopen(path, symbols);
-}
-
-export function cc<T extends Record<string, FFIFunction>>(options: {
-  source: string;
-  symbols: T;
-}): { symbols: Library<T>["symbols"] } {
-  const ffi = loadBunFfi();
-  if (typeof ffi.cc !== "function") {
-    throw new Error(
-      isXmas
-        ? "xmas:ffi does not provide cc() (TinyCC runtime C compilation)"
-        : "bun:ffi cc() is unavailable",
-    );
-  }
-  return ffi.cc(options);
 }
 
 export function ptr(value: ArrayBufferView): Pointer {

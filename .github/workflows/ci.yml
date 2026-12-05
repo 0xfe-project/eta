@@ -321,9 +321,38 @@ jobs:
           min-severity: medium
           min-confidence: medium
 
+  # The Windows error-code shim is committed as a DLL (apps/daemon/native): rebuilt here with the
+  # pinned zig, it has to come out byte for byte the same, or the source and the DLL have drifted.
+  win32-shim:
+    name: Windows shim DLL matches its source
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Read the pinned zig
+        id: zig
+        run: echo "version=$(cat apps/daemon/native/zig-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: mlugg/setup-zig@v2.2.1
+        with:
+          version: ${{ steps.zig.outputs.version }}
+          use-cache: false
+
+      - name: Rebuild and compare
+        run: bun scripts/build-win32-shim.ts --check
+
   # The one status to require: every planned OS and meta job passed.
   check:
-    needs: [plan, verify, ci-meta]
+    needs: [plan, verify, ci-meta, win32-shim]
     if: always() && !cancelled()
     runs-on: ubuntu-slim
     timeout-minutes: 5
@@ -332,6 +361,7 @@ jobs:
       PLAN_RESULT: ${{ needs.plan.result }}
       VERIFY_RESULT: ${{ needs.verify.result }}
       META_RESULT: ${{ needs.ci-meta.result }}
+      WIN32_SHIM_RESULT: ${{ needs.win32-shim.result }}
       TASK_COUNT: ${{ needs.plan.outputs.task_count }}
       HAS_TASKS: ${{ needs.plan.outputs.has_tasks }}
       HAS_META: ${{ needs.plan.outputs.has_meta }}
@@ -346,6 +376,7 @@ jobs:
             echo "| \`plan\` | \`${PLAN_RESULT}\` (tasks: ${TASK_COUNT:-0}, has_tasks: ${HAS_TASKS:-false}, has_meta: ${HAS_META:-false}) |"
             echo "| \`verify\` | \`${VERIFY_RESULT}\` |"
             echo "| \`ci-meta\` | \`${META_RESULT}\` |"
+            echo "| \`win32-shim\` | \`${WIN32_SHIM_RESULT}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [[ "$PLAN_RESULT" != "success" ]]; then
@@ -354,6 +385,10 @@ jobs:
           fi
           if [[ "$VERIFY_RESULT" != "success" ]]; then
             echo "::error::One or more OS verification jobs did not pass ($VERIFY_RESULT)."
+            exit 1
+          fi
+          if [[ "$WIN32_SHIM_RESULT" != "success" ]]; then
+            echo "::error::The Windows shim DLL does not match its source ($WIN32_SHIM_RESULT)."
             exit 1
           fi
           if [[ "$META_RESULT" != "success" && "$META_RESULT" != "skipped" ]]; then
