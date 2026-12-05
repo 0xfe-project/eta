@@ -1,7 +1,13 @@
 /** Backups of the database: when they are made, what is kept beside them, and how many. */
 import type { Database as Connection } from "bun:sqlite";
 import { Buffer } from "node:buffer";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
@@ -9,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   backupBeforeMigrating,
   backupDatabase,
+  backupFailure,
   DailyBackups,
   listBackups,
   restoreBackup,
@@ -185,7 +192,7 @@ describe("daily backups", () => {
     };
     const kept = () =>
       listBackups(dataDir).filter(({ reason }) => reason === "daily");
-    return { dataDir, backups, after, kept };
+    return { dataDir, backups, after, kept, store };
   }
 
   it("are made once a day", async () => {
@@ -222,6 +229,42 @@ describe("daily backups", () => {
     expect(
       listBackups(dataDir).filter(({ reason }) => reason === "migration"),
     ).toHaveLength(1);
+  });
+
+  it("a copy whose file changed is found when it is read again, a week on", async () => {
+    const { dataDir, backups, after } = await daily();
+    const made = backups.look()!;
+    appendFileSync(made.path, "x");
+    after(6 * 24);
+    expect(listBackups(dataDir).at(-1)).toMatchObject({ check: "ok" });
+    after(24);
+    expect(listBackups(dataDir).at(-1)).toMatchObject({
+      name: made.name,
+      check: "the file changed after the backup was made",
+    });
+  });
+
+  it("a copy an older host made is checked as a database", async () => {
+    const { dataDir, backups } = await daily({ "backup.auto": false });
+    const old = backupDatabase(dataDir, "upgrade", "0.9.0")!;
+    renameSync(old.path.replace(/\.sqlite$/, ".json"), `${old.path}.gone`);
+    writeFileSync(old.path, "not a database at all, sixteen+");
+    backups.look();
+    expect(listBackups(dataDir)[0]!.check).toMatch(/not a database/);
+  });
+
+  it("that fail are remembered with the reason, until one is made", async () => {
+    const { dataDir, backups, after, store } = await daily();
+    // A file where the directory goes: nothing can be listed or written there.
+    writeFileSync(join(dataDir, "backups"), "");
+    expect(backups.look()).toBeUndefined();
+    expect(backupFailure(store)).toMatchObject({
+      at: Date.UTC(2026, 11, 1, 9),
+      message: expect.stringContaining("backups"),
+    });
+    renameSync(join(dataDir, "backups"), join(dataDir, "aside"));
+    expect(after(1)).toMatchObject({ reason: "daily" });
+    expect(backupFailure(store)).toBeNull();
   });
 });
 
@@ -270,6 +313,15 @@ describe("restoring", () => {
       "not a database at all, sixteen+",
     );
     expect(said(databasePath(dataDir))).toBe("then");
+  });
+
+  it("refuses a backup whose file changed since it was made", async () => {
+    const { dataDir, backup } = await changed();
+    appendFileSync(backup.path, "x");
+    expect(() => restoreBackup(dataDir, backup.name, build)).toThrow(
+      /the file changed after the backup was made/,
+    );
+    expect(said(databasePath(dataDir))).toBe("now");
   });
 
   it("says when the backup was sealed under another key", async () => {

@@ -424,6 +424,14 @@ export const diagnosticsMessages = {
     "The newest backup is from {{at}}",
     "最新的备份是 {{at}} 的",
   ],
+  overviewBackupFailed: [
+    "The daily backup failed {{at}}",
+    "每日备份在 {{at}} 失败",
+  ],
+  overviewBackupsDamaged: [
+    "Damaged backups: {{count}}",
+    "已损坏的备份：{{count}} 份",
+  ],
   overviewExportFailing: [
     "Sending to the collector fails: {{error}}",
     "发送到收集器失败：{{error}}",

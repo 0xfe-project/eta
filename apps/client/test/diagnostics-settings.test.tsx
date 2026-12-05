@@ -93,6 +93,27 @@ test("with nothing wrong, the overview says so", async () => {
   await app.waitFor("text:Nothing needs a look");
 });
 
+test("a daily backup that failed is brought up with the host's reason", async () => {
+  const app = await open(FIXTURE, at("failing"));
+  await app.waitUntil(() =>
+    app.texts().some((text) => text.startsWith("The daily backup failed")),
+  );
+  expect(
+    app.texts().some((text) => text.startsWith("EACCES: permission denied")),
+  ).toBe(true);
+});
+
+test("a backup that went bad is brought up, and leads to the backups", async () => {
+  const app = await open(FIXTURE, at("failing"));
+  await app.press("text:Damaged backups: 1");
+  await app.waitFor("label:Back up now");
+});
+
+test("with the daily backups off, an old newest backup is not brought up", async () => {
+  const app = await open(FIXTURE, at("off"));
+  await app.waitFor("text:Nothing needs a look");
+});
+
 test("Load more appends older entries and goes away with the last of them", async () => {
   const app = await open(FIXTURE, at("many"));
   await app.press("role:tab[Logs]");
