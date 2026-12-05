@@ -92,6 +92,7 @@ export function ComposioConnected(props: {
         "plugins",
         "composioConnected",
         {},
+        { silent: true },
       )
       .catch(() => undefined);
     // A host that cannot be asked leaves the toolkits as they were; one that answers "no" empties them.
@@ -105,7 +106,12 @@ export function ComposioConnected(props: {
           ? answer.slugs
           : [];
     const addedAnswer = await host
-      .call<PluginResults["composioAdded"]>("plugins", "composioAdded", {})
+      .call<PluginResults["composioAdded"]>(
+        "plugins",
+        "composioAdded",
+        {},
+        { silent: true },
+      )
       .catch(() => undefined);
     const added = (
       Array.isArray(addedAnswer?.slugs)
@@ -120,14 +126,24 @@ export function ComposioConnected(props: {
       return;
     }
     const status = await host
-      .call<PluginResults["composioStatus"]>("plugins", "composioStatus", {})
+      .call<PluginResults["composioStatus"]>(
+        "plugins",
+        "composioStatus",
+        {},
+        { silent: true },
+      )
       .catch(() => undefined);
     // A host that cannot say whether the source is on leaves the buttons as they were.
     if (status) manage.set(status.enabled === true);
     const kept = await host
-      .call<PluginResults["composioToolkits"]>("plugins", "composioToolkits", {
-        slugs: [...connected, ...added],
-      })
+      .call<PluginResults["composioToolkits"]>(
+        "plugins",
+        "composioToolkits",
+        {
+          slugs: [...connected, ...added],
+        },
+        { silent: true },
+      )
       .catch(() => undefined);
     const known = new Map(
       (Array.isArray(kept?.toolkits) ? kept.toolkits : []).map((item) => [

@@ -172,7 +172,7 @@ export function LogsPage(props: {
   /** Where entries came from, read when the page opens. */
   const sources = signal<string[]>([]);
   void host
-    .call<string[]>("diagnostics", "sources", {})
+    .call<string[]>("diagnostics", "sources", {}, { silent: true })
     .then((read) => sources.set(read))
     .catch(logProblem);
   return (

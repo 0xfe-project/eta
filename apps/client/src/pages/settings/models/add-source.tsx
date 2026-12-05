@@ -220,12 +220,16 @@ export function AddSource(props: {
         },
       });
       // The list was the check; recording it is one more look with the saved key.
-      void host.call("providers", "check", { id }).catch(() => undefined);
+      void host
+        .call("providers", "check", { id }, { silent: true })
+        .catch(() => undefined);
       props.onClose();
     } catch (cause) {
       // A config that moved under the dialog is read again, so the next Done writes on top of it.
       if (cause instanceof Error && cause.message === "config_changed")
-        void host.call("providers", "reload").catch(() => undefined);
+        void host
+          .call("providers", "reload", undefined, { silent: true })
+          .catch(() => undefined);
       error.set(saveErrorText(cause));
     } finally {
       saving.set(false);
@@ -748,7 +752,7 @@ function DeviceLogin(props: { connector: LlmConnector; onDone: () => void }) {
       });
       if (!alive) {
         void host
-          .call("llm", "loginCancel", { id: result.login.id })
+          .call("llm", "loginCancel", { id: result.login.id }, { silent: true })
           .catch(() => undefined);
         return;
       }
@@ -797,7 +801,9 @@ function DeviceLogin(props: { connector: LlmConnector; onDone: () => void }) {
     alive = false;
     const current = untracked(login);
     if (current?.status === "pending")
-      void host.call("llm", "loginCancel", { id: current.id }).catch(() => {});
+      void host
+        .call("llm", "loginCancel", { id: current.id }, { silent: true })
+        .catch(() => {});
   });
 
   const seconds = () => {

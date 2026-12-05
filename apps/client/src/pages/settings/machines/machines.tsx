@@ -628,7 +628,12 @@ export function Machines(props: {
 
   if (host.can("machines.addresses")) {
     void host
-      .call<MachineResults["addresses"]>("machines", "addresses", {})
+      .call<MachineResults["addresses"]>(
+        "machines",
+        "addresses",
+        {},
+        { silent: true },
+      )
       .then((result) => {
         if (result?.tailscaleServe) addresses.set(result);
       })
