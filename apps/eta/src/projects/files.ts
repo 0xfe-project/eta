@@ -391,10 +391,14 @@ function locateLines(place: MachinePathPlace, raw: string): string[] {
  * image no larger than `MAX_PATH_IMAGE_BYTES` (nothing past the header when it is larger). */
 function pathScript(place: MachinePathPlace, raw: string, image: boolean) {
   return [
+    // Git's sh on Windows: `pwd -W` is the directory as Windows names it (`C:/x`, not `/c/x`).
+    place.windows === true
+      ? "here() { pwd -W 2>/dev/null || pwd -P; }"
+      : "here() { pwd -P; }",
     ...locateLines(place, raw),
     'if [ -d "$p" ]; then',
     '  cd -P -- "$p" 2>/dev/null || exit 6',
-    "  printf 'd\\t%s\\n' \"$(pwd -P)\"",
+    "  printf 'd\\t%s\\n' \"$(here)\"",
     "  nl='",
     "'",
     "  tab=$(printf '\\t')",
@@ -416,8 +420,9 @@ function pathScript(place: MachinePathPlace, raw: string, image: boolean) {
     '[ -r "$name" ] || exit 6',
     'size=$(stat -c \'%s\' "$name" 2>/dev/null || stat -f \'%z\' "$name" 2>/dev/null || wc -c < "$name") || exit 5',
     "size=$(printf '%s' \"$size\" | tr -d '[:space:]')",
-    "here=$(pwd -P) || exit 6",
-    '[ "$here" = / ] && here=',
+    "here=$(here) || exit 6",
+    // eslint-disable-next-line no-template-curly-in-string -- shell parameter expansion
+    "here=${here%/}",
     'printf \'f\\t%s\\t%s\\n\' "$size" "$here/$name"',
     image ? `[ "$size" -le ${MAX_PATH_IMAGE_BYTES} ] || exit 0` : ":",
     `head -c ${image ? MAX_PATH_IMAGE_BYTES : MAX_PREVIEW_BYTES} "$name" | base64 | tr -d '\\r\\n' | tr '+/' '-_'`,
@@ -484,8 +489,13 @@ export async function readMachinePath(
     newline < 0 ? result.stdout : result.stdout.slice(0, newline)
   ).replace(/\r$/, "");
   const rest = newline < 0 ? "" : result.stdout.slice(newline + 1);
+  /** On Windows, the path as Windows writes it. */
+  const native = (path: string) =>
+    place.windows === true ? path.replaceAll("/", "\\") : path;
   if (head.startsWith("d\t")) {
-    const path = head.slice(2);
+    const path = native(head.slice(2));
+    const separator = place.windows === true ? "\\" : "/";
+    const under = path.endsWith(separator) ? path : `${path}${separator}`;
     const entries: ProjectFileEntry[] = [];
     for (const raw of rest.split("\n")) {
       const line = raw.replace(/\r$/, "");
@@ -495,7 +505,7 @@ export async function readMachinePath(
       if (name === "" || name === "." || name === "..") continue;
       entries.push({
         name,
-        path: path === "/" ? `/${name}` : `${path}/${name}`,
+        path: `${under}${name}`,
         kind: tag === "d" ? "directory" : "file",
         ...(name.startsWith(".") ? { hidden: true } : {}),
       });
@@ -511,7 +521,7 @@ export async function readMachinePath(
   }
   const header = head.split("\t");
   const size = Number.parseInt(header[1] ?? "", 10);
-  const path = header.slice(2).join("\t");
+  const path = native(header.slice(2).join("\t"));
   if (header[0] !== "f" || !Number.isFinite(size) || size < 0 || path === "")
     throw new Error(`could not read ${raw} on ${place.machine}`);
   const bytes = Buffer.from(rest.replace(/\s+/g, ""), "base64url");
