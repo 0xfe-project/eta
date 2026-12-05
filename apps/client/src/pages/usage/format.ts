@@ -9,6 +9,8 @@ import type {
   UsageQueryResult,
   UsageRoutineSummary,
   UsageSections,
+  UsageSubscription,
+  UsageSubscriptionWindow,
   UsageTotals,
   UsageWindow,
 } from "@eta/client-contracts";
@@ -157,6 +159,73 @@ export function quotaProblemText(problem: LlmProblem): string {
       return uiText("usageQuotaProblemForbidden");
     default:
       return llmProblemText(problem);
+  }
+}
+
+const HOUR_MS = 3_600_000;
+
+/** A window's length the way the cards say it: `5h`, `7d`, `30d`; undefined when not round. */
+function durationLabel(ms: number | undefined): string | undefined {
+  if (ms === undefined || ms <= 0) return undefined;
+  if (ms % DAY_MS === 0) return `${ms / DAY_MS}d`;
+  if (ms % HOUR_MS === 0) return `${ms / HOUR_MS}h`;
+  return undefined;
+}
+
+/**
+ * A CLI's window as a card row's label: its length, after the model it limits when it limits one
+ * (`5h`, `7d`, `Opus 7d`); the runtime's own words when it names no length.
+ */
+export function subscriptionWindowLabel(
+  window: UsageSubscriptionWindow,
+): string {
+  if (window.id === "extra_usage") return uiText("usageSubWindowExtra");
+  if (window.id === "seven_day_oauth_apps")
+    return uiText("usageSubWindowOAuthApps");
+  const length = durationLabel(window.durationMs);
+  if (length === undefined) return window.label;
+  return window.scope !== undefined && window.scope.kind !== "account"
+    ? `${window.scope.name} ${length}`
+    : length;
+}
+
+/** Where now is inside the window, as a percent of its length; null when it cannot be placed. */
+export function subscriptionTickPercent(
+  window: UsageSubscriptionWindow,
+  nowMs: number,
+): number | null {
+  if (!window.durationMs || !window.resetsAt) return null;
+  const resetsMs = Date.parse(window.resetsAt);
+  if (!Number.isFinite(resetsMs)) return null;
+  const pct = (1 - (resetsMs - nowMs) / window.durationMs) * 100;
+  if (!Number.isFinite(pct) || pct < 0 || pct > 100) return null;
+  return pct;
+}
+
+/** Why a subscription card has no windows, in a sentence; undefined when it has them. */
+export function subscriptionProblemText(
+  sub: UsageSubscription,
+): string | undefined {
+  const values = { cli: sub.label, machine: sub.machineName };
+  switch (sub.state) {
+    case "available":
+      return undefined;
+    case "expired":
+      return uiText("usageSubExpired", values);
+    case "signed_out":
+      return uiText("usageSubSignedOut", values);
+    case "unsupported":
+      return sub.reason === "unsupported_auth_mode" ||
+        sub.reason === "quota_unavailable"
+        ? uiText("usageSubUnsupportedAuth", values)
+        : uiText("usageSubUnsupported", {
+            ...values,
+            reason: sub.reason ?? "unsupported",
+          });
+    case "offline":
+      return uiText("usageSubOffline", values);
+    case "error":
+      return uiText("usageSubError", { detail: sub.detail ?? "" });
   }
 }
 

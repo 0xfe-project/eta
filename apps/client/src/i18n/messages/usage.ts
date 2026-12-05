@@ -102,6 +102,45 @@ export const usageMessages = {
   usageQuotaProblemInvalidKey: ["Invalid API key", "API Key 无效"],
   usageQuotaProblemForbidden: ["Access denied", "权限不足"],
   usageQuotaProblemExhausted: ["Quota exhausted", "配额已用尽"],
+  // Subscriptions external CLIs are signed in to, read on each machine (#685).
+  usageQuotaOnMachine: ["on {{machine}}", "在 {{machine}}"],
+  usageSubExpired: [
+    "Sign-in expired. {{cli}} renews it the next time it runs, or sign in again on {{machine}}.",
+    "登录已过期。{{cli}} 下次运行时会自行续期，或在 {{machine}} 上重新登录。",
+  ],
+  usageSubSignedOut: [
+    "Not signed in. Sign in to {{cli}} on {{machine}} to see its quota.",
+    "未登录。在 {{machine}} 上登录 {{cli}} 后显示额度。",
+  ],
+  usageSubUnsupportedAuth: [
+    "{{cli}} on {{machine}} reports no plan quota: not signed in to a subscription, or signed in with an API key.",
+    "{{machine}} 上的 {{cli}} 没有订阅额度：未登录订阅账号，或用的是 API Key。",
+  ],
+  usageSubUnsupported: [
+    "{{cli}} on {{machine}} cannot report its quota ({{reason}}).",
+    "{{machine}} 上的 {{cli}} 无法提供额度（{{reason}}）。",
+  ],
+  usageSubOffline: [
+    "{{machine}} is offline; its quota is read there.",
+    "{{machine}} 离线；它的额度只能在那台机器上读取。",
+  ],
+  usageSubError: ["Could not read: {{detail}}", "读取失败：{{detail}}"],
+  usageSubRateLimited: ["Limit reached", "已达上限"],
+  usageQuotaReading: [
+    "Reading the CLIs' quotas on each machine…",
+    "正在读取各机器上 CLI 的额度…",
+  ],
+  usageQuotaEmptyTitle: [
+    "No subscription quota to show",
+    "没有可显示的订阅额度",
+  ],
+  usageQuotaEmptyBody: [
+    "Quotas come from two places: accounts connected in Settings › Model services, and Claude Code, Codex, Antigravity or Kimi signed in on this host or on a connected machine. None of them has a quota to read right now.",
+    "额度来自两处：设置 › 模型服务里连接的账号，以及本机或已连接机器上登录的 Claude Code、Codex、Antigravity、Kimi。现在它们都没有可读的额度。",
+  ],
+  usageQuotaEmptyAction: ["Open model services", "打开模型服务"],
+  usageSubWindowExtra: ["Extra usage", "额外用量"],
+  usageSubWindowOAuthApps: ["OAuth apps 7d", "OAuth 应用 7d"],
   usageKpiCost: ["Est. cost", "估算费用"],
   usageKpiAvgPerReq: ["Avg {{cost}} / req", "均次 {{cost}}"],
   usageKpiTotalTokens: ["Total tokens", "总 Tokens"],

@@ -195,3 +195,38 @@ test("phone layout navigates via More -> Usage and renders mobile leaderboard", 
   expect(app.shows("text:Sort by")).toBe(true);
   expect(app.shows("text:claude-opus-4-6")).toBe(true);
 });
+
+test("subscription cards from the CLIs' own sign-ins show their windows and each problem state", async () => {
+  const { app } = await openUsage({
+    url: "https://eta.example/usage?trace=1&subs=1",
+  });
+  await app.waitFor("text:usage.subscriptions:cached");
+  await app.waitFor("text:Opus 7d");
+  expect(app.texts()).toContain("57%");
+  expect(app.shows("text:5h")).toBe(true);
+  expect(app.shows("text:7d")).toBe(true);
+  // Cards from two machines name the machine.
+  expect(app.shows("label:Claude Code · this host · Max 20x")).toBe(true);
+  expect(app.texts().join(" ")).toMatch(/Sign-in expired\. Codex renews it/);
+  expect(app.texts().join(" ")).toMatch(
+    /Not signed in\. Sign in to Antigravity on laptop/,
+  );
+
+  // Refresh reads the subscriptions again, not the cached copy.
+  await app.press("label:Refresh quotas");
+  await app.waitFor("text:usage.subscriptions:fresh");
+
+  // A CLI's card filters the model usage by its runtime.
+  await app.press("label:Claude Code · this host · Max 20x");
+  await app.waitFor("text:usage.query:30d:claude");
+});
+
+test("with no quota anywhere the section says why and where to connect", async () => {
+  const { app } = await openUsage({
+    url: "https://eta.example/usage?trace=1&subs=none&gateway=none",
+  });
+  await app.waitFor("text:No subscription quota to show");
+  expect(app.texts().join(" ")).toMatch(/Settings › Model services/);
+  await app.press("label:Open model services");
+  await app.waitFor("text:Model services");
+});
