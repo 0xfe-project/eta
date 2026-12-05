@@ -73,7 +73,16 @@ export function OverviewPage(props: {
     const found: { title: string; detail?: string; target: OverviewTarget }[] =
       [];
     if (data() && check() !== undefined) {
-      const at = check()!.at;
+      const { at, ahead } = check()!;
+      if (ahead !== undefined && ahead.length > 0)
+        found.push({
+          title: uiText("overviewDatabaseAhead"),
+          detail: uiText("overviewDatabaseAheadDetail", {
+            count: String(ahead.length),
+            last: ahead.at(-1)!,
+          }),
+          target: "data",
+        });
       if (at === null)
         found.push({ title: uiText("overviewNeverChecked"), target: "data" });
       else if (Date.now() - at > 7 * DAY_MS)

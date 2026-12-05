@@ -429,6 +429,14 @@ export const diagnosticsMessages = {
     "The database was last checked {{at}}",
     "数据库上次检查是 {{at}}",
   ],
+  overviewDatabaseAhead: [
+    "Another version of the host wrote this database",
+    "这个数据库被另一个版本的主机写过",
+  ],
+  overviewDatabaseAheadDetail: [
+    "Migrations this version does not have: {{count}}, the last {{last}}. Use a version that has them.",
+    "当前版本没有的迁移：{{count}} 个，最后一个是 {{last}}。请使用包含它们的版本。",
+  ],
   overviewNoBackups: ["There are no backups", "还没有备份"],
   overviewBackupOld: [
     "The newest backup is from {{at}}",

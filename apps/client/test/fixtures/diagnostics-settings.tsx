@@ -39,8 +39,8 @@ import { createHost, Host } from "../../src/services/host";
 // text and fingerprint, pages with `before`, keeps header names only, and refuses what it cannot
 // use. The address picks the host: `.../old` has no diagnostics, `.../many` more than one page of
 // entries, `.../clean` no problems, `.../held` answers a search for "slow" only when told to,
-// `.../failing` a daily backup that failed and a copy that went bad, `.../off` no problems, the
-// daily backups off and the newest three days old.
+// `.../ahead` a database another build wrote, `.../failing` a daily backup that failed and a
+// copy that went bad, `.../off` no problems, the daily backups off and the newest three days old.
 // "Log one more" writes an entry.
 
 const page = UrlScheme.url()?.split("/").at(-1);
@@ -268,7 +268,10 @@ function Fixture() {
                   : null,
             },
             settings: { ...backupSettings },
-            check: { at: clean ? Date.now() : null },
+            check: {
+              at: clean ? Date.now() : null,
+              ...(page === "ahead" ? { ahead: ["0072-run-labels"] } : {}),
+            },
             space: measured,
             worktrees,
             walking: null,

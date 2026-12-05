@@ -93,6 +93,14 @@ test("with nothing wrong, the overview says so", async () => {
   await app.waitFor("text:Nothing needs a look");
 });
 
+test("a database another version wrote is brought up, with the migration this one lacks", async () => {
+  const app = await open(FIXTURE, at("ahead"));
+  await app.waitFor("text:Another version of the host wrote this database");
+  expect(
+    app.texts().some((text) => text.includes("the last 0072-run-labels")),
+  ).toBe(true);
+});
+
 test("a daily backup that failed is brought up with the host's reason", async () => {
   const app = await open(FIXTURE, at("failing"));
   await app.waitUntil(() =>
