@@ -2,6 +2,7 @@ import { expect, open, test } from "nsh/test";
 import { localFontFamilies } from "../src/pages/settings/appearance";
 
 const zh = { width: 600, height: 480, locale: "zh-CN" };
+const webZh = { ...zh, platform: "web" as const };
 const fallbackLine = "text:无法列出本机字体，可手动输入字体名称。";
 
 test("local font families keeps one of each, by name", () => {
@@ -58,18 +59,22 @@ test("a press lists the machine's fonts: one of each, by name, to choose", async
 
   await app.press("label:思源黑体");
   await app.waitFor("text:fonts:思源黑体/");
+  // MenuFrame runs a 160ms exit transition before unmounting the popup.
+  await app.waitUntil(() => !app.shows("label:默认（Eta Sans）"));
 
   // The empty value is its own choice: back to the default stack.
   await app.press("id:font-interface-trigger");
   await app.waitFor("label:默认（Eta Sans）");
   await app.press("label:默认（Eta Sans）");
   await app.waitFor("text:fonts:/");
+  await app.waitUntil(() => !app.shows("label:默认（Eta Sans）"));
 
   // The mono row's empty choice says it follows the interface font.
   await app.press("id:font-mono-trigger");
   await app.waitFor("label:跟随界面字体");
   await app.press("label:Menlo");
   await app.waitFor("text:fonts:/Menlo");
+  await app.waitUntil(() => !app.shows("label:跟随界面字体"));
 });
 
 test("the menu's search narrows the families, and the default row stays put", async () => {
@@ -86,6 +91,25 @@ test("the menu's search narrows the families, and the default row stays put", as
   expect(app.shows("label:默认（Eta Sans）")).toBe(true);
   await app.press("label:默认（Eta Sans）");
   await app.waitFor("text:fonts:/");
+  await app.waitUntil(() => !app.shows("label:默认（Eta Sans）"));
+});
+
+test("web: the desktop menu opens, searches, chooses, and closes before switching rows", async () => {
+  const app = await open("./fixtures/font-row-listed.tsx", webZh);
+  await app.press("id:font-interface-trigger");
+  await app.waitFor("label:默认（Eta Sans）");
+  await app.type("label:搜索字体", "nl");
+  expect(app.shows("label:Menlo")).toBe(true);
+  expect(app.shows("label:Arial")).toBe(false);
+  await app.press("label:Menlo");
+  await app.waitFor("text:fonts:Menlo/");
+  await app.waitUntil(() => !app.shows("label:默认（Eta Sans）"));
+
+  await app.press("id:font-mono-trigger");
+  await app.waitFor("label:跟随界面字体");
+  await app.press("label:Zapfino");
+  await app.waitFor("text:fonts:Menlo/Zapfino");
+  await app.waitUntil(() => !app.shows("label:跟随界面字体"));
 });
 
 test("a search that matches nothing says so, and clearing brings the list back", async () => {
