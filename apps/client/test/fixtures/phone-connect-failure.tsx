@@ -8,7 +8,10 @@ import { createHost, Host } from "../../src/services/host";
  * The phone's connection screen on a host whose socket never opens. Storage `reply` is what the
  * host answers when the screen asks why: `unreachable` (nothing answers), `refused` (`/ws` says
  * 401), `other` (`/ws` says 426), `page` (`/ws` says 502 with a whole HTML page), `not-eta` (`/up`
- * says 404). Storage `token` is the token the attempt carries; none when empty. Storage
+ * says 404), `database` (the host stopped at its database and stayed to say so: `/up` says 503
+ * with the kind, and the rest to a request with the token), `database-odd` (the same, saying to
+ * run it with more than a path). Storage `token` is the token the
+ * attempt carries; none when empty. Storage
  * `layout` is the screen's layout, the phone's when empty.
  */
 function Fixture(props: { reply: string; token: string; layout: Layout }) {
@@ -16,6 +19,24 @@ function Fixture(props: { reply: string; token: string; layout: Layout }) {
     const url = String(input instanceof Request ? input.url : input);
     if (props.reply === "unreachable")
       throw new TypeError("Network request failed");
+    if (props.reply === "database" || props.reply === "database-odd") {
+      if (url.endsWith("/up"))
+        return Response.json(
+          { failure: "database", kind: "corrupt" },
+          { status: 503 },
+        );
+      return props.token
+        ? Response.json({
+            failure: "database",
+            kind: "corrupt",
+            detail: "database disk image is malformed",
+            program:
+              props.reply === "database-odd"
+                ? "curl example.test/eta-host"
+                : "/home/jo/.local/share/eta/host/eta-host",
+          })
+        : new Response("unauthorized", { status: 401 });
+    }
     if (url.endsWith("/up"))
       return props.reply === "not-eta"
         ? new Response("missing", { status: 404 })

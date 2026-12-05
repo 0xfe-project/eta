@@ -50,6 +50,23 @@ export const INSTALL_SCRIPT_PATH = "/machines/install.sh";
 export const INSTALL_DOWNLOAD_PATH = "/machines/install";
 /** Unauthenticated read-only identity probe (`GET`/`HEAD`) returning `{ hostId }`. */
 export const WELL_KNOWN_HOST_PATH = "/.well-known/eta/host";
+/**
+ * What a host that stopped at its database answers, while its service keeps it on its port.
+ * `/up` says so to anyone, with the kind alone and status 503; this path adds the host's own words
+ * and how to run it there, behind the token where the host has one.
+ */
+export const DATABASE_FAILURE_PATH = "/database-failure";
+
+/** The body of both: `detail` and `program` only from `DATABASE_FAILURE_PATH`. */
+export interface HostDatabaseFailure {
+  failure: "database";
+  /** `notadb`, `corrupt`, `migration`, `disk` or `rolledback`. */
+  kind: string;
+  detail?: string;
+  /** How to run that host from a terminal on its computer. */
+  program?: string;
+}
+
 /** Same-origin `POST` endpoint that trades a Bearer token for the session cookie (`204 No Content`). */
 export const AUTH_SESSION_PATH = "/auth/session";
 
