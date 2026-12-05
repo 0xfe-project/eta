@@ -152,6 +152,11 @@ describe("the name of a host tool's call", () => {
     ["pi", "mcp__eta__publish_artifact"],
     ["opencode", "eta_publish_artifact"],
     ["antigravity", "mcp_eta_publish_artifact"],
+    ["qoder", "mcp__eta__publish_artifact"],
+    ["codebuddy", "mcp__eta__publish_artifact"],
+    ["dsh", "mcp__eta__publish_artifact"],
+    ["factory", "eta___publish_artifact"],
+    ["kimi", "mcp__eta__publish_artifact"],
   ])("is the host's on %s, which says %s", (runtime, tool) => {
     const { see, end, resultOf, callNames, ended } = setup(runtime);
     see({ kind: "tool_call_started", callId: "c1", tool, input: "{}" });
@@ -197,6 +202,25 @@ describe("the name of a host tool's call", () => {
       end(tool, "ok");
     }
     expect(callNames()).toEqual(["eta_tools_reply", "docs_reply", "bash"]);
+  });
+
+  it("stays the runtime's for factory tools that do not match eta___<served>", () => {
+    const { see, end, callNames } = setup("factory");
+    for (const tool of [
+      "eta__publish_artifact",
+      "docs___publish_artifact",
+      "eta___not_served",
+      "Execute",
+    ]) {
+      see({ kind: "tool_call_started", callId: tool, tool });
+      end(tool, "ok");
+    }
+    expect(callNames()).toEqual([
+      "eta__publish_artifact",
+      "docs___publish_artifact",
+      "eta___not_served",
+      "Execute",
+    ]);
   });
 
   it("strips toolSummary from host calls on antigravity while leaving other tools intact", () => {

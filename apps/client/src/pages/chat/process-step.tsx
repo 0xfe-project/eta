@@ -214,7 +214,14 @@ function TextStep(props: {
         <Caption text={label()} style={{ color: c().faint }} />
       </View>
       <If when={open()}>
-        <View style={{ paddingHorizontal: space[12], paddingBottom: space[8] }}>
+        <View
+          style={{
+            paddingHorizontal: space[12],
+            paddingBottom: space[8],
+            // A thought's open title has a line under it: keep the text off it.
+            ...(props.kind === "thinking" ? { paddingTop: space[8] } : {}),
+          }}
+        >
           <If
             when={props.kind === "note"}
             else={

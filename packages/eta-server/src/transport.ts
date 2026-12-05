@@ -76,6 +76,8 @@ export type TransportEvent =
 export interface TransportDeps {
   wire: WireService;
   mounted: () => import("@eta/client-contracts").MountedPlugin[];
+  /** Which build the host is, said in `hello`. */
+  build?: string | undefined;
   /** Diagnostics. */
   warn?: (message: string) => void;
   /** Told of connections that come and go, and of calls that fail. */
@@ -146,6 +148,7 @@ export function createConnection(
         ),
     ),
     heartbeat: true,
+    ...(deps.build === undefined ? {} : { build: deps.build }),
   };
   send(hello);
 

@@ -146,9 +146,11 @@ describe("the generated manifest", () => {
     // Each worker has its own bundled entrypoint beside the host's manifest.
     expect(bundle.workers.map((worker) => worker.archivePath)).toEqual([
       "workers/extract-worker.js",
+      "workers/search-worker.js",
     ]);
     expect(bundle.manifest.workers).toEqual({
       extract: "workers/extract-worker.js",
+      search: "workers/search-worker.js",
     });
 
     // A Windows service's process loads none of the host.

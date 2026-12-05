@@ -45,6 +45,7 @@ import type { ClientWebSocketConstructor } from "./plugins/composio-triggers";
 import type { FileWatchFn, FileWatchFs } from "./routines/file-watch-triggers";
 import type { RssFetch } from "./routines/rss-triggers";
 import type { WebMonitorFetch } from "./routines/web-monitor-triggers";
+import type { SearchTiming } from "./search/service";
 import type { SessionHooks } from "./session-hooks";
 import type { TaskRecord } from "./tasks/store";
 import type { UpgradePluginOptions } from "./upgrade/plugin";
@@ -107,6 +108,7 @@ import { ConversationTargets } from "./conversations/targets";
 import { Timeline } from "./conversations/timeline";
 import { EncryptedCredentialTable } from "./credentials/table";
 import { dataPlugin } from "./data-plugin";
+import { databasePath } from "./db";
 import { linkEntry } from "./diagnostics/events";
 import { Exporter } from "./diagnostics/exporter";
 import { diagnosticsPlugin } from "./diagnostics/plugin";
@@ -160,6 +162,7 @@ import { RoutineStore } from "./routines/store";
 import { TriggerHub } from "./routines/triggers";
 import { WebMonitorTriggerProvider } from "./routines/web-monitor-triggers";
 import { WebhookTriggerProvider } from "./routines/webhook-triggers";
+import { SearchService } from "./search/service";
 import { loadSecretKey } from "./secret";
 import { combineSessionHooks } from "./session-hooks";
 import { conversationOf, ownerOf, sessionKeyOf } from "./session-owner";
@@ -450,6 +453,7 @@ export function createProduct(options: {
   webMonitor?: WebMonitorTuning | undefined;
   /** Test tuning for built-in local file & directory change-monitoring triggers. */
   fileWatch?: FileWatchTuning | undefined;
+  search?: Partial<SearchTiming> | undefined;
 }): Product {
   const { db, dataDir, diagnostics, warn } = options;
   const captainOn = options.captain !== false;
@@ -463,6 +467,13 @@ export function createProduct(options: {
     groupPolicy({ agents, conversations }),
   ]);
   const timeline = new Timeline(db);
+  const search = new SearchService({
+    indexPath: join(dataDir, "search.sqlite"),
+    mainPath: databasePath(dataDir),
+    main: db,
+    warn,
+    ...(options.search === undefined ? {} : { timing: options.search }),
+  });
   let wire: WireService | undefined;
 
   // This computer is a machine like any other, and the first thing a project can name.
@@ -487,6 +498,7 @@ export function createProduct(options: {
   /** Say that product state moved, to whoever is looking at it. */
   const changed = (touched?: readonly string[] | "all"): void => {
     captainChangeObserver?.();
+    if (touched !== undefined) search.wake();
     if (wire === undefined) return;
     // `mcp` lists each agent's servers, so it moves with the agents.
     for (const target of [
@@ -1221,6 +1233,15 @@ export function createProduct(options: {
   // The executors of tasks: a fresh session of the agent that made a task for each run, on the
   // machine of the task's project.
   const transport = (machine: MachineRecord) => transportOn(machine, hub);
+  /** Where a session runs: its row knows, and a session with no row is this process's. */
+  const machineOfSession = (sessionId: string): MachineRecord | undefined => {
+    const machineId =
+      conversations.ofSession(sessionId)?.machineId ??
+      runRows.bySession(sessionId)?.machineId;
+    return machineId === undefined || machineId === null
+      ? machines.primary()
+      : machines.get(machineId);
+  };
   const taskWorkspaceFor = workspaceChooser({
     conversations,
     projects,
@@ -1713,6 +1734,14 @@ export function createProduct(options: {
         board,
         limits,
         taskOfRun,
+        placeOf: (sessionId) => {
+          const machine = machineOfSession(sessionId);
+          if (machine?.kind === "primary") return undefined;
+          return {
+            machine: machine?.name ?? "a machine eta no longer knows",
+            host: machines.primary()?.name ?? "the eta machine",
+          };
+        },
         workingRunOf: (taskId, agentId, sessionId) => {
           const bySession = runRows.bySession(sessionId);
           if (
@@ -1734,14 +1763,7 @@ export function createProduct(options: {
       sessionTools: pluginSessionTools({
         plugins,
         transportOf: (meta) => {
-          // Where the session runs: its row knows, and a session with no row is this process's.
-          const machineId =
-            conversations.ofSession(meta.id)?.machineId ??
-            runRows.bySession(meta.id)?.machineId;
-          const machine =
-            machineId === undefined || machineId === null
-              ? machines.primary()
-              : machines.get(machineId);
+          const machine = machineOfSession(meta.id);
           if (machine === undefined) throw new Error("no such machine");
           return transport(machine);
         },
@@ -1842,10 +1864,12 @@ export function createProduct(options: {
       await mcp.close();
       await captainAudit.close();
       await web?.close();
+      await search.close();
     },
     async mount(server) {
       running = server;
       wire = server.wire;
+      search.start();
       if (captainOn) await captain.ensure();
       // Sessions on other machines show on this wire like any other; the ones that already
       // exist are known from the participants that hold them.
@@ -2172,6 +2196,7 @@ export function createProduct(options: {
             engine,
             attachments,
             targets,
+            search,
             changed,
             created,
           },

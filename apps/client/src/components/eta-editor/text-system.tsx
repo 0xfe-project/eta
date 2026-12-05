@@ -15,6 +15,7 @@ import type { TextPlugin, ViewContext, ViewPart } from "./plugin";
 import type { ShownText } from "./view-source";
 import { computed, Text, untracked, View } from "nsh";
 import { TextView } from "nsh/base";
+import { MarkdownPicture, useShownLocal } from "../../services/local-files";
 import { createEtaEditor, EtaEditor } from "./editor";
 import { baseText, partsOf, useTextTheme, viewLook } from "./look";
 import { docToStoredMarkdown, markdownToDoc } from "./markdown";
@@ -225,6 +226,8 @@ export function createTextSystem(plugins: TextPlugin[]): TextSystem {
           : read();
         return selectedText(text, whole) ?? text;
       }
+      // Links and images that point at files on the project's machine (services/local-files).
+      const local = useShownLocal();
       // This text's selection, for an editor that keeps the focus meanwhile (./shown-selection).
       const self = {};
       takeShownCopies(self);
@@ -250,6 +253,11 @@ export function createTextSystem(plugins: TextPlugin[]): TextSystem {
               props.onSelectionChange?.({ ...event, read });
             }}
             links="open"
+            onLinkPress={local.onLinkPress}
+            renderImage={(image) => (
+              <MarkdownPicture image={image} picture={local.pictureOf(image)} />
+            )}
+            onImagePress={({ image }) => local.openImage(image)}
             styles={styles(own.plugins, theme(), props.variant ?? "body")}
             renderCustom={(read) => {
               const node = direct()

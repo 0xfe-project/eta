@@ -1,14 +1,28 @@
 // The runtimes' own marks, one colour (`currentColor`), from Lobe Icons
 // (@lobehub/icons-static-svg 1.104.0, MIT, Copyright (c) 2023 LobeHub; see THIRD_PARTY_NOTICES.md).
 // Kept in the client rather than asked of the host: runtimes are a short fixed list and an
-// external agent is matched to one by its id or name. Grok Build draws the mark oar ships for it
-// (`@botiverse/oar/brands`; see its assets/brands/NOTICE.md).
+// external agent is matched to one by its id or name. Grok Build, Devin, DeepSeek Harness and
+// Factory Droid draw the marks oar ships for them (`@botiverse/oar/brands`; see its
+// assets/brands/NOTICE.md).
 
 import { runtimeBrands } from "@botiverse/oar/brands";
 
 /** An SVG data URI as the markup it carries. */
 const markupOf = (uri: string) =>
   decodeURIComponent(uri.slice(uri.indexOf(",") + 1));
+
+/** Extract a single-colour `currentColor` SVG with a root `viewBox` from an OAR brand data URI. */
+function monoMarkupOf(uri: string): string {
+  const raw = markupOf(uri);
+  const viewBox = /viewBox="([^"]+)"/.exec(raw)?.[1];
+  const paths = [...raw.matchAll(/<path\b[^>]+\bd="([^"]+)"[^>]*>/g)].map(
+    (match) => `<path d="${match[1]}"></path>`,
+  );
+  if (viewBox !== undefined && paths.length > 0) {
+    return `<svg fill="currentColor" viewBox="${viewBox}" xmlns="http://www.w3.org/2000/svg">${paths.join("")}</svg>`;
+  }
+  return raw;
+}
 
 const LOGOS: Readonly<Record<string, string>> = {
   claudecode:
@@ -46,6 +60,9 @@ const LOGOS: Readonly<Record<string, string>> = {
     '<svg fill="currentColor" fill-rule="evenodd" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z"></path></svg>',
   codebuddy:
     '<svg fill="currentColor" fill-rule="evenodd" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M18.777 1.647c.28-.02.536.114.972.51 1.018.926 2.437 2.828 3.318 4.452l.34.631.482.24.11.06v3.638a5.206 5.206 0 00-5.32-1.23c-.491.166-1.021.471-2.08 1.082l-6.09 3.516c-1.057.61-1.586.916-1.975 1.259a5.208 5.208 0 00-1.493 5.572c.165.49.471 1.02 1.082 2.08l.315.543h-3.26c-.685 0-1.34-.135-1.939-.377-.169-.956-.009-1.789.469-2.335.158-.18.164-.189.13-.493a11.846 11.846 0 01-.057-1.711l.02-.444-.667-1.18C2.1 15.622 1.445 14.078 1.192 12.9c-.133-.647-.125-.934.04-1.146.1-.128.427-.261.822-.334.994-.175 3.162-.017 5.575.41l.25.043.551-.487c.915-.81 1.522-1.264 2.641-1.962 1.167-.73 2.484-1.331 3.967-1.807l.476-.152.261-.688c.937-2.471 1.896-4.293 2.58-4.9.235-.21.25-.22.422-.23z"></path><path d="M12.139 18.2a1.203 1.203 0 011.642.44l1.296 2.243a1.204 1.204 0 01-2.083 1.203l-1.296-2.243a1.203 1.203 0 01.44-1.644zM18.629 14.452a1.203 1.203 0 011.642.44l1.295 2.244a1.203 1.203 0 11-2.083 1.203l-1.295-2.243a1.203 1.203 0 01.44-1.644z"></path></svg>',
+  devin: monoMarkupOf(runtimeBrands.devin.icon),
+  dsh: markupOf(runtimeBrands.dsh.icon),
+  factory: monoMarkupOf(runtimeBrands.factory.icon),
 };
 
 /** Words in an external agent's id or name, and the mark they mean; the first that matches wins. */
@@ -70,12 +87,17 @@ const MATCHES: readonly (readonly [RegExp, string])[] = [
   [/codebuddy/, "codebuddy"],
   [/antigravity|\bagy\b/, "antigravity"],
   [/grok/, "grok"],
+  [/devin/, "devin"],
+  [/\bdsh\b|deepseek/, "dsh"],
+  [/factory|\bdroid\b/, "factory"],
+  [/\bpi\b/, "pi"],
 ];
 
 /**
  * A runtime's mark: a built-in runtime by its id (`claude`, `codex`, `opencode`, `pi`,
- * `antigravity`, `grok`, `qwen`), an external agent (`acp.<id>`) by a known name in its id or
- * label; undefined draws its letter. A mark is SVG markup drawn in the text colour.
+ * `antigravity`, `grok`, `qwen`, `qoder`, `codebuddy`, `devin`, `dsh`, `factory`, `kimi`), an
+ * external agent (`acp.<id>`) by a known name in its id or label; undefined draws its letter. A
+ * mark is SVG markup drawn in the text colour.
  */
 export function runtimeLogo(id: string, label: string): string | undefined {
   if (id === "claude") return LOGOS.claudecode;

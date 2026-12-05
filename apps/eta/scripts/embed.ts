@@ -123,6 +123,12 @@ const WORKERS: Readonly<
         "extract-worker.js",
       ),
   },
+  search: {
+    entryFile: "search-worker.ts",
+    archivePath: "workers/search-worker.js",
+    resolve: () =>
+      resolve(import.meta.dirname, "..", "src", "search", "worker.ts"),
+  },
 };
 
 /**

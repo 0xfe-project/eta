@@ -113,6 +113,14 @@ function primary(fresh: boolean): AgentRuntimeInfo[] {
       models: [],
     },
     {
+      id: "qoder",
+      label: "Qoder",
+      status: "unauthenticated",
+      version: "1.1.89",
+      detail: "Qoder is not signed in",
+      models: [],
+    },
+    {
       id: "acp.gemini",
       label: "Gemini CLI",
       status: "error",
@@ -162,6 +170,9 @@ const accounts: Record<string, AgentRuntimeAccount> = {
     usage: { kind: "reauth_required", reason: "not_logged_in" },
   },
   antigravity: {
+    auth: { kind: "logged_out" },
+  },
+  qoder: {
     auth: { kind: "logged_out" },
   },
 };
@@ -247,6 +258,13 @@ const agy = {
   runtime: "antigravity",
 } as unknown as AgentView;
 
+const qoder = {
+  ...bo,
+  id: "a-qoder",
+  name: "Qoder",
+  runtime: "qoder",
+} as unknown as AgentView;
+
 function Fixture() {
   const host = createHost();
   const calls = signal<string[]>([]);
@@ -261,7 +279,7 @@ function Fixture() {
       agents: {
         version: 1,
         revisions: {},
-        sections: { list: [bo, pi, agy] },
+        sections: { list: [bo, pi, agy, qoder] },
       },
       usage: { version: 1, revisions: {}, sections: { providers: usage } },
     },
@@ -301,7 +319,8 @@ function Page(props: {
     props.page === "editor" ||
     props.page === "new" ||
     props.page === "pi" ||
-    props.page === "antigravity";
+    props.page === "antigravity" ||
+    props.page === "qoder";
   return (
     <View style={{ flex: 1 }}>
       <Text>{props.calls().join("\n")}</Text>
@@ -314,7 +333,9 @@ function Page(props: {
                 ? pi.id
                 : props.page === "antigravity"
                   ? agy.id
-                  : undefined
+                  : props.page === "qoder"
+                    ? qoder.id
+                    : undefined
           }
           phone={layout === "phone"}
           tablet={layout === "tablet"}

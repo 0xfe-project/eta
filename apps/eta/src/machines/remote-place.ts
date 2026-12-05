@@ -17,7 +17,7 @@ import type {
   RunOutcome,
   ToolSpec,
 } from "@eta/client-contracts";
-import type { KernelModels, KernelTool } from "@eta/core";
+import type { KernelModels } from "@eta/core";
 import type { Settings } from "@eta/server";
 import type {
   EnsureInput,
@@ -30,6 +30,7 @@ import type { SessionHooks } from "../session-hooks";
 import type { MachineHub, MachineLink } from "./hub";
 import type { SessionMirrors } from "./mirror";
 import type { MachineRecord } from "./store";
+import type { DirectoryTool } from "./uploads";
 import { LINK_LIMITS } from "@eta/client-contracts";
 import { LinkError, modelSpecOf } from "@eta/daemon";
 import { builtinPersonas } from "@eta/harness";
@@ -314,7 +315,7 @@ export class RemotePlace implements SessionPlace {
       meta: { id: "", createdAt: 0, cwd, agentId, conversationId },
       session: undefined as never,
     });
-    return made.map((tool: KernelTool) => ({
+    return made.map((tool: DirectoryTool) => ({
       name: tool.name,
       ...(tool.description === undefined
         ? {}
@@ -323,6 +324,10 @@ export class RemotePlace implements SessionPlace {
         type: "object",
         properties: {},
       },
+      // A directory it takes is read on the daemon's machine and sent (`uploads.ts`).
+      ...(tool.directories === undefined
+        ? {}
+        : { directories: [...tool.directories] }),
     }));
   }
 

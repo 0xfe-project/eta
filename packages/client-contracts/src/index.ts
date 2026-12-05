@@ -28,6 +28,7 @@ export * from "./product";
 export * from "./providers";
 export * from "./routines";
 export * from "./run";
+export * from "./search";
 export * from "./skill-files";
 export * from "./system-notice";
 export * from "./task-order";

@@ -57,6 +57,8 @@ export interface WireState {
   ops: string[];
   /** `hello.mounted`: every plugin the host has, or the error that stopped it. */
   mounted: MountedPlugin[];
+  /** `hello.build`: which build the host is; absent until a host says so (an older one never does). */
+  build?: string | undefined;
   /** Per target: what the client holds. Only targets with users, and the eager ones. */
   targets: Record<string, TargetState>;
   /**
@@ -514,6 +516,7 @@ export class Wire<Store extends WireStore = WireStore> {
       status: "open",
       ops: frame.ops.map((op) => op.name),
       mounted: frame.mounted,
+      build: frame.build,
       targets,
       missing: {},
       error: undefined,

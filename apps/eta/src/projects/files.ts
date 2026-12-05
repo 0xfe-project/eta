@@ -18,6 +18,7 @@ import type {
 } from "@eta/client-contracts";
 import type { SshTransport } from "@eta/ssh";
 import { Buffer } from "node:buffer";
+import { projectImageMime } from "@eta/client-contracts";
 import { shellQuote } from "@eta/ssh";
 
 /** Directories whose contents are never what a person is pointing at. */
@@ -327,6 +328,20 @@ export async function readProjectFile(
     "",
   );
   const bytes = Buffer.from(payload, "base64url");
+  const mime = projectImageMime(relPath);
+  if (mime !== undefined) {
+    // Images are shown, not read: send the bytes whole or not at all, never a
+    // half image (the caller says so, as it does for a truncated text).
+    if (size > MAX_PREVIEW_BYTES)
+      return { kind: "image", path: relPath, size, mime };
+    return {
+      kind: "image",
+      path: relPath,
+      size,
+      mime,
+      data: bytes.toString("base64"),
+    };
+  }
   if (bytes.includes(0)) {
     return { kind: "binary", path: relPath, size, reason: "binary" };
   }
@@ -336,4 +351,189 @@ export async function readProjectFile(
     return { kind: "binary", path: relPath, size, reason: "binary" };
   }
   return { kind: "text", path: relPath, text, size, truncated };
+}
+
+/* ------------------------------------------------------------------ any path on the machine */
+
+/** The largest image `readMachinePath` sends whole; a larger one comes without its bytes. */
+export const MAX_PATH_IMAGE_BYTES = 20 * 1024 * 1024;
+
+/** Where a path is read: the machine's name for a person, its directory for relative paths
+ * (its home without one), and whether it takes Windows paths. */
+export interface MachinePathPlace {
+  machine: string;
+  base?: string;
+  windows?: boolean;
+}
+
+/**
+ * `raw` as the machine means it, in `$p`: `~` its home, absolute as it is, anything else under
+ * `base` (the home without one). A Windows machine's shell (Git's `sh`) takes `C:/x`, so its
+ * backslashes become slashes first.
+ */
+function locateLines(place: MachinePathPlace, raw: string): string[] {
+  const path = place.windows === true ? raw.replaceAll("\\", "/") : raw;
+  const base = place.base === undefined ? '"$HOME"' : shellQuote(place.base);
+  return [
+    `p=${shellQuote(path)}`,
+    'case "$p" in',
+    '  "~") p=$HOME ;;',
+    // eslint-disable-next-line no-template-curly-in-string -- shell parameter expansion
+    '  "~/"*) p=$HOME/${p#"~/"} ;;',
+    "  /*|[A-Za-z]:/*|[A-Za-z]:) ;;",
+    `  *) p=${base}/$p ;;`,
+    "esac",
+  ];
+}
+
+/** After `locateLines`: a directory is `d\t<abs>` then `d|f\t<name>` per entry; a file is
+ * `f\t<size>\t<abs>` then its bytes as base64url: the preview window of a text, or the whole of an
+ * image no larger than `MAX_PATH_IMAGE_BYTES` (nothing past the header when it is larger). */
+function pathScript(place: MachinePathPlace, raw: string, image: boolean) {
+  return [
+    // Git's sh on Windows: `pwd -W` is the directory as Windows names it (`C:/x`, not `/c/x`).
+    place.windows === true
+      ? "here() { pwd -W 2>/dev/null || pwd -P; }"
+      : "here() { pwd -P; }",
+    ...locateLines(place, raw),
+    'if [ -d "$p" ]; then',
+    '  cd -P -- "$p" 2>/dev/null || exit 6',
+    "  printf 'd\\t%s\\n' \"$(here)\"",
+    "  nl='",
+    "'",
+    "  tab=$(printf '\\t')",
+    "  for e in .[!.]* ..?* *; do",
+    '    [ -e "$e" ] || [ -L "$e" ] || continue',
+    '    case "$e" in *"$nl"*|*"$tab"*) continue ;; esac',
+    '    if [ -d "$e" ]; then',
+    "      printf 'd\\t%s\\n' \"$e\"",
+    '    elif [ -f "$e" ]; then',
+    "      printf 'f\\t%s\\n' \"$e\"",
+    "    fi",
+    "  done",
+    "  exit 0",
+    "fi",
+    '[ -e "$p" ] || exit 2',
+    '[ -f "$p" ] || exit 3',
+    'dir=$(dirname -- "$p") && name=$(basename -- "$p") || exit 2',
+    'cd -P -- "$dir" 2>/dev/null || exit 6',
+    '[ -r "$name" ] || exit 6',
+    'size=$(stat -c \'%s\' "$name" 2>/dev/null || stat -f \'%z\' "$name" 2>/dev/null || wc -c < "$name") || exit 5',
+    "size=$(printf '%s' \"$size\" | tr -d '[:space:]')",
+    "here=$(here) || exit 6",
+    // eslint-disable-next-line no-template-curly-in-string -- shell parameter expansion
+    "here=${here%/}",
+    'printf \'f\\t%s\\t%s\\n\' "$size" "$here/$name"',
+    image ? `[ "$size" -le ${MAX_PATH_IMAGE_BYTES} ] || exit 0` : ":",
+    `head -c ${image ? MAX_PATH_IMAGE_BYTES : MAX_PREVIEW_BYTES} "$name" | base64 | tr -d '\\r\\n' | tr '+/' '-_'`,
+  ].join("\n");
+}
+
+/** What a failed path script means, for a person: the machine and the path, always. */
+function pathFailure(
+  place: MachinePathPlace,
+  raw: string,
+  result: { code: number; stderr: string; timedOut?: boolean },
+): Error {
+  const at = `${place.machine}: ${raw}`;
+  if (result.timedOut === true)
+    return new Error(`reading took too long on ${at}`);
+  switch (result.code) {
+    case 2:
+      return new Error(`no such file or directory on ${at}`);
+    case 3:
+      return new Error(`not a regular file on ${at}`);
+    case 6:
+      return new Error(`permission denied on ${at}`);
+    default:
+      return new Error(
+        `could not read ${raw} on ${place.machine}: ${result.stderr.trim() || `exit ${result.code}`}`,
+      );
+  }
+}
+
+/**
+ * Any path on the machine, read only: a directory listed (absolute entry paths); a text file's
+ * leading window, as `readProjectFile` reads it; an image whole, up to `MAX_PATH_IMAGE_BYTES`
+ * (larger, without its bytes). Nothing confines it to a project: the client is the machine's
+ * owner (it has a terminal there), and this only reads.
+ */
+export async function readMachinePath(
+  transport: SshTransport,
+  place: MachinePathPlace,
+  raw: string,
+  limit = DEFAULT_DIRECTORY_LIMIT,
+): Promise<
+  | {
+      kind: "directory";
+      path: string;
+      entries: ProjectFileEntry[];
+      truncated: boolean;
+    }
+  | ProjectFileContent
+> {
+  if (raw.trim() === "") throw new Error("a path is required");
+  for (let i = 0; i < raw.length; i += 1) {
+    if (raw.charCodeAt(i) < 0x20)
+      throw new Error(`not a path: ${JSON.stringify(raw)}`);
+  }
+  const mime = projectImageMime(raw);
+  const result = await transport.run(
+    pathScript(place, raw, mime !== undefined),
+    { timeoutMs: mime === undefined ? TIMEOUT_MS : 60_000 },
+  );
+  if (result.timedOut === true || result.code !== 0)
+    throw pathFailure(place, raw, result);
+  const newline = result.stdout.indexOf("\n");
+  const head = (
+    newline < 0 ? result.stdout : result.stdout.slice(0, newline)
+  ).replace(/\r$/, "");
+  const rest = newline < 0 ? "" : result.stdout.slice(newline + 1);
+  /** On Windows, the path as Windows writes it. */
+  const native = (path: string) =>
+    place.windows === true ? path.replaceAll("/", "\\") : path;
+  if (head.startsWith("d\t")) {
+    const path = native(head.slice(2));
+    const separator = place.windows === true ? "\\" : "/";
+    const under = path.endsWith(separator) ? path : `${path}${separator}`;
+    const entries: ProjectFileEntry[] = [];
+    for (const raw of rest.split("\n")) {
+      const line = raw.replace(/\r$/, "");
+      const tag = line[0];
+      const name = line.slice(2);
+      if (line[1] !== "\t" || (tag !== "d" && tag !== "f")) continue;
+      if (name === "" || name === "." || name === "..") continue;
+      entries.push({
+        name,
+        path: `${under}${name}`,
+        kind: tag === "d" ? "directory" : "file",
+        ...(name.startsWith(".") ? { hidden: true } : {}),
+      });
+    }
+    entries.sort(compareEntries);
+    const kept = Math.max(1, Math.min(MAX_DIRECTORY_LIMIT, Math.floor(limit)));
+    return {
+      kind: "directory",
+      path,
+      entries: entries.slice(0, kept),
+      truncated: entries.length > kept,
+    };
+  }
+  const header = head.split("\t");
+  const size = Number.parseInt(header[1] ?? "", 10);
+  const path = native(header.slice(2).join("\t"));
+  if (header[0] !== "f" || !Number.isFinite(size) || size < 0 || path === "")
+    throw new Error(`could not read ${raw} on ${place.machine}`);
+  const bytes = Buffer.from(rest.replace(/\s+/g, ""), "base64url");
+  if (mime !== undefined)
+    return size > MAX_PATH_IMAGE_BYTES
+      ? { kind: "image", path, size, mime }
+      : { kind: "image", path, size, mime, data: bytes.toString("base64") };
+  if (bytes.includes(0))
+    return { kind: "binary", path, size, reason: "binary" };
+  const truncated = size > MAX_PREVIEW_BYTES;
+  const text = decodeUtf8(bytes, truncated);
+  if (text === undefined)
+    return { kind: "binary", path, size, reason: "binary" };
+  return { kind: "text", path, text, size, truncated };
 }

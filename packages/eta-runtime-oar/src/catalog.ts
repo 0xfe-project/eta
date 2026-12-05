@@ -20,6 +20,12 @@ export const RUNTIME_IDS = [
   "antigravity",
   "grok",
   "qwen",
+  "qoder",
+  "codebuddy",
+  "devin",
+  "dsh",
+  "factory",
+  "kimi",
 ] as const;
 
 export type RuntimeId = (typeof RUNTIME_IDS)[number];
@@ -32,13 +38,20 @@ const LABELS: Record<RuntimeId, string> = {
   antigravity: "Antigravity",
   grok: "Grok Build",
   qwen: "Qwen Code",
+  qoder: "Qoder",
+  codebuddy: "CodeBuddy Code",
+  devin: "Devin",
+  dsh: "DeepSeek Harness",
+  factory: "Factory Droid",
+  kimi: "Kimi Code",
 };
 
 /**
- * The runtimes whose model listing answers signed out as well (Grok Build 1.0.89 lists its
- * built-in models without an account): their own sign-in query says whether one can run.
+ * The runtimes whose model listing answers signed out as well (Grok Build 1.0.89 and Factory Droid
+ * `droid.list_models` list models without a login): their own sign-in query says whether one can
+ * run.
  */
-const LISTS_SIGNED_OUT: ReadonlySet<RuntimeId> = new Set(["grok"]);
+const LISTS_SIGNED_OUT: ReadonlySet<RuntimeId> = new Set(["grok", "factory"]);
 
 export function isRuntimeId(value: string): value is RuntimeId {
   return (RUNTIME_IDS as readonly string[]).includes(value);

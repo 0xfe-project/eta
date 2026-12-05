@@ -44,7 +44,17 @@ const PROVIDER_TONES: readonly PaletteColorKey[] = [
 const RUNTIME_LABELS: Readonly<Record<string, string>> = {
   claude: "Claude",
   codex: "Codex",
+  opencode: "OpenCode",
+  pi: "Pi",
   antigravity: "Antigravity",
+  grok: "Grok Build",
+  qwen: "Qwen Code",
+  qoder: "Qoder",
+  codebuddy: "CodeBuddy Code",
+  devin: "Devin",
+  dsh: "DeepSeek Harness",
+  factory: "Factory Droid",
+  kimi: "Kimi Code",
   gemini: "Gemini",
 };
 

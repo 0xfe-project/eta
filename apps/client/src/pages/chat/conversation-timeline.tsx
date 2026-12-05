@@ -5,6 +5,7 @@ import type {
 } from "@eta/client-contracts";
 import type { JSX, ListRef, ViewRef } from "nsh";
 import type { DeliveryActions } from "./composer-delivery";
+import type { Focus } from "./history-window";
 import { isCaptainOutcome } from "@eta/client-contracts";
 import { cleanup, computed, effect, List, signal, View } from "nsh";
 import { onWindows } from "../../app/platform";
@@ -21,7 +22,7 @@ import { EmptyState } from "../../components/empty-state";
 import { settled, shownWhile } from "../../components/pending";
 import { wheelScroll } from "../../components/scroll-follow";
 import { Spinner } from "../../components/spinner";
-import { control, icon, opacity, space } from "../../components/tokens";
+import { control, icon, opacity, shadow, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
@@ -31,6 +32,10 @@ import { questionRowIndex } from "./question-row";
 import { createQuoteSelection, QuoteSelectionOverlay } from "./quote-selection";
 import { isSystemNotice, SystemNotice } from "./system-notice";
 import { TaskDraftDetail } from "./task-draft-detail";
+
+/** How long the message gone to stays lit, then how long it takes to fade. */
+const litFor = 3000;
+const litFade = 900;
 
 export function ConversationTimeline(props: {
   projectName?: string;
@@ -56,6 +61,15 @@ export function ConversationTimeline(props: {
   noCachedMessages: boolean;
   hasMessages: boolean;
   hasOlder?: boolean;
+  hasNewer?: boolean;
+  /** The row to bring to the middle of the list, once it is among the rows; lit when `highlight`. */
+  focus?: Focus;
+  /** Scrolls to the end of the list each time it changes. */
+  toEnd?: number;
+  /** The list is not drawn (it is on its way to `focus`). */
+  hidden?: boolean;
+  /** The list is at `focus` of this token. */
+  onFocused?: (token: number) => void;
   paging: boolean;
   phone: boolean;
   compact?: boolean;
@@ -63,6 +77,8 @@ export function ConversationTimeline(props: {
   captain?: boolean;
   rail?: boolean;
   onPageOlder: () => void;
+  onPageNewer?: () => void;
+  onLatest?: () => void;
   onInsert: (message: MessageView) => void;
   /** The message or card whose insert popover is open. */
   insertingId?: string;
@@ -135,6 +151,58 @@ export function ConversationTimeline(props: {
     if (!id || id === shownSending) return;
     shownSending = id;
     // After the row is laid out.
+    setTimeout(() => transcriptList?.scrollToEnd({ animated: true }), 0);
+  });
+  /*
+   * The message gone to stays lit for a while, then fades. Only that row ever has a transition: a
+   * row the list reuses for its neighbour (as it pages or scrolls) must not fade the light out
+   * there.
+   */
+  const flashed = signal<{ id: string; fading: boolean }>({
+    id: "",
+    fading: false,
+  });
+  let flashTimer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(flashTimer));
+  function light(id: string) {
+    clearTimeout(flashTimer);
+    flashed.set({ id, fading: false });
+    flashTimer = setTimeout(() => {
+      flashed.set({ id, fading: true });
+      flashTimer = setTimeout(
+        () => flashed.set({ id: "", fading: false }),
+        litFade,
+      );
+    }, litFor);
+  }
+  let focusApplied = 0;
+  function applyFocus() {
+    const request = props.focus;
+    if (!request || request.token === focusApplied || !transcriptList) return;
+    const index = rows().findIndex(
+      (message) => message.id === request.messageId,
+    );
+    if (index < 0) return;
+    focusApplied = request.token;
+    const list = transcriptList;
+    list.scrollToIndex({ index, viewPosition: 0.5, animated: !request.jump });
+    if (request.highlight) light(request.messageId);
+    if (!request.jump) return;
+    // Rows measured on the way in can move it: put it in the middle again, then show the list.
+    setTimeout(() => {
+      list.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+      setTimeout(() => props.onFocused?.(request.token), 0);
+    }, 0);
+  }
+  effect(() => {
+    void rows();
+    applyFocus();
+  });
+  let endApplied = 0;
+  effect(() => {
+    const request = props.toEnd ?? 0;
+    if (!request || request === endApplied) return;
+    endApplied = request;
     setTimeout(() => transcriptList?.scrollToEnd({ animated: true }), 0);
   });
   let timelineFocus: ViewRef | undefined;
@@ -270,15 +338,20 @@ export function ConversationTimeline(props: {
         style={{ ...grow, position: "relative" }}
       >
         <List
-          style={grow}
+          style={{ ...grow, opacity: props.hidden ? 0 : 1 }}
           ref={(node) => {
             transcriptList = node;
+            if (node) setTimeout(applyFocus, 0);
           }}
           each={rows()}
           keyExtractor={(message) => message.id}
           initialScrollAtEnd
-          // Keep following a reply as it grows only while the reader is at the end.
-          maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 2 }}
+          // Keep following a reply as it grows only while the reader is at the end of the latest
+          // rows. Away from them the end of the list is "Load later": a page loaded there goes
+          // behind what the reader sees, it does not carry them past it.
+          maintainVisibleContentPosition={
+            props.hasNewer ? undefined : { autoscrollToBottomThreshold: 2 }
+          }
           // design-value: a virtual list's first guess at a row's height, not a drawn size
           estimatedItemSize={134}
           scrollEventThrottle={onWindows ? 16 : undefined}
@@ -296,10 +369,13 @@ export function ConversationTimeline(props: {
           contentStyle={{
             paddingLeft: space[16],
             paddingRight: props.rail ? space[64] : space[16],
-            // The header's slot stays, empty, with a gap after it: take that
-            // gap back while there is nothing older to load.
+            // The header's and the footer's slots stay, empty, each with a gap
+            // beside it: take those gaps back while there is nothing older or
+            // newer to load.
             paddingTop: (phone() ? 16 : 12) - (props.hasOlder ? 0 : 12),
-            paddingBottom: space[12],
+            paddingBottom: props.hasNewer
+              ? space[12] + control.md + space[12]
+              : 0,
             gap: space[12],
           }}
           header={() => (
@@ -326,6 +402,35 @@ export function ConversationTimeline(props: {
                   </If>
                   <Label variant="small" tone="muted">
                     {uiText("loadEarlierMessages")}
+                  </Label>
+                </View>
+              </View>
+            </If>
+          )}
+          footer={() => (
+            <If when={props.hasNewer}>
+              <View style={{ alignItems: "center" }}>
+                <View
+                  role="button"
+                  accessibilityLabel={uiText("loadLaterMessages")}
+                  accessibilityState={{ busy: props.paging }}
+                  onPress={() => {
+                    if (!props.paging) props.onPageNewer?.();
+                  }}
+                  hoverStyle={{ opacity: opacity.muted }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    gap: space[8],
+                    paddingVertical: space[4],
+                    cursor: props.paging ? "default" : "pointer",
+                  }}
+                >
+                  <If when={pagingShown()}>
+                    <Spinner size={icon.sm} tone="muted" />
+                  </If>
+                  <Label variant="small" tone="muted">
+                    {uiText("loadLaterMessages")}
                   </Label>
                 </View>
               </View>
@@ -410,9 +515,53 @@ export function ConversationTimeline(props: {
                 )}
               </If>
             );
-            return onWindows ? <View onWheel={glide.onWheel}>{row}</View> : row;
+            return (
+              <View
+                testID={`message-${message().id}`}
+                style={{
+                  backgroundColor:
+                    flashed().id === message().id && !flashed().fading
+                      ? c().warningFill
+                      : "transparent",
+                  transitionProperty: "backgroundColor",
+                  transitionDuration:
+                    flashed().id === message().id && flashed().fading
+                      ? litFade
+                      : 0,
+                }}
+              >
+                {onWindows ? <View onWheel={glide.onWheel}>{row}</View> : row}
+              </View>
+            );
           }}
         </List>
+        <If when={props.hasNewer}>
+          <View
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              bottom: space[12],
+              alignItems: "center",
+              pointerEvents: "box-none",
+            }}
+          >
+            <Button
+              label={uiText("jumpToLatest")}
+              icon="down"
+              size={control.md}
+              style={{
+                paddingHorizontal: space[12],
+                gap: space[4],
+                backgroundColor: c().canvas,
+                borderWidth: 1,
+                borderColor: c().border,
+                boxShadow: [shadow.float],
+              }}
+              onPress={() => props.onLatest?.()}
+            />
+          </View>
+        </If>
         <QuoteSelectionOverlay controller={quoteSelection} />
         <If when={selected()}>
           {(message) => (

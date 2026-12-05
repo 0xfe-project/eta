@@ -160,6 +160,9 @@ function SavedHostRow(props: {
     [
       props.item.local ? uiText("hostLocal") : undefined,
       props.item.origin,
+      props.item.version
+        ? uiText("hostVersion", { version: props.item.version })
+        : undefined,
       props.item.lastConnectedAt > 0
         ? uiText("hostLastConnected", {
             time: relativeTime(props.item.lastConnectedAt),

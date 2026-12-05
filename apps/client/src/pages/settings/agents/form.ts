@@ -20,7 +20,11 @@ import { space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
-import { askRuntimes, runtimeReason } from "../runtimes/status";
+import {
+  askRuntimes,
+  BUILTIN_RUNTIME_LABELS,
+  runtimeReason,
+} from "../runtimes/status";
 import { createAvatarDraw } from "./avatar";
 
 export interface AgentEditorProps {
@@ -156,17 +160,7 @@ export function createAgentForm(props: AgentEditorProps) {
     id === "eta"
       ? uiText("etaBuiltIn")
       : (installed()?.find((item) => item.id === id)?.label ??
-        (
-          {
-            claude: "Claude Code",
-            codex: "Codex",
-            opencode: "OpenCode",
-            pi: "Pi",
-            antigravity: "Antigravity",
-            grok: "Grok Build",
-            qwen: "Qwen Code",
-          } as Record<string, string>
-        )[id] ??
+        (BUILTIN_RUNTIME_LABELS as Record<string, string>)[id] ??
         id);
   const noModels = () => runtime() === "eta" && models().length === 0;
   const missingModel = () =>

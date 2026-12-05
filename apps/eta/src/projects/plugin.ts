@@ -11,7 +11,9 @@ import type { MachineHub } from "../machines/hub";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { MachinePlaces } from "../places/on-machine";
 import type { PlaceStore } from "../places/store";
+import type { MachinePathPlace } from "./files";
 import type { ProjectRecord, ProjectStore } from "./store";
+import process from "node:process";
 import { terminalSize } from "@eta/daemon";
 import { PlaceError } from "@eta/places";
 import { transportOn } from "../machines/shell";
@@ -22,6 +24,7 @@ import {
   DEFAULT_FILE_LIMIT,
   listProjectDirectory,
   listProjectFiles,
+  readMachinePath,
   readProjectFile,
 } from "./files";
 import { ProjectTerminals } from "./terminals";
@@ -37,6 +40,34 @@ export interface ProjectsDeps {
   changed: () => void;
   /** Where `node-pty` comes from on Windows (`./windows-pty.ts`). */
   windowsPty?: WindowsPtyLoader | undefined;
+}
+
+/** Where a path named with a project (or none) is read: the project's machine and directory, or
+ * the primary's home. */
+function placeOf(
+  deps: Pick<ProjectsDeps, "machines" | "projects">,
+  projectId: string | undefined,
+): { machine: MachineRecord; place: MachinePathPlace } {
+  const project =
+    projectId === undefined ? undefined : deps.projects.get(projectId);
+  if (projectId !== undefined && project === undefined)
+    throw new Error(`no such project: ${projectId}`);
+  const machine =
+    project === undefined
+      ? deps.machines.primary()
+      : deps.machines.get(project.machineId);
+  if (machine === undefined) throw new Error("no such machine");
+  return {
+    machine,
+    place: {
+      machine: machine.name,
+      ...(project === undefined ? {} : { base: project.path }),
+      windows:
+        machine.kind === "primary"
+          ? process.platform === "win32"
+          : machine.os === "win32",
+    },
+  };
 }
 
 export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
@@ -173,6 +204,25 @@ export function projectsPlugin(deps: ProjectsDeps, applied: () => void) {
               args.optionalString("path") ?? "",
               args.optionalInteger("limit") ?? DEFAULT_DIRECTORY_LIMIT,
             ),
+          };
+        }),
+
+        wire.handle("projects", "readPath", async (call) => {
+          const args = new Args(call);
+          const { machine, place } = placeOf(
+            deps,
+            args.optionalString("projectId"),
+          );
+          const content = await readMachinePath(
+            transportOn(machine, deps.hub),
+            place,
+            args.string("path"),
+          );
+          return {
+            result: {
+              machine: { id: machine.id, name: machine.name },
+              ...content,
+            },
           };
         }),
 

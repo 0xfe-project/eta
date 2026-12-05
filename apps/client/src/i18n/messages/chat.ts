@@ -78,9 +78,27 @@ export const chatMessages = {
     "该文件不是文本格式，无法预览。",
   ],
   fileEmpty: ["Empty file", "空文件"],
+  fileLineMarked: ["Line {{line}}", "第 {{line}} 行"],
+  fileOpenFolder: ["Open folder", "打开所在目录"],
+  pictureLoading: ["Loading {{name}}…", "正在加载 {{name}}…"],
+  pictureNotImage: ["Not an image: {{path}}", "不是图片：{{path}}"],
+  pictureTooLarge: [
+    "Too large to show ({{size}}, at most {{limit}}): {{path}}",
+    "图片太大，无法显示（{{size}}，上限 {{limit}}）：{{path}}",
+  ],
   fileTruncatedNotice: [
     "Showing the first {{shown}} of {{total}}.",
     "仅显示前 {{shown}}（共 {{total}}）。",
+  ],
+  fileSourceView: ["Source", "源码"],
+  filePreviewView: ["Preview", "预览"],
+  fileImageTooLarge: [
+    "Picture too large to show: {{name}} ({{size}})",
+    "图片过大，未显示：{{name}}（{{size}}）",
+  ],
+  fileLinkUnavailable: [
+    "This preview cannot open {{link}}.",
+    "无法在预览中打开 {{link}}。",
   ],
   filesOpenBrowser: ["Browse workspace", "浏览工作目录"],
   todayDate: ["Today", "今天"],
@@ -144,6 +162,8 @@ export const chatMessages = {
   invite2: ["Invite", "邀请"],
   inviteAgents: ["Invite agents", "邀请智能体"],
   loadEarlierMessages: ["Load earlier messages…", "加载更早的消息…"],
+  loadLaterMessages: ["Load later messages…", "加载更晚的消息…"],
+  jumpToLatest: ["Jump to latest", "回到最新消息"],
   loadingConversation: ["Loading conversation…", "正在读取对话…"],
   members: ["Members", "成员"],
   membersCanReadTheGroupChat: [
@@ -251,6 +271,21 @@ export const chatMessages = {
   noGroupsMatch: [
     "No groups match “{{query}}”",
     "没有找到「{{query}}」相关的群组",
+  ],
+  searchUnfinished: [
+    "Nothing yet for “{{query}}”. Earlier messages have not been searched.",
+    "还没有找到「{{query}}」，更早的消息还没搜完",
+  ],
+  keepSearching: ["Keep searching", "继续搜索"],
+  searchMessages: ["Messages", "消息"],
+  searchSearching: ["Searching messages…", "正在搜索消息…"],
+  searchTooLong: [
+    "Keep the search to 200 characters or fewer",
+    "搜索内容请控制在 200 个字符以内",
+  ],
+  searchIndexing: [
+    "Older messages are still being indexed",
+    "更早的消息还在建立索引",
   ],
   noMentionsMatch: [
     "No members or files match “{{query}}”",

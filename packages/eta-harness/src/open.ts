@@ -792,9 +792,11 @@ export async function openSession(
               ...(options.esm?.mcp === undefined
                 ? {}
                 : {
+                    // Order is not meaningful, but it is part of the provider's prefix.
                     mcpServers: options.esm.mcp
                       .servers()
-                      .map((server) => server.name),
+                      .map((server) => server.name)
+                      .sort(),
                   }),
             }),
           ]),
