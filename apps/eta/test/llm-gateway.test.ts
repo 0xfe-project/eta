@@ -133,12 +133,19 @@ async function open(
   return llm;
 }
 
-/** The CPA processes serving a data directory: the ones whose command line names it. */
+/**
+ * The CPA processes serving a data directory: the ones running the `cli-proxy-api` binary with
+ * that directory on their command line (cpajs's launcher, where there is one, names both too).
+ */
 function cpaProcesses(dataDir: string): string[] {
   return Bun.spawnSync(["ps", "-eo", "args"])
     .stdout.toString()
     .split("\n")
-    .filter((line) => line.includes("cli-proxy-api") && line.includes(dataDir));
+    .filter(
+      (line) =>
+        /(?:^|\/)cli-proxy-api$/.test(line.trim().split(/\s+/)[0] ?? "") &&
+        line.includes(dataDir),
+    );
 }
 
 const geminiModels = (models: LlmModel[]) =>
