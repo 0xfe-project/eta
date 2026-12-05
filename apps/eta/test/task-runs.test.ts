@@ -1258,32 +1258,33 @@ describe("a task run on a daemon's machine", () => {
     expect(result.text).toContain("Done over there.");
   });
 
-  it("is refused publish_artifact, rather than handed eta's copy of its directory", async () => {
-    let refusal = "";
+  it("publishes a directory of the daemon's machine, which the daemon sends", async () => {
+    let answer = "";
     const { r, ada, group } = await remote((request) => {
       if (!isRun(request)) return say("ok");
       if (request.lastRole !== "toolResult")
-        return refusal === ""
+        return answer === ""
           ? call("publish_artifact", { path: "site", title: "Remote site" })
           : call("finish_task", { summary: "reported" });
-      if (refusal === "") refusal = request.last;
-      return refusal === request.last
+      if (answer === "") answer = request.last;
+      return answer === request.last
         ? call("finish_task", { summary: "reported" })
         : say("finished");
     });
-    // The same path exists on eta's machine too (one disk in the test).
     await mkdir(join(r.dir, "site"));
-    await writeFile(join(r.dir, "site", "index.html"), "<h1>eta's copy</h1>");
+    await writeFile(join(r.dir, "site", "index.html"), "<h1>over there</h1>");
     const task = make({ w: r, ada, group }, "Publish over there");
     await until(() => reviewed(r, task.id));
-    expect(refusal).toContain(
-      `You run on ${machineView(r.client, r.daemon.machineId)!.name}, another machine`,
-    );
+    expect(answer).toMatch(/^Published "Remote site" as artifact /);
     expect(
-      r.host.db
-        .query<{ n: number }, []>("SELECT COUNT(*) AS n FROM artifact")
-        .get()!.n,
-    ).toBe(0);
+      r.traffic.out.some((text) => text.includes('"method":"tool.upload"')),
+    ).toBe(true);
+    const rows = r.host.db
+      .query<{ title: string; task_id: string | null }, []>(
+        "SELECT title, task_id FROM artifact",
+      )
+      .all();
+    expect(rows).toEqual([{ title: "Remote site", task_id: task.id }]);
   });
 
   it.skipIf(process.platform === "win32")(
