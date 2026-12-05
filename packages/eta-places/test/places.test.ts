@@ -485,6 +485,65 @@ describe("search", () => {
     }
   });
 
+  it("shares the first listing deadline, retains physical read slots, and caches the eventual answers", async () => {
+    vi.useFakeTimers();
+    const gate = new EventEmitter();
+    const released = once(gate, "release");
+    try {
+      const roots = Array.from({ length: 8 }, (_, i) => `/mnt/${i}/code`);
+      const extra = "/local/code";
+      const fs = fakeFs("posix", [
+        "/home",
+        ...roots.map((dir) => `${dir}/web`),
+        `${extra}/web`,
+      ]);
+      const started: string[] = [];
+      const list = fs.list;
+      fs.list = async (path, cap) => {
+        started.push(path);
+        if (path !== extra) await released;
+        return await list(path, cap);
+      };
+      const places = new Places({ home: "/home", os: "linux", fs });
+      const first = places.search("code/we", 10, roots);
+      await vi.advanceTimersByTimeAsync(75);
+      const completed = vi.fn();
+      void places.search("code/web", 10, roots).then(completed);
+      await vi.advanceTimersByTimeAsync(25);
+      expect(await first).toMatchObject({ matches: [], truncated: true });
+      // The overlapping query joins the first 100ms, not a fresh 100ms wait.
+      expect(completed).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ matches: [], truncated: true }),
+      );
+
+      await vi.advanceTimersByTimeAsync(SEARCH_LIMITS.cacheMs + 1);
+      completed.mockClear();
+      for (let i = 0; i < 16; i++) {
+        void places
+          .search("code/we", 10, [...roots.slice(1), extra])
+          .then(completed);
+      }
+      // No timer tick for a new wait and no slot for a ninth read, even beyond the cache TTL.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(completed).toHaveBeenCalledTimes(16);
+      expect(started).toEqual(roots);
+
+      gate.emit("release");
+      await vi.advanceTimersByTimeAsync(0);
+      const warm = await places.search("code/web", 10, roots);
+      expect(warm.matches.map(({ path }) => path)).toEqual(
+        roots.map((dir) => `${dir}/web`),
+      );
+      expect(started).toEqual(roots);
+      expect(
+        (await places.search("code/web", 1, [extra])).matches[0]?.path,
+      ).toBe(`${extra}/web`);
+    } finally {
+      gate.emit("release");
+      vi.useRealTimers();
+    }
+  });
+
   it.skipIf(isWin)(
     "does not discover projects through symlink children or symlink roots",
     async () => {
@@ -664,7 +723,11 @@ describe("search", () => {
   it("shares and invalidates both listing caches by Windows identity while preserving native path spelling", async () => {
     const root = "D:\\Work";
     const alias = "d:\\work";
-    const fs = fakeFs("win32", ["C:\\home", `${root}\\Old`]);
+    const fs = fakeFs("win32", [
+      "C:\\home\\Fresh\\unrelated",
+      `${root}\\Old`,
+      `${root}\\Freshness`,
+    ]);
     const places = new Places({ home: "C:\\home", os: "win32", fs });
     const children = async (parent: string) => [
       (await places.search(`${parent}\\fr`)).matches.map((row) => row.name),
@@ -672,24 +735,73 @@ describe("search", () => {
         (row) => row.name,
       ),
     ];
-    expect(await children(root)).toEqual([[], []]);
-    expect(await children(alias)).toEqual([[], []]);
+    expect(await children(root)).toEqual([["Freshness"], ["Freshness"]]);
+    expect(await children(alias)).toEqual([["Freshness"], ["Freshness"]]);
     expect(fs.listed).toEqual([root, root]);
+    const target = `${root}\\Fresh`;
+    expect(
+      (await places.search("Fresh/", 10, [target])).matches.map(
+        (row) => row.name,
+      ),
+    ).toEqual(["unrelated"]);
+    const sibling = `${root}\\Freshness`;
+    expect((await places.search("Freshness/", 10, [sibling])).matches).toEqual(
+      [],
+    );
+    await fs.mkdir(`${sibling}\\external`);
     await places.mkdir(alias, "Fresh");
-    expect(await children(root)).toEqual([["Fresh"], ["Fresh"]]);
-    expect(fs.listed).toEqual([root, root, root, root]);
+    expect(await children(root)).toEqual([
+      ["Fresh", "Freshness"],
+      ["Fresh", "Freshness"],
+    ]);
+    expect((await places.search("Fresh/", 10, [target])).matches).toEqual([]);
+    expect((await places.search("Freshness/", 10, [sibling])).matches).toEqual(
+      [],
+    );
+    expect(fs.listed).toEqual([
+      root,
+      root,
+      target,
+      sibling,
+      root,
+      root,
+      target,
+    ]);
   });
 
   it("invalidates typed and known listings after a real local clone", async () => {
     const at = await home();
     const root = join(at, "Work");
     const origin = join(at, "origin");
-    await mkdir(root);
-    await promisify(execFile)("git", ["init", "-q", "--bare", origin]);
-    const places = new Places({ home: at, os: hostOs, run: programs().run });
+    const machineHome = join(at, "home");
+    const target = join(root, "copy");
+    const src = join(target, "src");
+    await dirs(at, ["Work", "home", "origin/src/module"]);
+    await writeFile(join(origin, "src/module/tracked"), "tracked");
+    const exec = promisify(execFile);
+    await exec("git", ["init", "-q", origin]);
+    await exec("git", ["-C", origin, "add", "src"]);
+    await exec("git", [
+      "-C",
+      origin,
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "-qm",
+      "source",
+    ]);
+    const places = new Places({
+      home: machineHome,
+      os: hostOs,
+      run: programs().run,
+    });
     const typed = join(root, "co");
     expect((await places.search(typed)).matches).toEqual([]);
     expect((await places.search("Work/", 10, [root])).matches).toEqual([]);
+    expect((await places.search("copy/", 10, [target])).matches).toEqual([]);
+    expect((await places.search("src/", 10, [src])).matches).toEqual([]);
     await places.clone({
       op: "clone",
       url: pathToFileURL(origin).href,
@@ -701,6 +813,14 @@ describe("search", () => {
     ]) {
       expect(found.matches).toMatchObject([{ name: "copy", git: true }]);
     }
+    expect(
+      (await places.search("copy/", 10, [target])).matches.map(
+        (row) => row.path,
+      ),
+    ).toEqual([src]);
+    expect(
+      (await places.search("src/", 10, [src])).matches.map((row) => row.path),
+    ).toEqual([join(src, "module")]);
   });
 
   it("prefers literal spelling even when the result limit is one", async () => {

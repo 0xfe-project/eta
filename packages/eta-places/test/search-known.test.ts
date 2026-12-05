@@ -210,4 +210,77 @@ describe("known directory traversal", () => {
       truncated: false,
     });
   });
+
+  it("starts a cheap direct hint while a deeper route waits on a mount", async () => {
+    vi.useFakeTimers();
+    const gate = new EventEmitter();
+    const roots = ["/slow/code", "/fast/code/a/b/c/d"];
+    const reads: string[] = [];
+    try {
+      const found = searchKnown(
+        posix,
+        "code/a/b/c/d/ap",
+        roots,
+        1,
+        skip,
+        async (dir) => {
+          reads.push(dir);
+          if (dir === roots[0]) await once(gate, "release");
+          return { names: ["app"], truncated: false };
+        },
+      );
+      await vi.advanceTimersByTimeAsync(100);
+      expect(await found).toEqual({
+        paths: [`${roots[1]}/app`],
+        truncated: true,
+      });
+      expect(reads).toEqual(roots);
+    } finally {
+      gate.emit("release");
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["pkg", "pkg\\src"])(
+    "lets a late literal route improve an already-read Windows alias through %s",
+    async (nested) => {
+      vi.useFakeTimers();
+      const rules = new PathRules("win32", "C:\\home");
+      const gate = new EventEmitter();
+      const reads: string[] = [];
+      const hints = ["D:\\code", "D:\\Code\\pkg", "C:\\Code\\pkg"];
+      try {
+        const found = searchKnown(
+          rules,
+          `code\\${nested}\\ap`,
+          hints,
+          1,
+          skip,
+          async (dir) => {
+            reads.push(rules.key(dir));
+            if (dir === hints[0]) await once(gate, "release");
+            const names =
+              dir === hints[0]
+                ? ["pkg"]
+                : dir.endsWith(nested)
+                  ? ["app"]
+                  : ["src"];
+            return { names, truncated: false };
+          },
+        );
+        // The direct hints and any descendants complete before the literal route is available.
+        await vi.advanceTimersByTimeAsync(0);
+        gate.emit("release");
+        expect(await found).toEqual({
+          paths: [`D:\\code\\${nested}\\app`],
+          truncated: true,
+        });
+        expect(new Set(reads).size).toBe(reads.length);
+        expect(reads.length).toBe(nested === "pkg" ? 3 : 5);
+      } finally {
+        gate.emit("release");
+        vi.useRealTimers();
+      }
+    },
+  );
 });

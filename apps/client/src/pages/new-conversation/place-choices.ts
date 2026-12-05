@@ -9,6 +9,7 @@ import type {
   PlacesAction,
   PlacesArgs,
   PlacesResults,
+  SelectableRow,
 } from "@eta/client-contracts";
 import type { IconName } from "../../components/icons";
 import type { useHost } from "../../services/host";
@@ -24,6 +25,7 @@ import {
   openBrowse,
   repoName,
   repoOptions,
+  TYPED_PATH_KEY,
 } from "@eta/client-contracts";
 import { localizedText, uiText } from "../../i18n";
 import { failureText } from "./place-errors";
@@ -31,12 +33,10 @@ import { failureText } from "./place-errors";
 type Flow = ReturnType<typeof openFlow>;
 type DirectoryTarget = PlaceRef & { projectId?: string | null; name?: string };
 
-export interface ChoiceRow {
-  key: string;
+export interface ChoiceRow extends SelectableRow {
   label: string;
   detail?: string;
   icon: IconName;
-  disabled?: boolean;
   select: () => void;
 }
 
@@ -185,12 +185,13 @@ export function placeChoices(context: {
         query: current.query,
         flavor,
         os: machine()?.os,
+        home: caps?.home ?? machine()?.home,
         recent: remembered(),
         found: matches(),
       }).map((choice) => {
         if (choice.kind === "typed")
           return {
-            key: choice.path,
+            key: TYPED_PATH_KEY,
             label: choice.path,
             icon: "folder",
             detail: localizedText("Open this path", "打开此路径"),
@@ -220,6 +221,7 @@ export function placeChoices(context: {
             : undefined;
         return {
           key: target.path,
+          alternateKey: choice.alternateKey,
           label: cloneName
             ? childDisplay(target, cloneName, flavor)
             : (title ?? target.display),

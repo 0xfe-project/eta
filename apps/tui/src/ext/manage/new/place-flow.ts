@@ -18,6 +18,7 @@ import type {
   RecentPlace,
   RepoChoice,
   ReposResult,
+  SelectableRow,
 } from "@eta/client-contracts";
 import type { WireClient } from "../../../connection/types";
 import type { Translate as TranslateOf } from "../../../i18n/messages";
@@ -47,6 +48,7 @@ import {
   setMachines,
   setQuery,
   setShowHidden,
+  TYPED_PATH_KEY,
 } from "@eta/client-contracts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
@@ -61,11 +63,9 @@ export interface PlaceChoice {
   display: string;
 }
 
-export interface FlowRow {
-  key: string;
+export interface FlowRow extends SelectableRow {
   label: string;
   note?: string;
-  disabled: boolean;
   take: () => void;
 }
 
@@ -373,6 +373,7 @@ export function usePlaceFlow(options: {
           query: page.query,
           flavor,
           os: machine?.os,
+          home: caps?.home ?? machine?.home,
           recent:
             page.kind === "search"
               ? recent
@@ -382,7 +383,7 @@ export function usePlaceFlow(options: {
         }).map((suggestion) => {
           if (suggestion.kind === "typed")
             return {
-              key: suggestion.path,
+              key: TYPED_PATH_KEY,
               label: t("openPath", { path: suggestion.path }),
               disabled: false,
               take: () =>
@@ -403,6 +404,7 @@ export function usePlaceFlow(options: {
           ];
           return {
             key: place.path,
+            alternateKey: suggestion.alternateKey,
             label:
               name === undefined
                 ? place.display

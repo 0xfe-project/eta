@@ -121,59 +121,124 @@ export async function searchKnown(
   const term = literal.toLowerCase();
   const foldedParents = parts.map((part) => part.toLowerCase());
   const discovered = anchors(rules, hints, parts, foldedParents, skip);
-  const { roots } = discovered;
+  const pending = discovered.roots;
   let truncated = discovered.truncated;
-  if (!roots.length) return truncated ? { paths: [], truncated } : undefined;
-  const seen = new Set<string>();
-  const tiers: string[][] = [[], [], [], []];
-  let recognizedParent = false;
-  let stopped = false;
+  if (!pending.length) return truncated ? { paths: [], truncated } : undefined;
 
-  async function inspect(
-    dir: string,
-    depth: number,
-    literalParent: boolean,
-  ): Promise<void> {
-    const key = rules.key(dir);
-    if (stopped || seen.has(key)) return;
-    // Don't spend the last read opening a root that still needs a child listing.
-    if (
-      MAX_KNOWN_READS - seen.size < parts.length - depth + 1 ||
-      performance.now() >= expiresAt
-    ) {
-      truncated = true;
-      return;
-    }
-    seen.add(key);
-    const listing = await read(dir);
-    if (stopped || listing === false) return;
-    if (!listing) {
-      truncated = true;
-      return;
-    }
-    truncated ||= listing.truncated;
-    const parent = parts[depth];
-    if (parent !== undefined) {
-      const next: Promise<void>[] = [];
-      const exact = listing.names.includes(parent);
-      if (exact)
-        next.push(inspect(rules.join(dir, parent), depth + 1, literalParent));
-      if (!exact || rules.flavor !== "win32") {
-        for (const name of listing.names) {
-          if (name === parent || name.toLowerCase() !== foldedParents[depth])
+  interface Visit extends Anchor {
+    exactChild?: string;
+    leaf?: KnownListing;
+  }
+  const seen = new Map<string, Visit>();
+  const active = new Map<
+    string,
+    Promise<{ at: Visit; listing: KnownListing | false | undefined }>
+  >();
+  let available = MAX_KNOWN_READS;
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, Math.max(0, expiresAt - performance.now()));
+  });
+  try {
+    while (pending.length || active.size) {
+      if (performance.now() >= expiresAt) {
+        truncated = true;
+        break;
+      }
+      for (let i = 0; i < pending.length; ) {
+        const at: Visit = pending[i]!;
+        const prior = seen.get(at.key);
+        if (prior) {
+          if (at.literal && !prior.literal) {
+            prior.dir = at.dir;
+            prior.literal = true;
+          }
+        } else {
+          // Reserve one complete route per admitted root, not the first root's cost for all.
+          // A cheap fast root can start while a deeper read is pending on a slow volume.
+          const cost = parts.length - at.depth + 1;
+          if (cost > available) {
+            i++;
             continue;
-          // More than eight distinct POSIX spellings cannot all have been inspected.
-          if (next.length === MAX_KNOWN_READS) {
+          }
+          available -= cost;
+          seen.set(at.key, at);
+          active.set(
+            at.key,
+            read(at.dir).then((listing) => ({ at, listing })),
+          );
+        }
+        pending.splice(i, 1);
+      }
+      if (!active.size) {
+        truncated ||= pending.length > 0;
+        break;
+      }
+      const ready = await Promise.race([deadline, ...active.values()]);
+      if (!ready) {
+        truncated = true;
+        break;
+      }
+      const { at, listing } = ready;
+      active.delete(at.key);
+      // The listing consumed one read. Offer its reserved suffix to its children first;
+      // if no child matched, the remaining budget is available for another root.
+      available += parts.length - at.depth;
+      if (!listing) {
+        truncated ||= listing === undefined;
+        continue;
+      }
+      truncated ||= listing.truncated;
+      const parent = parts[at.depth];
+      if (parent === undefined) {
+        at.leaf = listing;
+        continue;
+      }
+      const children: Anchor[] = [];
+      const addChild = (name: string) => {
+        const dir = rules.join(at.dir, name);
+        const key = rules.key(dir);
+        if (name === parent) at.exactChild = key;
+        children.push({
+          dir,
+          key,
+          depth: at.depth + 1,
+          literal: at.literal && name === parent,
+        });
+      };
+      if (listing.names.includes(parent)) addChild(parent);
+      if (!at.exactChild || rules.flavor !== "win32") {
+        for (const name of listing.names) {
+          if (name === parent || name.toLowerCase() !== foldedParents[at.depth])
+            continue;
+          if (children.length === MAX_KNOWN_READS) {
             truncated = true;
             break;
           }
-          next.push(inspect(rules.join(dir, name), depth + 1, false));
+          addChild(name);
           if (rules.flavor === "win32") break;
         }
       }
-      await Promise.all(next);
-      return;
+      pending.unshift(...children);
     }
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const tiers: string[][] = [[], [], [], []];
+  let recognizedParent = false;
+  // Rank the best observed spelling, not the spelling that happened to start the read. A
+  // literal ancestor can improve a Windows alias even after that alias's children were read.
+  for (const at of [...seen.values()].sort((a, b) => a.depth - b.depth)) {
+    if (at.literal && at.exactChild) {
+      const child = seen.get(at.exactChild);
+      if (child && !child.literal) {
+        child.dir = rules.join(at.dir, parts[at.depth]!);
+        child.literal = true;
+      }
+    }
+    const { leaf: listing, dir, literal: literalParent } = at;
+    if (!listing) continue;
     if (!literal) recognizedParent = true;
     // Select at most max names from this listing. Only these need absolute paths. Keeping the
     // best by full-fragment tier AND name makes the cutoff independent of filesystem order.
@@ -204,40 +269,6 @@ export async function searchKnown(
     for (const { name, tier } of best) tiers[tier]!.push(rules.join(dir, name));
   }
 
-  // A stale mounted workspace must not hold up hits from responsive disks. Pending reads still
-  // belong to the machine's cache; the next keystroke joins them rather than starting more.
-  let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<void>((resolve) => {
-    timer = setTimeout(
-      () => {
-        truncated = true;
-        stopped = true;
-        resolve();
-      },
-      Math.max(0, expiresAt - performance.now()),
-    );
-  });
-  try {
-    // Each worker can follow a whole typed path. Independent workers let a responsive root
-    // descend without waiting for an earlier read on a slow mount.
-    let cursor = 0;
-    const cost = parts.length - roots[0]!.depth + 1;
-    async function worker() {
-      while (cursor < roots.length) {
-        if (stopped) return;
-        const { dir, depth, literal } = roots[cursor++]!;
-        await inspect(dir, depth, literal);
-      }
-    }
-    const workers = Math.min(roots.length, Math.floor(MAX_KNOWN_READS / cost));
-    await Promise.race([
-      Promise.all(Array.from({ length: workers }, worker)),
-      deadline,
-    ]);
-  } finally {
-    stopped = true;
-    clearTimeout(timer);
-  }
   const paths = tiers.flatMap((tier) => tier.sort());
   if (!paths.length && !recognizedParent && !truncated) return undefined;
   return {

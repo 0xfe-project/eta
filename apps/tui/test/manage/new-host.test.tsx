@@ -259,6 +259,33 @@ describe("/new, searching", () => {
     );
   }, 60_000);
 
+  it("keeps a highlighted typed home path when its machine result replaces it", async () => {
+    const { w, work } = await placesWorld();
+    await w.agent("Ada");
+    const r = await w.showHome();
+    await w.agentsArrived(1);
+    await enter(r, "/new");
+    await way(r, "Search directories");
+    const held = w.holdOn("places.search");
+    const path = tilde("work/lib");
+    await r.type(path);
+    await held.asked;
+    await r.press(KEYS.down); // The typed path is the only row.
+    expect(cursorRow(r)).toBe(`Open ${path}`);
+    held.release();
+    await screenShows(r, (screen) => !screen.includes(`Open ${path}`));
+    expect(cursorRow(r)).toBe(path);
+    await r.press(KEYS.enter);
+    await until(
+      () => askedStarting(w.wire, "projects.create").length > 0,
+      10_000,
+      "the project",
+    );
+    expect(askedStarting(w.wire, "projects.create")[0]?.args.path).toBe(
+      join(work, "lib"),
+    );
+  }, 60_000);
+
   it("lists the projects first, and starts in the one chosen with the only agent", async () => {
     const { w, proj } = await placesWorld();
     const ada = await w.agent("Ada");

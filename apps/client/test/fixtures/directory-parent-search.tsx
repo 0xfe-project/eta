@@ -73,6 +73,7 @@ function Fixture() {
   }));
   const results: Record<string, PlaceMatch[]> = {
     app: [match("/srv/app")],
+    "~/app": [match("/srv/app"), match(`${home}/app`)],
     "open-source/": [match(`${home}/open-source/weapp-older`)],
     "open-source/weapp-": [match(`${home}/open-source/weapp-obsolete`)],
     "open-source/weapp-v": [

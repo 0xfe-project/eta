@@ -27,6 +27,7 @@ import {
   setMachines,
   setQuery,
   setShowHidden,
+  TYPED_PATH_KEY,
 } from "../src";
 
 const primary: FlowMachine = {
@@ -151,6 +152,23 @@ describe("suggestions", () => {
     ).toEqual({ kind: "found", place: one });
   });
 
+  it("ranks a qualified native path even when the home abbreviation hides its parent", () => {
+    const exact = ref("/home/work/api", "~/api");
+    const prefix = ref("/srv/work/api-old");
+    const fuzzy = ref("/home/work/not-work/archives", "~/not-work/archives");
+    expect(
+      buildSuggestions({
+        query: "work/api",
+        flavor: "posix",
+        recent: [prefix, fuzzy],
+        found: [exact],
+      }),
+    ).toEqual([
+      { kind: "found", place: exact },
+      { kind: "recent", place: prefix },
+    ]);
+  });
+
   it("lists only direct children for a trailing relative separator, even with noisy machine results", () => {
     const child = ref("/work/src/playground");
     const hiddenHome = ref("/home/src/tools", "~/tools");
@@ -188,6 +206,14 @@ describe("suggestions", () => {
         }),
       ).toEqual([{ kind: "found", place: child }]);
     }
+    expect(
+      buildSuggestions({
+        query: "nas/",
+        flavor: "win32",
+        recent: [root],
+        found: [root, child],
+      }),
+    ).toEqual([]);
     const query = "\\\\nas\\share\\";
     expect(
       buildSuggestions({
@@ -251,6 +277,37 @@ describe("suggestions", () => {
     expect(win.map((s) => s.kind)).toEqual(["found"]);
     expect(foldsCase("linux", "posix")).toBe(false);
     expect(foldsCase(undefined, "win32")).toBe(true);
+  });
+
+  it("resolves a typed selection to one native spelling, not a different case sibling", () => {
+    const exact = ref("/home/user/repo", "~/repo");
+    const upper = ref("/home/user/Repo", "~/Repo");
+    const input = {
+      flavor: "posix" as const,
+      os: "darwin",
+      home: "/home/user",
+      recent: [],
+      found: [upper, exact],
+    };
+    expect(buildSuggestions({ ...input, query: "~/repo/" })).toEqual([
+      { kind: "found", place: exact, alternateKey: TYPED_PATH_KEY },
+      { kind: "found", place: upper },
+    ]);
+    expect(buildSuggestions({ ...input, query: "~/REPO" })).toEqual([
+      { kind: "typed", path: "~/REPO" },
+      { kind: "found", place: upper },
+      { kind: "found", place: exact },
+    ]);
+    const win = ref("D:\\Home\\User\\Repo");
+    expect(
+      buildSuggestions({
+        query: "~\\repo/",
+        home: "d:\\home\\user",
+        flavor: "win32",
+        recent: [],
+        found: [win],
+      }),
+    ).toEqual([{ kind: "found", place: win, alternateKey: TYPED_PATH_KEY }]);
   });
 
   it("matches what a person sees, not the home's own name", () => {

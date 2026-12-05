@@ -59,6 +59,24 @@ for (const navigation of ["keyboard", "hover"] as const) {
   });
 }
 
+test("Enter keeps an explicitly highlighted home path when the machine lists it", async () => {
+  const app = await open("./fixtures/directory-parent-search.tsx", {
+    width: 1024,
+    height: 768,
+    locale: "en-US",
+    platform: "macos",
+  });
+  await app.press("label:New directory");
+  await app.type("label:Directory field", "~/app");
+  await app.hover("label:~/app");
+  await app.waitFor("label:Reply: ~/app");
+  await app.press("label:Reply: ~/app");
+  await app.waitUntil(() => app.texts().includes("/home/user/app"));
+  expect(app.shows("text:Open this path")).toBe(false);
+  await app.keyboard.press("enter");
+  await app.waitFor("text:Chosen parent: /home/user/app");
+});
+
 test("Enter cannot take a replacement for a directory that disappeared", async () => {
   const app = await open("./fixtures/directory-parent-search.tsx", {
     width: 1024,

@@ -121,7 +121,11 @@ export class Places {
   readonly #capabilitiesMs: number;
   /** What each directory held, for a moment (`lru-cache`, bounded by count and age). */
   readonly #listings: LRUCache<string, FsEntry[], string>;
-  readonly #knownListings: LRUCache<string, KnownListing | false, string>;
+  readonly #knownListings: LRUCache<string, KnownListing | false>;
+  readonly #pendingListings = new Map<
+    string,
+    Promise<KnownListing | false | undefined>
+  >();
   #activeSearchIO = 0;
   readonly #pendingGit = new Map<string, Promise<boolean | undefined>>();
   /** The home's directories as the last walk found them, for the next keystrokes' searches. */
@@ -153,27 +157,6 @@ export class Places {
       ttl: SEARCH_LIMITS.cacheMs,
       perf: { now: () => this.#now() },
       ttlResolution: 0,
-      ignoreFetchAbort: true,
-      fetchMethod: async (_key, _stale, { context: path }) => {
-        if (this.#activeSearchIO >= MAX_KNOWN_READS) return undefined;
-        this.#activeSearchIO++;
-        try {
-          const cap = SEARCH_LIMITS.maxScanned;
-          const entries = await this.#fs.list(path, cap + 1);
-          const names: string[] = [];
-          for (let i = 0; i < entries.length && i < cap; i++) {
-            const entry = entries[i]!;
-            if (entry.kind === "directory" && !this.#skipped(entry.name))
-              names.push(entry.name);
-          }
-          return { names, truncated: entries.length > cap };
-        } catch {
-          // Stale or inaccessible hints are normal. Don't probe them on every keystroke.
-          return false;
-        } finally {
-          this.#activeSearchIO--;
-        }
-      },
     });
     this.#walks = new LRUCache({
       max: 4,
@@ -184,6 +167,54 @@ export class Places {
       fetchMethod: () => this.#walk(),
     });
     this.#capabilitiesMs = options.capabilitiesMs ?? 30_000;
+  }
+
+  async #knownListing(
+    path: string,
+    deadline: number,
+  ): Promise<KnownListing | false | undefined> {
+    const key = this.rules.key(path);
+    const cached = this.#knownListings.get(key);
+    if (cached !== undefined) return cached;
+    const pending = this.#pendingListings.get(key);
+    if (pending !== undefined) return pending;
+    if (this.#activeSearchIO >= MAX_KNOWN_READS) return undefined;
+
+    this.#activeSearchIO++;
+    const read = this.#readKnownListing(path);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<undefined>((resolve) => {
+      timer = setTimeout(resolve, deadline - performance.now(), undefined);
+    });
+    // Every keystroke joins this same bounded answer, never the potentially unending read.
+    const answer = Promise.race([read, expired]);
+    this.#pendingListings.set(key, answer);
+    void read.then((listing) => {
+      this.#activeSearchIO--;
+      clearTimeout(timer);
+      // A create may have invalidated (and even re-read) this directory meanwhile.
+      if (this.#pendingListings.get(key) !== answer) return;
+      this.#pendingListings.delete(key);
+      this.#knownListings.set(key, listing);
+    });
+    return answer;
+  }
+
+  async #readKnownListing(path: string): Promise<KnownListing | false> {
+    try {
+      const cap = SEARCH_LIMITS.maxScanned;
+      const entries = await this.#fs.list(path, cap + 1);
+      const names: string[] = [];
+      for (let i = 0; i < entries.length && i < cap; i++) {
+        const entry = entries[i]!;
+        if (entry.kind === "directory" && !this.#skipped(entry.name))
+          names.push(entry.name);
+      }
+      return { names, truncated: entries.length > cap };
+    } catch {
+      // Stale or inaccessible hints are normal. Don't probe them on every keystroke.
+      return false;
+    }
   }
 
   get flavor(): PathFlavor {
@@ -362,6 +393,7 @@ export class Places {
     )
       return { query, matches: [], truncated: false };
     const q = this.flavor === "win32" ? typed.replaceAll("\\", "/") : typed;
+
     if (knownDirs?.length) {
       const deadline = performance.now() + KNOWN_WAIT_MS;
       const found = await searchKnown(
@@ -370,8 +402,7 @@ export class Places {
         knownDirs,
         max,
         (name) => this.#skipped(name),
-        (dir) =>
-          this.#knownListings.fetch(this.rules.key(dir), { context: dir }),
+        (dir) => this.#knownListing(dir, deadline),
         deadline,
       );
       if (found !== undefined) {
@@ -663,14 +694,23 @@ export class Places {
     const parent = await this.directory(parentRaw);
     const path = this.rules.join(parent, name);
     await this.#fs.mkdir(path);
-    this.#invalidateParent(parent);
+    this.#invalidateCreated(parent, path);
     return this.ref(path);
   }
 
-  #invalidateParent(parent: string): void {
-    const key = this.rules.key(parent);
-    this.#listings.delete(key);
-    this.#knownListings.delete(key);
+  #invalidateCreated(parent: string, target: string): void {
+    const parentKey = this.rules.key(parent);
+    const targetKey = this.rules.key(target);
+    this.#listings.delete(parentKey);
+    this.#listings.delete(targetKey);
+    // A clone can populate an entire tree that speculative listings previously saw as missing.
+    const below = targetKey + pathModule(this.flavor).sep;
+    for (const cache of [this.#knownListings, this.#pendingListings]) {
+      cache.delete(parentKey);
+      for (const key of cache.keys()) {
+        if (key === targetKey || key.startsWith(below)) cache.delete(key);
+      }
+    }
     this.#walks.clear();
   }
 
@@ -785,7 +825,7 @@ export class Places {
         ? {}
         : { onProgress: options.onProgress }),
     });
-    this.#invalidateParent(parent);
+    this.#invalidateCreated(parent, target);
     return this.ref(target);
   }
 

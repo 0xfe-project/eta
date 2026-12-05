@@ -239,8 +239,10 @@ export function setActive(state: FlowState, activeKey: string): FlowState {
   return updateCurrent(state, (page) => ({ ...page, activeKey }));
 }
 
-interface SelectableRow {
+export interface SelectableRow {
   key: string;
+  /** An earlier identity that chose the same target, e.g. its path as typed before lookup. */
+  alternateKey?: string | undefined;
   disabled?: boolean;
 }
 
@@ -251,7 +253,10 @@ export function activeRowIndex(
 ): number {
   return rows.findIndex(
     (row) =>
-      !row.disabled && (page.activeKey === null || row.key === page.activeKey),
+      !row.disabled &&
+      (page.activeKey === null ||
+        row.key === page.activeKey ||
+        row.alternateKey === page.activeKey),
   );
 }
 
