@@ -119,6 +119,7 @@ export const connectionMessages = {
   ],
   hostRenameLabel: ["Host name", "主机名称"],
   hostRenameTitle: ["Rename {{name}}", "重命名 {{name}}"],
+  hostVersion: ["Version {{version}}", "版本 {{version}}"],
   hostsHint: [
     "Switch between saved Eta hosts or connect to a new host on this device.",
     "在此设备上切换已保存的 Eta 主机，或连接新主机。",

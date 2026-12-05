@@ -2082,6 +2082,12 @@ describe("captain controls", () => {
     const project = await w.project();
     const group = await w.group(project.id, [ada.id], "blocked-then-stalled");
     await w.watch(group.id);
+    // Held as in the test above: a tick the reply asks for 150 ms later would file it as an
+    // `assignment_settled` review at the sequence this test rewinds to, which suppresses the stall.
+    vi.spyOn(w.host.product.captainSupervisor, "requestTick").mockReturnValue(
+      undefined,
+    );
+    w.host.product.captainSupervisor.tick();
     const assigned = await w.host.product.captain.assign({
       conversationId: group.id,
       text: "Ada, inspect it.",

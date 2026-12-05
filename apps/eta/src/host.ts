@@ -530,6 +530,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
       configPath: join(options.dataDir, "config.json"),
       port: options.port,
       hostname,
+      build: VERSION,
       // The product's pages (artifacts) first; they answer for their own paths, found or not.
       fetch: async (request) =>
         (await product.fetch(request)) ?? (await web(request)),
