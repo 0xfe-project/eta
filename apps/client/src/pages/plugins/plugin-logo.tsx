@@ -117,9 +117,14 @@ export async function primeLogos(
   const entries = [...fresh.values()];
   const batchOf = async (batch: LogoAsk[]): Promise<void> => {
     const answer = await host
-      .call<PluginLogosCachedResult>("plugins", "logosCached", {
-        entries: batch,
-      })
+      .call<PluginLogosCachedResult>(
+        "plugins",
+        "logosCached",
+        {
+          entries: batch,
+        },
+        { silent: true },
+      )
       .catch(() => undefined);
     if (
       !answer ||
@@ -221,6 +226,7 @@ export function PluginLogo(props: {
               : repo
                 ? { ...repo, homepage: props.homepage ?? null }
                 : { homepage: at },
+          { silent: true },
         );
       (repo || props.composio ? turn(ask) : ask())
         .then((logo) => {

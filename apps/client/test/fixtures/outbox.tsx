@@ -6,7 +6,8 @@ import type {
   MessageView,
 } from "@eta/client-contracts";
 import type { Layout } from "../../src/components";
-import { mount, View, windowSize } from "nsh";
+import { WireError } from "@eta/client-contracts/wire";
+import { mount, signal, Text, View, windowSize } from "nsh";
 import { Button } from "../../src/components";
 import { Conversation } from "../../src/pages/chat/conversation";
 import { resumeComposerOutbox } from "../../src/pages/chat/composer-draft";
@@ -57,6 +58,9 @@ function Fixture() {
   let pause: Promise<void> | undefined;
   let answer: (() => void) | undefined;
   let failing = false;
+  const sendAttempts = signal(0);
+  let wireFailureMode: "none" | "once" | "recoverOnce" | "always" | "server" =
+    "none";
   const rowOf = (
     id: string,
     author: MessageView["author"],
@@ -118,8 +122,23 @@ function Fixture() {
   host.call = async <T,>(_target: string, action: string, raw?: unknown) => {
     const args = raw as Record<string, unknown> | undefined;
     if (action !== "send") return undefined as T;
+    sendAttempts.update((count) => count + 1);
     if (pause) await pause;
     if (failing) throw new Error("the host went away");
+    if (wireFailureMode === "once") {
+      wireFailureMode = "recoverOnce";
+      host.state.update((state) => ({ ...state, status: "reconnecting" }));
+      throw new WireError("disconnected", "connection closed");
+    }
+    if (wireFailureMode === "recoverOnce") {
+      wireFailureMode = "none";
+      host.state.update((state) => ({ ...state, status: "open" }));
+    } else if (wireFailureMode === "always") {
+      host.state.update((state) => ({ ...state, status: "reconnecting" }));
+      throw new WireError("disconnected", "connection closed");
+    } else if (wireFailureMode === "server") {
+      throw new WireError("server", "rejected");
+    }
     const id = String(args!.clientId);
     const row = rowOf(id, "user", String(args!.text), {
       woke: ["ada"],
@@ -162,7 +181,27 @@ function Fixture() {
           />
           <Button label="Answer" onPress={() => answer?.()} />
           <Button label="Fail sends" onPress={() => (failing = true)} />
-          <Button label="Heal sends" onPress={() => (failing = false)} />
+          <Button
+            label="Fail wire once"
+            onPress={() => (wireFailureMode = "once")}
+          />
+          <Button
+            label="Fail wire"
+            onPress={() => (wireFailureMode = "always")}
+          />
+          <Button
+            label="Fail server"
+            onPress={() => (wireFailureMode = "server")}
+          />
+          <Button
+            label="Heal sends"
+            onPress={() => {
+              failing = false;
+              wireFailureMode = "none";
+            }}
+          />
+          <Text>{`Disconnected ${host.disconnected() ? "yes" : "no"}`}</Text>
+          <Text>{`Send attempts ${sendAttempts()}`}</Text>
           <Button
             label="Disconnect"
             onPress={() =>

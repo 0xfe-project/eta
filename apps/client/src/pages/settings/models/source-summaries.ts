@@ -174,7 +174,7 @@ export function useSourceSummaries(visible: () => boolean) {
     timer = setTimeout(finish, timeout);
     end = finish;
     void host
-      .call("billing", "startSourceSummaries", { visitId })
+      .call("billing", "startSourceSummaries", { visitId }, { silent: true })
       .catch(() => finish(true));
   });
 

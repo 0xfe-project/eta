@@ -96,7 +96,7 @@ export async function askRuntimes(
       ...(fresh ? { fresh: true } : {}),
       ...(machineId ? { machineId } : {}),
     },
-    { timeoutMs: RUNTIMES_TIMEOUT_MS },
+    { timeoutMs: RUNTIMES_TIMEOUT_MS, silent: !fresh },
   );
   return result.runtimes;
 }

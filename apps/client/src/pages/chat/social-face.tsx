@@ -39,7 +39,12 @@ function senderProfile(
     if (platform !== "weixin")
       untracked(() => {
         host
-          .call<Profile>("channels", "senderAvatar", { channelId, senderId })
+          .call<Profile>(
+            "channels",
+            "senderAvatar",
+            { channelId, senderId },
+            { silent: true },
+          )
           .then((result) => slot.set(result))
           // The host answers nulls for what the platform did wrong; a refusal here is the host
           // being away, or the sender gone from the list. Either way the logo stays.
