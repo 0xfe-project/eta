@@ -128,6 +128,7 @@ import { transportOn } from "./machines/shell";
 import { MachineStore } from "./machines/store";
 import { mcpPlugin } from "./mcp/plugin";
 import { McpService } from "./mcp/service";
+import { CaptainNotifications } from "./notifications/notifications";
 import { notificationsPlugin } from "./notifications/plugin";
 import { MachinePlaces, wireFailure } from "./places/on-machine";
 import { placesPlugin } from "./places/plugin";
@@ -491,11 +492,18 @@ export function createProduct(options: {
   usage.prune();
 
   let captainChangeObserver: (() => void) | undefined;
+  let captainNotifications: CaptainNotifications | undefined;
 
   /** Say that product state moved, to whoever is looking at it. */
   const changed = (touched?: readonly string[] | "all"): void => {
     captainChangeObserver?.();
     if (touched !== undefined) search.wake();
+    const notificationIds =
+      touched === "all"
+        ? conversations.list().map((c) => c.id)
+        : (touched ?? []);
+    if (captainNotifications?.changed(notificationIds) && wire !== undefined)
+      wire.pushNow("notifications");
     if (wire === undefined) return;
     // `mcp` lists each agent's servers, so it moves with the agents.
     for (const target of [
@@ -1309,6 +1317,11 @@ export function createProduct(options: {
   });
   made.captain = captain;
   made.engine = engine;
+  captainNotifications = new CaptainNotifications(
+    conversations,
+    timeline,
+    () => captain.identity()?.agentId,
+  );
   inbox.onOpened((interaction) => captain.inboxOpened(interaction));
   inbox.onSettled((interaction, sourceInteractionId) =>
     captain.inboxSettled(interaction, sourceInteractionId),
@@ -2259,7 +2272,7 @@ export function createProduct(options: {
       server.mount(
         "notifications",
         notificationsPlugin(
-          { inbox, visible: questionIsVisible },
+          { inbox, captain: captainNotifications, visible: questionIsVisible },
           applied("notifications"),
         ),
       );
