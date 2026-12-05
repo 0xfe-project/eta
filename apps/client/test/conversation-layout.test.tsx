@@ -104,6 +104,35 @@ for (const [name, width, height] of sizes)
     expect(app.shows("label:Queued message: Queued words")).toBe(false);
   });
 
+for (const [name, width, height] of [
+  ["desktop", 1440, 900],
+  ["phone", 390, 844],
+] as const)
+  test(`notices for Captain wait unseen, while a channel's message and the user's stay queued (${name})`, async () => {
+    const app = await open(fixture, {
+      width,
+      height,
+      locale: "en-US",
+      urlScheme: "eta://fixture/captain-held",
+    });
+    await app.waitFor(`${messages} >> text:Make a docs group`);
+    expect(
+      app.shows(
+        `${composer} >> label:Queued message: [Telegram] Lin: is the site up?`,
+      ),
+    ).toBe(true);
+    expect(
+      app.shows(`${composer} >> label:Queued message: Also rename it`),
+    ).toBe(true);
+    // The outcome and the review are Captain's context: not in the queue, and
+    // neither they nor the replies queued under them are in the transcript.
+    const shown = app.texts().join("\n");
+    expect(shown).not.toContain("Your proposed group");
+    expect(shown).not.toContain("Task #9 stalled");
+    expect(app.shows("text:Captain review")).toBe(false);
+    expect(app.shows(`${messages} >> text:Queued`)).toBe(false);
+  });
+
 for (const [name, width, height] of sizes)
   test(`inserted via the inline popover, a message renders under the target message before the reply (${name})`, async () => {
     const app = await open(fixture, {
