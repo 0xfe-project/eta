@@ -375,14 +375,11 @@ function QuotaCardHeader(props: { title: string; plan?: string | undefined }) {
           {props.title}
         </Label>
         <If when={props.plan}>
-          <Label
-            variant="caption"
-            tone="muted"
-            lines={1}
-            style={{ flexShrink: 0, marginLeft: space[4] }}
-          >
-            {props.plan}
-          </Label>
+          <View style={{ flexShrink: 0, paddingLeft: space[4] }}>
+            <Label variant="caption" tone="muted" lines={1}>
+              {props.plan}
+            </Label>
+          </View>
         </If>
       </View>
     </View>
