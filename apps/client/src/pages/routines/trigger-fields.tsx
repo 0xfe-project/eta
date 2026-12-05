@@ -1422,6 +1422,12 @@ export function TriggerSection(props: {
                                   <View style={{ alignItems: "flex-start" }}>
                                     <Button
                                       label={uiText("clear")}
+                                      accessibilityLabel={uiText(
+                                        "triggerFieldClear",
+                                        {
+                                          title: spec().title,
+                                        },
+                                      )}
                                       tone="ghost"
                                       size={control.sm}
                                       onPress={() =>
@@ -1472,14 +1478,18 @@ export function TriggerSection(props: {
                             <If
                               when={
                                 !spec().required &&
-                                enumSelectionValue(
-                                  spec(),
-                                  props.config[spec().key],
-                                ) !== null
+                                props.config[spec().key] !== undefined &&
+                                props.config[spec().key] !== null
                               }
                             >
                               <Button
                                 label={uiText("clear")}
+                                accessibilityLabel={uiText(
+                                  "triggerFieldClear",
+                                  {
+                                    title: spec().title,
+                                  },
+                                )}
                                 tone="ghost"
                                 size={control.sm}
                                 onPress={() =>

@@ -442,8 +442,11 @@ export function validateTriggerField(
   }
   switch (field.kind) {
     case "enum":
-      if (field.required && (current === undefined || current === null)) {
-        return uiText("triggerFieldEnterValue");
+      if (current === undefined || current === null) {
+        return field.required ? uiText("triggerFieldEnterValue") : undefined;
+      }
+      if (!field.options.some((option) => Object.is(option.raw, current))) {
+        return uiText("triggerFieldInvalidChoice");
       }
       return undefined;
     case "boolean":
