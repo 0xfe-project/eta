@@ -58,6 +58,7 @@ import { ServersDialog } from "../plugins/servers-panel";
 import { pluginSetupModal } from "../settings/agents/plugins";
 import {
   askRuntimes,
+  BUILTIN_RUNTIME_LABELS,
   reasonText,
   runtimeReason,
 } from "../settings/runtimes/status";
@@ -213,15 +214,6 @@ function matchesEntry(
   return words.every((word) => haystack.includes(word));
 }
 
-const builtinRuntimeLabels: Record<string, string> = {
-  claude: "Claude Code",
-  codex: "Codex",
-  opencode: "OpenCode",
-  pi: "Pi",
-  grok: "Grok Build",
-  qwen: "Qwen Code",
-};
-
 /**
  * Agents to start from: the role cards of the bundled catalog, plugin-bundled agents, and local
  * bot definitions (file or paste), searched and filtered by category. One opens to what it owns,
@@ -375,7 +367,7 @@ export function TemplateGallery(props: TemplateGalleryProps) {
     id === "eta"
       ? uiText("etaBuiltIn")
       : (installedRuntimes()?.find((item) => item.id === id)?.label ??
-        builtinRuntimeLabels[id] ??
+        (BUILTIN_RUNTIME_LABELS as Record<string, string>)[id] ??
         id);
 
   const runtimeDisabledReason = (id: AgentRuntime) => {

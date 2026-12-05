@@ -23,26 +23,17 @@ import {
 import { control, icon, space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { follow, followSession, useHost } from "../../../services/host";
+import { BUILTIN_RUNTIME_LABELS } from "../../settings/runtimes/status";
 import { ToolOutput } from "./tool-code";
 
 /** A prompt block's or a tool's row, folded. */
 const foldRowHeight = { phone: 40, desktop: 32 } as const;
 
-/** The names the settings screen gives the external runtimes; an ACP agent goes by its id. */
-const RUNTIME_NAMES: Record<string, string> = {
-  claude: "Claude Code",
-  codex: "Codex",
-  opencode: "OpenCode",
-  pi: "Pi",
-  antigravity: "Antigravity",
-  grok: "Grok Build",
-  qwen: "Qwen Code",
-};
-
 /** A runtime's name: the settings screen's for the built-in ones, the label the user gave an ACP
  * agent (from the `acp` target), else its id. */
 function runtimeName(id: string, acp: Record<string, AcpMachineList>) {
-  if (RUNTIME_NAMES[id]) return RUNTIME_NAMES[id];
+  const builtin = (BUILTIN_RUNTIME_LABELS as Record<string, string>)[id];
+  if (builtin) return builtin;
   if (!id.startsWith("acp.")) return id;
   const label = Object.values(acp)
     .flatMap((list) => list.agents ?? [])

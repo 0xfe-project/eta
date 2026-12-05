@@ -2,8 +2,6 @@
 
 The LLM gateway lets the main node generate directly with model **subscriptions** (ChatGPT Codex, Grok) and **Google AI Studio API keys**, and shows account status and subscription quota. It and the upstream API key providers are two sources in the same model layer: providers come from `config.json`, while the gateway's models come from the accounts it is connected to.
 
-For a Qoder account without a provider API key, see [Use Qoder login for Captain](../../integrations/qoder/README.md). This optional local adapter syncs the signed-in account's enabled models into the regular picker and uses the official Qoder SDK for inference.
-
 ## Components
 
 ```text

@@ -243,7 +243,8 @@ export class DaemonNode {
     });
     this.#manager = new SessionManager({
       store: this.#store,
-      // Claude Code, Codex, OpenCode, Pi, Antigravity, Grok Build, Qwen Code: an agent on one of
+      // Claude Code, Codex, OpenCode, Pi, Antigravity, Grok Build, Qwen Code, Qoder,
+      // CodeBuddy Code, Devin, DeepSeek Harness, Factory Droid, Kimi Code: an agent on one of
       // them runs it on this machine.
       runtimes: this.#runtimes,
       // Generation is the primary's: this is a model layer that asks it.

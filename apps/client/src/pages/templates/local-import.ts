@@ -1,6 +1,7 @@
 import type { AgentRuntime, ThinkingLevel } from "@eta/client-contracts";
 import type { AgentTemplate } from "./template";
 import {
+  AGENT_RUNTIMES,
   isAgentRuntime,
   isThinkingLevel,
   THINKING_LEVELS,
@@ -839,7 +840,7 @@ function buildDraftFromRecord(
     if (typeof record.runtime !== "string" || !isAgentRuntime(record.runtime)) {
       return {
         ok: false,
-        error: `Invalid "runtime" value "${String(record.runtime)}". Use a supported runtime (e.g. eta, claude, codex, opencode, pi, grok, qwen, or acp.<slug>).`,
+        error: `Invalid "runtime" value "${String(record.runtime)}". Use a supported runtime (e.g. ${AGENT_RUNTIMES.join(", ")}, or acp.<slug>).`,
       };
     }
     runtime = record.runtime;
