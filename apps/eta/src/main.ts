@@ -44,6 +44,7 @@ import {
   databaseFailure,
   failureHint,
 } from "./database-failure";
+import { RESTART_EXIT, serveDatabaseFailure } from "./database-stopped";
 import { loadMigrations } from "./db";
 import { diagnoseCommand } from "./diagnose-command";
 import { captureConsole } from "./diagnostics/console";
@@ -61,7 +62,11 @@ import { findRunningHost, recordRunning } from "./running";
 import { listenForStop } from "./stop";
 import { upgradeCommand } from "./upgrade/command";
 import { takeDesktopShell } from "./upgrade/desktop";
-import { HOST_UNIT, hostManager } from "./upgrade/service";
+import {
+  HOST_UNIT,
+  hostManager,
+  runByInstalledService,
+} from "./upgrade/service";
 import { VERSION, VERSION_JSON, VERSION_LINE } from "./version";
 import { webFetchCommand } from "./web/command";
 
@@ -343,10 +348,46 @@ try {
     console.error(`eta-host: ${failureHint(failure)}`);
     // The last line, for whoever started the host.
     console.error(failure.statusLine(hostProgram(), hostArgv()));
-    // It stopped on purpose: the next start does not take it for a crash.
-    diagnostics.end();
-    diagnostics.close();
-    process.exit(DATABASE_EXIT);
+    /** It stopped on purpose: the next start does not take it for a crash. */
+    const leave = (code: number): never => {
+      diagnostics.end();
+      diagnostics.close();
+      process.exit(code);
+    };
+    // Nobody reads that line from a host its service runs, and the service would only start it
+    // again: it stays on its port and says why to whoever connects (`database-stopped.ts`).
+    if (
+      port === 0 ||
+      stopAsked !== undefined ||
+      !(await runByInstalledService())
+    )
+      leave(DATABASE_EXIT);
+    try {
+      serveDatabaseFailure({
+        dataDir,
+        hostname: listen,
+        port,
+        tokenFile:
+          tokenFileFlag === undefined ? undefined : resolve(tokenFileFlag),
+        exposed: tailscaleServe || tunnel !== undefined,
+        allowOrigins: allowOriginFlag ?? [],
+        failure,
+        program: hostProgram(),
+        // Non-zero, so the service starts the host again, on the database as it is now.
+        onChanged: () => leave(RESTART_EXIT),
+      });
+    } catch {
+      // The port is taken: nothing to stay for.
+      leave(DATABASE_EXIT);
+    }
+    console.error(
+      `eta-host: staying on ${listen}:${port} to say so, until the database file changes`,
+    );
+    const stop = (): never => leave(0);
+    process.off("SIGINT", askToStop).on("SIGINT", stop);
+    process.off("SIGTERM", askToStop).on("SIGTERM", stop);
+    // Never settles: what follows is the host that started.
+    host = await new Promise<never>(() => {});
   }
   const message =
     error instanceof Error

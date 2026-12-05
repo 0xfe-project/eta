@@ -55,6 +55,35 @@ export interface UsageEntry {
   status: "ok" | "error" | "aborted";
   /** The provider's own words, when it failed. */
   error: string | null;
+  /** The task and run this was for, when it was a task's run. */
+  taskId?: string | null;
+  runId?: string | null;
+  /** Which road it came by (`0072-usage-sources.sql`); `model` when not said. */
+  source?: UsageSource;
+  /** What an adopted row was, so adopting it again is a no-op. */
+  ref?: string | null;
+}
+
+/**
+ * `model`: eta's own loop, counted per request where it goes out. `transcript`: an external
+ * runtime's assistant message, counted when its run ends. `task_usage`: adopted from `task_usage`.
+ */
+type UsageSource = "model" | "transcript" | "task_usage";
+
+/** One `task_usage` row to adopt, with whose it was (`adoptTaskUsage`). */
+export interface AdoptableRow {
+  id: number;
+  at: number;
+  runId: string;
+  taskId: string;
+  sessionId: string;
+  provider: string;
+  model: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  reasoning: number;
 }
 
 /** The sums a read asks of a group of rows. */
@@ -120,12 +149,92 @@ export class UsageStore {
 
   /** Count one generation. Rows past the retention are dropped at most once a day, as it goes. */
   record(entry: UsageEntry): void {
+    this.#insert(entry);
+    if (this.#now() - this.#prunedAt >= DAY_MS) this.prune();
+  }
+
+  /** Count several at once (a run's transcript): all of them, or none. */
+  recordAll(entries: readonly UsageEntry[]): void {
+    if (entries.length === 0) return;
+    this.#db.transaction(() => {
+      for (const entry of entries) this.#insert(entry);
+    })();
+    if (this.#now() - this.#prunedAt >= DAY_MS) this.prune();
+  }
+
+  /**
+   * The `task_usage` rows of external runtimes (`transcript`, and `journal` from the one-time
+   * backfill) that this table has not counted, inside the retention window: what runs on Claude
+   * Code, Codex or an ACP agent used before this table took transcripts.
+   *
+   * Deduplication: a run that has any `transcript` row here was counted live, so none of its
+   * `task_usage` rows are taken (they are the same messages); and each adopted row carries
+   * `ref = task_usage:<id>` under a unique index, so asking again adopts nothing twice. Rows of
+   * eta's own loop (`model`, and `usage` from the backfill) are never taken: they were made from
+   * this table's own rows, or alongside them by the same `generated` call.
+   */
+  adoptable(): AdoptableRow[] {
+    return this.#db
+      .query<AdoptableRow, [number]>(
+        `SELECT tu.id, tu.at, tu.run_id AS runId, r.task_id AS taskId,
+                COALESCE(r.session_id, '') AS sessionId, tu.provider, tu.model,
+                COALESCE(tu.input, 0) AS input, COALESCE(tu.output, 0) AS output,
+                COALESCE(tu.cache_read, 0) AS cacheRead,
+                COALESCE(tu.cache_write, 0) AS cacheWrite,
+                COALESCE(tu.reasoning, 0) AS reasoning
+           FROM task_usage tu JOIN task_run r ON r.id = tu.run_id
+          WHERE tu.source IN ('transcript', 'journal') AND tu.at >= ?
+            AND NOT EXISTS (
+              SELECT 1 FROM usage u WHERE u.run_id = tu.run_id AND u.source = 'transcript')
+            AND NOT EXISTS (SELECT 1 FROM usage u WHERE u.ref = 'task_usage:' || tu.id)
+          ORDER BY tu.at, tu.id`,
+      )
+      .all(this.#now() - WINDOW_MS["30d"]);
+  }
+
+  /** Count adopted rows; one already adopted is skipped. Returns how many were new. */
+  adopt(entries: readonly UsageEntry[]): number {
+    let added = 0;
+    const insert = this.#db.query(
+      `INSERT OR IGNORE INTO usage
+         (at, session_id, agent_id, routine_id, conversation_id, provider, model, input, output,
+          cache_read, cache_write, reasoning, total, cost, status, error, task_id, run_id, source, ref)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'task_usage', ?)`,
+    );
+    this.#db.transaction(() => {
+      for (const entry of entries)
+        added += insert.run(
+          entry.at,
+          entry.sessionId,
+          entry.agentId,
+          entry.routineId,
+          entry.conversationId,
+          entry.provider,
+          entry.model,
+          entry.input,
+          entry.output,
+          entry.cacheRead,
+          entry.cacheWrite,
+          entry.reasoning,
+          entry.total,
+          entry.cost,
+          entry.status,
+          entry.error,
+          entry.taskId ?? null,
+          entry.runId ?? null,
+          entry.ref ?? null,
+        ).changes;
+    })();
+    return added;
+  }
+
+  #insert(entry: UsageEntry): void {
     this.#db
       .query(
         `INSERT INTO usage
            (at, session_id, agent_id, routine_id, conversation_id, provider, model, input, output, cache_read,
-            cache_write, reasoning, total, cost, status, error)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            cache_write, reasoning, total, cost, status, error, task_id, run_id, source, ref)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         entry.at,
@@ -144,8 +253,11 @@ export class UsageStore {
         entry.cost,
         entry.status,
         entry.error,
+        entry.taskId ?? null,
+        entry.runId ?? null,
+        entry.source ?? "model",
+        entry.ref ?? null,
       );
-    if (this.#now() - this.#prunedAt >= DAY_MS) this.prune();
   }
 
   /** Drop what is older than the retention. Returns how many rows went. */

@@ -513,7 +513,7 @@ describe("the host's build", () => {
     expect(state().build).toBe("0.5.0");
 
     last().events.close();
-    vi.advanceTimersByTime(100);
+    fakeTimers.advance(100);
     last().events.open();
     last().receive(hello());
     expect(state().build).toBeUndefined();

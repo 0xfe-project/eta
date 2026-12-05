@@ -15,6 +15,7 @@ import type {
   BoardTaskDetail,
   BoardTaskView,
   TaskUsageView,
+  UsageQueryResult,
 } from "@eta/client-contracts";
 import type { Request } from "./support/models";
 import type { World } from "./support/world";
@@ -29,6 +30,8 @@ import {
   openDatabase,
 } from "../src/db";
 import { TaskUsageStore } from "../src/tasks/usage";
+import { transcriptEntries } from "../src/usage/recorder";
+import { UsageStore } from "../src/usage/store";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
 import { call, gate, say, scriptedModels } from "./support/models";
@@ -698,5 +701,230 @@ describe("the runs from before usage was counted per run", () => {
         .all()
         .every((row) => row.usage_counted === "backfill"),
     ).toBe(true);
+  });
+});
+
+/**
+ * The Usage page's one table (#685): every road a model request takes is a row of `usage`, and
+ * each request is counted there once.
+ */
+describe("the usage table, whichever runtime and whatever for", () => {
+  const usageRows = (w: World) =>
+    w.host.db
+      .query(
+        "SELECT agent_id, conversation_id, task_id, run_id, provider, input, output, cache_read, cache_write, reasoning, total, source, ref FROM usage ORDER BY id",
+      )
+      .all() as Record<string, unknown>[];
+  const told = (tokens: object) => `[usage:${JSON.stringify(tokens)}]`;
+  const ACP_TOKENS = {
+    totalTokens: 1_390,
+    inputTokens: 1_000,
+    outputTokens: 120,
+    thoughtTokens: 40,
+    cachedReadTokens: 200,
+    cachedWriteTokens: 30,
+  };
+
+  async function acp() {
+    const { models } = scriptedModels(() => say("ok"));
+    const w = await world({ models });
+    const fake = fakeAgent("fake");
+    await w.client.call("acp", "save", { agent: fake.config });
+    const ace = await w.agent("Ace", { runtime: "acp.fake" });
+    const project = await w.project();
+    const group = await w.group(project.id, [ace.id], "plan");
+    await w.watch(group.id);
+    return { w, ace, group };
+  }
+
+  it("has a reply of an external runtime in a group chat, for its agent and conversation", async () => {
+    const { w, ace, group } = await acp();
+    const sent = await w.send(group.id, `Answer, then say ${told(ACP_TOKENS)}`);
+    await w.settled(group.id, sent.replies[0]!.id);
+    await until(() => usageRows(w).length === 1);
+    expect(usageRows(w)).toEqual([
+      expect.objectContaining({
+        agent_id: ace.id,
+        conversation_id: group.id,
+        task_id: null,
+        run_id: null,
+        provider: "acp.fake",
+        input: 1_000,
+        output: 160,
+        cache_read: 200,
+        cache_write: 30,
+        reasoning: 40,
+        total: 1_390,
+        source: "transcript",
+      }),
+    ]);
+    const report = (await w.client.call("usage", "query", {
+      window: "24h",
+    })) as UsageQueryResult;
+    expect(report.totals).toMatchObject({ requests: 1, total: 1_390 });
+    expect(report.agents).toEqual([
+      expect.objectContaining({ agentId: ace.id, requests: 1, total: 1_390 }),
+    ]);
+    expect(report.providers.map((p) => p.provider)).toEqual(["acp.fake"]);
+  });
+
+  it("has an external runtime's task run once, beside the task's own count, and a reply that said nothing not at all", async () => {
+    const { w, ace, group } = await acp();
+    const task = w.host.product.board.create(
+      {
+        title: "Told",
+        description: `Work, then say ${told(ACP_TOKENS)}`,
+        status: "todo",
+        conversationId: group.id,
+        workspace: "local",
+      },
+      { kind: "agent", agentId: ace.id },
+    );
+    const silent = await w.send(group.id, "Answer, then say [usage:none]");
+    await w.settled(group.id, silent.replies[0]!.id);
+    await until(() => ended(w, task.id, 1));
+    const run = w.host.product.board.detail(task.id)!.runs[0]!;
+    await until(() => usageRows(w).length === 1);
+    expect(usageRows(w)[0]).toMatchObject({
+      agent_id: ace.id,
+      conversation_id: group.id,
+      task_id: task.id,
+      run_id: run.id,
+      total: 1_390,
+      source: "transcript",
+    });
+    // The task's panel counts it too, in its own table; the Usage page counts it once.
+    expect((await usageOf(w, task.id)).totals.tokens?.total).toBe(1_390);
+    const report = (await w.client.call("usage", "query", {
+      window: "24h",
+    })) as UsageQueryResult;
+    expect(report.totals).toMatchObject({ requests: 1, total: 1_390 });
+    // Nothing of a live-counted run is adopted again.
+    expect(new UsageStore(w.host.db).adoptable()).toEqual([]);
+  });
+
+  it("has a task run on eta's own loop once: its requests, with the task and run, never adopted from task_usage", async () => {
+    const r = await room((request) =>
+      request.lastRole === "toolResult"
+        ? billed(say("done"), {
+            provider: "beta",
+            model: "b1",
+            input: 200,
+            output: 20,
+          })
+        : billed(call("finish_task", { summary: "ok" }), {
+            provider: "acme",
+            model: "a1",
+            input: 100,
+            output: 10,
+          }),
+    );
+    const task = r.make("Count");
+    await until(() => ended(r.w, task.id, 1));
+    const run = r.w.host.product.board.detail(task.id)!.runs[0]!;
+    const mine = usageRows(r.w).filter((row) => row.task_id === task.id);
+    expect(scripted(mine as { provider: string }[])).toEqual([
+      expect.objectContaining({
+        run_id: run.id,
+        provider: "acme",
+        total: 110,
+        source: "model",
+      }),
+      expect.objectContaining({
+        run_id: run.id,
+        provider: "beta",
+        total: 220,
+        source: "model",
+      }),
+    ]);
+    expect((await usageOf(r.w, task.id)).totals.tokens?.total).toBe(330);
+    expect(new UsageStore(r.w.host.db).adoptable()).toEqual([]);
+  });
+});
+
+describe("the task runs counted only in task_usage before the usage table took transcripts", () => {
+  it("are adopted once, an external runtime's only, and a run counted live is not adopted again", async () => {
+    const dir = await tempDir();
+    const db = openDatabase(databasePath(join(dir, "eta.sqlite")));
+    applyMigrations(db, loadMigrations());
+    const now = Date.now();
+    db.query(
+      "INSERT INTO task (id, title, status, created_at, updated_at) VALUES ('t1', 'Old', 'in_review', ?, ?)",
+    ).run(now, now);
+    const run = db.query(
+      `INSERT INTO task_run (id, task_id, status, session_id, created_at, started_at, finished_at, usage_counted)
+       VALUES (?, 't1', 'completed', ?, ?, ?, ?, 'live')`,
+    );
+    run.run("r-claude", "s-claude", now - 900, now - 900, now - 800);
+    run.run("r-eta", "s-eta", now - 700, now - 700, now - 600);
+    run.run("r-live", "s-live", now - 500, now - 500, now - 400);
+    run.run(
+      "r-old",
+      "s-old",
+      now - 40 * 86_400_000,
+      now - 40 * 86_400_000,
+      now,
+    );
+    const counted = db.query(
+      `INSERT INTO task_usage (run_id, at, provider, model, input, output, cache_read, cache_write, reasoning, source)
+       VALUES (?, ?, ?, 'm', ?, ?, 0, 0, NULL, ?)`,
+    );
+    counted.run("r-claude", now - 850, "claude", 900, 60, "transcript");
+    counted.run("r-claude", now - 840, "claude", 0, 0, "transcript");
+    counted.run("r-eta", now - 650, "acme", 100, 10, "model");
+    counted.run("r-live", now - 450, "codex", 50, 5, "transcript");
+    counted.run("r-old", now - 40 * 86_400_000, "claude", 7, 7, "transcript");
+    // eta's own loop: its request is already a usage row; r-live's transcript was counted live.
+    const used = db.query(
+      `INSERT INTO usage (at, session_id, provider, model, input, output, total, status, run_id, task_id, source)
+       VALUES (?, ?, ?, 'm', ?, ?, ?, 'ok', ?, 't1', ?)`,
+    );
+    used.run(now - 650, "s-eta", "acme", 100, 10, 110, "r-eta", "model");
+    used.run(now - 450, "s-live", "codex", 50, 5, 55, "r-live", "transcript");
+
+    const store = new UsageStore(db);
+    const adoptable = store.adoptable();
+    // r-claude's two rows (the zero one is dropped when it is made a row); nothing of r-eta
+    // (eta's own loop), r-live (counted live) or r-old (past the retention).
+    expect(adoptable.map((row) => [row.runId, row.input])).toEqual([
+      ["r-claude", 900],
+      ["r-claude", 0],
+    ]);
+    const entries = adoptable.flatMap((row) =>
+      transcriptEntries(
+        {
+          sessionId: row.sessionId,
+          agentId: "ada",
+          conversationId: null,
+          routineId: null,
+          taskId: row.taskId,
+          runId: row.runId,
+        },
+        [
+          {
+            at: row.at,
+            provider: row.provider,
+            model: row.model,
+            tokens: {
+              input: row.input,
+              output: row.output,
+              cacheRead: row.cacheRead,
+              cacheWrite: row.cacheWrite,
+            },
+          },
+        ],
+      ).map((entry) => ({ ...entry, ref: `task_usage:${row.id}` })),
+    );
+    expect(store.adopt(entries)).toBe(1);
+    // Asked again: nothing left, and the same rows again are ignored by their `ref`.
+    expect(store.adopt(entries)).toBe(0);
+    const report = store.query({ window: "24h" });
+    expect(report.totals).toMatchObject({ requests: 3, total: 960 + 110 + 55 });
+    expect(report.providers.map((p) => [p.provider, p.requests])).toEqual([
+      ["claude", 1],
+      ["acme", 1],
+      ["codex", 1],
+    ]);
+    db.close();
   });
 });

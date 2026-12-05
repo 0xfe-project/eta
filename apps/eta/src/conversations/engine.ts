@@ -33,7 +33,7 @@ import type { ChannelFile } from "../channels/adapter";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { AttachmentRecord, AttachmentStore } from "./attachments";
-import type { SessionHandle, SessionPlace } from "./places";
+import type { RunUsageSink, SessionHandle, SessionPlace } from "./places";
 import type { ConversationPolicies } from "./policy";
 import type { ConversationRecord, ConversationStore } from "./store";
 import type { Timeline } from "./timeline";
@@ -143,6 +143,8 @@ export function combineRunHooks(hooks: readonly RunHooks[]): RunHooks {
 
 export interface EngineOptions {
   runHooks?: RunHooks | undefined;
+  /** What a run of this process's sessions on an external runtime used (`places.ts`). */
+  runUsage?: RunUsageSink | undefined;
   /**
    * A file an agent sent with `send_file`, to be passed on to the chat the turn came from. Says in
    * a sentence what became of it (sent, or why not), which is the tool's result for the agent.
@@ -280,6 +282,7 @@ export class Engine {
     this.#local = new LocalPlace({
       opened: this.#opened,
       warn: options.warn,
+      usage: options.runUsage,
     });
   }
 

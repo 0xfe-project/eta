@@ -50,6 +50,23 @@ export const INSTALL_SCRIPT_PATH = "/machines/install.sh";
 export const INSTALL_DOWNLOAD_PATH = "/machines/install";
 /** Unauthenticated read-only identity probe (`GET`/`HEAD`) returning `{ hostId }`. */
 export const WELL_KNOWN_HOST_PATH = "/.well-known/eta/host";
+/**
+ * What a host that stopped at its database answers, while its service keeps it on its port.
+ * `/up` says so to anyone, with the kind alone and status 503; this path adds the host's own words
+ * and how to run it there, behind the token where the host has one.
+ */
+export const DATABASE_FAILURE_PATH = "/database-failure";
+
+/** The body of both: `detail` and `program` only from `DATABASE_FAILURE_PATH`. */
+export interface HostDatabaseFailure {
+  failure: "database";
+  /** `notadb`, `corrupt`, `migration`, `disk` or `rolledback`. */
+  kind: string;
+  detail?: string;
+  /** How to run that host from a terminal on its computer. */
+  program?: string;
+}
+
 /** Same-origin `POST` endpoint that trades a Bearer token for the session cookie (`204 No Content`). */
 export const AUTH_SESSION_PATH = "/auth/session";
 
@@ -244,6 +261,12 @@ export interface DaemonServiceParams {
   /** One of this machine's runtimes' sign-in and plan usage, as it reports them. */
   runtimeAccount: { runtime: string };
   /**
+   * Only the plan usage of one of this machine's runtimes, with the CLI's own read-only usage
+   * query: no sign-in status query, which some CLIs answer by renewing their sign-in. Absent
+   * (`null`) for a runtime that has no usage query.
+   */
+  runtimeUsage: { runtime: string };
+  /**
    * The ACP agents in this machine's own `~/.eta/acp.json`, as the settings page shows them: as
    * known now, or (`settled`) once every look under way has finished. A file that cannot be read
    * whole is an error saying so.
@@ -304,6 +327,7 @@ export interface DaemonServiceResults {
   upgrade: { ok: true } | { ok: false; reason: string };
   runtimes: { runtimes: AgentRuntimeInfo[] };
   runtimeAccount: AgentRuntimeAccount;
+  runtimeUsage: { usage: AgentRuntimeAccount["usage"] | null };
   acpList: { agents: AcpAgentView[] };
   acpSave: AcpAgentView;
   acpDelete: Record<string, never>;

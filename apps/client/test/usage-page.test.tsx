@@ -195,3 +195,42 @@ test("phone layout navigates via More -> Usage and renders mobile leaderboard", 
   expect(app.shows("text:Sort by")).toBe(true);
   expect(app.shows("text:claude-opus-4-6")).toBe(true);
 });
+
+test("subscription cards from the CLIs' own sign-ins show their windows and each problem state", async () => {
+  const { app } = await openUsage({
+    url: "https://eta.example/usage?trace=1&subs=1",
+  });
+  await app.waitFor("text:usage.subscriptions:cached");
+  await app.waitFor("text:Opus 7d");
+  expect(app.texts()).toContain("57%");
+  expect(app.shows("text:5h")).toBe(true);
+  expect(app.shows("text:7d")).toBe(true);
+  // One card per account; with two machines each card says where it was read.
+  expect(app.shows("label:Claude Code · Max 20x")).toBe(true);
+  expect(app.shows("text:this host")).toBe(true);
+  // An expired sign-in is a card; a CLI that is not signed in is a line under the cards.
+  expect(app.shows("text:Sign-in expired · laptop")).toBe(true);
+  expect(app.texts().join(" ")).toMatch(
+    /Codex renews it the next time it runs/,
+  );
+  expect(app.shows("text:No quota read")).toBe(true);
+  expect(app.shows("text:Not signed in · laptop")).toBe(true);
+
+  // Refresh reads the subscriptions again, not the cached copy.
+  await app.press("label:Refresh quotas");
+  await app.waitFor("text:usage.subscriptions:fresh");
+
+  // A CLI's card filters the model usage by its runtime.
+  await app.press("label:Claude Code · Max 20x");
+  await app.waitFor("text:usage.query:30d:claude");
+});
+
+test("with no quota anywhere the section says why and where to connect", async () => {
+  const { app } = await openUsage({
+    url: "https://eta.example/usage?trace=1&subs=none&gateway=none",
+  });
+  await app.waitFor("text:No subscription quota to show");
+  expect(app.texts().join(" ")).toMatch(/Settings › Model services/);
+  await app.press("label:Open model services");
+  await app.waitFor("text:Model services");
+});

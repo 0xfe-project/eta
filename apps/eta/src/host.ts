@@ -68,6 +68,7 @@ import {
   applyMigrations,
   databasePath,
   loadMigrations,
+  migrationsAhead,
   openDatabase,
 } from "./db";
 import { transportEntry } from "./diagnostics/events";
@@ -430,6 +431,11 @@ export async function startHost(options: HostOptions): Promise<Host> {
       access.setDynamicGate(true);
 
     const warn = options.warn ?? ((message: string) => console.warn(message));
+    const ahead = migrationsAhead(db, loadMigrations());
+    if (ahead.length > 0)
+      warn(
+        `[eta] the database has ${ahead.length} migration(s) this build (${VERSION}) does not carry, the last ${ahead.at(-1)}: another build wrote it`,
+      );
     const acp =
       options.acp === false
         ? undefined
@@ -493,6 +499,8 @@ export async function startHost(options: HostOptions): Promise<Host> {
             runtimes: async (fresh) => await runtimes.catalog.list(fresh),
             runtimeAccount: async (runtime) =>
               await runtimes.catalog.account?.(runtime),
+            runtimeUsage: async (runtime) =>
+              await runtimes.catalog.usage?.(runtime),
           }),
       ...(acp === undefined ? {} : { acp }),
       ...(options.tailscale === undefined || options.tailscale === false
