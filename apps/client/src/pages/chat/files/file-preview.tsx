@@ -1,8 +1,11 @@
 import type {
+  MachinePathContent,
   ProjectFileContent,
+  ProjectFileEntry,
   ProjectResults,
   ProjectView,
 } from "@eta/client-contracts";
+import type { ScrollRef } from "nsh";
 import type { TextViewLinkPressEvent } from "nsh/base";
 import type { Layout } from "../../../components";
 import { cleanup, computed, effect, Image, openUrl, signal, View } from "nsh";
@@ -11,18 +14,33 @@ import {
   colors,
   DetailSkeleton,
   dialogWidth,
+  focusRing,
   grow,
+  Icon,
   Label,
   Markdown,
   Modal,
   row,
   SmoothScroll,
+  textFaces,
 } from "../../../components";
 import { EmptyState } from "../../../components/empty-state";
 import { codeText } from "../../../components/eta-editor";
-import { control, space } from "../../../components/tokens";
+import {
+  border,
+  control,
+  icon,
+  opacity,
+  space,
+} from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import {
+  baseName,
+  imageTarget,
+  linkTarget,
+  parentPath,
+} from "../../../services/local-target";
 import { problemText } from "../../../services/problem-text";
 import { CopyButton, Segmented } from "../../../ui";
 import {
@@ -38,9 +56,23 @@ const previewHeight = "80%" as const;
 /** Leading window read by the host for large text files (matches `MAX_PREVIEW_BYTES`). */
 const maxPreviewBytes = 256 * 1024;
 
-/** Read-only modal preview for one file inside a project. */
+/** Where a preview reads from `projects.readPath`: any path on the project's
+ * machine (the primary's without a project), opened from a link in shown text. */
+export interface MachineSource {
+  projectId?: string;
+  /** The line to scroll to and mark, from 1. */
+  line?: number;
+}
+
+/**
+ * Read-only modal preview for one file inside a project (`project`), or for
+ * any path on its machine (`machine`): then the machine and the full path head
+ * it, a directory lists its entries to walk through, and a file opened at a
+ * line shows that line marked.
+ */
 export function ProjectFilePreview(props: {
-  project: ProjectView;
+  project?: ProjectView;
+  machine?: MachineSource;
   path: string;
   layout: Layout;
   onMention?: (path: string) => void;
@@ -50,6 +82,15 @@ export function ProjectFilePreview(props: {
   const c = colors();
   const phone = () => props.layout === "phone";
   const content = signal<ProjectFileContent | undefined>(undefined);
+  /** A directory read from the machine (`machine` only). */
+  const listing = signal<
+    | Omit<Extract<MachinePathContent, { kind: "directory" }>, "machine">
+    | undefined
+  >(undefined);
+  /** The machine and the absolute path it resolved (`machine` only). */
+  const where = signal<{ machine: string; path: string } | undefined>(
+    undefined,
+  );
   const loading = signal(true);
   const error = signal<unknown>(undefined);
   const attempt = signal(0);
@@ -58,7 +99,9 @@ export function ProjectFilePreview(props: {
   const mode = signal<"source" | "preview">("source");
   // The project row is replaced on every host push. The id and the path are
   // not, so a push does not blank the preview or read the file again.
-  const projectId = computed(() => props.project.id);
+  const projectId = computed(
+    () => props.project?.id ?? props.machine?.projectId,
+  );
   const filePath = computed(() => props.path);
   /** The file the layer shows now. It opens at the caller's path, and a link
    * in a rendered Markdown moves it to the link's target. */
@@ -70,6 +113,7 @@ export function ProjectFilePreview(props: {
     activePath.set(filePath());
     landPreview.set(false);
   });
+  const onMachine = () => props.machine !== undefined;
   /** Opens a file this file linked to, here in this layer. */
   const openLinked = (path: string) => {
     landPreview.set(isMarkdownPath(path));
@@ -87,16 +131,33 @@ export function ProjectFilePreview(props: {
     loading.set(true);
     error.set(undefined);
     content.set(undefined);
+    listing.set(undefined);
+    where.set(undefined);
     mode.set(landPreview() ? "preview" : "source");
-    void host
-      .call<ProjectResults["readFile"]>("projects", "readFile", {
-        projectId: id,
-        path,
-      })
-      .then((result) => {
-        if (!active) return;
-        content.set(result);
-        loading.set(false);
+    const read = onMachine()
+      ? host
+          .call<ProjectResults["readPath"]>("projects", "readPath", {
+            path,
+            ...(id === undefined ? {} : { projectId: id }),
+          })
+          .then((result) => {
+            if (!active) return;
+            const { machine, ...found } = result;
+            where.set({ machine: machine.name, path: found.path });
+            if (found.kind === "directory") listing.set(found);
+            else content.set(found);
+          })
+      : host
+          .call<ProjectResults["readFile"]>("projects", "readFile", {
+            projectId: id!,
+            path,
+          })
+          .then((result) => {
+            if (active) content.set(result);
+          });
+    void read
+      .then(() => {
+        if (active) loading.set(false);
       })
       .catch((cause: unknown) => {
         if (!active) return;
@@ -105,13 +166,20 @@ export function ProjectFilePreview(props: {
       });
   });
 
-  const fileName = () => activePath().split("/").pop() ?? activePath();
+  /** What the preview names: the absolute path the machine resolved, or the
+   * project-relative one. */
+  const shownPath = () => where()?.path ?? activePath();
+  const fileName = () => baseName(shownPath()) || shownPath();
   const subtitle = () => {
     const data = content();
-    const parts = [activePath()];
+    const at = where();
+    const parts = [at ? `${at.machine}:${at.path}` : activePath()];
     if (data) parts.push(formatFileSize(data.size));
     return parts.join(" · ");
   };
+  /** The line to mark: the one the link named, on the file it named. */
+  const line = () =>
+    activePath() === filePath() ? props.machine?.line : undefined;
 
   return (
     <Modal
@@ -133,8 +201,25 @@ export function ProjectFilePreview(props: {
               onChange={mode.set}
             />
           </If>
+          <If when={where() && where()!.path !== "/" ? where() : undefined}>
+            {(at) => (
+              <Button
+                label={listing() ? uiText("filesUp") : uiText("fileOpenFolder")}
+                tooltip={
+                  listing() ? uiText("filesUp") : uiText("fileOpenFolder")
+                }
+                icon={listing() ? "back" : "folder"}
+                iconOnly
+                tone="ghost"
+                labelTone="muted"
+                hoverTone="ink"
+                size={control.md}
+                onPress={() => openLinked(parentPath(at().path))}
+              />
+            )}
+          </If>
           <CopyButton
-            value={activePath()}
+            value={shownPath()}
             label={uiText("filesCopyPath")}
             tooltip={uiText("filesCopyPath")}
             iconOnly={!phone()}
@@ -160,7 +245,7 @@ export function ProjectFilePreview(props: {
       onClose={props.onClose}
     >
       <If
-        when={!loading() && !error() ? content() : undefined}
+        when={!loading() && !error() ? (content() ?? listing()) : undefined}
         else={
           <EmptyState
             size="page"
@@ -176,108 +261,289 @@ export function ProjectFilePreview(props: {
           />
         }
       >
-        {(loaded) => (
-          <>
-            <If
-              when={
-                loaded().kind === "image"
-                  ? (loaded() as Extract<ProjectFileContent, { kind: "image" }>)
-                  : undefined
-              }
-            >
-              {(image) => <ImageBody image={image()} name={fileName()} />}
-            </If>
-            <If
-              when={loaded().kind === "text"}
-              else={
-                <EmptyState
-                  size="page"
-                  status="empty"
-                  loading={null}
-                  error={null}
-                  empty={{
-                    title: uiText("fileBinaryTitle"),
-                    description: uiText("fileBinaryHint"),
-                  }}
-                  style={{ padding: space[16] }}
-                />
-              }
-            >
-              {() => {
-                const textFile = () =>
-                  loaded() as Extract<ProjectFileContent, { kind: "text" }>;
-                return (
-                  <View style={grow}>
+        {(found) => (
+          <If
+            when={found().kind === "directory" ? listing() : undefined}
+            else={(() => {
+              const loaded = () => found() as ProjectFileContent;
+              return (
+                <If
+                  when={
+                    loaded().kind === "image"
+                      ? (loaded() as Extract<
+                          ProjectFileContent,
+                          { kind: "image" }
+                        >)
+                      : undefined
+                  }
+                  else={
                     <If
-                      when={textFile().text.length > 0}
+                      when={loaded().kind === "text"}
                       else={
                         <EmptyState
                           size="page"
                           status="empty"
                           loading={null}
                           error={null}
-                          empty={{ title: uiText("fileEmpty") }}
+                          empty={{
+                            title: uiText("fileBinaryTitle"),
+                            description: uiText("fileBinaryHint"),
+                          }}
                           style={{ padding: space[16] }}
                         />
                       }
                     >
-                      {() => (
-                        <If
-                          when={mode() === "preview"}
-                          else={
-                            <SmoothScroll style={grow}>
-                              <View style={{ padding: space[12] }}>
-                                <codeText.View
-                                  variant="small"
-                                  text={{
-                                    text: fencedCode(
-                                      textFile().text,
-                                      languageForPath(props.path),
-                                    ),
-                                  }}
+                      {() => {
+                        const textFile = () =>
+                          loaded() as Extract<
+                            ProjectFileContent,
+                            { kind: "text" }
+                          >;
+                        return (
+                          <View style={grow}>
+                            <If
+                              when={textFile().text.length > 0}
+                              else={
+                                <EmptyState
+                                  size="page"
+                                  status="empty"
+                                  loading={null}
+                                  error={null}
+                                  empty={{ title: uiText("fileEmpty") }}
+                                  style={{ padding: space[16] }}
                                 />
+                              }
+                            >
+                              {() => (
+                                <If
+                                  when={mode() === "preview"}
+                                  else={
+                                    <SourceView
+                                      text={textFile().text}
+                                      path={activePath()}
+                                      line={line()}
+                                    />
+                                  }
+                                >
+                                  {() => (
+                                    <MarkdownPreview
+                                      projectId={projectId()}
+                                      machine={onMachine()}
+                                      path={shownPath()}
+                                      text={textFile().text}
+                                      onOpenPath={openLinked}
+                                    />
+                                  )}
+                                </If>
+                              )}
+                            </If>
+                            <If when={textFile().truncated}>
+                              <View
+                                style={{
+                                  paddingHorizontal: space[12],
+                                  paddingVertical: space[8],
+                                  borderTopWidth: 1,
+                                  borderColor: c().border,
+                                  backgroundColor: c().surface,
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <Label variant="caption" tone="muted">
+                                  {uiText("fileTruncatedNotice", {
+                                    shown: formatFileSize(maxPreviewBytes),
+                                    total: formatFileSize(textFile().size),
+                                  })}
+                                </Label>
                               </View>
-                            </SmoothScroll>
-                          }
-                        >
-                          {() => (
-                            <MarkdownPreview
-                              project={props.project}
-                              path={activePath()}
-                              text={textFile().text}
-                              onOpenPath={openLinked}
-                            />
-                          )}
-                        </If>
-                      )}
+                            </If>
+                          </View>
+                        );
+                      }}
                     </If>
-                    <If when={textFile().truncated}>
-                      <View
-                        style={{
-                          paddingHorizontal: space[12],
-                          paddingVertical: space[8],
-                          borderTopWidth: 1,
-                          borderColor: c().border,
-                          backgroundColor: c().surface,
-                          flexShrink: 0,
-                        }}
-                      >
-                        <Label variant="caption" tone="muted">
-                          {uiText("fileTruncatedNotice", {
-                            shown: formatFileSize(maxPreviewBytes),
-                            total: formatFileSize(textFile().size),
-                          })}
-                        </Label>
-                      </View>
-                    </If>
-                  </View>
-                );
-              }}
-            </If>
-          </>
+                  }
+                >
+                  {(image) => <ImageBody image={image()} name={fileName()} />}
+                </If>
+              );
+            })()}
+          >
+            {(directory) => (
+              <DirectoryEntries
+                entries={directory().entries}
+                truncated={directory().truncated}
+                phone={phone()}
+                onOpen={openLinked}
+              />
+            )}
+          </If>
         )}
       </If>
     </Modal>
+  );
+}
+
+/**
+ * A text file's source, highlighted by its extension; opened at a line, it is
+ * scrolled there and the line is marked.
+ */
+function SourceView(props: { text: string; path: string; line?: number }) {
+  const c = colors();
+  const type = textFaces();
+  let scroll: ScrollRef | undefined;
+  /** The code's box in the scroll's content: where its lines are. */
+  const box = signal<{ top: number; height: number } | undefined>(undefined);
+  const lines = () => props.text.replace(/\n+$/, "").split("\n").length;
+  const line = () =>
+    props.line !== undefined && props.line >= 1 && props.line <= lines()
+      ? props.line
+      : undefined;
+  /** The marked line's box: the code block's padding is what its box has
+   * beyond its lines, as much above as below. */
+  const mark = () => {
+    const at = line();
+    const code = box();
+    if (at === undefined || !code) return undefined;
+    const height = type("small").prose;
+    const padding = Math.max(0, (code.height - height * lines()) / 2);
+    return { top: code.top + padding + (at - 1) * height, height };
+  };
+  let scrolled = false;
+  effect(() => {
+    const marked = mark();
+    if (!marked || scrolled || !scroll) return;
+    scrolled = true;
+    // Not at the very top, so what leads to it shows too.
+    scroll.scrollTo({ y: Math.max(0, marked.top - 120), animated: false });
+  });
+  return (
+    <SmoothScroll
+      style={grow}
+      ref={(node) => {
+        scroll = node;
+      }}
+    >
+      <View style={{ padding: space[12] }}>
+        <View
+          onLayout={(event) =>
+            box.set({
+              top: event.bounds.origin.y,
+              height: event.bounds.size.height,
+            })
+          }
+        >
+          <codeText.View
+            variant="small"
+            text={{
+              text: fencedCode(props.text, languageForPath(props.path)),
+            }}
+          />
+        </View>
+        <If when={mark()}>
+          {(marked) => (
+            <View
+              testID="file-line-mark"
+              accessibilityLabel={uiText("fileLineMarked", {
+                line: line() ?? 0,
+              })}
+              style={{
+                position: "absolute",
+                left: 0,
+                right: 0,
+                top: marked().top,
+                height: marked().height,
+                // Over the code (its block has a ground of its own), let through.
+                // design-value: the highlight, see-through so the marked line's code shows under it
+                backgroundColor: `${c().highlight}66`,
+                borderLeftWidth: border.thick,
+                borderColor: c().blue,
+                pointerEvents: "none",
+              }}
+            />
+          )}
+        </If>
+      </View>
+    </SmoothScroll>
+  );
+}
+
+/** A directory's entries on the machine, as the project's file browser lists
+ * them; a press opens one in the same preview. */
+function DirectoryEntries(props: {
+  entries: ProjectFileEntry[];
+  truncated: boolean;
+  phone: boolean;
+  onOpen: (path: string) => void;
+}) {
+  const c = colors();
+  const rowHeight = () => (props.phone ? control.touch : space[32]);
+  return (
+    <If
+      when={props.entries.length > 0}
+      else={
+        <EmptyState
+          size="page"
+          status="empty"
+          loading={null}
+          error={null}
+          empty={{ title: uiText("filesEmpty") }}
+          style={{ padding: space[16] }}
+        />
+      }
+    >
+      <SmoothScroll style={grow} scrollbar={false}>
+        <View style={{ paddingVertical: space[4] }}>
+          <Each of={props.entries} key={(entry) => entry.path}>
+            {(entry) => (
+              <View
+                role="button"
+                accessibilityLabel={entry().name}
+                onPress={() => props.onOpen(entry().path)}
+                hoverStyle={{ backgroundColor: c().selected }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  height: rowHeight(),
+                  paddingHorizontal: space[12],
+                  gap: space[8],
+                  cursor: "pointer",
+                }}
+              >
+                <Icon
+                  name={entry().kind === "directory" ? "folder" : "file"}
+                  size={icon.sm}
+                  tone="muted"
+                />
+                <Label
+                  variant="small"
+                  lines={1}
+                  style={{
+                    flex: 1,
+                    opacity: entry().hidden ? opacity.muted : 1,
+                  }}
+                >
+                  {entry().name}
+                </Label>
+                <If when={entry().kind === "directory"}>
+                  <Icon name="right" size={icon.sm} tone="muted" />
+                </If>
+              </View>
+            )}
+          </Each>
+          <If when={props.truncated}>
+            <View
+              style={{
+                paddingHorizontal: space[12],
+                paddingVertical: space[8],
+              }}
+            >
+              <Label variant="caption" tone="faint">
+                {uiText("filesTruncated", { count: props.entries.length })}
+              </Label>
+            </View>
+          </If>
+        </View>
+      </SmoothScroll>
+    </If>
   );
 }
 
@@ -333,7 +599,10 @@ function ImageBody(props: {
  * opened in the layer that holds the file and the rest opened outside, the
  * way the skills reader draws its documents. */
 function MarkdownPreview(props: {
-  project: ProjectView;
+  projectId?: string;
+  /** Read from anywhere on the machine (`readPath`): links and images may
+   * also be absolute or `~`. */
+  machine?: boolean;
   path: string;
   text: string;
   /** Opens a file this document linked to, in the layer that holds it. */
@@ -353,7 +622,10 @@ function MarkdownPreview(props: {
       void openUrl(url);
       return;
     }
-    const target = resolveMarkdownLink(props.path, url);
+    const local = linkTarget(url);
+    const target =
+      resolveMarkdownLink(props.path, url) ??
+      (props.machine && local.kind === "local" ? local.path : undefined);
     if (target) {
       refused.set(undefined);
       props.onOpenPath(target);
@@ -369,10 +641,16 @@ function MarkdownPreview(props: {
             value={props.text}
             onLinkPress={press}
             renderImage={({ src, alt }) => {
-              const image = resolveMarkdownImage(props.path, src);
+              const local = imageTarget(src);
+              const image =
+                resolveMarkdownImage(props.path, src) ??
+                (props.machine && local.kind === "local"
+                  ? local.path
+                  : undefined);
               return image ? (
                 <PreviewMarkdownImage
-                  project={props.project}
+                  projectId={props.projectId}
+                  machine={props.machine}
                   path={image}
                   name={src.split("/").pop() ?? src}
                   alt={alt}
@@ -412,14 +690,15 @@ function MarkdownPreview(props: {
  * the file's own were. Until they arrive, and when they never do, its alt
  * text stands in; one over the preview cap is named with its size. */
 function PreviewMarkdownImage(props: {
-  project: ProjectView;
+  projectId?: string;
+  machine?: boolean;
   path: string;
   /** The image's own file name, for the oversize note. */
   name: string;
   alt?: string;
 }) {
   const host = useHost();
-  const projectId = computed(() => props.project.id);
+  const projectId = computed(() => props.projectId);
   const image = signal<
     Extract<ProjectFileContent, { kind: "image" }> | undefined
   >(undefined);
@@ -433,11 +712,16 @@ function PreviewMarkdownImage(props: {
       active = false;
     });
     image.set(undefined);
-    void host
-      .call<ProjectResults["readFile"]>("projects", "readFile", {
-        projectId: id,
-        path,
-      })
+    const read = props.machine
+      ? host.call<ProjectResults["readPath"]>("projects", "readPath", {
+          path,
+          ...(id === undefined ? {} : { projectId: id }),
+        })
+      : host.call<ProjectResults["readFile"]>("projects", "readFile", {
+          projectId: id!,
+          path,
+        });
+    void read
       .then((content) => {
         if (active && content.kind === "image") image.set(content);
       })

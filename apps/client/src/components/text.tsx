@@ -7,6 +7,7 @@ import type {
 } from "nsh/base";
 import type { TextVariant } from "./theme";
 import { TextView } from "nsh/base";
+import { MarkdownPicture, useShownLocal } from "../services/local-files";
 import { selectShown, takeShownCopies } from "./eta-editor/shown-selection";
 import {
   colors,
@@ -45,12 +46,14 @@ export function Markdown(props: {
   };
   /** Shows a Markdown image in place of the default, as `TextView`'s
    * `renderImage` does: the file preview draws a project-relative image's
-   * bytes there. */
+   * bytes there. Without it an image on the project's machine is read there
+   * (`MarkdownPicture`), and a press opens any image larger. */
   renderImage?: (value: TextViewImage) => JSX.Element;
   onSelectionChange?: (event: TextViewSelectionEvent) => void;
   /** A press on one of the document's links, reported instead of opened: the
-   * app decides what a link does. Without it a link opens as the platform
-   * opens a URL. */
+   * app decides what a link does. Without it a link to a file on the
+   * project's machine opens in the app's preview, and any other opens as the
+   * platform opens a URL. */
   onLinkPress?: (event: TextViewLinkPressEvent) => void;
 }) {
   const c = colors();
@@ -82,6 +85,9 @@ export function Markdown(props: {
     };
   };
   const headings = () => props.compactHeadings || props.dense || compact();
+  // Without its own handlers, links and images that point at files on the project's machine
+  // open in the app (services/local-files); other links open as the platform opens a URL.
+  const local = useShownLocal();
   return (
     <TextView
       markdown={props.value}
@@ -93,8 +99,16 @@ export function Markdown(props: {
         props.onSelectionChange?.(event);
       }}
       links={props.onLinkPress ? "report" : "open"}
-      onLinkPress={props.onLinkPress}
-      renderImage={props.renderImage}
+      onLinkPress={props.onLinkPress ?? local.onLinkPress}
+      renderImage={
+        props.renderImage ??
+        ((image) => (
+          <MarkdownPicture image={image} picture={local.pictureOf(image)} />
+        ))
+      }
+      onImagePress={
+        props.renderImage ? undefined : ({ image }) => local.openImage(image)
+      }
       styles={{
         root: {
           fontFamily: fontFamily(fonts().interface),

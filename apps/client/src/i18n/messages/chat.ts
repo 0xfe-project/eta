@@ -78,6 +78,14 @@ export const chatMessages = {
     "该文件不是文本格式，无法预览。",
   ],
   fileEmpty: ["Empty file", "空文件"],
+  fileLineMarked: ["Line {{line}}", "第 {{line}} 行"],
+  fileOpenFolder: ["Open folder", "打开所在目录"],
+  pictureLoading: ["Loading {{name}}…", "正在加载 {{name}}…"],
+  pictureNotImage: ["Not an image: {{path}}", "不是图片：{{path}}"],
+  pictureTooLarge: [
+    "Too large to show ({{size}}, at most {{limit}}): {{path}}",
+    "图片太大，无法显示（{{size}}，上限 {{limit}}）：{{path}}",
+  ],
   fileTruncatedNotice: [
     "Showing the first {{shown}} of {{total}}.",
     "仅显示前 {{shown}}（共 {{total}}）。",
