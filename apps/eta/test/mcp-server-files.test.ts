@@ -51,12 +51,13 @@ describe("mcp.servers", () => {
   });
 
   it("reads a project's file where the host resolves it", async () => {
+    const projectDir = await tempDir("eta-mcp-files-project-");
     const { mcp } = await service({
       projectDirectory: (projectId) =>
-        projectId === "p1" ? { path: "/tmp/eta-project" } : undefined,
+        projectId === "p1" ? { path: projectDir } : undefined,
     });
     const view = mcp.fileServers(project());
-    expect(view.path).toBe("/tmp/eta-project/.mcp.json");
+    expect(view.path).toBe(join(projectDir, ".mcp.json"));
   });
 
   it("refuses a project that is not on this machine", async () => {
@@ -141,16 +142,17 @@ describe("mcp.saveServer", () => {
   });
 
   it("writes a project scope beside its project", async () => {
+    const projectDir = await tempDir("eta-mcp-files-project-");
     const { mcp, home } = await service({
       projectDirectory: (projectId) =>
-        projectId === "p1" ? { path: "/tmp/eta-project" } : undefined,
+        projectId === "p1" ? { path: projectDir } : undefined,
     });
     const saved = mcp.saveServer(project(), {
       name: "local",
       command: "npx",
       args: ["x"],
     });
-    expect(saved.path).toBe("/tmp/eta-project/.mcp.json");
+    expect(saved.path).toBe(join(projectDir, ".mcp.json"));
     expect(JSON.parse(readFileSync(saved.path, "utf8"))).toEqual({
       mcpServers: { local: { command: "npx", args: ["x"] } },
     });
