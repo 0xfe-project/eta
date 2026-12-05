@@ -48,8 +48,8 @@ import {
   runClock,
   runDoingText,
   runElapsed,
-  startedTaskRun,
   runTitle,
+  startedTaskRun,
 } from "./run-log";
 import { statusName, TaskGlyph } from "./status";
 import { TabletOverview } from "./tablet-overview";
