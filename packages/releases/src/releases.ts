@@ -28,8 +28,12 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmod, open } from "node:fs/promises";
 import process from "node:process";
-import { order as compareSemver } from "xmas:semver";
+import { compareVersions } from "@eta/client-contracts/desktop";
 import { BUILT_UPSTREAM, parseUpstream } from "./upstream";
+
+// Pure-TS comparator: packages/releases is also compiled into eta-bootstrap by Bun, which cannot resolve `xmas:semver`.
+const compareSemver = (a: string, b: string): number =>
+  compareVersions(a, b) ?? 0;
 
 function run(
   file: string,
