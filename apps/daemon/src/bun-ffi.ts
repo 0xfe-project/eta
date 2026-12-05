@@ -1,11 +1,11 @@
 /**
- * Narrow runtime boundary for Windows FFI (`xmas:ffi` on Xmas.JS `v0.10.0-rc.5` libc build,
+ * Narrow runtime boundary for Windows FFI (`xmas:ffi` on Xmas.JS `v0.10.0-rc.6` libc build,
  * falling back to `bun:ffi` under Bun) and Windows SCM host APIs.
  *
  * `windows-api.ts` and `windows-shell.ts` are lazy-loaded only on `win32` when managing Windows
  * services. `xmas:ffi` provides `dlopen`, `JSCallback` (non-threadsafe), `ptr`, `read`, and
  * `toArrayBuffer`, while threadsafe callbacks, `Worker`, and `Bun.spawn`/`Bun.sleepSync` remain
- * unavailable in Xmas.JS (`v0.10.0-rc.5` libc). It has no `cc()` either, so the native code these
+ * unavailable in Xmas.JS (`v0.10.0-rc.6` libc). It has no `cc()` either, so the native code these
  * calls need is a prebuilt DLL (`win32-shim.ts`).
  */
 import { createRequire } from "node:module";

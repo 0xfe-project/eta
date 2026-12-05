@@ -203,7 +203,7 @@ describe("a compiled executable", () => {
     const defaultCached = join(
       process.env.ETA_XMAS_CACHE?.trim() ||
         join(process.env.HOME ?? "", ".cache", "xmas"),
-      "v0.10.0-rc.5-libc",
+      "v0.10.0-rc.6-libc",
       target.binary,
     );
     const sourceXmas =
@@ -213,7 +213,7 @@ describe("a compiled executable", () => {
     const dir = await tempDir(prefix);
     const xmasHome = await tempDir("eta-xmas-home-");
     const cacheDir = join(dir, "xmas-cache");
-    const runtimeDir = join(cacheDir, "v0.10.0-rc.5-libc");
+    const runtimeDir = join(cacheDir, "v0.10.0-rc.6-libc");
     mkdirSync(runtimeDir, { recursive: true });
     copyFileSync(sourceXmas, join(runtimeDir, target.binary));
     return { platform, target, dir, xmasHome, cacheDir };

@@ -1,6 +1,6 @@
 /**
  * Bundle & pack ESM entrypoints and assets into standalone executables using
- * Xmas.JS `v0.10.0-rc.5` (libc build)'s native `XMASPKG\0` self-extracting binary layout:
+ * Xmas.JS `v0.10.0-rc.6` (libc build)'s native `XMASPKG\0` self-extracting binary layout:
  *
  *   [prebuilt xmas binary][gzipped POSIX/PAX tar payload][payload_len: u64 LE][b"XMASPKG\0"]
  *
@@ -30,7 +30,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync, inflateRawSync } from "node:zlib";
 
-const XMAS_VERSION = "v0.10.0-rc.5";
+const XMAS_VERSION = "v0.10.0-rc.6";
 const XMAS_VARIANT = "libc";
 const XMAS_CACHE_KEY = `${XMAS_VERSION}-${XMAS_VARIANT}`;
 const XMAS_RELEASE_BASE = `https://github.com/0xfe-project/Xmas.JS/releases/download/${XMAS_VERSION}`;
