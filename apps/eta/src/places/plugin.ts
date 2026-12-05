@@ -18,7 +18,7 @@ import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { MachinePlaces } from "./on-machine";
 import type { PlaceStore } from "./store";
-import { repoName } from "@eta/client-contracts";
+import { isOpenablePath, repoName } from "@eta/client-contracts";
 import { PlaceError } from "@eta/places";
 import { Args, productPlugin, publish } from "../wire";
 import { RECENT_PER_MACHINE } from "./store";
@@ -31,6 +31,9 @@ const DEFAULT_CLONE_PARENT = "~/Developer";
 
 /** How long an ended clone stays in `clones`, for a client that looks a moment later. */
 const ENDED_KEPT_MS = 10 * 60 * 1000;
+
+// A place and its parent each cost one path in the single host-to-machine request.
+const MAX_SEARCH_HINTS = RECENT_PER_MACHINE * 4;
 
 export interface PlacesDeps {
   machines: MachineStore;
@@ -59,17 +62,36 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
   };
 
   /** Which project a path on a machine is, by the machine's own idea of equal paths. */
-  const projectsOn = (machine: MachineRecord) => {
+  const projectsOn = (
+    machine: MachineRecord,
+    active = projects.activePathsOn(machine.id),
+  ) => {
     const rules = onMachine.rules(machine);
-    const byPath = new Map(
-      projects
-        .list()
-        .filter(
-          (project) => project.machineId === machine.id && !project.archived,
-        )
-        .map((project) => [rules.key(project.path), project.id]),
-    );
+    const byPath = new Map(active.map((p) => [rules.key(p.path), p.id]));
     return (path: string): string | null => byPath.get(rules.key(path)) ?? null;
+  };
+
+  const knownDirsOn = (
+    machine: MachineRecord,
+    active: ReturnType<ProjectStore["activePathsOn"]>,
+  ) => {
+    const rules = onMachine.rules(machine);
+    const dirs = new Map<string, string>();
+    const add = (path: string) => {
+      const key = rules.key(path);
+      if (dirs.size < MAX_SEARCH_HINTS && !dirs.has(key)) dirs.set(key, path);
+    };
+    const addWithParent = (path: string) => {
+      const parent = rules.parent(path);
+      if (parent !== null) add(parent);
+      add(path);
+    };
+    for (const path of places.recentPaths(machine.id)) addWithParent(path);
+    for (const project of active) {
+      if (dirs.size >= MAX_SEARCH_HINTS) break;
+      if (project.kind === "project") addWithParent(project.path);
+    }
+    return [...dirs.values()];
   };
 
   const recent = (): RecentPlace[] => {
@@ -77,7 +99,8 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
     const rows = places.recent();
     for (const machine of machines.list()) {
       const rules = onMachine.rules(machine);
-      const projectAt = projectsOn(machine);
+      const active = projects.activePathsOn(machine.id);
+      const projectAt = projectsOn(machine, active);
       const seen = new Set<string>();
       const mine: RecentPlace[] = [];
       const parentOf = (path: string): PlaceRef | null => {
@@ -101,13 +124,8 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
         });
       }
       // The projects never used from a picker still are places to go back to.
-      for (const project of projects.list()) {
-        if (
-          project.machineId !== machine.id ||
-          project.archived ||
-          project.kind !== "project"
-        )
-          continue;
+      for (const project of active) {
+        if (project.kind !== "project") continue;
         const projectKey = rules.key(project.path);
         if (seen.has(projectKey)) continue;
         seen.add(projectKey);
@@ -180,10 +198,9 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
       const withProjects = <
         T extends { path: string; projectId: string | null },
       >(
-        machine: MachineRecord,
         items: T[],
+        projectAt: (path: string) => string | null,
       ): T[] => {
-        const projectAt = projectsOn(machine);
         return items.map((item) => ({
           ...item,
           projectId: projectAt(item.path),
@@ -219,19 +236,34 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
           });
           return {
             ...listing,
-            entries: withProjects<PlaceEntry>(machine, listing.entries),
+            entries: withProjects<PlaceEntry>(
+              listing.entries,
+              projectsOn(machine),
+            ),
           };
         }),
 
         handle("search", async (args) => {
           const machine = machineOf(args);
           const limit = args.optionalInteger("limit");
+          const query = args.string("query");
+          const active = projects.activePathsOn(machine.id);
+          const typed = query.trim();
+          const hints =
+            typed !== "" &&
+            !isOpenablePath(typed, onMachine.rules(machine).flavor)
+              ? knownDirsOn(machine, active)
+              : [];
           const found = await onMachine.ask(machine, {
             op: "search",
-            query: args.string("query"),
+            query,
+            ...(hints.length ? { knownDirs: hints } : {}),
             ...(limit === undefined ? {} : { limit }),
           });
-          return { ...found, matches: withProjects(machine, found.matches) };
+          return {
+            ...found,
+            matches: withProjects(found.matches, projectsOn(machine, active)),
+          };
         }),
 
         handle(

@@ -471,6 +471,31 @@ describe("/new <path>", () => {
 });
 
 describe("/new, a new directory", () => {
+  it("accepts a relative parent fragment beyond the home walk without typing its leading directories", async () => {
+    const { w, home } = await placesWorld();
+    const parent = join(home, "a/b/c/d/e/f/g/open-source");
+    const target = join(parent, "weapp-vite");
+    await mkdir(target, { recursive: true });
+    await w.raw.call("places", "remember", { path: parent });
+    await w.agent("Ada");
+    const r = await w.showHome();
+    await w.agentsArrived(1);
+    await enter(r, "/new");
+    await way(r, "New directory");
+    await screenShows(r, "Where should the new directory go?");
+    await r.type("open-source/weapp-v");
+    await screenShows(r, () => cursorRow(r).includes("weapp-vite"));
+    await r.press(KEYS.enter);
+    await screenShows(r, "Name of the new directory");
+    await r.type("fresh");
+    await r.press(KEYS.enter);
+    await until(
+      () => existsSync(join(target, "fresh")),
+      10_000,
+      "created under the selected result",
+    );
+  }, 60_000);
+
   it("chooses where, names it, makes it on the machine and starts there", async () => {
     const { w, home } = await placesWorld();
     await w.agent("Ada");

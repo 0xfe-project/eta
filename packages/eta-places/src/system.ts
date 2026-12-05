@@ -5,11 +5,11 @@
 import type { PlaceFailure } from "@eta/client-contracts";
 import type { Dirent } from "node:fs";
 import * as nodeFsModule from "node:fs";
-import { mkdir, readdir, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, opendir, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { execa } from "execa";
 
-export type EntryKind = "directory" | "file" | "link-directory" | "link-other";
+export type EntryKind = "directory" | "file" | "link-directory" | "link-other" | "other";
 
 export interface FsEntry {
   name: string;
@@ -17,8 +17,8 @@ export interface FsEntry {
 }
 
 export interface PlaceFs {
-  /** The entries of a directory. Throws a `PlaceError` (`not_found`, `denied`, `not_directory`). */
-  list: (path: string) => Promise<FsEntry[]>;
+  /** A normal listing; when capped, read at most this many entries and don't follow links. */
+  list: (path: string, entryLimit?: number) => Promise<FsEntry[]>;
   /** What is at `path`, following links; undefined when nothing is. */
   stat: (path: string) => Promise<{ directory: boolean } | undefined>;
   /** Make one directory, its parent already there. */
@@ -65,7 +65,7 @@ export function fsFailure(error: unknown): PlaceError {
   );
 }
 
-function kindOf(entry: Dirent): EntryKind | "other" {
+function kindOf(entry: Dirent): EntryKind {
   if (entry.isDirectory()) return "directory";
   if (entry.isSymbolicLink()) return "link-other";
   if (entry.isFile()) return "file";
@@ -73,9 +73,20 @@ function kindOf(entry: Dirent): EntryKind | "other" {
 }
 
 export const nodeFs: PlaceFs = {
-  async list(path) {
+  async list(path, entryLimit) {
     let entries: Dirent[];
     try {
+      if (entryLimit !== undefined) {
+        if (!(await lstat(path)).isDirectory()) throw new PlaceError("not_directory");
+        const out: FsEntry[] = [];
+        // Streaming matters for speculative reads: a store of a million files shouldn't
+        // materialize a million Dirents or resolve a single symlink on the typing path.
+        for await (const entry of await opendir(path, { bufferSize: 256 })) {
+          out.push({ name: entry.name, kind: kindOf(entry) });
+          if (out.length >= entryLimit) break;
+        }
+        return out;
+      }
       entries = await readdir(path, { withFileTypes: true });
     } catch (error) {
       throw fsFailure(error);

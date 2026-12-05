@@ -121,6 +121,65 @@ describe("suggestions", () => {
     ]);
   });
 
+  it("ranks exact segment suffixes and prefixes above fuzzy recent paths, without merging roots or case", () => {
+    const fuzzy = ref("/tmp/not-open-source/weapp-vite/notes");
+    const wrongCase = ref("/a/Open-Source/Weapp-Vite");
+    const prefix = ref("/a/open-source/weapp-vite-tools");
+    const one = ref("/b/open-source/weapp-vite");
+    const two = ref("/c/open-source/weapp-vite");
+    expect(buildSuggestions({
+      query: "open-source/weapp-vite",
+      flavor: "posix",
+      recent: [fuzzy, wrongCase, prefix],
+      found: [one, two, wrongCase],
+    })).toEqual([
+      { kind: "found", place: one },
+      { kind: "found", place: two },
+      { kind: "recent", place: wrongCase },
+      { kind: "recent", place: prefix },
+      { kind: "recent", place: fuzzy },
+    ]);
+    expect(buildSuggestions({
+      query: "weapp-v",
+      flavor: "posix",
+      recent: [fuzzy, wrongCase],
+      found: [one],
+    })[0]).toEqual({ kind: "found", place: one });
+  });
+
+  it("offers a child for a trailing relative separator, not its remembered parent", () => {
+    const parent = ref("/work/Open-Source");
+    const unrelated = ref("/work/not-open-source/notes");
+    const child = ref("/work/open-source/playground");
+    expect(buildSuggestions({
+      query: "open-source/",
+      flavor: "posix",
+      recent: [parent, unrelated],
+      found: [parent, child],
+    })).toEqual([
+      { kind: "found", place: child },
+      { kind: "recent", place: unrelated },
+    ]);
+  });
+
+  it("uses the target machine's separators without rewriting the selected path", () => {
+    const child = ref("D:\\projects\\open-source\\weapp-vite");
+    const fuzzy = ref("C:\\archive\\not-open-source\\weapp-vite\\notes");
+    expect(buildSuggestions({
+      query: "open-source/weapp-v",
+      flavor: "win32",
+      recent: [fuzzy],
+      found: [child],
+    })[0]).toEqual({ kind: "found", place: child });
+    const literal = ref("/work/open-source\\weapp-vite");
+    expect(buildSuggestions({
+      query: "open-source\\weapp-v",
+      flavor: "posix",
+      recent: [ref("/work/open-source/weapp-vite")],
+      found: [literal],
+    })[0]).toEqual({ kind: "found", place: literal });
+  });
+
   it("tells /home from /Home where the machine does, and only there", () => {
     // Linux: `/Home` is there, `/home` is not; typing `/home` keeps its own row.
     const found = [ref("/Home", "/Home")];

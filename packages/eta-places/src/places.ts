@@ -2,8 +2,8 @@
  * A machine's directories, answered on that machine.
  *
  * The primary runs this in the host's process and a daemon in its own: the same code, with the
- * machine's own filesystem and programs, and no shell in between. Nothing here knows projects or
- * what was used lately; that is the host's, which adds it to what comes back.
+ * machine's own filesystem and programs, and no shell in between. The host owns recent places;
+ * search can use their directories as hints before walking the home.
  *
  * Search is adapted from Paseo (`packages/server/src/utils/directory-suggestions.ts`, commit
  * `b24eab7`, Apache License 2.0; see `packages/client-contracts/src/places/LICENSE`): a walk of
@@ -36,6 +36,7 @@ import { fdir as Fdir } from "fdir";
 import { LRUCache } from "lru-cache";
 import { clone } from "./clone";
 import { pathModule, PathRules } from "./rules";
+import { type KnownListing, MAX_KNOWN_READS, searchKnown } from "./search-known";
 import {
   classifyNetwork,
   fsFailure,
@@ -119,6 +120,8 @@ export class Places {
   readonly #capabilitiesMs: number;
   /** What each directory held, for a moment (`lru-cache`, bounded by count and age). */
   readonly #listings: LRUCache<string, FsEntry[]>;
+  readonly #knownListings: LRUCache<string, KnownListing | false>;
+  #activeKnownReads = 0;
   /** The home's directories as the last walk found them, for the next keystrokes' searches. */
   readonly #walks: LRUCache<string, { dirs: string[]; truncated: boolean }>;
   #capabilities:
@@ -140,12 +143,43 @@ export class Places {
       ttl: SEARCH_LIMITS.cacheMs,
       perf: { now: () => this.#now() },
       ttlResolution: 0,
+      ignoreFetchAbort: true,
+      fetchMethod: (path) => this.#fs.list(path),
+    });
+    this.#knownListings = new LRUCache({
+      max: 64,
+      ttl: SEARCH_LIMITS.cacheMs,
+      perf: { now: () => this.#now() },
+      ttlResolution: 0,
+      ignoreFetchAbort: true,
+      fetchMethod: async (path) => {
+        if (this.#activeKnownReads >= MAX_KNOWN_READS) return undefined;
+        this.#activeKnownReads++;
+        try {
+          const cap = SEARCH_LIMITS.maxScanned;
+          const entries = await this.#fs.list(path, cap + 1);
+          const names: string[] = [];
+          for (let i = 0; i < entries.length && i < cap; i++) {
+            const entry = entries[i]!;
+            if (entry.kind === "directory" && !this.#skipped(entry.name))
+              names.push(entry.name);
+          }
+          return { names, truncated: entries.length > cap };
+        } catch {
+          // Stale or inaccessible hints are normal. Don't probe them on every keystroke.
+          return false;
+        } finally {
+          this.#activeKnownReads--;
+        }
+      },
     });
     this.#walks = new LRUCache({
       max: 4,
       ttl: SEARCH_LIMITS.cacheMs,
       perf: { now: () => this.#now() },
       ttlResolution: 0,
+      ignoreFetchAbort: true,
+      fetchMethod: () => this.#walk(),
     });
     this.#capabilitiesMs = options.capabilitiesMs ?? 30_000;
   }
@@ -235,11 +269,7 @@ export class Places {
   }
 
   async #entries(path: string, fresh = false): Promise<FsEntry[]> {
-    const cached = fresh ? undefined : this.#listings.get(path);
-    if (cached !== undefined) return cached;
-    const entries = await this.#fs.list(path);
-    this.#listings.set(path, entries);
-    return entries;
+    return await this.#listings.forceFetch(path, { forceRefresh: fresh });
   }
 
   async #isRepo(path: string): Promise<boolean> {
@@ -302,7 +332,19 @@ export class Places {
 
   /* ---------------------------------------------------------------- search */
 
-  async search(query: string, limit?: number): Promise<PlaceSearchResult> {
+  #skipped(name: string): boolean {
+    return (
+      this.#hidden({ name, kind: "directory" }) ||
+      SKIPPED_NAMES.has(this.flavor === "win32" ? name.toLowerCase() : name) ||
+      skippedOn(this.os, name)
+    );
+  }
+
+  async search(
+    query: string,
+    limit?: number,
+    knownDirs?: readonly string[],
+  ): Promise<PlaceSearchResult> {
     const max = Math.min(
       Math.max(limit ?? SEARCH_LIMITS.defaultResults, 1),
       SEARCH_LIMITS.maxResults,
@@ -311,6 +353,29 @@ export class Places {
     if (typed === "") return { query, matches: [], truncated: false };
     if (isOpenablePath(typed, this.flavor))
       return await this.#searchTyped(query, typed, max);
+    if (
+      (this.flavor === "win32" && /^[a-z]:/i.test(typed)) ||
+      typed
+        .split(this.flavor === "win32" ? /[\\/]/ : "/")
+        .some((part) => part === "." || part === "..")
+    )
+      return { query, matches: [], truncated: false };
+    if (knownDirs?.length) {
+      const found = await searchKnown(
+        this.rules,
+        typed,
+        knownDirs,
+        max,
+        (name) => this.#skipped(name),
+        (dir) => this.#knownListings.fetch(dir),
+      );
+      if (found) {
+        const matches = await Promise.all(
+          found.paths.map((path) => this.#match(path)),
+        );
+        return { query, matches, truncated: found.truncated };
+      }
+    }
     return await this.#searchHome(query, typed, max);
   }
 
@@ -329,7 +394,10 @@ export class Places {
     } catch {
       return { query, matches: [], truncated: false };
     }
-    const endsInSeparator = /[\\/]$/.test(typed) || typed === "~";
+    const endsInSeparator =
+      typed.endsWith("/") ||
+      (this.flavor === "win32" && typed.endsWith("\\")) ||
+      typed === "~";
     const exact = await this.#fs.stat(resolved).catch(() => undefined);
     const matches: PlaceMatch[] = [];
     if (exact?.directory === true) matches.push(await this.#match(resolved));
@@ -378,7 +446,6 @@ export class Places {
     };
   }
 
-  /** A name: a walk of the home, a level at a time, ranked like Paseo's: the name, then the path. */
   /**
    * The home's directories. The walk is `fdir`'s: directories only, links not followed, no deeper
    * than the limit, no more than the limit, stopped at the time budget; the names a search never
@@ -387,8 +454,6 @@ export class Places {
    */
   async #walk(): Promise<{ dirs: string[]; truncated: boolean }> {
     const home = this.rules.home;
-    const cached = this.#walks.get(home);
-    if (cached !== undefined) return cached;
     const budget = AbortSignal.timeout(SEARCH_LIMITS.budgetMs);
     const dirs = await new Fdir({ fs: this.#fs.walker })
       .withPathSeparator(pathModule(this.flavor).sep as "/" | "\\")
@@ -397,20 +462,13 @@ export class Places {
       .withMaxDepth(SEARCH_LIMITS.maxDepth)
       .withMaxFiles(SEARCH_LIMITS.maxScanned)
       .withAbortSignal(budget)
-      .exclude(
-        (name) =>
-          this.#hidden({ name, kind: "directory" }) ||
-          SKIPPED_NAMES.has(name) ||
-          skippedOn(this.os, name),
-      )
+      .exclude((name) => this.#skipped(name))
       .crawl(home)
       .withPromise();
-    const walked = {
+    return {
       dirs,
       truncated: budget.aborted || dirs.length >= SEARCH_LIMITS.maxScanned,
     };
-    this.#walks.set(home, walked);
-    return walked;
   }
 
   async #searchHome(
@@ -420,8 +478,8 @@ export class Places {
   ): Promise<PlaceSearchResult> {
     const p = pathModule(this.flavor);
     const home = this.rules.home;
-    const q = typed.replace(/\\/g, "/");
-    const { dirs: found, truncated } = await this.#walk();
+    const q = this.flavor === "win32" ? typed.replaceAll("\\", "/") : typed;
+    const { dirs: found, truncated } = await this.#walks.forceFetch(home);
     const ranked: {
       path: string;
       tier: number;
@@ -473,6 +531,7 @@ export class Places {
     const path = this.rules.join(parent, name);
     await this.#fs.mkdir(path);
     this.#listings.delete(parent);
+    this.#knownListings.delete(parent);
     this.#walks.clear();
     return this.ref(path);
   }
@@ -589,6 +648,7 @@ export class Places {
         : { onProgress: options.onProgress }),
     });
     this.#listings.delete(parent);
+    this.#knownListings.delete(parent);
     this.#walks.clear();
     return this.ref(target);
   }
@@ -622,7 +682,7 @@ export class Places {
       case "list":
         return await this.list(op.path);
       case "search":
-        return await this.search(op.query, op.limit);
+        return await this.search(op.query, op.limit, op.knownDirs);
       case "mkdir":
         return await this.mkdir(op.parent, op.name);
       case "repos":

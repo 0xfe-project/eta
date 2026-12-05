@@ -119,6 +119,25 @@ describe("places on the primary", () => {
     expect(project.display).toBe(hostDisplay("Developer/eta"));
   });
 
+  it("completes a sibling outside the home from a remembered directory, not from client-supplied hints", async () => {
+    const { w } = await primaryWorld();
+    const root = await realpath(await tempDir("eta-place-hints-"));
+    const parent = join(root, "open-source");
+    await mkdir(join(parent, "weapp-vite"), { recursive: true });
+    await mkdir(join(parent, "eta"));
+    const query = "open-source/weapp-v";
+    const untrusted = await call<PlaceSearchResult>(w, "search", {
+      query,
+      knownDirs: [parent],
+    });
+    expect(untrusted.matches).toEqual([]);
+    await call(w, "remember", { path: join(parent, "eta") });
+    const found = await call<PlaceSearchResult>(w, "search", { query });
+    expect(found.matches.map((match) => match.path)).toEqual([
+      join(parent, "weapp-vite"),
+    ]);
+  });
+
   it("makes a directory, and says why it cannot", async () => {
     const { w, home } = await primaryWorld();
     expect(await call(w, "mkdir", { parent: "~", name: "fresh" })).toEqual({
@@ -468,7 +487,7 @@ describe("places on a remote machine", () => {
   it("takes a Windows path on a Windows daemon, whatever the host runs on", async () => {
     const w = await world();
     w.client.subscribe("places");
-    const fs = windowsFs(["C:\\Users\\Ada\\code\\eta", "D:\\work"]);
+    const fs = windowsFs(["C:\\Users\\Ada\\code\\eta", "D:\\work\\weapp-vite"]);
     const daemon = await startDaemon(w.host, w.client, {
       node: {
         places: new Places({
@@ -503,6 +522,13 @@ describe("places on a remote machine", () => {
       path: "d:/work/",
     })) as ProjectResults["create"];
     expect(drive.project).toMatchObject({ path: "d:\\work", name: "work" });
+    const fragment = await call<PlaceSearchResult>(w, "search", {
+      machineId,
+      query: "work/weapp-v",
+    });
+    expect(fragment.matches.map((match) => match.path.toLowerCase())).toEqual([
+      "d:\\work\\weapp-vite",
+    ]);
     await expect(
       w.client.call("projects", "create", { machineId, path: "/home/ada" }),
     ).rejects.toThrow(/not a path on that machine/);

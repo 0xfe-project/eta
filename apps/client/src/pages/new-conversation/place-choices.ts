@@ -9,7 +9,6 @@ import type {
   PlacesAction,
   PlacesArgs,
   PlacesResults,
-  RecentPlace,
 } from "@eta/client-contracts";
 import type { IconName } from "../../components/icons";
 import type { useHost } from "../../services/host";
@@ -23,7 +22,6 @@ import {
   manualRepoChoices,
   methodOptions,
   openBrowse,
-  parentsOf,
   repoName,
   repoOptions,
 } from "@eta/client-contracts";
@@ -67,7 +65,8 @@ export function placeChoices(context: {
     args: PlacesArgs[K],
   ) => Promise<PlacesResults[K]>;
   takeLocation: (page: FlowPage, target: DirectoryTarget) => void;
-  recent: () => RecentPlace[];
+  remembered: () => DirectoryTarget[];
+  projectName: (id: string) => string | undefined;
 }): ChoiceRow[] {
   const {
     page,
@@ -85,7 +84,8 @@ export function placeChoices(context: {
     perform,
     place,
     takeLocation,
-    recent,
+    remembered,
+    projectName,
   } = context;
   const current = page();
   const caps = capabilities();
@@ -181,23 +181,11 @@ export function placeChoices(context: {
     case "clone-location": {
       const flavor =
         caps?.flavor ?? (machine()?.os === "win32" ? "win32" : "posix");
-      const preferred =
-        current.kind === "clone-location"
-          ? caps?.cloneParent
-          : current.kind === "new-parent" && caps
-            ? { path: caps.home, display: "~" }
-            : undefined;
-      const remembered =
-        current.kind === "search"
-          ? recent()
-          : [...(preferred ? [preferred] : []), ...parentsOf(recent())];
-      return buildSuggestions<
-        PlaceRef & { name?: string; projectId?: string | null }
-      >({
+      return buildSuggestions<DirectoryTarget>({
         query: current.query,
         flavor,
         os: machine()?.os,
-        recent: remembered,
+        recent: remembered(),
         found: matches(),
       }).map((choice) => {
         if (choice.kind === "typed")
@@ -223,10 +211,9 @@ export function placeChoices(context: {
               ),
           };
         const target = choice.place;
-        const projectName = host
-          .projects()
-          .find((project) => project.id === target.projectId)?.name;
-        const title = target.name ?? projectName;
+        const title =
+          target.name ??
+          (target.projectId ? projectName(target.projectId) : undefined);
         const cloneName =
           current.kind === "clone-location"
             ? repoName(current.repo.cloneUrl)
@@ -242,7 +229,7 @@ export function placeChoices(context: {
                 `位于 ${target.display}`,
               )
             : title
-              ? target.display
+              ? target.path
               : undefined,
           icon: "folder",
           select: () => takeLocation(current, target),

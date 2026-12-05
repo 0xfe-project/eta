@@ -36,6 +36,16 @@ export class PlaceStore {
       }));
   }
 
+  /** Search hints; bounded by the same per-machine limit as `remember` and `import`. */
+  recentPaths(machineId: string): string[] {
+    return this.#db
+      .query<{ path: string }, [string]>(
+        "SELECT path FROM place_recent WHERE machine_id = ? ORDER BY used_at DESC, path",
+      )
+      .all(machineId)
+      .map((row) => row.path);
+  }
+
   /** Put a directory first. */
   remember(machineId: string, path: string): void {
     this.#db
