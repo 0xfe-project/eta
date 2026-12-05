@@ -5,6 +5,7 @@
  * version is the one of the daemons it carries. Run from source there is no build, and the host
  * says `dev`, as the daemon does.
  */
+import process from "node:process";
 import { MIN_DESKTOP } from "@eta/client-contracts/desktop";
 
 declare const ETA_HOST_VERSION: string | undefined;
@@ -30,3 +31,11 @@ export const VERSION_JSON: string = JSON.stringify({
   commit: COMMIT,
   minDesktop: MIN_DESKTOP,
 });
+
+/** The runtime the host runs on, for a diagnostic report: `Xmas.JS 0.1.0`, `Bun 1.3.0`, `Node v24.0.0`. */
+export function runtimeLine(): string {
+  const versions = process.versions as Record<string, string | undefined>;
+  if (versions.xmas !== undefined) return `Xmas.JS ${versions.xmas}`;
+  if (versions.bun !== undefined) return `Bun ${versions.bun}`;
+  return `Node ${process.version}`;
+}

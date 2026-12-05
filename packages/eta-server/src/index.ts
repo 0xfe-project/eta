@@ -200,6 +200,7 @@ export {
   serveWire,
   type Socket,
   type TransportDeps,
+  type TransportEvent,
   type WebSocketEndpoint,
   type WireServer,
   type WireServerOptions,

@@ -82,6 +82,7 @@ setInterval(() => {}, 1000);
 
 /** A job that writes its argv and environment where the test can read them, then waits. */
 const FAKE_JOB = String.raw`
+import { renameSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import process from "node:process";
@@ -91,6 +92,11 @@ const payload = JSON.stringify({
   passed: process.env.PASSED ?? null,
   service: process.env.ETA_DESKTOP_SERVICE ?? null,
 });
+// Whole or not there: the test reads the file as soon as it exists.
+const write = async () => {
+  await writeFile(out + ".part", payload);
+  renameSync(out + ".part", out);
+};
 process.on("SIGTERM", () => process.exit(130));
 if (process.env.ETA_STOP_PIPE) {
   const pipe = createServer((conn) => {
@@ -99,11 +105,9 @@ if (process.env.ETA_STOP_PIPE) {
       process.exit(130);
     });
   });
-  pipe.listen(process.env.ETA_STOP_PIPE, async () => {
-    await writeFile(out, payload);
-  });
+  pipe.listen(process.env.ETA_STOP_PIPE, write);
 } else {
-  await writeFile(out, payload);
+  await write();
 }
 setInterval(() => {}, 1000);
 `;
@@ -342,5 +346,56 @@ describe("the app as the host's service", () => {
       expect(answer.status).toBe(403);
     }
     expect(server?.busy()).toBe(false);
+  });
+});
+
+describe("a host whose migrations run", () => {
+  /** A host that says its migrations run, and is ready `after` ms later. */
+  const migrating = (after: number) => String.raw`
+import type { AddressInfo } from "node:net";
+import { createServer } from "node:http";
+import process from "node:process";
+import { setTimeout as sleep } from "node:timers/promises";
+
+const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
+console.log(JSON.stringify({ phase: "migrating" }));
+await sleep(${after});
+const server = createServer((_req, res) => {
+  res.writeHead(200).end("ok");
+});
+await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+console.log(JSON.stringify({ port: (server.address() as AddressInfo).port }));
+process.on("SIGTERM", () => process.exit(0));
+setInterval(() => {}, 1000);
+`;
+
+  async function start(after: number, migratingMs: number) {
+    const fake = join(dir, "migrating.ts");
+    await writeFile(fake, migrating(after));
+    let told = 0;
+    host = new LocalHost({
+      command: [process.execPath, fake],
+      cwd: dir,
+      env: process.env,
+      summary: join(dir, "summary"),
+      onMigrating: () => (told += 1),
+      readyMs: 200,
+      migratingMs,
+    });
+    await host.spawn();
+    return { told: () => told };
+  }
+
+  it("is waited for past the usual time, and says so", async () => {
+    const { told } = await start(800, 10_000);
+    expect(await host!.ready()).toBeGreaterThan(0);
+    expect(told()).toBe(1);
+  });
+
+  it("is given up on when they take longer than they may", async () => {
+    await start(5000, 300);
+    await expect(host!.ready()).rejects.toThrow(
+      "the host's migrations did not end in time",
+    );
   });
 });

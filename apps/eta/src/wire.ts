@@ -126,6 +126,11 @@ export class Args {
     return value;
   }
 
+  /** An integer, or `null` to clear it, or `undefined` for "leave it". */
+  nullableInteger(key: string): number | null | undefined {
+    return this.#values[key] === null ? null : this.optionalInteger(key);
+  }
+
   integer(key: string): number {
     const value = this.optionalInteger(key);
     if (value === undefined) throw new Error(`${this.#call} needs ${key}`);

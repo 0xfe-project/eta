@@ -45,13 +45,8 @@ import {
   tryBuild,
 } from "@eta/daemon";
 import { downloadChecked, hostFile } from "@eta/releases";
-import {
-  appliedMigrations,
-  backupDatabase,
-  busyAgents,
-  busyText,
-  restoreDatabase,
-} from "./database";
+import { backupDatabase, restoreDatabase } from "../backups";
+import { appliedMigrations, busyAgents, busyText } from "./database";
 import { sameFile } from "./service";
 import { order as semverOrder } from "xmas:semver";
 
@@ -160,7 +155,7 @@ function alive(pid: number): boolean {
 }
 
 /** One upgrade at a time on a data directory; a lock whose owner is gone is taken over. */
-function takeLock(dataDir: string): () => void {
+export function takeLock(dataDir: string): () => void {
   mkdirSync(dataDir, { recursive: true });
   const path = join(dataDir, "upgrade.lock");
   for (let tries = 0; ; tries += 1) {
@@ -264,7 +259,7 @@ async function replaceService(
     report?.phase("stopping");
     await twice(service.stop);
     report?.phase("backing-up");
-    backup = backupDatabase(dataDir, from);
+    backup = backupDatabase(dataDir, "upgrade", from)?.path;
     if (backup !== undefined) log(`Database backed up to ${backup}.`);
     await swapIn(execPath);
   } catch (error) {
@@ -449,8 +444,8 @@ export async function upgradeHost(options: UpgradeOptions): Promise<void> {
       await replaceService(options, service, version, migrations, timing);
       log(`The service runs ${version}. Daemons follow when they reconnect.`);
     } else {
-      const backup = backupDatabase(dataDir, from);
-      if (backup !== undefined) log(`Database backed up to ${backup}.`);
+      const backup = backupDatabase(dataDir, "upgrade", from);
+      if (backup !== undefined) log(`Database backed up to ${backup.path}.`);
       await swapIn(execPath);
       log(
         service === undefined

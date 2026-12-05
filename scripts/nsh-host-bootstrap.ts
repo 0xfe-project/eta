@@ -118,6 +118,7 @@ async function main() {
     cwd: home,
     env,
     summary: join(runtime, "host.json"),
+    onMigrating: () => output({ phase: "migrating" }),
   });
   const service = await startServiceServer({
     host,

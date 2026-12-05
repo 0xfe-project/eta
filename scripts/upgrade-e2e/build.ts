@@ -133,7 +133,11 @@ INSERT INTO e2e_mark (note) VALUES ('0.9.1 was here');
   writeFileSync(main, original);
 
   rmSync(migration);
-  patch("void host.close().then(() => process.exit(0));", "");
+  // A host that neither closes nor exits when asked to stop.
+  patch(
+    "void host.close().then(() => {",
+    "void new Promise<void>(() => {}).then(() => {",
+  );
   await stage("0.9.4");
 } finally {
   writeFileSync(main, original);

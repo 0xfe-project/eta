@@ -41,6 +41,8 @@ export const SERVICE_TOKEN_ENV = "ETA_DESKTOP_SERVICE_TOKEN";
 /** The host has this long to close its sessions and database before it is killed. */
 const STOP_GRACE_MS = 10_000;
 const READY_MS = 20_000;
+/** How long migrations may take, from when the host says they run: cut short, they run again. */
+const MIGRATING_MS = 30 * 60_000;
 const isWindows = process.platform === "win32";
 
 export interface LocalHostOptions {
@@ -50,6 +52,11 @@ export interface LocalHostOptions {
   env: ProcessEnv;
   /** Named to the host as `ETA_DESKTOP_SUMMARY`: it is how the host knows this app runs it. */
   summary: string;
+  /** Told when the host says its migrations run, before it is ready. */
+  onMigrating?: () => void;
+  /** How long to wait for it to be ready, and while it migrates; for a test. */
+  readyMs?: number;
+  migratingMs?: number;
 }
 
 export interface HostState {
@@ -136,6 +143,15 @@ const stopPipe = (): string | undefined =>
     ? `\\\\.\\pipe\\eta-desktop-stop-${randomBytes(16).toString("hex")}`
     : undefined;
 
+/** The line a host writes while its migrations run: `{"phase":"migrating"}`. */
+function isMigrating(line: string): boolean {
+  try {
+    return (JSON.parse(line) as { phase?: unknown }).phase === "migrating";
+  } catch {
+    return false;
+  }
+}
+
 export class LocalHost {
   readonly #options: LocalHostOptions;
   #child: ManagedChild | undefined;
@@ -143,6 +159,8 @@ export class LocalHost {
   #stopping = false;
   #port = 0;
   #readyLine = "";
+  /** When the host said its migrations run, while it is not ready. */
+  #migratingSince: number | undefined;
 
   constructor(options: LocalHostOptions) {
     this.#options = options;
@@ -162,11 +180,14 @@ export class LocalHost {
     this.#pipe = stopPipe();
     this.#stopping = false;
     this.#readyLine = "";
+    this.#migratingSince = undefined;
     const child = spawn(program, [...args, "--port", String(this.#port)], {
       cwd,
       env: {
         ...env,
         ETA_DESKTOP_SUMMARY: summary,
+        // Asks the host to say when its migrations run, before the ready line.
+        ETA_HOST_PHASES: "1",
         ...(this.#pipe === undefined ? {} : { ETA_STOP_PIPE: this.#pipe }),
       },
       stdio: ["ignore", "pipe", "inherit"],
@@ -182,10 +203,22 @@ export class LocalHost {
         return;
       }
       buffer += text;
-      const end = buffer.indexOf("\n");
-      if (end !== -1) {
-        this.#readyLine = buffer.slice(0, end + 1);
-        process.stdout.write(buffer.slice(end + 1));
+      // Before the ready line the host may say that its migrations run.
+      for (
+        let end = buffer.indexOf("\n");
+        end !== -1;
+        end = buffer.indexOf("\n")
+      ) {
+        const line = buffer.slice(0, end + 1);
+        buffer = buffer.slice(end + 1);
+        if (isMigrating(line)) {
+          this.#migratingSince = Date.now();
+          this.#options.onMigrating?.();
+          continue;
+        }
+        this.#readyLine = line;
+        process.stdout.write(buffer);
+        break;
       }
     };
     child.stdout.on("data", (chunk: Buffer | string) => {
@@ -200,7 +233,8 @@ export class LocalHost {
   async ready(): Promise<number> {
     const child = this.#child;
     if (child === undefined) throw new Error("the host is not running");
-    const deadline = Date.now() + READY_MS;
+    const readyMs = this.#options.readyMs ?? READY_MS;
+    const deadline = Date.now() + readyMs;
     for (;;) {
       const text = this.#readyLine;
       if (text.includes("\n")) {
@@ -214,8 +248,17 @@ export class LocalHost {
         throw new Error(
           `the host exited with ${String(child.process.exitCode ?? child.process.signalCode)} before it was ready`,
         );
-      if (Date.now() > deadline)
-        throw new Error("the host was not ready after 20s");
+      const migrating = this.#migratingSince;
+      if (
+        migrating === undefined
+          ? Date.now() > deadline
+          : Date.now() > migrating + (this.#options.migratingMs ?? MIGRATING_MS)
+      )
+        throw new Error(
+          migrating === undefined
+            ? `the host was not ready after ${readyMs / 1000}s`
+            : "the host's migrations did not end in time",
+        );
       await sleep(100);
     }
   }

@@ -52,11 +52,34 @@ export interface Socket {
  * What the pipe needs: the wire service (registry + state + routing decisions) and the two
  * things only the pipe can answer — who is connected, and what plugins exist.
  */
+/** What happens on the pipe that nobody is told of otherwise. */
+export type TransportEvent =
+  | { kind: "opened"; socket: number; clients: number }
+  | {
+      kind: "closed";
+      socket: number;
+      /** The WebSocket close code: 1006 is a connection that ended without saying so. */
+      code: number;
+      reason: string;
+      durationMs: number;
+      clients: number;
+    }
+  | {
+      kind: "failed";
+      socket: number;
+      target: string;
+      action: string;
+      error: string;
+      durationMs: number;
+    };
+
 export interface TransportDeps {
   wire: WireService;
   mounted: () => import("@eta/client-contracts").MountedPlugin[];
   /** Diagnostics. */
   warn?: (message: string) => void;
+  /** Told of connections that come and go, and of calls that fail. */
+  observe?: ((event: TransportEvent) => void) | undefined;
 }
 
 export interface Connection {
@@ -163,6 +186,7 @@ export function createConnection(
       return;
     }
     const requestId = frame.requestId;
+    const started = performance.now();
     try {
       const outcome: DispatchOutcome = await deps.wire.dispatch(
         frame,
@@ -182,6 +206,14 @@ export function createConnection(
         error instanceof UnknownOpError || error instanceof Error
           ? error.message
           : String(error);
+      deps.observe?.({
+        kind: "failed",
+        socket: socket.id,
+        target: frame.target,
+        action: frame.action,
+        error: message,
+        durationMs: performance.now() - started,
+      });
       if (requestId === undefined) {
         // Fire-and-forget cannot be answered in place, so the failure is an error frame:
         // silence would make a typo look like a slow server.
@@ -282,7 +314,8 @@ export interface EndpointSocket {
 /** One peer on an endpoint: text in, and told when it is gone. */
 export interface EndpointConnection {
   message: (text: string) => void | Promise<void>;
-  close: () => void;
+  /** The WebSocket close code, when the other side ended it. */
+  close: (code?: number) => void;
 }
 
 export interface WebSocketEndpoint {
@@ -347,6 +380,7 @@ export function serveWire(
 
   const server = serve<{
     socketId: number;
+    openedAt?: number;
     endpoint?: { path: string; context: unknown };
   }>({
     port: options.port,
@@ -405,6 +439,12 @@ export function serveWire(
           send: (frame) => raw.send(encodeFrame(frame)),
         };
         connections.set(id, createConnection(socket, deps));
+        raw.data.openedAt = performance.now();
+        deps.observe?.({
+          kind: "opened",
+          socket: id,
+          clients: connections.size,
+        });
       },
       async message(raw, body) {
         const text =
@@ -418,17 +458,31 @@ export function serveWire(
         if (connection === undefined) return;
         await connection.handle(text);
       },
-      close(raw) {
+      // Xmas.JS hands the close handler the socket alone; code and reason are taken when given,
+      // else 1005: no status was received.
+      close(raw, ...said: unknown[]) {
+        const code = typeof said[0] === "number" ? said[0] : 1005;
+        const reason = typeof said[1] === "string" ? said[1] : "";
         const id = raw.data.socketId;
         const peer = peers.get(id);
         if (peer !== undefined) {
           peers.delete(id);
-          peer.close();
+          peer.close(code);
           return;
         }
         const connection = connections.get(id);
         connections.delete(id);
         connection?.close();
+        // A connection the server itself let go of when it stopped is gone from here already.
+        if (connection !== undefined)
+          deps.observe?.({
+            kind: "closed",
+            socket: id,
+            code,
+            reason,
+            durationMs: performance.now() - (raw.data.openedAt ?? 0),
+            clients: connections.size,
+          });
       },
     },
   });

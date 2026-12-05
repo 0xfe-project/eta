@@ -129,6 +129,8 @@ export function HeldMessages(props: {
   onRetry: (id: string) => void;
   onEdit: (message: Outgoing) => void;
   onDiscard: (id: string) => void;
+  /** The host has answered: the box takes the keys again. */
+  onSettled: () => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -169,6 +171,7 @@ export function HeldMessages(props: {
     } finally {
       inFlight.delete(message.id);
       busy.set(undefined);
+      props.onSettled();
     }
   }
 

@@ -284,8 +284,11 @@ describe("a plugin in settings", () => {
     });
     const client = await connect(`ws://127.0.0.1:${host.port}/ws`);
     const hello = await client.hello();
-    expect(hello.mounted.map((plugin) => plugin.name)).not.toContain(NAME);
-    expect(hello.mounted.map((plugin) => plugin.name)).not.toContain("data");
+    const fromDirectories = hello.mounted
+      .filter((plugin) => plugin.source === "user")
+      .map((plugin) => plugin.name);
+    expect(fromDirectories).not.toContain(NAME);
+    expect(fromDirectories).not.toContain("data");
     expect(warnings.filter((text) => text.includes("not running"))).toEqual([]);
     client.close();
   });

@@ -33,6 +33,7 @@ import {
 } from "nsh";
 import { connect } from "websocket";
 import { formatLocale } from "../i18n";
+import { noteHostReached } from "./mac-permissions";
 import {
   logProblem,
   problemDetail,
@@ -253,6 +254,8 @@ export function createHost(options: HostOptions = {}) {
       observer: {
         hello: () => {
           lastOnline.set(Date.now());
+          const reached = untracked(address);
+          if (reached) noteHostReached(reached.origin);
           hasConnected.set(true);
           everConnected.set(true);
           failures.set(0);

@@ -34,6 +34,7 @@ import {
 } from "@eta/releases";
 import { Database } from "xmas:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
+import { backupDatabase, BACKUPS_KEPT, restoreDatabase } from "../src/backups";
 import { startTestServer } from "./support/http-server";
 import {
   applyMigrations,
@@ -42,11 +43,8 @@ import {
   openDatabase,
 } from "../src/db";
 import {
-  backupDatabase,
-  BACKUPS_KEPT,
   busyAgents,
   busyText,
-  restoreDatabase,
   savedToken,
   savedUpstream,
 } from "../src/upgrade/database";
@@ -288,7 +286,9 @@ describe("eta-host upgrade", () => {
   };
   const backups = (): string[] =>
     existsSync(join(dataDir, "backups"))
-      ? readdirSync(join(dataDir, "backups"))
+      ? readdirSync(join(dataDir, "backups")).filter((file) =>
+          file.endsWith(".sqlite"),
+        )
       : [];
   const leftovers = (): string[] =>
     readdirSync(dir).filter((file) => file.endsWith(".next"));
@@ -840,7 +840,7 @@ describe("eta-host upgrade", () => {
     it("holds the database with its write-ahead log folded in", () => {
       const db = openDatabase(databasePath(dataDir));
       db.exec("INSERT INTO gone VALUES ('only in the log')");
-      const backup = backupDatabase(dataDir, "1.0.0") as string;
+      const backup = backupDatabase(dataDir, "upgrade", "1.0.0")!.path;
       db.close();
       const copy = new Database(backup, { readonly: true });
       expect(copy.query("SELECT value FROM gone").all()).toHaveLength(2);
@@ -849,7 +849,7 @@ describe("eta-host upgrade", () => {
 
     it("is put back without the log of the file it replaces", () => {
       const dbPath = databasePath(dataDir);
-      const backup = backupDatabase(dataDir, "1.0.0") as string;
+      const backup = backupDatabase(dataDir, "upgrade", "1.0.0")!.path;
       const db = openDatabase(dbPath);
       let wal: Uint8Array;
       try {
@@ -868,11 +868,16 @@ describe("eta-host upgrade", () => {
       expect(existsSync(backup)).toBe(true);
     });
 
-    it(`keeps the newest ${BACKUPS_KEPT} and nothing else is touched`, () => {
+    it(`keeps the newest ${BACKUPS_KEPT.upgrade} and nothing else is touched`, () => {
       mkdirSync(join(dataDir, "backups"));
       writeFileSync(join(dataDir, "backups", "mine.sqlite"), "");
       for (const day of [1, 2, 3, 4, 5])
-        backupDatabase(dataDir, "1.0.0", new Date(`2026-11-0${day}T00:00:00Z`));
+        backupDatabase(
+          dataDir,
+          "upgrade",
+          "1.0.0",
+          new Date(`2026-11-0${day}T00:00:00Z`),
+        );
       expect(backups().sort()).toEqual([
         "mine.sqlite",
         "upgrade-20261103T000000Z-1.0.0.sqlite",
@@ -882,7 +887,9 @@ describe("eta-host upgrade", () => {
     });
 
     it("has nothing to do without a database", () => {
-      expect(backupDatabase(join(dir, "empty"), "1.0.0")).toBeUndefined();
+      expect(
+        backupDatabase(join(dir, "empty"), "upgrade", "1.0.0"),
+      ).toBeUndefined();
     });
   });
 });

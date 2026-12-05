@@ -1,0 +1,358 @@
+/** Backups of the database: when they are made, what is kept beside them, and how many. */
+import type { Database as Connection } from "xmas:sqlite";
+import { Buffer } from "node:buffer";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { Database } from "xmas:sqlite";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
+import {
+  backupBeforeMigrating,
+  backupDatabase,
+  DailyBackups,
+  listBackups,
+  restoreBackup,
+} from "../src/backups";
+import {
+  applyMigrations,
+  databasePath,
+  loadMigrations,
+  openDatabase,
+} from "../src/db";
+import { openDiagnostics } from "../src/diagnostics/store";
+import { restoreCommand } from "../src/restore-command";
+import { SettingStore } from "../src/settings/store";
+import { tempDir } from "./support/host";
+
+const open: Connection[] = [];
+afterEach(() => {
+  for (const db of open.splice(0)) db.close();
+});
+
+/** A data directory whose database has every migration this build carries. */
+async function migrated(): Promise<{ dataDir: string; db: Connection }> {
+  const dataDir = await tempDir("eta-backups-");
+  const db = openDatabase(databasePath(dataDir));
+  open.push(db);
+  applyMigrations(db, loadMigrations());
+  return { dataDir, db };
+}
+
+const tables = (path: string): string[] => {
+  const db = new Database(path, { readonly: true });
+  try {
+    return db
+      .query<{ name: string }, []>(
+        "SELECT name FROM sqlite_master WHERE type = 'table'",
+      )
+      .all()
+      .map((row) => row.name);
+  } finally {
+    db.close();
+  }
+};
+
+describe("before migrations", () => {
+  it("a database with something to run is copied as it was", async () => {
+    const { dataDir, db } = await migrated();
+    const carried = loadMigrations();
+    const later = [
+      ...carried,
+      { id: "9999-later", sql: "CREATE TABLE later (x TEXT);" },
+    ];
+    const backup = backupBeforeMigrating(dataDir, db, later, "1.2.0");
+    applyMigrations(db, later);
+    expect(backup).toMatchObject({
+      reason: "migration",
+      version: "1.2.0",
+      migration: carried.at(-1)!.id,
+      check: "ok",
+    });
+    expect(tables(backup!.path)).not.toContain("later");
+    expect(listBackups(dataDir).map(({ name }) => name)).toEqual([
+      backup!.name,
+    ]);
+  });
+
+  it("a new database, and one with nothing to run, are left alone", async () => {
+    const dataDir = await tempDir("eta-backups-");
+    const db = openDatabase(databasePath(dataDir));
+    open.push(db);
+    const carried = loadMigrations();
+    expect(backupBeforeMigrating(dataDir, db, carried, "1.2.0")).toBe(
+      undefined,
+    );
+    applyMigrations(db, carried);
+    expect(backupBeforeMigrating(dataDir, db, carried, "1.2.0")).toBe(
+      undefined,
+    );
+    expect(existsSync(join(dataDir, "backups"))).toBe(false);
+  });
+});
+
+describe("a backup", () => {
+  it("says what it is, beside the config of that moment", async () => {
+    const { dataDir } = await migrated();
+    writeFileSync(join(dataDir, "config.json"), '{"providers":[]}');
+    writeFileSync(join(dataDir, "secret.key"), Buffer.alloc(32, 7));
+    const backup = backupDatabase(
+      dataDir,
+      "upgrade",
+      "1.0.0",
+      new Date("2026-11-27T06:54:35Z"),
+    )!;
+    expect(backup.name).toBe("upgrade-20261127T065435Z-1.0.0.sqlite");
+    const manifest = JSON.parse(
+      readFileSync(backup.path.replace(/\.sqlite$/, ".json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect(manifest).toMatchObject({
+      reason: "upgrade",
+      at: Date.UTC(2026, 10, 27, 6, 54, 35),
+      version: "1.0.0",
+      check: "ok",
+      key: expect.stringMatching(/^[0-9a-f]{16}$/),
+    });
+    expect(
+      readFileSync(backup.path.replace(/\.sqlite$/, ".config.json"), "utf8"),
+    ).toBe('{"providers":[]}');
+    expect(listBackups(dataDir)).toEqual([backup]);
+  });
+
+  it("keeps the newest few of its own reason, and leaves the others", async () => {
+    const { dataDir } = await migrated();
+    backupDatabase(dataDir, "upgrade", "1.0.0", new Date("2026-11-01Z"));
+    for (const day of [2, 3, 4, 5])
+      backupDatabase(
+        dataDir,
+        "migration",
+        "1.0.0",
+        new Date(`2026-11-0${day}Z`),
+      );
+    expect(listBackups(dataDir).map(({ name }) => name)).toEqual([
+      "migration-20261105T000000Z-1.0.0.sqlite",
+      "migration-20261104T000000Z-1.0.0.sqlite",
+      "migration-20261103T000000Z-1.0.0.sqlite",
+      "upgrade-20261101T000000Z-1.0.0.sqlite",
+    ]);
+    expect(
+      existsSync(
+        join(dataDir, "backups", "migration-20261102T000000Z-1.0.0.json"),
+      ),
+    ).toBe(false);
+  });
+
+  it("an older host made is listed by what its name says", async () => {
+    const { dataDir, db } = await migrated();
+    await mkdir(join(dataDir, "backups"));
+    const path = join(
+      dataDir,
+      "backups",
+      "upgrade-20261127T065435Z-0.5.0-rc.13.sqlite",
+    );
+    db.query("VACUUM INTO ?").run(path);
+    expect(listBackups(dataDir)).toMatchObject([
+      {
+        reason: "upgrade",
+        at: Date.UTC(2026, 10, 27, 6, 54, 35),
+        version: "0.5.0-rc.13",
+        migration: null,
+        check: null,
+        key: null,
+      },
+    ]);
+  });
+});
+
+describe("daily backups", () => {
+  const HOUR = 60 * 60 * 1000;
+
+  /** Daily backups on a clock the test moves. */
+  async function daily(settings: Record<string, unknown> = {}) {
+    const { dataDir, db } = await migrated();
+    const store = new SettingStore(db);
+    for (const [key, value] of Object.entries(settings)) store.set(key, value);
+    let now = Date.UTC(2026, 11, 1, 9);
+    const backups = new DailyBackups({
+      dataDir,
+      settings: store,
+      version: "1.0.0",
+      timer: false,
+      now: () => now,
+    });
+    const after = (hours: number) => {
+      now += hours * HOUR;
+      return backups.look();
+    };
+    const kept = () =>
+      listBackups(dataDir).filter(({ reason }) => reason === "daily");
+    return { dataDir, backups, after, kept };
+  }
+
+  it("are made once a day", async () => {
+    const { backups, after, kept } = await daily();
+    expect(backups.look()).toMatchObject({ reason: "daily", check: "ok" });
+    expect(after(23)).toBeUndefined();
+    expect(after(1)).toMatchObject({ reason: "daily" });
+    expect(kept()).toHaveLength(2);
+  });
+
+  it("are not made while they are off", async () => {
+    const { backups, kept } = await daily({ "backup.auto": false });
+    expect(backups.look()).toBeUndefined();
+    expect(kept()).toEqual([]);
+  });
+
+  it("are as many as the setting keeps", async () => {
+    const { backups, after, kept } = await daily({ "backup.keepDaily": 3 });
+    backups.look();
+    for (const _ of [1, 2, 3, 4]) after(24);
+    expect(kept().map(({ at }) => new Date(at).getUTCDate())).toEqual([
+      5, 4, 3,
+    ]);
+  });
+
+  it("over the size limit lose the oldest, and the newest stays", async () => {
+    const { dataDir, backups, after, kept } = await daily({
+      "backup.maxBytes": 1,
+    });
+    backupDatabase(dataDir, "migration", "1.0.0");
+    backups.look();
+    const newest = after(24);
+    expect(kept()).toEqual([newest]);
+    expect(
+      listBackups(dataDir).filter(({ reason }) => reason === "migration"),
+    ).toHaveLength(1);
+  });
+});
+
+describe("restoring", () => {
+  /** A database that says `then`, backed up, and then says `now`. */
+  async function changed() {
+    const dataDir = await tempDir("eta-restore-");
+    const db = openDatabase(databasePath(dataDir));
+    applyMigrations(db, loadMigrations());
+    db.exec("CREATE TABLE said (value TEXT); INSERT INTO said VALUES ('then')");
+    db.close();
+    const backup = backupDatabase(dataDir, "daily", "1.0.0")!;
+    const again = openDatabase(databasePath(dataDir));
+    again.exec("UPDATE said SET value = 'now'");
+    again.close();
+    return { dataDir, backup };
+  }
+
+  const said = (path: string): unknown => {
+    const db = new Database(path, { readonly: true });
+    try {
+      return db.query<{ value: string }, []>("SELECT value FROM said").get()
+        ?.value;
+    } finally {
+      db.close();
+    }
+  };
+
+  const build = { version: "1.0.0", migrations: loadMigrations() };
+
+  it("puts the backup back and keeps what was there as a backup", async () => {
+    const { dataDir, backup } = await changed();
+    const done = restoreBackup(dataDir, backup.name, build);
+    expect(said(databasePath(dataDir))).toBe("then");
+    expect(done.kept).toMatchObject({ reason: "restore" });
+    expect(said(done.kept!.path)).toBe("now");
+    expect(done).toMatchObject({ keyChanged: false, ahead: false });
+  });
+
+  it("moves a database that cannot be read aside instead", async () => {
+    const { dataDir, backup } = await changed();
+    writeFileSync(databasePath(dataDir), "not a database at all, sixteen+");
+    const done = restoreBackup(dataDir, backup.name, build);
+    expect(done.kept).toBeUndefined();
+    expect(readFileSync(done.broken!, "utf8")).toBe(
+      "not a database at all, sixteen+",
+    );
+    expect(said(databasePath(dataDir))).toBe("then");
+  });
+
+  it("says when the backup was sealed under another key", async () => {
+    const { dataDir } = await changed();
+    writeFileSync(join(dataDir, "secret.key"), Buffer.alloc(32, 1));
+    const sealed = backupDatabase(dataDir, "daily", "1.0.0")!;
+    writeFileSync(join(dataDir, "secret.key"), Buffer.alloc(32, 2));
+    expect(restoreBackup(dataDir, sealed.name, build).keyChanged).toBe(true);
+  });
+
+  it("says when the backup is ahead of this build", async () => {
+    const { dataDir, backup } = await changed();
+    expect(
+      restoreBackup(dataDir, backup.name, { ...build, migrations: [] }).ahead,
+    ).toBe(true);
+  });
+
+  describe("from the command line", () => {
+    const quiet = () => {
+      const lines: string[] = [];
+      vi.spyOn(console, "log").mockImplementation((line: string) => {
+        lines.push(line);
+      });
+      vi.spyOn(console, "error").mockImplementation((line: string) => {
+        lines.push(line);
+      });
+      return lines;
+    };
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+    const none = () => Promise.resolve(undefined);
+
+    it("lists the backups", async () => {
+      const { dataDir, backup } = await changed();
+      const lines = quiet();
+      expect(await restoreCommand(["--json"], { dataDir, running: none })).toBe(
+        0,
+      );
+      expect(JSON.parse(lines[0]!)).toMatchObject({
+        backups: [{ name: backup.name }],
+        resets: [],
+      });
+    });
+
+    it("only says what it would do without --yes", async () => {
+      const { dataDir, backup } = await changed();
+      const lines = quiet();
+      expect(
+        await restoreCommand([backup.name], { dataDir, running: none }),
+      ).toBe(1);
+      expect(lines.join("\n")).toContain("Run again with --yes");
+      expect(said(databasePath(dataDir))).toBe("now");
+    });
+
+    it("leaves the database alone while a host runs on it", async () => {
+      const { dataDir, backup } = await changed();
+      const lines = quiet();
+      expect(
+        await restoreCommand([backup.name, "--yes"], {
+          dataDir,
+          running: () => Promise.resolve({}),
+        }),
+      ).toBe(1);
+      expect(lines.join("\n")).toContain("stop it first");
+      expect(said(databasePath(dataDir))).toBe("now");
+    });
+
+    it("restores, and the log says so", async () => {
+      const { dataDir, backup } = await changed();
+      quiet();
+      expect(
+        await restoreCommand([backup.name, "--yes"], {
+          dataDir,
+          running: none,
+        }),
+      ).toBe(0);
+      expect(said(databasePath(dataDir))).toBe("then");
+      const log = openDiagnostics(dataDir);
+      expect(log.logs({ search: "restored" }).entries).toMatchObject([
+        { level: "warn", attributes: { backup: backup.name } },
+      ]);
+      log.close();
+    });
+  });
+});

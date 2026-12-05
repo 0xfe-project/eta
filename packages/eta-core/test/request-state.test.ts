@@ -254,4 +254,150 @@ describe("configured tools", () => {
     ]);
     void kernel.dispose();
   });
+
+  it("forwards RunnerOptions.sessionId to provider streamOptions and requestState unless overridden", async () => {
+    const kernel = Kernel.create({
+      config: { model: { provider: "p", modelId: "m" } },
+    });
+    const fake = fakeModels([assistantMessage(), assistantMessage()]);
+    const runner = new Runner(kernel, {
+      models: fake,
+      sessionId: "sess-cache-key",
+    });
+
+    expect((await runner.requestState()).streamOptions?.sessionId).toBe(
+      "sess-cache-key",
+    );
+    kernel.inject(userMsg("turn one"));
+    await runner.run();
+    expect(fake.calls[0]!.options?.sessionId).toBe("sess-cache-key");
+
+    kernel.config.update({
+      streamOptions: { sessionId: "explicit-override" },
+    });
+    expect((await runner.requestState()).streamOptions?.sessionId).toBe(
+      "explicit-override",
+    );
+    kernel.inject(userMsg("turn two"));
+    await runner.run();
+    expect(fake.calls[1]!.options?.sessionId).toBe("explicit-override");
+    void kernel.dispose();
+  });
+
+  it("runs finalizeToolBatch once in call order, preserves call order on reorder, and falls back when it throws", async () => {
+    const kernel = Kernel.create({
+      config: { model: { provider: "p", modelId: "m" } },
+    });
+    const seenBatches: { id: string; name: string; result: unknown }[][] = [];
+    kernel.tools.register({
+      name: "ok",
+      execute: () => "fine",
+    });
+    kernel.tools.register({
+      name: "boom",
+      execute: () => {
+        throw new Error("kapow");
+      },
+    });
+    kernel.tools.use({
+      name: "gate",
+      before: (name, args) =>
+        name === "ok" ? { ok: false, blockReason: "nope" } : { ok: true, args },
+    });
+    const fake = fakeModels([
+      assistantMessage({
+        stopReason: "toolUse",
+        content: [
+          { type: "toolCall", id: "c1", name: "ok", arguments: {} },
+          { type: "toolCall", id: "c2", name: "missing_tool", arguments: {} },
+          { type: "toolCall", id: "c3", name: "boom", arguments: {} },
+        ],
+      }),
+      assistantMessage({ content: [{ type: "text", text: "done" }] }),
+    ]);
+    const runner = new Runner(kernel, {
+      models: fake,
+      finalizeToolBatch: (batch) => {
+        seenBatches.push(batch.map((item) => ({ ...item })));
+        // Deliberately return reversed order to verify Runner restores original call order.
+        return batch
+          .map((item, idx) =>
+            idx === batch.length - 1
+              ? {
+                  ...item,
+                  result: {
+                    isError: true,
+                    content: [
+                      {
+                        type: "text",
+                        text: String(
+                          (item.result as { content?: unknown }).content ?? "",
+                        ),
+                      },
+                      { type: "text", text: "finalized-tail" },
+                    ],
+                  },
+                }
+              : item,
+          )
+          .reverse();
+      },
+    });
+
+    kernel.inject(userMsg("go"));
+    await runner.run();
+
+    expect(seenBatches).toHaveLength(1);
+    expect(seenBatches[0]!.map((item) => [item.id, item.name])).toEqual([
+      ["c1", "ok"],
+      ["c2", "missing_tool"],
+      ["c3", "boom"],
+    ]);
+    const toolResultIds = runner
+      .getTranscript()
+      .filter((m) => m.role === "toolResult")
+      .map((m) => (m as { toolCallId: string }).toolCallId);
+    expect(toolResultIds).toEqual(["c1", "c2", "c3"]);
+    const tail = runner
+      .getTranscript()
+      .find((m) => m.role === "toolResult" && m.toolCallId === "c3") as {
+      isError: boolean;
+      content: { type: string; text?: string }[];
+    };
+    expect(tail.isError).toBe(true);
+    expect(tail.content.map((part) => part.text)).toEqual([
+      "kapow",
+      "finalized-tail",
+    ]);
+
+    // A throwing finalizer must not drop settled tool results.
+    const kernel2 = Kernel.create({
+      config: { model: { provider: "p", modelId: "m" } },
+    });
+    kernel2.tools.register({ name: "echo", execute: () => "kept" });
+    const fake2 = fakeModels([
+      assistantMessage({
+        stopReason: "toolUse",
+        content: [{ type: "toolCall", id: "t1", name: "echo", arguments: {} }],
+      }),
+      assistantMessage({ content: [{ type: "text", text: "done" }] }),
+    ]);
+    const runner2 = new Runner(kernel2, {
+      models: fake2,
+      finalizeToolBatch: () => {
+        throw new Error("finalizer crashed");
+      },
+    });
+    kernel2.inject(userMsg("run"));
+    await runner2.run();
+    const kept = runner2
+      .getTranscript()
+      .find((m) => m.role === "toolResult" && m.toolCallId === "t1") as {
+      content: { type: string; text?: string }[];
+    };
+    expect(kept.content.map((part) => part.text)).toEqual(["kept"]);
+
+    void kernel.dispose();
+    void kernel2.dispose();
+  });
 });

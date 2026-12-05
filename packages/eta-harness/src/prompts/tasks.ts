@@ -24,22 +24,30 @@ export const STEP_REVIEW_PROMPT =
   "\n- Are there any new steps implied by the current conversation that should be added?" +
   "\nAfter updating the list (if needed), continue working on the highest-priority pending or in-progress step.";
 
+/** Format the `<system-reminder>` text block, optionally carrying live steps. */
+export function formatTaskReminder(
+  text: string = STEP_REVIEW_PROMPT,
+  tasks?: readonly Task[],
+): string {
+  const body =
+    tasks !== undefined && tasks.length > 0
+      ? `${text}\n\n${renderCurrentSteps(tasks)}`
+      : text;
+  return `<system-reminder>\n${body}\n</system-reminder>`;
+}
+
 /**
- * The transient nudge one request carries when the reminder cadence says a review
- * is due (eta-agent's `transform_context` injection, message for message).
- *
- * It is a user message wrapped in `<system-reminder>`, appended after the
- * transcript for that request only: the model reads it next to the conversation,
- * the transcript never gains a message the user did not send, and a compaction has
- * nothing to preserve. The system prompt is untouched, so the cacheable prefix
- * stays byte-identical whether the reminder fired or not.
+ * A `<system-reminder>` wrapped as a user message (kept for callers that build
+ * standalone reminder messages; `openSession` attaches reminders directly to
+ * `tool_result` so interleaved CoT and prompt-cache breakpoints stay intact).
  */
 export function taskReminderMessage(
   text: string = STEP_REVIEW_PROMPT,
+  tasks?: readonly Task[],
 ): AgentMessage {
   return {
     role: "user",
-    content: `<system-reminder>\n${text}\n</system-reminder>`,
+    content: formatTaskReminder(text, tasks),
     timestamp: Date.now(),
   } as AgentMessage;
 }

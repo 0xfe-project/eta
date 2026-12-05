@@ -19,7 +19,9 @@ const messages = {
   hosts: ["Hosts", "主机"],
   update: ["Update", "更新"],
   network: ["Network", "网络"],
+  diagnostics: ["Logs & debugging", "日志与调试"],
   notifications: ["Notifications", "通知"],
+  permissions: ["Permissions", "权限"],
   chatChannels: ["Chat channels", "即时通讯"],
   more: ["More", "更多"],
   chat: ["Chat", "聊天"],
@@ -110,11 +112,6 @@ const messages = {
   conversationRailHint: [
     "When on, the chat's right edge shows a rail of replies (squares) and your messages (circles); click one to jump to it.",
     "打开后，聊天区右侧显示回复（方块）和你的消息（圆点）。点击即可跳转。",
-  ],
-  elementPicker: ["Element picker", "圈选元素"],
-  elementPickerHint: [
-    "When on, you can pick an element on the page and copy its component and source location.",
-    "打开后，可以圈选页面上的元素并复制组件及源码位置。",
   ],
   pickerCopied: ["Copied source location", "已复制源码位置"],
   pickerCopyFailed: ["Could not copy source location", "无法复制源码位置"],

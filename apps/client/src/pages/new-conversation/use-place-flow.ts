@@ -22,6 +22,8 @@ import {
 import { cleanup, computed, effect, signal } from "nsh";
 import { localizedText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
+import { notePlaceRead, onMac } from "../../services/mac-permissions";
+import { startedHost } from "../connection/local-host";
 import { placeChoices } from "./place-choices";
 import { placeFailure } from "./place-errors";
 
@@ -51,6 +53,16 @@ export function usePlaceFlow() {
   });
   const machine = () => machines().find((entry) => entry.id === machineId());
   const machineName = () => machine()?.name ?? localizedText("Machine", "机器");
+  /** The home folder of this Mac, when the machine is the one the host this app started runs
+   * on: what it reads there is what macOS lets Eta.app read. */
+  const thisMacHome = () => {
+    const current = machine();
+    return onMac &&
+      current?.kind === "primary" &&
+      host.address()?.origin === startedHost()
+      ? (current.home ?? undefined)
+      : undefined;
+  };
   const directory = signal<DirectoryChoice | undefined>(undefined);
   const busy = signal(false);
   const error = signal<PlaceFailure | undefined>(undefined);
@@ -131,7 +143,15 @@ export function usePlaceFlow() {
         const request = browsing
           ? place("list", { machineId: id, path: path ?? undefined }).then(
               (value) => {
+                const home = thisMacHome();
+                if (home) notePlaceRead(value.path, home, "granted");
                 if (current) listing.set(value);
+              },
+              (failure: unknown) => {
+                const home = thisMacHome();
+                if (home && path && placeFailure(failure).code === "denied")
+                  notePlaceRead(path, home, "denied");
+                throw failure;
               },
             )
           : githubSearch

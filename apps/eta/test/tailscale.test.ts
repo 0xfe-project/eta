@@ -970,7 +970,8 @@ describe("probeHttpsEndpoint", () => {
         expectedHostId: "host-retry",
         attempts: 4,
         delayMs: 20,
-        timeoutMs: 80,
+        // Long enough for a TLS handshake on a busy runner: only the stalled request runs out.
+        timeoutMs: 1000,
         ca: VALID_PROBE_CERT,
         sleep: async (ms) => {
           sleepsReal.push(ms);
