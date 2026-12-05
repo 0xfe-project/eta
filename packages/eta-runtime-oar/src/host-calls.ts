@@ -3,9 +3,10 @@
  *
  * A host tool reaches a runtime over MCP (`serveMcpTools`), and two things do not survive the trip:
  *
- * - **The name.** Each runtime reports a call in its own spelling: Claude Code and Pi say
- *   `mcp__eta__x`, OpenCode says `eta_x`, Antigravity says `mcp_eta_x` (and adds `toolSummary` to
- *   arguments), and Codex says `mcpToolCall` for every MCP tool and names
+ * - **The name.** Each runtime reports a call in its own spelling: Claude Code, Pi, Qoder,
+ *   CodeBuddy Code, DeepSeek Harness, and Kimi Code say `mcp__eta__x`, OpenCode says `eta_x`,
+ *   Antigravity says `mcp_eta_x` (and adds `toolSummary` to arguments), Factory Droid says
+ *   `eta___x`, and Codex says `mcpToolCall` for every MCP tool and names
  *   the server and the tool only in its native frame. Grok Build calls every MCP tool through its
  *   own `use_tool`, naming it `eta__x` beside the tool's own arguments (`tool_input`), and wraps
  *   the answer (`gateway`). The transcript holds the name the host gave the tool, whoever called
@@ -33,6 +34,11 @@ const PREFIXES: Partial<Record<RuntimeId, string>> = {
   pi: `mcp__${HOST_SERVER}__`,
   opencode: `${HOST_SERVER}_`,
   antigravity: `mcp_${HOST_SERVER}_`,
+  qoder: `mcp__${HOST_SERVER}__`,
+  codebuddy: `mcp__${HOST_SERVER}__`,
+  dsh: `mcp__${HOST_SERVER}__`,
+  factory: `${HOST_SERVER}___`,
+  kimi: `mcp__${HOST_SERVER}__`,
 };
 
 /** Runtime-injected extra parameter keys on host tool calls that the host tool did not declare. */

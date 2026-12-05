@@ -1,5 +1,6 @@
 import type {
   AgentView,
+  ArtifactView,
   CaptainResults,
   PluginBundledAgentView,
   ProvidersView,
@@ -9,6 +10,8 @@ import type { Layout } from "../components";
 import type { MotionFrom } from "../components/motion";
 import type { Flavor, PaletteId } from "../components/palettes";
 import type { Page } from "../navigation/routes";
+import type { ActionId } from "../navigation/search/model";
+import type { MessageAnchor } from "../pages/chat/history-window";
 import type {
   OnboardingFlow,
   OnboardingStep,
@@ -21,6 +24,7 @@ import type { HostAddress } from "../services/host";
 import {
   cleanup,
   effect,
+  keymap,
   platform,
   signal,
   untracked,
@@ -36,10 +40,14 @@ import { SystemNotifications } from "../components/system-notifications";
 import { ChatList } from "../navigation/chat-list";
 import { link, workspaceLocation } from "../navigation/location";
 import { PhoneNavigation } from "../navigation/phone-tabs";
+import { SearchPalette } from "../navigation/search/palette";
+import { rememberPlace } from "../navigation/search/recent";
 import { DesktopSidebar } from "../navigation/sidebar";
 import { TabletRail } from "../navigation/tablet-rail";
+import { ArtifactPreview } from "../pages/chat/artifacts/preview";
 import { Conversation } from "../pages/chat/conversation";
 import { ConversationEmpty } from "../pages/chat/conversation-empty";
+import { anchorAt } from "../pages/chat/history-window";
 import { Pending } from "../pages/chat/pending";
 import { ReconnectingBanner } from "../pages/connection/reconnecting-banner";
 import { More } from "../pages/more";
@@ -157,8 +165,10 @@ export function Workspace(props: {
   /** A task changed in the layer it opened in: it comes in over the page under it, or another
    * takes its place. On the Tasks page the page itself does the same. */
   const taskLayer = () => phone() && page() !== "tasks";
+  const taskCovers = () => Boolean(task() && taskLayer());
   const taskBackStack: string[] = [];
   function openTask(id: string) {
+    rememberPlace("task", id);
     taskBackStack.length = 0;
     const was = task();
     task.set(id);
@@ -220,6 +230,59 @@ export function Workspace(props: {
     templateGallery.set(id);
   });
   const newTask = signal(false);
+  /** The title a new task starts with, when the search palette made it from its query. */
+  const newTaskTitle = signal<string | undefined>(undefined);
+  const searching = signal(false);
+  /** An artifact the search palette opened, over the page it opened on. */
+  const artifactShown = signal<ArtifactView | undefined>(undefined);
+  // ⌘K / Ctrl+K opens the search palette from anywhere, an input or the composer included, and
+  // closes it again.
+  keymap.bind("mod+k", () => searching.set(!searching()), { when: "always" });
+  function openSearchedTask(id: string) {
+    navigate("tasks");
+    openTask(id);
+  }
+  /** An agent's group: the one it was active in last, else a new chat of its own. */
+  function openAgent(agent: AgentView) {
+    const group = host
+      .conversations()
+      .filter(
+        (item) =>
+          item.kind === "group" &&
+          !item.archived &&
+          item.participants.some((person) => person.agentId === agent.id),
+      )
+      .sort(
+        (a, b) =>
+          Math.max(b.lastMessageAt ?? 0, b.updatedAt) -
+          Math.max(a.lastMessageAt ?? 0, a.updatedAt),
+      )[0];
+    if (group) open(group.id);
+    else void chatWith(agent);
+  }
+  function runAction(id: ActionId) {
+    switch (id) {
+      case "new-task":
+        newTaskTitle.set(undefined);
+        newTask.set(true);
+        break;
+      case "new-group":
+        newGroup.set(true);
+        break;
+      case "switch-host":
+        showSettings("Hosts");
+        break;
+      case "settings":
+        showSettings();
+        break;
+      case "appearance":
+        showSettings("Appearance");
+        break;
+      case "machines":
+        showSettings("Machines");
+        break;
+    }
+  }
   /** The onboarding when it is open: the steps it asks, and whether it opens on the welcome. */
   const setup = signal<OnboardingFlow | undefined>(
     start.page === "onboard" ? fullOnboarding : undefined,
@@ -296,7 +359,7 @@ export function Workspace(props: {
         const action = backAction({
           overlay: topDismissable(),
           settings: settings(),
-          task: Boolean(task() && taskLayer()),
+          task: taskCovers(),
           phone: phone(),
           page: page(),
           conversation: mobileOpen(),
@@ -328,12 +391,18 @@ export function Workspace(props: {
   // The groups opened before this one, newest last: archiving the open group goes back to them.
   const previous: string[] = [];
   function open(id: string) {
+    rememberPlace("group", id);
     openTask("");
     page.set("chat");
     if (conversation() && conversation() !== id) previous.push(conversation());
     conversation.set(id);
     showConversation(true);
     link("chat", id);
+  }
+  const anchor = signal<MessageAnchor | undefined>(undefined);
+  function openMessage(conversationId: string, seq: number) {
+    open(conversationId);
+    anchor.set(anchorAt(conversationId, seq));
   }
   function back() {
     showConversation(false);
@@ -555,6 +624,7 @@ export function Workspace(props: {
             rail={props.chatRail}
             taskId={task()}
             onCloseTask={closeTask}
+            anchor={anchor()}
           />
         </If>
       }
@@ -579,6 +649,7 @@ export function Workspace(props: {
             taskId={task()}
             onCloseTask={closeTask}
             onBack={phone() && page() === "chat" ? back : undefined}
+            anchor={anchor()}
           />
         )}
       </Each>
@@ -631,6 +702,7 @@ export function Workspace(props: {
           <TabletRail
             page={settings() ? "settings" : page()}
             onNavigate={navigate}
+            onSearch={() => searching.set(true)}
           />
         </If>
         <View
@@ -670,6 +742,7 @@ export function Workspace(props: {
               onConversation={open}
               onCreate={() => newGroup.set(true)}
               onArchived={leaveArchived}
+              onSearch={() => searching.set(true)}
               onFold={props.layout === "tablet" ? toggleList : undefined}
               attachFold={attachListToggle}
             />
@@ -884,9 +957,44 @@ export function Workspace(props: {
         <NewTask
           phone={phone()}
           conversation={conversation() || undefined}
+          title={newTaskTitle()}
           onOpen={openTask}
-          onClose={() => newTask.set(false)}
+          onClose={() => {
+            newTask.set(false);
+            newTaskTitle.set(undefined);
+          }}
         />
+      </If>
+      <If when={searching()}>
+        <SearchPalette
+          layout={props.layout}
+          onClose={() => searching.set(false)}
+          onGroup={(id) => {
+            if (settings()) closeSettings(settings()!);
+            open(id);
+          }}
+          onTask={openSearchedTask}
+          onMessage={(conversationId, seq) => {
+            if (settings()) closeSettings(settings()!);
+            openMessage(conversationId, seq);
+          }}
+          onAgent={openAgent}
+          onArtifact={artifactShown.set}
+          onAction={runAction}
+          onCreateTask={(title) => {
+            newTaskTitle.set(title);
+            newTask.set(true);
+          }}
+        />
+      </If>
+      <If when={artifactShown()}>
+        {(artifact) => (
+          <ArtifactPreview
+            artifact={artifact()}
+            layout={props.layout}
+            onClose={() => artifactShown.set(undefined)}
+          />
+        )}
       </If>
       <If
         when={

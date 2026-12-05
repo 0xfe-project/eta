@@ -17,10 +17,12 @@ import type {
   RunOutcome,
   ToolSpec,
 } from "@eta/client-contracts";
-import type { KernelModels, KernelTool } from "@eta/core";
+import type { KernelModels } from "@eta/core";
 import type { Settings } from "@eta/server";
 import type {
   EnsureInput,
+  RunOwner,
+  RunUsageSink,
   SessionHandle,
   SessionPlace,
   SessionSettings,
@@ -30,10 +32,12 @@ import type { SessionHooks } from "../session-hooks";
 import type { MachineHub, MachineLink } from "./hub";
 import type { SessionMirrors } from "./mirror";
 import type { MachineRecord } from "./store";
+import type { DirectoryTool } from "./uploads";
 import { LINK_LIMITS } from "@eta/client-contracts";
 import { LinkError, modelSpecOf } from "@eta/daemon";
 import { builtinPersonas } from "@eta/harness";
 import { discoverPersonas, parseModelId } from "@eta/server";
+import { tellUsage } from "../conversations/places";
 
 /**
  * How long a stop may take to reach a daemon and be answered. Shorter than the engine's wait for
@@ -43,6 +47,8 @@ const STOP_TIMEOUT_MS = 4_000;
 
 export interface RemotePlaceDeps {
   hub: MachineHub;
+  /** What a run of a daemon's session on an external runtime used (`conversations/places.ts`). */
+  runUsage?: RunUsageSink | undefined;
   mirrors: SessionMirrors;
   /** The model layer and the session defaults; not there until the server is up. */
   models: () => KernelModels | undefined;
@@ -63,6 +69,8 @@ export interface RemotePlaceDeps {
 
 class RemoteHandle implements SessionHandle {
   readonly id: string;
+  readonly #owner: RunOwner;
+  readonly #usage: RunUsageSink | undefined;
   readonly #link: MachineLink;
   readonly #warn: (message: string) => void;
   /** The link went under the run: the daemon may still be running it. */
@@ -77,8 +85,12 @@ class RemoteHandle implements SessionHandle {
     link: MachineLink,
     warn: (message: string) => void,
     cutOff: (session: string) => void,
+    owner: RunOwner,
+    usage: RunUsageSink | undefined,
   ) {
     this.id = id;
+    this.#owner = owner;
+    this.#usage = usage;
     this.#link = link;
     this.#warn = warn;
     this.#cutOff = cutOff;
@@ -142,7 +154,7 @@ class RemoteHandle implements SessionHandle {
             }
           };
     try {
-      return await this.#link.daemon(
+      const outcome = await this.#link.daemon(
         "run",
         {
           session: this.id,
@@ -155,6 +167,8 @@ class RemoteHandle implements SessionHandle {
           ...(onEvent === undefined ? {} : { onEvent }),
         },
       );
+      tellUsage(this.#usage, this.#owner, outcome, this.#warn);
+      return outcome;
     } catch (error) {
       if (
         error instanceof LinkError &&
@@ -279,11 +293,23 @@ export class RemotePlace implements SessionPlace {
     });
     if (session !== input.existing) input.created(session);
     mirrors.register(session, machine.id);
-    return new RemoteHandle(session, link, this.#deps.warn, (cut) => {
-      const sessions = this.#cutOff.get(machine.id) ?? new Set<string>();
-      sessions.add(cut);
-      this.#cutOff.set(machine.id, sessions);
-    });
+    return new RemoteHandle(
+      session,
+      link,
+      this.#deps.warn,
+      (cut) => {
+        const sessions = this.#cutOff.get(machine.id) ?? new Set<string>();
+        sessions.add(cut);
+        this.#cutOff.set(machine.id, sessions);
+      },
+      {
+        sessionId: session,
+        agentId: agent.id,
+        conversationId: conversation.id,
+        cwd: input.cwd,
+      },
+      this.#deps.runUsage,
+    );
   }
 
   async configure(
@@ -314,7 +340,7 @@ export class RemotePlace implements SessionPlace {
       meta: { id: "", createdAt: 0, cwd, agentId, conversationId },
       session: undefined as never,
     });
-    return made.map((tool: KernelTool) => ({
+    return made.map((tool: DirectoryTool) => ({
       name: tool.name,
       ...(tool.description === undefined
         ? {}
@@ -323,6 +349,10 @@ export class RemotePlace implements SessionPlace {
         type: "object",
         properties: {},
       },
+      // A directory it takes is read on the daemon's machine and sent (`uploads.ts`).
+      ...(tool.directories === undefined
+        ? {}
+        : { directories: [...tool.directories] }),
     }));
   }
 

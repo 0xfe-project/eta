@@ -15,6 +15,7 @@
 import type { CallFrame } from "@eta/client-wire-proto";
 import type { ThinkingLevel } from "./data";
 import type { DaemonInstall } from "./link";
+import type { SearchArgs, SearchResult } from "./search";
 
 /* ------------------------------------------------------------------ views */
 
@@ -347,8 +348,9 @@ export type AgentAction = (typeof AGENT_ACTIONS)[number];
 
 /**
  * What can answer for an agent. `eta` is eta's own loop on eta's models; the others are agent
- * runtimes installed on the machine (Claude Code, Codex, OpenCode, Pi, Antigravity, Grok Build, Qwen Code), each
- * with its own tools, context and models, that the agent's sessions hand their runs to.
+ * runtimes installed on the machine (Claude Code, Codex, OpenCode, Pi, Antigravity, Grok Build,
+ * Qwen Code, Qoder, CodeBuddy Code, Devin, DeepSeek Harness, Factory Droid, Kimi Code), each with
+ * its own tools, context and models, that the agent's sessions hand their runs to.
  */
 export const AGENT_RUNTIMES = [
   "eta",
@@ -359,6 +361,12 @@ export const AGENT_RUNTIMES = [
   "antigravity",
   "grok",
   "qwen",
+  "qoder",
+  "codebuddy",
+  "devin",
+  "dsh",
+  "factory",
+  "kimi",
 ] as const;
 /** The built-in runtimes: eta's own loop and the ones reached through oar. */
 export type BuiltinAgentRuntime = (typeof AGENT_RUNTIMES)[number];
@@ -441,6 +449,11 @@ export interface AgentRuntimeAccount {
         kind: "available";
         plan?: string;
         email?: string;
+        /**
+         * Which account, as an opaque key (a hash of the runtime and its sign-in): equal on every
+         * machine signed in to the same account. Given by the plan-usage read instead of `email`.
+         */
+        account?: string;
         rateLimited: boolean;
         windows: {
           label: string;
@@ -448,6 +461,14 @@ export interface AgentRuntimeAccount {
           usedRatio: number;
           /** ISO 8601, when the runtime says. */
           resetsAt?: string;
+          /** The runtime's stable key for the window; absent from older hosts and daemons. */
+          id?: string;
+          /** The window's length; absent when the runtime does not say. */
+          durationMs?: number;
+          /** What the window limits: the account, or a model (group) by the runtime's name. */
+          scope?:
+            | { kind: "account" }
+            | { kind: "model" | "models"; name: string };
         }[];
       }
     /** Signed out, or its sign-in cannot read usage: `reason` is the runtime's code. */
@@ -914,11 +935,45 @@ export type ProjectFileContent =
       truncated: boolean;
     }
   | {
+      kind: "image";
+      path: string;
+      size: number;
+      /** The image's MIME type (`image/png`), from its extension. */
+      mime: string;
+      /**
+       * The bytes, as standard base64. Absent when the image is over the preview cap (`MAX_PREVIEW_BYTES`):
+       * a half image is never sent, the caller says so instead.
+       */
+      data?: string;
+    }
+  | {
       kind: "binary";
       path: string;
       size: number;
       reason: "binary";
     };
+
+/**
+ * The image extensions `projects.readFile` answers with bytes, with their MIME types. Kept with the
+ * contract so the host that reads and the client that renders agree on the set.
+ */
+export const PROJECT_IMAGE_MIME: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  bmp: "image/bmp",
+  avif: "image/avif",
+};
+
+/** The image's MIME type when `path` names a previewable image, else `undefined`. */
+export function projectImageMime(path: string): string | undefined {
+  const name = (path.split("/").pop() ?? path).toLowerCase();
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return undefined;
+  return PROJECT_IMAGE_MIME[name.slice(dot + 1)];
+}
 
 /** `projects.terminals.<id>` section `status`. */
 export interface ProjectTerminalStatus {
@@ -948,12 +1003,34 @@ export interface ProjectTerminalData {
   end: number;
 }
 
+/**
+ * A path on a project's machine as `projects.readPath` found it, wherever it is on that machine:
+ * inside the project or not (a link in a reply to `~/notes.md` or `/var/log/app.log`). `path` is
+ * the absolute path the machine resolved it to, and the machine is named for a person.
+ */
+export type MachinePathContent = {
+  machine: { id: string; name: string };
+} & (
+  | {
+      kind: "directory";
+      path: string;
+      /** Its immediate children, directories first; each `path` is absolute. */
+      entries: ProjectFileEntry[];
+      truncated: boolean;
+    }
+  | ProjectFileContent
+);
+
+/** The largest image `projects.readPath` sends whole: a larger one comes without `data`. */
+export const MAX_PATH_IMAGE_BYTES = 20 * 1024 * 1024;
+
 export const PROJECT_ACTIONS = [
   "create",
   "update",
   "files",
   "directory",
   "readFile",
+  "readPath",
   "terminalOpen",
   "terminalList",
   "terminalAttach",
@@ -988,6 +1065,14 @@ export interface ProjectArgs {
   /** Read-only preview of one file inside the project, named by a relative POSIX path. */
   readFile: { projectId: string; path: string };
   /**
+   * Read-only look at any path on a project's machine (the primary without a project): absolute,
+   * `~` (that machine's home), or relative to the project's directory (to the home without one);
+   * a Windows machine also takes drives and backslashes. A directory comes back listed, a file as
+   * `readFile` reads it, but an image whole up to `MAX_PATH_IMAGE_BYTES` (20 MiB) rather than the
+   * preview cap; the path in the answer is the absolute one the machine resolved.
+   */
+  readPath: { projectId?: string; path: string };
+  /**
    * Open an interactive shell in the project directory, on the project's machine (this host's,
    * or a daemon's; an SSH machine has none). It is the person's login shell, started as one. It
    * runs until it exits or is closed: a client that goes away leaves it running, and finds it
@@ -1017,6 +1102,7 @@ export interface ProjectResults {
   files: { files: string[]; truncated: boolean };
   directory: ProjectDirectoryListing;
   readFile: ProjectFileContent;
+  readPath: MachinePathContent;
   terminalOpen: { terminalId: string };
   terminalList: { terminals: ProjectTerminalInfo[] };
   terminalAttach: {
@@ -1054,6 +1140,7 @@ export const CONVERSATION_ACTIONS = [
   "attach",
   "unattach",
   "attachment",
+  "search",
 ] as const;
 export type ConversationAction = (typeof CONVERSATION_ACTIONS)[number];
 
@@ -1145,8 +1232,19 @@ export interface ConversationArgs {
   stop: { conversationId: string; messageId?: string };
   /** Moves the user's read mark forward to `seq` (never back, never past the newest row). */
   read: { conversationId: string; seq: number };
-  /** The page of rows before `beforeSeq` (the newest when omitted), oldest first. */
-  history: { conversationId: string; beforeSeq?: number; limit?: number };
+  /**
+   * A page of rows, oldest first. With no anchor, the newest rows; with `beforeSeq`, the rows before
+   * it; with `aroundSeq`, rows centred on it (`floor((limit - 1) / 2)` before, the rest after, and the
+   * row itself when it is visible); with `afterSeq`, the rows after it. At most one anchor.
+   */
+  history: {
+    conversationId: string;
+    beforeSeq?: number;
+    aroundSeq?: number;
+    afterSeq?: number;
+    limit?: number;
+  };
+  search: SearchArgs;
 }
 
 /** A file attached to a message (`data.attachments` of the user's row lists them). */
@@ -1198,7 +1296,10 @@ export interface SendResult {
 export interface HistoryResult {
   conversationId: string;
   messages: MessageView[];
+  /** A visible row lies before the page: before its first row, or, when the page is empty, at or before `afterSeq` / before `aroundSeq`. */
   hasMore: boolean;
+  /** A visible row lies after the page: after its last row, or, when the page is empty, at or after `beforeSeq` / after `aroundSeq`. */
+  hasNewer: boolean;
 }
 
 export interface ConversationResults {
@@ -1212,6 +1313,7 @@ export interface ConversationResults {
   stop: { stopped: MessageView[] };
   read: { conversation: ConversationSummary };
   history: HistoryResult;
+  search: SearchResult;
   attach: { attachment: AttachmentView | null };
   unattach: { removed: boolean };
   attachment: { contentType: string; data: string };

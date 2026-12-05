@@ -345,6 +345,53 @@ describe("the default system prompt", () => {
     reopened.stop();
   });
 
+  it("keeps the prompt and tool definitions stable when MCP servers reorder, but reflects additions", async () => {
+    const root = await scratch();
+    const models = fakeModels([
+      assistantMessage({ content: [{ type: "text", text: "first" }] }),
+      assistantMessage({ content: [{ type: "text", text: "second" }] }),
+      assistantMessage({ content: [{ type: "text", text: "third" }] }),
+    ]);
+    let names = ["zeta", "alpha"];
+    const session = await sessionWith({
+      storage: new MemoryStorage(),
+      models: models as never,
+      cwd: root,
+      platform: {
+        cwd: root,
+        home: root,
+        memoryTarget: join(root, "MEMORY.md"),
+        memoryExists: false,
+      },
+      esm: {
+        root,
+        mcp: {
+          servers: () =>
+            names.map((name) => ({ name, status: "cached", toolCount: 0 })),
+          load: async () => [],
+          search: () => [],
+          describe: () => "",
+          callTool: async () => "",
+        },
+      },
+    });
+    for (const text of ["one", "two", "three"]) {
+      if (text === "two") names = ["alpha", "zeta"];
+      if (text === "three") names = ["alpha", "beta", "zeta"];
+      session.kernel.inject(userMsg(text));
+      await session.runner.run();
+    }
+    const [first, second, third] = models.calls.map((call) => call.context);
+    expect(first?.systemPrompt).toBe(second?.systemPrompt);
+    expect(first?.tools).toEqual(second?.tools);
+    expect(third?.systemPrompt).toContain("`beta`");
+    expect(
+      third?.tools?.find((tool) => tool.name === "esmrun")?.description,
+    ).toContain('declare module "mcp:beta"');
+    await session.kernel.dispose();
+    session.stop();
+  });
+
   it("lets a host's own prompt win over the assembly", async () => {
     const models = fakeModels([
       assistantMessage({ content: [{ type: "text", text: "ok" }] }),

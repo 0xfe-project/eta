@@ -24,6 +24,17 @@ export function activeTaskRun(run: TaskRunView): boolean {
   return isActiveRunStatus(run.status);
 }
 
+/**
+ * The host has started the run and it has not ended: the only kind whose clock ticks. A queued run
+ * has no `startedAt` yet, so it has no time to show.
+ */
+export function startedTaskRun(run: TaskRunView): boolean {
+  return (
+    run.startedAt !== null &&
+    (run.status === "starting" || run.status === "running")
+  );
+}
+
 /** The executor's own runs, oldest first: a mentioned agent answering is not the task running. */
 function executorRuns(item: BoardTaskDetail): TaskRunView[] {
   return item.runs.filter((run) => run.agentId === null);
@@ -116,12 +127,19 @@ export function runClock(on: () => boolean) {
   return now;
 }
 
-/** How long a run has gone, or went: "4m 12s". `now` is a ticking clock's reading, for one still going. */
-export function runElapsed(run: TaskRunView, now = Date.now()): string {
-  const start = run.startedAt ?? run.createdAt;
+/**
+ * How long a run has gone, or went: "4m 12s", from the host's `startedAt` to its `finishedAt` (or
+ * `now`, a ticking clock's reading, for one still going). None for a run the host never started:
+ * one still queued, or dropped while it waited.
+ */
+export function runElapsed(
+  run: TaskRunView,
+  now = Date.now(),
+): string | undefined {
+  if (run.startedAt === null) return undefined;
   const seconds = Math.max(
     0,
-    Math.floor(((run.finishedAt ?? now) - start) / 1000),
+    Math.floor(((run.finishedAt ?? now) - run.startedAt) / 1000),
   );
   return seconds < 60
     ? `${seconds}s`
@@ -164,23 +182,31 @@ export function TaskRunLog(props: {
       .list<MachineView>("machines")
       .find((entry) => entry.id === props.run.machineId)?.name;
   /** "Run 1 · took 4m 12s · Running · Machine This machine". */
-  const meta = () =>
-    [
-      uiText(props.run.agentId === null ? "taskRunTook" : "taskAnswerTook", {
-        number: runNumber(props.runs, props.run),
-        elapsed: runElapsed(props.run),
-      }),
+  const meta = () => {
+    const elapsed = runElapsed(props.run);
+    return [
+      elapsed &&
+        uiText(props.run.agentId === null ? "taskRunTook" : "taskAnswerTook", {
+          number: runNumber(props.runs, props.run),
+          elapsed,
+        }),
       runState(props.run),
       machine() && uiText("taskRunMachine", { name: machine()! }),
     ]
       .filter(Boolean)
       .join(" · ");
+  };
   return (
     <RunPanel
       title={
         phone()
           ? runTitle(props.runs, props.run, props.executor)
-          : `${runTitle(props.runs, props.run, props.executor)} · ${runElapsed(props.run)}`
+          : [
+              runTitle(props.runs, props.run, props.executor),
+              runElapsed(props.run),
+            ]
+              .filter(Boolean)
+              .join(" · ")
       }
       phone={phone()}
       hideHeader={!phone() && !!props.run.sessionId}

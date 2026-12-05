@@ -39,6 +39,8 @@ export interface ChatListProps {
   onCreate: () => void;
   /** A group was archived from its menu: it left the list. */
   onArchived: (id: string) => void;
+  /** A phone's 🔍 opens the search palette; without it, it filters the groups by name here. */
+  onSearch?: () => void;
 }
 
 export function ChatList(
@@ -119,7 +121,11 @@ export function ChatList(
                 size={control.touch}
                 iconSize={icon.md}
                 style={{ marginRight: -space[8] }}
-                onPress={() => searching.set(!searching())}
+                onPress={() =>
+                  props.onSearch
+                    ? props.onSearch()
+                    : searching.set(!searching())
+                }
               />
             </If>
             <Button

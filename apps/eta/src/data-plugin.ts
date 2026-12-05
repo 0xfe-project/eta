@@ -24,7 +24,9 @@ import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
   backupDatabase,
+  backupFailure,
   backupSettings,
+  copyBackups,
   keyFingerprint,
   listBackups,
   removeBackup,
@@ -110,16 +112,27 @@ async function worktreesOf(
   };
 }
 
-function backupsOf(dataDir: string): DataBackups {
+function backupsOf(
+  dataDir: string,
+  settings: Pick<SettingStore, "get">,
+): DataBackups {
   const key = keyFingerprint(dataDir);
   return {
     backups: listBackups(dataDir).map(
-      ({ path: _path, key: theirs, mark: _mark, ...backup }): BackupView => ({
+      ({
+        path: _path,
+        key: theirs,
+        mark: _mark,
+        sha256: _sha256,
+        ...backup
+      }): BackupView => ({
         ...backup,
         sameKey: key === null || theirs === null ? null : key === theirs,
       }),
     ),
     resets: listResets(dataDir).map(({ path: _path, ...reset }) => reset),
+    failed: backupFailure(settings),
+    copyFailed: backupFailure(settings, "copy"),
   };
 }
 
@@ -131,6 +144,8 @@ function settingsOf(args: Args): Partial<BackupSettings> {
   if (keepDaily !== undefined) change.keepDaily = keepDaily;
   const maxBytes = args.nullableInteger("maxBytes");
   if (maxBytes !== undefined) change.maxBytes = maxBytes;
+  const copyTo = args.nullableString("copyTo");
+  if (copyTo !== undefined) change.copyTo = copyTo;
   return change;
 }
 
@@ -160,7 +175,7 @@ export function dataPlugin(deps: DataPluginDeps, applied: () => void) {
           }));
       const offs = [
         publish(wire, "data", {
-          backups: (): DataBackups => backupsOf(dataDir),
+          backups: (): DataBackups => backupsOf(dataDir, settings),
           settings: (): BackupSettings => backupSettings(settings),
           check: (): DatabaseCheck => ({
             at: checkedAt(db) ?? null,
@@ -197,6 +212,7 @@ export function dataPlugin(deps: DataPluginDeps, applied: () => void) {
           const made = backupDatabase(dataDir, "manual", version);
           // The copy read every page and passed its check: the database is whole as of now.
           if (made !== undefined) noteChecked(settings, Date.now());
+          void copyBackups(dataDir, settings).then(changed);
           changed();
           return { result: { name: made?.name ?? null } };
         }),
@@ -211,7 +227,12 @@ export function dataPlugin(deps: DataPluginDeps, applied: () => void) {
           return { result: {} };
         }),
         wire.handle("data", "setSettings", (call) => {
-          const next = setBackupSettings(settings, settingsOf(new Args(call)));
+          const next = setBackupSettings(
+            settings,
+            settingsOf(new Args(call)),
+            dataDir,
+          );
+          void copyBackups(dataDir, settings).then(changed);
           changed();
           return { result: next };
         }),

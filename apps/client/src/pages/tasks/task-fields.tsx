@@ -472,6 +472,7 @@ export function TaskFields(detail: {
 export function taskRunText(item: BoardTaskDetail) {
   const last = latestExecutorRun(item);
   if (!last) return uiText("taskNeverRun");
+  if (last.status === "queued") return uiText("taskRunQueued");
   if (activeTaskRun(last)) return uiText("running");
   if (last.status === "completed" && last.startedAt && last.finishedAt)
     return uiText("taskRunCompleted", {

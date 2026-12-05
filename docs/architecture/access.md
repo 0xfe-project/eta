@@ -18,7 +18,7 @@ Once enabled, **all requests except `/up`** require a token, in one of two ways:
 
 - Scripts: `Authorization: Bearer <token>`.
 - Mobile app: `X-Eta-Token: <token>`. Its runtime does not let the WebSocket handshake carry credential headers, so this custom header is used; it is compared the same way as bearer.
-- Browser: open `/?token=<token>` once; the host responds with a 303 redirect to the address without the token and sets a cookie (`HttpOnly`, `SameSite=Strict`, plus `Secure` under https, 30 days). The cookie holds a hash derived from the token, not the token itself, so leaking the cookie is not the same as leaking the token. Token comparisons always compare hashes, and timing does not reveal the token's contents. `/ws` does not accept `?token=` (a socket cannot follow redirects); it carries the cookie, bearer, or `X-Eta-Token`.
+- Browser: open `/?token=<token>` once; the host responds with a 303 redirect to the address without the token and sets a cookie (`HttpOnly`, `SameSite=Lax`, plus `Secure` under https, 30 days). The cookie holds a hash derived from the token, not the token itself, so leaking the cookie is not the same as leaking the token. Token comparisons always compare hashes, and timing does not reveal the token's contents. `/ws` does not accept `?token=` (a socket cannot follow redirects); it carries the cookie, bearer, or `X-Eta-Token`.
 
 This is the token gate from the upstream development gateway (`scripts/dev/gateway.ts`) moved into the host.
 

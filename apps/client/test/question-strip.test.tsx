@@ -101,3 +101,16 @@ test("with several questions the strip shows the oldest one off screen and how m
   await app.press(strip);
   await app.waitFor("id:question-q-early");
 });
+
+test("a question jumped to while the list is detached goes back to the latest rows, then to the reply", async () => {
+  const app = await openAt("detached");
+  await app.waitFor("text:Reply number 40.");
+  await app.press("label:Open 10");
+  await app.waitFor("text:Reply number 10.");
+  expect(app.shows("text:Reply number 40.")).toBe(false);
+  await app.waitFor(strip);
+  await app.press(strip);
+  await app.waitFor("id:question-q-end");
+  expect(app.shows("text:Reply number 40.")).toBe(true);
+  await app.waitUntil(() => !app.shows(strip));
+});

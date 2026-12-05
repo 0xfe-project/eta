@@ -32,7 +32,8 @@ function entryOf(key: string): Entry {
   return entry;
 }
 
-function pictureUrl(bytes: Uint8Array, type: string): string {
+/** Bytes as what `<Image>` shows: a `blob:` URL in a browser, a `data:` URL in the native apps. */
+export function pictureUrl(bytes: Uint8Array, type: string): string {
   if (platform.os === "web")
     return URL.createObjectURL(new Blob([bytes], { type }));
   return `data:${type};base64,${Buffer.from(bytes).toString("base64")}`;

@@ -110,6 +110,11 @@ const WORKERS: Readonly<
         "extract-worker.js",
       ),
   },
+  search: {
+    file: "search-worker.ts",
+    resolve: () =>
+      resolve(import.meta.dirname, "..", "src", "search", "worker.ts"),
+  },
 };
 
 /**

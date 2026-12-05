@@ -29,13 +29,15 @@ const waitsForWidth = 380;
 export function NewTask(props: {
   phone: boolean;
   conversation?: string;
+  /** The title it starts with: the words a search found nothing for. */
+  title?: string;
   onOpen: (id: string) => void;
   onClose: () => void;
 }) {
   const host = useHost();
   const c = colors();
   const type = textFaces();
-  const title = signal("");
+  const title = signal(props.title ?? "");
   const agent = signal("");
   const conversation = signal(props.conversation ?? "");
   const parent = signal("");

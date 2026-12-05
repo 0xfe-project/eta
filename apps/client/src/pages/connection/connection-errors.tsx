@@ -109,6 +109,8 @@ export function ConnectionError(
     program?: string;
     /** The same as words: the app runs its `restore` itself. */
     argv?: readonly string[];
+    /** The host that stopped is on another computer: the commands are for there. */
+    remote?: boolean;
     layout: Layout;
     tablet: boolean;
     lastOnline: number | null;
@@ -140,7 +142,8 @@ export function ConnectionError(
               when={
                 (props.problem === "address" ||
                   props.problem === "not-eta" ||
-                  props.problem === "lost") &&
+                  props.problem === "lost" ||
+                  props.remote) &&
                 props.address
               }
             >
@@ -170,7 +173,16 @@ export function ConnectionError(
         <If when={props.problem === "database"}>
           <If
             when={props.argv}
-            else={<DatabaseCommands program={props.program} />}
+            else={
+              <>
+                <If when={props.remote}>
+                  <Label variant="small" tone="mutedInk">
+                    {uiText("connectRemoteDatabaseWhere")}
+                  </Label>
+                </If>
+                <DatabaseCommands program={props.program} />
+              </>
+            }
           >
             {(argv) => (
               <DatabaseRepair argv={argv()} onRestored={props.onRetry} />

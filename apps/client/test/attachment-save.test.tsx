@@ -79,7 +79,7 @@ async function openOn(machine: Machine | "ios", fs = memoryFiles()) {
             ? { homeDir: on.home, documentDir: `${on.home}/Documents` }
             : { homeDir: on.home, downloadDir: on.downloadDir },
       },
-      nsh: {
+      "nsh-extra": {
         "Share.available": () => true,
         "Share.show": (content: { files?: string[] }) => {
           shared.push(content);
