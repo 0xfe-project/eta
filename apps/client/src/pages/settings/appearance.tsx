@@ -6,8 +6,10 @@ import {
   ActionMenu,
   colors,
   Field,
+  focusRing,
   Fonts,
   grow,
+  Icon,
   Label,
   palette,
   row,
@@ -16,9 +18,10 @@ import {
   textStyle,
 } from "../../components";
 import { pickerTarget } from "../../components/element-picker";
+import { canHover, MenuFrame, MenuRule } from "../../components/menu";
 import { flavors, paletteIds } from "../../components/palettes";
 import { ToggleSwitch } from "../../components/toggle-switch";
-import { control, space } from "../../components/tokens";
+import { control, icon, space } from "../../components/tokens";
 import { languageChoices, LanguageSettings, useText } from "../../i18n";
 import { pictureModes, PictureModes } from "../../services/picture-mode";
 import { processDetails, ProcessDetails } from "../../services/process-detail";
@@ -26,6 +29,8 @@ import { processDetails, ProcessDetails } from "../../services/process-detail";
 /** A choice's menu and a typed value, beside their label off phones. */
 const menuWidth = 160;
 const fieldWidth = 200;
+/** How wide a font menu is, so long family names have room. */
+const fontMenuWidth = 280;
 
 const themeLabels = {
   system: "system",
@@ -206,7 +211,35 @@ function ChoiceRow<T extends string>(props: {
   );
 }
 
-function FontRow(props: {
+/** A font family on this machine, as the browser's Local Font Access reports it. */
+interface LocalFont {
+  family: string;
+}
+
+/**
+ * The browser's Local Font Access, where it exists (Chromium browsers; the
+ * native webviews, Firefox and Safari don't have it), else undefined. Listing
+ * this machine's fonts has to happen where they are, so the browser is the
+ * only one to ask, never the host: on a remote page the two are not the same
+ * machine. In a browser the global object is its window, so the API hangs off
+ * `globalThis` there, and is nowhere on the native engines.
+ */
+function localFontAccess(): (() => Promise<LocalFont[]>) | undefined {
+  const browser = globalThis as {
+    queryLocalFonts?: () => Promise<LocalFont[]>;
+  };
+  const query = browser.queryLocalFonts;
+  return typeof query === "function" ? query.bind(globalThis) : undefined;
+}
+
+/** The families a Local Font Access answer holds: one of each, by name. */
+export function localFontFamilies(fonts: LocalFont[]): string[] {
+  return [...new Set(fonts.map((font) => font.family))].sort((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+}
+
+export function FontRow(props: {
   kind: "interface" | "mono";
   phone: boolean;
   onFonts: AppearanceProps["onFonts"];
@@ -220,7 +253,29 @@ function FontRow(props: {
   const invalid = signal(false);
   const mono = () => props.kind === "mono";
   const title = () => text(mono() ? "monoFont" : "interfaceFont");
+  const placeholder = () => (mono() ? text("sameAsInterface") : "Eta Sans");
   effect(() => draft.set(name()));
+
+  // Listing the machine's fonts needs the browser's leave, so the row asks
+  // when its menu is pressed, not when it mounts; there is nothing to list
+  // (no such browser API, a refused leave, no fonts), it keeps the input.
+  const query = localFontAccess();
+  const families = signal<string[] | undefined>(undefined);
+  const listing = signal(false);
+  const open = signal(false);
+  const unavailable = signal(false);
+  const manual = () => !query || unavailable();
+  /** What the menu's search field holds; every opening starts over. */
+  const search = signal("");
+
+  /** The families the search keeps: a case-insensitive substring of the name. */
+  const matched = () => {
+    const all = families() ?? [];
+    const needle = search().trim().toLowerCase();
+    return needle
+      ? all.filter((family) => family.toLowerCase().includes(needle))
+      : all;
+  };
 
   function commit() {
     const value = draft().trim();
@@ -233,6 +288,33 @@ function FontRow(props: {
     if (value !== name()) props.onFonts({ ...fonts(), [props.kind]: value });
   }
 
+  function choose(family: string) {
+    invalid.set(false);
+    // A choice is a dismissal: put the menu away here, not just through the
+    // engine's own close, so the row is ready for its next press at once.
+    open.set(false);
+    if (family !== name()) props.onFonts({ ...fonts(), [props.kind]: family });
+  }
+
+  async function listFonts() {
+    if (!query || listing()) return;
+    if (families()) {
+      open.set(true);
+      return;
+    }
+    listing.set(true);
+    try {
+      const found = localFontFamilies(await query());
+      if (!found.length) throw new Error("no families listed");
+      families.set(found);
+      open.set(true);
+    } catch {
+      unavailable.set(true);
+    } finally {
+      listing.set(false);
+    }
+  }
+
   return (
     <AppearanceRow
       title={title()}
@@ -241,30 +323,144 @@ function FontRow(props: {
           ? undefined
           : text(mono() ? "monoFontHint" : "interfaceFontHint")
       }
-      error={invalid() ? text("invalidFont") : undefined}
+      error={
+        invalid()
+          ? text("invalidFont")
+          : query && unavailable()
+            ? text("fontListUnavailable")
+            : undefined
+      }
       phone={props.phone}
       stack={props.phone}
     >
-      <Field
-        label={title()}
-        placeholder={mono() ? text("sameAsInterface") : "Eta Sans"}
-        value={draft()}
-        maxLength={128}
-        onChange={(value) => {
-          draft.set(value);
-          invalid.set(false);
-        }}
-        onBlur={commit}
-        onSubmit={commit}
-        style={{
-          width: props.phone ? "100%" : fieldWidth,
-          height: props.phone ? space[32] : space[24],
-          ...textStyle(type("small")),
-          paddingHorizontal: space[12],
-          paddingVertical: space[2],
-          borderColor: invalid() ? c().red : c().strong,
-        }}
-      />
+      <If
+        when={manual()}
+        else={
+          <MenuFrame
+            align="end"
+            open={open()}
+            onOpenChange={(next) => {
+              // A fresh menu each time: the search starts over whatever the
+              // last opening left in the field.
+              search.set("");
+              if (next) void listFonts();
+              else open.set(false);
+            }}
+            popupStyle={{
+              width: fontMenuWidth,
+              paddingVertical: space[4],
+              borderWidth: 1,
+              borderColor: c().strong,
+              backgroundColor: c().canvas,
+            }}
+            trigger={
+              <View
+                testID={`font-${props.kind}-trigger`}
+                accessibilityLabel={title()}
+                accessibilityValue={{ text: name() || placeholder() }}
+                hoverStyle={
+                  canHover
+                    ? { backgroundColor: c().selected, borderColor: c().strong }
+                    : undefined
+                }
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  width: props.phone ? "100%" : fieldWidth,
+                  height: props.phone ? space[32] : space[24],
+                  gap: space[8],
+                  paddingHorizontal: space[12],
+                  borderWidth: 1,
+                  borderColor: invalid() ? c().red : c().strong,
+                  backgroundColor: c().canvas,
+                  cursor: "pointer",
+                }}
+              >
+                <Label
+                  variant="small"
+                  lines={1}
+                  tone={name() && !listing() ? undefined : "muted"}
+                  style={{ flex: 1, minWidth: 0 }}
+                >
+                  {listing() ? text("listingFonts") : name() || placeholder()}
+                </Label>
+                <Icon name="down" size={icon.sm} tone="muted" />
+              </View>
+            }
+          >
+            <View style={{ paddingHorizontal: space[8], paddingTop: space[4] }}>
+              <Field
+                label={text("fontSearch")}
+                value={search()}
+                placeholder={text("fontSearch")}
+                compact
+                autoFocus
+                onChange={(value) => search.set(value)}
+                style={{
+                  borderWidth: 0,
+                  borderBottomWidth: 1,
+                  borderColor: c().border,
+                  borderRadius: 0,
+                }}
+              />
+            </View>
+            <MenuRule style={{ height: 1, backgroundColor: c().border }} />
+            <ActionItem
+              label={mono() ? text("sameAsInterface") : text("defaultFonts")}
+              checked={name() === ""}
+              onSelect={() => choose("")}
+            />
+            <Each of={matched()}>
+              {(family) => (
+                <ActionItem
+                  label={family()}
+                  checked={family() === name()}
+                  onSelect={() => choose(family())}
+                />
+              )}
+            </Each>
+            <If
+              when={
+                families() !== undefined &&
+                families()!.length > 0 &&
+                matched().length === 0
+              }
+            >
+              <Label
+                variant="small"
+                tone="muted"
+                style={{
+                  paddingHorizontal: space[12],
+                  paddingVertical: space[8],
+                }}
+              >
+                {text("fontSearchEmpty")}
+              </Label>
+            </If>
+          </MenuFrame>
+        }
+      >
+        <Field
+          label={title()}
+          placeholder={placeholder()}
+          value={draft()}
+          maxLength={128}
+          onChange={(value) => {
+            draft.set(value);
+            invalid.set(false);
+          }}
+          onBlur={commit}
+          onSubmit={commit}
+          style={{
+            width: props.phone ? "100%" : fieldWidth,
+            height: props.phone ? space[32] : space[24],
+            ...textStyle(type("small")),
+            paddingHorizontal: space[12],
+            paddingVertical: space[2],
+            borderColor: invalid() ? c().red : c().strong,
+          }}
+        />
+      </If>
     </AppearanceRow>
   );
 }
