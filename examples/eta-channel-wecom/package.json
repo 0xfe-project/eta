@@ -1,0 +1,7 @@
+{
+  "name": "example.wecom",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "eta-plugin": { "main": "index.js" }
+}
