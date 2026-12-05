@@ -464,6 +464,13 @@ export class DaemonNode {
         throw new Error(`no such runtime here: ${runtime}`);
       return account;
     });
+    peer.handle("runtimeUsage", async (raw) => {
+      const { runtime } = raw as DaemonServiceParams["runtimeUsage"];
+      const usage = await this.#runtimes.catalog.usage?.(runtime);
+      if (usage === undefined)
+        throw new Error(`no such runtime here: ${runtime}`);
+      return { usage } satisfies DaemonServiceResults["runtimeUsage"];
+    });
     // The settings page's ACP agents, this machine's own. Agents (and so who still runs on an id)
     // are the primary's: it checks that before it asks for a rename or a delete.
     peer.handle("skillFiles", (raw) =>

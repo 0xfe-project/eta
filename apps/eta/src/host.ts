@@ -493,6 +493,8 @@ export async function startHost(options: HostOptions): Promise<Host> {
             runtimes: async (fresh) => await runtimes.catalog.list(fresh),
             runtimeAccount: async (runtime) =>
               await runtimes.catalog.account?.(runtime),
+            runtimeUsage: async (runtime) =>
+              await runtimes.catalog.usage?.(runtime),
           }),
       ...(acp === undefined ? {} : { acp }),
       ...(options.tailscale === undefined || options.tailscale === false
