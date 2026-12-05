@@ -27,8 +27,22 @@ const load = <T>(open: () => T): (() => T) => {
   return () => (opened ??= open());
 };
 
+/** Which library and name each function opened here is, for `pointerOf`. */
+const origins = new WeakMap<object, { dll: string; name: string }>();
+
+/** `dlopen`, remembering where each function came from. */
+function library<T extends Record<string, FFIFunction>>(
+  dll: string,
+  symbols: T,
+): Library<T> {
+  const opened = dlopen(dll, symbols);
+  for (const name of Object.keys(symbols))
+    origins.set(opened.symbols[name as keyof T], { dll, name });
+  return opened;
+}
+
 const advapi32 = load(() =>
-  dlopen("advapi32.dll", {
+  library("advapi32.dll", {
     ChangeServiceConfig2W: { args: [ptr, u32, ptr], returns: i32 },
     ChangeServiceConfigW: {
       args: [ptr, u32, u32, u32, ptr, ptr, ptr, ptr, ptr, ptr, ptr],
@@ -69,7 +83,7 @@ const advapi32 = load(() =>
 );
 
 const kernel32 = load(() =>
-  dlopen("kernel32.dll", {
+  library("kernel32.dll", {
     AssignProcessToJobObject: { args: [ptr, ptr], returns: i32 },
     CloseHandle: { args: [ptr], returns: i32 },
     CreateJobObjectW: { args: [ptr, ptr], returns: ptr },
@@ -80,6 +94,8 @@ const kernel32 = load(() =>
     GetConsoleMode: { args: [ptr, ptr], returns: i32 },
     GetCurrentProcess: { args: [], returns: ptr },
     GetLastError: { args: [], returns: u32 },
+    GetModuleHandleW: { args: [ptr], returns: ptr },
+    GetProcAddress: { args: [ptr, ptr], returns: ptr },
     GetStdHandle: { args: [i32], returns: ptr },
     LocalFree: { args: [ptr], returns: ptr },
     OpenProcess: { args: [u32, i32, u32], returns: ptr },
@@ -91,7 +107,7 @@ const kernel32 = load(() =>
 );
 
 const secur32 = load(() =>
-  dlopen("secur32.dll", {
+  library("secur32.dll", {
     GetUserNameExW: { args: [u32, ptr, ptr], returns: i32 },
   }),
 );
@@ -208,9 +224,32 @@ const handleIn = (slot: BigUint64Array): number => Number(slot[0]);
 type Arg = number | Pointer | null | TypedArray;
 type Native = (...args: never[]) => unknown;
 
-/** Where a `dlopen`ed function is: Bun puts it on the function, and its types leave it out. */
-const pointerOf = (fn: Native): Pointer =>
-  (fn as unknown as { ptr: Pointer }).ptr;
+const addresses = new WeakMap<object, Pointer>();
+
+/**
+ * Where a function opened here is in memory, for the shim to call. Bun puts it on the function;
+ * `xmas:ffi` does not, so Windows is asked (`GetProcAddress`), once per function.
+ */
+function pointerOf(fn: Native): Pointer {
+  const given = (fn as unknown as { ptr?: Pointer | null }).ptr;
+  if (typeof given === "number" && given !== 0) return given;
+  let address = addresses.get(fn);
+  if (address === undefined) {
+    const origin = origins.get(fn);
+    if (origin === undefined)
+      throw new Error("a function not opened by windows-api.ts");
+    const { GetModuleHandleW, GetProcAddress } = kernel32().symbols;
+    const module = GetModuleHandleW(wide(origin.dll));
+    address = module === 0 ? 0 : GetProcAddress(module, ansi(origin.name));
+    if (address === 0) throw new Error(`no ${origin.name} in ${origin.dll}`);
+    addresses.set(fn, address);
+  }
+  return address;
+}
+
+/** A function's name as `GetProcAddress` takes it. */
+const ansi = (text: string): Uint8Array =>
+  new Uint8Array(Buffer.from(`${text}\0`, "latin1"));
 
 /** Every Win32 function here takes at most this many arguments: the rest are passed as 0. */
 const SHIM_ARGS = 13;
