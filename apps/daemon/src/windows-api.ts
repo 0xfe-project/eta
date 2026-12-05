@@ -333,12 +333,16 @@ function invoke(
     return { value, code: lastCode() };
   }
   const native = loaded.symbols;
-  const padded = [...args];
+  // A negative handle (`GetCurrentProcess` is -1) goes as its 64 bits: `xmas:ffi` takes no
+  // negative number for a pointer.
+  const padded: (Arg | bigint)[] = args.map((arg) =>
+    typeof arg === "number" && arg < 0 ? BigInt.asUintN(64, BigInt(arg)) : arg,
+  );
   while (padded.length < SHIM_ARGS) padded.push(0);
   codeSlot[0] = 0;
   const call = returns === "pointer" ? native.call_pointer : native.call_int;
   const value =
-    (call as (...given: Arg[]) => number | null)(
+    (call as (...given: (Arg | bigint)[]) => number | null)(
       pointerOf(fn),
       codeSlot,
       ...padded,

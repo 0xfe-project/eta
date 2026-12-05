@@ -69,7 +69,11 @@ if (process.platform === "win32") {
         );
 
         process.env.ETA_REQUIRE_WIN32_SHIM = "1";
-        results.push(probe("isElevated (shim required)", () => isElevated()));
+        const elevated = probe("isElevated (shim required)", () =>
+          isElevated(),
+        );
+        results.push(elevated);
+        expect(elevated.ok).toBe(true);
         // A call that has to fail, with the code Windows gave it, read in the shim (#367).
         let missing: unknown;
         try {
@@ -90,7 +94,9 @@ if (process.platform === "win32") {
           ),
         ).toMatchObject({ ok: true, detail: '{"installed":false}' });
 
-        results.push(probe("currentUser", () => currentUser()));
+        const user = probe("currentUser", () => currentUser());
+        results.push(user);
+        expect(user.ok).toBe(true);
         results.push(probe("stdinIsConsole", () => stdinIsConsole()));
         results.push(
           probe("createKillJob + terminateJob", () => {
