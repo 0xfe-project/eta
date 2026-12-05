@@ -7,6 +7,7 @@ import { fileSize } from "@eta/client-contracts/composer-draft";
 import { computed, signal, Text } from "nsh";
 import { uiText } from "../../../i18n";
 import { Host } from "../../../services/host";
+import { useShownLocal } from "../../../services/local-files";
 import { PictureModes } from "../../../services/picture-mode";
 import { useAttachmentPictures } from "../../../services/pictures";
 import { PictureCards, PictureChip } from "../../picture-cards";
@@ -33,6 +34,7 @@ function shownPictures(): ShownPart {
   const host = Host();
   const ofFile = host ? useAttachmentPictures() : undefined;
   const expanded = () => modes.mode() === "expanded";
+  const local = useShownLocal();
   const opened = signal<number>();
   // One picture per key, so a chip, a card and the viewer read the same one.
   const known = new Map<string, ShownPicture>();
@@ -40,6 +42,16 @@ function shownPictures(): ShownPart {
     if (node.type === "image") {
       const key = `image:${node.src}`;
       let picture = known.get(key);
+      // One on the project's machine (`![](~/shots/a.png)`), read through the host.
+      if (!picture) {
+        const onMachine = local.pictureOf(node);
+        if (onMachine) {
+          // By its src for the text, by its key for the chip it is drawn as.
+          known.set(key, onMachine);
+          known.set(onMachine.key, onMachine);
+          return onMachine;
+        }
+      }
       if (!picture) {
         const name = node.alt || node.title || uiText("pictureUnnamed");
         const src = node.src;

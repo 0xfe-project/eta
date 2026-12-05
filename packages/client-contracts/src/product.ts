@@ -922,11 +922,45 @@ export type ProjectFileContent =
       truncated: boolean;
     }
   | {
+      kind: "image";
+      path: string;
+      size: number;
+      /** The image's MIME type (`image/png`), from its extension. */
+      mime: string;
+      /**
+       * The bytes, as standard base64. Absent when the image is over the preview cap (`MAX_PREVIEW_BYTES`):
+       * a half image is never sent, the caller says so instead.
+       */
+      data?: string;
+    }
+  | {
       kind: "binary";
       path: string;
       size: number;
       reason: "binary";
     };
+
+/**
+ * The image extensions `projects.readFile` answers with bytes, with their MIME types. Kept with the
+ * contract so the host that reads and the client that renders agree on the set.
+ */
+export const PROJECT_IMAGE_MIME: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  bmp: "image/bmp",
+  avif: "image/avif",
+};
+
+/** The image's MIME type when `path` names a previewable image, else `undefined`. */
+export function projectImageMime(path: string): string | undefined {
+  const name = (path.split("/").pop() ?? path).toLowerCase();
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return undefined;
+  return PROJECT_IMAGE_MIME[name.slice(dot + 1)];
+}
 
 /** `projects.terminals.<id>` section `status`. */
 export interface ProjectTerminalStatus {
@@ -956,12 +990,34 @@ export interface ProjectTerminalData {
   end: number;
 }
 
+/**
+ * A path on a project's machine as `projects.readPath` found it, wherever it is on that machine:
+ * inside the project or not (a link in a reply to `~/notes.md` or `/var/log/app.log`). `path` is
+ * the absolute path the machine resolved it to, and the machine is named for a person.
+ */
+export type MachinePathContent = {
+  machine: { id: string; name: string };
+} & (
+  | {
+      kind: "directory";
+      path: string;
+      /** Its immediate children, directories first; each `path` is absolute. */
+      entries: ProjectFileEntry[];
+      truncated: boolean;
+    }
+  | ProjectFileContent
+);
+
+/** The largest image `projects.readPath` sends whole: a larger one comes without `data`. */
+export const MAX_PATH_IMAGE_BYTES = 20 * 1024 * 1024;
+
 export const PROJECT_ACTIONS = [
   "create",
   "update",
   "files",
   "directory",
   "readFile",
+  "readPath",
   "terminalOpen",
   "terminalList",
   "terminalAttach",
@@ -996,6 +1052,14 @@ export interface ProjectArgs {
   /** Read-only preview of one file inside the project, named by a relative POSIX path. */
   readFile: { projectId: string; path: string };
   /**
+   * Read-only look at any path on a project's machine (the primary without a project): absolute,
+   * `~` (that machine's home), or relative to the project's directory (to the home without one);
+   * a Windows machine also takes drives and backslashes. A directory comes back listed, a file as
+   * `readFile` reads it, but an image whole up to `MAX_PATH_IMAGE_BYTES` (20 MiB) rather than the
+   * preview cap; the path in the answer is the absolute one the machine resolved.
+   */
+  readPath: { projectId?: string; path: string };
+  /**
    * Open an interactive shell in the project directory, on the project's machine (this host's,
    * or a daemon's; an SSH machine has none). It is the person's login shell, started as one. It
    * runs until it exits or is closed: a client that goes away leaves it running, and finds it
@@ -1025,6 +1089,7 @@ export interface ProjectResults {
   files: { files: string[]; truncated: boolean };
   directory: ProjectDirectoryListing;
   readFile: ProjectFileContent;
+  readPath: MachinePathContent;
   terminalOpen: { terminalId: string };
   terminalList: { terminals: ProjectTerminalInfo[] };
   terminalAttach: {
