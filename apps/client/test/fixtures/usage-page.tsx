@@ -806,8 +806,7 @@ function cliSubscriptions(now: number): UsageSubscription[] {
   return [
     {
       id: "primary:claude",
-      machineId: "primary",
-      machineName: "this host",
+      machines: [{ id: "primary", name: "this host" }],
       runtime: "claude",
       label: "Claude Code",
       state: "available",
@@ -843,8 +842,7 @@ function cliSubscriptions(now: number): UsageSubscription[] {
     },
     {
       id: "laptop:codex",
-      machineId: "laptop",
-      machineName: "laptop",
+      machines: [{ id: "laptop", name: "laptop" }],
       runtime: "codex",
       label: "Codex",
       state: "expired",
@@ -854,8 +852,7 @@ function cliSubscriptions(now: number): UsageSubscription[] {
     },
     {
       id: "laptop:antigravity",
-      machineId: "laptop",
-      machineName: "laptop",
+      machines: [{ id: "laptop", name: "laptop" }],
       runtime: "antigravity",
       label: "Antigravity",
       state: "signed_out",

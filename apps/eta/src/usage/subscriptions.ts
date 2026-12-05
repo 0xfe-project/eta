@@ -9,6 +9,15 @@
  * status query is made (some CLIs answer it by renewing their stored sign-in), no credential file is
  * opened by eta, and nothing is written.
  *
+ * A subscription belongs to an account, not to a machine: one account signed in on several
+ * machines is one card, listing the machines. Claude Code, Codex and Kimi say which account they
+ * read (the machine that reads sends a hash of it, not the email); Antigravity and Grok do not, so
+ * two of their reads are taken as one account when every window says the same (same key, same
+ * reset to the minute, same percent) and at least one is in use: two untouched accounts read alike
+ * and are kept apart. What is not a read (not signed in, expired, ...) is one card per runtime and
+ * state, naming every machine it is on: the page says "Antigravity: not signed in on box-a and
+ * box-b" once, not once per machine.
+ *
  * Each read starts processes (Claude Code twice), so a read is kept for a few minutes; `fresh`
  * asks again. Reads that overlap share one.
  */
@@ -56,8 +65,7 @@ export function subscriptionOf(
 ): UsageSubscription {
   const base = {
     id: `${machine.id}:${runtime.id}`,
-    machineId: machine.id,
-    machineName: machine.name,
+    machines: [{ id: machine.id, name: machine.name }],
     runtime: runtime.id,
     label: runtime.label,
     windows: [],
@@ -70,6 +78,7 @@ export function subscriptionOf(
       return {
         ...base,
         state: "available",
+        ...(usage.account === undefined ? {} : { account: usage.account }),
         ...(usage.plan === undefined ? {} : { plan: usage.plan }),
         rateLimited: usage.rateLimited,
         windows: usage.windows.map((window) => ({
@@ -101,6 +110,54 @@ export function subscriptionOf(
     case "error":
       return { ...base, state: "error", detail: usage.detail };
   }
+}
+
+/**
+ * The key two reads of one account share: the account the runtime named; else, for a runtime that
+ * names none, what every window says, when some window is in use. Undefined: keep it on its own.
+ */
+function sameAccountKey(card: UsageSubscription): string | undefined {
+  if (card.state !== "available")
+    return card.state === "offline" && card.account !== undefined
+      ? `${card.runtime}:${card.account}`
+      : `${card.runtime}:${card.state}:${card.reason ?? ""}`;
+  if (card.account !== undefined) return `${card.runtime}:${card.account}`;
+  if (!card.windows.some((window) => window.used >= 1)) return undefined;
+  const minute = (at: string | undefined) =>
+    at === undefined ? "" : String(Math.round(Date.parse(at) / 60_000));
+  return `${card.runtime}:~${card.windows
+    .map((w) => `${w.id}|${minute(w.resetsAt)}|${Math.round(w.used)}`)
+    .sort()
+    .join(",")}`;
+}
+
+/**
+ * One card per account: reads of the same account on several machines become one, with the
+ * newest read's windows and every machine it was read on, in the order the machines came. The
+ * same problem with one runtime on several machines is one card too.
+ */
+export function byAccount(cards: UsageSubscription[]): UsageSubscription[] {
+  const merged: UsageSubscription[] = [];
+  const at = new Map<string, number>();
+  for (const card of cards) {
+    const key = sameAccountKey(card);
+    const index = key === undefined ? undefined : at.get(key);
+    if (key === undefined || index === undefined) {
+      if (key !== undefined) {
+        at.set(key, merged.length);
+        merged.push({ ...card, id: key });
+      } else merged.push(card);
+      continue;
+    }
+    const known = merged[index]!;
+    const newer = card.observedAt > known.observedAt ? card : known;
+    merged[index] = {
+      ...newer,
+      id: key,
+      machines: [...known.machines, ...card.machines],
+    };
+  }
+  return merged;
 }
 
 const messageOf = (error: unknown): string =>
@@ -139,20 +196,44 @@ export class Subscriptions {
     const perMachine = await Promise.all(
       machines.map(async (machine) => {
         if (!machine.online)
-          return (this.#lastSeen.get(machine.id) ?? []).map(
+          return {
+            machine,
+            online: false,
+            cards: this.#lastSeen.get(machine.id) ?? [],
+          };
+        const cards = await this.#readMachine(machine);
+        this.#lastSeen.set(machine.id, cards);
+        return { machine, online: true, cards };
+      }),
+    );
+    const read = byAccount(
+      perMachine.filter((each) => each.online).flatMap((each) => each.cards),
+    );
+    const readAccounts = new Set(
+      read.filter((card) => card.state === "available").map(sameAccountKey),
+    );
+    // A machine that is away: the accounts it had last, unless another machine read one now. What
+    // it could not read then (not signed in, ...) is not repeated.
+    const away = perMachine
+      .filter((each) => !each.online)
+      .flatMap(({ machine, cards }) =>
+        cards
+          .filter((card) => {
+            if (card.state !== "available") return false;
+            const key = sameAccountKey(card);
+            return key === undefined || !readAccounts.has(key);
+          })
+          .map(
             (card): UsageSubscription => ({
               ...card,
-              machineName: machine.name,
+              id: `${machine.id}:${card.runtime}`,
+              machines: [{ id: machine.id, name: machine.name }],
               state: "offline",
               windows: [],
             }),
-          );
-        const cards = await this.#readMachine(machine);
-        this.#lastSeen.set(machine.id, cards);
-        return cards;
-      }),
-    );
-    const subscriptions = perMachine.flat();
+          ),
+      );
+    const subscriptions = byAccount([...read, ...away]);
     const times = subscriptions.map((card) => card.observedAt).sort();
     const result: UsageSubscriptionsResult = {
       subscriptions,

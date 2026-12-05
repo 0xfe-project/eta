@@ -103,28 +103,24 @@ export const usageMessages = {
   usageQuotaProblemForbidden: ["Access denied", "权限不足"],
   usageQuotaProblemExhausted: ["Quota exhausted", "配额已用尽"],
   // Subscriptions external CLIs are signed in to, read on each machine (#685).
-  usageQuotaOnMachine: ["on {{machine}}", "在 {{machine}}"],
-  usageSubExpired: [
-    "Sign-in expired. {{cli}} renews it the next time it runs, or sign in again on {{machine}}.",
-    "登录已过期。{{cli}} 下次运行时会自行续期，或在 {{machine}} 上重新登录。",
+  usageListSeparator: [", ", "、"],
+  usageSubStateExpired: ["Sign-in expired", "登录已过期"],
+  usageSubStateSignedOut: ["Not signed in", "未登录"],
+  usageSubStateNoPlan: [
+    "No plan quota (API key or no subscription)",
+    "没有订阅额度（API Key 或未订阅）",
   ],
-  usageSubSignedOut: [
-    "Not signed in. Sign in to {{cli}} on {{machine}} to see its quota.",
-    "未登录。在 {{machine}} 上登录 {{cli}} 后显示额度。",
+  usageSubStateUnsupported: [
+    "Cannot report its quota ({{reason}})",
+    "无法提供额度（{{reason}}）",
   ],
-  usageSubUnsupportedAuth: [
-    "{{cli}} on {{machine}} reports no plan quota: not signed in to a subscription, or signed in with an API key.",
-    "{{machine}} 上的 {{cli}} 没有订阅额度：未登录订阅账号，或用的是 API Key。",
+  usageSubStateOffline: ["Machine offline", "机器离线"],
+  usageSubStateError: ["Could not read", "读取失败"],
+  usageSubExpiredHint: [
+    "{{cli}} renews it the next time it runs, or sign in again there.",
+    "{{cli}} 下次运行时会自行续期，或在那台机器上重新登录。",
   ],
-  usageSubUnsupported: [
-    "{{cli}} on {{machine}} cannot report its quota ({{reason}}).",
-    "{{machine}} 上的 {{cli}} 无法提供额度（{{reason}}）。",
-  ],
-  usageSubOffline: [
-    "{{machine}} is offline; its quota is read there.",
-    "{{machine}} 离线；它的额度只能在那台机器上读取。",
-  ],
-  usageSubError: ["Could not read: {{detail}}", "读取失败：{{detail}}"],
+  usageSubNotesHeading: ["No quota read", "未读到额度"],
   usageSubRateLimited: ["Limit reached", "已达上限"],
   usageQuotaReading: [
     "Reading the CLIs' quotas on each machine…",

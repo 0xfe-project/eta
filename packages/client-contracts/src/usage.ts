@@ -149,15 +149,20 @@ export interface UsageSubscriptionWindow {
 }
 
 /**
- * A subscription an external CLI is signed in to on one machine (Claude Code's claude.ai login,
- * Codex's ChatGPT login, ...), read with the CLI's own read-only usage query on that machine: the
+ * A subscription an external CLI is signed in to (Claude Code's claude.ai login, Codex's ChatGPT
+ * login, ...), read with the CLI's own read-only usage query on the machine it is signed in on: the
  * sign-in never leaves it, and nothing is renewed or written. The account's email is not carried.
+ *
+ * One account signed in on several machines is one subscription, with each of those machines in
+ * `machines`. Anything that is not a read (not signed in, offline, ...) is one per machine.
  */
 export interface UsageSubscription {
-  /** `<machineId>:<runtime>`. */
+  /** `<runtime>:<account>` for a read account; `<machineId>:<runtime>` otherwise. */
   id: string;
-  machineId: string;
-  machineName: string;
+  /** Where it was read: every machine signed in to the account, or the one machine a problem is on. */
+  machines: { id: string; name: string }[];
+  /** Opaque: equal for the same account on every machine. Absent when the runtime cannot tell. */
+  account?: string | undefined;
   /** The runtime id (`claude`, `codex`, `antigravity`, `kimi`, ...): also its usage provider id. */
   runtime: string;
   /** The runtime's name (`Claude Code`). */

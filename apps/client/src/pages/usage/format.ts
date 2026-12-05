@@ -202,32 +202,49 @@ export function subscriptionTickPercent(
   return pct;
 }
 
-/** Why a subscription card has no windows, in a sentence; undefined when it has them. */
-export function subscriptionProblemText(
+/** The machines a subscription was read on, as one line: `this host、box-a`. */
+export function subscriptionMachines(sub: UsageSubscription): string {
+  return sub.machines.map((m) => m.name).join(uiText("usageListSeparator"));
+}
+
+/** What a subscription without windows is, in a few words; undefined when it has windows. */
+export function subscriptionStateText(
   sub: UsageSubscription,
 ): string | undefined {
-  const values = { cli: sub.label, machine: sub.machineName };
   switch (sub.state) {
     case "available":
       return undefined;
     case "expired":
-      return uiText("usageSubExpired", values);
+      return uiText("usageSubStateExpired");
     case "signed_out":
-      return uiText("usageSubSignedOut", values);
+      return uiText("usageSubStateSignedOut");
     case "unsupported":
       return sub.reason === "unsupported_auth_mode" ||
         sub.reason === "quota_unavailable"
-        ? uiText("usageSubUnsupportedAuth", values)
-        : uiText("usageSubUnsupported", {
-            ...values,
+        ? uiText("usageSubStateNoPlan")
+        : uiText("usageSubStateUnsupported", {
             reason: sub.reason ?? "unsupported",
           });
     case "offline":
-      return uiText("usageSubOffline", values);
+      return uiText("usageSubStateOffline");
     case "error":
-      return uiText("usageSubError", { detail: sub.detail ?? "" });
+      return uiText("usageSubStateError");
   }
 }
+
+/** What to do about a card that is a problem (expired, could not read); undefined otherwise. */
+export function subscriptionProblemHint(
+  sub: UsageSubscription,
+): string | undefined {
+  if (sub.state === "expired")
+    return uiText("usageSubExpiredHint", { cli: sub.label });
+  if (sub.state === "error") return sub.detail;
+  return undefined;
+}
+
+/** A card the section draws for a subscription (it has windows, or something went wrong). */
+export const isSubscriptionCard = (sub: UsageSubscription): boolean =>
+  sub.state === "available" || sub.state === "expired" || sub.state === "error";
 
 export function chunkRows<T>(items: readonly T[], size: number): T[][] {
   const rows: T[][] = [];

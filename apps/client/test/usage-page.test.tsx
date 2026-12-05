@@ -205,19 +205,23 @@ test("subscription cards from the CLIs' own sign-ins show their windows and each
   expect(app.texts()).toContain("57%");
   expect(app.shows("text:5h")).toBe(true);
   expect(app.shows("text:7d")).toBe(true);
-  // Cards from two machines name the machine.
-  expect(app.shows("label:Claude Code · this host · Max 20x")).toBe(true);
-  expect(app.texts().join(" ")).toMatch(/Sign-in expired\. Codex renews it/);
+  // One card per account; with two machines each card says where it was read.
+  expect(app.shows("label:Claude Code · Max 20x")).toBe(true);
+  expect(app.shows("text:this host")).toBe(true);
+  // An expired sign-in is a card; a CLI that is not signed in is a line under the cards.
+  expect(app.shows("text:Sign-in expired · laptop")).toBe(true);
   expect(app.texts().join(" ")).toMatch(
-    /Not signed in\. Sign in to Antigravity on laptop/,
+    /Codex renews it the next time it runs/,
   );
+  expect(app.shows("text:No quota read")).toBe(true);
+  expect(app.shows("text:Not signed in · laptop")).toBe(true);
 
   // Refresh reads the subscriptions again, not the cached copy.
   await app.press("label:Refresh quotas");
   await app.waitFor("text:usage.subscriptions:fresh");
 
   // A CLI's card filters the model usage by its runtime.
-  await app.press("label:Claude Code · this host · Max 20x");
+  await app.press("label:Claude Code · Max 20x");
   await app.waitFor("text:usage.query:30d:claude");
 });
 

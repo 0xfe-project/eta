@@ -442,6 +442,11 @@ export interface AgentRuntimeAccount {
         kind: "available";
         plan?: string;
         email?: string;
+        /**
+         * Which account, as an opaque key (a hash of the runtime and its sign-in): equal on every
+         * machine signed in to the same account. Given by the plan-usage read instead of `email`.
+         */
+        account?: string;
         rateLimited: boolean;
         windows: {
           label: string;

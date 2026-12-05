@@ -1,3 +1,9 @@
+import type {
+  AccountUsageReadOptions,
+  AvailableInstallation,
+  Runtime,
+  RuntimeRegistry,
+} from "@botiverse/oar";
 /**
  * Which runtimes this machine has, and which models each can run.
  *
@@ -5,12 +11,7 @@
  * the answer is kept and asked again only when it is old. `peek` is the synchronous read a model
  * lookup needs; `list` is the fresh-enough read a settings screen needs.
  */
-import type {
-  AccountUsageReadOptions,
-  AvailableInstallation,
-  Runtime,
-  RuntimeRegistry,
-} from "@botiverse/oar";
+import { createHash } from "node:crypto";
 
 /** The runtimes eta offers, in the order a picker shows them. */
 export const RUNTIME_IDS = [
@@ -84,6 +85,10 @@ export interface RuntimeAccount {
         kind: "available";
         plan?: string;
         email?: string;
+        /** Which account, as `accountKey` gives it: the plan-usage read says this, not `email`. */
+        account?: string;
+        /** The runtime's name for an account with no email; `usage` turns it into `account`. */
+        displayName?: string;
         rateLimited: boolean;
         windows: {
           label: string;
@@ -104,6 +109,14 @@ export interface RuntimeAccount {
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
+/** An opaque key for a runtime's signed-in account: a hash, so the account itself is not carried. */
+export function accountKey(runtime: string, email: string): string {
+  return createHash("sha256")
+    .update(`eta-usage-account\0${runtime}\0${email.trim().toLowerCase()}`)
+    .digest("hex")
+    .slice(0, 24);
+}
+
 /**
  * A runtime's own usage read, as eta says it. oar's `unavailable` is an expired access token: a
  * sign-in the CLI renews the next time it runs, said as `reauth_required` with oar's reason
@@ -121,6 +134,10 @@ function readUsage(
             kind: "available",
             ...(snapshot.plan === undefined ? {} : { plan: snapshot.plan }),
             ...(snapshot.email === undefined ? {} : { email: snapshot.email }),
+            // Only to tell accounts apart (see `usage`): never shown or sent.
+            ...(snapshot.displayName === undefined
+              ? {}
+              : { displayName: snapshot.displayName }),
             rateLimited: snapshot.rateLimited,
             windows: snapshot.windows.map((window) => ({
               label: window.label,
@@ -274,11 +291,22 @@ export class RuntimeCatalog {
     const runtime = this.#registry.require(id);
     if (runtime.accountUsage === undefined) return null;
     const installation = await this.installation(id);
-    return await readUsage(runtime.accountUsage, installation, {
+    const usage = await readUsage(runtime.accountUsage, installation, {
       timeoutMs: this.#timeoutMs,
       // A page that looks often asks only for the count of limit resets.
       limitResetDetails: false,
     });
+    if (usage?.kind !== "available") return usage;
+    // Which account it is, without saying it: the same key on every machine signed in to it, so
+    // the page shows one account once. The email stays on this machine.
+    const { email, displayName, ...rest } = usage;
+    const who =
+      email !== undefined
+        ? email
+        : displayName !== undefined
+          ? `name:${displayName}`
+          : undefined;
+    return who === undefined ? rest : { ...rest, account: accountKey(id, who) };
   }
 
   async #entry(id: RuntimeId, fresh: boolean): Promise<Entry> {
