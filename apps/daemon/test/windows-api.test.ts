@@ -153,8 +153,8 @@ if (process.platform === "win32") {
         } else {
           process.env.ETA_REQUIRE_WIN32_SHIM = prevRequireShim;
         }
+        console.log("[xmas:ffi win32 probe]", JSON.stringify(results, null, 2));
       }
-      console.log("[xmas:ffi win32 probe]", JSON.stringify(results, null, 2));
     });
   });
 }

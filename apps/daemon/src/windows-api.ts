@@ -92,7 +92,6 @@ const kernel32 = load(() =>
       returns: u32,
     },
     GetConsoleMode: { args: [ptr, ptr], returns: i32 },
-    GetCurrentProcess: { args: [], returns: ptr },
     GetLastError: { args: [], returns: u32 },
     GetModuleHandleW: { args: [ptr], returns: ptr },
     GetProcAddress: { args: [ptr, ptr], returns: ptr },
@@ -200,6 +199,12 @@ const JOB_LIMITS_SIZE = 144;
 const JOB_LIMIT_FLAGS_OFFSET = 16;
 const PROCESS_SET_QUOTA = 0x100;
 const PROCESS_TERMINATE = 0x1;
+
+/**
+ * What `GetCurrentProcess` always returns, `(HANDLE)-1`: called through `xmas:ffi` it comes back
+ * as 2^64, a number no pointer argument takes.
+ */
+const CURRENT_PROCESS = -1;
 
 const STD_INPUT_HANDLE = -10;
 const ENABLE_ECHO_INPUT = 0x4;
@@ -333,8 +338,8 @@ function invoke(
     return { value, code: lastCode() };
   }
   const native = loaded.symbols;
-  // A negative handle (`GetCurrentProcess` is -1) goes as its 64 bits: `xmas:ffi` takes no
-  // negative number for a pointer.
+  // A negative handle (CURRENT_PROCESS) goes as its 64 bits: `xmas:ffi` takes no negative number
+  // for a pointer.
   const padded: (Arg | bigint)[] = args.map((arg) =>
     typeof arg === "number" && arg < 0 ? BigInt.asUintN(64, BigInt(arg)) : arg,
   );
@@ -608,7 +613,7 @@ export function stopService(name: string): void {
 
 /** The account running this, as Windows names it to a service, and its SID. */
 export function currentUser(): { account: string; sid: string } {
-  const { CloseHandle, GetCurrentProcess } = kernel32().symbols;
+  const { CloseHandle } = kernel32().symbols;
   const { ConvertSidToStringSidW, GetTokenInformation, OpenProcessToken } =
     advapi32().symbols;
   const size = new Uint32Array([256]);
@@ -629,7 +634,7 @@ export function currentUser(): { account: string; sid: string } {
     "OpenProcessToken",
     undefined,
     OpenProcessToken,
-    GetCurrentProcess() as number,
+    CURRENT_PROCESS,
     TOKEN_QUERY,
     token,
   );
@@ -663,14 +668,14 @@ export function currentUser(): { account: string; sid: string } {
 }
 
 export function isElevated(): boolean {
-  const { CloseHandle, GetCurrentProcess } = kernel32().symbols;
+  const { CloseHandle } = kernel32().symbols;
   const { GetTokenInformation, OpenProcessToken } = advapi32().symbols;
   const token = out();
   succeed(
     "OpenProcessToken",
     undefined,
     OpenProcessToken,
-    GetCurrentProcess() as number,
+    CURRENT_PROCESS,
     TOKEN_QUERY,
     token,
   );
