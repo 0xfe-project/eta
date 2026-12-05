@@ -71,6 +71,7 @@ import {
   openDatabase,
 } from "./db";
 import { transportEntry } from "./diagnostics/events";
+import { lastBlocked } from "./diagnostics/pulse";
 import { openDiagnostics } from "./diagnostics/store";
 import { createWebRoutes } from "./http";
 import { GatewayModels } from "./llm/models";
@@ -566,7 +567,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
         : {}),
       ...(options.home === undefined ? {} : { home: options.home }),
       ...(options.network === undefined ? {} : { network: options.network }),
-      observe: (event) => diagnostics.log(transportEntry(event)),
+      observe: (event) => diagnostics.log(transportEntry(event, lastBlocked())),
       // `web.privateNetwork` in the config, now and whenever it changes: no restart.
       onPrivateNetwork: (privateNetwork) =>
         product.setPrivateNetwork(privateNetwork),

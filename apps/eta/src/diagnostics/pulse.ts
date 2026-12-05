@@ -47,6 +47,17 @@ export function stallOf(lateMs: number, cpuMs: number): LogInput | undefined {
       };
 }
 
+/** The last time something held the event loop: when it let go, and for how long it had held. */
+export interface Blocked {
+  at: number;
+  lateMs: number;
+}
+
+let blocked: Blocked | undefined;
+
+/** Undefined while nothing has held the event loop since the host started. */
+export const lastBlocked = (): Blocked | undefined => blocked;
+
 /** Until the returned function is called. Keeps no process alive. */
 export function startPulse(store: DiagnosticsStore): () => void {
   const alive = (): void => store.alive(process.memoryUsage.rss());
@@ -58,8 +69,10 @@ export function startPulse(store: DiagnosticsStore): () => void {
     const now = performance.now();
     const { user, system } = process.cpuUsage(used);
     used = process.cpuUsage();
-    const stall = stallOf(now - last - TICK_MS, (user + system) / 1000);
+    const lateMs = now - last - TICK_MS;
+    const stall = stallOf(lateMs, (user + system) / 1000);
     last = now;
+    if (stall?.level === "warn") blocked = { at: Date.now(), lateMs };
     if (stall !== undefined) store.log(stall);
   }, TICK_MS);
   beat.unref();
