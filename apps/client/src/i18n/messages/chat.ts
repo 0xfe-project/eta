@@ -144,6 +144,8 @@ export const chatMessages = {
   invite2: ["Invite", "邀请"],
   inviteAgents: ["Invite agents", "邀请智能体"],
   loadEarlierMessages: ["Load earlier messages…", "加载更早的消息…"],
+  loadLaterMessages: ["Load later messages…", "加载更晚的消息…"],
+  jumpToLatest: ["Jump to latest", "回到最新消息"],
   loadingConversation: ["Loading conversation…", "正在读取对话…"],
   members: ["Members", "成员"],
   membersCanReadTheGroupChat: [
@@ -248,9 +250,27 @@ export const chatMessages = {
     "Ask it anything, or have it set up groups and hand out tasks.",
     "问它任何事，或让它帮你建群组、派任务。",
   ],
-  noGroupsMatch: [
-    "No groups match “{{query}}”",
-    "没有找到「{{query}}」相关的群组",
+  noSearchMatches: [
+    "Nothing matches “{{query}}”",
+    "没有找到「{{query}}」相关的内容",
+  ],
+  searchUnfinished: [
+    "Nothing yet for “{{query}}”. Earlier messages have not been searched.",
+    "还没有找到「{{query}}」，更早的消息还没搜完",
+  ],
+  keepSearching: ["Keep searching", "继续搜索"],
+  searchGroupsAndMessages: ["Search groups and messages", "搜索群组和消息"],
+  searchMessages: ["Messages", "消息"],
+  searchArchivedMessages: ["In archived groups", "已归档群组中的消息"],
+  searchSearching: ["Searching messages…", "正在搜索消息…"],
+  searchDidNotLoad: ["Search didn't finish", "搜索没有完成"],
+  searchTooLong: [
+    "Keep the search to 200 characters or fewer",
+    "搜索内容请控制在 200 个字符以内",
+  ],
+  searchIndexing: [
+    "Older messages are still being indexed",
+    "更早的消息还在建立索引",
   ],
   noMentionsMatch: [
     "No members or files match “{{query}}”",

@@ -13,6 +13,7 @@ import type { ViewRef } from "nsh";
 import type { Layout } from "../../components";
 import type { ArtifactFilters } from "./artifacts/filter";
 import type { PanelTab } from "./conversation-panel";
+import type { Focus, HistoryWindow, MessageAnchor } from "./history-window";
 import { computed, effect, signal, untracked, View, windowSize } from "nsh";
 import { desktopPanelOpen, setDesktopPanelOpen } from "../../app/desktop-panel";
 import { paneWidth } from "../../app/pane-width";
@@ -54,6 +55,14 @@ import { PhoneConversationInfo } from "./conversation-info";
 import { ConversationPanel, panelAttention } from "./conversation-panel";
 import { ConversationTimeline } from "./conversation-timeline";
 import { ProjectFilePreview } from "./files/file-preview";
+import {
+  claimAnchor,
+  focusIn,
+  latestWindow,
+  paged,
+  pagingEdges,
+  shownRows,
+} from "./history-window";
 import { indexInserts, InsertMessage } from "./insert-message";
 import { keptMessages } from "./kept-messages";
 import { InviteAgents, StewardMenu } from "./members";
@@ -92,6 +101,7 @@ export function Conversation(props: {
   rail?: boolean;
   taskId?: string;
   onCloseTask: () => void;
+  anchor?: MessageAnchor;
 }) {
   const host = useHost();
   const text = useText();
@@ -124,8 +134,15 @@ export function Conversation(props: {
   const quote = signal<{ conversationId: string; text: string } | undefined>(
     undefined,
   );
-  const older = signal<MessageView[]>([]);
-  const hasOlder = signal<boolean | undefined>(undefined);
+  const windowState = signal<HistoryWindow>(latestWindow);
+  let windowFor = props.id;
+  effect(() => {
+    if (props.id === windowFor) return;
+    windowFor = props.id;
+    windowState.set(latestWindow);
+  });
+  const focus = signal<Focus | undefined>(undefined);
+  const toEnd = signal(0);
   const paging = signal(false);
   const model = signal("");
   const target = () => `conversations.${props.id}`;
@@ -265,30 +282,30 @@ export function Conversation(props: {
   effect(() => {
     const ids = onTheWay().map((entry) => entry.message.id);
     const known = untracked(mine);
-    if (ids.some((id) => !known.has(id))) mine.set(new Set([...known, ...ids]));
+    if (!ids.some((id) => !known.has(id))) return;
+    mine.set(new Set([...known, ...ids]));
+    untracked(leaveDetached);
   });
-  const messages = computed(() => {
+  const listRows = computed(() => {
     const waiting = new Set(held().map((message) => message.id));
-    return keep([
-      ...[
-        ...new Map(
-          [...older(), ...(timeline()?.messages ?? [])].map((message) => [
-            message.id,
-            message,
-          ]),
-        ).values(),
-      ].filter(
-        (message) =>
-          !waiting.has(message.id) &&
-          !(
-            message.author === "agent" &&
-            (waiting.has(message.rootMessageId ?? "") ||
-              waiting.has(message.replyToId ?? ""))
-          ),
-      ),
-      ...sending().map((entry) => outgoingRow(props.id, entry.message)),
-    ]);
+    return shownRows(windowState(), timeline()?.messages ?? []).filter(
+      (message) =>
+        !waiting.has(message.id) &&
+        !(
+          message.author === "agent" &&
+          (waiting.has(message.rootMessageId ?? "") ||
+            waiting.has(message.replyToId ?? ""))
+        ),
+    );
   });
+  const messages = computed(() =>
+    keep([
+      ...listRows(),
+      ...(windowState().detached
+        ? []
+        : sending().map((entry) => outgoingRow(props.id, entry.message))),
+    ]),
+  );
   const indexed = computed(() => indexInserts(messages()));
   /** The newest of this window's messages in the transcript, and whether it failed. */
   const ownNewest = computed(() => {
@@ -362,21 +379,93 @@ export function Conversation(props: {
       });
   });
 
+  function timelineMessages() {
+    return timeline()?.messages ?? [];
+  }
+  function returnToLatest() {
+    windowState.set(latestWindow);
+  }
+  function leaveDetached() {
+    if (!windowState().detached) return;
+    returnToLatest();
+    toEnd.update((count) => count + 1);
+  }
   async function history() {
     if (paging()) return;
     paging.set(true);
+    const current = windowState();
     const page = await host.action(() =>
       host.call<HistoryResult>("conversations", "history", {
         conversationId: props.id,
-        beforeSeq: messages()[0]?.seq,
+        beforeSeq: current.detached
+          ? pagingEdges(current).beforeSeq
+          : messages()[0]?.seq,
       }),
     );
-    if (page) {
-      older.update((list) => [...page.messages, ...list]);
-      hasOlder.set(page.hasMore);
+    if (page && windowState() === current)
+      windowState.set(
+        paged(current, page, timelineMessages(), { toward: "before" }),
+      );
+    paging.set(false);
+  }
+  async function pageNewer() {
+    const current = windowState();
+    if (paging() || !current.detached) return;
+    paging.set(true);
+    const id = props.id;
+    const page = await host.action(() =>
+      host.call<HistoryResult>("conversations", "history", {
+        conversationId: id,
+        afterSeq: pagingEdges(current).afterSeq,
+      }),
+    );
+    if (page && windowState() === current)
+      windowState.set(
+        paged(current, page, timelineMessages(), { toward: "after" }),
+      );
+    paging.set(false);
+  }
+  async function locate(seq: number, token: number) {
+    const shown = listRows().find((message) => message.seq === seq);
+    if (shown) {
+      focus.set({ messageId: shown.id, highlight: true, token });
+      return;
+    }
+    const id = props.id;
+    const current = windowState();
+    paging.set(true);
+    const page = await host.action(() =>
+      host.call<HistoryResult>("conversations", "history", {
+        conversationId: id,
+        aroundSeq: seq,
+      }),
+    );
+    if (page && props.id === id && windowState() === current) {
+      windowState.set(
+        paged(current, page, timelineMessages(), { toward: "around", seq }),
+      );
+      const target = focusIn(page.messages, seq);
+      if (target)
+        focus.set({
+          messageId: target.message.id,
+          highlight: target.exact,
+          token,
+        });
     }
     paging.set(false);
   }
+  effect(() => {
+    const request = props.anchor;
+    if (
+      !request ||
+      request.conversationId !== props.id ||
+      !timeline() ||
+      paging()
+    )
+      return;
+    if (!claimAnchor(request.token)) return;
+    untracked(() => void locate(request.seq, request.token));
+  });
   function openTask(id: string) {
     props.onTask(id);
     if (props.layout === "desktop") setDesktopPanelOpen(true);
@@ -384,14 +473,19 @@ export function Conversation(props: {
   }
   /**
    * Goes to a question: to its reply in the transcript (loading older messages until it is there),
-   * or, when this conversation has no such reply, to the task whose run asked it.
+   * or, when this conversation has no such reply, to the task whose run asked it. A list detached
+   * from the latest rows returns to them first, unless the reply is among the rows it shows.
    */
   async function jumpTo(item: InteractionView) {
     const loaded = () => questionRowIndex(indexed().rows, item.replyId);
+    if (windowState().detached && loaded() === undefined) {
+      returnToLatest();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
     if (item.replyId !== null)
       while (
         loaded() === undefined &&
-        (hasOlder() ?? timeline()?.hasMore) &&
+        (windowState().hasOlder ?? timeline()?.hasMore) &&
         !paging()
       ) {
         const before = messages().length;
@@ -426,6 +520,7 @@ export function Conversation(props: {
         .slice(0, replyIndex >= 0 ? replyIndex : rows.length)
         .findLast((entry) => entry.author === "user");
     if (!source?.text.trim()) return;
+    leaveDetached();
     void host.action(() =>
       host.call("conversations", "send", {
         conversationId: props.id,
@@ -684,7 +779,7 @@ export function Conversation(props: {
               rows={indexed().rows}
               additions={indexed().additions}
               deliveries={deliveryRows()}
-              sendingId={ownNewest()}
+              sendingId={windowState().detached ? undefined : ownNewest()}
               recipients={indexed().recipients}
               members={members()}
               onMember={(agentId) => {
@@ -696,7 +791,10 @@ export function Conversation(props: {
               loaded={Boolean(timeline())}
               noCachedMessages={noCachedMessages()}
               hasMessages={messages().length > 0}
-              hasOlder={hasOlder() ?? timeline()?.hasMore}
+              hasOlder={windowState().hasOlder ?? timeline()?.hasMore}
+              hasNewer={windowState().detached}
+              focus={focus()}
+              toEnd={toEnd()}
               paging={paging()}
               phone={phone()}
               compact={props.layout === "tablet" || props.alignComposer}
@@ -704,6 +802,8 @@ export function Conversation(props: {
               rail={props.rail}
               onPending={props.onPending}
               onPageOlder={() => void history()}
+              onPageNewer={() => void pageNewer()}
+              onLatest={leaveDetached}
               onInsert={(message) => {
                 lateInsert.set(false);
                 inserting.set({

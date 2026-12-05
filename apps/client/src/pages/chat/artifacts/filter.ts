@@ -57,31 +57,32 @@ export const cleared = (f: ArtifactFilters): ArtifactFilters =>
 // lower case after it, so case does not matter either.
 const fold = (text: string) => text.normalize("NFKC").toLowerCase();
 
+const foldPoints = (text: string) => [...text].map(fold).join("");
+
 /**
  * Where the query is in the title, as [start, end) offsets into the title itself. The fold can
  * change a character's length (ﬁ → fi), so it is done one code point at a time with a map back.
  */
 function matchRanges(title: string, query: string): [number, number][] {
-  const needle = fold(query.trim());
+  const needle = foldPoints(query.trim());
   if (!needle) return [];
   let folded = "";
-  // For each UTF-16 unit of `folded`, the offset in `title` of the code point it came from.
   const from: number[] = [];
+  const to: number[] = [];
   let at = 0;
   for (const char of title) {
     const piece = fold(char);
     folded += piece;
-    for (let i = 0; i < piece.length; i++) from.push(at);
+    for (let i = 0; i < piece.length; i++) {
+      from.push(at);
+      to.push(at + char.length);
+    }
     at += char.length;
   }
-  from.push(title.length);
   const ranges: [number, number][] = [];
   let index = folded.indexOf(needle);
   while (index !== -1) {
-    const start = from[index]!;
-    let end = from[index + needle.length]!;
-    if (end <= start) end = start + 1;
-    ranges.push([start, end]);
+    ranges.push([from[index]!, to[index + needle.length - 1]!]);
     index = folded.indexOf(needle, index + needle.length);
   }
   return ranges;
@@ -92,8 +93,10 @@ export function highlightParts(title: string, query: string) {
   const parts: { text: string; match: boolean }[] = [];
   let at = 0;
   for (const [start, end] of matchRanges(title, query)) {
-    if (start > at) parts.push({ text: title.slice(at, start), match: false });
-    parts.push({ text: title.slice(start, end), match: true });
+    const from = Math.max(start, at);
+    if (end <= from) continue;
+    if (from > at) parts.push({ text: title.slice(at, from), match: false });
+    parts.push({ text: title.slice(from, end), match: true });
     at = end;
   }
   if (at < title.length) parts.push({ text: title.slice(at), match: false });

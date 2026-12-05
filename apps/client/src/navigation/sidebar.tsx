@@ -296,6 +296,9 @@ export function DesktopSidebar(
         onConversation={props.onConversation}
         onCreate={props.onCreate}
         onArchived={props.onArchived}
+        onMessage={props.onMessage}
+        search={props.search}
+        shown={props.shown}
       />
       <If
         when={props.collapsed}

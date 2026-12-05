@@ -39,6 +39,7 @@ import type {
   WebhookTuning,
   WebMonitorTuning,
 } from "./product";
+import type { SearchTiming } from "./search/service";
 import type { UpgradePluginOptions } from "./upgrade/plugin";
 import type { WebOptions } from "./web/service";
 import { mkdirSync } from "node:fs";
@@ -178,6 +179,7 @@ export interface HostOptions {
   tasks?: TasksOptions;
   /** How long a stopped reply waits for its run; a test shortens it. */
   replies?: RepliesOptions;
+  search?: Partial<SearchTiming>;
   /** Whether this host starts El Capitan. Tests that are not about Captain leave it off. */
   captain?: boolean;
   /**
@@ -466,6 +468,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
       ...(options.routines === undefined ? {} : { routines: options.routines }),
       ...(options.tasks === undefined ? {} : { tasks: options.tasks }),
       ...(options.replies === undefined ? {} : { replies: options.replies }),
+      ...(options.search === undefined ? {} : { search: options.search }),
       ...(options.captain === undefined ? {} : { captain: options.captain }),
       artifactLimits: options.artifactLimits,
       publicUrl: options.publicUrl,
