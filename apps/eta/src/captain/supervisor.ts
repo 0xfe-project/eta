@@ -1,3 +1,4 @@
+import { unrefTimer } from "../timers";
 import type { BoardTaskView, InteractionView } from "@eta/client-contracts";
 import type { Inbox } from "../inbox/inbox";
 import type { MachineStore } from "../machines/store";
@@ -50,7 +51,7 @@ export class CaptainSupervisor {
     this.tick();
     this.#lastPatrol = this.#now();
     this.#timer = setInterval(() => this.tick(), TICK);
-    this.#timer.unref?.();
+    unrefTimer(this.#timer);
     if (this.#deps.timer === false) {
       clearInterval(this.#timer);
       this.#timer = undefined;
@@ -77,7 +78,7 @@ export class CaptainSupervisor {
       this.#requested = false;
       this.tick();
     }, delayMs);
-    this.#requestTimer.unref?.();
+    unrefTimer(this.#requestTimer);
   }
 
   /** Look at failures, inactivity, Inbox age and the patrol interval. Re-entrant calls coalesce. */

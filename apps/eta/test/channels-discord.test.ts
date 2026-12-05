@@ -46,9 +46,10 @@ import type { ChannelsTuning } from "../src/product";
 import { Buffer } from "node:buffer";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { createDiscordAdapter } from "../src/channels/discord";
 import { until } from "./support/client";
+import { createFakeTimers } from "./support/fake-timers";
 import { tempDir } from "./support/host";
 import { call, gate, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
@@ -325,7 +326,7 @@ function discord(token = TOKEN) {
         const bytes = files.get(url);
         return bytes === undefined
           ? new Response(null, { status: 404 })
-          : new Response(bytes, { status: 200 });
+          : new Response(Buffer.from(bytes), { status: 200 });
       }
       if (
         ["gateway", "chat", "user", "send", "typing", "menu"].includes(route) &&
@@ -477,7 +478,7 @@ async function setup(
   };
 }
 
-const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
+const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 100));
 const lastLine = (row: MessageView) => row.text.split("\n").at(-1);
 
 describe("adding a Discord channel", () => {
@@ -994,7 +995,7 @@ describe("answering back", () => {
 describe("showing typing", () => {
   /** Only the repeat is faked, so the beat of "typing" is ours to move and nothing else waits on a fake clock. */
   const fakeBeat = () =>
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    createFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 
   it("marks the sender's chat as typing while an agent works, every 4 seconds, and stops with the reply", async () => {
     const hold = gate();
@@ -1006,7 +1007,7 @@ describe("showing typing", () => {
     gw.state.heartbeatMs = 60_000;
     const t = await setup(gw, {}, { models });
     const channel = await t.add();
-    fakeBeat();
+    const timers = fakeBeat();
     try {
       await t.channels.tick();
       gw.push(dm(1, ANN, "think about it"));
@@ -1019,17 +1020,17 @@ describe("showing typing", () => {
         path: `/channels/dm-${ANN}/typing`,
       });
       expect(first.headers.authorization).toBe(`Bot ${TOKEN}`);
-      vi.advanceTimersByTime(3_999);
+      timers.advanceTimersByTime(3_999);
       await pause();
       expect(gw.of("typing")).toHaveLength(1);
-      vi.advanceTimersByTime(1);
+      timers.advanceTimersByTime(1);
       await until(() => gw.of("typing").length === 2);
 
       hold.open();
       await until(() => gw.sent().length === 1);
       await pause();
       const marks = gw.of("typing").length;
-      vi.advanceTimersByTime(20_000);
+      timers.advanceTimersByTime(20_000);
       await pause();
       expect(gw.of("typing")).toHaveLength(marks);
       expect(t.view(channel.id)).toMatchObject({
@@ -1037,7 +1038,7 @@ describe("showing typing", () => {
         lastError: null,
       });
     } finally {
-      vi.useRealTimers();
+      timers.restore();
     }
   });
 });
@@ -2032,7 +2033,9 @@ describe("server channels", () => {
     gw.state.heartbeatMs = 60_000;
     const t = await setup(gw, {}, { models });
     await t.add({ guilds: true });
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const timers = createFakeTimers({
+      toFake: ["setInterval", "clearInterval"],
+    });
     try {
       await t.channels.tick();
       gw.push(guild(1, ANN, `<@${BOT}> think about it`));
@@ -2043,7 +2046,7 @@ describe("server channels", () => {
         method: "POST",
         path: "/channels/chan-1/typing",
       });
-      vi.advanceTimersByTime(4_000);
+      timers.advanceTimersByTime(4_000);
       await until(() => gw.of("typing").length === 2);
       expect(
         gw
@@ -2055,7 +2058,7 @@ describe("server channels", () => {
       expect(gw.sent()[0]!.to).toBe("chan-1");
       expect(gw.of("chat")).toEqual([]);
     } finally {
-      vi.useRealTimers();
+      timers.restore();
     }
   });
 

@@ -18,6 +18,7 @@ import {
   DEFAULT_TIMING,
 } from "./connection/controller";
 import { findHostProgram } from "./connection/host-program";
+import { which } from "./connection/which";
 import { extensions } from "./extensions.gen";
 import { createRegistry } from "./extensions/registry";
 import { chooseLocale } from "./i18n/locale";
@@ -106,7 +107,7 @@ async function openInterface(): Promise<void> {
               ensureConfigFile,
               saveState,
               runProcess,
-              which: (command) => Bun.which(command),
+              which: (command) => which(command),
               quit,
             }}
           />,

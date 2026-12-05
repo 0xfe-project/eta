@@ -1,9 +1,18 @@
 import type { WorkerData, WorkerRequest } from "./protocol";
-import { parentPort, workerData } from "node:worker_threads";
+import * as threads from "node:worker_threads";
 import { systemClock } from "./clock";
 import { SyncLoop } from "./sync-loop";
 import { SearchIndexWriter } from "./writer";
 
+// xmas-types declares neither `workerData` nor a usable `parentPort`; node's module has both.
+const { workerData, parentPort } = threads as unknown as {
+  workerData: WorkerData;
+  parentPort: {
+    postMessage: (report: unknown) => void;
+    close: () => void;
+    on: (event: "message", listener: (request: WorkerRequest) => void) => void;
+  } | null;
+};
 const data: WorkerData = workerData;
 const port = parentPort;
 if (port === null) throw new Error("the search index runs as a worker thread");
@@ -13,7 +22,7 @@ const loop = new SyncLoop({
   open: (rebuild) =>
     new SearchIndexWriter(data.indexPath, data.mainPath, { rebuild }),
   afterBatch: () => {
-    Bun.gc(true);
+    (globalThis as { Bun?: { gc: (sync: boolean) => void } }).Bun?.gc(true);
   },
   stopRequested: () => Atomics.load(stop, 0) === 1,
   report: (report) => port.postMessage(report),

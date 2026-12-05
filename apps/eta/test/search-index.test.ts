@@ -1,6 +1,6 @@
 import type { SearchWorld } from "./support/search-world";
-import { Database } from "bun:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Database } from "xmas:sqlite";
+import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import { ADDRESS_SQL, KEYSET_SQL } from "../src/search/writer";
 import { allPages, openSearch, searchWorld } from "./support/search-world";
 
@@ -344,8 +344,8 @@ describe("a full sync on a built index checks the rows through the unique index"
           .all(...params)
           .map((row) => row.detail)
           .filter((line) => /^(?:SCAN|SEARCH) m\b/.test(line));
-        expect(plan, name).toHaveLength(1);
-        expect(plan[0], name).toContain(`COVERING INDEX ${unique}`);
+        expect(plan).toHaveLength(1);
+        expect(plan[0]).toContain(`COVERING INDEX ${unique}`);
       }
     } finally {
       main.close();

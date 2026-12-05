@@ -10,12 +10,14 @@
  * - Live `plugins` wire notifications on Composio state changes (`sections.toolkits`)
  */
 import type { PluginToolkitView } from "@eta/client-contracts";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
+import type { TestServer } from "./support/http-server";
 import { Buffer } from "node:buffer";
+import { spawnSync } from "node:child_process";
 import { cp, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { checkPlugins } from "../src/agents/create";
 import { AgentStore } from "../src/agents/store";
 import {
@@ -33,6 +35,7 @@ import { Plugins } from "../src/plugins/service";
 import { SettingStore } from "../src/settings/store";
 import { until } from "./support/client";
 import { tempDir, testHost } from "./support/host";
+import { startTestServer } from "./support/http-server";
 import { world } from "./support/world";
 
 const PLUGIN_SCHEMA =
@@ -48,10 +51,9 @@ afterEach(async () => {
 });
 
 async function git(dir: string, ...args: string[]): Promise<string> {
-  const child = Bun.spawn(["git", ...args], {
+  const result = spawnSync("git", args, {
     cwd: dir,
-    stdout: "pipe",
-    stderr: "pipe",
+    encoding: "utf8",
     env: {
       ...process.env,
       GIT_AUTHOR_NAME: "t",
@@ -60,10 +62,8 @@ async function git(dir: string, ...args: string[]): Promise<string> {
       GIT_COMMITTER_EMAIL: "t@example.com",
     },
   });
-  const out = await new Response(child.stdout).text();
-  if ((await child.exited) !== 0)
-    throw new Error(await new Response(child.stderr).text());
-  return out.trim();
+  if (result.status !== 0) throw new Error(result.stderr ?? "");
+  return (result.stdout ?? "").trim();
 }
 
 async function makePluginsEnv() {
@@ -281,42 +281,40 @@ describe("composio >1 MiB toolkit catalog caching", () => {
         logo: `https://cdn.example.com/logo-${i}.png`,
       },
     }));
-    const server: ReturnType<typeof Bun.serve> = Bun.serve({
-      port: 0,
-      fetch: (request): Response => {
-        const url = new URL(request.url);
-        if (url.pathname === "/api/v3/toolkits") {
-          const offset = Number(url.searchParams.get("cursor") ?? 0);
-          const page = bigToolkits.slice(offset, offset + 100);
-          const next =
-            offset + 100 < bigToolkits.length ? String(offset + 100) : null;
-          return new Response(
-            JSON.stringify({ items: page, next_cursor: next }),
-            { headers: { "content-type": "application/json" } },
-          );
-        }
-        if (
-          request.method === "POST" &&
-          url.pathname === "/api/v3.1/tool_router/session"
-        ) {
-          return new Response(
-            JSON.stringify({
-              session_id: "sess-hn",
-              mcp: {
-                type: "http",
-                url: `http://127.0.0.1:${server.port}/tool_router/sess-hn/mcp`,
-              },
-              config: {
-                toolkits: { enabled: ["hackernews"] },
-                manage_connections: { enable_connection_removal: false },
-                workbench: { enable: false },
-              },
-            }),
-            { status: 201, headers: { "content-type": "application/json" } },
-          );
-        }
-        return new Response("{}", { status: 404 });
-      },
+    let server: TestServer;
+    server = await startTestServer((request): Response => {
+      const url = new URL(request.url);
+      if (url.pathname === "/api/v3/toolkits") {
+        const offset = Number(url.searchParams.get("cursor") ?? 0);
+        const page = bigToolkits.slice(offset, offset + 100);
+        const next =
+          offset + 100 < bigToolkits.length ? String(offset + 100) : null;
+        return new Response(
+          JSON.stringify({ items: page, next_cursor: next }),
+          { headers: { "content-type": "application/json" } },
+        );
+      }
+      if (
+        request.method === "POST" &&
+        url.pathname === "/api/v3.1/tool_router/session"
+      ) {
+        return new Response(
+          JSON.stringify({
+            session_id: "sess-hn",
+            mcp: {
+              type: "http",
+              url: `http://127.0.0.1:${server.port}/tool_router/sess-hn/mcp`,
+            },
+            config: {
+              toolkits: { enabled: ["hackernews"] },
+              manage_connections: { enable_connection_removal: false },
+              workbench: { enable: false },
+            },
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("{}", { status: 404 });
     });
     cleanups.push(() => server.stop(true));
 
@@ -538,48 +536,46 @@ describe("composio wire notifications on plugins target", () => {
     const db = openDatabase(":memory:");
     cleanups.push(() => db.close());
     applyMigrations(db, loadMigrations());
-    const server: ReturnType<typeof Bun.serve> = Bun.serve({
-      port: 0,
-      fetch: (request): Response => {
-        const url = new URL(request.url);
-        if (url.pathname === "/api/v3/toolkits")
-          return new Response(
-            JSON.stringify({
-              items: [
-                {
-                  slug: "hackernews",
-                  name: "Hacker News",
-                  no_auth: true,
-                  auth_schemes: ["NO_AUTH"],
-                  composio_managed_auth_schemes: [],
-                  meta: {},
-                },
-              ],
-              next_cursor: null,
-            }),
-            { headers: { "content-type": "application/json" } },
-          );
-        if (
-          request.method === "POST" &&
-          url.pathname === "/api/v3.1/tool_router/session"
-        )
-          return new Response(
-            JSON.stringify({
-              session_id: "sess-1",
-              mcp: {
-                type: "http",
-                url: `http://127.0.0.1:${server.port}/tool_router/sess-1/mcp`,
+    let server: TestServer;
+    server = await startTestServer((request): Response => {
+      const url = new URL(request.url);
+      if (url.pathname === "/api/v3/toolkits")
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                slug: "hackernews",
+                name: "Hacker News",
+                no_auth: true,
+                auth_schemes: ["NO_AUTH"],
+                composio_managed_auth_schemes: [],
+                meta: {},
               },
-              config: {
-                toolkits: { enabled: ["hackernews"] },
-                manage_connections: { enable_connection_removal: false },
-                workbench: { enable: false },
-              },
-            }),
-            { status: 201, headers: { "content-type": "application/json" } },
-          );
-        return new Response("{}", { status: 404 });
-      },
+            ],
+            next_cursor: null,
+          }),
+          { headers: { "content-type": "application/json" } },
+        );
+      if (
+        request.method === "POST" &&
+        url.pathname === "/api/v3.1/tool_router/session"
+      )
+        return new Response(
+          JSON.stringify({
+            session_id: "sess-1",
+            mcp: {
+              type: "http",
+              url: `http://127.0.0.1:${server.port}/tool_router/sess-1/mcp`,
+            },
+            config: {
+              toolkits: { enabled: ["hackernews"] },
+              manage_connections: { enable_connection_removal: false },
+              workbench: { enable: false },
+            },
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      return new Response("{}", { status: 404 });
     });
     cleanups.push(() => server.stop(true));
 

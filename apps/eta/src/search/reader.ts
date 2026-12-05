@@ -5,7 +5,7 @@ import type {
 } from "@eta/client-contracts";
 import type { Position } from "./cursor";
 import { existsSync } from "node:fs";
-import { Database } from "bun:sqlite";
+import { Database } from "xmas:sqlite";
 import {
   isCorrupt,
   isLocked,

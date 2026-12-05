@@ -4,7 +4,7 @@
  */
 import type { ShellProbe } from "../src/terminal/shell";
 import { userInfo } from "node:os";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { accountShell, findShell } from "../src/terminal/shell";
 
 function posix(

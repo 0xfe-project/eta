@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { LocalTransport } from "@eta/ssh";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import { prepareWorktree, removeWorktree } from "../src/tasks/workspace";
 
 let dir: string;

@@ -4,6 +4,7 @@
  */
 import type { CallFrame } from "@eta/client-wire-proto";
 import type { SessionsService, WireService } from "@eta/server";
+import { createHash } from "node:crypto";
 
 /** What a cordis plugin is applied on, with the two services every product plugin injects. */
 export interface PluginContext {
@@ -59,7 +60,10 @@ export function publish(
       for (const [name, read] of Object.entries(sections)) {
         const value = read();
         values[name] = value;
-        revisions[name] = Bun.hash(JSON.stringify(value)).toString(36);
+        revisions[name] = createHash("sha256")
+          .update(JSON.stringify(value) ?? "")
+          .digest("base64url")
+          .slice(0, 16);
       }
       return { sections: values, revisions };
     },

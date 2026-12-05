@@ -64,6 +64,6 @@ export async function until<T>(
     const value = read();
     if (value !== undefined && value !== false) return value;
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 15));
   }
 }

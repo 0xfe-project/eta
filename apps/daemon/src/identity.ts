@@ -52,9 +52,7 @@ export function groupFingerprint(fingerprint: string): string {
 export function saveIdentity(dataDir: string, identity: Identity): void {
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   chmodSync(dataDir, 0o700);
-  writeFileSync(identityPath(dataDir), JSON.stringify(identity, null, 2), {
-    mode: 0o600,
-  });
+  writeFileSync(identityPath(dataDir), JSON.stringify(identity, null, 2));
   chmodSync(identityPath(dataDir), 0o600);
 }
 

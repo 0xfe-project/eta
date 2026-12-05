@@ -1,4 +1,4 @@
-/* eslint-disable no-console -- the worker is a command line; what it prints is its output */
+/* oxlint-disable no-console -- the worker is a command line; what it prints is its output */
 /**
  * Putting a backup back and starting over from the page: what `eta-host restore` and `eta-host
  * reset` do, with the host stopped before and started again after.
@@ -25,7 +25,6 @@ import type {
 } from "@eta/client-contracts";
 import type { DetachedRunner } from "@eta/daemon";
 import type { HostService } from "./upgrade/service";
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -33,7 +32,6 @@ import {
   openSync,
   readFileSync,
   renameSync,
-  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
@@ -54,6 +52,8 @@ import {
 } from "./upgrade/service";
 import { readStatus as readUpgradeStatus } from "./upgrade/status";
 import { takeLock } from "./upgrade/upgrade";
+import { startDetached } from "./detached";
+import { writePrivateFileSync } from "./private-file";
 
 /** The host gets this long to close before the worker ends it. */
 const STOP_MS = 60_000;
@@ -87,11 +87,18 @@ const statusPath = (dataDir: string): string =>
 const outputPath = (dataDir: string): string =>
   join(dataDir, "host-output.log");
 
+/** The log, made private before anything is appended to it. */
+function privateLog(dataDir: string): string {
+  const path = outputPath(dataDir);
+  closeSync(openSync(path, "a", 0o600));
+  return path;
+}
+
 function write(dataDir: string, status: Stored): void {
   mkdirSync(dataDir, { recursive: true });
   const path = statusPath(dataDir);
   const part = `${path}.${process.pid}.part`;
-  writeFileSync(part, JSON.stringify(status), { mode: 0o600 });
+  writePrivateFileSync(part, JSON.stringify(status));
   renameSync(part, path);
 }
 
@@ -224,25 +231,17 @@ export async function startMaintenance(
   const worker = ["maintain", "--worker", id];
   if (serviced) {
     // The upgrade's slot: a service manager runs one job of a name, and the lock keeps the two apart.
-    await (options.runner ?? hostRunner()).start({
+    await (options.runner ?? (await hostRunner())).start({
       name: WORKER_NAME,
       argv: [service.program, ...worker],
       passEnv: ["PATH"],
     });
     return id;
   }
-  const log = openSync(outputPath(dataDir), "a", 0o600);
-  try {
-    const child = spawn(hostArgv()[0]!, [...hostArgv().slice(1), ...worker], {
-      detached: true,
-      windowsHide: true,
-      stdio: ["ignore", log, log],
-      env: { ...process.env, ...startEnv },
-    });
-    child.unref();
-  } finally {
-    closeSync(log);
-  }
+  await startDetached([...hostArgv(), ...worker], {
+    log: privateLog(dataDir),
+    env: { ...process.env, ...startEnv },
+  });
   // After the answer has gone out.
   setTimeout(
     options.stopHost ?? (() => process.emit("SIGTERM", "SIGTERM")),
@@ -343,10 +342,11 @@ export async function maintainCommand(
     phase("stopping");
     if (service !== undefined) await twice(service.stop);
     else if (restart.kind === "respawn") {
-      if (!(await waitFor(() => !alive(restart.pid), STOP_MS))) {
-        process.kill(restart.pid, "SIGTERM");
-        if (!(await waitFor(() => !alive(restart.pid), STOP_MS)))
-          throw new Error(`the host (pid ${restart.pid}) did not stop`);
+      const { pid } = restart;
+      if (!(await waitFor(() => !alive(pid), STOP_MS))) {
+        process.kill(pid, "SIGTERM");
+        if (!(await waitFor(() => !alive(pid), STOP_MS)))
+          throw new Error(`the host (pid ${pid}) did not stop`);
       }
     }
 
@@ -365,19 +365,11 @@ export async function maintainCommand(
     phase("starting");
     if (service !== undefined) await twice(service.start);
     else if (restart.kind === "respawn") {
-      const log = openSync(outputPath(dataDir), "a", 0o600);
-      try {
-        const [program, ...rest] = restart.argv;
-        spawn(program!, rest, {
-          cwd: restart.cwd,
-          detached: true,
-          windowsHide: true,
-          stdio: ["ignore", log, log],
-          env: process.env,
-        }).unref();
-      } finally {
-        closeSync(log);
-      }
+      await startDetached(restart.argv, {
+        log: privateLog(dataDir),
+        cwd: restart.cwd,
+        env: process.env,
+      });
     }
     const up = await waitFor(
       async () => (await findRunningHost({ dataDir })) !== undefined,

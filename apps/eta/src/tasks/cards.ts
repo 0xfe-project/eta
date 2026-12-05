@@ -23,7 +23,7 @@ import type {
  * is confirmed once). Making or linking a task in any other way puts no card in a timeline, and
  * deleting a task leaves its cards behind, marked, because what a reader still has is the card.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { AgentStore } from "../agents/store";
 import type { ConversationStore } from "../conversations/store";
 import type { Timeline } from "../conversations/timeline";

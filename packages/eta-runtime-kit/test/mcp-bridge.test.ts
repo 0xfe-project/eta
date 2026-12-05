@@ -8,7 +8,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { PassThrough } from "node:stream";
 import { serveMcpTools } from "@botiverse/oar";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import {
   bridgeHttpMcpServer,
   bridgeStdioMcpServer,
@@ -20,7 +20,9 @@ import {
   runMcpBridge,
 } from "../src/index";
 
-function createLineReader(stream: NodeJS.ReadableStream) {
+function createLineReader(stream: {
+  on(event: "data", listener: (chunk: string | Buffer) => void): unknown;
+}) {
   const queue: string[] = [];
   const waiters: ((line: string) => void)[] = [];
   let buffer = "";
@@ -300,27 +302,28 @@ describe("stdio ↔ HTTP MCP bridge", () => {
     const error = new PassThrough();
     const reader = createLineReader(output);
 
-    const fakeFetch: NonNullable<Parameters<typeof runMcpBridge>[0]>["fetch"] =
-      async () => {
-        const stream = new ReadableStream<Uint8Array>({
-          start(controller) {
-            const encoder = new TextEncoder();
-            controller.enqueue(
-              encoder.encode(
-                'event: message\ndata: {"jsonrpc":"2.0","id":7,"result":{"sse":true}}\n\n',
-              ),
-            );
-            controller.close();
-          },
-        });
-        return new Response(stream, {
-          status: 200,
-          headers: {
-            "content-type": "text/event-stream",
-            "mcp-session-id": "sse-sess-1",
-          },
-        });
-      };
+    const fakeFetch: NonNullable<
+      Parameters<typeof runMcpBridge>[0]
+    >["fetch"] = async () => {
+      const stream = new ReadableStream<Uint8Array<ArrayBuffer>>({
+        start(controller) {
+          const encoder = new TextEncoder();
+          controller.enqueue(
+            encoder.encode(
+              'event: message\ndata: {"jsonrpc":"2.0","id":7,"result":{"sse":true}}\n\n',
+            ),
+          );
+          controller.close();
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          "content-type": "text/event-stream",
+          "mcp-session-id": "sse-sess-1",
+        },
+      });
+    };
 
     const running = runMcpBridge({
       env: {
@@ -351,7 +354,9 @@ describe("stdio ↔ HTTP MCP bridge", () => {
         name: "delayed",
         inputSchema: { type: "object", properties: {} },
         handler: async () => {
-          await new Promise((resolve) => setTimeout(resolve, 60));
+          await new Promise<void>((resolve) => {
+            setTimeout(() => resolve(), 60);
+          });
           return "finished";
         },
       },
@@ -467,29 +472,30 @@ describe("stdio ↔ HTTP MCP bridge", () => {
   it("bridges --env-prefix HTTP mode with custom headers, case-insensitive dedup, and no Bearer requirement", async () => {
     const seenHeaders: Record<string, string>[] = [];
     const seenUrls: string[] = [];
-    const fakeFetch: NonNullable<Parameters<typeof runMcpBridge>[0]>["fetch"] =
-      async (input, init) => {
-        seenUrls.push(String(input));
-        seenHeaders.push(
-          Object.fromEntries(
-            Object.entries((init?.headers ?? {}) as Record<string, string>),
-          ),
-        );
-        return new Response(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            result: { ok: true },
-          }),
-          {
-            status: 200,
-            headers: {
-              "content-type": "application/json",
-              "mcp-session-id": "plugin-sess-1",
-            },
+    const fakeFetch: NonNullable<
+      Parameters<typeof runMcpBridge>[0]
+    >["fetch"] = async (input, init) => {
+      seenUrls.push(String(input));
+      seenHeaders.push(
+        Object.fromEntries(
+          Object.entries((init?.headers ?? {}) as Record<string, string>),
+        ),
+      );
+      return new Response(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { ok: true },
+        }),
+        {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "mcp-session-id": "plugin-sess-1",
           },
-        );
-      };
+        },
+      );
+    };
 
     const launcher = defaultMcpBridge();
     const bridged = bridgeHttpMcpServer(
@@ -859,7 +865,7 @@ describe("stdio ↔ HTTP MCP bridge", () => {
     }
   });
 
-  it.runIf(process.platform === "win32")(
+  it.if(process.platform === "win32")(
     "exec mode launches Windows .cmd/.bat and extensionless PATH shims safely without shell injection",
     async () => {
       const dir = mkdtempSync(join(tmpdir(), "eta-mcp-bridge-win "));
@@ -983,7 +989,7 @@ describe("stdio ↔ HTTP MCP bridge", () => {
     },
   );
 
-  it.runIf(process.platform === "win32")(
+  it.if(process.platform === "win32")(
     "exec mode ignores extensionless files in cwd and earlier PATH dirs and falls back when COMSPEC is empty",
     async () => {
       const rootDir = mkdtempSync(join(tmpdir(), "eta-mcp-bridge-win-shadow-"));

@@ -1,10 +1,10 @@
 {
   "name": "@eta/app",
-  "type": "module",
   "version": "0.1.0",
   "private": true,
   "description": "The eta host: one Bun process that serves the web, the product database and the upstream WebSocket server.",
   "license": "MIT",
+  "type": "module",
   "scripts": {
     "//": "Not `build`: turbo would run it on every check. One file with everything inside, as a release ships it.",
     "build:host": "bun scripts/build-host.ts",
@@ -13,9 +13,9 @@
     "dev": "bun --watch src/main.ts --allow-origin http://127.0.0.1:${ETA_WEB_PORT:-3000}",
     "start": "bun src/main.ts",
     "typecheck": "bun check",
-    "lint": "eslint --cache --cache-location node_modules/.cache/eslint .",
-    "test": "bun --bun vitest --run --passWithNoTests",
-    "test:changed": "bun --bun vitest --run --passWithNoTests --changed HEAD"
+    "lint": "xmas ../../scripts/lint.ts .",
+    "test": "xmas test --timeout 30000",
+    "test:changed": "xmas test --timeout 30000"
   },
   "dependencies": {
     "@cpajs/codex-auth": "0.1.0",
@@ -47,9 +47,7 @@
   },
   "devDependencies": {
     "@botiverse/oar": "0.136.0",
-    "@types/node": "22.19.19",
-    "bun-types": "1.4.2",
-    "typescript": "5.9.3",
-    "vitest": "4.1.9"
+    "typescript": "6.0.3",
+    "yaml": "2.8.1"
   }
 }

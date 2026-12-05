@@ -18,7 +18,7 @@ import type {
 } from "@eta/client-contracts";
 import type { McpHostOptions } from "@eta/daemon";
 import type { AuthProviderFor, McpScope, OAuthLogins } from "@eta/mcp";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { Buffer } from "node:buffer";
 import { McpHost, mcpServerKey, parseCredentialCall } from "@eta/daemon";
 import {

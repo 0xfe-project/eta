@@ -6,7 +6,7 @@ import type { MachineResults } from "@eta/client-contracts";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { hostname } from "node:os";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import {
   readTailscaleServePreference,

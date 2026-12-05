@@ -9,8 +9,13 @@
  */
 
 import type { ServerFrame, StateSnapshot } from "../src/index";
-import { describe, expect, expectTypeOf, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { SERVER_FRAME_TYPES, stateDiff } from "../src/index";
+
+type AssertEqual<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
+    ? true
+    : never;
 
 const message = (text: string) => ({
   role: "user",
@@ -41,9 +46,11 @@ describe("the vocabulary", () => {
       "state",
     ]);
     // The list a client checks frames against is the union the server sends.
-    expectTypeOf<(typeof SERVER_FRAME_TYPES)[number]>().toEqualTypeOf<
+    const frameTypesMatch: AssertEqual<
+      (typeof SERVER_FRAME_TYPES)[number],
       ServerFrame["type"]
-    >();
+    > = true;
+    expect(frameTypesMatch).toBe(true);
   });
 });
 

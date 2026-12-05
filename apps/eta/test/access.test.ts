@@ -9,7 +9,7 @@ import { existsSync } from "node:fs";
 import { chmod, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { AUTH_SESSION_PATH } from "@eta/client-contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { createAccess, isLoopback } from "../src/access";
 import { connect } from "./support/client";
 import { fakeWeb, tempDir, testHost } from "./support/host";
@@ -18,7 +18,8 @@ const TOKEN = "correct-horse-battery-staple";
 
 async function tokenFile(contents = TOKEN): Promise<string> {
   const path = join(await tempDir("eta-token-"), "token");
-  await writeFile(path, `${contents}\n`, { mode: 0o600 });
+  await writeFile(path, `${contents}\n`);
+  await chmod(path, 0o600);
   return path;
 }
 

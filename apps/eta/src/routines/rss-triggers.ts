@@ -10,6 +10,7 @@
  *   updates (`setPrivateNetwork`), conditional HTTP (`ETag` / `Last-Modified`), 2 MiB & 15s caps,
  *   per-routine exponential backoff, and a single `unref()`ed timer for the next due poll.
  */
+import { unrefTimer } from "../timers";
 import type {
   PrivateNetworkConfig,
   RoutineTrigger,
@@ -617,7 +618,7 @@ export class RssTriggerProvider implements TriggerProvider {
         this.#scheduleTimer();
       });
     }, wait);
-    this.#timer.unref?.();
+    unrefTimer(this.#timer);
   }
 
   async #fetchFeed(

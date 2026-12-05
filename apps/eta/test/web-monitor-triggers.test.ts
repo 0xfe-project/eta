@@ -24,7 +24,7 @@ import type {
   WebMonitorFetch,
 } from "../src/routines/web-monitor-triggers";
 import type { Request as ModelRequest } from "./support/models";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { openDatabase } from "../src/db";
 import {
   TRIGGER_EVENTS_CLOSE,

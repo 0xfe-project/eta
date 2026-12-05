@@ -10,8 +10,8 @@ import { fileURLToPath } from "node:url";
  * `session_key` existed, a mentioned agent's session) are pinned byte for byte in
  * session-owner.test.ts.
  */
-import { Database } from "bun:sqlite";
-import { describe, expect, it } from "vitest";
+import { Database } from "xmas:sqlite";
+import { describe, expect, it } from "xmas:test";
 import { heldIn, ownerOf, taskKey, taskOf } from "../src/session-owner";
 
 const SEED = fileURLToPath(

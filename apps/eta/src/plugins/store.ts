@@ -5,7 +5,7 @@
  * the manifest's to say, and it can change under the row with an upgrade.
  */
 import type { PluginAgentLevel, PluginValue } from "@eta/client-contracts";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { Buffer } from "node:buffer";
 import { EncryptedCredentialTable } from "../credentials/table";
 import { seal, unseal } from "../secret";

@@ -1,3 +1,4 @@
+import { unrefTimer } from "../timers";
 import type { PluginAgentLevel, PluginValue } from "@eta/client-contracts";
 import type { SessionMeta } from "@eta/server";
 import type { SshTransport } from "@eta/ssh";
@@ -51,12 +52,14 @@ async function writeValueFile(
   const path = result.stdout.trim();
   const dir = path.replace(/[\\/][^\\/]+$/, "");
   // Gone within the hour even if nothing else reads a value on that machine.
-  setTimeout(
-    () => {
-      void transport.run(`rm -rf ${shellQuote(dir)}`).catch(() => undefined);
-    },
-    FILE_TTL_MINUTES * 60 * 1000,
-  ).unref();
+  unrefTimer(
+    setTimeout(
+      () => {
+        void transport.run(`rm -rf ${shellQuote(dir)}`).catch(() => undefined);
+      },
+      FILE_TTL_MINUTES * 60 * 1000,
+    ),
+  );
   return path;
 }
 

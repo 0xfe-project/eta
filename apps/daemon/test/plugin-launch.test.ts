@@ -1,6 +1,7 @@
-/* eslint-disable no-template-curly-in-string -- `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` are the spec's literal placeholders */
+/* oxlint-disable no-template-curly-in-string -- `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` are the spec's literal placeholders */
 /** From a read plugin to what a runtime is given: §9's expansion, and the configuration going in. */
 import type { SessionMcpServer } from "@eta/client-contracts";
+import { execFileSync } from "node:child_process";
 import { readdirSync, realpathSync } from "node:fs";
 import {
   mkdir,
@@ -12,7 +13,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import {
   loadPlugin,
   pluginDataDir,
@@ -157,10 +158,8 @@ describe("a stdio server", () => {
     });
     const { server, data } = await only(loaded);
     const { command, args } = server as Stdio;
-    const child = Bun.spawn([command, ...args!], { stdout: "pipe" });
-    expect(await new Response(child.stdout).text()).toBe(
-      `a b|$HOME|${quoteArg}|${data}`,
-    );
+    const output = execFileSync(command, args ?? [], { encoding: "utf8" });
+    expect(output).toBe(`a b|$HOME|${quoteArg}|${data}`);
     expect(argv(server)[0]).toBe(data);
   });
 
@@ -517,7 +516,7 @@ describe("the data directory", () => {
     await mkdir(join(data, "cache"));
     await writeFile(join(data, "cache", "kept"), "x");
     expect(pluginDataDir(dataDir, "demo")).toBe(data);
-    expect(await Bun.file(join(data, "cache", "kept")).text()).toBe("x");
+    expect(await readFile(join(data, "cache", "kept"), "utf8")).toBe("x");
   });
 });
 

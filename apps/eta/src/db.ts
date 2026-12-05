@@ -12,8 +12,9 @@ import { basename, dirname, join } from "node:path";
  * per-feature directory to keep in step, and two branches that pick the same number collide
  * when they merge, not at runtime on somebody's data.
  */
-import { Database } from "bun:sqlite";
+import { Database } from "xmas:sqlite";
 import { resource, resourceNames } from "./resources";
+import { sleepSync } from "./timers";
 
 export interface Migration {
   /** The file name without `.sql`: `0001-agents`. The number orders it, the whole name identifies it. */
@@ -62,14 +63,14 @@ export function openDatabase(path: string): Database {
 
 /** Moving a new database to WAL takes a lock SQLite does not wait for, whatever the timeout. */
 function moveToWal(db: Database): void {
-  for (const until = Date.now() + WAL_WAIT_MS; ; ) {
+  for (const until = Date.now() + WAL_WAIT_MS; ;) {
     try {
       db.exec("PRAGMA journal_mode = WAL");
       return;
     } catch (error) {
       if ((error as { code?: string }).code !== "SQLITE_BUSY") throw error;
       if (Date.now() >= until) throw error;
-      Bun.sleepSync(WAL_RETRY_MS);
+      sleepSync(WAL_RETRY_MS);
     }
   }
 }

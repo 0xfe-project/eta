@@ -3,14 +3,16 @@
  * directory, and the command line that runs the host from source as a child process.
  */
 import type { Host, HostOptions } from "@eta/app/src/host";
-import type { HostProgram } from "../../src/connection/types";
+import type { AddressInfo } from "node:net";
 import { writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import process from "node:process";
+import { createServer } from "node:net";
+import { join } from "node:path";
 import { startHost } from "@eta/app/src/host";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { afterEach } from "vitest";
+import { afterEach } from "xmas:test";
 import { tempDir } from "./temp";
+
+export { childEnv, SOURCE_HOST } from "./source-host";
 
 const hosts = new Set<Host>();
 
@@ -92,38 +94,11 @@ export function baseUrl(host: Host): string {
   return `http://127.0.0.1:${host.port}`;
 }
 
-/** The host run from source by this Bun: what a temporary host is in these tests. */
-export const SOURCE_HOST: HostProgram = {
-  command: process.execPath,
-  args: [
-    resolve(import.meta.dirname, "../../../eta/src/main.ts"),
-    "--no-llm",
-    "--no-web",
-  ],
-};
-
-/**
- * An environment for a host child process whose `~/.eta` lands in `home`, and whose
- * `upgrade.check` asks a closed port instead of GitHub.
- */
-export function childEnv(home: string): NodeJS.ProcessEnv {
-  return {
-    ...process.env,
-    HOME: home,
-    USERPROFILE: home,
-    ETA_RELEASES_URL: "http://127.0.0.1:9/releases",
-    ETA_TOKEN: "",
-  };
-}
-
 /** A loopback port nothing listens on: bound once, then released. */
 export async function closedPort(): Promise<number> {
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    fetch: () => new Response(),
-  });
-  const port = server.port!;
-  await server.stop(true);
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
   return port;
 }

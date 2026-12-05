@@ -3,14 +3,16 @@
  * they carry, what reaches Ink untouched, and how a sequence split across reads is still found.
  */
 import type { WheelDirection } from "../../src/ui/mouse/wheel";
+import type { FakeTimers } from "../support/fake-timers";
 import { Buffer } from "node:buffer";
 import { EventEmitter } from "node:events";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import {
   createMouseSequenceFilter,
   filterMouseInput,
   UNFINISHED_SEQUENCE_WAIT_MS,
 } from "../../src/ui/mouse/input";
+import { createFakeTimers } from "../support/fake-timers";
 
 const ESC = "\u001B";
 const sgr = (button: number, final: "M" | "m" = "M", x = 10, y = 5) =>
@@ -171,11 +173,13 @@ function inkReader(filtered: ReturnType<typeof filterMouseInput>) {
 }
 
 describe("the stdin Ink is given", () => {
+  let timers: FakeTimers | undefined;
   beforeEach(() => {
-    vi.useFakeTimers();
+    timers = createFakeTimers();
   });
   afterEach(() => {
-    vi.useRealTimers();
+    timers?.restore();
+    timers = undefined;
   });
 
   function setup() {
@@ -221,9 +225,9 @@ describe("the stdin Ink is given", () => {
     const ink = inkReader(filtered);
     source.write(ESC);
     expect(ink.text()).toBe("");
-    vi.advanceTimersByTime(UNFINISHED_SEQUENCE_WAIT_MS - 1);
+    timers!.advanceTimersByTime(UNFINISHED_SEQUENCE_WAIT_MS - 1);
     expect(ink.text()).toBe("");
-    vi.advanceTimersByTime(1);
+    timers!.advanceTimersByTime(1);
     expect(ink.text()).toBe(ESC);
   });
 
@@ -231,9 +235,9 @@ describe("the stdin Ink is given", () => {
     const { source, wheel, filtered } = setup();
     const ink = inkReader(filtered);
     source.write(`${ESC}[<6`);
-    vi.advanceTimersByTime(UNFINISHED_SEQUENCE_WAIT_MS - 1);
+    timers!.advanceTimersByTime(UNFINISHED_SEQUENCE_WAIT_MS - 1);
     source.write("4;3;3M");
-    vi.advanceTimersByTime(UNFINISHED_SEQUENCE_WAIT_MS * 3);
+    timers!.advanceTimersByTime(UNFINISHED_SEQUENCE_WAIT_MS * 3);
     expect(ink.text()).toBe("");
     expect(wheel).toEqual(["up"]);
   });
@@ -242,10 +246,10 @@ describe("the stdin Ink is given", () => {
     const { source, wheel, filtered } = setup();
     const ink = inkReader(filtered);
     source.write(`${PASTE_START}hello${ESC}[20`);
-    vi.advanceTimersByTime(UNFINISHED_SEQUENCE_WAIT_MS * 3);
+    timers!.advanceTimersByTime(UNFINISHED_SEQUENCE_WAIT_MS * 3);
     source.write("1~");
     source.write(sgr(64));
-    vi.advanceTimersByTime(UNFINISHED_SEQUENCE_WAIT_MS * 3);
+    timers!.advanceTimersByTime(UNFINISHED_SEQUENCE_WAIT_MS * 3);
     expect(ink.text()).toBe(`${PASTE_START}hello${PASTE_END}`);
     expect(wheel).toEqual(["up"]);
   });
@@ -255,7 +259,7 @@ describe("the stdin Ink is given", () => {
     const ink = inkReader(filtered);
     source.write(ESC);
     ink.stop();
-    vi.advanceTimersByTime(UNFINISHED_SEQUENCE_WAIT_MS * 3);
+    timers!.advanceTimersByTime(UNFINISHED_SEQUENCE_WAIT_MS * 3);
     const again = inkReader(filtered);
     source.write("x");
     expect(again.chunks).toEqual(["x"]);

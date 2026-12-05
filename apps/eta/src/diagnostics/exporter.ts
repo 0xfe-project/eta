@@ -19,6 +19,7 @@ import type { Resource } from "./otlp";
 import type { DiagnosticsStore, DiagnosticsTable } from "./store";
 import { randomBytes } from "node:crypto";
 import { logsRequest, tracesRequest } from "./otlp";
+import { unrefTimer } from "../timers";
 
 const SETTING = "diagnostics.export";
 const CREDENTIAL = ["diagnostics", "export", "headers"] as const;
@@ -292,7 +293,7 @@ export class Exporter {
       void this.flush().finally(() => this.#schedule());
     }, wait);
     // Exporting keeps no process alive.
-    this.#timer.unref();
+    unrefTimer(this.#timer);
   }
 
   async #send(): Promise<void> {

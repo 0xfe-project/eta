@@ -8,10 +8,11 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { gzipSync } from "node:zlib";
+import { afterEach, describe, expect, it } from "xmas:test";
 import {
   daemonPlatform,
   installKind,
@@ -35,7 +36,8 @@ async function setting(): Promise<{
   const dir = await mkdtemp(join(tmpdir(), "eta-upgrade-"));
   dirs.push(dir);
   const exe = join(dir, "eta-daemon");
-  await writeFile(exe, script("v1"), { mode: 0o755 });
+  await writeFile(exe, script("v1"));
+  await chmod(exe, 0o755);
   return { dir, exe, dataDir: dir };
 }
 
@@ -62,7 +64,7 @@ function primary(body: string, status = 200) {
 }
 
 describe("how the daemon was started", () => {
-  it("is a service when a service manager started it, else a binary; bun is source", () => {
+  it("is a service when a service manager started it, else a binary; runtime binaries are source", () => {
     expect(installKind({ INVOCATION_ID: "x" }, "/opt/eta-daemon")).toBe(
       "service",
     );
@@ -71,6 +73,8 @@ describe("how the daemon was started", () => {
     ).toBe("service");
     expect(installKind({}, "/opt/eta-daemon")).toBe("binary");
     expect(installKind({ INVOCATION_ID: "x" }, "/usr/bin/bun")).toBe("source");
+    expect(installKind({ INVOCATION_ID: "x" }, "/usr/bin/xmas")).toBe("source");
+    expect(installKind({ INVOCATION_ID: "x" }, "/usr/bin/node")).toBe("source");
   });
 });
 
@@ -103,7 +107,7 @@ describe.skipIf(process.platform === "win32")("upgrade", () => {
 
   it("downloads a release's file itself, with no credential, and swaps in what it unpacks to", async () => {
     const { exe, dataDir } = await setting();
-    const packed = Bun.gzipSync(Buffer.from(script("v2")));
+    const packed = gzipSync(Buffer.from(script("v2")));
     const asked: { url: string; authorization: string | null }[] = [];
     const fetch = (async (url: string, init?: RequestInit) => {
       asked.push({
@@ -137,7 +141,7 @@ describe.skipIf(process.platform === "win32")("upgrade", () => {
 
   it("says which machine could not download which address, and touches nothing", async () => {
     const { exe, dataDir } = await setting();
-    const packed = Bun.gzipSync(Buffer.from(script("v2")));
+    const packed = gzipSync(Buffer.from(script("v2")));
     const url = "https://releases.example/eta-daemon-linux-x64.gz";
     const wanted = {
       version: "v2",
@@ -195,7 +199,10 @@ describe.skipIf(process.platform === "win32")("upgrade", () => {
         fetch,
       },
     );
-    expect(done).toMatchObject({ ok: false, reason: /not the one asked for/ });
+    expect(done).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/not the one asked for/),
+    });
     expect(await readFile(exe, "utf8")).toBe(script("v1"));
     expect(existsSync(`${exe}.next`)).toBe(false);
   });
@@ -214,7 +221,10 @@ describe.skipIf(process.platform === "win32")("upgrade", () => {
         fetch,
       },
     );
-    expect(done).toMatchObject({ ok: false, reason: /says it is v3/ });
+    expect(done).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/says it is v3/),
+    });
     expect(await readFile(exe, "utf8")).toBe(script("v1"));
     expect(existsSync(join(dataDir, "upgrade.json"))).toBe(false);
   });
@@ -279,7 +289,7 @@ describe.skipIf(process.platform === "win32")(
         settleMs: 10,
         rollBack: (reason) => rolled.push(reason),
       });
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await new Promise<void>((resolve) => setTimeout(() => resolve(), 50));
       expect(rolled).toEqual(["did not get back in"]);
       expect(await readFile(exe, "utf8")).toBe(script("v1"));
       expect(existsSync(join(dataDir, "upgrade.json"))).toBe(false);

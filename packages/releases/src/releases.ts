@@ -21,17 +21,44 @@
  * Those are not hosts: a host only ever takes a `v*` tag (`isHostTag`), whatever GitHub calls the
  * latest release.
  */
+import type { ErrnoException } from "node:fs";
+import type { ProcessEnv } from "node:process";
 import type { Upstream } from "./upstream";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createWriteStream } from "node:fs";
+import { chmod, open } from "node:fs/promises";
 import process from "node:process";
-import { Readable, Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
-import { promisify } from "node:util";
+import { compareVersions } from "@eta/client-contracts/desktop";
 import { BUILT_UPSTREAM, parseUpstream } from "./upstream";
 
-const run = promisify(execFile);
+// Pure-TS comparator: packages/releases is also compiled into eta-bootstrap by Bun, which cannot resolve `xmas:semver`.
+const compareSemver = (a: string, b: string): number =>
+  compareVersions(a, b) ?? 0;
+
+function run(
+  file: string,
+  args: readonly string[],
+  options: { env: ProcessEnv; timeout?: number },
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const child = execFile(
+      file,
+      [...args],
+      { env: options.env, encoding: "utf8" },
+      (error, stdout, stderr) => {
+        if (timer !== undefined) clearTimeout(timer);
+        if (error !== null) reject(error);
+        else resolve({ stdout, stderr });
+      },
+    );
+    if (options.timeout !== undefined) {
+      timer = setTimeout(() => {
+        child.kill();
+      }, options.timeout);
+    }
+  });
+}
 
 /** How a token the user saved in the host's settings is named as a source (`ReleaseToken.from`). */
 export const SAVED_TOKEN = "Settings";
@@ -132,18 +159,14 @@ export interface ReleasesOptions {
 }
 
 /** `gh`'s token for `host`, or why it has none. Its own words are not passed on. */
-async function askGh(
-  host: string,
-  env: NodeJS.ProcessEnv,
-): Promise<ReleaseToken> {
+async function askGh(host: string, env: ProcessEnv): Promise<ReleaseToken> {
   const gh = (...args: string[]) =>
     run("gh", args, { env, timeout: GH_TIMEOUT_MS });
   try {
     const token = (await gh("auth", "token", "--hostname", host)).stdout.trim();
     if (token !== "") return { token, from: "gh" };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT")
-      return { gh: "missing" };
+    if ((error as ErrnoException).code === "ENOENT") return { gh: "missing" };
     // It says the same whether it has no login or cannot read one. Its config knows which.
   }
   const user = await gh("config", "get", "user", "--host", host).then(
@@ -156,7 +179,7 @@ async function askGh(
 /** The token to ask `upstream` with, if there is one. */
 export async function releaseToken(
   upstream: Upstream,
-  env: NodeJS.ProcessEnv = process.env,
+  env: ProcessEnv = process.env,
   saved?: SavedToken,
 ): Promise<ReleaseToken> {
   const names =
@@ -253,7 +276,7 @@ export function newestHost<T extends ListedRelease>(
 ): T | undefined {
   return releases
     .filter(prerelease ? isPublishedHost : isHostRelease)
-    .sort((a, b) => Bun.semver.order(a.tag_name.slice(1), b.tag_name.slice(1)))
+    .sort((a, b) => compareSemver(a.tag_name.slice(1), b.tag_name.slice(1)))
     .at(-1);
 }
 
@@ -319,9 +342,7 @@ export class Releases {
   async hosts(): Promise<Release[]> {
     return (await this.#list("the releases", isHostRelease))
       .filter(isHostRelease)
-      .sort((a, b) =>
-        Bun.semver.order(b.tag_name.slice(1), a.tag_name.slice(1)),
-      )
+      .sort((a, b) => compareSemver(b.tag_name.slice(1), a.tag_name.slice(1)))
       .map(describe);
   }
 
@@ -398,19 +419,22 @@ export class Releases {
       const hash = createHash("sha256");
       let received = 0;
       try {
-        await pipeline([
-          Readable.fromWeb(answer.body as never),
-          new Transform({
-            transform: (chunk: Uint8Array, _encoding, done) => {
-              alive();
-              hash.update(chunk);
-              received += chunk.length;
-              onProgress?.(received, total);
-              done(null, chunk);
-            },
-          }),
-          createWriteStream(path, { mode: 0o600 }),
-        ]);
+        const handle = await open(path, "w");
+        try {
+          await chmod(path, 0o600);
+          const reader = answer.body.getReader();
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            alive();
+            hash.update(value);
+            received += value.length;
+            onProgress?.(received, total);
+            await handle.write(value);
+          }
+        } finally {
+          await handle.close();
+        }
       } catch (error) {
         throw new ReleaseError(
           "interrupted",

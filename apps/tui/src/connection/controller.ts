@@ -3,6 +3,7 @@
  * installing, losing and regaining it, as one `ConnectionState` the interface draws.
  */
 import type { UpgradeBusy, UpgradeCheckView } from "@eta/client-contracts";
+import type { ProcessEnv } from "node:process";
 import type { ConnectionSetting, SaveProblem, TuiPaths } from "../config/types";
 import type { RunningHost } from "./running";
 import type { TemporaryHost } from "./temporary-host";
@@ -28,7 +29,7 @@ export interface ControllerDeps {
   /** The `connection` of the settings as read. */
   setting: ConnectionSetting | undefined;
   /** Read for `ETA_TOKEN`; also the environment of the host processes it starts. */
-  env: NodeJS.ProcessEnv;
+  env: ProcessEnv;
   findHost: () => HostProgram | undefined;
   tuiVersion: string;
   /** Where a local resident host listens; `http://127.0.0.1:8787` by default. */

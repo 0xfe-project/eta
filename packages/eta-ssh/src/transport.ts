@@ -21,9 +21,10 @@
  *   surfacing as a mysterious failure of the command.
  */
 
+import type { ProcessEnv } from "node:process";
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -157,7 +158,7 @@ export interface SshCommandTransportOptions {
 export type SpawnLike = (
   command: string,
   args: string[],
-  options: { env?: NodeJS.ProcessEnv; stdio: ["pipe", "pipe", "pipe"] },
+  options: { env?: ProcessEnv; stdio: ["pipe", "pipe", "pipe"] },
 ) => {
   stdout: {
     on: (event: "data", listener: (chunk: Buffer) => void) => unknown;
@@ -171,7 +172,7 @@ export type SpawnLike = (
   } | null;
   on: ((event: "close", listener: (code: number | null) => void) => unknown) &
     ((event: "error", listener: (error: Error) => void) => unknown);
-  kill: (signal?: NodeJS.Signals) => unknown;
+  kill: (signal?: string | number) => unknown;
   pid?: number | undefined;
 };
 
@@ -275,9 +276,9 @@ export class SshCommandTransport implements SshTransport {
       // A dead multiplex master is the usual cause: drop the socket so the next
       // attempt dials in again instead of reusing a corpse.
       await this.reconnect();
-      await new Promise((resolve) =>
-        setTimeout(resolve, this.retryDelayMs * attempt),
-      );
+      await new Promise<void>((resolve) => {
+        setTimeout(() => resolve(), this.retryDelayMs * attempt);
+      });
     }
   }
 
@@ -353,7 +354,7 @@ export class SshCommandTransport implements SshTransport {
         if (settled) return;
         settled = true;
         if (timer !== undefined) clearTimeout(timer);
-        // eslint-disable-next-line ts/no-use-before-define -- onAbort and its cleanup call each other
+        // oxlint-disable-next-line ts/no-use-before-define -- onAbort and its cleanup call each other
         options.signal?.removeEventListener("abort", onAbort);
         resolve(result);
       };
@@ -435,9 +436,8 @@ export class SshCommandTransport implements SshTransport {
       const acceptedFile = join(directory, "accepted");
       const helper = join(directory, "askpass");
       const expectedFile = join(directory, "expected");
-      await writeFile(expectedFile, this.expectedFingerprint ?? "", {
-        mode: 0o600,
-      });
+      await writeFile(expectedFile, this.expectedFingerprint ?? "");
+      await chmod(expectedFile, 0o600);
       // The helper writes the prompt down, and answers "yes" only when it matches
       // what the caller already trusted.
       await writeFile(
@@ -456,8 +456,8 @@ printf yes > ${shellQuote(acceptedFile)}
 printf 'yes\\n'`
 }
 `,
-        { mode: 0o700 },
       );
+      await chmod(helper, 0o700);
       const control =
         this.controlPath === undefined
           ? undefined

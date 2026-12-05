@@ -83,7 +83,6 @@ function gitExecPath(): string | undefined {
   try {
     return execFileSync("git", ["--exec-path"], {
       encoding: "utf8",
-      timeout: 5000,
     });
   } catch {
     return undefined;
@@ -153,7 +152,7 @@ export class LocalTransport implements SshTransport {
         if (settled) return;
         settled = true;
         if (timer !== undefined) clearTimeout(timer);
-        // eslint-disable-next-line ts/no-use-before-define -- onAbort and its cleanup call each other
+        // oxlint-disable-next-line ts/no-use-before-define -- onAbort and its cleanup call each other
         options.signal?.removeEventListener("abort", onAbort);
         resolve(result);
       };

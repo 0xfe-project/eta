@@ -2,11 +2,13 @@
  * The database file and its migration runner. The runner is tested with inline migrations: the
  * product ships no tables yet, and what is under test is the rule, not any one schema.
  */
-import type { Database } from "bun:sqlite";
+import type { Buffer } from "node:buffer";
+import type { Database } from "xmas:sqlite";
+import { spawn } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import process from "node:process";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import {
   applyMigrations,
   databasePath,
@@ -219,19 +221,32 @@ const db = openDatabase(${JSON.stringify(path)});
 console.log(applyMigrations(db, loadMigrations()).length);
 `,
     );
-    const runs = Array.from({ length: 4 }, () =>
-      Bun.spawn([process.execPath, program], {
-        stdout: "pipe",
-        stderr: "pipe",
-      }),
+    const runs = Array.from(
+      { length: 4 },
+      () =>
+        new Promise<{ stdout: string; stderr: string; code: number | null }>(
+          (resolve, reject) => {
+            const child = spawn(process.execPath, [program], {
+              stdio: ["ignore", "pipe", "pipe"],
+            });
+            let stdout = "";
+            let stderr = "";
+            child.stdout?.on("data", (chunk: Buffer | string) => {
+              stdout +=
+                typeof chunk === "string" ? chunk : chunk.toString("utf8");
+            });
+            child.stderr?.on("data", (chunk: Buffer | string) => {
+              stderr +=
+                typeof chunk === "string" ? chunk : chunk.toString("utf8");
+            });
+            child.on("error", reject);
+            child.on("close", (code) => resolve({ stdout, stderr, code }));
+          },
+        ),
     );
     const results = await Promise.all(
       runs.map(async (run) => {
-        const [stdout, stderr, code] = await Promise.all([
-          new Response(run.stdout).text(),
-          new Response(run.stderr).text(),
-          run.exited,
-        ]);
+        const { stdout, stderr, code } = await run;
         expect(stderr).toBe("");
         expect(code).toBe(0);
         return Number(stdout);

@@ -1,4 +1,4 @@
-/* eslint-disable no-template-curly-in-string -- `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` are the spec's literal placeholders */
+/* oxlint-disable no-template-curly-in-string -- `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` are the spec's literal placeholders */
 /**
  * From a plugin's configuration to what a session is given, on the machine the session runs on.
  *
@@ -30,6 +30,7 @@ import type {
 import type { McpConfigSource, McpServerEntry } from "@eta/mcp";
 import type { RuntimeExtras } from "@eta/server";
 import type { PluginPackage, PluginServer } from "./plugin-package";
+import type { ErrnoException } from "node:fs";
 import { mkdirSync, realpathSync, symlinkSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import process from "node:process";
@@ -81,7 +82,7 @@ export function plainRemote(url: string): boolean {
     host === "localhost" ||
     host.endsWith(".localhost") ||
     host === "::1" ||
-    /^127\./.test(host)
+    host.startsWith("127.")
   );
 }
 export type ServersConfig = Record<string, ServerConfig>;
@@ -679,7 +680,7 @@ function skillsOnlyDir(active: ActivePlugin, dataDir: string): string {
     try {
       symlinkSync(skill.dir, join(skills, skill.name));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if ((error as ErrnoException).code !== "EEXIST") throw error;
     }
   }
   return dir;

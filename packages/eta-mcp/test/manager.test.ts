@@ -2,13 +2,29 @@
  * Connections: lazy start, sharing by owner, idle shutdown, lifecycle modes, backoff and the three
  * transports, against fake servers.
  */
+import type { ErrnoException } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { startFakeHttp } from "./helpers/fake-http";
 import { cleanupAll, setup, tool } from "./helpers/harness";
+
+async function waitFor(check: () => void, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      check();
+      return;
+    } catch (error) {
+      if (Date.now() >= deadline) throw error;
+      await new Promise<void>((resolve) => {
+        setTimeout(() => resolve(), 15);
+      });
+    }
+  }
+}
 
 afterEach(cleanupAll);
 
@@ -19,14 +35,16 @@ async function removeWithRetry(path: string): Promise<void> {
       await rm(path, { recursive: true, force: true });
       return;
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
+      const code = (error as ErrnoException).code;
       if (
         process.platform !== "win32" ||
         (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY") ||
         attempt >= 20
       )
         throw error;
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise<void>((resolve) => {
+        setTimeout(() => resolve(), 100);
+      });
     }
   }
 }
@@ -158,7 +176,9 @@ describe("idle shutdown and lifecycle", () => {
     await scope.connect("s");
     const [slowTool] = scope.tools("s") ?? [];
     const running = scope.callTool("s", slowTool!, {});
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise<void>((resolve) => {
+      setTimeout(() => resolve(), 50);
+    });
     h.advance(20 * 60_000);
     await h.manager.sweep();
     expect(h.manager.servers.get("a", "s")?.status).toBe("connected");
@@ -210,7 +230,9 @@ describe("idle shutdown and lifecycle", () => {
     const die = scope.tools("s")!.find((t) => t.name === "die")!;
     const result = await scope.callTool("s", die, {});
     expect(result.isError).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise<void>((resolve) => {
+      setTimeout(() => resolve(), 100);
+    });
     expect(h.manager.servers.get("a", "s")?.status).not.toBe("connected");
 
     await h.manager.sweep();
@@ -241,7 +263,9 @@ describe("idle shutdown and lifecycle", () => {
 
     const die = scope.tools("s")![0]!;
     await scope.callTool("s", die, {});
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise<void>((resolve) => {
+      setTimeout(() => resolve(), 100);
+    });
     await h.manager.sweep();
     expect(h.starts()).toBe(2);
   });
@@ -372,7 +396,7 @@ describe("transports", () => {
               url: http.url,
               auth: "bearer",
               bearerToken: "secret",
-              // eslint-disable-next-line no-template-curly-in-string -- the library interpolates this
+              // oxlint-disable-next-line no-template-curly-in-string -- the library interpolates this
               headers: { "x-who": "${TOKEN_VAR}" },
             },
             bad: { url: http.url },
@@ -521,7 +545,7 @@ describe("the child process", () => {
         PATH: process.env.PATH ?? "",
       },
     });
-    // eslint-disable-next-line no-template-curly-in-string -- the library interpolates this
+    // oxlint-disable-next-line no-template-curly-in-string -- the library interpolates this
     const { read } = await probe(h, { env: { ADDED: "${FROM_HOST} there" } });
     expect(await read("env", { name: "HOST_SECRET" })).toBe("");
     expect(await read("env", { name: "ADDED" })).toBe("hello there");
@@ -550,9 +574,9 @@ describe("timers and recovery", () => {
     });
     await scope.connect("s");
     expect(h.manager.servers.get("a", "s")?.status).toBe("connected");
-    await vi.waitFor(
+    await waitFor(
       () => expect(h.manager.servers.get("a", "s")).toBeUndefined(),
-      { timeout: 3000 },
+      3000,
     );
     expect(scope.tools("s")).toHaveLength(1);
   });

@@ -20,10 +20,11 @@
  *
  * The upgrade's worker runs the same way, once: `Once` in the config.
  */
-import type { Subprocess } from "bun";
+import type { BunSubprocess } from "./bun-ffi";
 import { randomBytes } from "node:crypto";
 import {
   appendFileSync,
+  chmodSync,
   closeSync,
   openSync,
   readFileSync,
@@ -32,12 +33,18 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { connect } from "node:net";
+import { connect } from "sockets";
 import { homedir } from "node:os";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { FFIType, JSCallback } from "bun:ffi";
+import {
+  bunSleepSync,
+  bunSpawn,
+  FFIType,
+  JSCallback,
+  startBlobWorker,
+} from "./bun-ffi";
 import {
   assignToJob,
   createKillJob,
@@ -88,9 +95,15 @@ interface ShellState {
   error?: string;
 }
 
+const DISPATCHER_FFI_MODULE =
+  typeof (process.versions as Record<string, string | undefined>).xmas ===
+  "string"
+    ? "xmas:ffi"
+    : "bun:ffi";
+
 /** The Worker: a file would need bundling as a second entry, and this is the one call it makes. */
 const DISPATCHER = String.raw`
-import { dlopen, FFIType, JSCallback, ptr } from "bun:ffi";
+import { dlopen, FFIType, JSCallback, ptr } from "__FFI_MODULE__";
 self.onmessage = ({ data }) => {
   const { symbols } = dlopen("advapi32.dll", {
     StartServiceCtrlDispatcherW: { args: [FFIType.ptr], returns: FFIType.i32 },
@@ -110,7 +123,7 @@ self.onmessage = ({ data }) => {
   const ok = symbols.StartServiceCtrlDispatcherW(ptr(table));
   postMessage({ returned: ok, keep: [handler.ptr, name.length, table.length] });
 };
-`;
+`.replace("__FFI_MODULE__", DISPATCHER_FFI_MODULE);
 
 function openLog(path: string): number {
   try {
@@ -126,7 +139,7 @@ class Shell {
   readonly #job = createKillJob();
   readonly #pipe = `\\\\.\\pipe\\eta-stop-${randomBytes(16).toString("hex")}`;
   #report: (state: number, checkpoint: number) => void = () => undefined;
-  #child: Subprocess | undefined;
+  #child: BunSubprocess | undefined;
   #restarts = 0;
   #again: ReturnType<typeof setTimeout> | undefined;
   #stopping = false;
@@ -146,18 +159,15 @@ class Shell {
   #save(state: Omit<ShellState, "restarts">): void {
     const path = this.#config.state;
     const part = `${path}.part`;
-    writeFileSync(
-      part,
-      JSON.stringify({ ...state, restarts: this.#restarts }),
-      { mode: 0o600 },
-    );
+    writeFileSync(part, JSON.stringify({ ...state, restarts: this.#restarts }));
+    chmodSync(part, 0o600);
     for (let tries = 1; ; tries += 1) {
       try {
         renameSync(part, path);
         return;
       } catch (error) {
         if (tries === RENAME_TRIES) throw error;
-        Bun.sleepSync(RENAME_RETRY_MS);
+        bunSleepSync(RENAME_RETRY_MS);
       }
     }
   }
@@ -171,7 +181,7 @@ class Shell {
   #spawn(): void {
     const { argv, env, log } = this.#config;
     this.#save({ state: "starting", pid: 0, exitCode: 0 });
-    let child: Subprocess;
+    let child: BunSubprocess;
     const output = openLog(log);
     try {
       // Names only differ in case on Windows: what the config says replaces the service's own.
@@ -181,7 +191,7 @@ class Shell {
             (key) => key.toLowerCase() === name.toLowerCase(),
           ),
       );
-      child = Bun.spawn(argv, {
+      child = bunSpawn(argv, {
         cwd: homedir(),
         env: {
           ...Object.fromEntries(inherited),
@@ -234,16 +244,17 @@ class Shell {
   }
 
   /** Reaches the host's stop channel; false when it is not listening yet. */
-  #tell(): Promise<boolean> {
-    return new Promise((resolve) => {
-      const socket = connect(this.#pipe, () => {
-        socket.write("stop\n", () => {
-          socket.end();
-          resolve(true);
-        });
-      });
-      socket.on("error", () => resolve(false));
-    });
+  async #tell(): Promise<boolean> {
+    try {
+      const socket = connect({ path: this.#pipe });
+      await socket.opened;
+      const writer = socket.writable.getWriter();
+      await writer.write(new TextEncoder().encode("stop\n"));
+      await writer.close();
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -315,7 +326,7 @@ export function runServiceShell(args: readonly string[]): void {
     options: { name: { type: "string" }, config: { type: "string" } },
   });
   const { config: path, name } = values;
-  if (name === undefined || path === undefined)
+  if (typeof name !== "string" || typeof path !== "string")
     throw new Error(
       `usage: ${SERVICE_COMMAND} --name <service> --config <file>`,
     );
@@ -324,11 +335,7 @@ export function runServiceShell(args: readonly string[]): void {
   if (config.once) rmSync(path, { force: true });
   const shell = new Shell(config);
 
-  const worker = new Worker(
-    URL.createObjectURL(
-      new Blob([DISPATCHER], { type: "application/typescript" }),
-    ),
-  );
+  const worker = startBlobWorker(DISPATCHER);
   let handler = 0;
   const wideName = wide(name);
   const serviceMain = new JSCallback(

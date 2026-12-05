@@ -3,7 +3,7 @@
  * host's key (`../secret`). What a value means belongs to the feature that wrote it; this only
  * stores and opens it, and a row that does not open reads as nothing.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { seal, unseal } from "../secret";

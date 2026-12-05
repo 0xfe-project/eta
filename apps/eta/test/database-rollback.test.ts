@@ -22,7 +22,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import { DATABASE_EXIT } from "../src/database-failure";
 import { databasePath, openDatabase } from "../src/db";
 import { resetData, restoreReset } from "../src/reset";

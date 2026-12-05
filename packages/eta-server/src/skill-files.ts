@@ -11,7 +11,7 @@ import type {
   SkillFileResult,
   SkillList,
 } from "@eta/client-contracts";
-import type { Stats } from "node:fs";
+import type { ErrnoException, Stats } from "node:fs";
 import { Buffer } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -46,7 +46,7 @@ import {
 function fail(code: string, path: string): never {
   throw new Error(`skill_files:${code}: ${path}`);
 }
-const codeOf = (error: unknown) => (error as NodeJS.ErrnoException).code;
+const codeOf = (error: unknown) => (error as ErrnoException).code;
 const identity = (s: Stats) => [s.dev, s.ino, s.birthtimeMs, s.mode];
 const stamp = (s: Stats) => [...identity(s), s.size, s.mtimeMs, s.ctimeMs];
 const digest = (value: string | Buffer) =>
@@ -71,7 +71,11 @@ function childName(name: string): string {
     fail("invalid_name", name);
   return name;
 }
-function filePath(root: string, path: string): string {
+function filePath(
+  root: string,
+  path: string,
+  depthLimit: number = LIMIT.depth,
+): string {
   if (
     typeof path !== "string" ||
     path.includes("\\") ||
@@ -82,7 +86,7 @@ function filePath(root: string, path: string): string {
     fail("invalid_path", String(path));
   const full = resolve(root, path);
   if (!inside(root, full)) fail("outside_skill", path);
-  if (relative(root, full).split(sep).filter(Boolean).length > LIMIT.depth)
+  if (relative(root, full).split(sep).filter(Boolean).length > depthLimit)
     fail("depth_limit", path);
   return full;
 }
@@ -92,10 +96,11 @@ async function checked(
   path: string,
   missing = false,
   cachedBase?: string,
+  resolvePath: typeof realpath = realpath,
 ): Promise<boolean> {
   if (!inside(base, path)) fail("outside_root", path);
   const parts = relative(base, path).split(sep).filter(Boolean);
-  const realBase = cachedBase ?? (await realpath(base));
+  const realBase = cachedBase ?? (await resolvePath(base));
   let current = base;
   for (const [index, part] of parts.entries()) {
     current = join(current, part);
@@ -111,11 +116,17 @@ async function checked(
     // Otherwise the final resolved path proves containment for the whole path.
     if (
       (!cachedBase || missing || index === parts.length - 1) &&
-      !inside(realBase, await realpath(current))
+      !inside(realBase, await resolvePath(current))
     )
       fail("outside_root", current);
   }
   return true;
+}
+async function openRegularRead(path: string) {
+  const info = await lstat(path);
+  if (info.isSymbolicLink()) fail("link_refused", path);
+  if (!info.isFile()) fail("not_regular_file", path);
+  return await open(path, "r");
 }
 async function writable(path: string): Promise<boolean> {
   try {
@@ -131,10 +142,7 @@ async function bytes(
   path: string,
   max: number,
 ): Promise<{ data: Buffer; version: string }> {
-  const handle = await open(
-    path,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  );
+  const handle = await openRegularRead(path);
   try {
     const before = await handle.stat();
     if (!before.isFile()) fail("not_regular_file", path);
@@ -198,11 +206,22 @@ interface Detail {
   images: Map<string, number>;
   touched: number;
 }
+export type SkillFileLimits = { readonly [K in keyof typeof LIMIT]: number };
+
+export interface SkillFilesOptions {
+  limits?: Partial<SkillFileLimits>;
+  realpath?: typeof realpath;
+}
+
 export class SkillFiles {
   readonly #details = new Map<string, Detail>();
   readonly #home: string;
-  constructor(home = homedir()) {
+  readonly #limits: SkillFileLimits;
+  readonly #realpath: typeof realpath;
+  constructor(home = homedir(), options: SkillFilesOptions = {}) {
     this.#home = home;
+    this.#limits = { ...LIMIT, ...options.limits };
+    this.#realpath = options.realpath ?? realpath;
   }
 
   #writes: Promise<unknown> = Promise.resolve();
@@ -236,6 +255,8 @@ export class SkillFiles {
       base,
       root,
       action === "list" || action === "create",
+      undefined,
+      this.#realpath,
     );
     if (action === "list")
       return this.#list(base, root, exists, args.offset ?? 0);
@@ -289,12 +310,12 @@ export class SkillFiles {
       )
         fail("changed", detail.skill);
       detail.touched = Date.now();
-      const path = filePath(detail.skill, args.path);
-      await checked(base, path);
+      const path = filePath(detail.skill, args.path, this.#limits.depth);
+      await checked(base, path, false, undefined, this.#realpath);
       if (action === "directory") {
         if (
           relative(detail.skill, path).split(sep).filter(Boolean).length >=
-          LIMIT.depth
+          this.#limits.depth
         )
           fail("depth_limit", path);
         const page = await this.#directory(path, args.offset ?? 0);
@@ -302,7 +323,7 @@ export class SkillFiles {
           relative(detail.skill, join(path, e.path)).split(sep).join("/"),
         );
         const additional = keys.filter((k) => !detail.entries.has(k));
-        if (detail.entries.size + additional.length > LIMIT.entries)
+        if (detail.entries.size + additional.length > this.#limits.entries)
           fail("entry_limit", path);
         for (const key of keys) detail.entries.add(key);
         return page;
@@ -322,11 +343,11 @@ export class SkillFiles {
     if (action === "planDelete") return plan;
     if (plan.version !== args.version) fail("conflict_reconfirm", skill);
     // Recheck immediately before removal. Never follow links and never remove a container/root.
-    const realBase = await realpath(base);
-    await checked(base, skill, false, realBase);
+    const realBase = await this.#realpath(base);
+    await checked(base, skill, false, realBase, this.#realpath);
     for (const entry of [...plan.entries].reverse()) {
-      const path = filePath(skill, entry.path);
-      await checked(base, path, false, realBase);
+      const path = filePath(skill, entry.path, this.#limits.depth);
+      await checked(base, path, false, realBase, this.#realpath);
       if (entry.kind === "directory") await rmdir(path);
       else await unlink(path);
     }
@@ -341,20 +362,27 @@ export class SkillFiles {
       location.scope === "personal" ? this.#home : location.projectPath;
     if (!base || !isAbsolute(base)) fail("project_required", String(base));
     if (!(await lstat(base)).isDirectory()) fail("not_directory", base);
-    return realpath(base);
+    return this.#realpath(base);
   }
   async #skill(base: string, skill: string) {
-    await checked(base, skill);
+    await checked(base, skill, false, undefined, this.#realpath);
     if (!(await lstat(skill)).isDirectory()) fail("not_directory", skill);
   }
   async #directory(path: string, offset: number): Promise<SkillDirectory> {
-    if (!Number.isInteger(offset) || offset < 0 || offset >= LIMIT.entries)
+    if (
+      !Number.isInteger(offset) ||
+      offset < 0 ||
+      offset >= this.#limits.entries
+    )
       fail("entry_limit", path);
     const entries: SkillFileEntry[] = [];
     let index = 0;
     for await (const entry of await opendir(path)) {
       if (index++ < offset) continue;
-      if (entries.length === Math.min(LIMIT.batch, LIMIT.entries - offset))
+      if (
+        entries.length ===
+        Math.min(this.#limits.batch, this.#limits.entries - offset)
+      )
         return { entries, next: offset + entries.length };
       const info = await lstat(join(path, entry.name));
       const kind =
@@ -386,7 +414,7 @@ export class SkillFiles {
     }
     const path = join(root, entry.path, "SKILL.md");
     try {
-      await checked(base, path);
+      await checked(base, path, false, undefined, this.#realpath);
       const { data } = await bytes(path, LIMIT.textBytes);
       const parsed = metadata(textOf(data), path);
       Object.assign(summary, {
@@ -417,10 +445,7 @@ export class SkillFiles {
     return { root, exists: true, entries, next: page.next };
   }
   async #read(path: string, detail: Detail): Promise<SkillFileContent> {
-    const handle = await open(
-      path,
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
+    const handle = await openRegularRead(path);
     let mime: string | undefined;
     try {
       if (!(await handle.stat()).isFile()) fail("not_regular_file", path);
@@ -483,17 +508,17 @@ export class SkillFiles {
     const path = join(skill, "SKILL.md");
     const parsed = validate(text, path);
     for (const dir of [join(base, ".agents"), root]) {
-      await checked(base, dir, true);
+      await checked(base, dir, true, undefined, this.#realpath);
       try {
         await mkdir(dir);
       } catch (error) {
         if (codeOf(error) !== "EEXIST") throw error;
       }
-      await checked(base, dir);
+      await checked(base, dir, false, undefined, this.#realpath);
     }
     await mkdir(skill); // exclusive; never adopt an existing directory
     try {
-      await checked(base, skill);
+      await checked(base, skill, false, undefined, this.#realpath);
       const handle = await open(path, "wx");
       try {
         await handle.writeFile(text, "utf8");
@@ -521,7 +546,7 @@ export class SkillFiles {
     const parsed = validate(text, path);
     await access(path, constants.W_OK);
     await access(skill, constants.W_OK);
-    await checked(base, path);
+    await checked(base, path, false, undefined, this.#realpath);
     if ((await bytes(path, LIMIT.textBytes)).version !== version)
       fail("conflict", path);
     const temp = join(skill, `.eta-skill-${randomUUID()}`);
@@ -531,7 +556,7 @@ export class SkillFiles {
       await handle.writeFile(text, "utf8");
       await handle.sync();
       await handle.close();
-      await checked(base, path);
+      await checked(base, path, false, undefined, this.#realpath);
       if ((await bytes(path, LIMIT.textBytes)).version !== version)
         fail("conflict", path);
       await rename(temp, path);
@@ -554,7 +579,13 @@ export class SkillFiles {
     shared: boolean,
   ): Promise<SkillDeletePlan> {
     // Require a regular SKILL.md so arbitrary container directories cannot be deleted.
-    await checked(base, join(skill, "SKILL.md"));
+    await checked(
+      base,
+      join(skill, "SKILL.md"),
+      false,
+      undefined,
+      this.#realpath,
+    );
     if (!(await lstat(join(skill, "SKILL.md"))).isFile())
       fail("not_skill", skill);
     const entries: SkillFileEntry[] = [];
@@ -566,13 +597,16 @@ export class SkillFiles {
         JSON.stringify(identity(await lstat(skill))),
     );
     const deadline = Date.now() + 25_000;
-    const realBase = await realpath(base);
+    const realBase = await this.#realpath(base);
     const walk = async (dir: string, depth: number): Promise<void> => {
       for await (const entry of await opendir(dir)) {
-        if (entries.length >= LIMIT.entries || depth > LIMIT.depth)
+        if (
+          entries.length >= this.#limits.entries ||
+          depth > this.#limits.depth
+        )
           fail("delete_budget", skill);
         const path = join(dir, entry.name);
-        await checked(base, path, false, realBase);
+        await checked(base, path, false, realBase, this.#realpath);
         const info = await lstat(path);
         if (!info.isDirectory() && !info.isFile())
           fail("link_or_special_file", path);
@@ -585,10 +619,7 @@ export class SkillFiles {
         let contentVersion = "";
         if (info.isDirectory()) await walk(path, depth + 1);
         else {
-          const handle = await open(
-            path,
-            constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-          );
+          const handle = await openRegularRead(path);
           try {
             const before = await handle.stat();
             if (!before.isFile()) fail("not_regular_file", path);

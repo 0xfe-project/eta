@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { loadState, saveState } from "../../src/config/state";
 import { tempDir } from "../support/temp";
 
@@ -20,7 +20,7 @@ describe("loadState", () => {
     ]) {
       const file = join(dir, "s.json");
       await writeFile(file, text);
-      expect(await loadState(file), text).toEqual(EMPTY);
+      expect(await loadState(file)).toEqual(EMPTY);
     }
   });
 
@@ -55,10 +55,7 @@ describe("loadState", () => {
     ];
     for (const activeTab of [2, -1, 0.5, "1", null, true]) {
       await writeFile(file, JSON.stringify({ tabs, activeTab }));
-      expect(
-        (await loadState(file)).activeTab,
-        String(activeTab),
-      ).toBeUndefined();
+      expect((await loadState(file)).activeTab).toBeUndefined();
     }
     await writeFile(file, JSON.stringify({ tabs, activeTab: 0 }));
     expect((await loadState(file)).activeTab).toBe(0);

@@ -1,7 +1,7 @@
 import type { SearchResult } from "@eta/client-contracts";
 import type { SearchWorld } from "./support/search-world";
-import { Database } from "bun:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Database } from "xmas:sqlite";
+import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import { SearchIndexReader } from "../src/search/reader";
 import { SearchIndexWriter } from "../src/search/writer";
 import { trackingOpener } from "./support/search-fakes";

@@ -16,6 +16,7 @@
  * "remove something in the other file", which it ignores rather than guessing.
  */
 
+import type { ErrnoException } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
@@ -131,7 +132,7 @@ export function parseMemory(text: string, target: MemoryFile): MemoryEntry[] {
       continue;
     }
     if (section === undefined) continue;
-    // eslint-disable-next-line regexp/no-super-linear-backtracking -- one trimmed line of a local file; a rewrite could change what matches
+    // oxlint-disable-next-line regexp/no-super-linear-backtracking -- one trimmed line of a local file; a rewrite could change what matches
     const item = /^-\s+(?:\[(\d+)\]\s+)?(.*)$/.exec(line.trim());
     if (item === null || item[2].length === 0) continue;
     // A duplicated number (a copy-pasted line) is renumbered, so ids stay unique.
@@ -494,8 +495,8 @@ export async function extractMemoryAtRunEnd(
 /** Memory on the local disk, through `node:fs`. Missing files read as undefined. */
 export function nodeMemoryFs(): MemoryFs {
   const missing = (error: unknown): boolean =>
-    (error as NodeJS.ErrnoException).code === "ENOENT" ||
-    (error as NodeJS.ErrnoException).code === "ENOTDIR";
+    (error as ErrnoException).code === "ENOENT" ||
+    (error as ErrnoException).code === "ENOTDIR";
   return {
     async readFile(path) {
       try {

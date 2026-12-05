@@ -18,7 +18,7 @@ import type { CallFrame } from "@eta/client-wire-proto";
  * kind of conversation keeps of its own (`ConversationPolicy.onAgentDeleted`) and its workspace
  * (left on disk, because what an agent wrote there is not ours to throw away).
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { Engine } from "../conversations/engine";
 import type { ConversationPolicies } from "../conversations/policy";
 import type { ConversationStore } from "../conversations/store";

@@ -20,13 +20,13 @@ import type {
  * - Prompt injection boundary `<trigger-events>` & length capping
  * - Captain `list_triggers` -> `propose_routine` -> confirmation + Option B (0 Composio MCP plugins on Captain)
  */
-import type { ServerWebSocket } from "bun";
 import type { HostOptions } from "../src/host";
 import type { TriggerProvider } from "../src/routines/triggers";
+import type { FakeServerWebSocket } from "./support/fake-ws";
 import type { Request } from "./support/models";
 import { captainProposalOf } from "@eta/client-contracts";
-import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { Database } from "xmas:sqlite";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { databasePath } from "../src/db";
 import {
   TRIGGER_EVENTS_CLOSE,
@@ -35,7 +35,9 @@ import {
 import { INTERRUPTED } from "../src/routines/runner";
 import { RoutineStore } from "../src/routines/store";
 import { until } from "./support/client";
+import { createFakeWebSocketHub } from "./support/fake-ws";
 import { tempDir } from "./support/host";
+import { startTestServer } from "./support/http-server";
 import { call, gate, HANG, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
@@ -58,10 +60,10 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function fakeComposioServer() {
+async function fakeComposioServer() {
   const requests: { method: string; path: string; body: string }[] = [];
   const connections = new Set<
-    ServerWebSocket<{ socketId: string; subscribed: boolean }>
+    FakeServerWebSocket<{ socketId: string; subscribed: boolean }>
   >();
   const instances = new Map<
     string,
@@ -72,172 +74,161 @@ function fakeComposioServer() {
   let userIdSeen = "eta-unknown";
   let seq = 1;
 
-  const server = Bun.serve<{ socketId: string; subscribed: boolean }>({
-    port: 0,
-    fetch: async (req, srv) => {
-      const url = new URL(req.url);
-      if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
-        if (
-          srv.upgrade(req, {
-            data: { socketId: `900.${seq++}`, subscribed: false },
-          })
-        )
-          return;
-        return new Response("upgrade failed", { status: 400 });
-      }
-      const body = await req.text();
-      requests.push({ method: req.method, path: url.pathname, body });
-
-      if (req.headers.get("x-api-key") === "bad-key")
-        return json({ error: { message: "bad api key", status: 401 } }, 401);
-
-      if (req.method === "GET" && url.pathname === "/api/v3/toolkits")
-        return json({ items: [], next_cursor: null });
-
-      if (
-        req.method === "GET" &&
-        url.pathname === "/api/v3/connected_accounts"
-      ) {
-        const uid = url.searchParams.get("user_ids");
-        if (uid) userIdSeen = uid;
-        return json({
-          items: [
-            {
-              id: "ca_github_1",
-              status: "ACTIVE",
-              user_id: uid ?? undefined,
-              toolkit: { slug: "github" },
-              auth_config: { id: "ac_gh_1" },
-              data: { displayName: "ArnoChenFx" },
-            },
-          ],
-          next_cursor: null,
-        });
-      }
-
-      if (req.method === "GET" && url.pathname === "/api/v3.1/triggers_types") {
-        return json({
-          items: [
-            {
-              slug: "GITHUB_COMMIT_EVENT",
-              name: "Commit Pushed",
-              description: "Triggers when commits land on a repo branch.",
-              types: ["webhook", "poll"],
-              toolkit: { slug: "github", name: "GitHub" },
-              config: {
-                type: "object",
-                properties: {
-                  owner: { type: "string" },
-                  repo: { type: "string" },
-                },
-              },
-              payload: {
-                type: "object",
-                properties: { sha: { type: "string" } },
-              },
-            },
-          ],
-          next_cursor: null,
-        });
-      }
-
-      const upsert = /^\/api\/v3\.1\/trigger_instances\/([^/]+)\/upsert$/.exec(
-        url.pathname,
+  const wsHub = createFakeWebSocketHub<{
+    socketId: string;
+    subscribed: boolean;
+  }>(() => ({ socketId: `900.${seq++}`, subscribed: false }), {
+    open(ws) {
+      connections.add(ws);
+      ws.send(
+        JSON.stringify({
+          event: "pusher:connection_established",
+          data: JSON.stringify({
+            socket_id: ws.data.socketId,
+            activity_timeout: 120,
+          }),
+        }),
       );
-      if (req.method === "POST" && upsert !== null) {
-        if (failProvision) {
-          return json({ error: { message: "remote outage" } }, 503);
-        }
-        const parsed = JSON.parse(body) as {
-          user_id?: string;
-          trigger_config?: unknown;
-        };
-        if (parsed.user_id) userIdSeen = parsed.user_id;
-        const slug = decodeURIComponent(upsert[1]!);
-        const id = fixedInstanceId ?? `ti_${instances.size + 1}`;
-        instances.set(id, {
-          id,
-          slug,
-          enabled: true,
-          config: parsed.trigger_config ?? {},
-        });
-        return json({
-          trigger_id: id,
-          type: "webhook",
-          fallback_reason: null,
-          polling_interval: null,
-        });
-      }
-
-      const manage = /^\/api\/v3\.1\/trigger_instances\/manage\/([^/]+)$/.exec(
-        url.pathname,
-      );
-      if (manage !== null) {
-        const id = decodeURIComponent(manage[1]!);
-        if (req.method === "PATCH") {
-          const parsed = JSON.parse(body) as { status?: string };
-          const row = instances.get(id);
-          if (row !== undefined) row.enabled = parsed.status !== "disable";
-          return json({ status: "success" });
-        }
-        if (req.method === "DELETE") {
-          instances.delete(id);
-          return json({ trigger_id: id });
-        }
-      }
-
-      if (
-        req.method === "GET" &&
-        url.pathname === "/api/v3/internal/sdk/realtime/credentials"
-      ) {
-        return json({
-          pusher_key: PUSHER_KEY,
-          pusher_cluster: "mt1",
-          project_id: PROJECT_ID,
-        });
-      }
-
-      if (
-        req.method === "POST" &&
-        url.pathname === "/api/v3/internal/sdk/realtime/auth"
-      ) {
-        return json({ auth: AUTH_SIG, channel_data: CHANNEL_DATA });
-      }
-
-      return new Response("not found", { status: 404 });
     },
-    websocket: {
-      open(ws) {
-        connections.add(ws);
+    message(ws, raw) {
+      const parsed = JSON.parse(
+        typeof raw === "string" ? raw : raw.toString("utf8"),
+      ) as { event: string; data?: { channel?: string } };
+      if (parsed.event === "pusher:subscribe") {
+        ws.data.subscribed = true;
         ws.send(
           JSON.stringify({
-            event: "pusher:connection_established",
-            data: JSON.stringify({
-              socket_id: ws.data.socketId,
-              activity_timeout: 120,
-            }),
+            event: "pusher_internal:subscription_succeeded",
+            channel: parsed.data?.channel,
+            data: "{}",
           }),
         );
-      },
-      message(ws, raw) {
-        const parsed = JSON.parse(
-          typeof raw === "string" ? raw : raw.toString("utf8"),
-        ) as { event: string; data?: { channel?: string } };
-        if (parsed.event === "pusher:subscribe") {
-          ws.data.subscribed = true;
-          ws.send(
-            JSON.stringify({
-              event: "pusher_internal:subscription_succeeded",
-              channel: parsed.data?.channel,
-              data: "{}",
-            }),
-          );
-        }
-      },
-      close(ws) {
-        connections.delete(ws);
-      },
+      }
     },
+    close(ws) {
+      connections.delete(ws);
+    },
+  });
+
+  const server = await startTestServer(async (req) => {
+    const url = new URL(req.url);
+    const body = await req.text();
+    requests.push({ method: req.method, path: url.pathname, body });
+
+    if (req.headers.get("x-api-key") === "bad-key")
+      return json({ error: { message: "bad api key", status: 401 } }, 401);
+
+    if (req.method === "GET" && url.pathname === "/api/v3/toolkits")
+      return json({ items: [], next_cursor: null });
+
+    if (req.method === "GET" && url.pathname === "/api/v3/connected_accounts") {
+      const uid = url.searchParams.get("user_ids");
+      if (uid) userIdSeen = uid;
+      return json({
+        items: [
+          {
+            id: "ca_github_1",
+            status: "ACTIVE",
+            user_id: uid ?? undefined,
+            toolkit: { slug: "github" },
+            auth_config: { id: "ac_gh_1" },
+            data: { displayName: "ArnoChenFx" },
+          },
+        ],
+        next_cursor: null,
+      });
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/v3.1/triggers_types") {
+      return json({
+        items: [
+          {
+            slug: "GITHUB_COMMIT_EVENT",
+            name: "Commit Pushed",
+            description: "Triggers when commits land on a repo branch.",
+            types: ["webhook", "poll"],
+            toolkit: { slug: "github", name: "GitHub" },
+            config: {
+              type: "object",
+              properties: {
+                owner: { type: "string" },
+                repo: { type: "string" },
+              },
+            },
+            payload: {
+              type: "object",
+              properties: { sha: { type: "string" } },
+            },
+          },
+        ],
+        next_cursor: null,
+      });
+    }
+
+    const upsert = /^\/api\/v3\.1\/trigger_instances\/([^/]+)\/upsert$/.exec(
+      url.pathname,
+    );
+    if (req.method === "POST" && upsert !== null) {
+      if (failProvision) {
+        return json({ error: { message: "remote outage" } }, 503);
+      }
+      const parsed = JSON.parse(body) as {
+        user_id?: string;
+        trigger_config?: unknown;
+      };
+      if (parsed.user_id) userIdSeen = parsed.user_id;
+      const slug = decodeURIComponent(upsert[1]!);
+      const id = fixedInstanceId ?? `ti_${instances.size + 1}`;
+      instances.set(id, {
+        id,
+        slug,
+        enabled: true,
+        config: parsed.trigger_config ?? {},
+      });
+      return json({
+        trigger_id: id,
+        type: "webhook",
+        fallback_reason: null,
+        polling_interval: null,
+      });
+    }
+
+    const manage = /^\/api\/v3\.1\/trigger_instances\/manage\/([^/]+)$/.exec(
+      url.pathname,
+    );
+    if (manage !== null) {
+      const id = decodeURIComponent(manage[1]!);
+      if (req.method === "PATCH") {
+        const parsed = JSON.parse(body) as { status?: string };
+        const row = instances.get(id);
+        if (row !== undefined) row.enabled = parsed.status !== "disable";
+        return json({ status: "success" });
+      }
+      if (req.method === "DELETE") {
+        instances.delete(id);
+        return json({ trigger_id: id });
+      }
+    }
+
+    if (
+      req.method === "GET" &&
+      url.pathname === "/api/v3/internal/sdk/realtime/credentials"
+    ) {
+      return json({
+        pusher_key: PUSHER_KEY,
+        pusher_cluster: "mt1",
+        project_id: PROJECT_ID,
+      });
+    }
+
+    if (
+      req.method === "POST" &&
+      url.pathname === "/api/v3/internal/sdk/realtime/auth"
+    ) {
+      return json({ auth: AUTH_SIG, channel_data: CHANNEL_DATA });
+    }
+
+    return new Response("not found", { status: 404 });
   });
 
   const pushEvent = (opts: {
@@ -284,6 +275,7 @@ function fakeComposioServer() {
       fixedInstanceId = id;
     },
     pushEvent,
+    webSocket: wsHub.WebSocket,
     stop: () => server.stop(true),
   };
 }
@@ -339,7 +331,7 @@ async function setup(
   respond: Parameters<typeof scriptedModels>[0],
   options: Partial<HostOptions> & { withComposio?: boolean } = {},
 ) {
-  const fake = fakeComposioServer();
+  const fake = await fakeComposioServer();
   let clock = Date.parse("2026-11-27T08:00:00Z");
   const { models, requests } = scriptedModels(respond);
   const w = await world({
@@ -358,6 +350,7 @@ async function setup(
     composio: {
       baseUrl: fake.baseUrl,
       pusherUrl: fake.pusherUrl,
+      webSocket: fake.webSocket,
       reconnectBaseMs: 20,
       reconnectMaxMs: 60,
       ...options.composio,
@@ -401,7 +394,7 @@ async function setup(
     close: async () => {
       await w.client.close();
       await w.host.close();
-      fake.stop();
+      await fake.stop();
     },
   };
 }
@@ -932,7 +925,7 @@ describe("trigger coalescing, dedupe, Captain-off TTL & restart recovery", () =>
   it("reclaims dispatched events back to pending after graceful close or crash recovery (INTERRUPTED)", async () => {
     const dataDir = await tempDir();
     const clock = Date.parse("2026-11-27T08:00:00Z");
-    const fake = fakeComposioServer();
+    const fake = await fakeComposioServer();
 
     try {
       const m1 = scriptedModels((req) => (isRun(req) ? HANG : say("")));
@@ -944,6 +937,7 @@ describe("trigger coalescing, dedupe, Captain-off TTL & restart recovery", () =>
         composio: {
           baseUrl: fake.baseUrl,
           pusherUrl: fake.pusherUrl,
+          webSocket: fake.webSocket,
           reconnectBaseMs: 20,
         },
       });
@@ -963,8 +957,9 @@ describe("trigger coalescing, dedupe, Captain-off TTL & restart recovery", () =>
       await until(() =>
         [...fake.connections].some((conn) => conn.data.subscribed),
       );
-      const instId = w1.host.product.routines.store.triggerView(routine.id)!
-        .instanceId!;
+      const instId = w1.host.product.routines.store.triggerView(
+        routine.id,
+      )!.instanceId!;
       fake.pushEvent({
         eventId: "msg_survives_restart",
         instanceId: instId,
@@ -1014,6 +1009,7 @@ describe("trigger coalescing, dedupe, Captain-off TTL & restart recovery", () =>
         composio: {
           baseUrl: fake.baseUrl,
           pusherUrl: fake.pusherUrl,
+          webSocket: fake.webSocket,
           reconnectBaseMs: 20,
         },
       });
@@ -1032,7 +1028,7 @@ describe("trigger coalescing, dedupe, Captain-off TTL & restart recovery", () =>
         await w2.host.close();
       }
     } finally {
-      fake.stop();
+      await fake.stop();
     }
   });
 });

@@ -8,8 +8,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { deflateSync } from "node:zlib";
 import { DEFAULT_IMAGE_LIMITS } from "@eta/harness";
-import { Database } from "bun:sqlite";
-import { describe, expect, it } from "vitest";
+import { Image } from "xmas:image";
+import { Database } from "xmas:sqlite";
+import { describe, expect, it } from "xmas:test";
 import { AttachmentStore } from "../src/conversations/attachments";
 import { tempDir } from "./support/host";
 
@@ -23,13 +24,14 @@ const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
 
 function chunk(type: string, data: Buffer): Buffer {
   const out = Buffer.alloc(12 + data.length);
-  out.writeUInt32BE(data.length, 0);
-  out.write(type, 4, "ascii");
-  data.copy(out, 8);
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  view.setUint32(0, data.length, false);
+  out.set(Buffer.from(type, "ascii"), 4);
+  out.set(data, 8);
   let crc = 0xffffffff;
   for (const byte of out.subarray(4, 8 + data.length))
     crc = CRC_TABLE[(crc ^ byte) & 255]! ^ (crc >>> 8);
-  out.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 8 + data.length);
+  view.setUint32(8 + data.length, (crc ^ 0xffffffff) >>> 0, false);
   return out;
 }
 
@@ -40,8 +42,13 @@ function noisePng(side: number): Buffer {
   crypto.getRandomValues(raw);
   for (let y = 0; y < side; y += 1) raw[y * row] = 0;
   const header = Buffer.alloc(13);
-  header.writeUInt32BE(side, 0);
-  header.writeUInt32BE(side, 4);
+  const headerView = new DataView(
+    header.buffer,
+    header.byteOffset,
+    header.byteLength,
+  );
+  headerView.setUint32(0, side, false);
+  headerView.setUint32(4, side, false);
   header[8] = 8;
   header[9] = 2;
   return Buffer.concat([
@@ -105,17 +112,19 @@ describe("an image over the limit", () => {
     const bytes = sizeOf(image.dataBase64);
     expect(image.mime).toBe("image/png");
     expect(bytes.byteLength).toBeLessThanOrEqual(LIMIT);
-    const shown = await new Bun.Image(bytes).metadata();
+    const shown = await new Image(bytes).metadata();
     expect(shown.width).toBeLessThan(1450);
-    expect(shown.format).toBe("png");
+    expect(bytes.subarray(0, 8)).toEqual(
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    );
     expect((await readFile(attachments.pathOf(record))).equals(big)).toBe(true);
   });
 
   it("stays a jpeg when it was one", async () => {
     const { attachments, put } = await store();
-    const jpeg = await new Bun.Image(noisePng(2200))
-      .jpeg({ quality: 100 })
-      .buffer();
+    const jpeg = Buffer.from(
+      await new Image(noisePng(2200)).jpeg({ quality: 100 }).buffer(),
+    );
     expect(jpeg.byteLength).toBeGreaterThan(LIMIT);
     const record = await put(jpeg, "image/jpeg", "photo.jpg");
     const image = await attachments.image(record);
@@ -137,13 +146,12 @@ describe("an image over the limit", () => {
 
   it("scales down an image whose dimensions exceed maxSide", async () => {
     const { attachments, put } = await store();
-    const wide = await new Bun.Image(noisePng(16))
-      .resize(9000, 16)
-      .png()
-      .buffer();
+    const wide = Buffer.from(
+      await new Image(noisePng(16)).resize(9000, 16).png().buffer(),
+    );
     const record = await put(wide, "image/png", "wide.png");
     const image = await attachments.image(record);
-    const shown = await new Bun.Image(sizeOf(image.dataBase64)).metadata();
+    const shown = await new Image(sizeOf(image.dataBase64)).metadata();
     expect(Math.max(shown.width, shown.height)).toBeLessThanOrEqual(
       DEFAULT_IMAGE_LIMITS.maxSide,
     );

@@ -18,7 +18,7 @@ import type {
   MaintenanceAction,
   MaintenanceStatus,
 } from "@eta/client-contracts";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { SettingStore } from "./settings/store";
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";

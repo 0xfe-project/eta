@@ -8,6 +8,7 @@
  * (a second or two per start) are skipped. Whenever anything is in doubt the resolver returns
  * nothing and the original command runs.
  */
+import type { ProcessEnv } from "node:process";
 import { Buffer } from "node:buffer";
 import {
   closeSync,
@@ -38,7 +39,7 @@ export interface ResolverEnv {
   /** Where resolutions are remembered; without it they are not. */
   cacheFile?: string | undefined;
   now?: () => number;
-  env?: NodeJS.ProcessEnv;
+  env?: ProcessEnv;
   /** npm's cache directory (`_npx` lives in it). Default: `NPM_CONFIG_CACHE`, else `npm config get cache`. */
   npmCacheDir?: () => string | undefined;
   /** Where bunx unpacks packages. Default: the temp directory. */

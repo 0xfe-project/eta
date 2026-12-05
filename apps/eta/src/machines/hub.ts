@@ -38,6 +38,7 @@ import type {
 import type { WebSocketEndpoint } from "@eta/server";
 import type { DaemonBuilds } from "./builds";
 import type { MachineRecord, MachineStore } from "./store";
+import { readFile } from "node:fs/promises";
 import {
   DAEMON_DOWNLOAD_PATH,
   ENROLL_PATH,
@@ -599,7 +600,7 @@ export class MachineHub {
       if (machineId !== undefined) this.#unserved.set(machineId, why);
       return new Response(`${why}\n`, { status: 502 });
     }
-    return new Response(Bun.file(path), {
+    return new Response(await readFile(path), {
       headers: {
         "content-type": "application/octet-stream",
         "cache-control": "no-store",

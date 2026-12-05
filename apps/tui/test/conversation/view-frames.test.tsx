@@ -4,6 +4,7 @@
  * unfolding inside the frame, wide characters and tables kept inside it, and no frame below 40
  * columns, also when the terminal is resized either way.
  */
+import "../ui-support/force-color";
 import type {
   AgentView,
   ConversationInfo,
@@ -12,15 +13,11 @@ import type {
 import type { WireClient, WireState } from "../../src/connection/types";
 import { stripVTControlCharacters } from "node:util";
 import stringWidth from "string-width";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { createStore } from "zustand/vanilla";
 import { CONVERSATION_VIEW } from "../../src/ext/conversation/kind";
 import { renderApp } from "../ui-support/app";
 import { flush, realDelay } from "../ui-support/render";
-
-vi.hoisted(() => {
-  globalThis.process.env.FORCE_COLOR = "3";
-});
 
 const open: { unmount: () => void }[] = [];
 afterEach(() => {
@@ -38,7 +35,7 @@ const KEY = {
 const ADA_COLOUR = "\u001B[94m";
 const BEA_COLOUR = "\u001B[35m";
 const ACCENT = "\u001B[36m";
-// eslint-disable-next-line no-control-regex
+// oxlint-disable-next-line no-control-regex
 const SGR = /\u001B\[[\d;]*m/;
 
 function row(seq: number, patch: Partial<MessageView> = {}): MessageView {
@@ -177,25 +174,24 @@ const plainLines = (r: { lastFrame: () => string }) =>
 function frameOf(r: { lastFrame: () => string }, name: string): string[] {
   const all = plainLines(r);
   const top = all.findIndex((line) => line.startsWith(`╭─ ${name} `));
-  expect(top, all.join("\n")).toBeGreaterThanOrEqual(0);
+  expect(top).toBeGreaterThanOrEqual(0);
   const bottom = all.findIndex(
     (line, index) => index > top && line.startsWith("╰"),
   );
-  expect(bottom, all.join("\n")).toBeGreaterThan(top);
+  expect(bottom).toBeGreaterThan(top);
   return all.slice(top, bottom + 1);
 }
 
 /** Every line of a frame `width` wide: corners or bars at both ends, nothing past them. */
 function expectWellFramed(frame: string[], width: number) {
   for (const line of frame) {
-    expect(stringWidth(line), line).toBe(width);
-    expect(/^[╭│╰]/.test(line) && /[╮│╯]$/.test(line), line).toBe(true);
+    expect(stringWidth(line)).toBe(width);
+    expect(/^[╭│╰]/.test(line) && /[╮│╯]$/.test(line)).toBe(true);
   }
   for (const line of frame.slice(1, -1))
-    expect(
-      line.startsWith("│ ") || line === `│${" ".repeat(width - 2)}│`,
-      line,
-    ).toBe(true);
+    expect(line.startsWith("│ ") || line === `│${" ".repeat(width - 2)}│`).toBe(
+      true,
+    );
 }
 
 const scene = () => [
@@ -239,7 +235,7 @@ describe("frames in a group conversation", () => {
       words.lastIndexOf(ADA_COLOUR),
     );
     expect(stripVTControlCharacters(inner).trim()).toBe("ada says done");
-    // eslint-disable-next-line no-control-regex
+    // oxlint-disable-next-line no-control-regex
     expect(inner.replace(/^\u001B\[39m/, "")).not.toMatch(SGR);
   });
 
@@ -303,7 +299,7 @@ describe("narrow terminals", () => {
       await press(r, KEY.lineDown);
     const topWide = plainLines(r)[0]!;
     const named = /words \d+/.exec(topWide)?.[0];
-    expect(named, topWide).toBeDefined();
+    expect(named).toBeDefined();
     r.stdout.resize(39, 20);
     await settle();
     expect(plainLines(r).some((line) => line.startsWith("╭"))).toBe(false);
@@ -333,10 +329,9 @@ describe("the rows under the transcript on a short terminal", () => {
     );
     const screen = plainLines(r);
     expect(screen).toContain("⧗ waiting for its turn");
-    expect(
-      screen.some((line) => line.startsWith("Ada is replying")),
-      screen.join("\n"),
-    ).toBe(true);
+    expect(screen.some((line) => line.startsWith("Ada is replying"))).toBe(
+      true,
+    );
     expect(screen).toHaveLength(SHORT);
   });
 });

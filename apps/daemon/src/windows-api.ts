@@ -7,20 +7,18 @@
  * Each library is opened on first use, so this module loads anywhere. Every layout below is the
  * 64-bit one: there is no other Windows build.
  */
-import type { FFIFunction, Library, Pointer } from "bun:ffi";
+import type { FFIFunction, Library, Pointer, TypedArray } from "./bun-ffi";
 import { Buffer } from "node:buffer";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
 import process from "node:process";
 import {
   ptr as addressOf,
-  cc,
   dlopen,
   FFIType,
   read,
   toArrayBuffer,
-} from "bun:ffi";
+} from "./bun-ffi";
+import { win32ShimPaths } from "./win32-shim";
 
 const { i32, ptr, u32 } = FFIType;
 
@@ -29,8 +27,22 @@ const load = <T>(open: () => T): (() => T) => {
   return () => (opened ??= open());
 };
 
+/** Which library and name each function opened here is, for `pointerOf`. */
+const origins = new WeakMap<object, { dll: string; name: string }>();
+
+/** `dlopen`, remembering where each function came from. */
+function library<T extends Record<string, FFIFunction>>(
+  dll: string,
+  symbols: T,
+): Library<T> {
+  const opened = dlopen(dll, symbols);
+  for (const name of Object.keys(symbols))
+    origins.set(opened.symbols[name as keyof T], { dll, name });
+  return opened;
+}
+
 const advapi32 = load(() =>
-  dlopen("advapi32.dll", {
+  library("advapi32.dll", {
     ChangeServiceConfig2W: { args: [ptr, u32, ptr], returns: i32 },
     ChangeServiceConfigW: {
       args: [ptr, u32, u32, u32, ptr, ptr, ptr, ptr, ptr, ptr, ptr],
@@ -71,7 +83,7 @@ const advapi32 = load(() =>
 );
 
 const kernel32 = load(() =>
-  dlopen("kernel32.dll", {
+  library("kernel32.dll", {
     AssignProcessToJobObject: { args: [ptr, ptr], returns: i32 },
     CloseHandle: { args: [ptr], returns: i32 },
     CreateJobObjectW: { args: [ptr, ptr], returns: ptr },
@@ -80,8 +92,9 @@ const kernel32 = load(() =>
       returns: u32,
     },
     GetConsoleMode: { args: [ptr, ptr], returns: i32 },
-    GetCurrentProcess: { args: [], returns: ptr },
     GetLastError: { args: [], returns: u32 },
+    GetModuleHandleW: { args: [ptr], returns: ptr },
+    GetProcAddress: { args: [ptr, ptr], returns: ptr },
     GetStdHandle: { args: [i32], returns: ptr },
     LocalFree: { args: [ptr], returns: ptr },
     OpenProcess: { args: [u32, i32, u32], returns: ptr },
@@ -93,7 +106,7 @@ const kernel32 = load(() =>
 );
 
 const secur32 = load(() =>
-  dlopen("secur32.dll", {
+  library("secur32.dll", {
     GetUserNameExW: { args: [u32, ptr, ptr], returns: i32 },
   }),
 );
@@ -187,6 +200,12 @@ const JOB_LIMIT_FLAGS_OFFSET = 16;
 const PROCESS_SET_QUOTA = 0x100;
 const PROCESS_TERMINATE = 0x1;
 
+/**
+ * What `GetCurrentProcess` always returns, `(HANDLE)-1`: called through `xmas:ffi` it comes back
+ * as 2^64, a number no pointer argument takes.
+ */
+const CURRENT_PROCESS = -1;
+
 const STD_INPUT_HANDLE = -10;
 const ENABLE_ECHO_INPUT = 0x4;
 
@@ -207,56 +226,35 @@ function wideAt(address: number): string {
 const out = (): BigUint64Array => new BigUint64Array(1);
 const handleIn = (slot: BigUint64Array): number => Number(slot[0]);
 
-/**
- * Calls a Win32 function and reads its `GetLastError` in native code, at once. Read with a second
- * `bun:ffi` call it is not the call's: a garbage collection or a turn of the event loop in between
- * runs Windows calls of Bun's own on this thread, and those set it, mostly to 0 (#367). The error is
- * cleared first, so a 0 here means the call failed without saying why.
- *
- * What it can call: the shim passes every function 13 64-bit integer slots and takes a 64-bit
- * integer back. That is right for a function that takes at most 13 arguments, each an integer, a
- * handle or a pointer, and returns one of those, in the 64-bit Windows convention, where those go in
- * RCX, RDX, R8, R9 and then the stack, and the caller owns the stack. It is wrong for a function
- * that takes or returns a float or a double (those go in XMM registers, which the shim leaves
- * unset), takes a struct by value, or is variadic like `wsprintfW`: call those directly, and read
- * their errors some other way.
- */
-const SHIM = String.raw`
-typedef unsigned long long u64;
-typedef u64 (*win32_call)(u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64);
-static unsigned int (*get_last_error)(void);
-static void (*set_last_error)(unsigned int);
-
-void bind_errors(void *get, void *set) {
-  get_last_error = (unsigned int (*)(void))get;
-  set_last_error = (void (*)(unsigned int))set;
-}
-
-static u64 invoke(void *f, unsigned int *code, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5,
-                  u64 a6, u64 a7, u64 a8, u64 a9, u64 a10, u64 a11, u64 a12) {
-  set_last_error(0);
-  u64 result = ((win32_call)f)(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12);
-  *code = get_last_error();
-  return result;
-}
-
-void *call_pointer(void *f, unsigned int *code, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5,
-                   u64 a6, u64 a7, u64 a8, u64 a9, u64 a10, u64 a11, u64 a12) {
-  return (void *)invoke(f, code, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12);
-}
-
-int call_int(void *f, unsigned int *code, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5,
-             u64 a6, u64 a7, u64 a8, u64 a9, u64 a10, u64 a11, u64 a12) {
-  return (int)invoke(f, code, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12);
-}
-`;
-
-type Arg = number | Pointer | null | NodeJS.TypedArray;
+type Arg = number | Pointer | null | TypedArray;
 type Native = (...args: never[]) => unknown;
 
-/** Where a `dlopen`ed function is: Bun puts it on the function, and its types leave it out. */
-const pointerOf = (fn: Native): Pointer =>
-  (fn as unknown as { ptr: Pointer }).ptr;
+const addresses = new WeakMap<object, Pointer>();
+
+/**
+ * Where a function opened here is in memory, for the shim to call. Bun puts it on the function;
+ * `xmas:ffi` does not, so Windows is asked (`GetProcAddress`), once per function.
+ */
+function pointerOf(fn: Native): Pointer {
+  const given = (fn as unknown as { ptr?: Pointer | null }).ptr;
+  if (typeof given === "number" && given !== 0) return given;
+  let address = addresses.get(fn);
+  if (address === undefined) {
+    const origin = origins.get(fn);
+    if (origin === undefined)
+      throw new Error("a function not opened by windows-api.ts");
+    const { GetModuleHandleW, GetProcAddress } = kernel32().symbols;
+    const module = GetModuleHandleW(wide(origin.dll));
+    address = module === 0 ? 0 : GetProcAddress(module, ansi(origin.name));
+    if (address === 0) throw new Error(`no ${origin.name} in ${origin.dll}`);
+    addresses.set(fn, address);
+  }
+  return address;
+}
+
+/** A function's name as `GetProcAddress` takes it. */
+const ansi = (text: string): Uint8Array =>
+  new Uint8Array(Buffer.from(`${text}\0`, "latin1"));
 
 /** Every Win32 function here takes at most this many arguments: the rest are passed as 0. */
 const SHIM_ARGS = 13;
@@ -272,23 +270,23 @@ const SHIM_SYMBOLS = {
 type ShimSymbols = Library<typeof SHIM_SYMBOLS>["symbols"];
 
 /**
- * Set to 1 where a build must use the shim: a call then throws when it did not compile, instead of
+ * Set to 1 where a build must use the shim: a call then throws when it did not load, instead of
  * reading its code the old way. The Windows CI jobs set it, so a build that loses the shim fails
  * there rather than going back quietly to the codes #367 lost.
  */
 const REQUIRE_SHIM = "ETA_REQUIRE_WIN32_SHIM";
 
 /**
- * The shim, compiled by Bun's TinyCC, or why it was not. In the 64-bit Windows convention the
- * caller owns the arguments, so a function called with more than it takes ignores the rest.
+ * The shim, opened from its DLL, or why it was not. In the 64-bit Windows convention the caller owns
+ * the arguments, so a function called with more than it takes ignores the rest.
  */
 const shim = load((): { symbols: ShimSymbols } | { failed: string } => {
-  let dir: string | undefined;
   try {
-    dir = mkdtempSync(join(tmpdir(), "eta-ffi-"));
-    const source = join(dir, "last-error.c");
-    writeFileSync(source, SHIM);
-    const { symbols } = cc({ source, symbols: SHIM_SYMBOLS });
+    const paths = win32ShimPaths(import.meta.dirname);
+    const path = paths.find((candidate) => existsSync(candidate));
+    if (path === undefined)
+      throw new Error(`not found at ${paths.join(" or ")}`);
+    const { symbols } = dlopen(path, SHIM_SYMBOLS);
     const { GetLastError, SetLastError } = kernel32().symbols;
     symbols.bind_errors(pointerOf(GetLastError), pointerOf(SetLastError));
     return { symbols };
@@ -296,17 +294,9 @@ const shim = load((): { symbols: ShimSymbols } | { failed: string } => {
     const failed = error instanceof Error ? error.message : String(error);
     if (process.env[REQUIRE_SHIM] !== "1")
       console.warn(
-        `eta: the Windows error-code shim did not compile (${failed}): a failed Windows call's error code is read after it, and may come back as 0`,
+        `eta: the Windows error-code shim did not load (${failed}): a failed Windows call's error code is read after it, and may come back as 0`,
       );
     return { failed };
-  } finally {
-    if (dir !== undefined) {
-      try {
-        rmSync(dir, { recursive: true, force: true });
-      } catch {
-        // A file in the temporary folder.
-      }
-    }
   }
 });
 
@@ -318,27 +308,46 @@ interface Called {
 
 const codeSlot = new Uint32Array(1);
 
+/**
+ * Calls a Win32 function and reads its `GetLastError` in native code, at once, through the shim
+ * (`apps/daemon/native/last-error.c`, built ahead of time into a DLL: `./win32-shim.ts`). Read with
+ * a second FFI call it is not the call's: a garbage collection or a turn of the event loop in between
+ * runs Windows calls of Bun's own on this thread, and those set it, mostly to 0 (#367). The error is
+ * cleared first, so a 0 here means the call failed without saying why.
+ *
+ * What it can call: the shim passes every function 13 64-bit integer slots and takes a 64-bit
+ * integer back. That is right for a function that takes at most 13 arguments, each an integer, a
+ * handle or a pointer, and returns one of those, in the 64-bit Windows convention, where those go in
+ * RCX, RDX, R8, R9 and then the stack, and the caller owns the stack. It is wrong for a function
+ * that takes or returns a float or a double (those go in XMM registers, which the shim leaves
+ * unset), takes a struct by value, or is variadic like `wsprintfW`: call those directly, and read
+ * their errors some other way.
+ */
 function invoke(
   returns: "pointer" | "int",
   fn: Native,
   args: readonly Arg[],
 ): Called {
-  const compiled = shim();
-  if ("failed" in compiled) {
+  const loaded = shim();
+  if ("failed" in loaded) {
     if (process.env[REQUIRE_SHIM] === "1")
       throw new Error(
-        `the Windows error-code shim did not compile, and ${REQUIRE_SHIM}=1: ${compiled.failed}`,
+        `the Windows error-code shim did not load, and ${REQUIRE_SHIM}=1: ${loaded.failed}`,
       );
     const value = (fn as (...given: Arg[]) => number | null)(...args) ?? 0;
     return { value, code: lastCode() };
   }
-  const native = compiled.symbols;
-  const padded = [...args];
+  const native = loaded.symbols;
+  // A negative handle (CURRENT_PROCESS) goes as its 64 bits: `xmas:ffi` takes no negative number
+  // for a pointer.
+  const padded: (Arg | bigint)[] = args.map((arg) =>
+    typeof arg === "number" && arg < 0 ? BigInt.asUintN(64, BigInt(arg)) : arg,
+  );
   while (padded.length < SHIM_ARGS) padded.push(0);
   codeSlot[0] = 0;
   const call = returns === "pointer" ? native.call_pointer : native.call_int;
   const value =
-    (call as (...given: Arg[]) => number | null)(
+    (call as (...given: (Arg | bigint)[]) => number | null)(
       pointerOf(fn),
       codeSlot,
       ...padded,
@@ -391,17 +400,25 @@ function explainCode(code: number): string {
   return text === "" ? String(code) : `${code} (${text})`;
 }
 
-/** `CreateServiceW(io.eta.host) failed: 1072 ERROR_SERVICE_MARKED_FOR_DELETE` */
-export const callFailed = (
+/**
+ * `CreateServiceW(io.eta.host) failed: 1072 ERROR_SERVICE_MARKED_FOR_DELETE`. With
+ * ETA_WIN32_TRACE=1 each one is also written to stderr, the ones a caller expects and handles
+ * (a service that is not there) too: what Windows answered, when nothing else says.
+ */
+export function callFailed(
   call: string,
   code: number,
   subject?: string,
-): WindowsError =>
-  new WindowsError(
+): WindowsError {
+  const error = new WindowsError(
     `${call}${subject === undefined ? "" : `(${subject})`} failed: ${explainCode(code)}`,
     code,
     call,
   );
+  if (process.env.ETA_WIN32_TRACE === "1")
+    console.error(`eta: ${error.message}`);
+  return error;
+}
 
 function fail(call: string, code: number, subject?: string): never {
   throw callFailed(call, code, subject);
@@ -596,7 +613,7 @@ export function stopService(name: string): void {
 
 /** The account running this, as Windows names it to a service, and its SID. */
 export function currentUser(): { account: string; sid: string } {
-  const { CloseHandle, GetCurrentProcess } = kernel32().symbols;
+  const { CloseHandle } = kernel32().symbols;
   const { ConvertSidToStringSidW, GetTokenInformation, OpenProcessToken } =
     advapi32().symbols;
   const size = new Uint32Array([256]);
@@ -617,7 +634,7 @@ export function currentUser(): { account: string; sid: string } {
     "OpenProcessToken",
     undefined,
     OpenProcessToken,
-    GetCurrentProcess() as number,
+    CURRENT_PROCESS,
     TOKEN_QUERY,
     token,
   );
@@ -651,14 +668,14 @@ export function currentUser(): { account: string; sid: string } {
 }
 
 export function isElevated(): boolean {
-  const { CloseHandle, GetCurrentProcess } = kernel32().symbols;
+  const { CloseHandle } = kernel32().symbols;
   const { GetTokenInformation, OpenProcessToken } = advapi32().symbols;
   const token = out();
   succeed(
     "OpenProcessToken",
     undefined,
     OpenProcessToken,
-    GetCurrentProcess() as number,
+    CURRENT_PROCESS,
     TOKEN_QUERY,
     token,
   );

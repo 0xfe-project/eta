@@ -18,14 +18,21 @@
  * the window stays where it is, and the page's own upgrade screen waits for the host to come back
  * at the address it knows, then reloads.
  */
-import type { Subprocess } from "bun";
+import type { ChildProcess } from "node:child_process";
+import type { IncomingHttpHeaders } from "node:http";
+import type { AddressInfo } from "node:net";
+import type { ProcessEnv } from "node:process";
 import { Buffer } from "node:buffer";
+import { spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { copyFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { connect } from "node:net";
 import { join } from "node:path";
 import process from "node:process";
+import { StringDecoder } from "node:string_decoder";
+import { setTimeout as sleep } from "node:timers/promises";
 
 /** What `ETA_DESKTOP_SERVICE` and its token are called in the host's environment. */
 export const SERVICE_ENV = "ETA_DESKTOP_SERVICE";
@@ -42,7 +49,7 @@ export interface LocalHostOptions {
   /** What runs the host, flags included, without `--port`. */
   command: string[];
   cwd: string;
-  env: NodeJS.ProcessEnv;
+  env: ProcessEnv;
   /** Named to the host as `ETA_DESKTOP_SUMMARY`: it is how the host knows this app runs it. */
   summary: string;
   /** Told when the host says its migrations run, before it is ready. */
@@ -59,15 +66,33 @@ export interface HostState {
   pid: number;
 }
 
+interface ManagedChild {
+  readonly process: ChildProcess;
+  readonly exited: Promise<void>;
+}
+
+function trackChild(child: ChildProcess): ManagedChild {
+  const exited = new Promise<void>((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve();
+      return;
+    }
+    child.once("exit", () => resolve());
+    child.once("error", () => resolve());
+  });
+  return { process: child, exited };
+}
+
 /**
  * A process stopped the polite way: a signal, or on Windows a line on its stop pipe. Killed after
  * `graceMs`; without it, waited for as long as it takes.
  */
 async function stopProcess(
-  child: Subprocess,
+  managed: ManagedChild,
   pipe: string | undefined,
   graceMs?: number,
 ): Promise<void> {
+  const child = managed.process;
   if (child.exitCode !== null || child.signalCode !== null) return;
   if (pipe === undefined) child.kill("SIGTERM");
   else
@@ -81,15 +106,34 @@ async function stopProcess(
       });
     });
   if (graceMs === undefined) {
-    await child.exited;
+    await managed.exited;
     return;
   }
-  const gaveUp = new Promise((resolve) =>
-    setTimeout(resolve, graceMs, "timeout"),
-  );
-  if ((await Promise.race([child.exited, gaveUp])) === "timeout") {
-    child.kill("SIGKILL");
-    await child.exited;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const deadline = Date.now() + graceMs;
+  const gaveUp = new Promise<"timeout">((resolve) => {
+    timer = setInterval(() => {
+      if (Date.now() < deadline) return;
+      clearInterval(timer);
+      resolve("timeout");
+    }, 50);
+  });
+  const outcome = await Promise.race([
+    managed.exited.then(() => "exited" as const),
+    gaveUp,
+  ]);
+  clearInterval(timer);
+  if (
+    outcome === "timeout" &&
+    child.exitCode === null &&
+    child.signalCode === null
+  ) {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // Child may already have exited before the exit event settled.
+    }
+    await managed.exited;
   }
 }
 
@@ -110,7 +154,7 @@ function isMigrating(line: string): boolean {
 
 export class LocalHost {
   readonly #options: LocalHostOptions;
-  #child: Subprocess | undefined;
+  #child: ManagedChild | undefined;
   #pipe: string | undefined;
   #stopping = false;
   #port = 0;
@@ -130,12 +174,14 @@ export class LocalHost {
   /** Start it on the port it had, any free one the first time. */
   async spawn(): Promise<void> {
     const { command, cwd, env, summary } = this.#options;
+    const [program, ...args] = command;
+    if (program === undefined) throw new Error("missing host command");
     await rm(summary, { force: true });
     this.#pipe = stopPipe();
     this.#stopping = false;
     this.#readyLine = "";
     this.#migratingSince = undefined;
-    const child = Bun.spawn([...command, "--port", String(this.#port)], {
+    const child = spawn(program, [...args, "--port", String(this.#port)], {
       cwd,
       env: {
         ...env,
@@ -144,24 +190,17 @@ export class LocalHost {
         ETA_HOST_PHASES: "1",
         ...(this.#pipe === undefined ? {} : { ETA_STOP_PIPE: this.#pipe }),
       },
-      stdout: "pipe",
-      stderr: "inherit",
+      stdio: ["ignore", "pipe", "inherit"],
     });
-    this.#child = child;
-    void this.#readOutput(child, child.stdout).catch(() => {});
-  }
-
-  async #readOutput(child: Subprocess, stream: ReadableStream<Uint8Array>) {
-    const reader = stream.getReader();
-    const decoder = new TextDecoder();
+    const managed = trackChild(child);
+    this.#child = managed;
+    const decoder = new StringDecoder("utf8");
     let buffer = "";
-    while (this.#child === child) {
-      const { value, done } = await reader.read();
-      if (done) return;
-      const text = decoder.decode(value, { stream: true });
+    const pushText = (text: string): void => {
+      if (this.#child !== managed || text === "") return;
       if (this.#readyLine) {
         process.stdout.write(text);
-        continue;
+        return;
       }
       buffer += text;
       // Before the ready line the host may say that its migrations run.
@@ -181,7 +220,13 @@ export class LocalHost {
         process.stdout.write(buffer);
         break;
       }
-    }
+    };
+    child.stdout.on("data", (chunk: Buffer | string) => {
+      pushText(typeof chunk === "string" ? chunk : decoder.write(chunk));
+    });
+    child.stdout.once("end", () => {
+      pushText(decoder.end());
+    });
   }
 
   /** The port it bound, once it has said; an error if it exited or took too long first. */
@@ -199,9 +244,9 @@ export class LocalHost {
         this.#port = port;
         return port;
       }
-      if (child.exitCode !== null)
+      if (child.process.exitCode !== null || child.process.signalCode !== null)
         throw new Error(
-          `the host exited with ${String(child.exitCode)} before it was ready`,
+          `the host exited with ${String(child.process.exitCode ?? child.process.signalCode)} before it was ready`,
         );
       const migrating = this.#migratingSince;
       if (
@@ -214,7 +259,7 @@ export class LocalHost {
             ? `the host was not ready after ${readyMs / 1000}s`
             : "the host's migrations did not end in time",
         );
-      await Bun.sleep(100);
+      await sleep(100);
     }
   }
 
@@ -229,11 +274,12 @@ export class LocalHost {
   state(): HostState {
     const child = this.#child;
     if (child === undefined) return { running: false, crashed: false, pid: 0 };
-    const exited = child.exitCode !== null || child.signalCode !== null;
+    const exited =
+      child.process.exitCode !== null || child.process.signalCode !== null;
     return {
       running: !exited,
       crashed: exited && !this.#stopping,
-      pid: child.pid,
+      pid: child.process.pid ?? 0,
     };
   }
 }
@@ -257,7 +303,7 @@ export interface ServiceServerOptions {
   /** Where a job's copy of the program goes on Windows. */
   dir: string;
   /** The environment a job starts from; what the host passes along goes over it. */
-  env: NodeJS.ProcessEnv;
+  env: ProcessEnv;
 }
 
 export interface ServiceServer {
@@ -272,7 +318,7 @@ export interface ServiceServer {
 
 interface Job {
   name: string;
-  child: Subprocess;
+  child: ManagedChild;
   pipe: string | undefined;
 }
 
@@ -284,9 +330,9 @@ const stringRecord = (value: unknown): value is Record<string, string> =>
   value !== null &&
   Object.values(value).every((item) => typeof item === "string");
 
-export function startServiceServer(
+export async function startServiceServer(
   options: ServiceServerOptions,
-): ServiceServer {
+): Promise<ServiceServer> {
   const { host, program } = options;
   const token = randomBytes(24).toString("base64url");
   const expected = Buffer.from(token);
@@ -296,8 +342,8 @@ export function startServiceServer(
 
   const jobRunning = (): boolean =>
     job !== undefined &&
-    job.child.exitCode === null &&
-    job.child.signalCode === null;
+    job.child.process.exitCode === null &&
+    job.child.process.signalCode === null;
 
   const endJob = async (): Promise<void> => {
     if (job === undefined) return;
@@ -333,7 +379,7 @@ export function startServiceServer(
       await copyFile(file, run);
     }
     const pipe = stopPipe();
-    const child = Bun.spawn([run, subcommand, ...rest], {
+    const child = spawn(run, [subcommand, ...rest], {
       env: {
         ...options.env,
         ...env,
@@ -341,63 +387,113 @@ export function startServiceServer(
         [SERVICE_TOKEN_ENV]: token,
         ...(pipe === undefined ? {} : { ETA_STOP_PIPE: pipe }),
       },
-      stdin: "ignore",
-      stdout: "inherit",
-      stderr: "inherit",
+      stdio: ["ignore", "inherit", "inherit"],
     });
-    job = { name, child, pipe };
-    if (run !== file) void child.exited.then(() => rm(run, { force: true }));
+    const managed = trackChild(child);
+    job = { name, child: managed, pipe };
+    if (run !== file) void managed.exited.then(() => rm(run, { force: true }));
     return json({ ok: true });
   }
 
-  const server = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    // Stopping the host waits for it to close, which can be longer than Bun's default 10s.
-    idleTimeout: 120,
-    async fetch(request) {
-      const supplied = Buffer.from(
-        request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "",
-      );
-      if (
-        supplied.length !== expected.length ||
-        !timingSafeEqual(supplied, expected)
-      )
-        return new Response("authentication_failed", { status: 401 });
-      // A page cannot send that header across origins without asking first, and nothing here
-      // answers the asking; this is for the host and its job, never for a page.
-      if (request.headers.get("origin") !== null)
-        return new Response("origin_denied", { status: 403 });
+  async function handleRequest(request: Request): Promise<Response> {
+    const supplied = Buffer.from(
+      request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "",
+    );
+    if (
+      supplied.length !== expected.length ||
+      !timingSafeEqual(supplied, expected)
+    )
+      return new Response("authentication_failed", { status: 401 });
+    // A page cannot send that header across origins without asking first, and nothing here
+    // answers the asking; this is for the host and its job, never for a page.
+    if (request.headers.get("origin") !== null)
+      return new Response("origin_denied", { status: 403 });
 
-      const { pathname } = new URL(request.url);
-      if (request.method === "GET" && pathname === "/service")
-        return json({ program, port: host.port, ...host.state() });
-      if (request.method !== "POST")
-        return new Response("not_found", { status: 404 });
-      const body: unknown = await request.json().catch(() => undefined);
-      switch (pathname) {
-        case "/service/stop":
-          await host.stop();
-          return json({ ok: true });
-        case "/service/start":
-          if (host.state().running) return json({ ok: true });
-          await host.spawn();
-          return json({ ok: true });
-        case "/worker/start":
-          return await startJob(body);
-        case "/worker/stop": {
-          const { name } = (body ?? {}) as { name?: unknown };
-          if (job !== undefined && job.name === name && jobRunning())
-            void endJob();
-          return json({ ok: true });
-        }
-        default:
-          return new Response("not_found", { status: 404 });
+    const { pathname } = new URL(request.url);
+    if (request.method === "GET" && pathname === "/service")
+      return json({ program, port: host.port, ...host.state() });
+    if (request.method !== "POST")
+      return new Response("not_found", { status: 404 });
+    const body: unknown = await request.json().catch(() => undefined);
+    switch (pathname) {
+      case "/service/stop":
+        await host.stop();
+        return json({ ok: true });
+      case "/service/start":
+        if (host.state().running) return json({ ok: true });
+        await host.spawn();
+        return json({ ok: true });
+      case "/worker/start":
+        return await startJob(body);
+      case "/worker/stop": {
+        const { name } = (body ?? {}) as { name?: unknown };
+        if (job !== undefined && job.name === name && jobRunning())
+          void endJob();
+        return json({ ok: true });
       }
-    },
-  });
+      default:
+        return new Response("not_found", { status: 404 });
+    }
+  }
 
-  address = server.url.origin;
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer | string) => {
+      chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+    });
+    req.once("end", () => {
+      const controller = new AbortController();
+      res.once("close", () => {
+        if (!res.writableEnded) controller.abort();
+      });
+      void (async () => {
+        const rawBody = Buffer.concat(chunks);
+        const method = req.method ?? "GET";
+        const hostHeader =
+          req.headers.host ?? address.replace(/^http:\/\//, "");
+        const url = `http://${hostHeader}${req.url ?? "/"}`;
+        const headers = new Headers();
+        for (const [key, val] of Object.entries(
+          req.headers as IncomingHttpHeaders,
+        )) {
+          if (val === undefined) continue;
+          if (Array.isArray(val)) {
+            for (const item of val) headers.append(key, item);
+          } else {
+            headers.set(key, val);
+          }
+        }
+        const canHaveBody = method !== "GET" && method !== "HEAD";
+        const request = new Request(url, {
+          method,
+          headers,
+          signal: controller.signal,
+          ...(canHaveBody && rawBody.byteLength > 0 ? { body: rawBody } : {}),
+        });
+        const response = await handleRequest(request);
+        if (controller.signal.aborted) return;
+        const outHeaders: Record<string, string | string[]> = {};
+        response.headers.forEach((value, key) => {
+          outHeaders[key] = value;
+        });
+        const cookies = response.headers.getSetCookie?.() ?? [];
+        if (cookies.length > 0) outHeaders["set-cookie"] = cookies;
+        res.writeHead(response.status, outHeaders);
+        const body = Buffer.from(await response.arrayBuffer());
+        res.end(body);
+      })().catch((error) => {
+        if (res.writableEnded) return;
+        if (!res.headersSent) res.writeHead(500);
+        res.end(error instanceof Error ? error.message : String(error));
+      });
+    });
+  });
+  // Stopping the host waits for it to close, which can be longer than a short default timeout.
+  server.requestTimeout = 120_000;
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  address = `http://127.0.0.1:${String(port)}`;
   return {
     env: { [SERVICE_ENV]: address, [SERVICE_TOKEN_ENV]: token },
     busy: jobRunning,
@@ -405,7 +501,8 @@ export function startServiceServer(
       if (jobRunning()) await endJob();
     },
     close: () => {
-      void server.stop(true);
+      server.closeAllConnections();
+      server.close();
     },
   };
 }

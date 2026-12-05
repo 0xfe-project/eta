@@ -364,7 +364,7 @@ export function createFileSaver() {
           return { path: "", name, downloads: false, outside: folder.shown };
       } else {
         // NSH exposes the storage directory on the VM global.
-        // eslint-disable-next-line node/prefer-global/process
+        // oxlint-disable-next-line node/prefer-global/process
         const dataDir = globalThis.process?.dataDir;
         if (!dataDir)
           throw new Error("No local file destination is available.");

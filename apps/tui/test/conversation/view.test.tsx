@@ -4,6 +4,7 @@
  * waiting their turn, the reply status line, and the tab's title and status mark.
  * Sending, stopping and the commands run against a real host in `view-host.test.tsx`.
  */
+import "../ui-support/force-color";
 import type {
   AgentView,
   ConversationInfo,
@@ -13,16 +14,12 @@ import type {
 } from "@eta/client-contracts";
 import type { KeyBinding } from "../../src/config/types";
 import type { WireClient, WireState } from "../../src/connection/types";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { createStore } from "zustand/vanilla";
 import { CONVERSATION_VIEW } from "../../src/ext/conversation/kind";
 import { renderApp } from "../ui-support/app";
 import { testConfig } from "../ui-support/config";
 import { flush, KEYS, plain } from "../ui-support/render";
-
-vi.hoisted(() => {
-  globalThis.process.env.FORCE_COLOR = "3";
-});
 
 const open: { unmount: () => void }[] = [];
 afterEach(() => {
@@ -382,12 +379,12 @@ describe("tab label", () => {
     expect(frameLines(r).at(-1)).not.toContain(`1:${ID.slice(0, 9)}`);
   });
 
-  it.each([
+  it.each<[MemberView["status"][], string]>([
     [["waiting_for_input", "working"], "!"],
     [["idle", "working"], "●"],
     [["queued"], "●"],
     [["stopping"], "●"],
-  ] as const)("with members %j it marks the tab %s", async (statuses, mark) => {
+  ])("with members %j it marks the tab %s", async (statuses, mark) => {
     const participants = statuses.map((status, i) => member(`a${i}`, status));
     const { r } = await show({ list: [summary({ participants })] });
     expect(frameLines(r).at(-1)).toContain(`1:Release notes ${mark}`);

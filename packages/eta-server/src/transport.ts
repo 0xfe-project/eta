@@ -40,6 +40,7 @@ import type { DispatchOutcome, OpContext } from "./registry";
 import type { WireService } from "./wire-service";
 import { decodeClientFrame, encodeFrame } from "@eta/client-wire-proto";
 import { UnknownOpError } from "./registry";
+import { serve } from "xmas:server";
 
 /** What one connected client looks like to this file. */
 export interface Socket {
@@ -380,7 +381,7 @@ export function serveWire(
   );
   const peers = new Map<number, EndpointConnection>();
 
-  const server = Bun.serve<{
+  const server = serve<{
     socketId: number;
     openedAt?: number;
     endpoint?: { path: string; context: unknown };
@@ -460,7 +461,11 @@ export function serveWire(
         if (connection === undefined) return;
         await connection.handle(text);
       },
-      close(raw, code, reason) {
+      // Xmas.JS hands the close handler the socket alone; code and reason are taken when given,
+      // else 1005: no status was received.
+      close(raw, ...said: unknown[]) {
+        const code = typeof said[0] === "number" ? said[0] : 1005;
+        const reason = typeof said[1] === "string" ? said[1] : "";
         const id = raw.data.socketId;
         const peer = peers.get(id);
         if (peer !== undefined) {

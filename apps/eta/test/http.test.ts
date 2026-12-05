@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { connect as dial } from "node:net";
 import { join } from "node:path";
 import { brotliCompressSync, gunzipSync, gzipSync } from "node:zlib";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { embedResources, resource, resourceNames } from "../src/resources";
 import { connect } from "./support/client";
 import { fakeWeb, testHost } from "./support/host";
@@ -232,7 +232,7 @@ describe("/up and /version", () => {
     expect(first.headers.get("cache-control")).toBe("no-store");
 
     // A rebuild under a running host is visible without a restart.
-    await Bun.write(`${dir}/BUILD`, "build-two\n");
+    await writeFile(`${dir}/BUILD`, "build-two\n");
     expect(await (await fetch(url)).text()).toBe("build-two");
   });
 

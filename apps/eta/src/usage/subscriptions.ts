@@ -223,15 +223,13 @@ export class Subscriptions {
             const key = sameAccountKey(card);
             return key === undefined || !readAccounts.has(key);
           })
-          .map(
-            (card): UsageSubscription => ({
-              ...card,
-              id: `${machine.id}:${card.runtime}`,
-              machines: [{ id: machine.id, name: machine.name }],
-              state: "offline",
-              windows: [],
-            }),
-          ),
+          .map((card): UsageSubscription => ({
+            ...card,
+            id: `${machine.id}:${card.runtime}`,
+            machines: [{ id: machine.id, name: machine.name }],
+            state: "offline",
+            windows: [],
+          })),
       );
     const subscriptions = byAccount([...read, ...away]);
     const times = subscriptions.map((card) => card.observedAt).sort();

@@ -1,5 +1,5 @@
 import type { SearchArgs, SearchResult } from "@eta/client-contracts";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { Clock } from "./clock";
 import type { SearchThread, WorkerData, WorkerReport } from "./protocol";
 import type { IndexOpener } from "./reader";
@@ -41,14 +41,19 @@ export interface SearchServiceOptions {
   openIndex?: IndexOpener;
 }
 
+/**
+ * Xmas.JS (through v0.10.0-rc.6) has one realm per runtime, so this throws there: the service
+ * warns and retries with its backoff, and the index stays empty (search answers from nothing).
+ */
 function spawnWorker(data: WorkerData): SearchThread {
   const entry = workerUrl("search");
+  // xmas-types' Worker declares no `on`/`postMessage`/`terminate`; node's has them.
   return new Worker(
     entry === undefined
       ? new URL("./worker.ts", import.meta.url)
       : new URL(entry),
     { workerData: data },
-  );
+  ) as unknown as SearchThread;
 }
 
 export class SearchService {

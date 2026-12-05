@@ -15,24 +15,27 @@ import type {
 import type { DaemonBuilds } from "../src/machines/builds";
 import type { SshRunner } from "../src/machines/install";
 import { Buffer } from "node:buffer";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
+import { gzipSync } from "node:zlib";
 import { enroll } from "@eta/daemon";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { defaultBuilds } from "../src/machines/builds";
 import { embedResources } from "../src/resources";
 import { until } from "./support/client";
 import { approve, machineView, startDaemon } from "./support/daemon";
 import { tempDir } from "./support/host";
+import { startTestServer } from "./support/http-server";
 import { world } from "./support/world";
 
 const PLATFORM = `${process.platform}-${process.arch}`;
 const FILE = `eta-daemon-${PLATFORM}`;
 /** A daemon that writes down how it was called, beside itself. */
 const BUILD = `#!/bin/sh\necho "$@" >> "$(dirname "$0")/calls"\n`;
-const PACKED = Bun.gzipSync(Buffer.from(BUILD));
+const PACKED = gzipSync(Buffer.from(BUILD));
 const sha256 = (bytes: Uint8Array | string): string =>
   createHash("sha256").update(bytes).digest("hex");
 
@@ -43,27 +46,23 @@ afterEach(async () => {
 });
 
 /** A release server with one release, `v2`, and the files given; `asked` is every path fetched. */
-function release(
+async function release(
   files: Record<string, Uint8Array> = { [`${FILE}.gz`]: PACKED },
 ) {
   const asked: { path: string; authorization: string | null }[] = [];
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    fetch(request) {
-      const { pathname } = new URL(request.url);
-      asked.push({
-        path: pathname,
-        authorization: request.headers.get("authorization"),
-      });
-      const name = /^\/repos\/o\/r\/releases\/download\/v2\/(.+)$/.exec(
-        pathname,
-      )?.[1];
-      const file = name === undefined ? undefined : files[name];
-      return file === undefined
-        ? new Response("Not Found", { status: 404 })
-        : new Response(file);
-    },
+  const server = await startTestServer((request) => {
+    const { pathname } = new URL(request.url);
+    asked.push({
+      path: pathname,
+      authorization: request.headers.get("authorization"),
+    });
+    const name = /^\/repos\/o\/r\/releases\/download\/v2\/(.+)$/.exec(
+      pathname,
+    )?.[1];
+    const file = name === undefined ? undefined : files[name];
+    return file === undefined
+      ? new Response("Not Found", { status: 404 })
+      : new Response(Buffer.from(file));
   });
   servers.push(server);
   return { upstream: `http://127.0.0.1:${server.port}/repos/o/r`, asked };
@@ -109,17 +108,29 @@ async function install(base: string, code: string) {
   const script = await (
     await fetch(`${base}/machines/install.sh?code=${code}`)
   ).text();
-  const child = Bun.spawn(["sh"], {
-    stdin: new Blob([script]),
-    stdout: "pipe",
-    stderr: "pipe",
-    env: { PATH: process.env.PATH ?? "", HOME: home },
+  const { stdout, stderr, exit } = await new Promise<{
+    stdout: string;
+    stderr: string;
+    exit: number;
+  }>((resolve, reject) => {
+    const child = spawn("sh", [], {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: { PATH: process.env.PATH ?? "", HOME: home },
+    });
+    let out = "";
+    let err = "";
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      out += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    });
+    child.stderr?.on("data", (chunk: Buffer | string) => {
+      err += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    });
+    child.on("error", reject);
+    child.on("close", (code) =>
+      resolve({ stdout: out, stderr: err, exit: code ?? 1 }),
+    );
+    child.stdin?.end(script);
   });
-  const [stdout, stderr, exit] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
   return { home, exit, stdout, stderr, daemon: join(home, ".eta", "bin") };
 }
 
@@ -211,7 +222,7 @@ describe.skipIf(process.platform === "win32")(
   "the install script of a released host",
   () => {
     it("has the machine download the daemon from the release, check it and install it", async () => {
-      const { upstream, asked } = release();
+      const { upstream, asked } = await release();
       const { w } = await releasedHost(upstream);
       const { base, code } = await codeFor(w);
 
@@ -251,7 +262,7 @@ describe.skipIf(process.platform === "win32")(
     });
 
     it("stops at a file that is not the one the host was built with, and installs nothing", async () => {
-      const { upstream } = release();
+      const { upstream } = await release();
       const { w } = await releasedHost(upstream, {
         asset: { sha256: "0".repeat(64), size: PACKED.length },
       });
@@ -266,7 +277,7 @@ describe.skipIf(process.platform === "win32")(
     });
 
     it("says which machine could not download which address when the release has no such file", async () => {
-      const { upstream } = release({});
+      const { upstream } = await release({});
       const { w } = await releasedHost(upstream);
       const { base, code } = await codeFor(w);
       const done = await install(base, code);
@@ -284,7 +295,7 @@ describe.skipIf(process.platform === "win32")(
 
 describe("a daemon on another build than a released host's", () => {
   it("is told the release's file, to fetch itself", async () => {
-    const { upstream } = release();
+    const { upstream } = await release();
     const { w } = await releasedHost(upstream);
     const asked: DaemonServiceParams["upgrade"][] = [];
     const daemon = await startDaemon(w.host, w.client, {
@@ -315,7 +326,7 @@ describe("a daemon on another build than a released host's", () => {
   });
 
   it("that is too old to be told an address still gets the build from the host, which fetches it once", async () => {
-    const { upstream, asked } = release();
+    const { upstream, asked } = await release();
     const { w, dataDir } = await releasedHost(upstream);
     const daemon = await startDaemon(w.host, w.client);
     await approve(w.client, daemon);
@@ -337,7 +348,7 @@ describe("a daemon on another build than a released host's", () => {
   });
 
   it("that asks the host is told why, when the host cannot fetch the build either", async () => {
-    const { upstream } = release({});
+    const { upstream } = await release({});
     const { w } = await releasedHost(upstream);
     const daemon = await startDaemon(w.host, w.client, {
       node: {
@@ -371,7 +382,7 @@ describe.skipIf(process.platform === "win32")(
   "installing over SSH from a released host",
   () => {
     it("has the computer download the daemon itself, and sends it nothing", async () => {
-      const { upstream } = release();
+      const { upstream } = await release();
       const scripts: string[] = [];
       const inputs: (Blob | undefined)[] = [];
       const remoteDir = await tempDir("eta-remote-daemon-");

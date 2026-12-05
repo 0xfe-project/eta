@@ -9,7 +9,7 @@ import type {
   MachineView,
 } from "@eta/client-contracts";
 import type { HostRendered } from "../ext-support/render-with-host";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import model from "../../src/ext/model";
 import { dataDirWith, hostAgents } from "../ext-support/host-data";
 import { recordCalls } from "../ext-support/host-wire";

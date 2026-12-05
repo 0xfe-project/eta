@@ -91,7 +91,7 @@ async function waitForIdle(
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (!runner.running && kernel.inboxDepth === 0) return;
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 50));
   }
 }
 
@@ -180,7 +180,7 @@ export async function runSmokeScenario(
   await waitForIdle(runner, kernel, options.timeoutMs);
   // The pump stops the loop between runs; the events above already settled it.
   if (!ended) {
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 250));
   }
   if (!events.includes("tool:end")) {
     kernel.inject({
@@ -189,7 +189,7 @@ export async function runSmokeScenario(
       timestamp: Date.now(),
     });
     await waitForIdle(runner, kernel, options.timeoutMs);
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 250));
   }
   const firstAnswer = textsOf(runner.getTranscript() as never);
 

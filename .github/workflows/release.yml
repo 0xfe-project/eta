@@ -90,6 +90,12 @@ jobs:
         with:
           bun-version-file: package.json
 
+      - uses: 0xfe-project/setup-xmas@v1
+        with:
+          xmas-version-file: .xmas-version
+          variant: libc
+          cache: false
+
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run --cwd apps/daemon build:release
 
@@ -162,6 +168,11 @@ jobs:
       - uses: ./.github/actions/setup-nsh
         with:
           wasm-bindgen: 0.2.129
+      - uses: 0xfe-project/setup-xmas@v1
+        with:
+          xmas-version-file: .xmas-version
+          variant: libc
+          cache: false
       # nsh-directories is compiled to wasm for the page. zstd-sys under it compiles C for wasm,
       # which takes LLVM's clang and llvm-ar: Apple's clang has no wasm backend, and Ubuntu 24.04
       # names llvm-ar by version.

@@ -1,3 +1,4 @@
+import { unrefTimer } from "../timers";
 import type {
   ArtifactRef,
   BoardTaskDetail,
@@ -347,7 +348,7 @@ export class TaskRunner implements TaskRuns {
       live.stopped = "closing";
       live.handle?.abort();
     }
-    await Promise.allSettled([...this.#work]);
+    await Promise.allSettled(this.#work);
   }
 
   /** Runs the last process left going cannot be going: they end, failed. Before anything starts. */
@@ -488,7 +489,7 @@ export class TaskRunner implements TaskRuns {
   ): void {
     if (task.worktreePath === null || task.projectId === null) return;
     if (this.active(task.id) && attempt < 12) {
-      setTimeout(() => this.release(task, attempt + 1), 5000).unref();
+      unrefTimer(setTimeout(() => this.release(task, attempt + 1), 5000));
       return;
     }
     const project = this.#deps.projects.get(task.projectId);
@@ -1677,7 +1678,7 @@ export class TaskRunner implements TaskRuns {
     const schedule = (delay: number): void => {
       if (stopped) return;
       timer = setTimeout(() => void look(), delay);
-      timer.unref?.();
+      unrefTimer(timer);
     };
     look = async (): Promise<void> => {
       if (stopped) return;

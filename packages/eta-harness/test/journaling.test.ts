@@ -15,7 +15,7 @@ import { Kernel, kernelEmit, kernelOn, Runner } from "@eta/core";
 import { SessionLog } from "@eta/core/session";
 import { MemoryStorage } from "@eta/core/storage";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { JournalingService } from "../src/index";
 import { journaledKernel } from "../src/testing";
 
@@ -212,7 +212,7 @@ describe("commit discipline", () => {
     const commit = inner.commit.bind(inner);
     storage.commit = async (writes: StorageWrite[]) => {
       // A slow commit must not let a later one land first.
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await new Promise<void>((resolve) => setTimeout(() => resolve(), 5));
       for (const write of writes) {
         if (write.kind === "entry") committed.push(write.entry.id);
       }

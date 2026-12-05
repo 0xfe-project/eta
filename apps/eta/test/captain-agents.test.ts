@@ -21,7 +21,7 @@ import type { World } from "./support/world";
 import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { captainProposalOf, isCaptainOutcome } from "@eta/client-contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { agentHome } from "../src/agents/store";
 import { availableModels } from "../src/captain/tools";
 import { until } from "./support/client";
@@ -424,10 +424,9 @@ describe("what a proposal is refused for", () => {
     ];
     // Every case gets a name of its own, so only the name cases are about the name.
     for (const [fields, reason] of refused)
-      await expect(
-        propose({ name: "Another", ...fields }),
-        JSON.stringify(fields),
-      ).rejects.toThrow(reason);
+      await expect(propose({ name: "Another", ...fields })).rejects.toThrow(
+        reason,
+      );
     expect(counts(w)).toEqual(start);
     expect(w.host.product.captain.store.operations()).toEqual([]);
     // Not even a card: a refused proposal is not recorded at all.

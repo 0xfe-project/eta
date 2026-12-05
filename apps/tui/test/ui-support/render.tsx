@@ -3,6 +3,7 @@
  * `ink-testing-library` fixes the width at 100 columns and has no height; the splash and the
  * tab bar need both.
  */
+import type { ReadStream, WriteStream } from "node:process";
 import type { ReactElement } from "react";
 import { EventEmitter } from "node:events";
 import { stripVTControlCharacters } from "node:util";
@@ -101,9 +102,9 @@ export function renderInk(
   const stderr = new MemoryStdout(100, 30);
   const stdin = new MemoryStdin();
   const instance = inkRender(tree, {
-    stdout: stdout as unknown as NodeJS.WriteStream,
-    stderr: stderr as unknown as NodeJS.WriteStream,
-    stdin: stdin as unknown as NodeJS.ReadStream,
+    stdout: stdout as unknown as WriteStream,
+    stderr: stderr as unknown as WriteStream,
+    stdin: stdin as unknown as ReadStream,
     debug: true,
     exitOnCtrlC: false,
     patchConsole: false,

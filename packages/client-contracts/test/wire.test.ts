@@ -5,8 +5,74 @@
  */
 import type { ClientFrame } from "@eta/client-wire-proto";
 import type { WireSocketEvents, WireState } from "../src/wire";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import { initialWireState, Wire, WireError } from "../src/wire";
+
+function createFakeTimers() {
+  let now = 0;
+  let nextId = 1_000_000;
+  const timers = new Map<number, { at: number; fn: () => void }>();
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+
+  const install = (): void => {
+    now = 0;
+    timers.clear();
+    globalThis.setTimeout = ((
+      callback: (...args: unknown[]) => void,
+      delay = 0,
+      ...args: unknown[]
+    ): number => {
+      // xmas:test schedules its per-test 5000ms timeout via globalThis.setTimeout from `<input>`.
+      const frames = (new Error().stack ?? "")
+        .split("\n")
+        .filter((line) => line.includes("at "));
+      if (frames[1]?.includes("(<input>:")) {
+        return realSetTimeout(callback, delay, ...args);
+      }
+      const id = nextId++;
+      const ms = Math.max(0, Number(delay) || 0);
+      timers.set(id, { at: now + ms, fn: () => callback(...args) });
+      return id;
+    }) as typeof setTimeout;
+    globalThis.clearTimeout = ((handle?: number | null): void => {
+      if (handle === undefined || handle === null) return;
+      if (!timers.delete(handle)) realClearTimeout(handle);
+    }) as typeof clearTimeout;
+  };
+
+  const restore = (): void => {
+    timers.clear();
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+  };
+
+  const advance = (ms: number): void => {
+    const target = now + ms;
+    for (;;) {
+      let nextKey: number | undefined;
+      let nextEntry: { at: number; fn: () => void } | undefined;
+      for (const [id, entry] of timers) {
+        if (
+          entry.at <= target &&
+          (nextEntry === undefined || entry.at < nextEntry.at)
+        ) {
+          nextKey = id;
+          nextEntry = entry;
+        }
+      }
+      if (nextKey === undefined || nextEntry === undefined) break;
+      timers.delete(nextKey);
+      now = nextEntry.at;
+      nextEntry.fn();
+    }
+    now = target;
+  };
+
+  return { install, restore, advance };
+}
+
+const fakeTimers = createFakeTimers();
 
 class Socket {
   readonly sent: ClientFrame[] = [];
@@ -86,11 +152,11 @@ function setup(
 }
 
 beforeEach(() => {
-  vi.useFakeTimers();
+  fakeTimers.install();
 });
 
 afterEach(() => {
-  vi.useRealTimers();
+  fakeTimers.restore();
 });
 
 describe("a dropped connection", () => {
@@ -110,7 +176,7 @@ describe("a dropped connection", () => {
 
     last().events.close();
     expect(state().status).toBe("reconnecting");
-    vi.advanceTimersByTime(100);
+    fakeTimers.advance(100);
     expect(sockets).toHaveLength(2);
     last().events.open();
     expect(last().subscribed()).toEqual(["kept"]);
@@ -142,7 +208,7 @@ describe("a dropped connection", () => {
       code: "disconnected",
       message: "not connected",
     });
-    vi.advanceTimersByTime(100);
+    fakeTimers.advance(100);
     last().events.open();
     expect(last().sent.filter((frame) => frame.op === "call")).toEqual([]);
   });
@@ -155,7 +221,7 @@ describe("a dropped connection", () => {
       last().events.close();
       let waited = 0;
       while (sockets.length === before) {
-        vi.advanceTimersByTime(50);
+        fakeTimers.advance(50);
         waited += 50;
       }
       gaps.push(waited);
@@ -167,9 +233,9 @@ describe("a dropped connection", () => {
     last().receive(hello());
     last().events.close();
     expect(seen.slice(-2)).toEqual(["hello", "dropped"]);
-    vi.advanceTimersByTime(99);
+    fakeTimers.advance(99);
     const count = sockets.length;
-    vi.advanceTimersByTime(1);
+    fakeTimers.advance(1);
     expect(sockets.length).toBe(count + 1);
   });
 
@@ -179,7 +245,7 @@ describe("a dropped connection", () => {
     wire.retryNow();
     expect(sockets).toHaveLength(2);
     // The pending pause was cancelled: no third socket when it would have run out.
-    vi.advanceTimersByTime(1_000);
+    fakeTimers.advance(1_000);
     expect(sockets).toHaveLength(2);
   });
 
@@ -197,7 +263,7 @@ describe("a dropped connection", () => {
       data: null,
     });
     socket.events.close();
-    vi.advanceTimersByTime(10_000);
+    fakeTimers.advance(10_000);
     expect(sockets).toHaveLength(1);
     expect(state().missing).toEqual({});
   });
@@ -216,7 +282,7 @@ describe("a socket that does not report its handshake", () => {
     expect(last().subscribed()).toEqual(["t"]);
 
     last().events.close();
-    vi.advanceTimersByTime(100);
+    fakeTimers.advance(100);
     expect(last().sent).toEqual([]);
     last().receive(hello());
     expect(last().subscribed()).toEqual(["t"]);
@@ -254,7 +320,7 @@ describe("hello", () => {
     });
 
     last().events.close();
-    vi.advanceTimersByTime(100);
+    fakeTimers.advance(100);
     last().events.open();
     last().receive(hello({ settings: snapshot("c", "3") }));
     expect(state().missing).toEqual({});
@@ -336,15 +402,15 @@ describe("the heartbeat", () => {
 
   it("pings a host that answers pings, and an answer keeps the connection", () => {
     const { sockets, last, state } = greeted();
-    vi.advanceTimersByTime(1_000);
+    fakeTimers.advance(1_000);
     expect(pings(last())).toBe(1);
     last().receive({ type: "pong" });
-    vi.advanceTimersByTime(1_000);
+    fakeTimers.advance(1_000);
     expect(pings(last())).toBe(2);
     // Any frame is an answer, not only a pong.
-    vi.advanceTimersByTime(400);
+    fakeTimers.advance(400);
     last().receive({ type: "event", target: "a", name: "x", data: null });
-    vi.advanceTimersByTime(600);
+    fakeTimers.advance(600);
     expect(pings(last())).toBe(3);
     expect(state().status).toBe("open");
     expect(sockets).toHaveLength(1);
@@ -354,11 +420,11 @@ describe("the heartbeat", () => {
     const { wire, sockets, last, state, seen } = greeted();
     const socket = last();
     const waiting = wire.call("a", "go").catch((error: unknown) => error);
-    vi.advanceTimersByTime(1_000);
+    fakeTimers.advance(1_000);
     expect(pings(socket)).toBe(1);
-    vi.advanceTimersByTime(499);
+    fakeTimers.advance(499);
     expect(state().status).toBe("open");
-    vi.advanceTimersByTime(1);
+    fakeTimers.advance(1);
     expect(state().status).toBe("reconnecting");
     expect(socket.closed).toBe(true);
     expect(seen.at(-1)).toBe("dropped");
@@ -366,7 +432,7 @@ describe("the heartbeat", () => {
     expect(await waiting).toMatchObject({ code: "disconnected" });
     // Its late close changes nothing.
     socket.events.close();
-    vi.advanceTimersByTime(100);
+    fakeTimers.advance(100);
     expect(sockets).toHaveLength(2);
     expect(last().sent.filter((frame) => frame.op === "call")).toEqual([]);
   });
@@ -378,7 +444,7 @@ describe("the heartbeat", () => {
     });
     last().events.open();
     last().receive(hello());
-    vi.advanceTimersByTime(60_000);
+    fakeTimers.advance(60_000);
     expect(pings(last())).toBe(0);
     expect(state().status).toBe("open");
     expect(sockets).toHaveLength(1);
@@ -390,16 +456,16 @@ describe("an attempt that never hears hello", () => {
     const { sockets, last, state, seen } = setup({ heartbeatTimeoutMs: 500 });
     const stuck = last();
     stuck.events.open();
-    vi.advanceTimersByTime(499);
+    fakeTimers.advance(499);
     expect(sockets).toHaveLength(1);
-    vi.advanceTimersByTime(1);
+    fakeTimers.advance(1);
     expect(stuck.closed).toBe(true);
     expect(state().status).toBe("reconnecting");
     expect(seen).toEqual(["failed"]);
-    vi.advanceTimersByTime(100);
+    fakeTimers.advance(100);
     expect(sockets).toHaveLength(2);
     last().receive(hello());
-    vi.advanceTimersByTime(60_000);
+    fakeTimers.advance(60_000);
     expect(state().status).toBe("open");
   });
 });
@@ -411,7 +477,7 @@ describe("waking", () => {
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const before = sockets.length;
       last().events.close();
-      while (sockets.length === before) vi.advanceTimersByTime(50);
+      while (sockets.length === before) fakeTimers.advance(50);
     }
     last().events.close();
     const before = sockets.length;
@@ -419,7 +485,7 @@ describe("waking", () => {
     expect(sockets).toHaveLength(before + 1);
     // And the pause starts over from the first one.
     last().events.close();
-    vi.advanceTimersByTime(100);
+    fakeTimers.advance(100);
     expect(sockets).toHaveLength(before + 2);
   });
 
@@ -432,9 +498,9 @@ describe("waking", () => {
     last().receive(hello({}, { heartbeat: true }));
     wire.wake();
     expect(pings(last())).toBe(1);
-    vi.advanceTimersByTime(500);
+    fakeTimers.advance(500);
     expect(state().status).toBe("reconnecting");
-    vi.advanceTimersByTime(100);
+    fakeTimers.advance(100);
     expect(sockets).toHaveLength(2);
   });
 });
@@ -447,7 +513,7 @@ describe("the host's build", () => {
     expect(state().build).toBe("0.5.0");
 
     last().events.close();
-    vi.advanceTimersByTime(100);
+    fakeTimers.advance(100);
     last().events.open();
     last().receive(hello());
     expect(state().build).toBeUndefined();

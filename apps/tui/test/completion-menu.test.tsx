@@ -1,3 +1,4 @@
+import "./ui-support/force-color";
 import type { Locale } from "../src/config/types";
 /**
  * The completion menu shared by the home command input and the conversation composer: which
@@ -5,18 +6,13 @@ import type { Locale } from "../src/config/types";
  * how each entry is drawn.
  */
 import type { MenuEntry } from "../src/ui/components/completion-menu";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { ConfigContext } from "../src/extensions/react";
 import { LocaleContext } from "../src/i18n/react";
 import { CompletionMenu } from "../src/ui/components/completion-menu";
 import { MENU_ROWS, menuWindow } from "../src/ui/components/menu-window";
 import { testConfig } from "./ui-support/config";
 import { flush, plain, renderInk } from "./ui-support/render";
-
-// Ink's colour library reads this once, when it loads, so it is set before any import.
-vi.hoisted(() => {
-  globalThis.process.env.FORCE_COLOR = "3";
-});
 
 describe("menuWindow", () => {
   it("shows every entry, with no line for more, when they all fit", () => {
@@ -78,15 +74,15 @@ describe("menuWindow", () => {
           const w = menuWindow(at);
           const drawn =
             w.end - w.start + (w.above > 0 ? 1 : 0) + (w.below > 0 ? 1 : 0);
-          expect(drawn, JSON.stringify(at)).toBe(Math.min(rows, count));
-          expect(w.start, JSON.stringify(at)).toBeLessThanOrEqual(selected);
-          expect(w.end, JSON.stringify(at)).toBeGreaterThan(selected);
+          expect(drawn).toBe(Math.min(rows, count));
+          expect(w.start).toBeLessThanOrEqual(selected);
+          expect(w.end).toBeGreaterThan(selected);
           expect(w.start).toBeGreaterThanOrEqual(0);
           expect(w.end).toBeLessThanOrEqual(count);
           if (rows >= 3) {
             // Every hidden entry is counted on a line.
-            expect(w.above, JSON.stringify(at)).toBe(w.start);
-            expect(w.below, JSON.stringify(at)).toBe(count - w.end);
+            expect(w.above).toBe(w.start);
+            expect(w.below).toBe(count - w.end);
           } else {
             expect(w.above).toBe(0);
             expect(w.below).toBe(0);

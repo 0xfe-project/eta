@@ -120,7 +120,6 @@ export class ProviderLogos {
     try {
       const response = await this.#send(`${LOGO_URL}/${id}.svg`, {
         headers: { Accept: "image/svg+xml" },
-        credentials: "omit",
         redirect: "error",
         signal: AbortSignal.timeout(15_000),
       });

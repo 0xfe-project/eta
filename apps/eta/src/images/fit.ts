@@ -2,7 +2,8 @@
  * Fitting an image into a byte limit, with the runtime's own `Bun.Image`: shared by the attachments a
  * model is given and the logos the host keeps.
  */
-import type { Buffer } from "node:buffer";
+import { Buffer } from "node:buffer";
+import { Image } from "xmas:image";
 
 /** How much of its width and height an image keeps, in turn, until it fits (1: re-encoded only). */
 const SHRINK_SCALES = [1, 0.75, 0.5, 0.35, 0.25, 0.15];
@@ -31,7 +32,7 @@ export async function fitImage(
   if (bytes.byteLength <= limit) {
     if (maxSide === undefined) return { mime, bytes };
     try {
-      size = await new Bun.Image(bytes).metadata();
+      size = await new Image(bytes).metadata();
     } catch {
       return { mime, bytes };
     }
@@ -40,7 +41,7 @@ export async function fitImage(
   const byteOver = `${name} is ${megabytes(bytes.byteLength)}, over the ${megabytes(limit)} an image may be`;
   if (size === undefined) {
     try {
-      size = await new Bun.Image(bytes).metadata();
+      size = await new Image(bytes).metadata();
     } catch (error) {
       throw new Error(
         `${byteOver}, and it could not be decoded to shrink it: ${error instanceof Error ? error.message : String(error)}`,
@@ -60,7 +61,7 @@ export async function fitImage(
   let smallest = bytes.byteLength;
   for (const scale of SHRINK_SCALES) {
     const effectiveScale = baseScale * scale;
-    let image = new Bun.Image(bytes);
+    let image = new Image(bytes);
     if (effectiveScale < 1) {
       const width = Math.max(1, Math.round(size.width * effectiveScale));
       const height = Math.max(1, Math.round(size.height * effectiveScale));
@@ -69,13 +70,15 @@ export async function fitImage(
         maxSide === undefined ? height : Math.min(maxSide, height),
       );
     }
-    const encoded = await (out === "image/jpeg"
-      ? image.jpeg({ quality: SHRINK_QUALITY })
-      : out === "image/webp"
-        ? image.webp({ quality: SHRINK_QUALITY })
-        : image.png()
+    const encoded = await (
+      out === "image/jpeg"
+        ? image.jpeg({ quality: SHRINK_QUALITY })
+        : out === "image/webp"
+          ? image.webp({ quality: SHRINK_QUALITY })
+          : image.png()
     ).buffer();
-    if (encoded.byteLength <= limit) return { mime: out, bytes: encoded };
+    if (encoded.byteLength <= limit)
+      return { mime: out, bytes: Buffer.from(encoded) };
     smallest = Math.min(smallest, encoded.byteLength);
   }
   throw new Error(

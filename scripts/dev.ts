@@ -4,8 +4,11 @@
  * syntax, so the package script runs this file directly and this file passes
  * argv and environment explicitly.
  */
+import type { ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
 import { dirname } from "node:path";
 import process from "node:process";
+import { setTimeout as sleep } from "node:timers/promises";
 
 const root = dirname(import.meta.dirname);
 const desktop = process.argv.includes("--desktop");
@@ -36,45 +39,59 @@ const env = {
   ETA_PORT: hostPort,
   ETA_WEB_PORT: webPort,
 };
-const shared = {
-  cwd: root,
-  env,
-  stdin: "inherit" as const,
-  stdout: "inherit" as const,
-  stderr: "inherit" as const,
-};
+
+interface ManagedChild {
+  readonly process: ChildProcess;
+  readonly exited: Promise<number | null>;
+}
+
+function startChild(argv: [string, ...string[]]): ManagedChild {
+  const [command, ...args] = argv;
+  const child = spawn(command, args, {
+    cwd: root,
+    env,
+    stdio: "inherit",
+  });
+  const exited = new Promise<number | null>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code) => resolve(code));
+  });
+  return { process: child, exited };
+}
 
 console.log(`[dev] host ${hostOrigin}`);
 console.log(`[dev] web  ${webUrl.href}`);
 if (desktop) console.log("[dev] desktop enabled");
 
-const host = Bun.spawn(
-  [
-    process.execPath,
-    "--watch",
-    "apps/eta/src/main.ts",
-    "--port",
-    hostPort,
-    "--allow-origin",
-    webOrigin,
-  ],
-  shared,
-);
+const host = startChild([
+  process.execPath,
+  "--watch",
+  "apps/eta/src/main.ts",
+  "--port",
+  hostPort,
+  "--allow-origin",
+  webOrigin,
+]);
 
-let web: Bun.Subprocess<"inherit", "inherit", "inherit">;
+let web: ManagedChild;
 try {
-  web = Bun.spawn(
-    [process.execPath, "run", "--cwd", "apps/client", "dev", "--port", webPort],
-    shared,
-  );
+  web = startChild([
+    process.execPath,
+    "run",
+    "--cwd",
+    "apps/client",
+    "dev",
+    "--port",
+    webPort,
+  ]);
 } catch (error) {
-  host.kill();
+  host.process.kill();
   throw error;
 }
 
 const children = [
-  { name: "host", process: host },
-  { name: "web", process: web },
+  { name: "host", child: host },
+  { name: "web", child: web },
 ];
 let stopping = false;
 
@@ -90,7 +107,7 @@ async function waitForHost(): Promise<boolean> {
     } catch {
       // The listener may not exist yet; keep trying until the deadline.
     }
-    await Bun.sleep(100);
+    await sleep(100);
   }
   return false;
 }
@@ -100,30 +117,56 @@ async function stop(code: number): Promise<void> {
   stopping = true;
   process.exitCode = code;
 
-  for (const { process: child } of children) {
-    if (child.exitCode === null) child.kill();
+  for (const { child } of children) {
+    if (child.process.exitCode === null && child.process.signalCode === null) {
+      child.process.kill();
+    }
   }
 
   const closed = Promise.all(
-    children.map(({ process: child }) => child.exited),
+    children.map(({ child }) => child.exited.catch(() => null)),
   ).then(() => true);
-  if (await Promise.race([closed, Bun.sleep(3_000).then(() => false)])) return;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const deadline = Date.now() + 3_000;
+  const timedOut = new Promise<boolean>((resolve) => {
+    timer = setInterval(() => {
+      if (Date.now() < deadline) return;
+      clearInterval(timer);
+      resolve(false);
+    }, 50);
+  });
+  const done = await Promise.race([closed, timedOut]);
+  clearInterval(timer);
+  if (done) return;
 
-  for (const { process: child } of children) {
-    if (child.exitCode === null) child.kill("SIGKILL");
+  for (const { child } of children) {
+    if (child.process.exitCode === null && child.process.signalCode === null) {
+      try {
+        child.process.kill("SIGKILL");
+      } catch {
+        // Child may already have exited before the exit event settled.
+      }
+    }
   }
 }
 
 function watch(entry: (typeof children)[number]): void {
-  const { name, process: child } = entry;
-  void child.exited.then((code) => {
-    if (stopping) return;
-    console.error(`[dev] ${name} exited with code ${String(code)}; stopping`);
-    void stop(code ?? 1);
-  });
+  const { name, child } = entry;
+  void child.exited.then(
+    (code) => {
+      if (stopping) return;
+      console.error(`[dev] ${name} exited with code ${String(code)}; stopping`);
+      void stop(code ?? 1);
+    },
+    (error: unknown) => {
+      if (stopping) return;
+      console.error(`[dev] ${name} failed: ${String(error)}; stopping`);
+      void stop(1);
+    },
+  );
 }
 
-for (const child of children) watch(child);
+for (const entry of children) watch(entry);
 
 process.once("SIGINT", () => void stop(0));
 process.once("SIGTERM", () => void stop(0));
@@ -136,19 +179,16 @@ if (desktop) {
         : process.platform === "win32"
           ? "windows"
           : "linux";
-    const shell = Bun.spawn(
-      [
-        process.execPath,
-        "run",
-        "--cwd",
-        "apps/client",
-        "dev:native",
-        "--target",
-        target,
-      ],
-      shared,
-    );
-    const entry = { name: "desktop", process: shell };
+    const shell = startChild([
+      process.execPath,
+      "run",
+      "--cwd",
+      "apps/client",
+      "dev:native",
+      "--target",
+      target,
+    ]);
+    const entry = { name: "desktop", child: shell };
     children.push(entry);
     watch(entry);
   } else if (!stopping) {
@@ -157,4 +197,4 @@ if (desktop) {
   }
 }
 
-await Promise.all(children.map(({ process: child }) => child.exited));
+await Promise.all(children.map(({ child }) => child.exited.catch(() => null)));

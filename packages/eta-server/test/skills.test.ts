@@ -5,10 +5,12 @@
  * which is the part that needs to know about a machine: the tree up from the working directory, the
  * git root, every submodule root, and the user's own directory — deduped, closest first.
  */
+import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import process from "node:process";
+import { afterEach, describe, expect, it } from "xmas:test";
 import {
   discoverSkillDirs,
   gitRepoChain,
@@ -45,13 +47,12 @@ async function skill(
 }
 
 async function git(cwd: string, ...args: string[]): Promise<void> {
-  const child = Bun.spawn(["git", ...args], {
-    cwd,
-    stdout: "pipe",
-    stderr: "pipe",
-    env: process.env,
+  await new Promise<void>((resolve, reject) => {
+    execFile("git", args, { cwd, env: process.env }, (error) => {
+      if (error !== null) reject(error);
+      else resolve();
+    });
   });
-  await child.exited;
 }
 
 describe("where skills live", () => {

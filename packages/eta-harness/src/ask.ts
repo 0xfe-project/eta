@@ -44,6 +44,17 @@ export type AskObserver = (
   payload: AskPayload,
 ) => void;
 
+function unrefTimer(handle: unknown): void {
+  if (
+    typeof handle === "object" &&
+    handle !== null &&
+    "unref" in handle &&
+    typeof handle.unref === "function"
+  ) {
+    (handle.unref as () => void)();
+  }
+}
+
 export class AskRegistry {
   private readonly pending = new Map<string, PendingAsk>();
   private readonly deadlines = new Map<string, number>();
@@ -80,7 +91,7 @@ export class AskRegistry {
         this.pending.delete(payload.questionId);
         this.deadlines.delete(payload.questionId);
         if (timer !== undefined) clearTimeout(timer);
-        // eslint-disable-next-line ts/no-use-before-define -- onAbort and settle call each other
+        // oxlint-disable-next-line ts/no-use-before-define -- onAbort and settle call each other
         options.signal?.removeEventListener("abort", onAbort);
         this.observe?.(action, payload);
         resolve(response);
@@ -93,7 +104,7 @@ export class AskRegistry {
           { kind: "none" },
           "expired",
         );
-        timer.unref?.();
+        unrefTimer(timer);
         this.deadlines.set(payload.questionId, Date.now() + options.timeoutMs);
       }
       options.signal?.addEventListener("abort", onAbort, { once: true });

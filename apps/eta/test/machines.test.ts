@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { LINK_LIMITS } from "@eta/client-contracts";
 import { TARGET_MISSING } from "@eta/client-wire-proto";
 import { DaemonLink, enroll } from "@eta/daemon";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { MachineStore } from "../src/machines/store";
 import { TaskRunStore } from "../src/tasks/runs";
 import { connect, until } from "./support/client";
@@ -255,8 +255,9 @@ describe("the link", () => {
     });
     second.start();
     await until(() => states.some((state) => state.state === "online"));
-    const secondEpoch = states.find((state) => state.state === "online")!
-      .epoch!;
+    const secondEpoch = states.find(
+      (state) => state.state === "online",
+    )!.epoch!;
     expect(secondEpoch).toBeGreaterThan(firstEpoch);
 
     // The first connection was closed under it, and says so.

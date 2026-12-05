@@ -421,12 +421,16 @@ export function DataPage(props: { phone: boolean }) {
     | { kind: "reset"; at: number; reset: ResetView };
   const kept = (): Kept[] =>
     [
-      ...(backups()?.backups ?? []).map(
-        (backup): Kept => ({ kind: "backup", at: backup.at, backup }),
-      ),
-      ...(backups()?.resets ?? []).map(
-        (reset): Kept => ({ kind: "reset", at: reset.at, reset }),
-      ),
+      ...(backups()?.backups ?? []).map((backup): Kept => ({
+        kind: "backup",
+        at: backup.at,
+        backup,
+      })),
+      ...(backups()?.resets ?? []).map((reset): Kept => ({
+        kind: "reset",
+        at: reset.at,
+        reset,
+      })),
     ].sort((a, b) => b.at - a.at);
   const keptRow = (one: Kept) =>
     one.kind === "backup" ? (

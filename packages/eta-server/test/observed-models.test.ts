@@ -3,7 +3,7 @@
  * it was streamed or completed, and the host's counting can never be what fails a request.
  */
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { observedModels } from "../src/observed-models";
 
 const model = (models: ReturnType<typeof fakeModels>) =>
@@ -23,7 +23,7 @@ describe("observedModels", () => {
     const stream = models.streamSimple(model(base), { messages: [] });
     await stream.result();
     await models.completeSimple(model(base), { messages: [] });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
     expect(told).toEqual(["stop", "stop"]);
   });
 

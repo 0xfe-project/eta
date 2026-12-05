@@ -1,6 +1,5 @@
 import type { WindowsShellProbe } from "@eta/ssh";
-import type * as vm from "node:vm";
-import type { Linker, Realm } from "./realm";
+import type { Linker, Mount, Realm } from "./realm";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
@@ -11,7 +10,7 @@ import process from "node:process";
 
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { localWindowsProbe, windowsChildEnv, windowsShell } from "@eta/ssh";
-import { $, quote } from "zx";
+import { $, kill, quote } from "xmas:shell";
 
 /**
  * The `node:*` half of a realm's surface, in two layers with different rules.
@@ -106,7 +105,7 @@ function syntheticWithDefault(
   realm: Realm,
   specifier: string,
   exports: Record<string, unknown>,
-): vm.Module {
+): Mount {
   return realm.synthetic(specifier, { ...exports, default: exports });
 }
 
@@ -262,7 +261,7 @@ function passthrough(
   realm: Realm,
   specifier: string,
   overrides: Record<string, unknown> = {},
-): vm.Module {
+): Mount {
   const host = hostRequire(specifier) as Record<string, unknown>;
   const value =
     Object.keys(overrides).length === 0
@@ -302,11 +301,10 @@ export function mountNodeGlobals(realm: Realm): void {
 }
 
 /**
- * `$`, from the lite build of zx.
+ * `$`, from `xmas:shell`, the runtime's own zx-shaped shell.
  *
- * The dependency is `zx@lite` — a separate published version (`8.8.5-lite`),
- * not a subpath of the full package: its `.` export is the core build, 130 KB
- * against 880 KB.
+ * What it exports is what a shell is for, so nothing is wrapped and nothing
+ * is renamed; `$` is mounted as `$`.
  *
  * Each command is wrapped per-realm so it:
  * - inherits the active evaluation's `AbortSignal` combined with the realm's
@@ -491,9 +489,7 @@ export function mountShell(
   const tag = wrapShell({}) as ((...args: unknown[]) => unknown) &
     Record<string, unknown>;
   tag.sync = wrapShell({ sync: true });
-  tag.kill = realm.wrap((...args: Parameters<typeof $.kill>) =>
-    $.kill(...args),
-  );
+  tag.kill = realm.wrap((...args: Parameters<typeof kill>) => kill(...args));
   tag.quote = realm.wrap((arg: string) => ($.quote ?? quote)(arg));
   const rawDollar = $ as unknown as Record<string, unknown>;
   for (const key of SHELL_OPTION_KEYS) {
@@ -516,7 +512,7 @@ export function mountShell(
 /**
  * Git Bash for `$` on Windows, and the PATH its Unix tools need.
  *
- * zx runs `bash` from PATH, and on Windows that is `System32\bash.exe`: WSL, which has none of the
+ * The shell runs `bash` from PATH, and on Windows that is `System32\bash.exe`: WSL, which has none of the
  * host's programs, eats backslashes in paths and does not see the Windows environment. The probe is
  * the one `LocalTransport` uses, so there is a single answer to "where is Git's shell". It throws when
  * there is none; falling back to WSL would make every command quietly run on another machine.
@@ -595,7 +591,7 @@ export function mountGlobals(
   realm.global(
     "clearTimeout",
     realm.binding("clearTimeout", (handle: unknown) =>
-      clearTimeout(handle as NodeJS.Timeout),
+      clearTimeout(handle as ReturnType<typeof setTimeout>),
     ),
   );
 }

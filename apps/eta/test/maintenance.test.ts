@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { connect, until } from "./support/client";
 import { tempDir } from "./support/host";
 
@@ -39,7 +39,8 @@ async function startHost(
       env: { ...process.env, HOME: home, USERPROFILE: home, ETA_TOKEN: "" },
     },
   );
-  pids.push(child.pid!);
+  // Xmas.JS gives no pid to a child with pipes (-1): never one to send a signal to.
+  if (child.pid !== undefined && child.pid > 0) pids.push(child.pid);
   const [line] = (await once(
     createInterface({ input: child.stdout! }),
     "line",

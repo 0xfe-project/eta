@@ -3,22 +3,24 @@
  * wants a sign-in, so the card says so without the user pressing Test. It never starts a stdio
  * server, skips a plugin that is off or needs setup, and never holds the install back.
  */
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Buffer } from "node:buffer";
 import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import { pluginsPlugin } from "../src/plugins/plugin";
 import { Plugins } from "../src/plugins/service";
+import { waitFor } from "./support/wait-for";
 
 const PLUGIN = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
 const MCP = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
 
 const dirs: string[] = [];
-const servers: http.Server[] = [];
+const servers: Server[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
   for (const server of servers.splice(0)) {
@@ -104,7 +106,7 @@ async function setup(url: string, options: { needsSetup?: boolean } = {}) {
             type: "http",
             url,
             headers: {
-              // eslint-disable-next-line no-template-curly-in-string -- a plugin variable, not a template
+              // oxlint-disable-next-line no-template-curly-in-string -- a plugin variable, not a template
               "X-Api-Key": "${API_KEY}",
             },
           },
@@ -199,14 +201,14 @@ const exists = (path: string) =>
     () => true,
     () => false,
   );
-const settle = () => new Promise((done) => setTimeout(done, 400));
+const settle = () => new Promise<void>((done) => setTimeout(done, 400));
 
 describe("the login check after an install", () => {
   it("marks a remote server that answers 401 with a sign-in challenge as needing login, and tells the client", async () => {
     const server = await fake("login");
     const { install, logins, pushed } = await setup(server.url);
     await expect(install()).resolves.toEqual({ result: { name: "demo" } });
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(logins()).toContainEqual(["remote", "needs_login"]),
     );
     expect(pushed).toContain("plugins");
@@ -217,7 +219,7 @@ describe("the login check after an install", () => {
     const server = await fake("open");
     const { install, logins } = await setup(server.url);
     await install();
-    await vi.waitFor(() => expect(server.hits).toBeGreaterThan(0));
+    await waitFor(() => expect(server.hits).toBeGreaterThan(0));
     await settle();
     expect(logins()).toContainEqual(["remote", "none"]);
   });
@@ -226,7 +228,7 @@ describe("the login check after an install", () => {
     const server = await fake("login");
     const { install, logins, marker, call } = await setup(server.url);
     await install();
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(logins()).toContainEqual(["remote", "needs_login"]),
     );
     await settle();
@@ -241,7 +243,7 @@ describe("the login check after an install", () => {
     const { plugins, call, logins } = await setup(server.url);
     vi.spyOn(plugins.registry, "add").mockResolvedValue("demo");
     await call("add", { repo: "https://github.com/a/b" });
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(logins()).toContainEqual(["remote", "needs_login"]),
     );
   });

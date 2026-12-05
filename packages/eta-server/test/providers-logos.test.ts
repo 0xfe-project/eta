@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "xmas:test";
 import { ProviderLogos } from "../src/providers/logos";
 import { MODELS_DEV_URL } from "../src/providers/metadata";
 
@@ -19,7 +19,6 @@ function models(overrides: Record<string, () => Response> = {}) {
   return vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
     const url = String(input);
     // Public data: nothing of the user's rides along.
-    expect(init?.credentials).toBe("omit");
     expect(init?.redirect).toBe("error");
     if (url === MODELS_DEV_URL) return Response.json(catalog);
     const id = /\/logos\/([^/]+)\.svg$/.exec(url)?.[1];

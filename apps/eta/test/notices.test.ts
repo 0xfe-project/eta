@@ -5,7 +5,7 @@
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { thirdPartyNotices, thirdPartyPackages } from "../scripts/notices";
 import { tempDir } from "./support/host";
 
@@ -91,7 +91,7 @@ describe("thirdPartyNotices", () => {
   });
 
   // The other platforms' prebuilt SearXNG is optional, and some have none.
-  it.runIf(process.platform === "linux" && process.arch === "x64")(
+  it.if(process.platform === "linux" && process.arch === "x64")(
     "names the AGPL program and where its source is",
     () => {
       const notices = thirdPartyNotices(REPOSITORY);

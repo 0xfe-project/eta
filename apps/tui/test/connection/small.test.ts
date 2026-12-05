@@ -1,6 +1,6 @@
 import { nextRetryMs } from "@eta/client-contracts/wire";
 /** The small pure pieces of the connection layer. */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { DEFAULT_TIMING } from "../../src/connection/controller";
 
 describe("the default timing", () => {

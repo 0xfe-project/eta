@@ -2,10 +2,14 @@
  * A host this TUI starts for itself and stops when done: `eta-host --port 0` as a child process,
  * ready once it prints its startup summary (`apps/eta/src/main.ts`), a JSON line with the port.
  */
-import type { Subprocess } from "bun";
+import type { ChildProcess, SpawnOptions } from "node:child_process";
+import type { Platform, ProcessEnv } from "node:process";
+import type { Readable } from "node:stream";
 import type { HostProgram } from "./types";
+import { spawn } from "node:child_process";
 import { connect } from "node:net";
 import process from "node:process";
+import { StringDecoder } from "node:string_decoder";
 
 /** How many lines of the child's output are kept for the user to read when it fails. */
 const OUTPUT_LINES = 200;
@@ -66,23 +70,31 @@ export function summaryPort(line: string): number | undefined {
 
 /** Reads a stream to its end, line by line. Never throws. */
 async function readLines(
-  stream: ReadableStream<Uint8Array>,
+  stream: Readable | null,
   onLine: (line: string) => void,
 ): Promise<void> {
-  const decoder = new TextDecoder();
+  if (stream === null) return;
+  const decoder = new StringDecoder("utf8");
   let pending = "";
-  try {
-    for await (const chunk of stream) {
-      pending += decoder.decode(chunk, { stream: true });
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      pending += decoder.end();
+      if (pending !== "") onLine(pending);
+      resolve();
+    };
+    stream.on("data", (chunk: Uint8Array | string) => {
+      pending += decoder.write(chunk);
       const lines = pending.split(/\r?\n/);
       pending = lines.pop() ?? "";
       for (const line of lines) onLine(line);
-    }
-  } catch {
-    // A pipe torn down under a killed child; what was read is kept.
-  }
-  pending += decoder.decode();
-  if (pending !== "") onLine(pending);
+    });
+    stream.once("end", finish);
+    stream.once("close", finish);
+    stream.once("error", finish);
+  });
 }
 
 function stopPipeName(): string {
@@ -127,35 +139,39 @@ async function requestStopOverPipe(
  */
 export async function launchTemporaryHost(options: {
   program: HostProgram;
-  env: NodeJS.ProcessEnv;
+  env: ProcessEnv;
   startMs: number;
-  platform?: NodeJS.Platform;
+  platform?: Platform;
   /** Aborting kills the child; the launch then fails. */
   signal?: AbortSignal;
 }): Promise<LaunchResult> {
   const platform = options.platform ?? process.platform;
   const pipe = platform === "win32" ? stopPipeName() : undefined;
   const tail = new OutputTail();
-  let child: Subprocess<"ignore", "pipe", "pipe">;
+  let child: ChildProcess;
   try {
-    child = Bun.spawn(
-      [options.program.command, ...options.program.args, "--port", "0"],
-      {
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "pipe",
-        // The terminal sends Ctrl+C (and, on POSIX, the hangup of a closing terminal) to every
-        // process in eta's process group or on its console, the editor eta hands the terminal to
-        // included. Out of them the host stops only when eta asks. POSIX: a session of its own.
-        // Windows: with no stdio inherited, a hidden window gives it a console of its own, which
-        // the programs it starts share, so they open no console windows either.
-        ...(platform === "win32" ? { windowsHide: true } : { detached: true }),
-        env:
-          pipe === undefined
-            ? options.env
-            : { ...options.env, ETA_STOP_PIPE: pipe },
-      },
+    const spawnOptions: SpawnOptions & {
+      detached?: boolean;
+      windowsHide?: boolean;
+    } = {
+      stdio: ["ignore", "pipe", "pipe"],
+      // The terminal sends Ctrl+C (and, on POSIX, the hangup of a closing terminal) to every
+      // process in eta's process group or on its console, the editor eta hands the terminal to
+      // included. Out of them the host stops only when eta asks. POSIX: a session of its own.
+      // Windows: with no stdio inherited, a hidden window gives it a console of its own, which
+      // the programs it starts share, so they open no console windows either.
+      ...(platform === "win32" ? { windowsHide: true } : { detached: true }),
+      env:
+        pipe === undefined
+          ? options.env
+          : { ...options.env, ETA_STOP_PIPE: pipe },
+    };
+    child = spawn(
+      options.program.command,
+      [...options.program.args, "--port", "0"],
+      spawnOptions,
     );
+    child.stdin?.end();
   } catch (error) {
     return {
       ok: false,
@@ -167,6 +183,19 @@ export async function launchTemporaryHost(options: {
   const readyPort = new Promise<number>((resolve) => {
     ready = resolve;
   });
+  const exited = new Promise<number | null>((resolve) => {
+    let settled = false;
+    const finish = (code: number | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(code);
+    };
+    child.once("exit", (code: number | null) => finish(code));
+    child.once("error", (error: Error) => {
+      tail.add(error.message);
+      finish(null);
+    });
+  });
   const drained = Promise.all([
     readLines(child.stdout, (line) => {
       tail.add(line);
@@ -175,7 +204,6 @@ export async function launchTemporaryHost(options: {
     }),
     readLines(child.stderr, (line) => tail.add(line)),
   ]);
-  const exited = child.exited.then(() => child.exitCode);
   const abort = () => child.kill("SIGKILL");
   options.signal?.addEventListener("abort", abort, { once: true });
   if (options.signal?.aborted === true) abort();
@@ -200,7 +228,7 @@ export async function launchTemporaryHost(options: {
 }
 
 function runningHost(
-  child: Subprocess<"ignore", "pipe", "pipe">,
+  child: ChildProcess,
   port: number,
   exited: Promise<number | null>,
   tail: OutputTail,
@@ -213,7 +241,7 @@ function runningHost(
   });
   return {
     url: `http://127.0.0.1:${port}`,
-    pid: child.pid,
+    pid: child.pid ?? -1,
     exited,
     output: () => tail.text(),
     onExit(listener) {

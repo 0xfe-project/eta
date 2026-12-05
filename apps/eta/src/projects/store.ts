@@ -7,7 +7,7 @@ import type { ProjectKind } from "@eta/client-contracts";
  * where conversations belong. Whether the directory exists is the plugin's question to ask of the
  * machine; this only keeps what it was told.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 
 export interface ProjectRecord {
   id: string;

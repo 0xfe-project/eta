@@ -8,7 +8,7 @@ import type { HostRendered } from "../ext-support/render-with-host";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "xmas:test";
 import { editHostConfigExtension } from "../../src/ext/edit-host-config";
 import { homeOf, isLocalHost } from "../../src/ext/edit-host-config/locality";
 import { renderWithHost } from "../ext-support/render-with-host";
@@ -177,7 +177,7 @@ describe("/edit-host-config on a remote host", () => {
       "-t",
       "me@box",
       "--",
-      // eslint-disable-next-line no-template-curly-in-string -- shell syntax, left to the remote shell
+      // oxlint-disable-next-line no-template-curly-in-string -- shell syntax, left to the remote shell
       "${EDITOR:-vi}",
       "~/.eta/mcp.json",
     ]);

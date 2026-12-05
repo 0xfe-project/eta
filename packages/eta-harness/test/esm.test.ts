@@ -1,3 +1,4 @@
+import type { ErrnoException } from "node:fs";
 import { existsSync, readdirSync } from "node:fs";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,7 +7,7 @@ import { kernelOn } from "@eta/core";
 import { MemoryStorage } from "@eta/core/storage";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { Type } from "typebox";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { ESM_TOOL_NAMES } from "../src/esm";
 import { openSession } from "../src/open";
 import { Agent } from "../src/realm";
@@ -492,7 +493,7 @@ describe("cancelling the realm", () => {
     const deadline = Date.now() + ms;
     while (Date.now() < deadline) {
       if (check()) return true;
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise<void>((resolve) => setTimeout(() => resolve(), 10));
     }
     return check();
   };
@@ -680,7 +681,7 @@ describe("cancelling the realm", () => {
 
     // Release the late promise and confirm its completion does not bleed into the next evaluation.
     releaseSlow();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 50));
 
     session.kernel.nextRun(userMsg("next"));
     const res2 = await session.runner.run();
@@ -741,7 +742,7 @@ describe("cancelling the realm", () => {
           process.kill(pid, 0);
           return false;
         } catch (error) {
-          return (error as NodeJS.ErrnoException).code === "ESRCH";
+          return (error as ErrnoException).code === "ESRCH";
         }
       };
       expect(
@@ -802,7 +803,7 @@ describe("cancelling the realm", () => {
           process.kill(pid, 0);
           return false;
         } catch (error) {
-          return (error as NodeJS.ErrnoException).code === "ESRCH";
+          return (error as ErrnoException).code === "ESRCH";
         }
       }, 2000);
       expect(dead).toBe(true);

@@ -9,7 +9,7 @@ import type {
   TaskCardData,
 } from "@eta/client-contracts";
 import type { KernelTool } from "@eta/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { taskKey } from "../src/session-owner";
 import { until } from "./support/client";
 import { call, say, scriptedModels } from "./support/models";

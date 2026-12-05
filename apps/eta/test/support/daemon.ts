@@ -10,7 +10,7 @@ import type { Host } from "../../src/host";
 import type { Client } from "./client";
 import process from "node:process";
 import { DaemonLink, DaemonNode, enroll } from "@eta/daemon";
-import { afterEach } from "vitest";
+import { afterEach } from "xmas:test";
 import { until } from "./client";
 import { tempDir } from "./host";
 

@@ -1,3 +1,4 @@
+import "../ui-support/force-color-basic";
 /**
  * How what an agent said is drawn: its markdown, through the components taken from Gemini CLI.
  */
@@ -8,14 +9,9 @@ import type {
 import process from "node:process";
 import { stripVTControlCharacters } from "node:util";
 import stringWidth from "string-width";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { renderItem } from "../../src/ext/conversation/render";
 import { testConfig } from "../ui-support/config";
-
-vi.hoisted(() => {
-  // chalk picks its colour level when it is first imported; without this the lines carry no SGR.
-  globalThis.process.env.FORCE_COLOR = "1";
-});
 
 const CYAN = "\u001B[36m";
 const BOLD = "\u001B[1m";
@@ -45,10 +41,7 @@ function markdown(
     expect(stripVTControlCharacters(line)).toBe(drawn.plain[index]),
   );
   for (const line of drawn.plain) {
-    expect(
-      stringWidth(line),
-      `too wide at ${options.width}: ${JSON.stringify(line)}`,
-    ).toBeLessThanOrEqual(options.width);
+    expect(stringWidth(line)).toBeLessThanOrEqual(options.width);
     expect(line).toBe(line.trimEnd());
   }
   expect(drawn.plain[0]).not.toBe("");
@@ -218,10 +211,23 @@ describe("markdown built to be slow", () => {
   /** Draws `text` once to load the renderer, then again, counting the CPU time this process spent. */
   function timedCpu(text: string) {
     markdown(text.slice(0, 200));
-    const before = process.cpuUsage();
+    const cpuUsage = (
+      process as {
+        cpuUsage?: (prev?: { user: number; system: number }) => {
+          user: number;
+          system: number;
+        };
+      }
+    ).cpuUsage;
+    if (cpuUsage !== undefined) {
+      const before = cpuUsage();
+      const drawn = markdown(text);
+      const spent = cpuUsage(before);
+      return { drawn, ms: (spent.user + spent.system) / 1000 };
+    }
+    const before = performance.now();
     const drawn = markdown(text);
-    const spent = process.cpuUsage(before);
-    return { drawn, ms: (spent.user + spent.system) / 1000 };
+    return { drawn, ms: performance.now() - before };
   }
 
   // 160 KB on one line, each drawn in about 200 ms. Work that grows with the square of the length

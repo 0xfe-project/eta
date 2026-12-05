@@ -23,9 +23,9 @@ import type { HostOptions } from "../src/host";
 import type { IncomingTriggerEvent } from "../src/routines/triggers";
 import type { Request as ModelRequest } from "./support/models";
 import { createHmac, randomBytes } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { writeFile, chmod } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { openDatabase } from "../src/db";
 import {
   TRIGGER_EVENTS_CLOSE,
@@ -234,13 +234,12 @@ describe("webhook trigger provider unit behavior", () => {
         controller.close();
       },
     });
-    const largeResp = await provider.route(
-      new Request(`http://localhost${info.path}`, {
-        method: "POST",
-        body: largeStream,
-        headers: { "content-type": "text/plain" },
-      }),
-    );
+    const largeResp = await provider.route({
+      method: "POST",
+      url: `http://localhost${info.path}`,
+      body: largeStream,
+      headers: new Headers({ "content-type": "text/plain" }),
+    } as unknown as Request);
     expect(largeResp?.status).toBe(413);
 
     // Bad HMAC -> 401 (consumes 1 of 3 rate limit slots)
@@ -526,7 +525,8 @@ describe("inbound webhook end-to-end with eta-host", () => {
     const dir = await tempDir("eta-webhook-gate-");
     const gateToken = "host-gate-secret-token-value";
     const tokenPath = join(dir, "access-token");
-    await writeFile(tokenPath, `${gateToken}\n`, { mode: 0o600 });
+    await writeFile(tokenPath, `${gateToken}\n`);
+    await chmod(tokenPath, 0o600);
 
     const host = await testHost({
       dataDir: dir,

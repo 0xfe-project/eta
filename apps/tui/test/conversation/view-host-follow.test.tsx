@@ -14,7 +14,7 @@ import type { KernelModels } from "@eta/core";
 import type { TuiConfig } from "../../src/config/types";
 import type { RenderedApp } from "../ui-support/app";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { call, say } from "../../../eta/test/support/models";
 import { wireUrl } from "../../src/connection/address";
 import { Wire } from "../../src/connection/wire";
@@ -368,7 +368,7 @@ describe("following the newest line while steps unfold", () => {
       const steps = [...request.transcript]
         .reverse()
         .findIndex((line) => line.startsWith("user"));
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
       if (steps === 0) return call("not_a_tool", { command: "ls -la" });
       if (steps === 2)
         return call("not_a_tool", { command: "cat package.json" });

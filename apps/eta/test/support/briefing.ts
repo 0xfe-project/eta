@@ -6,7 +6,7 @@
  */
 import type { AttachmentView } from "@eta/client-contracts";
 import { Buffer } from "node:buffer";
-import { afterEach, vi } from "vitest";
+import { afterEach, vi } from "xmas:test";
 import { AttachmentStore } from "../../src/conversations/attachments";
 import { gate } from "./models";
 

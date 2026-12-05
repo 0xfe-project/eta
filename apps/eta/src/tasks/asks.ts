@@ -17,6 +17,7 @@
  * the user made (no maker agent), one its maker executes itself, and Captain's, whose questions are
  * Captain's own relay.
  */
+import { unrefTimer } from "../timers";
 import type { InboxResponse, InteractionView } from "@eta/client-contracts";
 import type { AgentStore } from "../agents/store";
 import type { Inbox } from "../inbox/inbox";
@@ -87,7 +88,7 @@ export class TaskAsks {
       () => this.#expire(interaction.id),
       Math.max(0, interaction.createdAt + this.#timeoutMs - Date.now()),
     );
-    timer.unref?.();
+    unrefTimer(timer);
     this.#timers.set(interaction.id, timer);
     this.#deps.runner.consult(
       route.task.id,

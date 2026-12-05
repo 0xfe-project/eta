@@ -7,7 +7,7 @@
  * whereas questions from user-started turns or non-Captain tasks go directly to the user's Inbox.
  */
 import type { InteractionView } from "@eta/client-contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { until } from "./support/client";
 import { call, gate, HANG, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";

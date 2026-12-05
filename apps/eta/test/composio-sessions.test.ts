@@ -5,8 +5,9 @@
  * nothing reaches the network and no real key is used.
  */
 import type { ToolResult } from "@eta/harness";
+import type { TestServer } from "./support/http-server";
 import { Buffer } from "node:buffer";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "xmas:test";
 import { EncryptedCredentialTable } from "../src/credentials/table";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import { Composio } from "../src/plugins/composio";
@@ -14,6 +15,8 @@ import { CatalogCache } from "../src/plugins/market-cache";
 import { Plugins } from "../src/plugins/service";
 import { pluginSessionTools } from "../src/plugins/tools";
 import { SettingStore } from "../src/settings/store";
+import { startTestServer } from "./support/http-server";
+import { waitFor } from "./support/wait-for";
 
 const KEY = "ck_test_SECRET_0123456789";
 const OTHER_KEY = "ck_test_OTHER_9876543210";
@@ -42,7 +45,7 @@ let create: (body: Record<string, any>) => Response | undefined;
 let configs: Record<string, any>[] | undefined;
 /** How the fake answers a PATCH of an auth config: undefined for success. */
 let patchAnswer: () => Response | undefined;
-let server: ReturnType<typeof Bun.serve>;
+let server: TestServer;
 const base = () => `http://127.0.0.1:${server.port}`;
 
 const answer = (id: string, config: unknown, status = 200) =>
@@ -56,7 +59,7 @@ const answer = (id: string, config: unknown, status = 200) =>
     status,
   );
 
-beforeEach(() => {
+beforeEach(async () => {
   seen = [];
   accounts = [];
   toolkits = [];
@@ -73,66 +76,63 @@ beforeEach(() => {
   create = () => undefined;
   configs = undefined;
   patchAnswer = () => undefined;
-  server = Bun.serve({
-    port: 0,
-    fetch: async (request) => {
-      const url = new URL(request.url);
-      const body = await request.text();
-      seen.push({
-        method: request.method,
-        path: url.pathname + url.search,
-        key: request.headers.get("x-api-key"),
-        body,
+  server = await startTestServer(async (request) => {
+    const url = new URL(request.url);
+    const body = await request.text();
+    seen.push({
+      method: request.method,
+      path: url.pathname + url.search,
+      key: request.headers.get("x-api-key"),
+      body,
+    });
+    if (request.method === "GET" && url.pathname === "/api/v3/toolkits")
+      return json({ items: toolkits, next_cursor: null });
+    if (
+      request.method === "GET" &&
+      url.pathname === "/api/v3/auth_configs" &&
+      configs !== undefined
+    )
+      return json({ items: configs, next_cursor: null });
+    if (
+      request.method === "PATCH" &&
+      url.pathname.startsWith("/api/v3/auth_configs/")
+    ) {
+      const refused = patchAnswer();
+      if (refused !== undefined) return refused;
+      return json({ success: true });
+    }
+    if (url.pathname === "/api/v3/connected_accounts")
+      return json({
+        items: accounts.map((slug, index) => ({
+          id: `ca_${index}`,
+          status: "ACTIVE",
+          user_id: url.searchParams.get("user_ids"),
+          toolkit: { slug },
+        })),
+        next_cursor: null,
       });
-      if (request.method === "GET" && url.pathname === "/api/v3/toolkits")
-        return json({ items: toolkits, next_cursor: null });
-      if (
-        request.method === "GET" &&
-        url.pathname === "/api/v3/auth_configs" &&
-        configs !== undefined
-      )
-        return json({ items: configs, next_cursor: null });
-      if (
-        request.method === "PATCH" &&
-        url.pathname.startsWith("/api/v3/auth_configs/")
-      ) {
-        const refused = patchAnswer();
-        if (refused !== undefined) return refused;
-        return json({ success: true });
-      }
-      if (url.pathname === "/api/v3/connected_accounts")
-        return json({
-          items: accounts.map((slug, index) => ({
-            id: `ca_${index}`,
-            status: "ACTIVE",
-            user_id: url.searchParams.get("user_ids"),
-            toolkit: { slug },
-          })),
-          next_cursor: null,
-        });
-      if (
-        request.method === "POST" &&
-        url.pathname === "/api/v3.1/tool_router/session"
-      ) {
-        const parsed = JSON.parse(body) as Record<string, any>;
-        const refused = create(parsed);
-        if (refused !== undefined) return refused;
-        const id = `sess-${++counter}`;
-        const config = echo(parsed);
-        sessions.set(id, { slug: parsed.toolkits?.enable?.[0], config });
-        return answer(id, config, 201);
-      }
-      const asked = /^\/api\/v3\.1\/tool_router\/session\/([\w-]+)$/.exec(
-        url.pathname,
-      );
-      if (request.method === "GET" && asked !== null) {
-        const known = sessions.get(asked[1]!);
-        return known === undefined
-          ? json({ error: "gone" }, 404)
-          : answer(asked[1]!, known.config);
-      }
-      return json({}, 404);
-    },
+    if (
+      request.method === "POST" &&
+      url.pathname === "/api/v3.1/tool_router/session"
+    ) {
+      const parsed = JSON.parse(body) as Record<string, any>;
+      const refused = create(parsed);
+      if (refused !== undefined) return refused;
+      const id = `sess-${++counter}`;
+      const config = echo(parsed);
+      sessions.set(id, { slug: parsed.toolkits?.enable?.[0], config });
+      return answer(id, config, 201);
+    }
+    const asked = /^\/api\/v3\.1\/tool_router\/session\/([\w-]+)$/.exec(
+      url.pathname,
+    );
+    if (request.method === "GET" && asked !== null) {
+      const known = sessions.get(asked[1]!);
+      return known === undefined
+        ? json({ error: "gone" }, 404)
+        : answer(asked[1]!, known.config);
+    }
+    return json({}, 404);
   });
 });
 afterEach(async () => {
@@ -231,7 +231,7 @@ describe("a session for a connected toolkit", () => {
     expect(stored("gmail")).toBeUndefined();
   });
 
-  it.each([
+  it.each<[string, Record<string, unknown>, string]>([
     [
       "connection removal left on",
       { enable_connection_removal: true },
@@ -262,12 +262,9 @@ describe("a session for a connected toolkit", () => {
   it("is not registered when the address is not on Composio's side, and the key goes nowhere else", async () => {
     // Somewhere else that would gladly take the key: another origin, recording what it is sent.
     const elsewhere: (string | null)[] = [];
-    const other = Bun.serve({
-      port: 0,
-      fetch: (request) => {
-        elsewhere.push(request.headers.get("x-api-key"));
-        return new Response("{}");
-      },
+    const other = await startTestServer((request) => {
+      elsewhere.push(request.headers.get("x-api-key"));
+      return new Response("{}");
     });
     const { composio } = open();
     create = () =>
@@ -341,7 +338,7 @@ describe("a session for a connected toolkit", () => {
         init?.method === "POST" && String(input).endsWith("/session");
       if (post) most = Math.max(most, ++running);
       try {
-        if (post) await new Promise((resolve) => setTimeout(resolve, 20));
+        if (post) await new Promise<void>((resolve) => setTimeout(resolve, 20));
         return await original(input, init);
       } finally {
         if (post) running--;
@@ -413,15 +410,15 @@ describe("a session for a connected toolkit", () => {
     accounts = ["gmail"];
     const read = await composio.follow();
     expect(read).toEqual({ status: "ready", slugs: ["gmail"] });
-    await vi.waitFor(() => expect(composio.has("@composio/gmail")).toBe(true));
+    await waitFor(() => expect(composio.has("@composio/gmail")).toBe(true));
   });
 
   it("is kept when a read of the connected accounts fails: that says nothing of what is connected", async () => {
     const { composio } = open();
     await composio.sync(["gmail"]);
     accounts = [];
-    server.stop(true);
-    server = Bun.serve({ port: 0, fetch: () => json({}, 500) });
+    await server.stop(true);
+    server = await startTestServer(() => json({}, 500));
     // The fake moved to another port: the base no longer answers, as if Composio were silent.
     const read = await composio.follow();
     expect(read.status).not.toBe("ready");
@@ -764,9 +761,7 @@ describe("adding a toolkit that needs no sign-in", () => {
     expect(again.added()).toEqual(["hackernews"]);
     seen.length = 0;
     await again.follow();
-    await vi.waitFor(() =>
-      expect(again.has("@composio/hackernews")).toBe(true),
-    );
+    await waitFor(() => expect(again.has("@composio/hackernews")).toBe(true));
     expect(posts()).toHaveLength(0);
     expect(gets()).toHaveLength(1);
   });
@@ -777,7 +772,7 @@ describe("adding a toolkit that needs no sign-in", () => {
     accounts = ["gmail"];
     await composio.add("hackernews");
     await composio.follow();
-    await vi.waitFor(() => expect(composio.has("@composio/gmail")).toBe(true));
+    await waitFor(() => expect(composio.has("@composio/gmail")).toBe(true));
     expect(composio.has("@composio/hackernews")).toBe(true);
     expect(composio.virtuals().map((one) => one.slug)).toEqual([
       "gmail",
@@ -821,7 +816,7 @@ describe("adding a toolkit that needs no sign-in", () => {
     expect(composio.added()).toEqual([]);
     composio.setKey(KEY);
     await composio.follow();
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(composio.has("@composio/hackernews")).toBe(true),
     );
     expect(composio.added()).toEqual(["hackernews"]);
@@ -983,7 +978,7 @@ describe("one session for the toolkits an agent has enabled", () => {
     plugins.mcpSourcesFor(agent).flatMap((one) => Object.entries(one.servers));
   /** Waits until the agent has a Composio server at all; what it has is then asserted on. */
   const served = (plugins: Plugins, agent: string) =>
-    vi.waitFor(() => expect(servers(plugins, agent).length).toBeGreaterThan(0));
+    waitFor(() => expect(servers(plugins, agent).length).toBeGreaterThan(0));
   const enables = () =>
     posts().map(
       (one) => (JSON.parse(one.body) as Record<string, any>).toolkits.enable,
@@ -1062,7 +1057,7 @@ describe("one session for the toolkits an agent has enabled", () => {
     await served(plugins, "ada");
     const before = ids(plugins.stampOf("ada"));
     plugins.setEnabled("@composio/gmail", false);
-    await vi.waitFor(() => {
+    await waitFor(() => {
       const [only] = ids(plugins.stampOf("ada"));
       expect(only).toBeTruthy();
     });

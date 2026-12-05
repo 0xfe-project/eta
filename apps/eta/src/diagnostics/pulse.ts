@@ -7,7 +7,9 @@
  * which is what a client sees as a lost connection.
  */
 import type { DiagnosticsStore, LogInput } from "./store";
+import { readFileSync } from "node:fs";
 import process from "node:process";
+import { unrefTimer } from "../timers";
 
 const ALIVE_MS = 30_000;
 const TICK_MS = 500;
@@ -47,23 +49,47 @@ export function stallOf(lateMs: number, cpuMs: number): LogInput | undefined {
       };
 }
 
+/**
+ * The processor time this process has used, in ms. Xmas.JS has no `process.cpuUsage()`: on Linux it
+ * is read from `/proc/self/stat` (user and system time, in ticks of 1/100 s), and elsewhere it is
+ * not known, so a late tick there reads as an idle one.
+ */
+function cpuMs(): number {
+  const usage = (
+    process as { cpuUsage?: () => { user: number; system: number } }
+  ).cpuUsage;
+  if (usage !== undefined) {
+    const { user, system } = usage();
+    return (user + system) / 1000;
+  }
+  if (process.platform !== "linux") return 0;
+  try {
+    const stat = readFileSync("/proc/self/stat", "utf8");
+    // The name in parentheses may hold spaces: the fields after it are counted from there.
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    return (Number(fields[11]) + Number(fields[12])) * 10;
+  } catch {
+    return 0;
+  }
+}
+
 /** Until the returned function is called. Keeps no process alive. */
 export function startPulse(store: DiagnosticsStore): () => void {
   const alive = (): void => store.alive(process.memoryUsage.rss());
   alive();
   const beat = setInterval(alive, ALIVE_MS);
   let last = performance.now();
-  let used = process.cpuUsage();
+  let used = cpuMs();
   const tick = setInterval(() => {
     const now = performance.now();
-    const { user, system } = process.cpuUsage(used);
-    used = process.cpuUsage();
-    const stall = stallOf(now - last - TICK_MS, (user + system) / 1000);
+    const cpu = cpuMs();
+    const stall = stallOf(now - last - TICK_MS, cpu - used);
+    used = cpu;
     last = now;
     if (stall !== undefined) store.log(stall);
   }, TICK_MS);
-  beat.unref();
-  tick.unref();
+  unrefTimer(beat);
+  unrefTimer(tick);
   return () => {
     clearInterval(beat);
     clearInterval(tick);

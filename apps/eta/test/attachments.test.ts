@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { createRuntimeRegistry } from "@botiverse/oar";
 import { scriptedRuntime } from "@botiverse/oar/testing";
 import { createOarRuntimes } from "@eta/runtime-oar";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { tempDir } from "./support/host";
 import { call, say, scriptedModels } from "./support/models";
 import { remoteWorld } from "./support/remote";

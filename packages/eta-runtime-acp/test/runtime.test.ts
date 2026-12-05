@@ -19,7 +19,7 @@ import process from "node:process";
 import { kernelOn } from "@eta/core";
 import { listenServed } from "@eta/runtime-kit/testing";
 import { MemorySessionStore, SessionManager } from "@eta/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { createAcpRuntimes } from "../src/index";
 import { configFile, fakeAgent, until } from "./support";
 
@@ -394,7 +394,7 @@ describe("the host's tools", () => {
 
     // Nothing changed: nothing is said.
     await run(managed, "listing");
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 20));
     expect(stream.heard).toEqual([]);
 
     // A parameter is added on the host: the next run serves it and tells the agent.
@@ -494,7 +494,7 @@ describe("cancelling and losing the agent", () => {
       () => transcript(managed).length > 0 && managed.session.runner.running,
       "the run",
     );
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 100));
     managed.session.runner.abort();
     expect((await running).status).toBe("aborted");
     expect(agent.log().some((entry) => entry.method === "session/cancel")).toBe(
@@ -518,7 +518,7 @@ describe("cancelling and losing the agent", () => {
     await run(managed, "one");
     const pid = agent.log()[0]!.pid;
     process.kill(pid, "SIGKILL");
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 150));
     await run(managed, "state");
     expect(stateOf(managed)).toMatchObject({ prompts: 2, openedBy: "resume" });
     expect(new Set(agent.log().map((entry) => entry.pid)).size).toBe(2);

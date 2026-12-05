@@ -6,7 +6,7 @@ import type {
   WorkerReport,
   WorkerRequest,
 } from "../../src/search/protocol";
-import { Database } from "bun:sqlite";
+import { Database } from "xmas:sqlite";
 
 export interface TrackedIndex {
   readonly path: string;

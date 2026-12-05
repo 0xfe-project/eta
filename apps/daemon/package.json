@@ -1,10 +1,10 @@
 {
   "name": "@eta/daemon",
-  "type": "module",
   "version": "0.1.0",
   "private": true,
   "description": "The eta daemon: sessions on another machine, reached over one outbound connection to the primary.",
   "license": "MIT",
+  "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
@@ -13,9 +13,9 @@
     "build:all": "bun scripts/build.ts --all",
     "build:release": "bun scripts/build.ts --all --assets",
     "typecheck": "bun check",
-    "lint": "eslint --cache --cache-location node_modules/.cache/eslint .",
-    "test": "bun --bun vitest --run --passWithNoTests",
-    "test:changed": "bun --bun vitest --run --passWithNoTests --changed HEAD"
+    "lint": "xmas ../../scripts/lint.ts .",
+    "test": "xmas test",
+    "test:changed": "xmas test"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "0.85.1",
@@ -33,9 +33,6 @@
     "node-pty": "1.1.0"
   },
   "devDependencies": {
-    "@types/node": "22.19.19",
-    "bun-types": "1.4.2",
-    "typescript": "5.9.3",
-    "vitest": "4.1.9"
+    "typescript": "6.0.3"
   }
 }

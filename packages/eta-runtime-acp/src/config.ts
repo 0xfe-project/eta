@@ -7,7 +7,13 @@
  * fails the read, and nothing is written until the user fixes it.
  */
 import type { AcpAgentConfig } from "@eta/client-contracts";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
@@ -178,9 +184,8 @@ export class AcpConfigFile {
   write(agents: readonly AcpAgentConfig[]): void {
     mkdirSync(dirname(this.path), { recursive: true });
     const temporary = `${this.path}.${process.pid}.tmp`;
-    writeFileSync(temporary, `${JSON.stringify({ agents }, null, 2)}\n`, {
-      mode: 0o600,
-    });
+    writeFileSync(temporary, `${JSON.stringify({ agents }, null, 2)}\n`);
+    chmodSync(temporary, 0o600);
     renameSync(temporary, this.path);
   }
 }

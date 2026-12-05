@@ -1,7 +1,7 @@
 /** Starting over: what a reset moves aside, what it leaves, and putting it back. */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import { openDiagnostics } from "../src/diagnostics/store";
 import { listResets, resetData, restoreReset } from "../src/reset";
 import { resetCommand } from "../src/reset-command";

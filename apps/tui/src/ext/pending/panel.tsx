@@ -39,13 +39,11 @@ export function Panel({ close }: { close: () => void }) {
             key: "heading:waiting",
             text: t("waitingHeading"),
           } as const,
-          ...items.map(
-            (item): ListLine => ({
-              kind: "choice",
-              key: item.key,
-              content: <PendingLine item={item} />,
-            }),
-          ),
+          ...items.map((item): ListLine => ({
+            kind: "choice",
+            key: item.key,
+            content: <PendingLine item={item} />,
+          })),
         ]
       : []),
     ...(conversations.length > 0
@@ -55,13 +53,11 @@ export function Panel({ close }: { close: () => void }) {
             key: "heading:conversations",
             text: t("conversationsHeading"),
           } as const,
-          ...conversations.map(
-            (conversation): ListLine => ({
-              kind: "choice",
-              key: CONVERSATION_KEY + conversation.id,
-              content: <ConversationLine conversation={conversation} />,
-            }),
-          ),
+          ...conversations.map((conversation): ListLine => ({
+            kind: "choice",
+            key: CONVERSATION_KEY + conversation.id,
+            content: <ConversationLine conversation={conversation} />,
+          })),
         ]
       : []),
   ];

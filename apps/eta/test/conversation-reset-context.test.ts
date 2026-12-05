@@ -2,7 +2,7 @@
  * A member's context can be started over by hand: its session is let go and the next wake makes a
  * new one. The old journal stays; a reply still running refuses it.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 

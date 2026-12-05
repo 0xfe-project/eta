@@ -4,7 +4,7 @@
  * model — the fallback the host had before it dropped default models. SQL cannot read the
  * config, so the host stages that model in a temporary table on the connection it migrates with.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import { readFileSync } from "node:fs";
 
 /** `provider:modelId` with both halves present. */

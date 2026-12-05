@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import { launchdManager, launchdRunner } from "../src/service-launchd";
 import { detachedRunner, serviceManager } from "../src/service-manager";
 import { systemdManager, systemdRunner } from "../src/service-systemd";
@@ -24,7 +24,7 @@ const unit: ServiceUnit = {
   args: [],
 };
 const command = { program: "/opt/eta-host", args: ["--port", "8790"] };
-const uid = process.getuid?.() ?? 501;
+const uid = (process as { getuid?: () => number }).getuid?.() ?? 501;
 const job = {
   name: "io.eta.host-upgrade",
   argv: ["/opt/eta-host", "upgrade"],
@@ -633,7 +633,7 @@ describe("windows", () => {
     expect(calls).toEqual([`stop ${job.name}`]);
   });
 
-  it.each([
+  it.each<[string[], string]>([
     [["plain", "--flag"], "plain --flag"],
     [["C:\\Program Files\\a.exe"], '"C:\\Program Files\\a.exe"'],
     [[""], '""'],
@@ -653,13 +653,15 @@ describe("choosing", () => {
     },
   };
 
-  it("gives this computer one, and the daemon none on Windows", () => {
+  it("gives this computer one, and the daemon none on Windows", async () => {
     const original = Object.getOwnPropertyDescriptor(process, "platform");
     try {
       Object.defineProperty(process, "platform", { value: "win32" });
-      expect(() => serviceManager(unit)).toThrow(/no service support on win32/);
-      expect(() => detachedRunner()).toThrow(/win32/);
-      expect(serviceManager(unit, windows).name).toBe("io.eta.host");
+      await expect(serviceManager(unit)).rejects.toThrow(
+        /no service support on win32/,
+      );
+      await expect(detachedRunner()).rejects.toThrow(/win32/);
+      expect((await serviceManager(unit, windows)).name).toBe("io.eta.host");
     } finally {
       Object.defineProperty(
         process,
@@ -667,6 +669,6 @@ describe("choosing", () => {
         original as PropertyDescriptor,
       );
     }
-    expect(serviceManager(unit, windows).name).toBe("io.eta.host");
+    expect((await serviceManager(unit, windows)).name).toBe("io.eta.host");
   });
 });

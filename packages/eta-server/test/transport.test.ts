@@ -11,10 +11,12 @@
 
 import type { ServerFrame, StateSnapshot } from "@eta/client-wire-proto";
 import type { Socket, TransportDeps } from "../src/transport";
+import type { ClientWebSocket } from "./helpers/ws-client";
 import { Context } from "cordis";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { createConnection, serveWire } from "../src/transport";
 import { WireService } from "../src/wire-service";
+import { openClientWebSocket, WS_OPEN } from "./helpers/ws-client";
 
 const SESSIONS_STATE: StateSnapshot = {
   sections: { list: [{ id: "s1" }] },
@@ -37,7 +39,7 @@ function harness(overrides: Partial<TransportDeps> = {}) {
   wire.handle("sessions", "prompt", async (call) => {
     order.push(`start:${call.action}`);
     // An op that takes a while: a later op must still wait for it.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 20));
     order.push(`end:${call.action}`);
     return { result: { queued: true } };
   });
@@ -398,7 +400,7 @@ describe("frames the pipe sends on its own", () => {
 
 describe("the Bun binding", () => {
   let server: { stop: () => void } | undefined;
-  let client: WebSocket | undefined;
+  let client: ClientWebSocket | undefined;
 
   afterEach(() => {
     client?.close();
@@ -415,24 +417,25 @@ describe("the Bun binding", () => {
     expect(wire.port).toBeGreaterThan(0);
 
     const frames: ServerFrame[] = [];
-    client = new WebSocket(`ws://127.0.0.1:${wire.port}/ws`);
-    client.addEventListener("message", (event) =>
+    const socket = openClientWebSocket(`ws://127.0.0.1:${wire.port}/ws`);
+    client = socket;
+    socket.addEventListener("message", (event) =>
       frames.push(JSON.parse(String(event.data)) as ServerFrame),
     );
     await new Promise<void>((resolve, reject) => {
-      client?.addEventListener("open", () => resolve());
-      client?.addEventListener("error", () =>
+      socket.addEventListener("open", () => resolve());
+      socket.addEventListener("error", () =>
         reject(new Error("could not connect")),
       );
     });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 20));
     expect(hellos(frames)).toHaveLength(1);
     expect(hellos(frames)[0]?.ops.map((op) => op.name)).toContain(
       "sessions.prompt",
     );
 
     // A call over the wire comes back as a reply, and a subscription as state.
-    client.send(
+    socket.send(
       JSON.stringify({
         op: "call",
         target: "sessions",
@@ -440,8 +443,8 @@ describe("the Bun binding", () => {
         requestId: "r9",
       }),
     );
-    client.send(JSON.stringify({ op: "subscribe", target: "sessions" }));
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    socket.send(JSON.stringify({ op: "subscribe", target: "sessions" }));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 40));
     expect(replies(frames)).toContainEqual({
       type: "reply",
       requestId: "r9",
@@ -452,7 +455,7 @@ describe("the Bun binding", () => {
 
     // A host-pushed frame reaches the client (this is how state and events go out).
     wire.broadcast({ type: "event", target: "dev", name: "tick", data: {} });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 20));
     expect(frames.at(-1)).toEqual({
       type: "event",
       target: "dev",
@@ -504,10 +507,11 @@ describe("the Bun binding", () => {
     expect(seen).toEqual(["GET /up", "POST /echo", "GET /nope"]);
 
     // The socket is the pipe's, not the host's: its upgrade never reaches the hook.
-    client = new WebSocket(`ws://127.0.0.1:${wire.port}/ws`);
+    const socket = openClientWebSocket(`ws://127.0.0.1:${wire.port}/ws`);
+    client = socket;
     await new Promise<void>((resolve, reject) => {
-      client?.addEventListener("open", () => resolve());
-      client?.addEventListener("error", () =>
+      socket.addEventListener("open", () => resolve());
+      socket.addEventListener("error", () =>
         reject(new Error("could not connect")),
       );
     });
@@ -557,22 +561,23 @@ describe("the Bun binding", () => {
     ).toBe("served");
 
     // The upgrade is refused before a socket exists: the connection fails, nothing is mounted.
-    const refusedSocket = new WebSocket(`ws://127.0.0.1:${wire.port}/ws`);
+    const refusedSocket = openClientWebSocket(`ws://127.0.0.1:${wire.port}/ws`);
     await new Promise<void>((resolve) => {
       refusedSocket.addEventListener("error", () => resolve());
       refusedSocket.addEventListener("open", () => resolve());
     });
-    expect(refusedSocket.readyState).not.toBe(WebSocket.OPEN);
+    expect(refusedSocket.readyState).not.toBe(WS_OPEN);
     expect(wire.clients).toBe(0);
     expect(asked).toContain("/ws");
 
     // And with what the hook wants, the same upgrade goes through.
-    client = new WebSocket(`ws://127.0.0.1:${wire.port}/ws`, {
+    const authed = openClientWebSocket(`ws://127.0.0.1:${wire.port}/ws`, {
       headers: { authorization: "Bearer let-me-in" },
     });
+    client = authed;
     await new Promise<void>((resolve, reject) => {
-      client?.addEventListener("open", () => resolve());
-      client?.addEventListener("error", () =>
+      authed.addEventListener("open", () => resolve());
+      authed.addEventListener("error", () =>
         reject(new Error("could not connect")),
       );
     });

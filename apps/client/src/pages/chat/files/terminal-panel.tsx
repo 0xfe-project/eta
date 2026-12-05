@@ -111,7 +111,7 @@ type Ended = { reason: "exit"; code: number | null } | { reason: "gone" };
  * (tmux, htop and vim ask at start), and the shell must not get the answers a second time as keys.
  */
 const REPLY =
-  // eslint-disable-next-line no-control-regex -- escape sequences are what it matches
+  // oxlint-disable-next-line no-control-regex -- escape sequences are what it matches
   /^(?:\x1B\[[?>=]?[\d;]*\$?[cnRty]|\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)|\x1BP[^\x1B]*\x1B\\)+$/;
 /** How long after drawing kept output a reply is taken for one to that output. */
 const REPLAY_ANSWERS_MS = 500;

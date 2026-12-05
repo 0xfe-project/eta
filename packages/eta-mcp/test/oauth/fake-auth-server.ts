@@ -125,9 +125,9 @@ export function createFakeAuthServer(options: FakeAuthServerOptions = {}) {
     }
     if (url.pathname === "/token" && method === "POST") {
       if (options.tokenDelayMs)
-        await new Promise((resolve) =>
-          setTimeout(resolve, options.tokenDelayMs),
-        );
+        await new Promise<void>((resolve) => {
+          setTimeout(() => resolve(), options.tokenDelayMs);
+        });
       const grant = params?.get("grant_type");
       if (grant === "authorization_code") {
         const code = params?.get("code") ?? "";

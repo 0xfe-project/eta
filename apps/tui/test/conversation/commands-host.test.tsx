@@ -3,7 +3,7 @@
  * `/stop` act on the conversation in front, and are refused when the front is not one; `/open`
  * says why it opened nothing.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { HANG, say } from "../../../eta/test/support/models";
 import { conversationList } from "../../src/ext/conversation/facts";
 import { until } from "../support/temp";

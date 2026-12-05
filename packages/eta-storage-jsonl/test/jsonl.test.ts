@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { storageContract } from "@eta/core/testing";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "xmas:test";
 import { JsonlStorage } from "../src/index";
 
 let dir = "";
@@ -562,7 +562,9 @@ describe("jsonlStorage — lifecycle", () => {
       ...args: unknown[]
     ) {
       const lag = Math.max(0, 5 - calls++) * 4;
-      await new Promise((resolve) => setTimeout(resolve, lag));
+      await new Promise<void>((resolve) => {
+        setTimeout(() => resolve(), lag);
+      });
       if (!written.has(this)) {
         written.add(this);
         const origClose = this.close.bind(this);

@@ -3,23 +3,19 @@
  * sends, the two kinds of task and what they send, a call in flight, a failure, an item handled
  * elsewhere, going to its conversation, and leaving.
  */
+import "../ui-support/force-color";
 import type { InteractionView } from "@eta/client-contracts";
 import type { KeyBinding } from "../../src/config/types";
 import type { RenderedApp } from "../ui-support/app";
 import type { PendingWorld } from "./world";
 import { stripVTControlCharacters } from "node:util";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { until } from "../support/temp";
 import { renderApp } from "../ui-support/app";
 import { testConfig } from "../ui-support/config";
 import { fakeWire } from "../ui-support/fake-wire";
 import { KEYS, plain, realDelay } from "../ui-support/render";
 import { askedFor, PENDING_KEYS, screenShows, tabBar, twoRooms } from "./world";
-
-// Ink's colour library reads this once, when it loads, so it is set before any import.
-vi.hoisted(() => {
-  globalThis.process.env.FORCE_COLOR = "3";
-});
 
 const PANEL = "Waiting and conversations";
 

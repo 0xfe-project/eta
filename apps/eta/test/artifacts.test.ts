@@ -14,7 +14,7 @@ import { createHmac } from "node:crypto";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { unzipSync } from "fflate";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { PRINT_LISTENER } from "../src/artifacts/print";
 import { until } from "./support/client";
 import { call, gate, say, scriptedModels } from "./support/models";
@@ -711,7 +711,7 @@ describe("publish_artifact from a task's session", () => {
       { artifactId: "pre-run", title: "Before", version: 1 },
       adaActor,
     );
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    await new Promise<void>((resolve) => setTimeout(resolve, 15));
 
     board.update(task.id, { status: "todo" }, adaActor);
     await until(() => board.detail(task.id)?.runs[0]?.status === "running");
@@ -1011,7 +1011,7 @@ describe("the artifacts target and its pages", () => {
         const missing = await fetch(`${a.base}${a.url}${name}`, {
           headers: { accept: "*/*" },
         });
-        expect(missing.status, name).toBe(404);
+        expect(missing.status).toBe(404);
       }
       // The way out stays closed.
       expect(

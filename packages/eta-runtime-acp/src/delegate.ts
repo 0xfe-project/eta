@@ -334,7 +334,7 @@ export class AcpDelegate implements RunDelegate {
         opened.process.agent
           .request(methods.agent.session.close, { sessionId: native })
           .catch(() => undefined),
-        new Promise((resolve) => setTimeout(resolve, 2_000)),
+        new Promise<void>((resolve) => setTimeout(() => resolve(), 2_000)),
       ]);
     }
     await opened.process.stop();

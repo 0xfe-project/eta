@@ -3,7 +3,7 @@
  * bytes are files (`service.ts`); a row is written only once its files are there.
  */
 import type { TaskArtifactRef } from "@eta/client-contracts";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 
 export interface ArtifactRecord {
   id: string;

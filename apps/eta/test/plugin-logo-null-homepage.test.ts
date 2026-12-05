@@ -2,7 +2,7 @@
  * `plugins.logo` for a market entry: the client sends `homepage: null` for an entry that has none
  * (every Cursor entry), so the call must take null, a string, or no field alike.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import { Logos } from "../src/plugins/logo";
 import { pluginsPlugin } from "../src/plugins/plugin";
 

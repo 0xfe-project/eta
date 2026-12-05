@@ -18,7 +18,7 @@ import type {
   RunStatus,
   RunTrigger,
 } from "@eta/client-contracts";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 
 export interface RoutineRecord {
   id: string;

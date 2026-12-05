@@ -1,3 +1,4 @@
+import type { Platform } from "node:process";
 import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 /**
  * The product: the stores, the engine, and the plugins that put them on the wire.
@@ -26,7 +27,7 @@ import type {
   WebSocketEndpoint,
   WireService,
 } from "@eta/server";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { Access } from "./access";
 import type { SiteLimits } from "./artifacts/files";
 import type { ChannelFile } from "./channels/adapter";
@@ -41,6 +42,7 @@ import type { SshRunner } from "./machines/install";
 import type { TailscaleProbe } from "./machines/remote-access";
 import type { MachineRecord } from "./machines/store";
 import type { Tailscale } from "./machines/tailscale";
+import type { ClientWebSocketConstructor } from "./plugins/composio-triggers";
 import type { FileWatchFn, FileWatchFs } from "./routines/file-watch-triggers";
 import type { RssFetch } from "./routines/rss-triggers";
 import type { WebMonitorFetch } from "./routines/web-monitor-triggers";
@@ -188,7 +190,7 @@ import { usagePlugin } from "./usage/plugin";
 import { catalogPrice, entryOf, transcriptEntries } from "./usage/recorder";
 import { UsageStore } from "./usage/store";
 import { Subscriptions } from "./usage/subscriptions";
-import { VERSION, VERSION_LINE } from "./version";
+import { runtimeLine, VERSION, VERSION_LINE } from "./version";
 import { Web } from "./web/service";
 import { webSessionTools } from "./web/tools";
 import { widgetSessionTools } from "./widget/tools";
@@ -226,7 +228,7 @@ export interface ComposioTuning {
   chunkTimeoutMs?: number | undefined;
   reconnectBaseMs?: number | undefined;
   reconnectMaxMs?: number | undefined;
-  webSocket?: typeof WebSocket | undefined;
+  webSocket?: ClientWebSocketConstructor | undefined;
 }
 
 /** Test-only overrides for `RssTriggerProvider` polling and HTTP transport. */
@@ -244,6 +246,7 @@ export interface RssTuning {
 /** Test-only overrides for the chat channels' HTTP transport and readers. */
 export interface ChannelsTuning {
   fetch?: ChannelFetch | undefined;
+  safeFetch?: typeof import("@searxng-js/sex-egress").safeFetch | undefined;
   /** Another server in place of Telegram's. */
   apiBase?: string | undefined;
   /** Deadlines of the WeChat reader: its long poll, and the first check of a token. */
@@ -286,7 +289,7 @@ export interface FileWatchTuning {
   now?: (() => number) | undefined;
   timer?: boolean | undefined;
   home?: string | undefined;
-  platform?: NodeJS.Platform | undefined;
+  platform?: Platform | undefined;
   maxFiles?: number | undefined;
   watch?: FileWatchFn | false | undefined;
   fs?: FileWatchFs | undefined;
@@ -1537,6 +1540,7 @@ export function createProduct(options: {
     now: options.channels?.now ?? now,
     timer: options.channels?.timer ?? options.routines?.timer ?? true,
     fetch: options.channels?.fetch,
+    safeFetch: options.channels?.safeFetch,
     allowPrivateNetwork: options.channels?.allowPrivateNetwork,
     timeoutMs: options.channels?.timeoutMs,
     backoffBaseMs: options.channels?.backoffBaseMs,
@@ -2426,7 +2430,7 @@ export function createProduct(options: {
             version: VERSION,
             about: () => [
               VERSION_LINE,
-              `${platform()} ${release()} ${arch()}, Bun ${Bun.version}`,
+              `${platform()} ${release()} ${arch()}, ${runtimeLine()}`,
               ...server
                 .mounted()
                 .flatMap((plugin) =>

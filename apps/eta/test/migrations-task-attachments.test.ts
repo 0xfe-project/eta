@@ -4,9 +4,9 @@
  * and the cascade that takes a conversation's files with it still holds; a task's file is new, and
  * a row that is both or neither is refused.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import {
   applyMigrations,
   databasePath,

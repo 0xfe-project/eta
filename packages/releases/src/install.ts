@@ -13,6 +13,7 @@
  * is whole, checked and has said its version. A download that stops, a wrong sum or a build that
  * does not run leaves nothing behind, so the next try starts clean and no half a host is ever run.
  */
+import type { ProcessEnv } from "node:process";
 import type { ReleaseFailure } from "./releases";
 import { chmod, mkdir, rename, rm } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
@@ -43,7 +44,9 @@ export interface DownloadOptions {
   name: string;
   appVersion: string;
   /** What the token and the upstream are read from: the login shell's, for `gh`. */
-  env: NodeJS.ProcessEnv;
+  env: ProcessEnv;
+  /** Host asset name to download; defaults to this machine's asset. */
+  asset?: string;
   onProgress: (progress: DownloadProgress) => void;
   /** Runs the downloaded file once and answers what it printed. */
   tryBuild: (file: string) => Promise<string>;
@@ -82,7 +85,7 @@ export async function downloadHost(options: DownloadOptions): Promise<string> {
     `${basename(name, extension)}.${String(process.pid)}.download${extension}`,
   );
   try {
-    const file = await hostForDesktop(releases, appVersion);
+    const file = await hostForDesktop(releases, appVersion, options.asset);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     let last = 0;
     onProgress({ version: file.version, received: 0, total: undefined });

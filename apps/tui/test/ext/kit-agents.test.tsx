@@ -3,7 +3,7 @@
  * asks which agent, against a real host.
  */
 import type { AgentView } from "@eta/client-contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { findAgent } from "../../src/ext/kit/agents";
 
 function agent(id: string, name: string): AgentView {
@@ -37,7 +37,7 @@ const ODD = agent("Bea", "Someone");
 const LIST = [ADA, ADAM, BEA, BEATRIX];
 
 describe("findAgent", () => {
-  it.each([
+  it.each<[string, AgentView[], string, { agent: AgentView }]>([
     ["an id", LIST, "b2", { agent: BEATRIX }],
     ["a name, ignoring case", LIST, "bEA", { agent: BEA }],
     ["a name before a longer one it starts", LIST, "ada", { agent: ADA }],
@@ -50,7 +50,7 @@ describe("findAgent", () => {
       "  b2 ",
       { agent: BEATRIX },
     ],
-  ] as const)("finds by %s", (_how, agents, text, expected) => {
+  ])("finds by %s", (_how, agents, text, expected) => {
     expect(findAgent(agents, text)).toEqual(expected);
   });
 

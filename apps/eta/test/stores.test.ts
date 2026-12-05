@@ -2,8 +2,8 @@
  * The stores over a real (in-memory) database with the shipped migrations: the rules that live in
  * the schema and the statements, with no socket and no session in the way.
  */
-import type { Database } from "bun:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import type { Database } from "xmas:sqlite";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { AgentStore } from "../src/agents/store";
 import { ConversationStore } from "../src/conversations/store";
 import { Timeline } from "../src/conversations/timeline";

@@ -3,9 +3,10 @@
  * (`apps/server/src/environment/DirectEndpoints.test.ts`; Copyright (c) 2026 T3 Tools Inc., MIT).
  * See THIRD_PARTY_NOTICES.md.
  */
+import type { AddressInfo } from "node:net";
 import type os from "node:os";
 import net from "node:net";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import {
   formatHostForUrl,
   isLoopbackHost,
@@ -417,7 +418,7 @@ describe("probeCloudMetadata", () => {
     await new Promise<void>((resolve) =>
       server.listen(0, "127.0.0.1", () => resolve()),
     );
-    const port = (server.address() as net.AddressInfo).port;
+    const port = (server.address() as AddressInfo).port;
     try {
       expect(
         await probeCloudMetadata({ host: "127.0.0.1", port, timeoutMs: 300 }),

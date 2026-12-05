@@ -1,6 +1,6 @@
 import type { FakeAuthServerOptions } from "./fake-auth-server";
 import { auth, UnauthorizedError } from "@modelcontextprotocol/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import {
   createOAuthLogins,
   createOAuthProvider,

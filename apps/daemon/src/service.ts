@@ -11,6 +11,8 @@
  * installed from goes into the unit: a service manager starts its services with a bare one, and
  * what the sessions run (git, gh, Claude Code, Codex, tailscale) lives on the user's.
  */
+import type { Platform, ProcessEnv } from "node:process";
+import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { delimiter, join, posix } from "node:path";
 import process from "node:process";
@@ -71,10 +73,43 @@ export type Exec = (
   options?: { timeout?: number },
 ) => Promise<{ stdout: string; stderr: string }>;
 
+/** Promisified `execFile` returning `{ stdout, stderr }` with optional timeout cancellation. */
+export const execFileAsync: Exec = (file, args, options) =>
+  new Promise((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const child = execFile(
+      file,
+      [...args],
+      { encoding: "utf8" },
+      (error, stdout, stderr) => {
+        if (timer !== undefined) clearTimeout(timer);
+        if (settled) return;
+        settled = true;
+        if (error !== null && error !== undefined) {
+          reject(error);
+          return;
+        }
+        resolve({
+          stdout: typeof stdout === "string" ? stdout : String(stdout ?? ""),
+          stderr: typeof stderr === "string" ? stderr : String(stderr ?? ""),
+        });
+      },
+    );
+    if (options?.timeout !== undefined) {
+      timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        child.kill();
+        reject(new Error(`${file} timed out after ${options.timeout}ms`));
+      }, options.timeout);
+    }
+  });
+
 /** The values of the names a job passes along that this process has. */
 export const passedValues = (
   names: readonly string[],
-  env: NodeJS.ProcessEnv = process.env,
+  env: ProcessEnv = process.env,
 ): Record<string, string> =>
   Object.fromEntries(
     names.flatMap((name) => {
@@ -152,7 +187,7 @@ export const DAEMON_UNIT: ServiceUnit = {
  * which are the checkout's, not the user's.
  */
 export function installedEnv(
-  env: NodeJS.ProcessEnv = process.env,
+  env: ProcessEnv = process.env,
   separator: string = delimiter,
 ): Record<string, string> {
   const path = (env.PATH ?? "")
@@ -173,7 +208,7 @@ export const launchdLog = (home: string, name: string): string =>
 
 export function serviceDefinition(
   command: ServiceCommand,
-  platform: NodeJS.Platform = process.platform,
+  platform: Platform = process.platform,
   home: string = homedir(),
   unit: ServiceUnit = DAEMON_UNIT,
 ): ServiceDefinition {

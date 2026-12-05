@@ -9,7 +9,7 @@ import type { UpgradeBusy } from "@eta/client-contracts";
 import type { SavedToken } from "@eta/releases";
 import { existsSync } from "node:fs";
 import { UPSTREAM_SETTING } from "@eta/releases";
-import { Database } from "bun:sqlite";
+import { Database } from "xmas:sqlite";
 import { databasePath } from "../db";
 import { loadSecretKey } from "../secret";
 import { SettingStore } from "../settings/store";

@@ -1,4 +1,5 @@
 import type { Effect } from "../../src/realm/index";
+import type { ErrnoException } from "node:fs";
 import { Buffer } from "node:buffer";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
@@ -8,7 +9,7 @@ import hostOs, { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import {
   Agent,
   mountGlobals,
@@ -337,7 +338,7 @@ describe("authorize", () => {
       name: "test",
       mounts: (r) => mountModules(r, { root }),
       authorize: async (request) => {
-        await new Promise((done) => setTimeout(done, 5));
+        await new Promise<void>((done) => setTimeout(() => done(), 5));
         asked.push(request.name);
         return undefined;
       },
@@ -551,14 +552,14 @@ describe("$", () => {
       const elapsed = Date.now() - started;
       expect(elapsed).toBeLessThan(2000);
       expect(res.value).toEqual({ stdout: "ok", waitTimedOut: true });
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise<void>((resolve) => setTimeout(() => resolve(), 100));
       for (const file of ["bg1.pid", "bg2.pid"]) {
         const pid = Number((await readFile(join(root, file), "utf8")).trim());
         let alive = true;
         try {
           process.kill(pid, 0);
         } catch (error) {
-          alive = (error as NodeJS.ErrnoException).code !== "ESRCH";
+          alive = (error as ErrnoException).code !== "ESRCH";
         }
         expect(alive).toBe(false);
       }
