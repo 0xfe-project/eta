@@ -26,6 +26,7 @@ beforeEach(async () => {
   server = createServer((socket) => {
     opened++;
     socket.resume();
+    socket.on("error", () => {});
     socket.on("close", () => void closed++);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

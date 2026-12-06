@@ -1,22 +1,14 @@
 /**
  * Check that a compiled host opens a project terminal: start the file on loopback with a home of
  * its own, make a project, open its terminal over the wire, type a command and read its output
- * back, resize, and close it. On Windows the shell runs in ConPTY through `node-pty`, which the
- * executable carries and unpacks (`src/projects/windows-pty.ts`); nothing run from source, with
- * `node_modules` beside it, can see whether a build forgot it.
+ * back, resize, and close it.
  *
  *   bun run --cwd apps/eta check:terminal <eta-host>   (an absolute path, or one from apps/eta)
  *
  * Exits non-zero, with what the shell printed and what the host logged, when it does not work.
  */
 import type { ServerFrame } from "@eta/client-contracts";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
@@ -210,14 +202,6 @@ async function main(): Promise<void> {
     socket.close();
 
     console.log(output);
-    if (windows) {
-      const unpacked = readdirSync(join(home, ".eta", "unpacked")).filter(
-        (entry) => entry.startsWith("pty-"),
-      );
-      if (unpacked.length !== 1)
-        fail("node-pty was not unpacked from the file", output);
-      console.log(`node-pty unpacked to ${unpacked[0]}`);
-    }
     console.log(
       `the terminal opened, ran a command, resized, and closed${exited ? " (the shell exited)" : ""}`,
     );

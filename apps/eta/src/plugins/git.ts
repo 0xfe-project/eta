@@ -97,7 +97,7 @@ async function run(
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const child = spawn("git", args, {
     ...(cwd === undefined ? {} : { cwd }),
-    stdio: "pipe",
+    stdio: ["ignore", "pipe", "pipe"],
     env: {
       ...process.env,
       // Never wait for a person: a repository that needs a password is a failure to report.

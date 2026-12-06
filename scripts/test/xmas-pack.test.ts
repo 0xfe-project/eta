@@ -43,9 +43,30 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
-afterEach(() => {
+async function removeTempDir(dir: string): Promise<void> {
+  const retryable = new Set(["EACCES", "EBUSY", "ENOTEMPTY", "EPERM"]);
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (
+        process.platform !== "win32" ||
+        !code ||
+        !retryable.has(code) ||
+        attempt >= 20
+      ) {
+        throw error;
+      }
+      await new Promise<void>((resolveDelay) => setTimeout(resolveDelay, 100));
+    }
+  }
+}
+
+afterEach(async () => {
   for (const dir of tempDirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true });
+    await removeTempDir(dir);
   }
 });
 
@@ -561,6 +582,15 @@ console.log(JSON.stringify({
       stdio: "pipe",
       env: { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome, PWD: work },
     });
+    const exited = new Promise<void>((resolveExit) => {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        resolveExit();
+        return;
+      }
+      child.once("exit", () => resolveExit());
+      child.once("close", () => resolveExit());
+      child.once("error", () => resolveExit());
+    });
 
     try {
       const port = await new Promise<number>((resolvePort, rejectPort) => {
@@ -622,6 +652,25 @@ console.log(JSON.stringify({
       ]);
     } finally {
       child.kill("SIGTERM");
+      let waitTimer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        exited,
+        new Promise<void>((resolveWait) => {
+          waitTimer = setTimeout(resolveWait, 2000);
+        }),
+      ]);
+      clearTimeout(waitTimer);
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGKILL");
+        let killTimer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          exited,
+          new Promise<void>((resolveWait) => {
+            killTimer = setTimeout(resolveWait, 1000);
+          }),
+        ]);
+        clearTimeout(killTimer);
+      }
     }
   });
 

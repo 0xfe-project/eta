@@ -1,16 +1,14 @@
 /**
  * A pseudo-terminal running a shell on this machine.
  *
- * POSIX uses `xmas:pty`, part of the runtime the compiled host and daemon already are. Windows
- * has no POSIX PTY, so the shell runs in ConPTY through Microsoft's `node-pty`, loaded only then:
- * it is a native addon, which a POSIX build neither ships nor needs. A compiled host has no
- * `node_modules` to find it in and hands its own unpacked copy over (`WindowsPtyLoader`).
+ * `xmas:pty` provides both POSIX PTY and Windows ConPTY inside the Xmas.JS runtime. Outside Xmas.JS
+ * (e.g. under Bun), Windows falls back to Microsoft's `node-pty` via `WindowsPtyLoader`.
  */
 import type { IPty } from "node-pty";
 import { createRequire } from "node:module";
 import process from "node:process";
 import { StringDecoder } from "node:string_decoder";
-import { spawn as spawnPosixPty } from "xmas:pty";
+import { spawn as spawnRuntimePty } from "xmas:pty";
 
 export interface LivePty {
   write: (data: string) => void;
@@ -51,19 +49,23 @@ export type WindowsPtyLoader = () => Promise<NodePtySpawn>;
 export const nodeModulesPty: WindowsPtyLoader = async () =>
   (createRequire(import.meta.url)("node-pty") as { spawn: NodePtySpawn }).spawn;
 
+const IS_XMAS =
+  typeof (process.versions as Record<string, string | undefined>).xmas ===
+  "string";
+
 export async function openPty(
   input: OpenPty,
   windows: WindowsPtyLoader = nodeModulesPty,
 ): Promise<LivePty> {
-  return process.platform === "win32"
-    ? openWindows(input, await windows())
-    : openPosix(input);
+  return IS_XMAS || process.platform !== "win32"
+    ? openXmasPty(input)
+    : openWindows(input, await windows());
 }
 
-function openPosix(input: OpenPty): LivePty {
+function openXmasPty(input: OpenPty): LivePty {
   let killed = false;
   const decoder = new StringDecoder("utf8");
-  const proc = spawnPosixPty(input.file, input.args, {
+  const proc = spawnRuntimePty(input.file, input.args, {
     cwd: input.cwd,
     env: input.env,
     cols: input.cols,
@@ -89,6 +91,11 @@ function openPosix(input: OpenPty): LivePty {
     kill() {
       if (killed) return;
       killed = true;
+      if (process.platform === "win32") {
+        proc.kill();
+        proc.close();
+        return;
+      }
       // Closing the PTY hangs up the shell (SIGHUP). A shell that ignores that is killed
       // outright, so a closed terminal does not leave it running.
       proc.close();

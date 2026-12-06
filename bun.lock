@@ -721,7 +721,7 @@
 
     "@types/hosted-git-info": ["@types/hosted-git-info@3.0.5", "", {}, "sha512-Dmngh7U003cOHPhKGyA7LWqrnvcTyILNgNPmNCxlx7j8MIi54iBliiT8XqVLIQ3GchoOjVAyBzNJVyuaJjqokg=="],
 
-    "@types/node": ["xmas-types@github:0xfe-project/Xmas.JS#78cf963", { "peerDependencies": { "typescript": ">=6.0" }, "optionalPeers": ["typescript"] }, "0xfe-project-Xmas.JS-78cf963", "sha512-3CXZtYpq4R/Ya5YoFTp//leHDIGoBz6LOiVPDfYkhO3z0ClloWUBbItetxID/veE4Fg7rKOUBosPGnmM8qvlEw=="],
+    "@types/node": ["xmas-types@github:0xfe-project/Xmas.JS#b265e7e", { "peerDependencies": { "typescript": ">=6.0" }, "optionalPeers": ["typescript"] }, "0xfe-project-Xmas.JS-b265e7e", "sha512-JOQHfqF5Zoz4j2M0hpIDngbJtWQ6T6kTXhpz4AMIrl+uGENlHJgYBScrbX2i06Xo882wovJ9u0pR3d1zshRGLg=="],
 
     "@types/parse-path": ["@types/parse-path@7.1.0", "", { "dependencies": { "parse-path": "*" } }, "sha512-EULJ8LApcVEPbrfND0cRQqutIOdiIgJ1Mgrhpy755r14xMohPTEpkV/k28SJvuOs9bHRFW8x+KeDAEPiGQPB9Q=="],
 
@@ -1145,7 +1145,7 @@
 
     "ws": ["ws@8.22.1", "", { "peerDependencies": { "bufferutil": "^4.0.1", "utf-8-validate": ">=5.0.2" }, "optionalPeers": ["bufferutil", "utf-8-validate"] }, "sha512-oyL6OPYme/CmiFvNuGzeoxCJ4nOrZE2O1FwM9MWM1AsGri6nLXB2pg+lNA8aLeXMSav0J6eIVS1j6vUPzUtK9g=="],
 
-    "xmas-types": ["xmas-types@github:0xfe-project/Xmas.JS#78cf963", { "peerDependencies": { "typescript": ">=6.0" }, "optionalPeers": ["typescript"] }, "0xfe-project-Xmas.JS-78cf963", "sha512-3CXZtYpq4R/Ya5YoFTp//leHDIGoBz6LOiVPDfYkhO3z0ClloWUBbItetxID/veE4Fg7rKOUBosPGnmM8qvlEw=="],
+    "xmas-types": ["xmas-types@github:0xfe-project/Xmas.JS#b265e7e", { "peerDependencies": { "typescript": ">=6.0" }, "optionalPeers": ["typescript"] }, "0xfe-project-Xmas.JS-b265e7e", "sha512-JOQHfqF5Zoz4j2M0hpIDngbJtWQ6T6kTXhpz4AMIrl+uGENlHJgYBScrbX2i06Xo882wovJ9u0pR3d1zshRGLg=="],
 
     "yaml": ["yaml@2.8.1", "", { "bin": { "yaml": "bin.mjs" } }, "sha512-lcYcMxX2PO9XMGvAJkJ3OsNMw+/7FKes7/hgerGUYWIoWu5j/+YQqcZr5JnPZWzOsEBgMbSbiSTn/dv/69Mkpw=="],
 

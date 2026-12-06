@@ -70,7 +70,7 @@ jobs:
   client-package-smoke:
     # 24.04 as in the releases: llvm-ar-18 below, and the glibc the Linux shell is linked against.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:

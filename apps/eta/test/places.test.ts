@@ -354,13 +354,7 @@ describe("cloning on the primary", () => {
         script,
         'process.stderr.write("Receiving objects:  20% (2/10)\\r");\nsetInterval(() => {}, 1000);\n',
       );
-      await exec(process.execPath, [
-        "build",
-        "--compile",
-        script,
-        "--outfile",
-        git,
-      ]);
+      await exec("bun", ["build", "--compile", script, "--outfile", git]);
     } else {
       git = join(bin, "git");
       await writeFile(

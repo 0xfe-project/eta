@@ -156,7 +156,7 @@ describe("the generated manifest", () => {
     });
 
     // A Windows service's process loads none of the host.
-    const generated = readFileSync(bundle.entry, "utf8").replaceAll("\\", "/");
+    const generated = readFileSync(bundle.entry, "utf8").replace(/\\+/g, "/");
     expect(generated.indexOf("windows-shell.ts")).toBeLessThan(
       generated.indexOf("src/main.ts"),
     );

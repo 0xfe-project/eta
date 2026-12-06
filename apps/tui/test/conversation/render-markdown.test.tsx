@@ -181,16 +181,33 @@ describe("text", () => {
 });
 
 describe("markdown built to be slow", () => {
-  /** Draws `text` once to load the renderer, then again on the clock. */
-  function timed(text: string, width = 80) {
+  /** Draws `text` once to load the renderer, then again, counting the CPU time this process spent. */
+  function timedCpu(text: string, width = 80) {
     markdown(text.slice(0, 200), { width });
-    const started = performance.now();
+    const cpuUsage = (
+      process as {
+        cpuUsage?: (prev?: { user: number; system: number }) => {
+          user: number;
+          system: number;
+        };
+      }
+    ).cpuUsage;
+    if (cpuUsage !== undefined) {
+      const before = cpuUsage();
+      const drawn = markdown(text, { width });
+      const spent = cpuUsage(before);
+      return { drawn, ms: (spent.user + spent.system) / 1000 };
+    }
+    const before = performance.now();
     const drawn = markdown(text, { width });
-    return { drawn, ms: performance.now() - started };
+    return { drawn, ms: performance.now() - before };
   }
 
-  // Each is 40 KB or so on one line; the bound is loose against a busy machine, the aim is far under.
-  const BOUND_MS = 3000;
+  // Xmas.JS runs QuickJS without a JIT: O(n) parses finish in ~2.5-3.5s while O(n^2) exceeds 60s.
+  const isXmas =
+    typeof (process.versions as Record<string, string | undefined>).xmas ===
+    "string";
+  const BOUND_MS = isXmas ? 10_000 : 3000;
   const n = 20_000;
   const cases: [string, string][] = [
     ["link openers that never close", `${"[".repeat(n)}${"](".repeat(n)}`],
@@ -203,38 +220,14 @@ describe("markdown built to be slow", () => {
   ];
 
   it.each(cases)("draws %s within the bound, losing nothing", (_name, text) => {
-    const { drawn, ms } = timed(text);
+    const { drawn, ms } = timedCpu(text);
     expect(ms).toBeLessThan(BOUND_MS);
     expect(drawn.plain.length).toBeGreaterThan(1);
   });
 
-  /** Draws `text` once to load the renderer, then again, counting the CPU time this process spent. */
-  function timedCpu(text: string) {
-    markdown(text.slice(0, 200));
-    const cpuUsage = (
-      process as {
-        cpuUsage?: (prev?: { user: number; system: number }) => {
-          user: number;
-          system: number;
-        };
-      }
-    ).cpuUsage;
-    if (cpuUsage !== undefined) {
-      const before = cpuUsage();
-      const drawn = markdown(text);
-      const spent = cpuUsage(before);
-      return { drawn, ms: (spent.user + spent.system) / 1000 };
-    }
-    const before = performance.now();
-    const drawn = markdown(text);
-    return { drawn, ms: performance.now() - before };
-  }
-
-  // 160 KB on one line, each drawn in about 200 ms. Work that grows with the square of the length
-  // takes seconds already at 40 KB, and 8 to 18 seconds here. CPU time rather than the clock, but
-  // the process's CPU time also counts the test files running alongside in other threads, which
-  // pushed it past one second in a full run; three seconds still catches the square.
-  const LONG_BOUND_MS = 3000;
+  // 160 KB on one line, each drawn in about 200 ms under Bun (2.5-3.5s in non-JIT QuickJS),
+  // whereas work that grows with the square of the length exceeds 60s.
+  const LONG_BOUND_MS = isXmas ? 10_000 : 3000;
   const long = 160_000;
   // Each with the line's last words, which a parse that gave up would not reach.
   const longCases: [string, string, string][] = [
@@ -272,7 +265,7 @@ describe("markdown built to be slow", () => {
 
   it("draws the 40 KB of link openers as the characters it was written with", () => {
     const text = `${"[".repeat(n)}${"](".repeat(n)}`;
-    const { drawn } = timed(text);
+    const { drawn } = timedCpu(text);
     expect(drawn.plain.join("")).toBe(text);
   });
 });

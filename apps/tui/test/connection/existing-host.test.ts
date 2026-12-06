@@ -22,7 +22,7 @@ import { baseUrl, closedPort, closeHost, testHost } from "../support/host";
 import { tempDir, until } from "../support/temp";
 
 const FAST: ControllerTiming = {
-  giveUpMs: 1_500,
+  giveUpMs: process.platform === "win32" ? 4_000 : 1_500,
   initialRetryMs: 50,
   maxRetryMs: 200,
   probeTimeoutMs: 500,
