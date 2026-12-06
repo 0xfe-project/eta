@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   captainOutcomeOperationId,
   captainProposalOf,
+  isAgentNotice,
   isCaptainOutcome,
   isCaptainReview,
 } from "../src/index";
@@ -138,6 +139,38 @@ describe("a Captain review prompt row", () => {
     expect(isCaptainReview(message({ text: "plain system message" }))).toBe(
       false,
     );
+  });
+});
+
+describe("a held message that is a notice for an agent", () => {
+  it("is a proposal outcome or a review prompt, never a channel's message or a person's", () => {
+    expect(
+      isAgentNotice(
+        message({
+          data: {
+            captainOutcome: {
+              operationId: OPERATION,
+              kind: "create_group",
+              status: "rejected",
+            },
+          },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isAgentNotice(
+        message({ data: { captainReview: { reviewIds: ["r1"] } } }),
+      ),
+    ).toBe(true);
+    expect(
+      isAgentNotice(
+        message({
+          text: "[Telegram] Lin: hi",
+          data: { channel: { channelId: "c1", platform: "telegram" } },
+        }),
+      ),
+    ).toBe(false);
+    expect(isAgentNotice(message({ author: "user", text: "hi" }))).toBe(false);
   });
 });
 
