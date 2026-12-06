@@ -90,6 +90,7 @@ export default {
         "nsh-directories",
         "nsh-file-dialogs",
         "nsh-extra",
+        "nsh-fonts",
         // scripts/nsh-client.ts stages these packages as bundled WebView assets.
         "es-module-lexer",
         "html2canvas-pro",
