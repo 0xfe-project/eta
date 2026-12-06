@@ -43,6 +43,10 @@ import {
   ElementPickerOverlay,
   ElementPicking,
 } from "./src/components/element-picker";
+import {
+  completeAppFonts,
+  loadAppFonts,
+} from "./src/components/fonts/app-fonts";
 import { NotificationHost } from "./src/components/notifications";
 import { settled } from "./src/components/pending";
 import { control, icon, space } from "./src/components/tokens";
@@ -485,4 +489,12 @@ function App() {
   );
 }
 
-mount(App);
+// The shipped face is in before the first frame, as an imported font would be (`app-fonts.ts`).
+loadAppFonts()
+  .catch((error: unknown) =>
+    console.error("eta: the app font did not load", error),
+  )
+  .finally(() => {
+    mount(App);
+    completeAppFonts();
+  });
