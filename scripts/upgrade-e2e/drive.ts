@@ -396,9 +396,59 @@ async function clean(): Promise<void> {
   rmSync(DATA, { recursive: true, force: true });
 }
 
+/**
+ * A disabled Google AI Studio key in CPA's config: enough for `openLlm()` (#1287) to start
+ * CLIProxyAPI at host boot without triggering any outbound provider check.
+ */
+function seedLlmSource(): void {
+  const dir = join(DATA, "llm");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "config.yaml"),
+    'api-keys:\n  gemini:\n    - keys:\n        - api-key: AIzaE2E0000000000000001\n          excluded-models:\n            - "*"\n',
+  );
+}
+
+/**
+ * Wait until the host has finished `openLlm()` and mounted the `llm` plugin. `/up` answers
+ * before plugins mount, so `llm.refresh` fails with `unknown op: llm.refresh` until `openLlm()`
+ * returns.
+ */
+async function waitForLlm(): Promise<boolean> {
+  const client = await connect(`ws://127.0.0.1:${PORT}/ws`, {
+    origin: `http://127.0.0.1:${PORT}`,
+  });
+  try {
+    await client.hello();
+    return await waitFor(
+      "the llm plugin",
+      async () => {
+        try {
+          await client.call("llm", "refresh");
+          return true;
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            error.message.includes("unknown op: llm.refresh")
+          )
+            return false;
+          throw error;
+        }
+      },
+      60,
+    );
+  } finally {
+    client.close();
+  }
+}
+
 /** A clean service on 0.9.0 with a task on its board. */
-async function reset(flags: string[] = ["--no-llm"]): Promise<void> {
+async function reset(
+  flags: string[] = ["--no-llm"],
+  beforeInstall?: () => void,
+): Promise<void> {
   await clean();
+  beforeInstall?.();
   const installed = await installOver("0.9.0", flags);
   if (installed.code !== 0) throw new Error(`install: ${installed.out}`);
   if (!(await waitFor("0.9.0 to answer", up, 120)))
@@ -1072,8 +1122,14 @@ const SCENARIOS: Record<string, () => Promise<void>> = {
     want("/up", await up(), true);
   },
 
-  "a stop is a clean exit and takes everything with it": async () => {
+  "without an LLM source, CLIProxyAPI does not start": async () => {
     await reset([]);
+    want("the llm plugin is ready", await waitForLlm(), true);
+    want("no CLIProxyAPI without a source", await leftovers(), []);
+  },
+
+  "a stop is a clean exit and takes everything with it": async () => {
+    await reset([], seedLlmSource);
     // It starts after the host answers `/up`.
     await waitFor(
       "CLIProxyAPI",
@@ -1126,12 +1182,18 @@ const SCENARIOS: Record<string, () => Promise<void>> = {
     await stopService();
     want("it was killed after its time", await serviceState(), "stopped");
     writeFileSync(CONFIG, JSON.stringify({ ...config, stopSeconds: 5 }));
+    seedLlmSource();
     await startService();
     await waitFor("/up", up, 120);
     await waitFor(
       "CLIProxyAPI",
       async () => (await leftovers()).length > 0,
       30,
+    );
+    record(
+      "CLIProxyAPI is running under it",
+      (await leftovers()).length > 0,
+      "nothing to look for",
     );
     const started = Date.now();
     await stopService();
