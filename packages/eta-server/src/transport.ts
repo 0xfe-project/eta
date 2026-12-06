@@ -70,6 +70,8 @@ export type TransportEvent =
       target: string;
       action: string;
       error: string;
+      /** What the handler threw, as it threw it. */
+      thrown: unknown;
       durationMs: number;
     };
 
@@ -215,6 +217,7 @@ export function createConnection(
         target: frame.target,
         action: frame.action,
         error: message,
+        thrown: error,
         durationMs: performance.now() - started,
       });
       if (requestId === undefined) {

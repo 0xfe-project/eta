@@ -136,6 +136,7 @@ export {
   type StateProjector,
   type TargetRegistry,
   type TargetSummary,
+  UnknownOpError,
 } from "./registry";
 export { createEventRing, DEFAULT_RING_CAPACITY, type EventRing } from "./ring";
 export type { RuntimeIdlePolicy } from "./runtime-idle";
