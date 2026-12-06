@@ -87,8 +87,8 @@
   "dependencies": {
     "nsh-directories": {
       "github": "AkaraChen/nsh-directories",
-      "tag": "v0.2.0",
-      "version": "^0.2.0"
+      "tag": "v0.3.0",
+      "version": "^0.3.0"
     },
     "nsh-extra": {
       "version": "^0.8.0",
