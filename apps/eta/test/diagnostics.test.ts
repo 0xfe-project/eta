@@ -11,13 +11,16 @@ import type {
   TraceDetail,
 } from "@eta/client-contracts";
 import type { Server } from "bun";
+import type { Blocked } from "../src/diagnostics/pulse";
 import type { Client } from "./support/client";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EncryptedCredentialTable } from "../src/credentials/table";
 import { captureConsole } from "../src/diagnostics/console";
 import { crashReportOf } from "../src/diagnostics/crash-report";
+import { transportEntry } from "../src/diagnostics/events";
 import { stallOf } from "../src/diagnostics/pulse";
 import { DiagnosticsStore, openDiagnostics } from "../src/diagnostics/store";
 import { loadSecretKey } from "../src/secret";
@@ -556,6 +559,93 @@ describe("over the wire", () => {
       store.logs({ search: "diagnostics.nothing failed" }).entries,
     ).toMatchObject([{ level: "info", source: "call" }]);
     expect(store.problems()).toEqual([]);
+  });
+
+  /** The entry of a call that ended by throwing `thrown`. */
+  const failedWith = (thrown: unknown) =>
+    transportEntry({
+      kind: "failed",
+      socket: 1,
+      target: "data",
+      action: "delete",
+      error: thrown instanceof Error ? thrown.message : String(thrown),
+      thrown,
+      durationMs: 3,
+    });
+
+  it("a call that failed on a name nothing defines is an error, with its stack", () => {
+    const entry = failedWith(new ReferenceError("Can't find variable: row"));
+    expect(entry).toMatchObject({ level: "error", source: "call" });
+    expect(entry.detail).toContain("diagnostics.test.ts");
+  });
+
+  it("a call the database failed is an error, and one a constraint refused is not", () => {
+    const db = new Database(":memory:");
+    db.run("CREATE TABLE one (id INTEGER PRIMARY KEY)");
+    db.run("INSERT INTO one VALUES (1)");
+    const thrownBy = (sql: string): unknown => {
+      try {
+        db.run(sql);
+      } catch (error) {
+        return error;
+      }
+    };
+    expect(failedWith(thrownBy("SELECT * FROM nothing")).level).toBe("error");
+    expect(failedWith(thrownBy("INSERT INTO one VALUES (1)")).level).toBe(
+      "info",
+    );
+    db.close();
+  });
+
+  it("a call given an argument of the wrong type is no problem, and keeps where it was refused", () => {
+    const entry = failedWith(
+      new TypeError("data.delete: name must be a string"),
+    );
+    expect(entry.level).toBe("info");
+    expect(entry.detail).toContain("TypeError: data.delete: name must be");
+  });
+
+  it("a refusal that names its problem keeps no stack", () => {
+    const refused = Object.assign(new Error("there is no such backup"), {
+      problem: { code: "no_backup" },
+    });
+    expect(failedWith(refused)).toMatchObject({
+      level: "info",
+      detail: undefined,
+    });
+  });
+
+  /** The entry of a connection that closed with `code`, the event loop last held as `blocked` says. */
+  const closedWith = (code: number, blocked?: Blocked, now = 100_000) =>
+    transportEntry(
+      {
+        kind: "closed",
+        socket: 1,
+        code,
+        reason: "",
+        durationMs: 60_000,
+        clients: 0,
+      },
+      blocked,
+      now,
+    );
+
+  it("a close after the event loop was held longer than a client waits is a warning that says so", () => {
+    expect(closedWith(1005, { at: 95_000, lateMs: 12_300 })).toMatchObject({
+      level: "warn",
+      message:
+        "a client disconnected after 60.0 s (1005), after the event loop was blocked for 12.3 s",
+    });
+  });
+
+  it("a close after a short hold, or long after a long one, is not put down to it", () => {
+    expect(closedWith(1005, { at: 95_000, lateMs: 3000 }).level).toBe("info");
+    expect(closedWith(1005, { at: 10_000, lateMs: 12_300 }).level).toBe("info");
+  });
+
+  it("a connection that ended without saying so is no problem, and one closed for breaking a rule is", () => {
+    expect(closedWith(1006).level).toBe("info");
+    expect(closedWith(1009).level).toBe("warn");
   });
 
   it("keeps that a machine came online and went", async () => {

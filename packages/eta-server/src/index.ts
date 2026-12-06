@@ -142,6 +142,7 @@ export {
   type StateProjector,
   type TargetRegistry,
   type TargetSummary,
+  UnknownOpError,
 } from "./registry";
 export {
   createEventRing,
