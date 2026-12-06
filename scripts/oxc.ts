@@ -13,8 +13,11 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { gunzipSync } from "node:zlib";
@@ -99,6 +102,79 @@ async function download(url: string, to: string): Promise<void> {
   writeFileSync(to, Buffer.from(await response.arrayBuffer()));
 }
 
+export interface InstallBinaryOptions {
+  name: string;
+  home: string;
+  asset: string;
+  url: string;
+  fetchArchive?: (url: string, to: string) => Promise<void>;
+}
+
+/**
+ * Ensure the cached tool binary exists at `<home>/<name>`, downloading and extracting into a
+ * unique staging directory under `<home>` and publishing atomically via `renameSync` so
+ * concurrent processes never collide on intermediate archives or half-written binaries.
+ */
+export async function installCachedBinary(
+  options: InstallBinaryOptions,
+): Promise<string> {
+  const { name, home, asset, url, fetchArchive = download } = options;
+  const path = join(home, name);
+
+  // Version and platform are both in the path, so an upgrade never reuses an old binary.
+  if (existsSync(path)) return path;
+
+  mkdirSync(home, { recursive: true });
+  const staging = mkdtempSync(join(home, `.${name}-`));
+  try {
+    const archive = join(staging, asset);
+    await fetchArchive(url, archive);
+
+    // Another concurrent caller may have published the binary while we were downloading.
+    if (existsSync(path)) return path;
+
+    const files = untar(gunzipSync(readFileSync(archive)));
+    // The entry is named after the asset, not the tool (oxlint-x86_64-unknown-linux-musl inside
+    // oxlint-x86_64-unknown-linux-musl.tar.gz), so match on the prefix rather than a fixed layout.
+    const wanted = [...files.keys()].find((entry) => entry.startsWith(name));
+    if (wanted === undefined) {
+      throw new Error(
+        asset +
+          " contains no " +
+          name +
+          "; it has " +
+          [...files.keys()].join(", "),
+      );
+    }
+
+    const staged = join(staging, name);
+    writeFileSync(staged, files.get(wanted)!);
+    chmodSync(staged, 0o755);
+    if (!existsSync(staged) || statSync(staged).size === 0) {
+      throw new Error(`staged ${name} binary is missing or empty at ${staged}`);
+    }
+
+    if (!existsSync(path)) {
+      try {
+        renameSync(staged, path);
+      } catch (error) {
+        if (!existsSync(path)) throw error;
+      }
+    }
+  } finally {
+    try {
+      rmSync(staging, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup of the per-attempt staging directory.
+    }
+  }
+
+  if (!existsSync(path)) {
+    throw new Error(`failed to install ${name} binary at ${path}`);
+  }
+  return path;
+}
+
 /** The path of the tool's binary, downloading it once per version and platform. */
 async function binary(name: string): Promise<string> {
   const { triple, extension } = target();
@@ -121,30 +197,10 @@ async function binary(name: string): Promise<string> {
   const url =
     "https://github.com/oxc-project/oxc/releases/download/" + tag + "/" + asset;
 
-  mkdirSync(home, { recursive: true });
-  const archive = join(home, asset);
   process.stderr.write(
     "fetching " + name + " " + stamp + " for " + triple + "\n",
   );
-  await download(url, archive);
-
-  const files = untar(gunzipSync(readFileSync(archive)));
-  // The entry is named after the asset, not the tool (oxlint-x86_64-unknown-linux-musl inside
-  // oxlint-x86_64-unknown-linux-musl.tar.gz), so match on the prefix rather than a fixed layout.
-  const wanted = [...files.keys()].find((entry) => entry.startsWith(name));
-  if (wanted === undefined) {
-    throw new Error(
-      asset +
-        " contains no " +
-        name +
-        "; it has " +
-        [...files.keys()].join(", "),
-    );
-  }
-  writeFileSync(path, files.get(wanted)!);
-  chmodSync(path, 0o755);
-  rmSync(archive);
-  return path;
+  return installCachedBinary({ name, home, asset, url });
 }
 
 /** Run the tool with the output going where this process's output goes, and return its code. */
