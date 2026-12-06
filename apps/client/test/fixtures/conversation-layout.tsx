@@ -84,6 +84,47 @@ function heldTimeline(delivered: boolean): TimelineSection {
       };
 }
 
+/**
+ * Ada answering "ping" while a message Captain sent her and one the user wrote wait for her, each
+ * with the reply the host queued under it; delivered, Ada's lane took Captain's message.
+ */
+function assignedTimeline(delivered: boolean): TimelineSection {
+  const assigned: MessageView = {
+    ...message(3, "captain", "Please also check the changelog"),
+    agentId: "Captain",
+    mentions: ["Ada"],
+    data: delivered ? { woke: ["Ada"] } : { held: true, woke: ["Ada"] },
+  };
+  const typed: MessageView = {
+    ...message(5, "user", "And the readme"),
+    data: { held: true, woke: ["Ada"] },
+  };
+  const queuedReply = (seq: number, root: MessageView): MessageView => ({
+    ...message(seq, "agent", ""),
+    status: "queued",
+    rootMessageId: root.id,
+    replyToId: root.id,
+  });
+  const working: MessageView = {
+    ...message(2, "agent", ""),
+    status: delivered ? "done" : "working",
+    text: delivered ? "Pong." : "",
+    rootMessageId: "m1",
+    replyToId: "m1",
+  };
+  return {
+    messages: [
+      message(1, "user", "ping"),
+      working,
+      ...(delivered ? [assigned] : []),
+      queuedReply(4, assigned),
+      queuedReply(6, typed),
+    ],
+    hasMore: false,
+    held: delivered ? [typed] : [assigned, typed],
+  };
+}
+
 const captainSummary: ConversationSummary = {
   ...summary,
   id: "captain",
@@ -212,7 +253,8 @@ function captainHeldTimeline(): TimelineSection {
  * waiting for her, with the reply the host queued for it; "Deliver" hands it
  * to her lane as the host does), /captain-review (Captain replying to a
  * Supervisor review card, ready for inline Insert), /captain-held (Captain busy, its two
- * notices, a channel's message and the user's waiting for it).
+ * notices, a channel's message and the user's waiting for it), /captain-assigned (Ada busy, a
+ * message Captain sent her and the user's waiting for her; "Deliver" hands Captain's to her lane).
  */
 function Fixture() {
   const host = createHost();
@@ -249,7 +291,9 @@ function Fixture() {
               ? captainReviewTimeline()
               : scenario === "captain-held"
                 ? captainHeldTimeline()
-                : undefined;
+                : scenario === "captain-assigned"
+                  ? assignedTimeline(false)
+                  : undefined;
   host.state.update((s) => ({
     ...s,
     status: scenario === "offline" ? "reconnecting" : "open",
@@ -305,7 +349,12 @@ function Fixture() {
       targets: {
         ...s.targets,
         "conversations.group": {
-          sections: { timeline: heldTimeline(true) },
+          sections: {
+            timeline:
+              scenario === "captain-assigned"
+                ? assignedTimeline(true)
+                : heldTimeline(true),
+          },
           revisions: {},
           version: 0,
         },
@@ -416,7 +465,7 @@ function Fixture() {
   return (
     <Host.Provider value={host}>
       <View style={{ flex: 1 }}>
-        <If when={scenario === "held"}>
+        <If when={scenario === "held" || scenario === "captain-assigned"}>
           <Button label="Deliver" onPress={deliver} />
         </If>
         <If when={followsReply}>

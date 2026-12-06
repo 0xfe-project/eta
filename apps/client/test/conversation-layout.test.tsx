@@ -133,6 +133,27 @@ for (const [name, width, height] of [
     expect(app.shows(`${messages} >> text:Queued`)).toBe(false);
   });
 
+for (const [name, width, height] of [
+  ["desktop", 1440, 900],
+  ["phone", 390, 844],
+] as const)
+  test(`a message Captain sent a busy agent waits unseen and shows in the transcript once taken, while the user's stays queued (${name})`, async () => {
+    const app = await open(fixture, {
+      width,
+      height,
+      locale: "en-US",
+      urlScheme: "eta://fixture/captain-assigned",
+    });
+    await app.waitFor(`${composer} >> label:Queued message: And the readme`);
+    expect(app.shows("text:Please also check the changelog")).toBe(false);
+    expect(app.shows(`${messages} >> text:Queued`)).toBe(false);
+    await app.press("label:Deliver");
+    await app.waitFor(`${messages} >> text:Please also check the changelog`);
+    expect(
+      app.shows(`${composer} >> label:Queued message: And the readme`),
+    ).toBe(true);
+  });
+
 for (const [name, width, height] of sizes)
   test(`inserted via the inline popover, a message renders under the target message before the reply (${name})`, async () => {
     const app = await open(fixture, {

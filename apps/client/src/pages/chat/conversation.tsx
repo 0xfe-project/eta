@@ -14,7 +14,7 @@ import type { Layout } from "../../components";
 import type { ArtifactFilters } from "./artifacts/filter";
 import type { PanelTab } from "./conversation-panel";
 import type { Focus, HistoryWindow, MessageAnchor } from "./history-window";
-import { isAgentNotice } from "@eta/client-contracts";
+import { isHiddenFromQueue } from "@eta/client-contracts";
 import {
   cleanup,
   computed,
@@ -198,11 +198,12 @@ export function Conversation(props: {
   const held = () => timeline()?.held ?? [];
   /*
    * The held messages the queue above the composer lists: a notice the host queued for an agent
-   * (a proposal's outcome, a review prompt) is context for its next turn, not a message anybody
-   * sent, so it waits unseen. Its reply rows stay held back from the transcript like any other.
+   * (a proposal's outcome, a review prompt) is context for its next turn, and a message Captain
+   * sent a busy agent is Captain's, not the user's, so both wait unseen and show in the transcript
+   * once a lane takes them. Their reply rows stay held back from the transcript like any other.
    */
   const queued = computed(() =>
-    held().filter((message) => !isAgentNotice(message)),
+    held().filter((message) => !isHiddenFromQueue(message)),
   );
   /*
    * A message that waits for a lane is not in the conversation yet, and neither is the reply the

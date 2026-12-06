@@ -7,7 +7,7 @@ import type { TranscriptItem } from "./contract";
 import type { Feed } from "./feed/store";
 import type { OutgoingMessage } from "./send";
 import type { TranscriptMode } from "./transcript/transcript";
-import { isAgentNotice } from "@eta/client-contracts";
+import { isHiddenFromQueue } from "@eta/client-contracts";
 import { Box, Text, useBoxMetrics } from "ink";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
@@ -133,10 +133,11 @@ function LoadedConversation({ feed, active }: { feed: Feed; active: boolean }) {
     },
     unfolded,
   );
-  // A notice the host queued for an agent (a proposal's outcome, a review prompt) waits unseen:
-  // it is context for the agent's next turn, not a message anybody sent.
+  // A notice the host queued for an agent (a proposal's outcome, a review prompt) and a message
+  // Captain sent a busy agent wait unseen: the queue lists what the user, a channel or another
+  // agent is waiting to say. Captain's shows in the transcript once a lane takes it.
   const queued = useMemo(
-    () => held.filter((message) => !isAgentNotice(message)),
+    () => held.filter((message) => !isHiddenFromQueue(message)),
     [held],
   );
   const below = useBelowTranscript(items, drawn?.items, queued, replying);
