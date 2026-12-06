@@ -126,6 +126,7 @@ function Fixture(props: { mode: string }) {
       "tasks.comment",
       "tasks.update",
       "tasks.unarchive",
+      "tasks.delete",
     ],
     targets: {
       agents: {
@@ -239,7 +240,34 @@ function Fixture(props: { mode: string }) {
     ]);
     return new Promise((resolve, reject) => {
       if (shouldFail()) {
-        rejectors.push(reject);
+        // A refused delete says so at once, so its dialog unlocks for another try.
+        if (target === "tasks" && action === "delete") {
+          reject(new Error("Host rejected"));
+        } else {
+          rejectors.push(reject);
+        }
+      } else if (target === "tasks" && action === "delete") {
+        const payload = args as { taskId: string };
+        host.state.update((state) => {
+          const archived = state.targets.tasks?.sections
+            .archived as BoardTaskDetail[];
+          return {
+            ...state,
+            targets: {
+              ...state.targets,
+              tasks: {
+                ...state.targets.tasks!,
+                sections: {
+                  ...state.targets.tasks!.sections,
+                  archived: archived.filter(
+                    (item) => item.id !== payload.taskId,
+                  ),
+                },
+              },
+            },
+          };
+        });
+        resolve({} as never);
       } else {
         resolvers.push(() => {
           if (target === "plugins" && action === "setEnabled") {

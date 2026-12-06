@@ -37,6 +37,7 @@ const meta = JSON.parse(readFileSync(join(cwd, "nsh.json"), "utf8")) as {
   version: string;
   icon: Record<string, string>;
   capabilities: { process: { execute: string[] } };
+  dependencies: Record<string, unknown>;
 };
 
 const granted = meta.capabilities.process.execute;
@@ -202,14 +203,7 @@ try {
       )
         await cp(join(cwd, file), join(staging, file), { recursive: true });
     }
-    // The staged manifest only registers the HarmonyOS platform. nsh-directories
-    // has no build for it, so the copied import would fail the bundle.
-    writeFileSync(
-      join(staging, "src/pages/chat/artifacts/system-downloads.ts"),
-      `/** HarmonyOS has no nsh-directories build. Saves fall back to ~/Downloads. */\nexport async function namedDownloadDir(): Promise<string | null | undefined> {\n  return undefined;\n}\n`,
-    );
-
-    // Nor has nsh-file-dialogs: saves there go through the share sheet.
+    // nsh-file-dialogs has no build for HarmonyOS: saves there go through the share sheet.
     writeFileSync(
       join(staging, "src/pages/chat/artifacts/system-save.ts"),
       `/** HarmonyOS has no nsh-file-dialogs build. Saves go through the share sheet. */\nexport async function hasSaveDialog(): Promise<boolean> {\n  return false;\n}\nexport async function saveWithDialog(): Promise<string | null> {\n  return null;\n}\nexport async function revealSaved(): Promise<void> {}\n`,
@@ -252,6 +246,7 @@ try {
           "nsh-platform-harmonyos": {
             github: "huacnlee/nsh-platform-harmonyos",
           },
+          "nsh-directories": meta.dependencies["nsh-directories"],
         },
         harmonyos: {
           permissions: [

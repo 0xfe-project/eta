@@ -75,6 +75,38 @@ describe("一条消息在送达之前", () => {
     expect(w.held(group.id)).toEqual([]);
   });
 
+  it("在自己那一轮里 Captain 派给忙碌 agent 的消息，排到之后也进对话、不再 held", async () => {
+    const first = gate();
+    const { models } = scriptedModels(async (request) => {
+      if (request.agent === "Ada" && request.index === 0) {
+        await first.opened;
+        return say("on it");
+      }
+      return say("checked the changelog");
+    });
+    const w = await world({ models, captain: true });
+    const { agent, group } = await ada(w);
+
+    const one = await w.send(group.id, "write the report");
+    await w.settled(group.id, one.replies[0]!.id, ["working"]);
+    // From inside a Captain turn the assignment carries that turn's root, not its own id.
+    const assigned = await w.host.product.captain.assign({
+      conversationId: group.id,
+      text: "Please also check the changelog.",
+      agentIds: [agent.id],
+      rootMessageId: one.message.id,
+    });
+    await until(() => w.held(group.id).length === 1);
+    expect(w.held(group.id)[0]!.author).toBe("captain");
+
+    first.open();
+    await w.settled(group.id, assigned.replyIds[0]!, ["done"]);
+    expect(w.held(group.id)).toEqual([]);
+    expect(
+      w.rows(group.id).find((row) => row.id === assigned.messageId)?.data.held,
+    ).toBeUndefined();
+  });
+
   it("拉回：删掉那条等待中的消息和它的回复，对话里从头到尾没有它", async () => {
     const first = gate();
     const { models, requests } = scriptedModels(async (request) => {

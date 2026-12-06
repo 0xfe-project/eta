@@ -6,6 +6,7 @@ import {
   isAgentNotice,
   isCaptainOutcome,
   isCaptainReview,
+  isHiddenFromQueue,
 } from "../src/index";
 
 const OPERATION = "6f1c2a3b-0d4e-4f5a-8b6c-7d8e9f0a1b2c";
@@ -171,6 +172,41 @@ describe("a held message that is a notice for an agent", () => {
       ),
     ).toBe(false);
     expect(isAgentNotice(message({ author: "user", text: "hi" }))).toBe(false);
+  });
+});
+
+describe("a held message the queue above the composer leaves out", () => {
+  it("is one Captain wrote or a notice for an agent, never a person's, a channel's or another agent's", () => {
+    expect(
+      isHiddenFromQueue(
+        message({
+          author: "captain",
+          agentId: "captain",
+          text: "@Ada please review the docs",
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isHiddenFromQueue(
+        message({ data: { captainReview: { reviewIds: ["r1"] } } }),
+      ),
+    ).toBe(true);
+    expect(isHiddenFromQueue(message({ author: "user", text: "hi" }))).toBe(
+      false,
+    );
+    expect(
+      isHiddenFromQueue(
+        message({
+          text: "[Telegram] Lin: hi",
+          data: { channel: { channelId: "c1", platform: "telegram" } },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isHiddenFromQueue(
+        message({ author: "agent", agentId: "bo", text: "@Ada over to you" }),
+      ),
+    ).toBe(false);
   });
 });
 

@@ -1,9 +1,6 @@
 import type { RunBlock } from "@eta/client-contracts";
 import type { WebViewRef } from "nsh";
 import { cleanup, colorScheme, effect, signal, View, WebView } from "nsh";
-import dwgBoldFile from "../../../../assets/AKRDWGSCNFM-Bold.woff2?url";
-import dwgLightFile from "../../../../assets/AKRDWGSCNFM-Light.woff2?url";
-import dwgFile from "../../../../assets/AKRDWGSCNFM-Regular.woff2?url";
 import {
   appFont,
   Button,
@@ -24,13 +21,6 @@ const MAX_CODE = 60_000;
 const MAX_HEIGHT = 1_200;
 const STREAM_INTERVAL = 120;
 const widgetMinHeight = 160;
-
-/** The shipped faces by weight, as the app registers them (`theme.ts`). */
-const appFaces = [
-  { weight: 300, file: dwgLightFile },
-  { weight: 400, file: dwgFile },
-  { weight: 700, file: dwgBoldFile },
-];
 
 const appFontData = new Map<string, Promise<string>>();
 
@@ -193,14 +183,19 @@ export function Widget(props: {
       clearTimeout(startup);
       problem.set(false);
       ready.set(true);
-      for (const { weight, file } of appFaces)
-        appFontBytes(file).then(
-          (data) => {
-            if (!disposed)
-              post({ kind: "font", family: appFont, weight, data });
-          },
-          (error: unknown) => console.error("eta widget: font", error),
-        );
+      import("./widget-faces").then(
+        ({ appFaces }) => {
+          for (const { weight, file } of appFaces)
+            appFontBytes(file).then(
+              (data) => {
+                if (!disposed)
+                  post({ kind: "font", family: appFont, weight, data });
+              },
+              (error: unknown) => console.error("eta widget: font", error),
+            );
+        },
+        (error: unknown) => console.error("eta widget: font", error),
+      );
     } else if (
       message.kind === "height" &&
       typeof message.height === "number" &&

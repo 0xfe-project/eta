@@ -469,3 +469,16 @@ export function isAgentNotice(
 ): boolean {
   return isCaptainOutcome(message) || isCaptainReview(message);
 }
+
+/**
+ * Whether the queue above the composer leaves a held message out: a notice for an agent (see
+ * `isAgentNotice`), or a message Captain wrote (an assignment, a follow-up or a task card it sends
+ * into a group while the agent is busy). Captain's messages still go to the agent and show in the
+ * transcript once a lane takes them; only the queue is the user's own, so it lists what the user,
+ * a channel or another agent is waiting to say.
+ */
+export function isHiddenFromQueue(
+  message: Pick<MessageView, "author" | "kind" | "text" | "data">,
+): boolean {
+  return message.author === "captain" || isAgentNotice(message);
+}

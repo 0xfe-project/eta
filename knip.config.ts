@@ -4,7 +4,7 @@ import type { KnipConfig } from "knip";
 export default {
   // System tools the code runs at run time: eta-mcp resolves `uvx` MCP servers through uv.
   // `xmas` is the runtime the scripts run on; nothing installs it from npm.
-  ignoreBinaries: ["uv", "xmas"],
+  ignoreBinaries: ["uv", "uvx", "xmas"],
   // The runtime's own modules (`xmas:test`, `xmas:sqlite` and the rest): builtins, not packages.
   ignoreDependencies: ["xmas"],
   // `packages/TOBEREFR` holds plugins parked until the ESM rework is done (TODO.md there).

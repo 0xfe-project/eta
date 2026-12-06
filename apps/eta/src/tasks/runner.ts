@@ -223,6 +223,18 @@ export function streamActivityCoversPoll(
   );
 }
 
+const REVIEW_EVIDENCE = `## Evidence for review
+
+For each acceptance criterion, name the behavior and its verdict (passed, failed, or needs evidence). Give the expected behavior, version and conditions tested, and the observation that supports the verdict. For new behavior, compare expected with observed; no before image is needed.
+
+For a reported regression, capture its baseline before making changes when possible. Label user reports as references. If the affected version or matching state is unavailable, say what passed on the tested build and mark the claim that the regression was fixed as needing evidence.
+
+Keep a simple result in the finish_task summary. When an artifact helps, organize one review artifact into sections by criterion, not by capture order:
+- For a visual fix, lead with the affected region before and after, matched in scale, viewport, data and interaction state. Show labeled callouts or measurement guides by default so the change is visible without hunting; never draw in the behavior being tested. Fit both crops side by side, or switch them in the same space on narrow screens. Make unmarked captures and supporting detail available separately.
+- For an interaction, show the action and resulting state; use key frames, or a short clip if timing matters. For an API, permission or background task, show the relevant input and observed response or side effect instead of a screenshot. Redact private data from all evidence, including originals.
+
+Evidence guides the user's review; publishing an artifact is not a prerequisite for finish_task.`;
+
 const NUDGE =
   "You stopped without calling finish_task. If the task is done, or you cannot go on without " +
   "the user, call finish_task now with a summary of where it stands; otherwise carry on.";
@@ -1573,6 +1585,7 @@ export class TaskRunner implements TaskRuns {
         ? undefined
         : `It came from the conversation "${conversation.name}" (id ${conversation.id}); your result is posted there.`,
       `## Where you work\n\n${workingIn(cwd, branch, elsewhere)}`,
+      REVIEW_EVIDENCE,
       `## Reporting\n\n- comment_task posts a progress note or a question on the task.\n- When the work is done, or you cannot go on without the user, call finish_task with a summary: what you did, the result, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n- The user may comment on the task while you work; their comments reach you as messages, and a comment left once this run has ended wakes another one, in this session. Other agents the user mentions on the task answer in its thread; their answers reach you while you work.\n- Merging (opening a pull request) is decided after review: do not merge into the main branch unless the task says to.\n- get_task shows the whole task with its timeline.`,
     ]
       .filter((part) => part !== undefined)
@@ -1608,6 +1621,7 @@ export class TaskRunner implements TaskRuns {
         `It is [${task.status}] and being worked on: what follows is what people on the task want of it now.`
       }\n\nRead what is above before you read the project again, and do not redo what you already did. get_task shows the whole task with its timeline, including anything changed since you were first briefed.`,
       `## Where you work\n\n${workingIn(cwd, branch, elsewhere)}`,
+      REVIEW_EVIDENCE,
       `## Reporting\n\n- comment_task posts a progress note or a question on the task.\n- When this round is done, or you cannot go on without the user, call finish_task with a summary: what you did, the result, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n- Merging (opening a pull request) is decided after review: do not merge into the main branch unless the task says to.`,
       hasWords
         ? "What was said on the task is below."
