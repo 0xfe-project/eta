@@ -29,6 +29,7 @@
     "@eta/harness": "*",
     "@eta/mcp": "*",
     "@eta/places": "*",
+    "@eta/plugin-sdk": "*",
     "@eta/releases": "*",
     "@eta/runtime-acp": "*",
     "@eta/runtime-oar": "*",

@@ -537,6 +537,9 @@ export async function startHost(options: HostOptions): Promise<Host> {
     const web = createWebRoutes(options.webDir);
     server = await assembleServer({
       dataDir: options.dataDir,
+      channelAdapters: {
+        register: (registration) => product.channels.register(registration),
+      },
       configPath: join(options.dataDir, "config.json"),
       port: options.port,
       hostname,

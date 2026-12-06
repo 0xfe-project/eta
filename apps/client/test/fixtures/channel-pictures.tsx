@@ -2,6 +2,7 @@ import type { MessageView } from "@eta/client-contracts";
 import { mount, View, windowSize } from "nsh";
 import { ConversationTimeline } from "../../src/pages/chat/conversation-timeline";
 import { createHost, Host } from "../../src/services/host";
+import { officeChat } from "./sample-channel-platform";
 
 const SHOT = "6a0d3f0e-0000-4000-8000-000000000011";
 
@@ -52,6 +53,28 @@ const rows: MessageView[] = [
     data: { channel },
   }),
   row({
+    text: "> Office Chat · account Support · from member-7\n\nmessage from office",
+    data: {
+      channel: {
+        channelId: "office",
+        platform: officeChat.id,
+        senderId: "member-7",
+        senderName: "member-7",
+      },
+    },
+  }),
+  row({
+    text: "> Legacy · account Removed · from member-8\n\narchived plugin message",
+    data: {
+      channel: {
+        channelId: "old",
+        platform: "sample.legacy",
+        senderId: "member-8",
+        senderName: "member-8",
+      },
+    },
+  }),
+  row({
     author: "agent",
     agentId: "ada",
     text: "agent reply text",
@@ -65,6 +88,11 @@ function Fixture() {
     ...s,
     status: "open",
     targets: {
+      channels: {
+        version: 1,
+        revisions: {},
+        sections: { list: [], platforms: [officeChat] },
+      },
       agents: {
         version: 1,
         revisions: {},

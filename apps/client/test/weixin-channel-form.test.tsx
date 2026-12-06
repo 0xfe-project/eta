@@ -315,3 +315,45 @@ test("a saved channel's target menu has no new group in it", async () => {
   expect(app.shows("label:Create a new group")).toBe(false);
   expect(app.shows("label:Captain's conversation")).toBe(true);
 });
+
+test("the host catalog controls the menu, credentials and group option", async () => {
+  const app = await form("plugin");
+  await app.press("label:Platform");
+  await app.waitFor("label:Office Chat");
+  expect(app.shows("label:Discord")).toBe(false);
+  await app.press("label:Office Chat");
+  expect(app.shows("label:Bot token")).toBe(false);
+  expect(app.shows("label:Answer in group chats")).toBe(true);
+  await app.type("label:Name", "Support");
+  await app.type("label:Bot ID", "bot-7");
+  expect(app.accessibility("label:Add channel")?.disabled).toBe(true);
+  await app.type("label:Bot secret", "typed-secret");
+  await choose(app, "Telegram");
+  await choose(app, "Office Chat");
+  expect(app.value("label:Bot ID")).toBe("");
+  expect(app.value("label:Bot secret")).toBe("");
+  await app.type("label:Bot ID", "bot-7");
+  await app.type("label:Bot secret", "new-secret");
+  await app.type("label:Allowed senders", "member-7");
+  await app.press("label:Answer in group chats");
+  await app.press("label:Add channel");
+  await app.waitUntil(() => called(app, "add").length === 1);
+  const call = called(app, "add")[0];
+  expect(call).toContain('"platform":"sample.office"');
+  expect(call).toContain('"configKeys":["account","secret"]');
+  expect(call).toContain('"allowedSenders":["member-7"]');
+  expect(call).toContain('"guilds":true');
+});
+
+test("editing plugin credentials starts blank and sends only the replacement", async () => {
+  const app = await form("edit-plugin");
+  expect(app.shows("text:Office Chat")).toBe(true);
+  expect(app.value("label:Bot ID")).toBe("");
+  expect(app.value("label:Bot secret")).toBe("");
+  await app.type("label:Bot secret", "replacement");
+  await app.press("label:Save");
+  await app.waitUntil(() => called(app, "update").length === 1);
+  expect(called(app, "update")[0]).toBe(
+    'channels.update {"channelId":"c1","configKeys":["secret"]}',
+  );
+});

@@ -76,6 +76,7 @@
         "@eta/harness": "*",
         "@eta/mcp": "*",
         "@eta/places": "*",
+        "@eta/plugin-sdk": "*",
         "@eta/releases": "*",
         "@eta/runtime-acp": "*",
         "@eta/runtime-oar": "*",
@@ -235,6 +236,7 @@
       "name": "@eta/plugin-sdk",
       "version": "0.1.0",
       "dependencies": {
+        "@eta/client-contracts": "*",
         "@eta/client-wire-proto": "*",
       },
       "devDependencies": {
