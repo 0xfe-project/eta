@@ -62,7 +62,7 @@ describe("eta:{layer}:memory in a realm", () => {
     expect(value.all).toHaveLength(1);
     expect(value.prefs).toHaveLength(0);
     expect(readFileSync(join(projectDir, "MEMORY.md"), "utf8")).toContain(
-      `- [${value.a}] push to main`,
+      "- [0] push to main",
     );
   });
 
