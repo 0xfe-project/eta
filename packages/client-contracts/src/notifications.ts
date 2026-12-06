@@ -7,27 +7,27 @@
  */
 
 /**
- * What is waiting for the user, as one notification.
- *
- * `kind` says what it is about; `waiting` is work that cannot move until the user answers. The
- * client says it in the reader's language, from these fields.
+ * A notification for the user. `waiting` is work needing an answer; `captain` is a message.
+ * Waiting entries are in `pending`; Captain entries are in the separate `captain` section so older
+ * clients do not mistake them for questions. Clients baseline their first Captain snapshot and
+ * keep offered ids across reconnects, so messages that arrived while away are still announced.
  */
 export interface NotificationView {
   /** What it is about. */
-  kind: "waiting";
+  kind: "waiting" | "captain";
   /**
-   * The burst this notification belongs to. It stays the same while the same questions wait, so a
-   * client raises one banner for a burst rather than one per question.
+   * The burst this notification belongs to. It stays the same while the same questions wait or
+   * the same Captain root keeps producing replies, so a client raises one banner for a burst.
    */
   id: string;
   /** The conversation it is about: where a click should land. Null for a bare session. */
   conversationId: string | null;
-  /** The agent that asked, when the question came from one. */
+  /** The agent that asked or wrote it, when the notification came from one. */
   agentId: string | null;
-  /** How many questions are waiting under it. */
+  /** How many questions or Captain messages are coalesced under it. */
   count: number;
-  /** The first line of the oldest question: what is waiting, in one line. */
+  /** The preview line: the oldest waiting question, or the latest Captain message in the burst. */
   excerpt: string;
-  /** When the oldest of them was asked. */
+  /** When the leading item was asked or completed. */
   askedAt: number;
 }
