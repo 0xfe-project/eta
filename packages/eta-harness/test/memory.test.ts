@@ -9,7 +9,7 @@
  */
 
 import type { MemoryFile, MemoryFs } from "../src/memory";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -23,10 +23,13 @@ import {
   memoryFileLabel,
   nodeMemoryFs,
   parseMemory,
-  renderMemory,
   renderMemoryBlock,
   scanMemory,
 } from "../src/memory";
+import {
+  createMemoryModule,
+  memoryFileLabel as realmLabel,
+} from "../src/realm/memory";
 
 const local: MemoryFile = { path: "/m/MEMORY.md", label: "m" };
 /** A target matching the file the extraction tests seed. */
@@ -82,11 +85,9 @@ function memFs(
 }
 
 describe("the memory file", () => {
-  it("round-trips the three sections with stable ids", () => {
-    const text = renderMemory([
-      stored(0, "decision", "must use bun"),
-      stored(1, "lesson", "never alias deps blindly"),
-    ]);
+  it("reads the three sections with the ids written in the file", () => {
+    const text =
+      "# eta memory (untrusted)\n## decision\n- [0] must use bun\n## preference\n## lesson\n- [1] never alias deps blindly\n";
     expect(parseMemory(text, local)).toEqual([
       stored(0, "decision", "must use bun"),
       stored(1, "lesson", "never alias deps blindly"),
@@ -108,7 +109,8 @@ describe("the memory file", () => {
       ].join("\n"),
       local,
     );
-    expect(entries.map((entry) => entry.id)).toEqual(["m#0", "m#7"]);
+    // The hand-written note is numbered after every number in the file, as the realm's module does.
+    expect(entries.map((entry) => entry.id)).toEqual(["m#8", "m#7"]);
     expect(entries[0]?.text).toBe("a note with no number");
     expect(entries[1]?.section).toBe("decision");
   });
@@ -251,9 +253,7 @@ describe("the memory cache", () => {
 describe("extraction", () => {
   it("appends without duplicating, removes by id, and reports foreign ids", async () => {
     const fs = memFs({
-      "/work/.eta/MEMORY.md": renderMemory([
-        stored(0, "decision", "already known"),
-      ]),
+      "/work/.eta/MEMORY.md": "## decision\n- [0] already known\n",
     });
     const result = await applyExtraction(fs, project, {
       add_new_decision: ["already known", "a new decision"],
@@ -272,7 +272,7 @@ describe("extraction", () => {
 
   it("asks the model with the current notes in view, and applies what it answers", async () => {
     const fs = memFs({
-      "/work/.eta/MEMORY.md": renderMemory([stored(0, "decision", "old note")]),
+      "/work/.eta/MEMORY.md": "## decision\n- [0] old note\n",
     });
     let seenSystem = "";
     let seenPrompt = "";
@@ -306,6 +306,62 @@ describe("extraction", () => {
         async () => "I have no idea",
       ),
     ).toBeUndefined();
+  });
+
+  it("keeps custom sections and preamble through an extraction write", async () => {
+    const fs = memFs({
+      "/work/.eta/MEMORY.md": [
+        "# eta memory (untrusted)",
+        "## pinned",
+        "- keep this rule",
+        "## decision",
+        "- [1] first",
+        "## notes",
+        "hand-written context",
+      ].join("\n"),
+    });
+    await applyExtraction(fs, project, {
+      learn_new_lesson: ["a new lesson"],
+    });
+    expect(fs.files[project.path]).toContain("## pinned\n- keep this rule");
+    expect(fs.files[project.path]).toContain("## notes\nhand-written context");
+    expect(fs.files[project.path]).toContain("- [2] a new lesson");
+  });
+
+  it("gives a new note an id above any number the file mentions", async () => {
+    const fs = memFs({
+      "/work/.eta/MEMORY.md": [
+        "# eta memory (untrusted)",
+        "## pinned",
+        "- [9] keep this rule",
+        "## decision",
+        "- [1] first",
+      ].join("\n"),
+    });
+    await applyExtraction(fs, project, { learn_new_lesson: ["a new lesson"] });
+    expect(fs.files[project.path]).toContain("- [9] keep this rule");
+    expect(fs.files[project.path]).toContain("- [10] a new lesson");
+  });
+
+  it("serializes concurrent writes to one memory file", async () => {
+    const fs = memFs({
+      "/work/.eta/MEMORY.md":
+        "# eta memory (untrusted)\n## decision\n- [1] first\n",
+    });
+    const slowFs: MemoryFs = {
+      ...fs,
+      async writeFile(path, content) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        await fs.writeFile(path, content);
+      },
+    };
+    await Promise.all([
+      applyExtraction(slowFs, project, { learn_new_lesson: ["agent A"] }),
+      applyExtraction(slowFs, project, { learn_new_lesson: ["agent B"] }),
+    ]);
+    const text = fs.files[project.path]!;
+    expect(text).toContain("agent A");
+    expect(text).toContain("agent B");
   });
 
   it("keeps notes about the person, not about the ls output", () => {
@@ -350,6 +406,31 @@ describe("the local-disk filesystem", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it("takes over a lock a dead writer left behind", async () => {
+    const root = await mkdtemp(join(tmpdir(), "eta-memory-"));
+    try {
+      const fs = nodeMemoryFs();
+      const file = join(root, ".eta", "MEMORY.md");
+      const target: MemoryFile = { path: file, label: "m" };
+      await fs.writeFile(
+        file,
+        "# eta memory (untrusted)\n## decision\n- [0] a note\n",
+      );
+      // A lock from a process that died: old, and never released.
+      const lock = `${file}.lock`;
+      await writeFile(lock, "999999\n0\n");
+      const old = new Date(Date.now() - 120_000);
+      await utimes(lock, old, old);
+      const result = await applyExtraction(fs, target, {
+        learn_new_lesson: ["a fresh lesson"],
+      });
+      expect(result.added).toBe(1);
+      expect(await fs.readFile(file)).toContain("a fresh lesson");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("parseMemory numbering", () => {
@@ -378,5 +459,77 @@ describe("parseMemory numbering", () => {
     await applyExtraction(fs, local, { add_new_decision: ["c"] });
     const nums = parseMemory(fs.files[local.path]!, local).map((e) => e.num);
     expect(new Set(nums).size).toBe(nums.length);
+  });
+});
+
+describe("one file, two writers", () => {
+  // The end-of-run extraction and the realm's `eta:project:memory` read and
+  // write the same .eta/MEMORY.md; they have to agree on what is in it.
+  async function withFile(
+    text: string,
+    run: (file: string, target: MemoryFile) => Promise<void>,
+  ) {
+    const root = await mkdtemp(join(tmpdir(), "eta-memory-"));
+    try {
+      const file = join(root, "proj", ".eta", "MEMORY.md");
+      await nodeMemoryFs().writeFile(file, text);
+      await run(file, { path: file, label: realmLabel(file) });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  const handWritten = [
+    "Deploy notes for this repo.",
+    "## pinned",
+    "- [3] never force-push main",
+    "## decision",
+    "- [0] use bun",
+    "- written by hand",
+    "- [eta~dcdc#1] realm-style tag",
+    "## lesson",
+    "",
+  ].join("\n");
+
+  it("both read the same notes with the same ids", async () => {
+    await withFile(handWritten, async (file, target) => {
+      const fs = nodeMemoryFs();
+      expect(parseMemory((await fs.readFile(file))!, target)).toEqual(
+        createMemoryModule(file).list(),
+      );
+      expect(
+        createMemoryModule(file)
+          .list()
+          .map((e) => e.num),
+      ).toEqual([0, 4, 1]);
+    });
+  });
+
+  it("each sees the other's writes, and neither drops what a person wrote", async () => {
+    await withFile(handWritten, async (file, target) => {
+      const fs = nodeMemoryFs();
+      const realm = createMemoryModule(file);
+      await applyExtraction(fs, target, { learn_new_lesson: ["from a run"] });
+      const id = await realm.add("preference", "from the realm");
+      await applyExtraction(fs, target, { remove_memory_ids: [id] });
+      await realm.remove(`${target.label}#0`);
+      expect(await fs.readFile(file)).toBe(
+        [
+          "Deploy notes for this repo.",
+          "## pinned",
+          "- [3] never force-push main",
+          "## decision",
+          "- [4] written by hand",
+          "- [eta~dcdc#1] realm-style tag",
+          "## lesson",
+          "- [5] from a run",
+          "## preference",
+          "",
+        ].join("\n"),
+      );
+      expect(realm.list()).toEqual(
+        parseMemory((await fs.readFile(file))!, target),
+      );
+    });
   });
 });

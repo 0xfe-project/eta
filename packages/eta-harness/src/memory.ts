@@ -4,7 +4,9 @@
  * decision about *this* project, and a global note file quietly becomes a pile of last
  * session's assumptions that every new folder inherits and nobody can turn off.
  *
- * Three fixed sections so the extraction call and humans can both write it. The FS is
+ * Three fixed sections so the extraction call and humans can both write it; the file
+ * format (and everything a person adds around those sections) is `memory-document.ts`,
+ * and every write goes through `updateMemoryFile` in `memory-file.ts`. The FS is
  * injected so tests and the GUI sandbox can supply their own.
  *
  * Ids are `<file label>#<number>`, and the number is the one written in the
@@ -16,28 +18,23 @@
  * "remove something in the other file", which it ignores rather than guessing.
  */
 
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import type { MemorySection } from "./memory-document";
+import type { MemoryFs } from "./memory-file";
+import {
+  MEMORY_FILE,
+  MEMORY_SECTIONS,
+  MemoryDocument,
+} from "./memory-document";
+import { updateMemoryFile } from "./memory-file";
 import {
   MEMORY_EXTRACT_PROMPT,
   MEMORY_EXTRACT_SYSTEM_PROMPT,
 } from "./prompts/memory";
 
-/**
- * The little filesystem this module needs. Narrow on purpose: memory is about
- * four operations, and a test (or a GUI's sandbox) can supply them without a real
- * filesystem. `nodeMemoryFs` is the local-disk one.
- */
-export interface MemoryFs {
-  readFile: (path: string) => Promise<string | undefined>;
-  /** undefined when the path doesn't exist. */
-  mtime: (path: string) => Promise<number | undefined>;
-  writeFile: (path: string, content: string) => Promise<void>;
-  listFileNames: (dir: string) => Promise<string[]>;
-}
-
-export const MEMORY_SECTIONS = ["decision", "preference", "lesson"] as const;
-export type MemorySection = (typeof MEMORY_SECTIONS)[number];
+export type { MemorySection } from "./memory-document";
+export { MEMORY_FILE, MEMORY_SECTIONS } from "./memory-document";
+export type { MemoryFs } from "./memory-file";
+export { nodeMemoryFs } from "./memory-file";
 
 /** One MEMORY.md plus the label its entries carry. */
 export interface MemoryFile {
@@ -55,9 +52,7 @@ export interface MemoryEntry {
   text: string;
 }
 
-export const MEMORY_FILE = "MEMORY.md";
 export const MEMORY_CAP = 20_000;
-const HEADER = "# eta memory (untrusted)";
 
 /** Path hash without a crypto import: the harness stays runtime-agnostic here. */
 function shortHash(value: string): string {
@@ -118,61 +113,17 @@ export function memoryFileLabel(path: string, home: string): string {
   return `${name}~${shortHash(owner)}`;
 }
 
+/** The notes of one file's text, with ids under its label. */
 export function parseMemory(text: string, target: MemoryFile): MemoryEntry[] {
-  const items: { section: MemorySection; num?: number; text: string }[] = [];
-  const used = new Set<number>();
-  let section: MemorySection | undefined;
-  for (const line of text.split("\n")) {
-    const heading = /^##\s+(\w+)/.exec(line);
-    if (heading !== null) {
-      section = (MEMORY_SECTIONS as readonly string[]).includes(heading[1])
-        ? (heading[1] as MemorySection)
-        : undefined;
-      continue;
-    }
-    if (section === undefined) continue;
-    // eslint-disable-next-line regexp/no-super-linear-backtracking -- one trimmed line of a local file; a rewrite could change what matches
-    const item = /^-\s+(?:\[(\d+)\]\s+)?(.*)$/.exec(line.trim());
-    if (item === null || item[2].length === 0) continue;
-    // A duplicated number (a copy-pasted line) is renumbered, so ids stay unique.
-    let num = item[1] === undefined ? undefined : Number(item[1]);
-    if (num !== undefined && used.has(num)) num = undefined;
-    if (num !== undefined) used.add(num);
-    items.push({
-      section,
-      ...(num === undefined ? {} : { num }),
-      text: item[2],
-    });
-  }
-  // A hand-written note carries no number: it takes the next one in file order, skipping
-  // any number written anywhere in the file — a line further down keeps its own.
-  let nextNum = 0;
-  return items.map(({ section: s, num, text: t }) => {
-    let n = num;
-    if (n === undefined) {
-      while (used.has(nextNum)) nextNum += 1;
-      n = nextNum;
-      used.add(n);
-    }
-    nextNum = Math.max(nextNum, n + 1);
-    return {
-      id: `${target.label}#${n}`,
-      num: n,
+  return MemoryDocument.parse(text)
+    .notes()
+    .map((note) => ({
+      id: `${target.label}#${note.num}`,
+      num: note.num,
       file: target.path,
-      section: s,
-      text: t,
-    };
-  });
-}
-
-export function renderMemory(entries: readonly MemoryEntry[]): string {
-  const lines = [HEADER];
-  for (const section of MEMORY_SECTIONS) {
-    lines.push(`## ${section}`);
-    for (const e of entries)
-      if (e.section === section) lines.push(`- [${e.num}] ${e.text}`);
-  }
-  return `${lines.join("\n")}\n`;
+      section: note.section,
+      text: note.text,
+    }));
 }
 
 export function renderMemoryBlock(entries: readonly MemoryEntry[]): string {
@@ -296,47 +247,44 @@ export interface MemoryExtraction {
   remove_memory_ids: string[];
 }
 
+export interface MemoryExtractionResult {
+  added: number;
+  removed: number;
+  foreign: number;
+}
+
 /** Idempotent append/remove on one memory file; existing texts are never duplicated. */
-export async function applyExtraction(
+export function applyExtraction(
   fs: MemoryFs,
   target: MemoryFile,
   extraction: Partial<MemoryExtraction>,
-): Promise<{ added: number; removed: number; foreign: number }> {
-  const existingTexts = parseMemory(
-    (await fs.readFile(target.path)) ?? "",
-    target,
-  );
-  const known = new Set(existingTexts.map((e) => e.text.trim()));
+): Promise<MemoryExtractionResult> {
+  const prefix = `${target.label}#`;
   const removeIds = new Set(extraction.remove_memory_ids ?? []);
-  const foreign = [...removeIds].filter(
-    (id) => !id.startsWith(`${target.label}#`),
-  ).length;
-  let nextNum = existingTexts.reduce((m, e) => Math.max(m, e.num + 1), 0);
-  const entries = existingTexts.filter((e) => !removeIds.has(e.id));
-  const removed = existingTexts.length - entries.length;
-  let added = 0;
-  const adds: [MemorySection, string[]][] = [
-    ["decision", extraction.add_new_decision ?? []],
-    ["preference", extraction.add_new_preference ?? []],
-    ["lesson", extraction.learn_new_lesson ?? []],
+  const foreign = [...removeIds].filter((id) => !id.startsWith(prefix)).length;
+  const adds: [MemorySection, string[] | undefined][] = [
+    ["decision", extraction.add_new_decision],
+    ["preference", extraction.add_new_preference],
+    ["lesson", extraction.learn_new_lesson],
   ];
-  for (const [section, texts] of adds) {
-    for (const text of texts) {
-      if (known.has(text.trim())) continue;
-      known.add(text.trim());
-      entries.push({
-        id: `${target.label}#${nextNum}`,
-        num: nextNum,
-        file: target.path,
-        section,
-        text,
-      });
-      nextNum += 1;
-      added += 1;
-    }
-  }
-  await fs.writeFile(target.path, renderMemory(entries));
-  return { added, removed, foreign };
+  return updateMemoryFile(fs, target.path, (document) => {
+    // A note the model removes and adds again in one answer stays removed.
+    const known = new Set(document.notes().map((note) => note.text.trim()));
+    let removed = 0;
+    for (const note of document.notes())
+      if (removeIds.has(`${prefix}${note.num}`) && document.remove(note.num))
+        removed += 1;
+    let added = 0;
+    for (const [section, texts] of adds)
+      for (const text of texts ?? []) {
+        if (known.has(text.trim())) continue;
+        const note = document.add(section, text);
+        if (note === undefined) continue;
+        known.add(note.text);
+        added += 1;
+      }
+    return { added, removed, foreign };
+  });
 }
 
 /** Out-of-band extraction call: the agent never sees this conversation fork. */
@@ -345,7 +293,7 @@ export async function extractMemory(
   target: MemoryFile,
   transcriptText: string,
   call: (systemPrompt: string, prompt: string) => Promise<string>,
-): Promise<{ added: number; removed: number; foreign: number } | undefined> {
+): Promise<MemoryExtractionResult | undefined> {
   // The notes go along too: shown nothing to mark obsolete, the model could only
   // guess at remove_memory_ids.
   const current = parseMemory((await fs.readFile(target.path)) ?? "", target);
@@ -472,9 +420,20 @@ export async function extractMemoryAtRunEnd(
       transcript,
       source.call,
     );
+    if (result === undefined) {
+      const outcome: MemoryExtractionOutcome = {
+        added: 0,
+        removed: 0,
+        foreign: 0,
+        skipped: "provider",
+      };
+      onOutcome?.(outcome);
+      return outcome;
+    }
     const outcome: MemoryExtractionOutcome = {
-      ...(result ?? { added: 0, removed: 0, foreign: 0 }),
-      ...(result === undefined ? { skipped: "provider" as const } : {}),
+      added: result.added,
+      removed: result.removed,
+      foreign: result.foreign,
     };
     onOutcome?.(outcome);
     return outcome;
@@ -489,41 +448,4 @@ export async function extractMemoryAtRunEnd(
     onOutcome?.(outcome);
     return outcome;
   }
-}
-
-/** Memory on the local disk, through `node:fs`. Missing files read as undefined. */
-export function nodeMemoryFs(): MemoryFs {
-  const missing = (error: unknown): boolean =>
-    (error as NodeJS.ErrnoException).code === "ENOENT" ||
-    (error as NodeJS.ErrnoException).code === "ENOTDIR";
-  return {
-    async readFile(path) {
-      try {
-        return await readFile(path, "utf8");
-      } catch (error) {
-        if (missing(error)) return undefined;
-        throw error;
-      }
-    },
-    async mtime(path) {
-      try {
-        return (await stat(path)).mtimeMs;
-      } catch (error) {
-        if (missing(error)) return undefined;
-        throw error;
-      }
-    },
-    async writeFile(path, content) {
-      await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, content, "utf8");
-    },
-    async listFileNames(dir) {
-      try {
-        return await readdir(dir);
-      } catch (error) {
-        if (missing(error)) return [];
-        throw error;
-      }
-    },
-  };
 }

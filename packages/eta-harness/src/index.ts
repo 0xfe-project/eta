@@ -76,11 +76,17 @@ export {
   type MemorySection,
   nodeMemoryFs,
   parseMemory,
-  renderMemory,
   renderMemoryBlock,
   scanMemory,
   type TranscriptLike,
 } from "./memory";
+export {
+  isMemorySection,
+  MEMORY_HEADER,
+  MemoryDocument,
+  type MemoryNote,
+} from "./memory-document";
+export { updateMemoryFile } from "./memory-file";
 export { MetricsService } from "./metrics";
 export {
   type OpenSession,
