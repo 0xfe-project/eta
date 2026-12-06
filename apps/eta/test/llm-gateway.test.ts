@@ -2,7 +2,8 @@
  * The gateway against the real CLIProxyAPI (a child process), with Google and OpenAI's login
  * faked: a Google AI Studio key is checked, kept in CPA's config, disabled, enabled and removed,
  * and outlives a restart; the Go gateway's `providers.json` moves into the config; a Codex device
- * login ends as a credential file CPA serves.
+ * login ends as a credential file CPA serves. CPA starts with the gateway only when it has an
+ * account to serve, and otherwise at the first one added.
  */
 import type { LlmModel } from "@eta/client-contracts";
 import type { LlmRuntime } from "../src/llm/runtime";
@@ -132,6 +133,21 @@ async function open(
   return llm;
 }
 
+/**
+ * The CPA processes serving a data directory: the ones running the `cli-proxy-api` binary with
+ * that directory on their command line (cpajs's launcher, where there is one, names both too).
+ */
+function cpaProcesses(dataDir: string): string[] {
+  return Bun.spawnSync(["ps", "-eo", "args"])
+    .stdout.toString()
+    .split("\n")
+    .filter(
+      (line) =>
+        /(?:^|\/)cli-proxy-api$/.test(line.trim().split(/\s+/)[0] ?? "") &&
+        line.includes(dataDir),
+    );
+}
+
 const geminiModels = (models: LlmModel[]) =>
   models.filter((model) => model.connector === "gemini");
 
@@ -225,6 +241,12 @@ describe("the gateway's accounts", () => {
   it("keep the identity CPA gives itself across restarts", async () => {
     const dataDir = await tempDir("eta-llm-");
     const config = join(dataDir, "llm", "config.yaml");
+    // A key to serve, so CPA starts with the gateway.
+    await mkdir(join(dataDir, "llm"), { recursive: true });
+    await writeFile(
+      config,
+      `api-keys:\n  gemini:\n    - keys:\n        - api-key: ${GOOD}\n`,
+    );
     // CPA writes it into its config once it is up.
     const serverId = async () => {
       let id: string | undefined;
@@ -423,5 +445,99 @@ describe("the gateway's accounts", () => {
       });
       expect(await gateway.connections()).toEqual([]);
     }
+  }, 60_000);
+});
+
+describe.skipIf(process.platform === "win32")("starting CPA", () => {
+  const schedule = <T>(read: () => Promise<T>) => read();
+
+  it("waits for the first account, starts once for two added at once, and with the gateway after", async () => {
+    const google = fakeGoogle();
+    const openai = fakeOpenAI();
+    stops.push(google.stop, openai.stop);
+    const endpoints = { gemini: google.url, codexIssuer: openai.url };
+    const dataDir = await tempDir("eta-llm-");
+    let llm = await open(dataDir, endpoints);
+    const { gateway } = llm;
+
+    // Nothing to serve: no CPA, and every read is empty.
+    expect(cpaProcesses(dataDir)).toEqual([]);
+    expect(await gateway.status()).toEqual({ connections: [], models: [] });
+    expect(await gateway.usage()).toEqual([]);
+    expect(await gateway.refresh()).toEqual({
+      connections: [],
+      models: [],
+      quota: [],
+    });
+    expect(await gateway.monthlySummaries(schedule, () => {})).toEqual([]);
+    const published: unknown[] = [];
+    await gateway.streamQuotaSummaries(
+      schedule,
+      () => {},
+      (item) => published.push(item),
+    );
+    expect(published).toEqual([]);
+    expect(gateway.connectors().map((connector) => connector.id)).toEqual([
+      "codex",
+      "xai",
+      "gemini",
+    ]);
+    // Opening the key entry is not adding anything yet.
+    const entry = await gateway.loginStart("gemini");
+    expect(cpaProcesses(dataDir)).toEqual([]);
+
+    // A key and a device login at once: one CPA takes both.
+    const [codex] = await Promise.all([
+      gateway.loginStart("codex"),
+      gateway.loginSubmit(entry.id, GOOD),
+    ]);
+    expect(cpaProcesses(dataDir)).toHaveLength(1);
+    await until(
+      async () => (await gateway.loginPoll(codex.id)).status === "succeeded",
+    );
+    await until(async () => (await gateway.connections()).length === 2);
+    expect(
+      (await gateway.connections()).map((account) => account.connector),
+    ).toEqual(["codex", "gemini"]);
+
+    // With accounts to serve, CPA starts with the gateway.
+    await llm.close();
+    expect(cpaProcesses(dataDir)).toEqual([]);
+    llm = await open(dataDir, endpoints);
+    expect(cpaProcesses(dataDir)).toHaveLength(1);
+    expect(await llm.gateway.connections()).toHaveLength(2);
+  }, 60_000);
+
+  it("starts with the gateway for a credential file already there", async () => {
+    const dataDir = await tempDir("eta-llm-");
+    const auths = join(dataDir, "llm", "auths");
+    await mkdir(auths, { recursive: true });
+    // Disabled, so CPA leaves it alone rather than renewing it with OpenAI.
+    await writeFile(
+      join(auths, "codex-ada@example.com-plus.json"),
+      JSON.stringify({
+        type: "codex",
+        email: "ada@example.com",
+        access_token: "access",
+        refresh_token: "refresh",
+        disabled: true,
+      }),
+    );
+    const { gateway } = await open(dataDir, {});
+    expect(cpaProcesses(dataDir)).toHaveLength(1);
+    expect(await gateway.connections()).toMatchObject([
+      { connector: "codex", label: "ada@example.com", state: "disabled" },
+    ]);
+  }, 60_000);
+
+  it("starts with the gateway for the Go gateway's keys not moved yet", async () => {
+    const dataDir = await tempDir("eta-llm-");
+    await mkdir(join(dataDir, "llm"), { recursive: true });
+    await writeFile(
+      join(dataDir, "llm", "providers.json"),
+      JSON.stringify({ gemini: [{ api_key: GOOD }] }),
+    );
+    await open(dataDir, {});
+    expect(cpaProcesses(dataDir)).toHaveLength(1);
   }, 60_000);
 });
