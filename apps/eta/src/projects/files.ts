@@ -177,12 +177,43 @@ function readFileScript(
   return lines.join("\n");
 }
 
+function compareNatural(a: string, b: string): number {
+  let ia = 0;
+  let ib = 0;
+  while (ia < a.length && ib < b.length) {
+    const ca = a.charCodeAt(ia);
+    const cb = b.charCodeAt(ib);
+    const da = ca >= 48 && ca <= 57;
+    const db = cb >= 48 && cb <= 57;
+    if (da && db) {
+      let ea = ia;
+      while (ea < a.length && a.charCodeAt(ea) >= 48 && a.charCodeAt(ea) <= 57)
+        ea += 1;
+      let eb = ib;
+      while (eb < b.length && b.charCodeAt(eb) >= 48 && b.charCodeAt(eb) <= 57)
+        eb += 1;
+      const za = a.slice(ia, ea).replace(/^0+/, "");
+      const zb = b.slice(ib, eb).replace(/^0+/, "");
+      if (za.length !== zb.length) return za.length - zb.length;
+      if (za !== zb) return za < zb ? -1 : 1;
+      // More leading zeros sort after fewer to break numerical ties deterministically.
+      if (ea - ia !== eb - ib) return ea - ia - (eb - ib);
+      ia = ea;
+      ib = eb;
+      continue;
+    }
+    const la = a[ia]!.toLowerCase();
+    const lb = b[ib]!.toLowerCase();
+    if (la !== lb) return la < lb ? -1 : 1;
+    ia += 1;
+    ib += 1;
+  }
+  return a.length - b.length;
+}
+
 function compareEntries(a: ProjectFileEntry, b: ProjectFileEntry): number {
   if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
-  const cmp = a.name.localeCompare(b.name, undefined, {
-    numeric: true,
-    sensitivity: "base",
-  });
+  const cmp = compareNatural(a.name, b.name);
   return cmp !== 0 ? cmp : a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 }
 

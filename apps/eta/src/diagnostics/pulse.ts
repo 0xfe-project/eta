@@ -9,7 +9,6 @@
 import type { DiagnosticsStore, LogInput } from "./store";
 import { readFileSync } from "node:fs";
 import process from "node:process";
-import { unrefTimer } from "../timers";
 
 const ALIVE_MS = 30_000;
 const TICK_MS = 500;
@@ -100,8 +99,8 @@ export function startPulse(store: DiagnosticsStore): () => void {
     if (stall?.level === "warn") blocked = { at: Date.now(), lateMs };
     if (stall !== undefined) store.log(stall);
   }, TICK_MS);
-  unrefTimer(beat);
-  unrefTimer(tick);
+  beat.unref();
+  tick.unref();
   return () => {
     clearInterval(beat);
     clearInterval(tick);

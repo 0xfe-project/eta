@@ -771,6 +771,7 @@ describe("inbound webhook end-to-end with eta-host", () => {
       await w1.host.close();
 
       const w2 = await world(hostOptions);
+      w2.client.subscribe(`routines.${headerRoutine.id}`);
       const origin2 = `http://127.0.0.1:${w2.host.port}`;
       try {
         const afterRestartResp = await fetch(`${origin2}${rotated.path}`, {
@@ -787,6 +788,15 @@ describe("inbound webhook end-to-end with eta-host", () => {
           ok: true,
           accepted: true,
           eventId: "wh-after-restart",
+        });
+
+        await until(() => {
+          const runs =
+            w2.client.section<RunView[]>(
+              `routines.${headerRoutine.id}`,
+              "runs",
+            ) ?? [];
+          return runs.length >= 3 && runs.every((r) => r.status === "sent");
         });
 
         // Deleting routine removes its webhook credentials immediately

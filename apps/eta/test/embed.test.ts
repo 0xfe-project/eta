@@ -3,7 +3,7 @@
  * through `embedded-manifest.json`, files that can be read, and an unpack that holds with several
  * processes on one data directory.
  */
-import type { Buffer } from "node:buffer";
+import { Buffer } from "node:buffer";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -17,8 +17,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { zstdDecompressSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "xmas:test";
@@ -431,6 +432,17 @@ process.exit(await webFetchCommand(rest));
       minify: true,
     });
 
+    const extractWorkerSource = join(
+      dirname(createRequire(import.meta.url).resolve("@searxng-js/sex-page")),
+      "extract-worker.js",
+    );
+    const workerBundlePath = join(dir, "extract-worker.js");
+    await bundleForXmas({
+      entrypoint: extractWorkerSource,
+      outfile: workerBundlePath,
+      minify: true,
+    });
+
     const outfile = join(
       dir,
       platform.startsWith("win32") ? "web-fetch-host.exe" : "web-fetch-host",
@@ -438,6 +450,23 @@ process.exit(await webFetchCommand(rest));
     await packXmasBinary({
       platform,
       mainJs: readFileSync(bundlePath),
+      assets: [
+        {
+          name: EMBEDDED_MANIFEST,
+          data: Buffer.from(
+            JSON.stringify({
+              files: {},
+              workers: { extract: "workers/extract-worker.js" },
+            }),
+          ),
+          mode: 0o644,
+        },
+        {
+          name: "workers/extract-worker.js",
+          data: readFileSync(workerBundlePath),
+          mode: 0o644,
+        },
+      ],
       outfile,
       cacheDir,
     });

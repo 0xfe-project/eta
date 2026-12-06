@@ -114,11 +114,7 @@ export class DaemonLink {
       let peer: Peer | undefined;
       let socket: WebSocket;
       try {
-        const ClientWebSocket = WebSocket as unknown as new (
-          url: string,
-          init?: { headers?: Record<string, string> },
-        ) => WebSocket;
-        socket = new ClientWebSocket(linkUrl(identity.url), {
+        socket = new WebSocket(linkUrl(identity.url), {
           headers: {
             authorization: `Bearer ${identity.machineId}.${identity.secret}`,
           },

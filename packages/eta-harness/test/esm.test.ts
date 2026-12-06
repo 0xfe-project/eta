@@ -394,7 +394,7 @@ describe("esmrun across calls", () => {
     ]);
     session.kernel.nextRun(userMsg("go"));
     await session.runner.run();
-    expect(resultOf(session, "r2")).toContain("a is not defined");
+    expect(resultOf(session, "r2")).toMatch(/['"]?a['"]? is not defined/);
     session.stop();
   });
 

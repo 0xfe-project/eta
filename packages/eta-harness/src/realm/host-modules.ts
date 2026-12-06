@@ -81,7 +81,11 @@ export const PASSTHROUGH: readonly string[] = [
   "node:zlib",
 ];
 
+const HOST_MODULES_FILE = fileURLToPath(import.meta.url);
 const hostRequire = createRequire(import.meta.url);
+const HOST_FETCH = globalThis.fetch;
+const HOST_SET_TIMEOUT = globalThis.setTimeout;
+const HOST_CLEAR_TIMEOUT = globalThis.clearTimeout;
 
 export function mountNodeModules(realm: Realm, cwd?: string): Linker {
   const cache = new Map<string, unknown>();
@@ -415,18 +419,29 @@ export function mountShell(
       const initialDetail = summarizeShellCommand(
         renderShellCommand(pieces, rest),
       );
-      const finish = realm.trackCall("$", initialDetail);
+      const finish = realm.trackCall(
+        "$",
+        initialDetail,
+        realm.callsite(HOST_MODULES_FILE),
+      );
       if (realm.killed) {
         finish("blocked", "the realm was killed");
         throw new Error("$ was refused: the realm was killed");
       }
 
-      const invokeShell = $ as unknown as (
-        opts: Record<string, unknown>,
-      ) => (p: TemplateStringsArray, ...a: unknown[]) => unknown;
+      const sync = extraOptions.sync === true;
+      const invokeShell = $ as unknown as (opts: Record<string, unknown>) => ((
+        p: TemplateStringsArray,
+        ...a: unknown[]
+      ) => unknown) & {
+        sync: (p: TemplateStringsArray, ...a: unknown[]) => unknown;
+      };
+      const configured = invokeShell(effectiveOpts);
       let result: unknown;
       try {
-        result = invokeShell(effectiveOpts)(pieces, ...rest);
+        result = sync
+          ? configured.sync(pieces, ...rest)
+          : configured(pieces, ...rest);
       } catch (error) {
         const aborted =
           (effectiveOpts.signal as AbortSignal | undefined)?.aborted === true;
@@ -434,14 +449,14 @@ export function mountShell(
         throw error;
       }
 
-      const finalDetail = (): string => {
-        const cmd = (result as { cmd?: unknown } | undefined)?.cmd;
+      const finalDetail = (target: unknown): string => {
+        const cmd = (target as { cmd?: unknown } | undefined)?.cmd;
         return typeof cmd === "string"
           ? summarizeShellCommand(cmd)
           : initialDetail;
       };
-      const isAborted = (): boolean => {
-        const ppSignal = (result as { signal?: unknown } | undefined)?.signal;
+      const isAborted = (target: unknown): boolean => {
+        const ppSignal = (target as { signal?: unknown } | undefined)?.signal;
         const sig = (
           ppSignal !== null &&
           typeof ppSignal === "object" &&
@@ -453,36 +468,128 @@ export function mountShell(
       };
 
       if (
+        !sync &&
         result !== null &&
         (typeof result === "object" || typeof result === "function") &&
         typeof (result as { then?: unknown }).then === "function"
       ) {
-        void (result as Promise<{ ok?: boolean }>).then(
-          (out) => {
-            if (isAborted()) {
-              finish("aborted", finalDetail());
-            } else if (
-              out !== null &&
-              typeof out === "object" &&
-              out.ok === false
-            ) {
-              finish("failed", finalDetail());
-            } else {
-              finish("ok", finalDetail());
+        interface ShellPromiseLike {
+          then: Promise<unknown>["then"];
+          catch: Promise<unknown>["catch"];
+          finally: Promise<unknown>["finally"];
+          pipe?: (...args: unknown[]) => ShellPromiseLike;
+          _pipeFinish?: () => void;
+        }
+        const attach = (
+          target: ShellPromiseLike,
+          extraFinishes: (() => void)[] = [],
+        ): ShellPromiseLike => {
+          let tracked: Promise<unknown> | undefined;
+          let pipeConsumed = false;
+          const abortSignal = effectiveOpts.signal as AbortSignal | undefined;
+          let onSignalAbort: (() => void) | undefined;
+          const detachAbort = () => {
+            if (abortSignal !== undefined && onSignalAbort !== undefined) {
+              abortSignal.removeEventListener("abort", onSignalAbort);
+              onSignalAbort = undefined;
             }
-          },
-          () => {
-            finish(isAborted() ? "aborted" : "failed", finalDetail());
-          },
-        );
-        return result;
+          };
+          const origThen = target.then.bind(target);
+          const origPipe = target.pipe?.bind(target);
+          const settleExtras = () => {
+            for (const extra of extraFinishes) extra();
+          };
+          target._pipeFinish = () => {
+            pipeConsumed = true;
+            finish("ok", finalDetail(target));
+          };
+          const runOnce = (): Promise<unknown> => {
+            if (tracked !== undefined) return tracked;
+            detachAbort();
+            tracked = origThen(
+              (out: unknown) => {
+                if (!pipeConsumed) {
+                  if (isAborted(target)) {
+                    finish("aborted", finalDetail(target));
+                  } else if (
+                    out !== null &&
+                    typeof out === "object" &&
+                    (out as { ok?: unknown }).ok === false
+                  ) {
+                    finish("failed", finalDetail(target));
+                  } else {
+                    finish("ok", finalDetail(target));
+                  }
+                }
+                settleExtras();
+                return out;
+              },
+              (err: unknown) => {
+                if (!pipeConsumed) {
+                  finish(
+                    isAborted(target) ? "aborted" : "failed",
+                    finalDetail(target),
+                  );
+                }
+                settleExtras();
+                throw err;
+              },
+            );
+            return tracked;
+          };
+          if (abortSignal !== undefined) {
+            onSignalAbort = () => {
+              if (
+                tracked === undefined &&
+                (target as { _started?: boolean })._started === true
+              ) {
+                void runOnce().catch(() => {});
+              }
+            };
+            if (abortSignal.aborted) {
+              onSignalAbort();
+            } else {
+              abortSignal.addEventListener("abort", onSignalAbort, {
+                once: true,
+              });
+            }
+          }
+          Reflect.set(
+            target,
+            "then",
+            (onFulfilled: unknown, onRejected: unknown) =>
+              runOnce().then(
+                onFulfilled as Parameters<Promise<unknown>["then"]>[0],
+                onRejected as Parameters<Promise<unknown>["then"]>[1],
+              ),
+          );
+          target.catch = ((onRejected) =>
+            runOnce().catch(onRejected)) as typeof target.catch;
+          target.finally = ((onFinally) =>
+            runOnce().finally(onFinally)) as typeof target.finally;
+          if (origPipe !== undefined) {
+            target.pipe = (...args: unknown[]) => {
+              const extras = [...extraFinishes];
+              const dest = args[0] as ShellPromiseLike | undefined;
+              if (dest !== undefined && dest._pipeFinish !== undefined) {
+                extras.push(dest._pipeFinish);
+              }
+              return attach(origPipe(...args), extras);
+            };
+          }
+          return target;
+        };
+        return attach(result as ShellPromiseLike);
       }
 
       const syncOk =
         result === null ||
         typeof result !== "object" ||
         (result as { ok?: boolean }).ok !== false;
-      finish(isAborted() ? "aborted" : syncOk ? "ok" : "failed", finalDetail());
+      finish(
+        isAborted(result) ? "aborted" : syncOk ? "ok" : "failed",
+        finalDetail(result),
+      );
       return result;
     });
 
@@ -568,7 +675,7 @@ export function mountGlobals(
             : signals.length === 1
               ? signals[0]
               : AbortSignal.any(signals);
-        const response = await fetch(url, {
+        const response = await HOST_FETCH(url, {
           ...(init === undefined ? {} : (init as RequestInit)),
           ...(signal === undefined ? {} : { signal }),
         });
@@ -584,14 +691,16 @@ export function mountGlobals(
     ),
   );
 
-  const timers = realm.binding("setTimeout", (fn: () => void, ms?: number) =>
-    setTimeout(fn, ms),
+  const timers = realm.binding(
+    "setTimeout",
+    (fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) =>
+      HOST_SET_TIMEOUT(fn, ms, ...args),
   );
   realm.global("setTimeout", timers);
   realm.global(
     "clearTimeout",
     realm.binding("clearTimeout", (handle: unknown) =>
-      clearTimeout(handle as ReturnType<typeof setTimeout>),
+      HOST_CLEAR_TIMEOUT(handle as ReturnType<typeof setTimeout>),
     ),
   );
 }

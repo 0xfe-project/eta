@@ -22,8 +22,8 @@
  * Both run on Bun or Xmas.JS. On Bun the libraries' optional Node peers (`undici` for
  * requests, `marked` for Markdown to HTML, `yaml` for SearXNG's proxy settings) are not used. On
  * Xmas.JS `sex-egress` uses the bundled `undici` compat shim (`scripts/xmas-pack.ts`) over
- * `fetch`/`node:net`, and HTML/PDF extraction runs inline (`size: 0`) since Xmas.JS does not
- * support `node:worker_threads` `Worker` yet.
+ * `fetch`/`node:net`, and HTML/PDF extraction runs in worker threads using the compiled host's
+ * bundled extract worker entrypoint.
  */
 import type { PrivateNetworkConfig } from "@eta/client-contracts";
 import type { PrivateNetworkAccess } from "@searxng-js/sex-egress";
@@ -144,15 +144,11 @@ export class Web {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.pageBytes = options.pageBytes ?? DEFAULT_PAGE_BYTES;
     // Workers start on the first page and stay until `close`; extraction is CPU work, and a big
-    // page must not stall every session's event loop. On Xmas.JS (`node:worker_threads` Worker is
-    // unsupported), fall back to inline extraction (`size: 0`).
+    // page must not stall every session's event loop.
     // A compiled host names the worker it carries; from source the library finds its own.
     const extractWorker = workerUrl("extract");
-    const inlineExtract =
-      typeof (process.versions as Record<string, string | undefined>).xmas ===
-      "string";
     this.extractPool = new ExtractPool({
-      size: inlineExtract ? 0 : 2,
+      size: 2,
       taskTimeoutMs: Math.max(10_000, this.timeoutMs),
       // A URL: node:worker_threads takes a string as a path, not as a file: URL.
       ...(extractWorker === undefined

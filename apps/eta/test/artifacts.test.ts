@@ -729,12 +729,15 @@ describe("publish_artifact from a task's session", () => {
     paused.open();
 
     await until(() => board.detail(task.id)?.status === "in_review");
-    const result = w
-      .rows(group.id)
-      .find(
-        (row) =>
-          row.data.event === "task_result" && row.data.taskId === task.id,
-      )!;
+    const findTaskResult = () =>
+      w
+        .rows(group.id)
+        .find(
+          (row) =>
+            row.data.event === "task_result" && row.data.taskId === task.id,
+        );
+    await until(() => findTaskResult() !== undefined);
+    const result = findTaskResult()!;
     const adaEntry = board
       .activity(task.id)
       .find(

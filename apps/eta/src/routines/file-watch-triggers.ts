@@ -10,7 +10,6 @@
  * - Debounced (`debounceMs`, default 500 ms) metadata-only (`lstat`) diffing without reading file
  *   contents, producing deterministic `eventId` hashes for `TriggerHub` deduplication.
  */
-import { unrefTimer } from "../timers";
 import type { Platform } from "node:process";
 import type {
   RoutineTrigger,
@@ -641,7 +640,7 @@ export class FileWatchTriggerProvider implements TriggerProvider {
       }
       void this.#enqueueScan(entry);
     }, config.debounceMs);
-    unrefTimer(timer);
+    timer.unref();
     entry.debounceTimer = timer;
   }
 
@@ -916,7 +915,7 @@ export class FileWatchTriggerProvider implements TriggerProvider {
         this.#scheduleTimer();
       });
     }, wait);
-    unrefTimer(this.#timer);
+    this.#timer.unref();
   }
 
   #readState(routineId: string): PersistedFileWatchState | undefined {

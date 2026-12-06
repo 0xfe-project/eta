@@ -40,7 +40,14 @@ afterEach(() => {
 function etaHost(home: string, args: string[]): ChildProcess {
   const child = spawn(process.execPath, [MAIN, ...args], {
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, HOME: home, USERPROFILE: home, ETA_TOKEN: "" },
+    env: {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      ETA_TOKEN: "",
+      DBUS_SESSION_BUS_ADDRESS: undefined,
+      XDG_RUNTIME_DIR: undefined,
+    },
   });
   children.push(child);
   return child;

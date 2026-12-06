@@ -10,7 +10,6 @@
  *   `POST /api/v3/internal/sdk/realtime/auth` -> `pusher:subscribe` with verbatim `channel_data` ->
  *   heartbeat + 30s pong timeout + close code classification + 10KB chunk reassembly.
  */
-import { unrefTimer } from "../timers";
 import type {
   RoutineTrigger,
   TriggerCatalogAccount,
@@ -1085,7 +1084,7 @@ export class ComposioTriggerProvider implements TriggerProvider {
       const timer = setTimeout(() => {
         this.#chunks.delete(id);
       }, this.#chunkTimeoutMs);
-      unrefTimer(timer);
+      timer.unref();
       buf = {
         parts: new Map<number, string>(),
         finalIndex: undefined,
@@ -1098,7 +1097,7 @@ export class ComposioTriggerProvider implements TriggerProvider {
       buf.timer = setTimeout(() => {
         this.#chunks.delete(id);
       }, this.#chunkTimeoutMs);
-      unrefTimer(buf.timer);
+      buf.timer.unref();
     }
 
     const partBytes = Buffer.byteLength(part, "utf8");
@@ -1213,10 +1212,10 @@ export class ComposioTriggerProvider implements TriggerProvider {
           // Ignore close errors.
         }
       }, this.#pongTimeoutMs);
-      unrefTimer(pongTimer);
+      pongTimer.unref();
       this.#pongTimer = pongTimer;
     }, delayMs);
-    unrefTimer(timer);
+    timer.unref();
     this.#activityTimer = timer;
   }
 
@@ -1253,7 +1252,7 @@ export class ComposioTriggerProvider implements TriggerProvider {
       this.#reconnectTimer = undefined;
       this.syncBindings();
     }, delayMs);
-    unrefTimer(timer);
+    timer.unref();
     this.#reconnectTimer = timer;
   }
 

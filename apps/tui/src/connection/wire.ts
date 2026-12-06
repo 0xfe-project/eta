@@ -34,20 +34,12 @@ export interface WireOptions {
   observer?: WireObserver;
 }
 
-type ClientWebSocketConstructor = new (
-  url: string,
-  options?: { headers?: Record<string, string> },
-) => WireSocket;
-
 function bunSocket(url: string, token: string | undefined): WireSocket {
-  const Socket = (
-    globalThis as unknown as { WebSocket: ClientWebSocketConstructor }
-  ).WebSocket;
-  return token === undefined
-    ? new Socket(url)
-    : new Socket(url, {
+  return (token === undefined
+    ? new WebSocket(url)
+    : new WebSocket(url, {
         headers: { Authorization: `Bearer ${token}` },
-      });
+      })) as unknown as WireSocket;
 }
 
 /** One host's `/ws`, kept open across drops until `close`. Call `connect` once to begin. */

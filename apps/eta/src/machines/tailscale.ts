@@ -11,7 +11,6 @@
  * adapted from pingdotgg/t3code (`packages/tailscale/src/tailscale.ts`,
  * `apps/server/src/cli/pair.ts`; Copyright (c) 2026 T3 Tools Inc., MIT).
  */
-import { unrefTimer } from "../timers";
 import { which } from "../which";
 import type { Platform } from "node:process";
 import type { ClientRequest, IncomingMessage } from "node:http";
@@ -322,9 +321,9 @@ function spawnTailscale(
       killTimer = setTimeout(() => {
         child.kill("SIGKILL");
       }, killGraceMs);
-      unrefTimer(killTimer);
+      killTimer.unref();
     }, options.timeoutMs);
-    unrefTimer(timer);
+    timer.unref();
 
     const cleanupTimers = (): void => {
       clearTimeout(timer);
@@ -818,7 +817,7 @@ function probeHttpsOnce(input: {
         req?.destroy(new Error("HTTPS probe timed out"));
         finish({ kind: "transport-error" });
       }, input.timeoutMs);
-      unrefTimer(timer);
+      timer.unref();
 
       req.on("timeout", () => {
         req?.destroy(new Error("HTTPS probe socket timed out"));

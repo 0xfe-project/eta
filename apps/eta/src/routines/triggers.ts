@@ -10,7 +10,6 @@
  * - Coalescing bursts & holding events while a run is going or Captain is off, then draining the
  *   pending batch into one `runPrompt` as soon as the routine slot is free and Captain is on.
  */
-import { unrefTimer } from "../timers";
 import type {
   RoutinesStatus,
   RoutineTrigger,
@@ -724,7 +723,7 @@ export class TriggerHub {
       this.#drainTimers.delete(routineId);
       this.#drainNow(routineId);
     }, delayMs);
-    unrefTimer(timer);
+    timer.unref();
     this.#drainTimers.set(routineId, timer);
   }
 

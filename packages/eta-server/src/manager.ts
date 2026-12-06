@@ -85,16 +85,6 @@ export function registerSessionTools(
 }
 
 /** A session the manager has open. */
-function unrefTimer(handle: unknown): void {
-  if (
-    typeof handle === "object" &&
-    handle !== null &&
-    "unref" in handle &&
-    typeof handle.unref === "function"
-  ) {
-    (handle.unref as () => void)();
-  }
-}
 
 export interface ManagedSession {
   meta: SessionMeta;
@@ -811,7 +801,7 @@ export class SessionManager {
       void this.sweepRuntimes();
     }, policy.everyMs);
     // The sweep alone keeps nothing alive.
-    unrefTimer(this.sweepTimer);
+    this.sweepTimer.unref();
   }
 
   /**

@@ -143,10 +143,11 @@ describe("realm", () => {
       expect(result.effects).toHaveLength(1);
       expect(result.effects[0]?.name).toBe("fs.readFile");
       expect(result.effects[0]?.at.line).toBe(3);
-      // 1-based, at the callee: `const text = await |readFile(`.
-      expect(result.effects[0]?.at.column).toBe(
-        "const text = await readFile(".indexOf("readFile") + 1,
-      );
+      // 1-based, at the callee (or its opening paren on QuickJS): `const text = await |readFile(`.
+      const calleeStart =
+        "const text = await readFile(".indexOf("readFile") + 1;
+      const callParen = "const text = await readFile(".indexOf("(") + 1;
+      expect([calleeStart, callParen]).toContain(result.effects[0]?.at.column);
       expect(result.effects[0]?.status).toBe("ok");
     },
   );
@@ -462,7 +463,7 @@ describe("$", () => {
         .run(script, { identifier: join(root, "probe.js") })
         .catch((e: Error) => e)) as Error;
       // Bun and Node word the same failure differently; both name the code.
-      expect(error.message).toMatch(/zx error|exit code:? 3/);
+      expect(error.message).toMatch(/zx error|exit code:? 3|exited with 3/);
     },
   );
 

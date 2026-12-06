@@ -13,17 +13,6 @@ import { deleteValue, setValue, value } from "@eta/core/storage";
 import { estimateContextTokens, estimateTokens } from "@eta/harness";
 import { formatModelId } from "./model-id";
 
-function unrefTimer(handle: unknown): void {
-  if (
-    typeof handle === "object" &&
-    handle !== null &&
-    "unref" in handle &&
-    typeof handle.unref === "function"
-  ) {
-    (handle.unref as () => void)();
-  }
-}
-
 function spendFor(usage: Usage): MemberSpend {
   const input = reportedField(usage, "input");
   const output = reportedField(usage, "output");
@@ -175,7 +164,7 @@ export async function attachSessionContext(
       // Keep the run's last snapshot for its durability boundary.
       void write(pending);
     }, WRITE_INTERVAL);
-    unrefTimer(timer);
+    timer.unref();
   }
   function invalidate(
     reason: NonNullable<ContextReading["reason"]>,

@@ -22,7 +22,6 @@ interface ScheduledTimer {
 
 /**
  * Deterministic timer/clock harness compatible with `xmas:test` (which lacks `vi.useFakeTimers`).
- * Preserves `xmas:test`'s internal `<input>:` per-test timeout wrapper.
  */
 export function createFakeTimers(options?: {
   toFake?: ReadonlyArray<FakeTimerKind>;
@@ -46,12 +45,46 @@ export function createFakeTimers(options?: {
   let now = realDateNow();
   let nextId = 1;
   const timers = new Map<number, ScheduledTimer>();
+  const fakeIds = new WeakMap<object, number>();
 
-  const isTestRunnerWrapper = (): boolean => {
-    const frames = (new Error().stack ?? "")
-      .split("\n")
-      .filter((line) => line.includes("at "));
-    return frames[1]?.includes("(<input>:") === true;
+  const makeHandle = (id: number): ReturnType<typeof setTimeout> => {
+    const handle = {
+      ref() {
+        return handle;
+      },
+      unref() {
+        return handle;
+      },
+      hasRef() {
+        return true;
+      },
+      refresh() {
+        return handle;
+      },
+      close() {
+        timers.delete(id);
+        return handle;
+      },
+      [Symbol.toPrimitive]() {
+        return id;
+      },
+    };
+    fakeIds.set(handle, id);
+    return handle as unknown as ReturnType<typeof setTimeout>;
+  };
+
+  const clearFakeOrReal = (
+    handle: ReturnType<typeof setTimeout> | number | null | undefined,
+    fallback: typeof realClearTimeout,
+  ): void => {
+    if (handle == null) return;
+    const id =
+      typeof handle === "number"
+        ? handle
+        : typeof handle === "object"
+          ? fakeIds.get(handle)
+          : undefined;
+    if (id === undefined || !timers.delete(id)) fallback(handle);
   };
 
   if (faked.has("Date")) {
@@ -63,10 +96,7 @@ export function createFakeTimers(options?: {
       callback: (...args: TArgs) => void,
       delay?: number,
       ...args: TArgs
-    ): number => {
-      if (isTestRunnerWrapper()) {
-        return realSetTimeout(callback, delay, ...args);
-      }
+    ): ReturnType<typeof setTimeout> => {
       const id = nextId++;
       timers.set(id, {
         id,
@@ -74,15 +104,18 @@ export function createFakeTimers(options?: {
         at: now + Math.max(0, Number(delay) || 0),
         intervalMs: undefined,
       });
-      return id;
+      return makeHandle(id);
     }) as typeof globalThis.setTimeout;
   }
 
   if (faked.has("clearTimeout")) {
-    globalThis.clearTimeout = ((handle?: number | null): void => {
-      if (handle == null) return;
-      if (!timers.delete(handle)) realClearTimeout(handle);
-    }) as typeof globalThis.clearTimeout;
+    globalThis.clearTimeout = ((
+      handle?: ReturnType<typeof setTimeout> | number | null,
+    ): void =>
+      clearFakeOrReal(
+        handle,
+        realClearTimeout,
+      )) as typeof globalThis.clearTimeout;
   }
 
   if (faked.has("setInterval")) {
@@ -90,10 +123,7 @@ export function createFakeTimers(options?: {
       callback: (...args: TArgs) => void,
       delay?: number,
       ...args: TArgs
-    ): number => {
-      if (isTestRunnerWrapper()) {
-        return realSetInterval(callback, delay, ...args);
-      }
+    ): ReturnType<typeof setInterval> => {
       const id = nextId++;
       const intervalMs = Math.max(1, Number(delay) || 0);
       timers.set(id, {
@@ -102,15 +132,18 @@ export function createFakeTimers(options?: {
         at: now + intervalMs,
         intervalMs,
       });
-      return id;
+      return makeHandle(id);
     }) as typeof globalThis.setInterval;
   }
 
   if (faked.has("clearInterval")) {
-    globalThis.clearInterval = ((handle?: number | null): void => {
-      if (handle == null) return;
-      if (!timers.delete(handle)) realClearInterval(handle);
-    }) as typeof globalThis.clearInterval;
+    globalThis.clearInterval = ((
+      handle?: ReturnType<typeof setInterval> | number | null,
+    ): void =>
+      clearFakeOrReal(
+        handle,
+        realClearInterval,
+      )) as typeof globalThis.clearInterval;
   }
 
   const nextDueUpTo = (target: number): ScheduledTimer | undefined => {

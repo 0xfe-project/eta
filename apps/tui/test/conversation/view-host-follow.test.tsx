@@ -426,6 +426,7 @@ describe("coming back to the newest line without scrolling", () => {
     const reply = await world.live();
     reply.write("streamed A\n");
     await following(world.r, world.scroll, "streamed A");
+    reply.end();
   }, 60_000);
 
   it("stays scrolled away when everything unfolds and the last line is still below", async () => {

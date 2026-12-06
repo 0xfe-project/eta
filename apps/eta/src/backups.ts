@@ -242,8 +242,7 @@ function hashOf(path: string): string {
 /** The same, without holding the host while a slow disk answers. */
 async function hashOfSlowly(path: string): Promise<string> {
   const hash = createHash("sha256");
-  // Through a handle, not createReadStream: Xmas.JS (rc.6) decodes a read stream as UTF-8 and
-  // fails on a database file ("stream did not contain valid UTF-8").
+  // Through a handle, not createReadStream: avoids UTF-8 text-decoding overhead on binary SQLite files.
   const file = await open(path, "r");
   try {
     const piece = Buffer.alloc(1 << 20);
@@ -561,8 +560,7 @@ export function copyBackups(
  */
 async function copyAside(from: string, to: string): Promise<void> {
   await rm(`${to}.part`, { force: true });
-  // Xmas.JS has no COPYFILE_EXCL (rc.6 ignores the flag, and its types take no third argument):
-  // an exclusive open claims the name instead, failing on anything there, a link included.
+  // An exclusive open claims the name first, failing on any pre-existing entry (symlinks included).
   await (await open(`${to}.part`, "wx")).close();
   await copyFile(from, `${to}.part`);
 }

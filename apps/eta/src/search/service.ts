@@ -41,13 +41,8 @@ export interface SearchServiceOptions {
   openIndex?: IndexOpener;
 }
 
-/**
- * Xmas.JS (through v0.10.0-rc.6) has one realm per runtime, so this throws there: the service
- * warns and retries with its backoff, and the index stays empty (search answers from nothing).
- */
 function spawnWorker(data: WorkerData): SearchThread {
   const entry = workerUrl("search");
-  // xmas-types' Worker declares no `on`/`postMessage`/`terminate`; node's has them.
   return new Worker(
     entry === undefined
       ? new URL("./worker.ts", import.meta.url)

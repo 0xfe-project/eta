@@ -1,6 +1,7 @@
 /** The HTTP side of the host: the built web, `/up` and `/version`. */
 import { Buffer } from "node:buffer";
 import { writeFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
 import { connect as dial } from "node:net";
 import { join } from "node:path";
 import { brotliCompressSync, gunzipSync, gzipSync } from "node:zlib";
@@ -113,16 +114,45 @@ describe("a file the web build compressed", () => {
 
   /** What the host sends for `path`, undecoded, to a request that takes `encoding`. */
   async function get(port: number, path: string, encoding?: string) {
-    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
-      headers: encoding === undefined ? {} : { "accept-encoding": encoding },
-      decompress: false,
-    } as RequestInit);
-    return {
-      encoding: response.headers.get("content-encoding"),
-      type: response.headers.get("content-type"),
-      vary: response.headers.get("vary"),
-      bytes: Buffer.from(await response.arrayBuffer()),
-    };
+    return await new Promise<{
+      encoding: string | null;
+      type: string | null;
+      vary: string | null;
+      bytes: Buffer;
+    }>((resolve, reject) => {
+      const req = httpRequest(
+        {
+          hostname: "127.0.0.1",
+          port,
+          path,
+          method: "GET",
+          headers:
+            encoding === undefined ? {} : { "accept-encoding": encoding },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer | string) => {
+            chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+          });
+          res.on("end", () => {
+            const header = (name: string): string | null => {
+              const value = res.headers[name];
+              if (value === undefined) return null;
+              return Array.isArray(value) ? value.join(", ") : value;
+            };
+            resolve({
+              encoding: header("content-encoding"),
+              type: header("content-type"),
+              vary: header("vary"),
+              bytes: Buffer.concat(chunks),
+            });
+          });
+          res.on("error", reject);
+        },
+      );
+      req.on("error", reject);
+      req.end();
+    });
   }
 
   it.each([{ gz: true }, { gz: false }])(

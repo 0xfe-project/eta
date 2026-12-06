@@ -14,6 +14,33 @@ function createFakeTimers() {
   const timers = new Map<number, { at: number; fn: () => void }>();
   const realSetTimeout = globalThis.setTimeout;
   const realClearTimeout = globalThis.clearTimeout;
+  const fakeIds = new WeakMap<object, number>();
+
+  const makeHandle = (id: number): ReturnType<typeof setTimeout> => {
+    const handle = {
+      ref() {
+        return handle;
+      },
+      unref() {
+        return handle;
+      },
+      hasRef() {
+        return true;
+      },
+      refresh() {
+        return handle;
+      },
+      close() {
+        timers.delete(id);
+        return handle;
+      },
+      [Symbol.toPrimitive]() {
+        return id;
+      },
+    };
+    fakeIds.set(handle, id);
+    return handle as unknown as ReturnType<typeof setTimeout>;
+  };
 
   const install = (): void => {
     now = 0;
@@ -22,22 +49,23 @@ function createFakeTimers() {
       callback: (...args: unknown[]) => void,
       delay = 0,
       ...args: unknown[]
-    ): number => {
-      // xmas:test schedules its per-test 5000ms timeout via globalThis.setTimeout from `<input>`.
-      const frames = (new Error().stack ?? "")
-        .split("\n")
-        .filter((line) => line.includes("at "));
-      if (frames[1]?.includes("(<input>:")) {
-        return realSetTimeout(callback, delay, ...args);
-      }
+    ): ReturnType<typeof setTimeout> => {
       const id = nextId++;
       const ms = Math.max(0, Number(delay) || 0);
       timers.set(id, { at: now + ms, fn: () => callback(...args) });
-      return id;
+      return makeHandle(id);
     }) as typeof setTimeout;
-    globalThis.clearTimeout = ((handle?: number | null): void => {
+    globalThis.clearTimeout = ((
+      handle?: ReturnType<typeof setTimeout> | number | null,
+    ): void => {
       if (handle === undefined || handle === null) return;
-      if (!timers.delete(handle)) realClearTimeout(handle);
+      const id =
+        typeof handle === "number"
+          ? handle
+          : typeof handle === "object"
+            ? fakeIds.get(handle)
+            : undefined;
+      if (id === undefined || !timers.delete(id)) realClearTimeout(handle);
     }) as typeof clearTimeout;
   };
 

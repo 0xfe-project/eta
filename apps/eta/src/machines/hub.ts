@@ -266,7 +266,12 @@ export class MachineHub {
       return { context: machine };
     },
     open: (socket, context) => {
-      const machine = context as MachineRecord;
+      const initial = context as MachineRecord;
+      const machine = this.#options.machines.get(initial.id);
+      if (machine === undefined) {
+        socket.close(LINK_CLOSE.revoked, "revoked");
+        return { message: () => undefined, close: () => undefined };
+      }
       // A newer connection from the same device takes the older one's place, now: whatever the
       // old one was doing for the primary fails as unknown rather than waiting to be noticed.
       const older = this.#connections.get(machine.id);

@@ -464,11 +464,7 @@ export function serveWire(
         if (connection === undefined) return;
         await connection.handle(text);
       },
-      // Xmas.JS hands the close handler the socket alone; code and reason are taken when given,
-      // else 1005: no status was received.
-      close(raw, ...said: unknown[]) {
-        const code = typeof said[0] === "number" ? said[0] : 1005;
-        const reason = typeof said[1] === "string" ? said[1] : "";
+      close(raw, code, reason) {
         const id = raw.data.socketId;
         const peer = peers.get(id);
         if (peer !== undefined) {

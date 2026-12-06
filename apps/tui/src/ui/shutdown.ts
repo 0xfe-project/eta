@@ -22,9 +22,13 @@ const EXIT_FAILURE = 1;
 export type ShutdownSignal = "SIGINT" | "SIGTERM" | "SIGHUP";
 
 function describeError(error: unknown): string {
-  return error instanceof Error
-    ? (error.stack ?? `${error.name}: ${error.message}`)
-    : String(error);
+  if (!(error instanceof Error)) return String(error);
+  const header = `${error.name}: ${error.message}`;
+  if (error.stack === undefined || error.stack === "") return header;
+  return error.stack.startsWith(header) ||
+    error.stack.includes(`${error.name}:`)
+    ? error.stack
+    : `${header}\n${error.stack}`;
 }
 
 /** Runs one step of an ending; a step that throws does not keep the next ones from running. */

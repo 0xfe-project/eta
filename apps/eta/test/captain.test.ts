@@ -532,7 +532,7 @@ describe("captain assignment", () => {
     expect(w.host.product.board.detail(dispatched.task.id)?.runs).toHaveLength(
       1,
     );
-    expect(
+    await until(() =>
       w
         .rows(group.id)
         .some(
@@ -541,7 +541,7 @@ describe("captain assignment", () => {
             row.agentId === ada.id &&
             row.text.includes("Implemented and verified."),
         ),
-    ).toBe(true);
+    );
     await until(
       () =>
         w.host.product.captain.store.assignment(dispatched.assignment.id)

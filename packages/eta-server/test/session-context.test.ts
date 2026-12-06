@@ -30,31 +30,59 @@ function createFakeTimers(): FakeTimers {
   const timers = new Map<number, { fn: () => void; at: number }>();
   const realSetTimeout = globalThis.setTimeout;
   const realClearTimeout = globalThis.clearTimeout;
+  const fakeIds = new WeakMap<object, number>();
+
+  const makeHandle = (id: number): ReturnType<typeof setTimeout> => {
+    const handle = {
+      ref() {
+        return handle;
+      },
+      unref() {
+        return handle;
+      },
+      hasRef() {
+        return true;
+      },
+      refresh() {
+        return handle;
+      },
+      close() {
+        timers.delete(id);
+        return handle;
+      },
+      [Symbol.toPrimitive]() {
+        return id;
+      },
+    };
+    fakeIds.set(handle, id);
+    return handle as unknown as ReturnType<typeof setTimeout>;
+  };
 
   Date.now = () => now;
   globalThis.setTimeout = (<TArgs extends unknown[]>(
     callback: (...args: TArgs) => void,
     delay?: number,
     ...args: TArgs
-  ): number => {
-    const frames = (new Error().stack ?? "")
-      .split("\n")
-      .filter((line) => line.includes("at "));
-    // Preserve xmas:test's own internal per-test timeout wrapper.
-    if (frames[1]?.includes("(<input>:")) {
-      return realSetTimeout(callback, delay, ...args);
-    }
+  ): ReturnType<typeof setTimeout> => {
     const id = nextId++;
     timers.set(id, {
       fn: () => callback(...args),
       at: now + Math.max(0, Number(delay) || 0),
     });
-    return id;
+    return makeHandle(id);
   }) as typeof globalThis.setTimeout;
 
-  globalThis.clearTimeout = ((handle?: number | null): void => {
+  globalThis.clearTimeout = ((
+    handle?: ReturnType<typeof setTimeout> | number | null,
+  ): void => {
     if (handle == null) return;
-    if (!timers.delete(handle)) realClearTimeout(handle);
+    const id =
+      typeof handle === "number"
+        ? handle
+        : typeof handle === "object"
+          ? fakeIds.get(handle)
+          : undefined;
+    if (id === undefined || !timers.delete(id)) realClearTimeout(handle);
   }) as typeof globalThis.clearTimeout;
 
   const flushMicrotasks = async (): Promise<void> => {

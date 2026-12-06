@@ -95,14 +95,11 @@ describe("the temporary host's start", () => {
     const program = await script(`
 import { Buffer } from "node:buffer";
 console.log("argv:" + JSON.stringify(process.argv.slice(2)));
-let stdin = "";
-if (Symbol.asyncIterator in process.stdin) {
-  const chunks = [];
-  for await (const chunk of process.stdin) {
-    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
-  }
-  stdin = Buffer.concat(chunks).toString("utf8");
+const chunks = [];
+for await (const chunk of process.stdin) {
+  chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
 }
+const stdin = Buffer.concat(chunks).toString("utf8");
 console.log("stdin:" + JSON.stringify(stdin));
 console.log(JSON.stringify({ port: 4321 }));
 await new Promise((resolve) => setTimeout(resolve, 60_000));

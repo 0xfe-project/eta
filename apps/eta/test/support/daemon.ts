@@ -82,7 +82,7 @@ export async function startDaemon(
     server: node,
     backoff: { minMs: 20, maxMs: 100 },
     heartbeatMs: 200,
-    silenceMs: process.platform === "win32" ? 8_000 : 2_000,
+    silenceMs: 15_000,
     tap: options.tap,
     onState: (state) => states.push(state),
     warn: () => undefined,

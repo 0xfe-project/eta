@@ -503,7 +503,7 @@ export class ServerManager {
       () => void this.sweep().catch(() => undefined),
       interval,
     );
-    (this.timer as unknown as { unref?: () => void }).unref?.();
+    this.timer.unref();
   }
 
   /** Closes a connection and forgets it, if it is still the current one. */

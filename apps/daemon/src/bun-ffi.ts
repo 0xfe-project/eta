@@ -1,12 +1,10 @@
 /**
- * Narrow runtime boundary for Windows FFI (`xmas:ffi` on Xmas.JS `v0.10.0-rc.6` libc build,
+ * Narrow runtime boundary for Windows FFI (`xmas:ffi` on Xmas.JS `v0.10.0-rc.11` libc build,
  * falling back to `bun:ffi` under Bun) and Windows SCM host APIs.
  *
  * `windows-api.ts` and `windows-shell.ts` are lazy-loaded only on `win32` when managing Windows
- * services. `xmas:ffi` provides `dlopen`, `JSCallback` (non-threadsafe), `ptr`, `read`, and
- * `toArrayBuffer`, while threadsafe callbacks, `Worker`, and `Bun.spawn`/`Bun.sleepSync` remain
- * unavailable in Xmas.JS (`v0.10.0-rc.6` libc). It has no `cc()` either, so the native code these
- * calls need is a prebuilt DLL (`win32-shim.ts`).
+ * services. `xmas:ffi` provides `dlopen`, `JSCallback`, `ptr`, `read`, and `toArrayBuffer`; since
+ * `xmas:ffi` has no `cc()`, the native code these calls need is a prebuilt DLL (`win32-shim.ts`).
  */
 import { createRequire } from "node:module";
 import process from "node:process";
@@ -71,12 +69,6 @@ interface JSCallbackInstance {
   close(): void;
 }
 
-export interface BunSubprocess {
-  readonly pid: number;
-  readonly exited: Promise<number>;
-  kill(signal?: number | string): void;
-}
-
 interface BunFfiRead {
   u16(ptr: Pointer, byteOffset: number): number;
   u64(ptr: Pointer, byteOffset: number): bigint;
@@ -98,26 +90,6 @@ interface BunFfiModule {
     byteOffset: number,
     byteLength: number,
   ): ArrayBuffer;
-}
-
-interface BunSpawnOptions {
-  cwd?: string;
-  env?: Record<string, string | undefined>;
-  stdin?: "ignore" | "inherit" | "pipe" | number;
-  stdout?: "ignore" | "inherit" | "pipe" | number;
-  stderr?: "ignore" | "inherit" | "pipe" | number;
-  windowsHide?: boolean;
-}
-
-interface BunHostRuntime {
-  sleepSync(ms: number): void;
-  spawn(argv: string[], options: BunSpawnOptions): BunSubprocess;
-}
-
-interface BlobWorker {
-  onmessage: ((event: { data: unknown }) => void) | null;
-  postMessage(data: unknown): void;
-  terminate(): void;
 }
 
 const isXmas =
@@ -144,16 +116,6 @@ function loadBunFfi(): BunFfiModule {
   }
   const req = createRequire(import.meta.url);
   return req("bun:ffi") as BunFfiModule;
-}
-
-function getBunRuntime(): BunHostRuntime {
-  const host = (globalThis as { Bun?: BunHostRuntime }).Bun;
-  if (host === undefined) {
-    throw new Error(
-      "Windows service shell spawning requires Bun.spawn/Bun.sleepSync (pending Xmas.JS support)",
-    );
-  }
-  return host;
 }
 
 export function dlopen<T extends Record<string, FFIFunction>>(
@@ -195,36 +157,14 @@ export class JSCallback implements JSCallbackInstance {
   }
 }
 
-export function bunSleepSync(ms: number): void {
-  getBunRuntime().sleepSync(ms);
-}
-
-export function bunSpawn(
-  argv: string[],
-  options: BunSpawnOptions,
-): BunSubprocess {
-  return getBunRuntime().spawn(argv, options);
-}
-
-export function startBlobWorker(source: string): BlobWorker {
-  const urlGlobal = URL as unknown as {
-    createObjectURL?: (blob: Blob) => string;
-  };
-  const WorkerCtor = (
-    globalThis as unknown as {
-      Worker?: new (url: string) => BlobWorker;
+export function sleepSync(ms: number): void {
+  if (ms <= 0) return;
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+      // Busy-wait fallback if SharedArrayBuffer/Atomics.wait is unavailable.
     }
-  ).Worker;
-  if (
-    typeof urlGlobal.createObjectURL !== "function" ||
-    WorkerCtor === undefined
-  ) {
-    throw new Error(
-      "Windows SCM dispatcher requires Worker and URL.createObjectURL (pending Xmas.JS support)",
-    );
   }
-  const url = urlGlobal.createObjectURL(
-    new Blob([source], { type: "application/typescript" }),
-  );
-  return new WorkerCtor(url);
 }

@@ -489,7 +489,11 @@ export function createProduct(options: {
   let wire: WireService | undefined;
 
   // This computer is a machine like any other, and the first thing a project can name.
-  machines.ensurePrimary({ name: hostname(), home: homedir(), os: platform() });
+  machines.ensurePrimary({
+    name: hostname() || "machine",
+    home: homedir(),
+    os: platform(),
+  });
   // Nothing is connected yet: a daemon that was online when the last process stopped is not.
   machines.markDaemonsOffline();
   // Nothing is running yet, so whatever the last process left in flight cannot be, and no

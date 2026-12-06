@@ -210,7 +210,7 @@ async function warmNpmCache(
       finish();
     }
     timer = setTimeout(stop, WARM_TIMEOUT_MS);
-    (timer as unknown as { unref?: () => void }).unref?.();
+    timer.unref();
     signal?.addEventListener("abort", stop, { once: true });
     child.on("close", finish);
     child.on("error", finish);

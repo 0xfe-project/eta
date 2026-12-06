@@ -133,19 +133,6 @@ async function removeWithRetry(target: string): Promise<void> {
   }
 }
 
-function killPid(pid: number, signal: "SIGKILL" | "SIGTERM"): void {
-  try {
-    (process.kill as (pid: number, signal?: string | number) => void)(
-      pid,
-      signal,
-    );
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (!message.includes("not supported")) throw error;
-    spawnSync("kill", [signal === "SIGKILL" ? "-9" : "-15", String(pid)]);
-  }
-}
-
 beforeAll(async () => {
   if (process.platform !== "win32") return;
   jobDir = await mkdtemp(join(tmpdir(), "eta-service-job-"));
@@ -298,7 +285,7 @@ describe("the app as the host's service", () => {
       entry.includes("-"),
     );
     // The fake host's file is named <time>-<pid>.
-    killPid(Number(name?.split("-")[1]), "SIGKILL");
+    process.kill(Number(name?.split("-")[1]), "SIGKILL");
     await until(async () => {
       const state = (await (await ask(env, "/service")).json()) as {
         crashed: boolean;

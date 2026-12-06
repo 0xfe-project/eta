@@ -23,7 +23,6 @@ import { Database } from "xmas:sqlite";
 import { databasePath } from "./db";
 import { SettingStore } from "./settings/store";
 import { writePrivateFileSync } from "./private-file";
-import { unrefTimer } from "./timers";
 
 export interface DatabaseMark {
   count: number;
@@ -214,7 +213,7 @@ export function keepMarking(
     }
   };
   const timer = setInterval(mark, every);
-  unrefTimer(timer);
+  timer.unref();
   return {
     close() {
       clearInterval(timer);

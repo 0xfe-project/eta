@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 import { createRealm } from "xmas:realm";
 
 /**
@@ -53,11 +54,7 @@ export interface EffectScopeHandle {
 export interface EvaluateOptions {
   /** Where the source claims to live. Shows up in stack traces and effect rows. */
   identifier?: string;
-  /**
-   * Accepted and not enforced here: a spinning module blocks the thread that
-   * would time it out, so the only thing that can stop it is a kill from
-   * outside. That is the stop channel (see `stop.ts`), not a timer.
-   */
+  /** Wall clock limit for the evaluation, in milliseconds. */
   timeoutMs?: number;
   /** Receives a scope handle before module evaluation starts so the caller can synchronously seal & snapshot effects on abort. */
   onScope?: (handle: EffectScopeHandle) => void;
@@ -140,6 +137,17 @@ function basename(file: string): string {
   return path.split(/[/\\]/).pop() ?? path;
 }
 
+function normalizeFrameFile(file: string): string {
+  if (file.startsWith("file://")) {
+    try {
+      return fileURLToPath(file).replaceAll("\\", "/");
+    } catch {
+      return file.slice("file://".length).replaceAll("\\", "/");
+    }
+  }
+  return file.replaceAll("\\", "/");
+}
+
 function round(ms: number): number {
   return Math.round(ms * 1000) / 1000;
 }
@@ -175,10 +183,37 @@ interface EffectScope {
  * prototype pollution between agents; what it does not cost is the ledger, which
  * is per instance and still the complete account of one evaluation's host calls.
  */
+interface GlobalFrame {
+  owner: Realm;
+  globals: ReadonlyMap<string, unknown>;
+  userGlobals: Map<string, unknown>;
+  beforeKeys: Set<string>;
+}
+
+const activeGlobalFrames: GlobalFrame[] = [];
+const hostGlobalOriginals = new Map<
+  string,
+  { present: boolean; value: unknown }
+>();
+
+function syncGlobalThis(): void {
+  const host = globalThis as unknown as Record<string, unknown>;
+  for (const [key, baseline] of hostGlobalOriginals) {
+    if (baseline.present) host[key] = baseline.value;
+    else delete host[key];
+  }
+  for (const frame of activeGlobalFrames) {
+    for (const [key, value] of frame.userGlobals) host[key] = value;
+    for (const [key, value] of frame.globals) host[key] = value;
+  }
+}
+
 export class Realm {
   readonly #realm: ReturnType<typeof createRealm>;
   readonly #name: string;
   readonly #effectScope = new AsyncLocalStorage<EffectScope>();
+  readonly #globals = new Map<string, unknown>();
+  readonly #userGlobals = new Map<string, unknown>();
   /**
    * The evaluation running now, for a runtime whose `AsyncLocalStorage` does not carry its store
    * across an `await` (xmas's does not): a binding called after the module's first `await` still
@@ -229,7 +264,9 @@ export class Realm {
    * its own time.
    */
   eval(expression: string, identifier = "eval.js"): Promise<unknown> {
-    return this.#realm.eval(expression, { identifier });
+    return this.#withGlobals(() =>
+      this.#realm.eval(expression, { identifier }),
+    );
   }
 
   /**
@@ -275,6 +312,7 @@ export class Realm {
    */
   kill(): void {
     this.#killed = true;
+    this.#popAllGlobalFrames();
     if (!this.#abortController.signal.aborted) {
       this.#abortController.abort(
         new Error(`realm "${this.#name}" was killed`),
@@ -468,7 +506,7 @@ export class Realm {
    * evaluation in this process, whichever `Realm` object asks.
    */
   global(name: string, value: unknown): void {
-    (globalThis as unknown as Record<string, unknown>)[name] = value;
+    this.#globals.set(name, value);
   }
 
   /** A module whose exports are host values, visible under `specifier`. */
@@ -499,27 +537,95 @@ export class Realm {
     this.#current = scope;
 
     try {
-      return await this.#effectScope.run(scope, async () => {
-        const evaluation = await this.#realm.evaluate(source, {
-          identifier,
-          linker: async (specifier: string, from: string) => {
-            const mount = await this.#resolve(specifier, from);
-            if ("source" in mount)
-              return this.#realm.source(mount.source, mount.identifier);
-            if ("values" in mount)
-              return this.#realm.values(mount.values, mount.identifier);
-            return this.#realm.named(mount.module);
-          },
-        });
-        return {
-          value: evaluation.value,
-          durationMs: Date.now() - started,
-          effects: scope.completed.slice(),
-        };
-      });
+      return await this.#withGlobals(() =>
+        this.#effectScope.run(scope, async () => {
+          const evaluation = await this.#realm.evaluate(source, {
+            identifier,
+            ...(options.timeoutMs === undefined
+              ? {}
+              : { timeoutMs: options.timeoutMs }),
+            linker: async (specifier: string, from: string) => {
+              const mount = await this.#resolve(specifier, from);
+              if ("source" in mount)
+                return this.#realm.source(mount.source, mount.identifier);
+              if ("values" in mount)
+                return this.#realm.values(mount.values, mount.identifier);
+              return this.#realm.named(mount.module);
+            },
+          });
+          return {
+            value: evaluation.value,
+            durationMs: Date.now() - started,
+            effects: scope.completed.slice(),
+          };
+        }),
+      );
     } finally {
       this.#identifier = previousIdentifier;
       this.#current = previousScope;
+    }
+  }
+
+  #releaseFrame(frame: GlobalFrame): void {
+    const index = activeGlobalFrames.lastIndexOf(frame);
+    if (index === -1) return;
+    activeGlobalFrames.splice(index, 1);
+    const host = globalThis as unknown as Record<string, unknown>;
+    for (const key of Object.keys(host)) {
+      if (
+        !frame.beforeKeys.has(key) &&
+        !this.#globals.has(key) &&
+        !key.startsWith("__")
+      ) {
+        this.#userGlobals.set(key, host[key]);
+        if (!hostGlobalOriginals.has(key)) delete host[key];
+      }
+    }
+    for (const key of this.#userGlobals.keys()) {
+      if (!Object.hasOwn(host, key)) this.#userGlobals.delete(key);
+    }
+    syncGlobalThis();
+    if (activeGlobalFrames.length === 0) hostGlobalOriginals.clear();
+  }
+
+  #popAllGlobalFrames(): void {
+    for (let i = activeGlobalFrames.length - 1; i >= 0; i--) {
+      const frame = activeGlobalFrames[i];
+      if (frame?.owner === this) this.#releaseFrame(frame);
+    }
+  }
+
+  async #withGlobals<T>(fn: () => Promise<T>): Promise<T> {
+    const host = globalThis as unknown as Record<string, unknown>;
+    const beforeKeys = new Set(Object.keys(host));
+    for (const key of this.#globals.keys()) {
+      if (!hostGlobalOriginals.has(key)) {
+        hostGlobalOriginals.set(key, {
+          present: Object.hasOwn(host, key),
+          value: host[key],
+        });
+      }
+    }
+    for (const key of this.#userGlobals.keys()) {
+      if (!hostGlobalOriginals.has(key)) {
+        hostGlobalOriginals.set(key, {
+          present: Object.hasOwn(host, key),
+          value: host[key],
+        });
+      }
+    }
+    const frame: GlobalFrame = {
+      owner: this,
+      globals: this.#globals,
+      userGlobals: this.#userGlobals,
+      beforeKeys,
+    };
+    activeGlobalFrames.push(frame);
+    syncGlobalThis();
+    try {
+      return await fn();
+    } finally {
+      this.#releaseFrame(frame);
     }
   }
 
@@ -570,6 +676,11 @@ export class Realm {
     return mount;
   }
 
+  /** Returns the realm script callsite, optionally skipping an internal wrapper file such as host-modules. */
+  callsite(skipFile?: string): Effect["at"] {
+    return this.#callsite(skipFile);
+  }
+
   /**
    * The first frame that belongs to the realm rather than to this file.
    *
@@ -577,7 +688,7 @@ export class Realm {
    * are frames in this module, so the file the first frame names is the one to
    * skip: what is left is the script's own line.
    */
-  #callsite(): Effect["at"] {
+  #callsite(skipFile?: string): Effect["at"] {
     const identifier = this.#scope()?.identifier ?? this.#identifier;
     const frames = (new Error("callsite").stack ?? "")
       .split("\n")
@@ -593,10 +704,17 @@ export class Realm {
           },
         ];
       });
-    const mine = frames[0]?.file;
+    const mine =
+      frames[0]?.file === undefined
+        ? undefined
+        : normalizeFrameFile(frames[0].file);
+    const extra =
+      skipFile === undefined ? undefined : normalizeFrameFile(skipFile);
     for (const frame of frames) {
-      if (mine !== undefined && frame.file === mine) continue;
-      if (frame.file === "" || frame.file.startsWith("node:")) continue;
+      const normalized = normalizeFrameFile(frame.file);
+      if (mine !== undefined && normalized === mine) continue;
+      if (extra !== undefined && normalized === extra) continue;
+      if (normalized === "" || normalized.startsWith("node:")) continue;
       return {
         identifier: basename(frame.file),
         line: frame.line,
@@ -622,11 +740,11 @@ export class Realm {
       }
       process.stderr.write(`[${this.#name}:${level}] ${line}\n`);
     };
-    (globalThis as unknown as Record<string, unknown>).console = {
+    this.#globals.set("console", {
       log: (...args: unknown[]) => sink("log", args),
       info: (...args: unknown[]) => sink("info", args),
       warn: (...args: unknown[]) => sink("warn", args),
       error: (...args: unknown[]) => sink("error", args),
-    };
+    });
   }
 }

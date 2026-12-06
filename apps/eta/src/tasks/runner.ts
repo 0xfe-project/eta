@@ -1,4 +1,3 @@
-import { unrefTimer } from "../timers";
 import type {
   ArtifactRef,
   BoardTaskDetail,
@@ -489,7 +488,7 @@ export class TaskRunner implements TaskRuns {
   ): void {
     if (task.worktreePath === null || task.projectId === null) return;
     if (this.active(task.id) && attempt < 12) {
-      unrefTimer(setTimeout(() => this.release(task, attempt + 1), 5000));
+      setTimeout(() => this.release(task, attempt + 1), 5000).unref();
       return;
     }
     const project = this.#deps.projects.get(task.projectId);
@@ -1678,7 +1677,7 @@ export class TaskRunner implements TaskRuns {
     const schedule = (delay: number): void => {
       if (stopped) return;
       timer = setTimeout(() => void look(), delay);
-      unrefTimer(timer);
+      timer.unref();
     };
     look = async (): Promise<void> => {
       if (stopped) return;
