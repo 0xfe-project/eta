@@ -1,8 +1,27 @@
 import { expect, open, test } from "nsh/test";
-import { localFontFamilies } from "../src/pages/settings/appearance";
+import {
+  localFontFamilies,
+  normalizeFontFamilies,
+} from "../src/pages/settings/appearance";
 
-const zh = { width: 600, height: 480, locale: "zh-CN" };
-const webZh = { ...zh, platform: "web" as const };
+const noNativeFonts = {
+  "nsh-fonts": {
+    "Fonts.available": false,
+    "Fonts.families": [],
+  },
+};
+const zh = {
+  width: 600,
+  height: 480,
+  locale: "zh-CN",
+  modules: noNativeFonts,
+};
+const webZh = {
+  width: 600,
+  height: 480,
+  locale: "zh-CN",
+  platform: "web" as const,
+};
 const fallbackLine = "text:无法列出本机字体，可手动输入字体名称。";
 
 test("local font families keeps one of each, by name", () => {
@@ -138,4 +157,228 @@ test("a family the menu chooses persists in the same shape, capped at 100", asyn
   await app.press(`label:${family}`);
   await app.waitFor(`text:value:${expected}`);
   await app.waitFor(`text:stored:${expected}`);
+});
+
+test("normalizeFontFamilies trims, drops blanks, deduplicates, and sorts", () => {
+  expect(
+    normalizeFontFamilies([
+      "  Inter ",
+      "",
+      "   ",
+      "DejaVu Sans",
+      "Inter",
+      "Arial",
+      "DejaVu Sans",
+    ]),
+  ).toEqual(["Arial", "DejaVu Sans", "Inter"]);
+  expect(normalizeFontFamilies(["", "\t\n"])).toEqual([]);
+});
+
+test("native nsh-fonts enumeration lists, searches, chooses, and persists without Local Font Access", async () => {
+  const app = await open("./fixtures/font-row-unavailable.tsx", {
+    width: 600,
+    height: 480,
+    locale: "zh-CN",
+    platform: "macos",
+    modules: {
+      "nsh-fonts": {
+        "Fonts.available": () => true,
+        "Fonts.families": () => [
+          "  Fira Code ",
+          "SF Pro",
+          "PingFang SC",
+          "Fira Code",
+          "",
+          "Inter",
+        ],
+      },
+    },
+  });
+
+  await app.waitFor("id:font-interface-trigger");
+  await app.waitFor("id:font-mono-trigger");
+
+  await app.press("id:font-interface-trigger");
+  await app.waitFor("label:默认（Eta Sans）");
+  expect(app.count("label:Fira Code")).toBe(1);
+  const at = (family: string) => app.texts().indexOf(family);
+  expect(at("Fira Code")).toBeLessThan(at("Inter"));
+  expect(at("Inter")).toBeLessThan(at("PingFang SC"));
+  expect(at("PingFang SC")).toBeLessThan(at("SF Pro"));
+
+  await app.type("label:搜索字体", "ping");
+  expect(app.shows("label:PingFang SC")).toBe(true);
+  expect(app.shows("label:Fira Code")).toBe(false);
+  expect(app.shows("label:默认（Eta Sans）")).toBe(true);
+
+  await app.press("label:PingFang SC");
+  await app.waitFor("text:fonts:PingFang SC/");
+  await app.waitUntil(() => !app.shows("label:默认（Eta Sans）"));
+
+  await app.press("id:font-mono-trigger");
+  await app.waitFor("label:跟随界面字体");
+  await app.press("label:Fira Code");
+  await app.waitFor("text:fonts:PingFang SC/Fira Code");
+  await app.waitUntil(() => !app.shows("label:跟随界面字体"));
+
+  const expected = JSON.stringify({
+    interface: "PingFang SC",
+    mono: "Fira Code",
+  });
+  await app.waitFor(`text:value:${expected}`);
+  await app.waitFor(`text:stored:${expected}`);
+});
+
+test("native nsh-fonts failure falls back to manual input without crashing", async () => {
+  const app = await open("./fixtures/font-row-unavailable.tsx", {
+    width: 600,
+    height: 480,
+    locale: "zh-CN",
+    platform: "linux",
+    modules: {
+      "nsh-fonts": {
+        "Fonts.available": () => true,
+        "Fonts.families": () => {
+          throw new Error("fontconfig failed");
+        },
+      },
+    },
+  });
+
+  await app.waitFor("id:font-interface-trigger");
+  await app.press("id:font-interface-trigger");
+  await app.waitFor(fallbackLine);
+  expect(app.shows("id:font-interface-trigger")).toBe(false);
+
+  await app.type("label:界面字体", "JetBrains Mono");
+  await app.submit("label:界面字体");
+  await app.waitFor("text:fonts:JetBrains Mono/");
+});
+
+test("native nsh-fonts empty list falls back to manual input", async () => {
+  const app = await open("./fixtures/font-row-unavailable.tsx", {
+    width: 600,
+    height: 480,
+    locale: "zh-CN",
+    platform: "windows",
+    modules: {
+      "nsh-fonts": {
+        "Fonts.available": () => true,
+        "Fonts.families": () => [],
+      },
+    },
+  });
+
+  await app.waitFor("id:font-mono-trigger");
+  await app.press("id:font-mono-trigger");
+  await app.waitFor(fallbackLine);
+  expect(app.shows("id:font-mono-trigger")).toBe(false);
+});
+
+test("native nsh-fonts availability probe error falls back to manual input cleanly", async () => {
+  const app = await open("./fixtures/font-row-unavailable.tsx", {
+    width: 600,
+    height: 480,
+    locale: "zh-CN",
+    platform: "linux",
+    modules: {
+      "nsh-fonts": {
+        "Fonts.available": () => {
+          throw new Error("unavailable");
+        },
+        "Fonts.families": () => ["Should Not Appear"],
+      },
+    },
+  });
+
+  expect(app.shows("id:font-interface-trigger")).toBe(false);
+  expect(app.shows("id:font-mono-trigger")).toBe(false);
+  await app.type("label:界面字体", "Inter");
+  await app.submit("label:界面字体");
+  await app.waitFor("text:fonts:Inter/");
+});
+
+test("negative control: native nsh-fonts takes precedence over Local Font Access when available", async () => {
+  const app = await open("./fixtures/font-row-listed.tsx", {
+    width: 600,
+    height: 480,
+    locale: "zh-CN",
+    platform: "macos",
+    modules: {
+      "nsh-fonts": {
+        "Fonts.available": () => true,
+        "Fonts.families": () => ["Native Only Sans", "Native Mono"],
+      },
+    },
+  });
+
+  await app.waitFor("id:font-interface-trigger");
+  await app.press("id:font-interface-trigger");
+  await app.waitFor("label:Native Only Sans");
+  expect(app.shows("label:Native Mono")).toBe(true);
+  expect(app.shows("label:Zapfino")).toBe(false);
+  expect(app.shows("label:Menlo")).toBe(false);
+});
+
+test("negative control: web platform ignores nsh-fonts and preserves browser-only and fallback paths", async () => {
+  let nativeCalls = 0;
+  const listedWeb = await open("./fixtures/font-row-listed.tsx", {
+    width: 600,
+    height: 480,
+    locale: "zh-CN",
+    platform: "web",
+    modules: {
+      "nsh-fonts": {
+        "Fonts.available": () => {
+          nativeCalls += 1;
+          return true;
+        },
+        "Fonts.families": () => {
+          nativeCalls += 1;
+          return ["Native Only Sans"];
+        },
+      },
+    },
+  });
+
+  await listedWeb.press("id:font-interface-trigger");
+  await listedWeb.waitFor("label:Zapfino");
+  expect(listedWeb.shows("label:Menlo")).toBe(true);
+  expect(listedWeb.shows("label:Native Only Sans")).toBe(false);
+  expect(nativeCalls).toBe(0);
+  listedWeb.dispose();
+
+  const plainWeb = await open("./fixtures/font-row-unavailable.tsx", {
+    width: 600,
+    height: 480,
+    locale: "zh-CN",
+    platform: "web",
+  });
+  expect(plainWeb.shows("id:font-interface-trigger")).toBe(false);
+  expect(plainWeb.shows("id:font-mono-trigger")).toBe(false);
+  await plainWeb.type("label:界面字体", "Inter");
+  await plainWeb.submit("label:界面字体");
+  await plainWeb.waitFor("text:fonts:Inter/");
+});
+
+test("hybrid fallback: native enumeration error falls back to Local Font Access when present", async () => {
+  const app = await open("./fixtures/font-row-listed.tsx", {
+    width: 600,
+    height: 480,
+    locale: "zh-CN",
+    platform: "macos",
+    modules: {
+      "nsh-fonts": {
+        "Fonts.available": () => true,
+        "Fonts.families": () => {
+          throw new Error("native failed");
+        },
+      },
+    },
+  });
+
+  await app.waitFor("id:font-interface-trigger");
+  await app.press("id:font-interface-trigger");
+  await app.waitFor("label:Menlo");
+  expect(app.shows("label:Zapfino")).toBe(true);
 });
