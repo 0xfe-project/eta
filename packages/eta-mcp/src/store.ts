@@ -9,8 +9,16 @@
  * lifecycle, tool filters, anything unknown). A transport change drops only the fields that would
  * describe the other transport.
  */
+import type { ErrnoException } from "node:fs";
 import type { McpServerEntry } from "./types";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  writeSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import process from "node:process";
 import { parseMcpServers } from "./config";
@@ -307,7 +315,7 @@ export class McpServersFile {
     try {
       text = readFileSync(this.path, "utf8");
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      if ((error as ErrnoException).code === "ENOENT") return undefined;
       throw new McpFileError(this.path, `cannot be read: ${messageOf(error)}`);
     }
     try {
@@ -355,9 +363,12 @@ export class McpServersFile {
   write(file: unknown): void {
     mkdirSync(dirname(this.path), { recursive: true });
     const temporary = `${this.path}.${process.pid}.tmp`;
-    writeFileSync(temporary, `${JSON.stringify(file, null, 2)}\n`, {
-      mode: 0o600,
-    });
+    const fd = openSync(temporary, "w", 0o600);
+    try {
+      writeSync(fd, `${JSON.stringify(file, null, 2)}\n`);
+    } finally {
+      closeSync(fd);
+    }
     renameSync(temporary, this.path);
   }
 }

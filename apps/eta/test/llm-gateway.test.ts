@@ -8,6 +8,7 @@
 import type { LlmModel } from "@eta/client-contracts";
 import type { LlmRuntime } from "../src/llm/runtime";
 import { Buffer } from "node:buffer";
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -131,8 +132,7 @@ async function open(
  * that directory on their command line (cpajs's launcher, where there is one, names both too).
  */
 function cpaProcesses(dataDir: string): string[] {
-  return Bun.spawnSync(["ps", "-eo", "args"])
-    .stdout.toString()
+  return (spawnSync("ps", ["-eo", "args"], { encoding: "utf8" }).stdout ?? "")
     .split("\n")
     .filter(
       (line) =>
@@ -445,8 +445,8 @@ describe.skipIf(process.platform === "win32")("starting CPA", () => {
   const schedule = <T>(read: () => Promise<T>) => read();
 
   it("waits for the first account, starts once for two added at once, and with the gateway after", async () => {
-    const google = fakeGoogle();
-    const openai = fakeOpenAI();
+    const google = await fakeGoogle();
+    const openai = await fakeOpenAI();
     stops.push(google.stop, openai.stop);
     const endpoints = { gemini: google.url, codexIssuer: openai.url };
     const dataDir = await tempDir("eta-llm-");

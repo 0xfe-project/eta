@@ -10,6 +10,7 @@ import type { Connector, ConnectorContext } from "./connectors";
 import type { GatewayModels } from "./models";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parse as parseYaml } from "yaml";
 import { Codex } from "./codex";
 import { Cpa } from "./cpa";
 import { Gateway } from "./gateway";
@@ -157,7 +158,7 @@ function hasSources(stateDir: string, extra?: CpaConfig | undefined): boolean {
     // No credential files.
   }
   try {
-    const config = Bun.YAML.parse(
+    const config = parseYaml(
       readFileSync(join(stateDir, "config.yaml"), "utf8"),
     ) as { "api-keys"?: unknown } | null;
     if (anyKeys(config?.["api-keys"])) return true;
