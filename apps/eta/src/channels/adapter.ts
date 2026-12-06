@@ -11,7 +11,7 @@ interface ChannelAvatar {
 }
 
 /** Built-ins have always supplied the menu/button methods; external plugins may omit them. */
-export type ChannelSession = ChannelPluginSession &
+type ChannelSession = ChannelPluginSession &
   Required<
     Pick<ChannelPluginSession, "setCommands" | "answer" | "clearButtons">
   >;
