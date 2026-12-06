@@ -17,15 +17,26 @@
  * runs is moved out of the way to go when that process has (`sweepPrevious`). The same goes for a
  * build being rolled back.
  */
-import { execFile } from "node:child_process";
+import type { ErrnoException } from "node:fs";
 import { readdirSync, rmSync } from "node:fs";
 import { chmod, link, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
-import { promisify } from "node:util";
+import { execFileAsync } from "./service";
 
-const run = promisify(execFile);
+interface SwapDeps {
+  link?: (existingPath: string, newPath: string) => Promise<void>;
+  rm?: (
+    path: string,
+    options?: { recursive?: boolean; force?: boolean },
+  ) => Promise<void>;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const defaultSleep = async (ms: number): Promise<void> => {
+  await sleep(ms);
+};
 
 /** A first run of a large new file on Windows waits for its antivirus to read all of it. */
 const TRIAL_TIMEOUT_MS = process.platform === "win32" ? 120_000 : 20_000;
@@ -38,15 +49,19 @@ const RENAME_RETRY_MS = 200;
  */
 const HELD = new Set(["EPERM", "EACCES", "EBUSY"]);
 
-async function move(from: string, to: string): Promise<void> {
+async function move(
+  from: string,
+  to: string,
+  wait: (ms: number) => Promise<void> = defaultSleep,
+): Promise<void> {
   for (let tries = 1; ; tries += 1) {
     try {
       await rename(from, to);
       return;
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code ?? "";
+      const code = (error as ErrnoException).code ?? "";
       if (tries === RENAME_TRIES || !HELD.has(code)) throw error;
-      await sleep(RENAME_RETRY_MS);
+      await wait(RENAME_RETRY_MS);
     }
   }
 }
@@ -60,14 +75,19 @@ export const previousPath = (execPath: string): string => `${execPath}.prev`;
  * moment (its process object, a console, an antivirus or a crash reporter reading it), and a
  * delete is refused meanwhile; one still held after that is left for the next download to replace.
  */
-export async function dropStaged(execPath: string): Promise<boolean> {
+export async function dropStaged(
+  execPath: string,
+  deps?: SwapDeps,
+): Promise<boolean> {
+  const remove = deps?.rm ?? rm;
+  const wait = deps?.sleep ?? defaultSleep;
   for (let tries = 1; ; tries += 1) {
     try {
-      await rm(stagedPath(execPath), { force: true });
+      await remove(stagedPath(execPath), { force: true });
       return true;
     } catch {
       if (tries >= RENAME_TRIES) return false;
-      await sleep(RENAME_RETRY_MS);
+      await wait(RENAME_RETRY_MS);
     }
   }
 }
@@ -78,7 +98,7 @@ export async function tryBuild(
   args: readonly string[],
 ): Promise<string> {
   await chmod(staged, 0o755);
-  const { stdout } = await run(staged, [...args], {
+  const { stdout } = await execFileAsync(staged, args, {
     timeout: TRIAL_TIMEOUT_MS,
   });
   return stdout.trim();
@@ -88,24 +108,28 @@ export async function tryBuild(
 export async function swapIn(
   execPath: string,
   windows: boolean = process.platform === "win32",
+  deps?: SwapDeps,
 ): Promise<void> {
+  const hardLink = deps?.link ?? link;
+  const remove = deps?.rm ?? rm;
+  const wait = deps?.sleep ?? defaultSleep;
   const previous = previousPath(execPath);
-  await rm(previous, { force: true }).catch(async (error: unknown) => {
+  await remove(previous, { force: true }).catch(async (error: unknown) => {
     if (!windows) throw error;
     await rename(previous, `${previous}.${process.pid}.old`);
   });
   const linked =
     !windows &&
-    (await link(execPath, previous).then(
+    (await hardLink(execPath, previous).then(
       () => true,
       () => false,
     ));
-  if (!linked) await move(execPath, previous);
+  if (!linked) await move(execPath, previous, wait);
   try {
-    await move(stagedPath(execPath), execPath);
+    await move(stagedPath(execPath), execPath, wait);
   } catch (error) {
-    if (linked) await rm(previous, { force: true });
-    else await move(previous, execPath);
+    if (linked) await remove(previous, { force: true });
+    else await move(previous, execPath, wait);
     throw error;
   }
 }
@@ -132,8 +156,11 @@ export function sweepPrevious(execPath: string): void {
 export async function swapBack(
   execPath: string,
   windows: boolean = process.platform === "win32",
+  deps?: SwapDeps,
 ): Promise<void> {
+  const wait = deps?.sleep ?? defaultSleep;
   const previous = previousPath(execPath);
-  if (windows) await move(execPath, `${previous}.${process.pid}.failed.old`);
-  await move(previous, execPath);
+  if (windows)
+    await move(execPath, `${previous}.${process.pid}.failed.old`, wait);
+  await move(previous, execPath, wait);
 }

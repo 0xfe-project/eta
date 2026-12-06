@@ -3,13 +3,14 @@
  * database, so the first load after a restart reads it from there and asks no site. Local fake
  * sites only; a restart is a new Logos on the same database.
  */
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Buffer } from "node:buffer";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import { IconCache } from "../src/plugins/icon-cache";
 import { Logos } from "../src/plugins/logo";
@@ -28,7 +29,7 @@ const OWN = Buffer.from([
 ]);
 const HOUR = 60 * 60 * 1000;
 
-const servers: http.Server[] = [];
+const servers: Server[] = [];
 const dirs: string[] = [];
 afterEach(async () => {
   for (const server of servers.splice(0)) {

@@ -90,20 +90,20 @@ The example below explains each key in comments; a real `tui.json` is plain JSON
   "connection": {
     "mode": "resident",
     "url": "http://127.0.0.1:8787",
-    "token": "…"
+    "token": "…",
   }, // or { "mode": "temporary" }
   "ssh": { "target": "me@server" }, // for a remote host, open files on the host machine through ssh -t
   "theme": {
     "preset": "catppuccin-mocha",
     "accent": "cyan",
     "brand": "#e6e6e6",
-    "agents": ["cyan", "#d78700"]
+    "agents": ["cyan", "#d78700"],
   }, // preset is a whole theme, the tokens written override it; colour tokens; agents are the colours of reply frames in group conversations
   "keybindings": { "tabs.next": ["alt+right", "ctrl+n"] }, // action name to keys; an empty array means unbound
   "layout": { "tabBar": "bottom" }, // or "top"
   "toolOutput": { "previewLines": 5 }, // how many lines of long tool output show by default
   "transcript": { "toolCalls": "collapsed" }, // collapse a reply's tool calls and the steps between into one line; "expanded" expands everything
-  "mouse": true // terminal mouse reporting: the wheel scrolls content, and the terminal's own selection needs Shift held; false leaves the mouse to the terminal
+  "mouse": true, // terminal mouse reporting: the wheel scrolls content, and the terminal's own selection needs Shift held; false leaves the mouse to the terminal
 }
 ```
 
@@ -283,7 +283,7 @@ Parts shared by the commands are in `src/ext/kit/` (it has no `index`, so it is 
 
 ## Build
 
-`bun run --cwd apps/tui build:binaries` cross-compiles `apps/tui/out/eta-linux-x64`, `eta-darwin-arm64` and `eta-windows-x64.exe`. The version number is written into the program (`eta --version` prints `eta <version>`), taken from the `ETA_TUI_VERSION` environment variable, then `ETA_DAEMON_VERSION`, and `dev` when neither is set. The script uses `Bun.build`'s compile and replaces Ink's optional dependency `react-devtools-core` with an empty module: a program built directly with `bun build --compile --external` exits as soon as it starts because it cannot find it.
+`bun run --cwd apps/tui build:binaries` cross-compiles `apps/tui/out/eta-linux-x64`, `eta-darwin-arm64` and `eta-windows-x64.exe`. The version number is written into the program (`eta --version` prints `eta <version>`), taken from the `ETA_TUI_VERSION` environment variable, then `ETA_DAEMON_VERSION`, and `dev` when neither is set. Unlike `eta-host` and `eta-daemon` (which use `scripts/xmas-pack.ts` `XMASPKG` packaging because they import `xmas:*` builtins), `apps/tui` intentionally continues to use `Bun.build`'s compile (no `xmas:*` builtins in `apps/tui/src`) and replaces Ink's optional dependency `react-devtools-core` with an empty module: a program built directly with `bun build --compile --external` exits as soon as it starts because it cannot find it.
 
 During development, `bun run --cwd apps/tui dev` runs from source. Running from source uses React's development build by default; for the production build, set `NODE_ENV=production` before starting:
 

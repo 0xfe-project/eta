@@ -2,6 +2,7 @@
  * The report macOS wrote about a process that crashed: what a native crash leaves, since nothing in
  * the process gets to write by then. Elsewhere there is none to look for.
  */
+import type { Platform } from "node:process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +16,7 @@ const MAX_REPORTS = 20;
 export interface CrashReportOptions {
   /** For a test. */
   dir?: string;
-  platform?: NodeJS.Platform;
+  platform?: Platform;
 }
 
 /** Where the report about `pid` is, from since it was last alive. */

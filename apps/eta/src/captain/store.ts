@@ -10,7 +10,7 @@ import type {
   CaptainSettingsView,
   CaptainSettingView,
 } from "@eta/client-contracts";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { AgentRecord } from "../agents/store";
 
 export const MAX_CAPTAIN_REVIEW_ATTEMPTS = 6;

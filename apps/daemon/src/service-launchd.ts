@@ -15,15 +15,14 @@ import type {
   ServiceManager,
   ServiceUnit,
 } from "./service";
-import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, rm, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rm, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
-import { promisify } from "node:util";
 import {
+  execFileAsync,
   launchdArgv,
   launchdLog,
   passedValues,
@@ -51,7 +50,8 @@ interface Launchctl {
 }
 
 function launchctl(run: Exec): Launchctl {
-  const domain = `gui/${process.getuid?.() ?? 501}`;
+  const getuid = (process as { getuid?: () => number }).getuid;
+  const domain = `gui/${getuid?.() ?? 501}`;
   const call = async (...args: string[]): Promise<string> =>
     (await run("launchctl", args, { timeout: LAUNCHCTL_TIMEOUT_MS })).stdout;
   const print = (name: string): Promise<string | undefined> =>
@@ -86,7 +86,7 @@ function launchctl(run: Exec): Launchctl {
 export function launchdManager(
   unit: ServiceUnit,
   home: string = homedir(),
-  run: Exec = promisify(execFile),
+  run: Exec = execFileAsync,
   /** Jobs of the same service, which go when it does. */
   jobs: readonly string[] = [],
 ): ServiceManager {
@@ -139,7 +139,8 @@ export function launchdManager(
       const installing = definition(command);
       await mkdir(dirname(installing.path), { recursive: true });
       await mkdir(dirname(launchdLog(home, name)), { recursive: true });
-      await writeFile(installing.path, installing.content, { mode: 0o600 });
+      await writeFile(installing.path, installing.content);
+      await chmod(installing.path, 0o600);
       await launchd.bootout(name);
       await launchd.bootstrap(installing.path);
       return installing;
@@ -179,7 +180,7 @@ function jobPlist(
 
 export function launchdRunner(
   home: string = homedir(),
-  run: Exec = promisify(execFile),
+  run: Exec = execFileAsync,
 ): DetachedRunner {
   const launchd = launchctl(run);
   return {
@@ -189,9 +190,8 @@ export function launchdRunner(
       const log = launchdLog(home, name);
       await mkdir(dirname(path), { recursive: true });
       await mkdir(dirname(log), { recursive: true });
-      await writeFile(path, jobPlist(name, argv, passedValues(passEnv), log), {
-        mode: 0o600,
-      });
+      await writeFile(path, jobPlist(name, argv, passedValues(passEnv), log));
+      await chmod(path, 0o600);
       try {
         await launchd.bootout(name);
         await launchd.bootstrap(path);

@@ -14,7 +14,7 @@ import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "xmas:test";
 import { resolveLaunch } from "../src";
 import { cleanupAll, setup, tool } from "./helpers/harness";
 

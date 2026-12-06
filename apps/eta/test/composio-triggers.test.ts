@@ -11,14 +11,14 @@
  * - Strict idempotency key precedence (`id` -> `metadata.log_id` -> `log_id` -> `metadata.id`, never
  *   `metadata.trigger_id`), no WS connection without active bindings / API key, and secret redaction.
  */
-import type { ServerWebSocket } from "bun";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type {
   IncomingTriggerEvent,
   TriggerBinding,
 } from "../src/routines/triggers";
+import type { FakeServerWebSocket } from "./support/fake-ws";
 import { Buffer } from "node:buffer";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import { Composio } from "../src/plugins/composio";
 import {
@@ -30,6 +30,8 @@ import {
 import { CatalogCache } from "../src/plugins/market-cache";
 import { SettingStore } from "../src/settings/store";
 import { until } from "./support/client";
+import { createFakeWebSocketHub } from "./support/fake-ws";
+import { startTestServer } from "./support/http-server";
 
 const API_KEY = "ck_live_SECRET_KEY_123456";
 const ALT_API_KEY = "ck_live_SECOND_KEY_654321";
@@ -61,10 +63,10 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function createFakeComposio() {
+async function createFakeComposio() {
   const requests: RecordedRequest[] = [];
   const clientFrames: { connId: number; event: string; data: unknown }[] = [];
-  const connections = new Set<ServerWebSocket<WsData>>();
+  const connections = new Set<FakeServerWebSocket<WsData>>();
   let nextConnId = 1;
   let nowMs = 1_700_000_000_000;
 
@@ -125,174 +127,19 @@ function createFakeComposio() {
     }
   >();
 
-  let onWsOpen: ((ws: ServerWebSocket<WsData>) => void) | undefined;
+  let onWsOpen: ((ws: FakeServerWebSocket<WsData>) => void) | undefined;
   let activityTimeoutSec = 120;
 
-  const server = Bun.serve<WsData>({
-    port: 0,
-    fetch: async (req, srv) => {
-      const url = new URL(req.url);
-      if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
-        const id = nextConnId++;
-        const upgraded = srv.upgrade(req, {
-          data: {
-            id,
-            url: url.pathname + url.search,
-            socketId: `12345.${id}`,
-          },
-        });
-        if (upgraded) return;
-        return new Response("upgrade failed", { status: 400 });
-      }
-
-      const body = await req.text();
-      requests.push({
-        method: req.method,
-        path: url.pathname,
-        rawSearch: url.search,
-        key: req.headers.get("x-api-key"),
-        contentType: req.headers.get("content-type"),
-        body,
-      });
-
-      if (customRoute !== undefined) {
-        const override = await customRoute(req, url, body);
-        if (override !== undefined) return override;
-      }
-
-      if (req.headers.get("x-api-key") === "bad-key") {
-        return json({ error: { message: "bad api key", status: 401 } }, 401);
-      }
-
-      if (req.method === "GET" && url.pathname === "/api/v3/toolkits") {
-        return json({ items: [], next_cursor: null });
-      }
-
-      if (
-        req.method === "GET" &&
-        url.pathname === "/api/v3/connected_accounts"
-      ) {
-        return json({
-          items: connectedAccounts.map((acc) => ({
-            id: acc.id,
-            status: "ACTIVE",
-            user_id: acc.userId,
-            toolkit: { slug: acc.slug },
-            ...(acc.authConfigId === undefined
-              ? {}
-              : { auth_config: { id: acc.authConfigId } }),
-            ...(acc.alias === undefined ? {} : { alias: acc.alias }),
-            ...(acc.word_id === undefined ? {} : { word_id: acc.word_id }),
-            ...(acc.created_at === undefined
-              ? {}
-              : { created_at: acc.created_at }),
-            ...(acc.data === undefined ? {} : { data: acc.data }),
-            ...(acc.state === undefined ? {} : { state: acc.state }),
-          })),
-          next_cursor: null,
-        });
-      }
-
-      if (req.method === "GET" && url.pathname === "/api/v3.1/triggers_types") {
-        const slugsParam = url.searchParams.get("toolkit_slugs");
-        const allowed = slugsParam ? new Set(slugsParam.split(",")) : null;
-        const filtered =
-          allowed === null
-            ? catalogItems
-            : catalogItems.filter((item) => {
-                const tk = (item as { toolkit?: { slug?: string } }).toolkit
-                  ?.slug;
-                return tk !== undefined && allowed.has(tk);
-              });
-        return json({
-          items: filtered,
-          next_cursor: null,
-          total_pages: 1,
-          current_page: 1,
-          total_items: filtered.length,
-        });
-      }
-
-      const upsertMatch =
-        /^\/api\/v3\.1\/trigger_instances\/([^/]+)\/upsert$/.exec(url.pathname);
-      if (req.method === "POST" && upsertMatch !== null) {
-        const parsed = JSON.parse(body) as {
-          connected_account_id?: string;
-          type?: "webhook" | "poll";
-          polling_interval?: number;
-        };
-        const slug = decodeURIComponent(upsertMatch[1]!);
-        const id = `ti_${slug.toLowerCase()}_${activeInstances.size + 1}`;
-        const mode = parsed.type ?? "webhook";
-        activeInstances.set(id, {
-          id,
-          trigger_name: slug,
-          connected_account_id: parsed.connected_account_id ?? "ca_unknown",
-          disabled_at: null,
-          type: mode,
-        });
-        return json({
-          trigger_id: id,
-          type: mode,
-          fallback_reason: null,
-          polling_interval: parsed.polling_interval ?? null,
-        });
-      }
-
-      if (
-        req.method === "GET" &&
-        url.pathname === "/api/v3.1/trigger_instances/active"
-      ) {
-        const filterIds = url.searchParams.get("trigger_ids");
-        const items = [...activeInstances.values()].filter((one) =>
-          filterIds ? filterIds.split(",").includes(one.id) : true,
-        );
-        return json({ items, next_cursor: null });
-      }
-
-      const manageMatch =
-        /^\/api\/v3\.1\/trigger_instances\/manage\/([^/]+)$/.exec(url.pathname);
-      if (manageMatch !== null) {
-        const triggerId = decodeURIComponent(manageMatch[1]!);
-        if (req.method === "PATCH") {
-          const parsed = JSON.parse(body) as { status?: string };
-          const inst = activeInstances.get(triggerId);
-          if (inst !== undefined) {
-            inst.disabled_at =
-              parsed.status === "disable" ? "2026-11-27T00:00:00Z" : null;
-          }
-          return json({ status: "success" });
-        }
-        if (req.method === "DELETE") {
-          activeInstances.delete(triggerId);
-          return json({ trigger_id: triggerId });
-        }
-      }
-
-      if (
-        req.method === "GET" &&
-        url.pathname === "/api/v3/internal/sdk/realtime/credentials"
-      ) {
-        return json({
-          pusher_key: PUSHER_KEY,
-          pusher_cluster: "mt1",
-          project_id: PROJECT_ID,
-        });
-      }
-
-      if (
-        req.method === "POST" &&
-        url.pathname === "/api/v3/internal/sdk/realtime/auth"
-      ) {
-        return json({
-          auth: AUTH_HMAC,
-          channel_data: CHANNEL_DATA,
-        });
-      }
-
-      return new Response("not found", { status: 404 });
+  const wsHub = createFakeWebSocketHub<WsData>(
+    (url) => {
+      const id = nextConnId++;
+      return {
+        id,
+        url: url.pathname + url.search,
+        socketId: `12345.${id}`,
+      };
     },
-    websocket: {
+    {
       open(ws) {
         connections.add(ws);
         ws.send(
@@ -330,6 +177,153 @@ function createFakeComposio() {
         connections.delete(ws);
       },
     },
+  );
+
+  const server = await startTestServer(async (req) => {
+    const url = new URL(req.url);
+    const body = await req.text();
+    requests.push({
+      method: req.method,
+      path: url.pathname,
+      rawSearch: url.search,
+      key: req.headers.get("x-api-key"),
+      contentType: req.headers.get("content-type"),
+      body,
+    });
+
+    if (customRoute !== undefined) {
+      const override = await customRoute(req, url, body);
+      if (override !== undefined) return override;
+    }
+
+    if (req.headers.get("x-api-key") === "bad-key") {
+      return json({ error: { message: "bad api key", status: 401 } }, 401);
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/v3/toolkits") {
+      return json({ items: [], next_cursor: null });
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/v3/connected_accounts") {
+      return json({
+        items: connectedAccounts.map((acc) => ({
+          id: acc.id,
+          status: "ACTIVE",
+          user_id: acc.userId,
+          toolkit: { slug: acc.slug },
+          ...(acc.authConfigId === undefined
+            ? {}
+            : { auth_config: { id: acc.authConfigId } }),
+          ...(acc.alias === undefined ? {} : { alias: acc.alias }),
+          ...(acc.word_id === undefined ? {} : { word_id: acc.word_id }),
+          ...(acc.created_at === undefined
+            ? {}
+            : { created_at: acc.created_at }),
+          ...(acc.data === undefined ? {} : { data: acc.data }),
+          ...(acc.state === undefined ? {} : { state: acc.state }),
+        })),
+        next_cursor: null,
+      });
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/v3.1/triggers_types") {
+      const slugsParam = url.searchParams.get("toolkit_slugs");
+      const allowed = slugsParam ? new Set(slugsParam.split(",")) : null;
+      const filtered =
+        allowed === null
+          ? catalogItems
+          : catalogItems.filter((item) => {
+              const tk = (item as { toolkit?: { slug?: string } }).toolkit
+                ?.slug;
+              return tk !== undefined && allowed.has(tk);
+            });
+      return json({
+        items: filtered,
+        next_cursor: null,
+        total_pages: 1,
+        current_page: 1,
+        total_items: filtered.length,
+      });
+    }
+
+    const upsertMatch =
+      /^\/api\/v3\.1\/trigger_instances\/([^/]+)\/upsert$/.exec(url.pathname);
+    if (req.method === "POST" && upsertMatch !== null) {
+      const parsed = JSON.parse(body) as {
+        connected_account_id?: string;
+        type?: "webhook" | "poll";
+        polling_interval?: number;
+      };
+      const slug = decodeURIComponent(upsertMatch[1]!);
+      const id = `ti_${slug.toLowerCase()}_${activeInstances.size + 1}`;
+      const mode = parsed.type ?? "webhook";
+      activeInstances.set(id, {
+        id,
+        trigger_name: slug,
+        connected_account_id: parsed.connected_account_id ?? "ca_unknown",
+        disabled_at: null,
+        type: mode,
+      });
+      return json({
+        trigger_id: id,
+        type: mode,
+        fallback_reason: null,
+        polling_interval: parsed.polling_interval ?? null,
+      });
+    }
+
+    if (
+      req.method === "GET" &&
+      url.pathname === "/api/v3.1/trigger_instances/active"
+    ) {
+      const filterIds = url.searchParams.get("trigger_ids");
+      const items = [...activeInstances.values()].filter((one) =>
+        filterIds ? filterIds.split(",").includes(one.id) : true,
+      );
+      return json({ items, next_cursor: null });
+    }
+
+    const manageMatch =
+      /^\/api\/v3\.1\/trigger_instances\/manage\/([^/]+)$/.exec(url.pathname);
+    if (manageMatch !== null) {
+      const triggerId = decodeURIComponent(manageMatch[1]!);
+      if (req.method === "PATCH") {
+        const parsed = JSON.parse(body) as { status?: string };
+        const inst = activeInstances.get(triggerId);
+        if (inst !== undefined) {
+          inst.disabled_at =
+            parsed.status === "disable" ? "2026-11-27T00:00:00Z" : null;
+        }
+        return json({ status: "success" });
+      }
+      if (req.method === "DELETE") {
+        activeInstances.delete(triggerId);
+        return json({ trigger_id: triggerId });
+      }
+    }
+
+    if (
+      req.method === "GET" &&
+      url.pathname === "/api/v3/internal/sdk/realtime/credentials"
+    ) {
+      return json({
+        pusher_key: PUSHER_KEY,
+        pusher_cluster: "mt1",
+        project_id: PROJECT_ID,
+      });
+    }
+
+    if (
+      req.method === "POST" &&
+      url.pathname === "/api/v3/internal/sdk/realtime/auth"
+    ) {
+      return json({
+        auth: AUTH_HMAC,
+        channel_data: CHANNEL_DATA,
+      });
+    }
+
+    return new Response("not found", { status: 404 });
   });
 
   const dbs: Database[] = [];
@@ -337,7 +331,7 @@ function createFakeComposio() {
 
   const cleanup = async () => {
     for (const p of providers.splice(0)) await p.stop();
-    server.stop(true);
+    await server.stop(true);
     for (const db of dbs.splice(0)) db.close();
   };
 
@@ -372,6 +366,7 @@ function createFakeComposio() {
     const provider = new ComposioTriggerProvider({
       composio,
       pusherUrl: `ws://127.0.0.1:${server.port}`,
+      webSocket: wsHub.WebSocket,
       now: () => nowMs,
       warn: opts.warn,
       catalogTtlMs: opts.catalogTtlMs ?? 5 * 60_000,
@@ -414,7 +409,7 @@ function createFakeComposio() {
   };
 }
 
-let activeHarness: ReturnType<typeof createFakeComposio> | undefined;
+let activeHarness: Awaited<ReturnType<typeof createFakeComposio>> | undefined;
 afterEach(async () => {
   if (activeHarness !== undefined) {
     await activeHarness.cleanup();
@@ -424,7 +419,7 @@ afterEach(async () => {
 
 describe("the ComposioTriggerProvider REST & contracts", () => {
   it("queries triggers_types with comma-joined toolkit_slugs and limit<=50, caches 5m, and attaches accounts", async () => {
-    const h = (activeHarness = createFakeComposio());
+    const h = (activeHarness = await createFakeComposio());
     h.setAccounts([
       { id: "ca_sl_1", slug: "slack", authConfigId: "ac_sl" },
       { id: "ca_gh_1", slug: "github", authConfigId: "ac_gh" },
@@ -479,7 +474,7 @@ describe("the ComposioTriggerProvider REST & contracts", () => {
   });
 
   it("handles 401 key_rejected, disabled toggle, multi-account selection, 204 upsert fallback, and 409/404 idempotency", async () => {
-    const h = (activeHarness = createFakeComposio());
+    const h = (activeHarness = await createFakeComposio());
     h.setAccounts([
       { id: "ca_gh_1", slug: "github" },
       { id: "ca_gh_2", slug: "github" },
@@ -561,7 +556,7 @@ describe("the ComposioTriggerProvider REST & contracts", () => {
   });
 
   it("extracts readable account labels from alias, data/state displayName, word_id while ignoring REDACTED and secrets", async () => {
-    const h = (activeHarness = createFakeComposio());
+    const h = (activeHarness = await createFakeComposio());
     h.setCatalog([
       {
         slug: "NOTION_PAGE_ADDED",
@@ -851,7 +846,7 @@ describe("the ComposioTriggerProvider REST & contracts", () => {
 
 describe("the ComposioTriggerProvider Pusher v7 protocol & security", () => {
   it("does not connect when there are 0 enabled bindings; connects once active, forwards channel_data verbatim, and disconnects on key clear", async () => {
-    const h = (activeHarness = createFakeComposio());
+    const h = (activeHarness = await createFakeComposio());
     const { composio, provider } = h.make();
     const events: IncomingTriggerEvent[] = [];
     let bindings: TriggerBinding[] = [];
@@ -862,7 +857,7 @@ describe("the ComposioTriggerProvider Pusher v7 protocol & security", () => {
       onBindingsChanged: () => {},
     });
 
-    await new Promise((r) => setTimeout(r, 40));
+    await new Promise<void>((r) => setTimeout(r, 40));
     expect(h.connections.size).toBe(0);
     expect(
       h.requests.some((r) => r.path.includes("realtime/credentials")),
@@ -952,7 +947,7 @@ describe("the ComposioTriggerProvider Pusher v7 protocol & security", () => {
   });
 
   it("discards stale in-flight auth when epoch changes (setKey during auth) and never leaks secrets in errors/warnings", async () => {
-    const h = (activeHarness = createFakeComposio());
+    const h = (activeHarness = await createFakeComposio());
     const warnings: string[] = [];
     const { composio, provider } = h.make({ warn: (m) => warnings.push(m) });
 
@@ -1036,7 +1031,7 @@ describe("the ComposioTriggerProvider Pusher v7 protocol & security", () => {
   });
 
   it("handles server ping/pong, idle ping pongTimeout reconnect, close code classification, and chunked-trigger_to_client reassembly", async () => {
-    const h = (activeHarness = createFakeComposio());
+    const h = (activeHarness = await createFakeComposio());
     const warnings: string[] = [];
     const { composio, provider } = h.make({
       activityTimeoutMs: 40,
@@ -1153,7 +1148,7 @@ describe("the ComposioTriggerProvider Pusher v7 protocol & security", () => {
     const latestConn = [...h.connections][0]!;
     latestConn.close(4001, "refused");
     await until(() => provider.status().status === "error");
-    await new Promise((r) => setTimeout(r, 90));
+    await new Promise<void>((r) => setTimeout(r, 90));
     expect(
       h.clientFrames.filter((f) => f.event === "pusher:subscribe"),
     ).toHaveLength(countBefore4001);
@@ -1206,7 +1201,7 @@ describe("the ComposioTriggerProvider Pusher v7 protocol & security", () => {
   });
 
   it("deduplicates concurrent syncBindings calls while credentials fetch is in flight", async () => {
-    const h = (activeHarness = createFakeComposio());
+    const h = (activeHarness = await createFakeComposio());
     const { provider } = h.make();
     let releaseCreds!: () => void;
     const credsGate = new Promise<void>((r) => {
@@ -1264,7 +1259,7 @@ describe("the ComposioTriggerProvider Pusher v7 protocol & security", () => {
   });
 
   it("preserves server-negotiated activity_timeout across subscription_succeeded and subsequent frames", async () => {
-    const h = (activeHarness = createFakeComposio());
+    const h = (activeHarness = await createFakeComposio());
     // Short server-negotiated activity_timeout (60ms) with NO local activityTimeoutMs override.
     h.setActivityTimeoutSec(0.06);
     const { provider } = h.make();
@@ -1295,7 +1290,7 @@ describe("the ComposioTriggerProvider Pusher v7 protocol & security", () => {
   });
 
   it("clears stale streamError and refused state when bindings become empty or accounts refresh", async () => {
-    const h = (activeHarness = createFakeComposio());
+    const h = (activeHarness = await createFakeComposio());
     const { composio, provider } = h.make();
     let bindings: TriggerBinding[] = [
       {

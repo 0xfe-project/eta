@@ -15,7 +15,7 @@
  * Nothing here reaches commandcode.ai or models.dev.
  */
 import { MODEL_SOURCES } from "@eta/client-contracts";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "xmas:test";
 import { discoverModels } from "../src/providers/discovery";
 import snapshot from "./fixtures/models-dev-commandcode.json";
 

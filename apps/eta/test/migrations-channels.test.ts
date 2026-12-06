@@ -4,9 +4,9 @@
  * database that already holds data (a conversation, a setting) nothing that was there changes, and
  * a channel row can be written and read back with its defaults.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import {
   applyMigrations,
   databasePath,

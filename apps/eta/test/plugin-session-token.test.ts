@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mcpServerKey } from "@eta/daemon";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import { CredentialRows } from "../src/mcp/credentials";
 import { Plugins } from "../src/plugins/service";
@@ -161,10 +161,10 @@ describe("the sign-in token of an OAuth server, for an external runtime", () => 
     ]);
   });
 
-  it.each([
+  it.each<["raw" | "bearer", string]>([
     ["raw", ACCESS],
     ["bearer", `Bearer ${ACCESS}`],
-  ] as const)(
+  ])(
     "is also the header the server names, in the %s format",
     async (format, value) => {
       const { plugins, signIn, headers } = await setup();

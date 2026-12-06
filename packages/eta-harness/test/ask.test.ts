@@ -6,7 +6,7 @@
  * something either way. What it must also never do is confuse two questions, or
  * let one waiting question stop a second one from being asked.
  */
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { AskRegistry, askResponseText, normalizeAskOptions } from "../src/ask";
 
 const question = (id: string, text = "which one?") => ({
@@ -63,18 +63,16 @@ describe("the ask registry", () => {
   });
 
   it("expires a timed question instead of waiting forever", async () => {
-    vi.useFakeTimers();
     const seen: string[] = [];
     const registry = new AskRegistry({
       observe: (action) => seen.push(action),
     });
-    const pending = registry.ask(question("q1"), { timeoutMs: 1_000 });
+    const pending = registry.ask(question("q1"), { timeoutMs: 25 });
     expect(registry.deadline("q1")).toBeGreaterThan(0);
-    vi.advanceTimersByTime(1_001);
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 60));
     await expect(pending).resolves.toEqual({ kind: "none" });
     expect(seen).toEqual(["asked", "expired"]);
     expect(registry.deadline("q1")).toBeUndefined();
-    vi.useRealTimers();
   });
 
   it("settles as none when the run is aborted", async () => {

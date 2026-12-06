@@ -25,8 +25,9 @@ import type {
   ProvidersView,
 } from "@eta/client-contracts";
 import type { EtaConfig, EtaProviderConfig } from "./config-types";
+import type { ErrnoException } from "node:fs";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseAllowEntry } from "@searxng-js/sex-egress";
 import { providerSummary } from "./config-types";
@@ -305,7 +306,7 @@ export class ProviderConfigStore {
     try {
       raw = await readFile(this.path, "utf8");
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      if ((error as ErrnoException).code !== "ENOENT")
         throw new ProviderConfigError("read_failed", 500);
       // No file: a legitimate state, and the empty config is the one that means it.
       return { config: {}, revision: revisionOf("") };
@@ -360,11 +361,12 @@ export class ProviderConfigStore {
         await mkdir(dirname(this.path), { recursive: true });
         // `0o600` on creation: the API key must never exist with looser permissions, not
         // even for the moment between writing and renaming.
-        await writeFile(temporary, raw, {
-          encoding: "utf8",
-          mode: 0o600,
-          flag: "wx",
-        });
+        const handle = await open(temporary, "wx", 0o600);
+        try {
+          await handle.writeFile(raw, "utf8");
+        } finally {
+          await handle.close();
+        }
         // And catch an editor that changed the file while this write was prepared.
         if ((await this.read()).revision !== revision)
           throw new ProviderConfigError("config_changed", 409);

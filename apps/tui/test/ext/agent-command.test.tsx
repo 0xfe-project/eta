@@ -5,13 +5,14 @@
  * discard.
  */
 import type { AgentView } from "@eta/client-contracts";
+import type { Mock } from "xmas:test";
 import type { ProcessLaunch } from "../../src/ui/editor";
 import type { HostRendered } from "../ext-support/render-with-host";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "xmas:test";
 import { parseDocument } from "yaml";
 import agentExtension from "../../src/ext/agent";
 import { renderWithHost } from "../ext-support/render-with-host";
@@ -43,7 +44,7 @@ afterEach(async () => {
     made.some((n) => !n.endsWith("-unsent.yaml")) &&
     Date.now() < deadline
   ) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
     made = (await agentFilesNow()).filter((n) => !filesBefore.has(n));
   }
   for (const name of made) await rm(join(tmpdir(), name), { force: true });
@@ -73,6 +74,7 @@ interface Session {
   updates: () => unknown[];
   /** The wire's own `call`, for a test that puts its own implementation on the spy. */
   realCall: HostRendered["wire"]["call"];
+  call: Mock<HostRendered["wire"]["call"]>;
 }
 
 /** A host with one configured provider, so the guide has models to list. */
@@ -141,7 +143,7 @@ async function start(
       .filter(([target, action]) => target === "agents" && action === "update")
       .map(([, , args]) => args);
   opened.push(r);
-  return { r, agent, files, seen, updates, realCall };
+  return { r, agent, files, seen, updates, realCall, call };
 }
 
 /** The agent as the host has it now. */
@@ -335,7 +337,7 @@ describe("/agent", () => {
       const line = lines.find(
         (l) => l.includes(key) && (value === undefined || l.includes(value)),
       );
-      expect(line, `a line about ${key}`).toBeDefined();
+      expect(line).toBeDefined();
     }
     expect(updates()).toEqual([]);
   });
@@ -740,9 +742,9 @@ describe("/agent when things go wrong around the edit", () => {
   it("opens no editor when the shell moves to another host before the file is written", async () => {
     const other = await testHost();
     let otherCalls: string[] | undefined;
-    const { r, realCall } = await start([]);
+    const { r, realCall, call } = await start([]);
     // The guide's lists are read before the export; the shell moves while they are.
-    vi.mocked(r.wire.call).mockImplementation(
+    call.mockImplementation(
       async (target: string, action: string, ...rest: unknown[]) => {
         if (
           target === "agents" &&

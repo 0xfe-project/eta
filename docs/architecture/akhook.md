@@ -29,17 +29,10 @@ Sessions on remote machines (daemon) read the user-level file and the project's 
 rules:
   - id: no-fixme
     on: stream
-    scope: [
-      text,
-      "tool:edit(*.ts)",
-      "tool:write(*.ts)",
-    ] # default text and all tools, excluding thinking
+    scope: [text, "tool:edit(*.ts)", "tool:write(*.ts)"] # default text and all tools, excluding thinking
     checks:
       - regex: "FIXME"
-      - ast: {
-          language: tsx,
-          pattern: "const $A: any = $B",
-        } # only check after a tool call is complete
+      - ast: { language: tsx, pattern: "const $A: any = $B" } # only check after a tool call is complete
     paths: ["src/**"] # optional: extra gate on file paths
     interrupt_mode: always # always | prose-only | tool-only | never, default always
     repeat_mode: once # once | after-gap, default once

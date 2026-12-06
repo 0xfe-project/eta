@@ -21,9 +21,9 @@ import {
   renameSync,
   rmdirSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { writePrivateFileSync } from "./private-file";
 
 const KEPT = new Set([
   "backups",
@@ -94,10 +94,9 @@ export function resetData(
     entries,
   };
   // The manifest first: an archive cut short by a crash still says what it is.
-  writeFileSync(
+  writePrivateFileSync(
     join(path, MANIFEST),
     `${JSON.stringify({ at: archive.at, factory: archive.factory, entries }, null, 2)}\n`,
-    { mode: 0o600 },
   );
   for (const entry of entries)
     renameSync(join(dataDir, entry), join(path, entry));

@@ -16,7 +16,7 @@ A project points to a machine (`project.machine_id`); the session in the convers
 
 ## What the daemon is
 
-`apps/daemon` is built with `bun build --compile` into the single-file `eta-daemon` (`bun run --cwd apps/daemon build` → `out/eta-daemon`). It contains only the kernel, harness, execution, session storage, and the upstream server's SessionManager and sessions plugin: **no Web, no SQLite, no product plugins, no providers configuration**. A session's kernel and journal are both on this machine; the data directory, like the host's, is determined by `$HOME`: `~/.eta/daemon` (one root; the host occupies the top level, the daemon occupies `daemon/`; `~/.eta/mcp.json` and the persona card live in the same root, no borrowing across trees). There is no `--data-dir`, and no `ETA_DAEMON_DIR`.
+`apps/daemon` is bundled and packaged via `scripts/xmas-pack.ts` into the single-file Xmas.JS (`XMASPKG`) `eta-daemon` (`bun run --cwd apps/daemon build` → `out/eta-daemon`). It contains only the kernel, harness, execution, session storage, and the upstream server's SessionManager and sessions plugin: **no Web, no SQLite, no product plugins, no providers configuration**. A session's kernel and journal are both on this machine; the data directory, like the host's, is determined by `$HOME`: `~/.eta/daemon` (one root; the host occupies the top level, the daemon occupies `daemon/`; `~/.eta/mcp.json` and the persona card live in the same root, no borrowing across trees). There is no `--data-dir`, and no `ETA_DAEMON_DIR`.
 
 ```text
 eta-daemon setup <primary-url> <code> [--no-wait]   Exchange the install code for a slot and wait for approval (--no-wait returns immediately after registering)

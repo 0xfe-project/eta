@@ -22,9 +22,10 @@ import type { AssembledServer } from "../src/server";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { JOURNAL_FILE } from "../src/file-store";
 import { assembleServer } from "../src/server";
+import { openClientWebSocket } from "./helpers/ws-client";
 
 const roots: string[] = [];
 const servers: AssembledServer[] = [];
@@ -42,7 +43,7 @@ async function until(
   const started = Date.now();
   while (!predicate()) {
     if (Date.now() - started > timeoutMs) throw new Error("timed out waiting");
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 5));
   }
 }
 
@@ -55,7 +56,7 @@ interface Client {
 
 function connect(port: number): Promise<Client> {
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const socket = openClientWebSocket(`ws://127.0.0.1:${port}/ws`);
     const frames: ServerFrame[] = [];
     const pending = new Map<
       string,
@@ -63,9 +64,7 @@ function connect(port: number): Promise<Client> {
     >();
     let nextId = 1;
     socket.addEventListener("message", (event) => {
-      const frame = JSON.parse(
-        String((event as MessageEvent).data),
-      ) as ServerFrame;
+      const frame = JSON.parse(String(event.data)) as ServerFrame;
       frames.push(frame);
       if (frame.type !== "reply") return;
       const waiter = pending.get(frame.requestId);

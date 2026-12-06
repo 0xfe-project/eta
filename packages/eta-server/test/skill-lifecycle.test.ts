@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { expect, it } from "vitest";
+import { expect, it } from "xmas:test";
 import { SessionManager } from "../src/manager";
 import { MemorySessionStore } from "../src/memory-store";
 import { renderSkillsBlock } from "../src/skills";
@@ -44,7 +44,7 @@ it("captures summaries once per native open, while later file reads see edits/de
     const deadline = Date.now() + 5000;
     while (session.session.log.transcript().length < before + 2) {
       if (Date.now() > deadline) throw new Error("native turn timed out");
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await new Promise<void>((resolve) => setTimeout(() => resolve(), 5));
     }
     return models.calls.at(-1)!.context;
   };

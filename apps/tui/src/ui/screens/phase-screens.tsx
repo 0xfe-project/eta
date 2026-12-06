@@ -1,4 +1,5 @@
 /** The screens of the phases before and around the shell. Each draws one phase of the controller. */
+import type { Platform } from "node:process";
 import type { ReactNode } from "react";
 import type {
   ConnectionController,
@@ -134,7 +135,7 @@ export function HostMissingScreen({
 }: {
   phase: PhaseOf<"host-missing">;
   controller: ConnectionController;
-  platform: NodeJS.Platform;
+  platform: Platform;
 }) {
   const t = useMessages(screenMessages);
   useAnyKey(() => void controller.dismissFailure());

@@ -1,6 +1,6 @@
 import type { SearchWorld } from "./support/search-world";
-import { Database } from "bun:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Database } from "xmas:sqlite";
+import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import { allPages, openSearch, searchWorld } from "./support/search-world";
 
 let world: SearchWorld;

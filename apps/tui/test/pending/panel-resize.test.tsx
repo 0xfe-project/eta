@@ -2,7 +2,7 @@
  * The pending panel open while the terminal gets shorter: its lines take the new room, the frame
  * does not scroll as a whole, and ↓ moves only the cursor.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { flush, KEYS, plain } from "../ui-support/render";
 import { screenShows, twoRooms } from "./world";
 
@@ -23,8 +23,8 @@ function panelRows(screen: string): string[] {
 /** The hint rows of the frame, under the title and above the footer, are empty. */
 function expectFrameFits(screen: string) {
   const rows = panelRows(screen);
-  expect(rows[0], screen).toBe("");
-  expect(rows.at(-2), screen).toBe("");
+  expect(rows[0]).toBe("");
+  expect(rows.at(-2)).toBe("");
 }
 
 describe("the pending panel when the terminal gets shorter", () => {

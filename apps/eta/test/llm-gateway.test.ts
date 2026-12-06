@@ -8,36 +8,34 @@
 import type { LlmModel } from "@eta/client-contracts";
 import type { LlmRuntime } from "../src/llm/runtime";
 import { Buffer } from "node:buffer";
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { GatewayModels } from "../src/llm/models";
 import { openLlm } from "../src/llm/runtime";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
+import { startTestServer } from "./support/http-server";
 
 const GOOD = "AIzaGOODGOODGOOD0001";
 const BAD = "AIzaBADBADBADBAD0002";
 
 /** Google's model list: a key it knows lists, any other is invalid. */
-function fakeGoogle() {
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    fetch(request) {
-      const key = request.headers.get("x-goog-api-key");
-      if (key === GOOD) return Response.json({ models: [] });
-      return Response.json(
-        {
-          error: {
-            status: "INVALID_ARGUMENT",
-            details: [{ reason: "API_KEY_INVALID" }],
-          },
+async function fakeGoogle() {
+  const server = await startTestServer((request) => {
+    const key = request.headers.get("x-goog-api-key");
+    if (key === GOOD) return Response.json({ models: [] });
+    return Response.json(
+      {
+        error: {
+          status: "INVALID_ARGUMENT",
+          details: [{ reason: "API_KEY_INVALID" }],
         },
-        { status: 400 },
-      );
-    },
+      },
+      { status: 400 },
+    );
   });
   return {
     url: `http://127.0.0.1:${server.port}`,
@@ -59,52 +57,48 @@ const jwt = (claims: unknown) =>
  * OpenAI's device authorization: approved on the second poll, unless `mode` says the login is
  * refused (a final error while polling) or the exchange fails. It keeps what it was sent.
  */
-function fakeOpenAI(
+async function fakeOpenAI(
   mode: "ok" | "refused" | "exchange-fails" = "ok",
   email = "ada@example.com",
 ) {
   let polls = 0;
   const sent: { path: string; body: string }[] = [];
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    async fetch(request) {
-      const { pathname } = new URL(request.url);
-      sent.push({ path: pathname, body: await request.text() });
-      if (pathname === "/api/accounts/deviceauth/usercode")
-        return Response.json({
-          device_auth_id: "dev-1",
-          user_code: "ABCD-1234",
-          interval: "1",
-        });
-      if (pathname === "/api/accounts/deviceauth/token") {
-        if (mode === "refused")
-          return Response.json({ error: "access_denied" }, { status: 400 });
-        return ++polls < 2
-          ? new Response("pending", { status: 403 })
-          : Response.json({
-              authorization_code: "code",
-              code_verifier: "verifier",
-            });
-      }
-      if (pathname === "/oauth/token") {
-        if (mode === "exchange-fails")
-          return new Response("nope", { status: 500 });
-        return Response.json({
-          id_token: jwt({
-            email,
-            "https://api.openai.com/auth": {
-              chatgpt_account_id: "acct-1",
-              chatgpt_plan_type: "plus",
-            },
-          }),
-          access_token: "access",
-          refresh_token: "refresh",
-          expires_in: 3600,
-        });
-      }
-      return new Response("not found", { status: 404 });
-    },
+  const server = await startTestServer(async (request) => {
+    const { pathname } = new URL(request.url);
+    sent.push({ path: pathname, body: await request.text() });
+    if (pathname === "/api/accounts/deviceauth/usercode")
+      return Response.json({
+        device_auth_id: "dev-1",
+        user_code: "ABCD-1234",
+        interval: "1",
+      });
+    if (pathname === "/api/accounts/deviceauth/token") {
+      if (mode === "refused")
+        return Response.json({ error: "access_denied" }, { status: 400 });
+      return ++polls < 2
+        ? new Response("pending", { status: 403 })
+        : Response.json({
+            authorization_code: "code",
+            code_verifier: "verifier",
+          });
+    }
+    if (pathname === "/oauth/token") {
+      if (mode === "exchange-fails")
+        return new Response("nope", { status: 500 });
+      return Response.json({
+        id_token: jwt({
+          email,
+          "https://api.openai.com/auth": {
+            chatgpt_account_id: "acct-1",
+            chatgpt_plan_type: "plus",
+          },
+        }),
+        access_token: "access",
+        refresh_token: "refresh",
+        expires_in: 3600,
+      });
+    }
+    return new Response("not found", { status: 404 });
   });
   return {
     url: `http://127.0.0.1:${server.port}`,
@@ -138,8 +132,7 @@ async function open(
  * that directory on their command line (cpajs's launcher, where there is one, names both too).
  */
 function cpaProcesses(dataDir: string): string[] {
-  return Bun.spawnSync(["ps", "-eo", "args"])
-    .stdout.toString()
+  return (spawnSync("ps", ["-eo", "args"], { encoding: "utf8" }).stdout ?? "")
     .split("\n")
     .filter(
       (line) =>
@@ -153,7 +146,7 @@ const geminiModels = (models: LlmModel[]) =>
 
 describe("the gateway's accounts", () => {
   it("check, keep, disable, enable and remove a Google AI Studio key", async () => {
-    const google = fakeGoogle();
+    const google = await fakeGoogle();
     stops.push(google.stop);
     const dataDir = await tempDir("eta-llm-");
     let llm = await open(dataDir, { gemini: google.url });
@@ -296,7 +289,7 @@ describe("the gateway's accounts", () => {
   it.skipIf(process.platform === "win32")(
     "hand a Codex device login to CPA as a credential file",
     async () => {
-      const openai = fakeOpenAI();
+      const openai = await fakeOpenAI();
       stops.push(openai.stop);
       const dataDir = await tempDir("eta-llm-");
       const { gateway } = await open(dataDir, { codexIssuer: openai.url });
@@ -400,7 +393,7 @@ describe("the gateway's accounts", () => {
 
   it("keep a Codex login whose email has two dots in a row", async () => {
     const email = "first..last@example.com";
-    const openai = fakeOpenAI("ok", email);
+    const openai = await fakeOpenAI("ok", email);
     stops.push(openai.stop);
     const dataDir = await tempDir("eta-llm-");
     const { gateway } = await open(dataDir, { codexIssuer: openai.url });
@@ -430,7 +423,7 @@ describe("the gateway's accounts", () => {
       ["refused", "login_failed"],
       ["exchange-fails", "login_save_failed"],
     ] as const) {
-      const openai = fakeOpenAI(mode);
+      const openai = await fakeOpenAI(mode);
       stops.push(openai.stop);
       const { gateway } = await open(await tempDir("eta-llm-"), {
         codexIssuer: openai.url,
@@ -452,8 +445,8 @@ describe.skipIf(process.platform === "win32")("starting CPA", () => {
   const schedule = <T>(read: () => Promise<T>) => read();
 
   it("waits for the first account, starts once for two added at once, and with the gateway after", async () => {
-    const google = fakeGoogle();
-    const openai = fakeOpenAI();
+    const google = await fakeGoogle();
+    const openai = await fakeOpenAI();
     stops.push(google.stop, openai.stop);
     const endpoints = { gemini: google.url, codexIssuer: openai.url };
     const dataDir = await tempDir("eta-llm-");

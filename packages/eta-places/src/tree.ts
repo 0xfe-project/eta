@@ -118,7 +118,9 @@ export async function readTreeFile(
   entry: TreeEntry,
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
+  // xmas-types' readFile takes no signal: check it before the read instead.
+  signal?.throwIfAborted();
   return new Uint8Array(
-    await ask(`cannot read ${entry.name}`, readFile(entry.path, { signal })),
+    await ask(`cannot read ${entry.name}`, readFile(entry.path)),
   );
 }

@@ -1,3 +1,4 @@
+import type { Platform, ProcessEnv } from "node:process";
 import type {
   ConfigProblem,
   LoadedConfig,
@@ -69,8 +70,8 @@ export interface AppDeps {
   initialConfig: LoadedConfig;
   initialState: TuiState;
   /** Read for the language when the settings name none, and for the editor. */
-  env: NodeJS.ProcessEnv;
-  platform: NodeJS.Platform;
+  env: ProcessEnv;
+  platform: Platform;
   tuiVersion: string;
   loadConfig: (file: string) => Promise<LoadedConfig>;
   ensureConfigFile: (file: string) => Promise<SaveProblem | undefined>;

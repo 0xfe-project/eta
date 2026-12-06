@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
  * cancel, a redirect, the verifier matching the challenge, and the token staying out of every
  * answer.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import {
   CursorLogin,
   cursorLoginAllowed,
@@ -16,7 +16,7 @@ import {
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const jwt = (exp: number) =>
   `${b64({ alg: "none" })}.${b64({ exp })}.sig-SECRET`;
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** A fake api2.cursor.sh: answers per call from `replies`, records every address asked. */
 function fake(replies: (n: number) => Response | Promise<Response>) {

@@ -4,13 +4,21 @@ import type { KernelTool } from "@eta/core";
  * SearXNG, and the two on an agent's session. Nothing here goes to the internet; the tests that
  * do (`ETA_WEB_LIVE=1`) are skipped otherwise.
  */
-import type { Server } from "bun";
+import type { TestServer } from "./support/http-server";
 import { channel } from "node:diagnostics_channel";
 import process from "node:process";
 import { AppError } from "@searxng-js/sex-scrape";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+} from "xmas:test";
 import { sliceText, Web } from "../src/web/service";
 import { pageText, webSessionTools } from "../src/web/tools";
+import { startTestServer } from "./support/http-server";
 import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
@@ -32,108 +40,96 @@ const PAGES: Record<string, string> = {
   "/empty": `<!doctype html><html><head></head><body></body></html>`,
 };
 
-let site: Server<undefined>;
+let site: TestServer;
 let siteUrl: string;
 const hits: string[] = [];
 
 /** What the fake SearXNG was asked, and what it answers. */
 const asked: URLSearchParams[] = [];
 let searxStatus = 200;
-let searx: Server<undefined>;
+let searx: TestServer;
 let searxUrl: string;
 
-beforeAll(() => {
-  site = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch(request) {
-      const { pathname } = new URL(request.url);
-      hits.push(pathname);
-      if (pathname === "/moved")
-        return Response.redirect(`${siteUrl}/article`, 302);
-      // Where a page may send a fetch that the private-network list does not open.
-      if (pathname === "/to-private")
-        return Response.redirect("http://192.168.77.1/admin", 302);
-      if (pathname === "/to-metadata")
-        return Response.redirect(
-          "http://169.254.169.254/latest/meta-data/",
-          302,
-        );
-      const page = PAGES[pathname];
-      return page === undefined
-        ? new Response("not here", { status: 404 })
-        : new Response(page, {
-            headers: { "content-type": "text/html; charset=utf-8" },
-          });
-    },
+beforeAll(async () => {
+  site = await startTestServer((request) => {
+    const { pathname } = new URL(request.url);
+    hits.push(pathname);
+    if (pathname === "/moved")
+      return Response.redirect(`${siteUrl}/article`, 302);
+    // Where a page may send a fetch that the private-network list does not open.
+    if (pathname === "/to-private")
+      return Response.redirect("http://192.168.77.1/admin", 302);
+    if (pathname === "/to-metadata")
+      return Response.redirect("http://169.254.169.254/latest/meta-data/", 302);
+    const page = PAGES[pathname];
+    return page === undefined
+      ? new Response("not here", { status: 404 })
+      : new Response(page, {
+          headers: { "content-type": "text/html; charset=utf-8" },
+        });
   });
   siteUrl = `http://127.0.0.1:${site.port}`;
-  searx = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch(request) {
-      const url = new URL(request.url);
-      if (url.pathname !== "/search")
-        return new Response("no", { status: 404 });
-      asked.push(url.searchParams);
-      // A SearXNG that never answers this one: what a cancel has to cut short.
-      if (url.searchParams.get("q") === "hang")
-        return new Promise<Response>(() => {});
-      if (searxStatus !== 200)
-        return new Response("down", { status: searxStatus });
-      const news = url.searchParams.get("categories") === "news";
-      // What SearXNG's brave engine passes on since Brave cloaks its links: no host.
-      const cloaked = (n: number) => ({
-        url: `http:///go/v1/AaD_${n}`,
-        title: `Cloaked ${n}`,
-        content: "A result whose address only Brave knows",
-      });
-      const results =
-        url.searchParams.get("q") === "cloaked"
+  searx = await startTestServer((request) => {
+    const url = new URL(request.url);
+    if (url.pathname !== "/search") return new Response("no", { status: 404 });
+    asked.push(url.searchParams);
+    // A SearXNG that never answers this one: what a cancel has to cut short.
+    if (url.searchParams.get("q") === "hang")
+      return new Promise<Response>(() => {});
+    if (searxStatus !== 200)
+      return new Response("down", { status: searxStatus });
+    const news = url.searchParams.get("categories") === "news";
+    // What SearXNG's brave engine passes on since Brave cloaks its links: no host.
+    const cloaked = (n: number) => ({
+      url: `http:///go/v1/AaD_${n}`,
+      title: `Cloaked ${n}`,
+      content: "A result whose address only Brave knows",
+    });
+    const results =
+      url.searchParams.get("q") === "cloaked"
+        ? [
+            cloaked(1),
+            { url: "https://bun.sh/", title: "Bun", content: "Runtime" },
+            cloaked(2),
+            { url: "/relative", title: "Relative", content: "No scheme" },
+            {
+              url: "https://example.com/docs",
+              title: "Docs",
+              content: "Ref",
+            },
+            {
+              url: "https://example.org/blog",
+              title: "Blog",
+              content: "Posts",
+            },
+          ]
+        : news
           ? [
-              cloaked(1),
-              { url: "https://bun.sh/", title: "Bun", content: "Runtime" },
-              cloaked(2),
-              { url: "/relative", title: "Relative", content: "No scheme" },
+              {
+                url: "https://news.example.org/today",
+                title: "Today's story",
+                content: "What happened",
+                publishedDate: "2026-10-28T10:00:00Z",
+              },
+            ]
+          : [
+              {
+                url: "https://bun.sh/",
+                title: "Bun",
+                content: "A fast JavaScript runtime",
+              },
               {
                 url: "https://example.com/docs",
                 title: "Docs",
-                content: "Ref",
+                content: "Reference",
               },
               {
                 url: "https://example.org/blog",
                 title: "Blog",
                 content: "Posts",
               },
-            ]
-          : news
-            ? [
-                {
-                  url: "https://news.example.org/today",
-                  title: "Today's story",
-                  content: "What happened",
-                  publishedDate: "2026-10-28T10:00:00Z",
-                },
-              ]
-            : [
-                {
-                  url: "https://bun.sh/",
-                  title: "Bun",
-                  content: "A fast JavaScript runtime",
-                },
-                {
-                  url: "https://example.com/docs",
-                  title: "Docs",
-                  content: "Reference",
-                },
-                {
-                  url: "https://example.org/blog",
-                  title: "Blog",
-                  content: "Posts",
-                },
-              ];
-      return Response.json({ results, unresponsive_engines: [] });
-    },
+            ];
+    return Response.json({ results, unresponsive_engines: [] });
   });
   searxUrl = `http://127.0.0.1:${searx.port}`;
 });
@@ -222,8 +218,8 @@ describe("web_fetch", () => {
       "http://[::1]/",
     ]) {
       const { text, isError } = await run(fetch, { url });
-      expect(isError, url).toBe(true);
-      expect(text, url).toMatch(/^PRIVATE_NETWORK_BLOCKED: /);
+      expect(isError).toBe(true);
+      expect(text).toMatch(/^PRIVATE_NETWORK_BLOCKED: /);
     }
     // Refused before a connection was made.
     expect(hits).toEqual([]);
@@ -507,7 +503,7 @@ describe("on an agent's session", () => {
   });
 });
 
-// The internet, and the SearXNG the host runs itself: `ETA_WEB_LIVE=1 bun --bun vitest --run web`.
+// The internet, and the SearXNG the host runs itself: `ETA_WEB_LIVE=1 xmas test test/web.test.ts`.
 describe.skipIf(process.env.ETA_WEB_LIVE !== "1")("live", () => {
   it("fetches a public page", async () => {
     const { web } = makeWeb();
@@ -518,15 +514,15 @@ describe.skipIf(process.env.ETA_WEB_LIVE !== "1")("live", () => {
     expect(text).toContain("Example Domain");
   });
 
-  it("searches with the managed SearXNG", { timeout: 120_000 }, async () => {
+  it("searches with the managed SearXNG", async () => {
     const { web } = makeWeb();
     expect(web.searchable).toBe(true);
     const { text, isError } = await run(toolsOf(web).get("web_search"), {
       query: "bun javascript runtime",
     });
-    expect(isError, text).toBe(false);
+    expect(isError).toBe(false);
     expect(text).toMatch(/^1\. /);
-  });
+  }, 120_000);
 });
 
 /** `web.privateNetwork` as the config store reports it. */
@@ -597,7 +593,7 @@ describe("web_fetch and the private-network list", () => {
       "http://[fd00:ec2::254]/",
     ]) {
       const { text } = await run(fetch, { url });
-      expect(text, url).toMatch(/^PRIVATE_NETWORK_BLOCKED: .*never fetched/);
+      expect(text).toMatch(/^PRIVATE_NETWORK_BLOCKED: .*never fetched/);
     }
   });
 

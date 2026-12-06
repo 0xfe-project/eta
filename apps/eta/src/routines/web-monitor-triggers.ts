@@ -690,7 +690,7 @@ export class WebMonitorTriggerProvider implements TriggerProvider {
         this.#scheduleTimer();
       });
     }, wait);
-    this.#timer.unref?.();
+    this.#timer.unref();
   }
 
   async #fetchTarget(

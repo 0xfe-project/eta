@@ -4,8 +4,9 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
 import process from "node:process";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { listBackups } from "../src/backups";
 import { databasePath, openDatabase } from "../src/db";
 import { openDiagnostics } from "../src/diagnostics/store";
@@ -16,7 +17,10 @@ const fixture = (path: string): string =>
 
 const children: ChildProcess[] = [];
 afterEach(() => {
-  for (const child of children.splice(0)) child.kill("SIGKILL");
+  for (const child of children.splice(0))
+    // Xmas.JS throws on a child that has exited already.
+    if (child.exitCode === null && child.signalCode === null)
+      child.kill("SIGKILL");
 });
 
 /** A home whose data directory a host has migrated, with one migration left to run again. */
@@ -67,7 +71,7 @@ describe.skipIf(process.platform === "win32")("a host process", () => {
     for (;;) {
       if (stdout().includes('"port":')) break;
       if (child.exitCode !== null) break;
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await sleep(50);
     }
     const [first, second] = stdout().split("\n");
     expect(JSON.parse(first!)).toEqual({ phase: "migrating" });
@@ -85,7 +89,7 @@ describe.skipIf(process.platform === "win32")("a host process", () => {
     const exited = once(child, "exit");
     for (;;) {
       if (stdout().includes("\n") || child.exitCode !== null) break;
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await sleep(50);
     }
     expect(JSON.parse(stdout().split("\n")[0]!)).toHaveProperty("port");
     child.kill("SIGTERM");

@@ -3,6 +3,7 @@
  * (apps/server/src/environment/DirectEndpoints.ts, apps/server/src/startupAccess.ts,
  * packages/shared/src/hostClassification.ts; Copyright (c) 2026 T3 Tools Inc., MIT).
  */
+import type { Platform } from "node:process";
 import type { NetworkInterfaceInfo } from "node:os";
 import net from "node:net";
 import os from "node:os";
@@ -18,7 +19,7 @@ export interface ResolveDirectEndpointsInput {
   readonly host: string | undefined;
   readonly port: number;
   readonly interfaces?: ReturnType<typeof os.networkInterfaces>;
-  readonly platform?: NodeJS.Platform;
+  readonly platform?: Platform;
   /** A cloud VM's private network is its provider's, which no client shares. */
   readonly onCloudVm?: boolean;
   readonly isolatedBridges?: ReadonlySet<string>;
@@ -177,7 +178,7 @@ export function isPrivateNetworkAddress(address: string): boolean {
 
 export function isVirtualInterface(
   name: string,
-  platform: NodeJS.Platform = process.platform,
+  platform: Platform = process.platform,
 ): boolean {
   return (
     VIRTUAL_INTERFACE.test(name) ||
@@ -232,7 +233,11 @@ export function resolveDirectEndpoints(
           !entry.internal &&
           isIpv4Family(entry.family) &&
           isAdvertisableAddress(entry.address) &&
-          !(platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac)),
+          !(
+            platform === "win32" &&
+            entry.mac !== null &&
+            WINDOWS_HOST_ADAPTER_MAC.test(entry.mac)
+          ),
       )
       .map((entry) => entry.address);
   } else {
@@ -276,7 +281,8 @@ export function probeCloudMetadata(
   const port = options.port ?? CLOUD_METADATA_PORT;
   const timeoutMs = options.timeoutMs ?? CLOUD_METADATA_TIMEOUT_MS;
   return new Promise((resolve) => {
-    const socket = net.connect({ host, port, timeout: timeoutMs });
+    const socket = net.connect({ host, port });
+    socket.setTimeout(timeoutMs);
     let settled = false;
     const settle = (found: boolean): void => {
       if (settled) return;

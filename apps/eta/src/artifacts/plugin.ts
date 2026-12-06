@@ -28,8 +28,9 @@ export function artifactsPlugin(deps: ArtifactsDeps, applied: () => void) {
           const args = new Args(call);
           const number = args.integer("version");
           const artifact = artifacts.share(args.string("artifactId"), number);
-          const url = artifact.versions.find((v) => v.number === number)!
-            .shareUrl!;
+          const url = artifact.versions.find(
+            (v) => v.number === number,
+          )!.shareUrl!;
           return { result: { artifact, url } };
         }),
 

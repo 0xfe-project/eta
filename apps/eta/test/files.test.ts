@@ -4,16 +4,11 @@
  */
 import type { ProjectResults } from "@eta/client-contracts";
 import { Buffer } from "node:buffer";
-import {
-  mkdir,
-  realpath,
-  symlink,
-  truncate,
-  writeFile,
-} from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, open, realpath, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { MAX_PATH_IMAGE_BYTES, MAX_PREVIEW_BYTES } from "../src/projects/files";
 import { tempDir } from "./support/host";
 import { remoteWorld } from "./support/remote";
@@ -70,8 +65,8 @@ describe("projects.files", () => {
     const dir = await tempDir("eta-files-git-");
     await touch(dir, "a.ts", "ignored.log", "keep/b.ts", "node_modules/x/y.js");
     await writeFile(join(dir, ".gitignore"), "*.log\nnode_modules\n");
-    const init = Bun.spawnSync(["git", "init", "-q"], { cwd: dir });
-    expect(init.exitCode).toBe(0);
+    const init = spawnSync("git", ["init", "-q"], { cwd: dir });
+    expect(init.status).toBe(0);
     const w = await world();
     const project = await w.project({ path: dir });
     const { files } = await listed(w, project.id);
@@ -179,7 +174,7 @@ describe("projects.directory", () => {
     const outside = await tempDir("eta-dir-outside-");
     await touch(outside, "secret.txt");
     // A junction needs no privilege on Windows; on other systems it is a plain directory link.
-    await symlink(outside, join(dir, "escape-dir"), "junction");
+    await symlink(outside, join(dir, "escape-dir"));
     const w = await world();
     const project = await w.project({ path: dir });
 
@@ -276,7 +271,7 @@ describe("projects.readFile", () => {
     const outside = await tempDir("eta-read-out-");
     await writeFile(join(outside, "secret.txt"), "top-secret");
     await mkdir(join(dir, "sub"), { recursive: true });
-    await symlink(outside, join(dir, "escape-dir"), "junction");
+    await symlink(outside, join(dir, "escape-dir"));
     const w = await world();
     const project = await w.project({ path: dir });
 
@@ -299,11 +294,7 @@ describe("projects.readFile", () => {
     const outside = await tempDir("eta-read-link-out-");
     await writeFile(join(outside, "secret.txt"), "top-secret");
     try {
-      await symlink(
-        join(outside, "secret.txt"),
-        join(dir, "escape.txt"),
-        "file",
-      );
+      await symlink(join(outside, "secret.txt"), join(dir, "escape.txt"));
     } catch {
       return; // Windows without developer mode / symlink privilege
     }
@@ -421,11 +412,14 @@ describe("projects.readPath", () => {
     await writeFile(join(dir, "shots", "a.png"), PNG);
     // Over the text preview's window, under the image cap: still whole.
     const big = Buffer.alloc(MAX_PREVIEW_BYTES + 10, 7);
-    PNG.copy(big);
+    big.set(PNG);
     await writeFile(join(dir, "big.png"), big);
     // Larger than the cap, without writing 20 MB: only its size is read.
     await writeFile(join(dir, "huge.png"), PNG);
-    await truncate(join(dir, "huge.png"), MAX_PATH_IMAGE_BYTES + 1);
+    // Xmas.JS has no fs.promises.truncate: a handle's truncate does the same.
+    const handle = await open(join(dir, "huge.png"), "r+");
+    await handle.truncate(MAX_PATH_IMAGE_BYTES + 1);
+    await handle.close();
     const w = await world();
     const project = await w.project({ path: dir });
     const real = await realpath(dir);

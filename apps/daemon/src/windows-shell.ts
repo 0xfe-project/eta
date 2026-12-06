@@ -20,10 +20,15 @@
  *
  * The upgrade's worker runs the same way, once: `Once` in the config.
  */
-import type { Subprocess } from "bun";
+import {
+  type ChildProcess,
+  type SpawnOptions,
+  spawn,
+} from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   appendFileSync,
+  chmodSync,
   closeSync,
   openSync,
   readFileSync,
@@ -31,13 +36,14 @@ import {
   rmSync,
   statSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { FFIType, JSCallback } from "bun:ffi";
+import { FFIType, JSCallback, sleepSync } from "./bun-ffi";
 import {
   assignToJob,
   createKillJob,
@@ -88,9 +94,15 @@ interface ShellState {
   error?: string;
 }
 
+const DISPATCHER_FFI_MODULE =
+  typeof (process.versions as Record<string, string | undefined>).xmas ===
+  "string"
+    ? "xmas:ffi"
+    : "bun:ffi";
+
 /** The Worker: a file would need bundling as a second entry, and this is the one call it makes. */
 const DISPATCHER = String.raw`
-import { dlopen, FFIType, JSCallback, ptr } from "bun:ffi";
+import { dlopen, FFIType, JSCallback, ptr } from "__FFI_MODULE__";
 self.onmessage = ({ data }) => {
   const { symbols } = dlopen("advapi32.dll", {
     StartServiceCtrlDispatcherW: { args: [FFIType.ptr], returns: FFIType.i32 },
@@ -110,7 +122,7 @@ self.onmessage = ({ data }) => {
   const ok = symbols.StartServiceCtrlDispatcherW(ptr(table));
   postMessage({ returned: ok, keep: [handler.ptr, name.length, table.length] });
 };
-`;
+`.replace("__FFI_MODULE__", DISPATCHER_FFI_MODULE);
 
 function openLog(path: string): number {
   try {
@@ -126,7 +138,7 @@ class Shell {
   readonly #job = createKillJob();
   readonly #pipe = `\\\\.\\pipe\\eta-stop-${randomBytes(16).toString("hex")}`;
   #report: (state: number, checkpoint: number) => void = () => undefined;
-  #child: Subprocess | undefined;
+  #child: ChildProcess | undefined;
   #restarts = 0;
   #again: ReturnType<typeof setTimeout> | undefined;
   #stopping = false;
@@ -146,18 +158,15 @@ class Shell {
   #save(state: Omit<ShellState, "restarts">): void {
     const path = this.#config.state;
     const part = `${path}.part`;
-    writeFileSync(
-      part,
-      JSON.stringify({ ...state, restarts: this.#restarts }),
-      { mode: 0o600 },
-    );
+    writeFileSync(part, JSON.stringify({ ...state, restarts: this.#restarts }));
+    chmodSync(part, 0o600);
     for (let tries = 1; ; tries += 1) {
       try {
         renameSync(part, path);
         return;
       } catch (error) {
         if (tries === RENAME_TRIES) throw error;
-        Bun.sleepSync(RENAME_RETRY_MS);
+        sleepSync(RENAME_RETRY_MS);
       }
     }
   }
@@ -171,8 +180,28 @@ class Shell {
   #spawn(): void {
     const { argv, env, log } = this.#config;
     this.#save({ state: "starting", pid: 0, exitCode: 0 });
-    let child: Subprocess;
+    const [command, ...args] = argv;
+    if (command === undefined) {
+      const message = "service command argv is empty";
+      this.#note(`could not start: ${message}`);
+      this.#save({ state: "starting", pid: 0, exitCode: 0, error: message });
+      this.#exited(-1);
+      return;
+    }
     const output = openLog(log);
+    let logClosed = false;
+    const closeLog = (): void => {
+      if (logClosed) return;
+      logClosed = true;
+      closeSync(output);
+    };
+    let settled = false;
+    const finish = (code: number): void => {
+      if (settled) return;
+      settled = true;
+      this.#exited(code);
+    };
+    let child: ChildProcess | undefined;
     try {
       // Names only differ in case on Windows: what the config says replaces the service's own.
       const inherited = Object.entries(process.env).filter(
@@ -181,34 +210,68 @@ class Shell {
             (key) => key.toLowerCase() === name.toLowerCase(),
           ),
       );
-      child = Bun.spawn(argv, {
+      child = spawn(command, args, {
         cwd: homedir(),
         env: {
           ...Object.fromEntries(inherited),
           ...env,
           ETA_STOP_PIPE: this.#pipe,
         },
-        stdin: "ignore",
-        stdout: output,
-        stderr: output,
+        stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
+      } as SpawnOptions);
+      const writeChunk = (chunk: string | Buffer): void => {
+        if (logClosed) return;
+        try {
+          writeSync(
+            output,
+            typeof chunk === "string" ? Buffer.from(chunk) : chunk,
+          );
+        } catch {
+          // Log fd may already be closed during teardown.
+        }
+      };
+      child.stdout?.on("data", writeChunk);
+      child.stderr?.on("data", writeChunk);
+      child.once("error", (error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!settled && this.#child === undefined) {
+          this.#note(`could not start ${command}: ${message}`);
+          this.#save({
+            state: "starting",
+            pid: 0,
+            exitCode: 0,
+            error: message,
+          });
+        }
+        closeLog();
+        finish(-1);
       });
+      child.once("exit", (code) => finish(code ?? -1));
+      child.once("close", (code) => {
+        closeLog();
+        finish(code ?? -1);
+      });
+      if (child.pid === undefined) return;
       // At once: what it starts must not outlive the service, and it has had no time to start
       // anything yet.
       assignToJob(this.#job, child.pid);
     } catch (error) {
+      try {
+        child?.kill();
+      } catch {
+        // Best-effort cleanup if assignToJob failed after spawn.
+      }
+      closeLog();
       const message = error instanceof Error ? error.message : String(error);
-      this.#note(`could not start ${argv[0]}: ${message}`);
+      this.#note(`could not start ${command}: ${message}`);
       this.#save({ state: "starting", pid: 0, exitCode: 0, error: message });
-      this.#exited(-1);
+      finish(-1);
       return;
-    } finally {
-      closeSync(output);
     }
     this.#child = child;
     this.#save({ state: "running", pid: child.pid, exitCode: 0 });
-    this.#note(`started ${argv[0]}: pid ${child.pid}`);
-    void child.exited.then((code) => this.#exited(code));
+    this.#note(`started ${command}: pid ${child.pid}`);
   }
 
   #exited(code: number): void {
@@ -264,7 +327,7 @@ class Shell {
     }, CHECKPOINT_MS);
     if (this.#child !== undefined) {
       const child = this.#child;
-      this.#save({ state: "stopping", pid: child.pid, exitCode: 0 });
+      this.#save({ state: "stopping", pid: child.pid ?? 0, exitCode: 0 });
       const seconds = stopSeconds ?? DEFAULT_STOP_SECONDS;
       const deadline = Date.now() + seconds * 1000;
       const gone = new Promise<void>((resolve) => {
@@ -315,7 +378,7 @@ export function runServiceShell(args: readonly string[]): void {
     options: { name: { type: "string" }, config: { type: "string" } },
   });
   const { config: path, name } = values;
-  if (name === undefined || path === undefined)
+  if (typeof name !== "string" || typeof path !== "string")
     throw new Error(
       `usage: ${SERVICE_COMMAND} --name <service> --config <file>`,
     );

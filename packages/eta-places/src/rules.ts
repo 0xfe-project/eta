@@ -120,7 +120,7 @@ export class PathRules {
   crumbs(path: string): PlaceCrumb[] {
     const crumbs: PlaceCrumb[] = [];
     const underHome = this.#inHome(path) !== undefined;
-    for (let at = path; ; ) {
+    for (let at = path; ;) {
       if (underHome && this.#inHome(at) === "") {
         crumbs.push({ name: "~", path: at });
         break;

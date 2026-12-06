@@ -12,7 +12,7 @@ import type { KernelConfig, StoredTask } from "@eta/core";
 import { DEFAULT_COMPACTION_SETTINGS, DEFAULT_RETRY_POLICY } from "@eta/core";
 import { SessionLog } from "@eta/core/session";
 import { MemoryStorage } from "@eta/core/storage";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { journaledKernel, SESSION_CONFIG, TASKS_STATE } from "../src/testing";
 
 const userMsg = (text: string) => ({

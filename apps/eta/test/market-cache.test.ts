@@ -2,21 +2,23 @@
  * The market's catalog cache against a local server that counts its requests: nothing reaches the
  * network. A "restart" is a second `Market` on the same database.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { TestServer } from "./support/http-server";
+import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import { githubProxy } from "../src/plugins/git";
 import { Market } from "../src/plugins/market";
 import { CatalogCache } from "../src/plugins/market-cache";
 import { SettingStore } from "../src/settings/store";
+import { startTestServer } from "./support/http-server";
 
 const BODY = JSON.stringify({
   plugins: [{ name: "demo", description: "d", source: "./demo" }],
 });
 let requests: Request[];
 let handler: (request: Request) => Response;
-let server: ReturnType<typeof Bun.serve>;
+let server: TestServer;
 
-beforeEach(() => {
+beforeEach(async () => {
   githubProxy.prefix = "";
   requests = [];
   handler = (request) =>
@@ -25,12 +27,9 @@ beforeEach(() => {
       : new Response(BODY, {
           headers: { etag: '"v1"', "content-type": "application/json" },
         });
-  server = Bun.serve({
-    port: 0,
-    fetch: (request) => {
-      requests.push(request);
-      return handler(request);
-    },
+  server = await startTestServer((request) => {
+    requests.push(request);
+    return handler(request);
   });
 });
 afterEach(async () => {
@@ -86,7 +85,7 @@ describe("the catalog cache", () => {
     const market = start();
     await market.catalog();
     const before = (await market.catalog("cached")).sources[0]!.updatedAt!;
-    await new Promise((done) => setTimeout(done, 5));
+    await new Promise<void>((done) => setTimeout(done, 5));
     const second = (await market.catalog()).sources[0]!;
     expect(requests[1]!.headers.get("if-none-match")).toBe('"v1"');
     expect(second.entries?.map((entry) => entry.name)).toEqual(["demo"]);
@@ -176,12 +175,11 @@ describe("the catalog cache", () => {
 
 describe("sources read on their own", () => {
   /** Two sources: the test server, and one that takes the request and never answers. */
-  function two() {
+  async function two() {
     const { db } = open();
-    const hang = Bun.serve({
-      port: 0,
-      fetch: () => new Promise<Response>(() => undefined),
-    });
+    const hang = await startTestServer(
+      () => new Promise<Response>(() => undefined),
+    );
     const market = new Market({
       settings: new SettingStore(db),
       plugins: {} as never,
@@ -197,7 +195,7 @@ describe("sources read on their own", () => {
   }
 
   it("reads only the source asked for, so a slow one holds nothing back", async () => {
-    const { market, slow, stop } = two();
+    const { market, slow, stop } = await two();
     try {
       const fast = await market.catalog("refresh", address());
       expect(fast.sources).toHaveLength(1);
@@ -212,7 +210,7 @@ describe("sources read on their own", () => {
   });
 
   it("answers the kept lists at once even when a source's server never answers", async () => {
-    const { market, stop } = two();
+    const { market, stop } = await two();
     try {
       await market.catalog("refresh", address());
       const started = performance.now();

@@ -5,11 +5,11 @@
  */
 import type { AuthProviderFor } from "@eta/mcp";
 import type { McpTuning } from "../src/product";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { mcpServerKey } from "@eta/daemon";
 import { createOAuthProvider } from "@eta/mcp";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import {
   createFakeAuthServer,
   MCP_URL,
@@ -17,7 +17,7 @@ import {
 import { CredentialRows } from "../src/mcp/credentials";
 import { testConnection } from "../src/plugins/test-server";
 import { loadSecretKey } from "../src/secret";
-import { connect } from "./support/client";
+import { connect, until } from "./support/client";
 import { tempDir, testHost } from "./support/host";
 
 const TOKEN = "correct-horse-battery-staple";
@@ -137,7 +137,8 @@ async function signedIn() {
     JSON.stringify({ mcpServers: { remote: { url: MCP_URL, auth: "oauth" } } }),
   );
   const tokenFile = join(await tempDir("eta-token-"), "token");
-  await writeFile(tokenFile, `${TOKEN}\n`, { mode: 0o600 });
+  await writeFile(tokenFile, `${TOKEN}\n`);
+  await chmod(tokenFile, 0o600);
   const auth = createFakeAuthServer();
   const rig: Rig = {
     dead: new Set(),
@@ -179,6 +180,17 @@ async function signedIn() {
   const store = new CredentialRows(host.db, loadSecretKey(dataDir));
   const key = mcpServerKey(MCP_URL);
   expect(store.has(key, "tokens")).toBe(true);
+  // Wait for completeLogin()'s background #retry connect (for all agents) to settle and close
+  // the host's MCP manager before testConnection() starts so nothing races with rig.seen/authHeaders.
+  await until(() => {
+    const remotes = host.product.mcp
+      .list()
+      .filter((view) => view.server === "remote");
+    return (
+      remotes.length >= 2 && remotes.every((view) => view.state === "connected")
+    );
+  });
+  await host.product.mcp.close();
   const provider: AuthProviderFor = (_name, context) =>
     createOAuthProvider({
       serverKey: mcpServerKey(context.url),
@@ -188,6 +200,7 @@ async function signedIn() {
     });
   const test = (extra: Record<string, unknown> = {}) => {
     rig.seen.length = 0;
+    rig.authHeaders.length = 0;
     return testConnection(
       {
         name: "remote",

@@ -723,7 +723,7 @@ export class TriggerHub {
       this.#drainTimers.delete(routineId);
       this.#drainNow(routineId);
     }, delayMs);
-    timer.unref?.();
+    timer.unref();
     this.#drainTimers.set(routineId, timer);
   }
 

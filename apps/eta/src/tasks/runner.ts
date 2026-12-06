@@ -347,7 +347,7 @@ export class TaskRunner implements TaskRuns {
       live.stopped = "closing";
       live.handle?.abort();
     }
-    await Promise.allSettled([...this.#work]);
+    await Promise.allSettled(this.#work);
   }
 
   /** Runs the last process left going cannot be going: they end, failed. Before anything starts. */
@@ -1677,7 +1677,7 @@ export class TaskRunner implements TaskRuns {
     const schedule = (delay: number): void => {
       if (stopped) return;
       timer = setTimeout(() => void look(), delay);
-      timer.unref?.();
+      timer.unref();
     };
     look = async (): Promise<void> => {
       if (stopped) return;

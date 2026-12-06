@@ -1,14 +1,17 @@
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   copyFileSync,
-  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { cp } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
@@ -21,13 +24,14 @@ import {
 } from "../packages/client-contracts/src/host-launcher";
 import { writeClientIcons } from "./client-icons";
 import { resolveNshClientArgs } from "./nsh-client-args";
+import { which } from "./which";
 
 const root = resolve(import.meta.dir, "..");
 const cwd = join(root, "apps", "client");
 const args = resolveNshClientArgs(process.argv.slice(2), process.env);
 const nsh = process.env.ETA_NSH ?? "nsh";
 const fromClient = createRequire(join(cwd, "package.json"));
-const meta = (await Bun.file(join(cwd, "nsh.json")).json()) as {
+const meta = JSON.parse(readFileSync(join(cwd, "nsh.json"), "utf8")) as {
   id: string;
   name: string;
   version: string;
@@ -61,23 +65,34 @@ async function run(
   args: string[],
   directory = cwd,
 ): Promise<void> {
-  const child = Bun.spawn([command, ...args], {
-    cwd: directory,
-    stdin: "inherit",
-    stdout: "inherit",
-    stderr: "inherit",
+  await new Promise<void>((resolveRun, rejectRun) => {
+    const child = spawn(command, args, {
+      cwd: directory,
+      stdio: "inherit",
+    });
+    const interrupt = () => child.kill("SIGINT");
+    const terminate = () => child.kill("SIGTERM");
+    const cleanup = () => {
+      process.off("SIGINT", interrupt);
+      process.off("SIGTERM", terminate);
+    };
+    process.once("SIGINT", interrupt);
+    process.once("SIGTERM", terminate);
+    child.once("error", (error) => {
+      cleanup();
+      rejectRun(error);
+    });
+    child.once("exit", (code, signal) => {
+      cleanup();
+      if (code === 0) resolveRun();
+      else
+        rejectRun(
+          new Error(
+            `${command} exited with ${signal ? `signal ${signal}` : `status ${String(code)}`}`,
+          ),
+        );
+    });
   });
-  const interrupt = () => child.kill("SIGINT");
-  const terminate = () => child.kill("SIGTERM");
-  process.once("SIGINT", interrupt);
-  process.once("SIGTERM", terminate);
-  try {
-    const code = await child.exited;
-    if (code) throw new Error(`${command} exited with status ${code}`);
-  } finally {
-    process.off("SIGINT", interrupt);
-    process.off("SIGTERM", terminate);
-  }
 }
 
 const packaging =
@@ -185,7 +200,7 @@ try {
         file === "assets" ||
         file === "src"
       )
-        cpSync(join(cwd, file), join(staging, file), { recursive: true });
+        await cp(join(cwd, file), join(staging, file), { recursive: true });
     }
     // The staged manifest only registers the HarmonyOS platform. nsh-directories
     // has no build for it, so the copied import would fail the bundle.
@@ -213,7 +228,7 @@ try {
     for (const dir of ["platforms", "harmonyos"]) {
       const targetDir = join(generated, dir);
       mkdirSync(targetDir, { recursive: true });
-      symlinkSync(targetDir, join(stagingNsh, dir), "dir");
+      symlinkSync(targetDir, join(stagingNsh, dir));
     }
     const entry = command.indexOf("App.tsx", 1);
     if (entry === -1)
@@ -299,7 +314,7 @@ try {
         file === "assets" ||
         file === "src"
       )
-        cpSync(join(cwd, file), join(staging, file), { recursive: true });
+        await cp(join(cwd, file), join(staging, file), { recursive: true });
     }
     if (updateEnabled) {
       const entry = command.indexOf("App.tsx", 1);
@@ -347,14 +362,11 @@ try {
 
 if (packaging && target === "web") {
   const site = join(out, name);
-  const hash = new Bun.CryptoHasher("sha256")
-    .update(await Bun.file(join(site, "index.html")).text())
+  const hash = createHash("sha256")
+    .update(readFileSync(join(site, "index.html"), "utf8"))
     .digest("hex");
-  await Bun.write(join(site, "BUILD"), `${hash}\n`);
-  await Bun.write(
-    join(site, "THIRD_PARTY_NOTICES.md"),
-    thirdPartyNotices(root),
-  );
+  writeFileSync(join(site, "BUILD"), `${hash}\n`);
+  writeFileSync(join(site, "THIRD_PARTY_NOTICES.md"), thirdPartyNotices(root));
 }
 if (desktop) {
   if (!desktopTarget) throw new Error("Choose a desktop package target.");
@@ -450,8 +462,8 @@ if (desktop) {
       const manifestPath = join(flatpakDir, `${id}.yml`);
       if (
         existsSync(manifestPath) &&
-        Bun.which("flatpak-builder") &&
-        Bun.which("flatpak")
+        which("flatpak-builder") &&
+        which("flatpak")
       ) {
         const repo = join(flatpakDir, "repo");
         const buildDir = join(flatpakDir, "build");

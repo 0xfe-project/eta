@@ -14,6 +14,7 @@
  * The address and token are taken out of the environment once, at start (`takeDesktopShell`): what
  * the host runs would have them otherwise. A job the app starts is given them again by the app.
  */
+import type { ProcessEnv } from "node:process";
 import type { DetachedRunner, ServiceStatus } from "@eta/daemon";
 import type { HostService } from "./service";
 import process from "node:process";
@@ -48,7 +49,7 @@ let taken: DesktopShell | undefined;
 
 /** Read the app's address once, and take it out of the environment. Undefined outside the app. */
 export function takeDesktopShell(
-  env: NodeJS.ProcessEnv = process.env,
+  env: ProcessEnv = process.env,
 ): DesktopShell | undefined {
   const url = env[DESKTOP_SERVICE_ENV];
   const token = env[DESKTOP_SERVICE_TOKEN_ENV];

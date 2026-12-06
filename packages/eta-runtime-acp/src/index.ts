@@ -11,6 +11,7 @@ import type {
   SessionRuntimeInput,
   SessionRuntimes,
 } from "@eta/server";
+import type { AcpCatalogOptions } from "./catalog";
 import { AcpCatalog } from "./catalog";
 import { acpAgentId, AcpConfigFile, defaultAcpConfigPath } from "./config";
 import { AcpDelegate } from "./delegate";
@@ -39,6 +40,7 @@ export interface AcpRuntimesOptions {
   warn?: (message: string) => void;
   /** How long a catalog answer is good for. */
   ttlMs?: number;
+  removeDir?: AcpCatalogOptions["removeDir"];
 }
 
 export function createAcpRuntimes(
@@ -52,6 +54,9 @@ export function createAcpRuntimes(
     config,
     warn,
     ...(options.ttlMs === undefined ? {} : { ttlMs: options.ttlMs }),
+    ...(options.removeDir === undefined
+      ? {}
+      : { removeDir: options.removeDir }),
   });
   return {
     catalog,

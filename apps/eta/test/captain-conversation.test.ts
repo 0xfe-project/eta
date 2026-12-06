@@ -9,7 +9,7 @@ import type {
   MemberView,
 } from "@eta/client-contracts";
 import { captainProposalOf, isCaptainOutcome } from "@eta/client-contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { until } from "./support/client";
 import { call, gate, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";

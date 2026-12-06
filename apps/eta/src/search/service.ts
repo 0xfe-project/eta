@@ -1,5 +1,5 @@
 import type { SearchArgs, SearchResult } from "@eta/client-contracts";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { Clock } from "./clock";
 import type { SearchThread, WorkerData, WorkerReport } from "./protocol";
 import type { IndexOpener } from "./reader";
@@ -48,7 +48,7 @@ function spawnWorker(data: WorkerData): SearchThread {
       ? new URL("./worker.ts", import.meta.url)
       : new URL(entry),
     { workerData: data },
-  );
+  ) as unknown as SearchThread;
 }
 
 export class SearchService {

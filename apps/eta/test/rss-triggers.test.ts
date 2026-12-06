@@ -30,8 +30,9 @@ import type { IncomingTriggerEvent } from "../src/routines/triggers";
 import type { Request } from "./support/models";
 import { createHash } from "node:crypto";
 import { captainProposalOf } from "@eta/client-contracts";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { openDatabase } from "../src/db";
+import { startTestServer } from "./support/http-server";
 import {
   TRIGGER_EVENTS_CLOSE,
   TRIGGER_EVENTS_OPEN,
@@ -783,7 +784,7 @@ describe("rss trigger provider unit behavior", () => {
     mode = "hang";
     nowMs += 60_000;
     const tickPromise = provider.tick();
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise<void>((resolve) => setTimeout(resolve, 10));
     await provider.stop();
     await tickPromise;
     expect(fetchAborted).toBe(true);
@@ -812,7 +813,7 @@ describe("rss SSRF guard, privateNetwork allowlist, restart dedupe & Captain end
     }
   });
 
-  function startFeedServer() {
+  async function startFeedServer() {
     let items = [
       {
         guid: "hist-1",
@@ -822,21 +823,18 @@ describe("rss SSRF guard, privateNetwork allowlist, restart dedupe & Captain end
         description: "<p>Already published before routine creation.</p>",
       },
     ];
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch(req) {
-        const url = new URL(req.url);
-        if (url.pathname === "/to-metadata") {
-          return Response.redirect(
-            "http://169.254.169.254/latest/meta-data/",
-            302,
-          );
-        }
-        if (url.pathname === "/to-private") {
-          return Response.redirect("http://192.168.77.1/rss.xml", 302);
-        }
-        const xml = `<?xml version="1.0" encoding="UTF-8"?>
+    const server = await startTestServer((req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/to-metadata") {
+        return Response.redirect(
+          "http://169.254.169.254/latest/meta-data/",
+          302,
+        );
+      }
+      if (url.pathname === "/to-private") {
+        return Response.redirect("http://192.168.77.1/rss.xml", 302);
+      }
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
   <channel>
     <title>Local RSSHub</title>
@@ -854,13 +852,12 @@ describe("rss SSRF guard, privateNetwork allowlist, restart dedupe & Captain end
       .join("\n")}
   </channel>
 </rss>`;
-        return new Response(xml, {
-          headers: {
-            "content-type": "application/rss+xml; charset=utf-8",
-            etag: `"items-${items.length}"`,
-          },
-        });
-      },
+      return new Response(xml, {
+        headers: {
+          "content-type": "application/rss+xml; charset=utf-8",
+          etag: `"items-${items.length}"`,
+        },
+      });
     });
     return {
       baseUrl: `http://127.0.0.1:${server.port}`,
@@ -921,7 +918,7 @@ describe("rss SSRF guard, privateNetwork allowlist, restart dedupe & Captain end
   }
 
   it("blocks private/loopback/metadata URLs by default, allows after setPrivateNetwork, and closes Loop cleanly", async () => {
-    const srv = startFeedServer();
+    const srv = await startFeedServer();
     closeServer = srv.stop;
     const dataDir = await tempDir("eta-rss-ssrf-");
     const clock = { value: Date.parse("2026-11-27T08:00:00Z") };
@@ -1008,7 +1005,7 @@ describe("rss SSRF guard, privateNetwork allowlist, restart dedupe & Captain end
   });
 
   it("integrates with Captain list_triggers -> propose_routine, avoids duplicates across restart, and cleans SettingStore on delete", async () => {
-    const srv = startFeedServer();
+    const srv = await startFeedServer();
     closeServer = srv.stop;
     const dataDir = await tempDir("eta-rss-e2e-");
     const clock = { value: Date.parse("2026-11-27T08:00:00Z") };

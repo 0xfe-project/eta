@@ -10,12 +10,19 @@
  * - Debounced (`debounceMs`, default 500 ms) metadata-only (`lstat`) diffing without reading file
  *   contents, producing deterministic `eventId` hashes for `TriggerHub` deduplication.
  */
+import type { Platform } from "node:process";
 import type {
   RoutineTrigger,
   TriggerCatalogItem,
   TriggerProviderStatus,
 } from "@eta/client-contracts";
-import type { Dirent, FSWatcher, Stats, WatchOptions } from "node:fs";
+import type {
+  Dirent,
+  FSWatcher,
+  Stats,
+  WatchOptions,
+  ErrnoException,
+} from "node:fs";
 import type { SettingStore } from "../settings/store";
 import type {
   TriggerProvider,
@@ -95,7 +102,7 @@ export interface FileWatchTriggerProviderOptions {
   now?: (() => number) | undefined;
   timer?: boolean | undefined;
   home?: string | undefined;
-  platform?: NodeJS.Platform | undefined;
+  platform?: Platform | undefined;
   maxFiles?: number | undefined;
   watch?: FileWatchFn | false | undefined;
   fs?: FileWatchFs | undefined;
@@ -234,7 +241,7 @@ export class FileWatchTriggerProvider implements TriggerProvider {
   readonly #now: () => number;
   readonly #timed: boolean;
   readonly #home: string;
-  readonly #platform: NodeJS.Platform;
+  readonly #platform: Platform;
   readonly #maxFiles: number;
   readonly #watchOption: FileWatchFn | false | undefined;
   readonly #fs: FileWatchFs;
@@ -633,7 +640,7 @@ export class FileWatchTriggerProvider implements TriggerProvider {
       }
       void this.#enqueueScan(entry);
     }, config.debounceMs);
-    timer.unref?.();
+    timer.unref();
     entry.debounceTimer = timer;
   }
 
@@ -774,7 +781,7 @@ export class FileWatchTriggerProvider implements TriggerProvider {
     try {
       rootStat = await this.#fs.lstat(config.path);
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      const code = (error as ErrnoException | undefined)?.code;
       if (code === "ENOENT") {
         throw new Error(`Watch path does not exist: ${config.path}`);
       }
@@ -860,7 +867,7 @@ export class FileWatchTriggerProvider implements TriggerProvider {
         try {
           stat = await this.#fs.lstat(fullPath);
         } catch (error) {
-          const code = (error as NodeJS.ErrnoException | undefined)?.code;
+          const code = (error as ErrnoException | undefined)?.code;
           if (code === "ENOENT") continue;
           throw error;
         }
@@ -908,7 +915,7 @@ export class FileWatchTriggerProvider implements TriggerProvider {
         this.#scheduleTimer();
       });
     }, wait);
-    this.#timer.unref?.();
+    this.#timer.unref();
   }
 
   #readState(routineId: string): PersistedFileWatchState | undefined {
@@ -965,7 +972,7 @@ export class FileWatchTriggerProvider implements TriggerProvider {
 function parseFileWatchConfig(
   trigger: RoutineTrigger,
   homeDir: string,
-  platform: NodeJS.Platform,
+  platform: Platform,
 ): ParsedFileWatchConfig {
   if (trigger.source !== FILE_WATCH_SOURCE_SLUG) {
     throw new Error(

@@ -7,6 +7,7 @@
  * so the app reads that and not the 390MB beside it. A release without one is older than the app
  * running hosts it downloads, and is not offered.
  */
+import type { Platform } from "node:process";
 import type { Release, ReleaseAsset, Releases } from "./releases";
 import { rm } from "node:fs/promises";
 import process from "node:process";
@@ -20,7 +21,7 @@ const CANDIDATES = 10;
 
 /** What a release calls a computer: `release.yml`'s names, not Node's. */
 export const hostAsset = (
-  platform: NodeJS.Platform = process.platform,
+  platform: Platform = process.platform,
   arch: string = process.arch,
 ): string =>
   platform === "win32"

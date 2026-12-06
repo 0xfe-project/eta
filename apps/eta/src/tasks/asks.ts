@@ -87,7 +87,7 @@ export class TaskAsks {
       () => this.#expire(interaction.id),
       Math.max(0, interaction.createdAt + this.#timeoutMs - Date.now()),
     );
-    timer.unref?.();
+    timer.unref();
     this.#timers.set(interaction.id, timer);
     this.#deps.runner.consult(
       route.task.id,

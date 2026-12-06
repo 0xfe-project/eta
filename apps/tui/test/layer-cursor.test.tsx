@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import type { ListLine } from "../src/ext/pending/scroll-list";
 import { Box, Text, useInput, useWindowSize } from "ink";
 import { useEffect, useState } from "react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { CheckList } from "../src/ext/kit/check-list";
 import { PickList } from "../src/ext/kit/pick-list";
 import { ScrollList } from "../src/ext/pending/scroll-list";
@@ -59,8 +59,8 @@ function markedRow(r: { lastFrame: () => string }): string | undefined {
 /** The frame's two hint rows (under the title, above the footer) are empty: nothing scrolled. */
 function expectFrameFits(r: { lastFrame: () => string }) {
   const all = rows(r);
-  expect(all[2], plain(r)).toBe("");
-  expect(all.at(-3), plain(r)).toBe("");
+  expect(all[2]).toBe("");
+  expect(all.at(-3)).toBe("");
 }
 
 async function settle() {

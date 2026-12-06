@@ -3,7 +3,7 @@
  * that a mark with no partner stays as the characters it was written with, and that a long text is
  * cut into pieces that each fit and whose tags pair up.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import {
   escapeMarkdown,
   markdownPieces,

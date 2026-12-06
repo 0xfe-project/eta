@@ -21,8 +21,110 @@ import {
 import { SessionLog } from "@eta/core/session";
 import { MemoryStorage } from "@eta/core/storage";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import { journaledKernel } from "../src/testing";
+
+interface FakeTimers {
+  advanceBy: (ms: number) => Promise<void>;
+  restore: () => void;
+}
+
+function createFakeTimers(): FakeTimers {
+  let now = 0;
+  let nextId = 1;
+  const timers = new Map<number, { fn: () => void; at: number }>();
+  const realDateNow = Date.now;
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const fakeIds = new WeakMap<object, number>();
+
+  const makeHandle = (id: number): ReturnType<typeof setTimeout> => {
+    const handle = {
+      ref() {
+        return handle;
+      },
+      unref() {
+        return handle;
+      },
+      hasRef() {
+        return true;
+      },
+      refresh() {
+        return handle;
+      },
+      close() {
+        timers.delete(id);
+        return handle;
+      },
+      [Symbol.toPrimitive]() {
+        return id;
+      },
+    };
+    fakeIds.set(handle, id);
+    return handle as unknown as ReturnType<typeof setTimeout>;
+  };
+
+  Date.now = () => now;
+  globalThis.setTimeout = (<TArgs extends unknown[]>(
+    callback: (...args: TArgs) => void,
+    delay?: number,
+    ...args: TArgs
+  ): ReturnType<typeof setTimeout> => {
+    const id = nextId++;
+    timers.set(id, {
+      fn: () => callback(...args),
+      at: now + Math.max(0, Number(delay) || 0),
+    });
+    return makeHandle(id);
+  }) as typeof globalThis.setTimeout;
+
+  globalThis.clearTimeout = ((
+    handle?: ReturnType<typeof setTimeout> | number | null,
+  ): void => {
+    if (handle == null) return;
+    const id =
+      typeof handle === "number"
+        ? handle
+        : typeof handle === "object"
+          ? fakeIds.get(handle)
+          : undefined;
+    if (id === undefined || !timers.delete(id)) realClearTimeout(handle);
+  }) as typeof globalThis.clearTimeout;
+
+  const flushMicrotasks = async (): Promise<void> => {
+    for (let i = 0; i < 16; i++) await Promise.resolve();
+  };
+
+  return {
+    advanceBy: async (ms: number): Promise<void> => {
+      await flushMicrotasks();
+      const target = now + ms;
+      for (;;) {
+        let nextEntry: [number, { fn: () => void; at: number }] | undefined;
+        for (const entry of timers.entries()) {
+          if (entry[1].at > target) continue;
+          if (nextEntry === undefined || entry[1].at < nextEntry[1].at) {
+            nextEntry = entry;
+          }
+        }
+        if (nextEntry === undefined) break;
+        const [id, timer] = nextEntry;
+        timers.delete(id);
+        now = timer.at;
+        timer.fn();
+        await flushMicrotasks();
+      }
+      now = target;
+      await flushMicrotasks();
+    },
+    restore: (): void => {
+      timers.clear();
+      Date.now = realDateNow;
+      globalThis.setTimeout = realSetTimeout;
+      globalThis.clearTimeout = realClearTimeout;
+    },
+  };
+}
 
 const userMsg = (text: string) => ({
   role: "user" as const,
@@ -123,11 +225,12 @@ describe("retry policy math", () => {
 });
 
 describe("waitUntil", () => {
+  let fakeTimers: FakeTimers;
   beforeEach(() => {
-    vi.useFakeTimers();
+    fakeTimers = createFakeTimers();
   });
   afterEach(() => {
-    vi.useRealTimers();
+    fakeTimers.restore();
   });
 
   it("resolves once the instant passes", async () => {
@@ -136,9 +239,9 @@ describe("waitUntil", () => {
     const wait = waitUntil(Date.now() + 1_000, signal).then(() => {
       done = true;
     });
-    await vi.advanceTimersByTimeAsync(999);
+    await fakeTimers.advanceBy(999);
     expect(done).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
+    await fakeTimers.advanceBy(1);
     await wait;
     expect(done).toBe(true);
   });
@@ -167,11 +270,12 @@ describe("waitUntil", () => {
 });
 
 describe("retrying generation", () => {
+  let fakeTimers: FakeTimers;
   beforeEach(() => {
-    vi.useFakeTimers();
+    fakeTimers = createFakeTimers();
   });
   afterEach(() => {
-    vi.useRealTimers();
+    fakeTimers.restore();
   });
 
   it("retries a transient failure and succeeds, reporting the backoff", async () => {
@@ -190,7 +294,7 @@ describe("retrying generation", () => {
     });
     kernel.inject(userMsg("go"));
     const run = runner.run();
-    await vi.advanceTimersByTimeAsync(5_000);
+    await fakeTimers.advanceBy(5_000);
     const result = await run;
 
     expect(result.error).toBeUndefined();
@@ -228,7 +332,7 @@ describe("retrying generation", () => {
     ]);
     kernel.inject(userMsg("go"));
     const run = runner.run();
-    await vi.advanceTimersByTimeAsync(10_000);
+    await fakeTimers.advanceBy(10_000);
     await run;
     const scheduled = retries.filter((r) => r.name === "retry:scheduled");
     expect(scheduled.map((r) => r.payload.delayMs)).toEqual([1_000, 2_000]);
@@ -269,7 +373,7 @@ describe("retrying generation", () => {
     );
     kernel.inject(userMsg("go"));
     const run = runner.run();
-    await vi.advanceTimersByTimeAsync(10_000);
+    await fakeTimers.advanceBy(10_000);
     const result = await run;
     expect(result.error).toContain("500");
     expect(fake.calls).toHaveLength(3); // initial + 2 retries
@@ -291,7 +395,7 @@ describe("retrying generation", () => {
     kernel.inject(userMsg("go"));
     const run = runner.run();
     // Let the failure land and the backoff begin, then stop the run.
-    await vi.advanceTimersByTimeAsync(100);
+    await fakeTimers.advanceBy(100);
     expect(retries.map((r) => r.name)).toEqual(["retry:scheduled"]);
     runner.abort();
     const result = await run;

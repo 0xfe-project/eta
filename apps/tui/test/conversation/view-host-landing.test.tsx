@@ -4,18 +4,14 @@
  * reply over before its words are on screen, and no frame shows a held message gone before the
  * transcript has it.
  */
+import "../ui-support/force-color";
 import type { RenderedApp } from "../ui-support/app";
 import { stripVTControlCharacters } from "node:util";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { gate, say } from "../../../eta/test/support/models";
 import { until } from "../support/temp";
 import { KEYS, plain, realDelay } from "../ui-support/render";
 import { screenShows, withAda } from "./view-host-world";
-
-// Ink's colour library reads this once, when it loads, so it is set before any import.
-vi.hoisted(() => {
-  globalThis.process.env.FORCE_COLOR = "3";
-});
 
 const HINT = "Write a message";
 const REPLYING = "Ada is replying";

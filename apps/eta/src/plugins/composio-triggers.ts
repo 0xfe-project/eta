@@ -44,12 +44,33 @@ const SAFE_ID = /^[\w.-]{1,200}$/;
 const TRIGGER_SLUG = /^[\w.-]{1,200}$/;
 const CLUSTER = /^[\w-]{1,64}$/;
 
+export interface ClientWebSocket {
+  readonly readyState: number;
+  send(data: string | ArrayBuffer | ArrayBufferView): void;
+  close(code?: number, reason?: string): void;
+  addEventListener(type: "open", listener: () => void): void;
+  addEventListener(
+    type: "message",
+    listener: (event: { readonly data: unknown }) => void,
+  ): void;
+  addEventListener(type: "error", listener: () => void): void;
+  addEventListener(
+    type: "close",
+    listener: (event: { readonly code: number }) => void,
+  ): void;
+}
+
+export type ClientWebSocketConstructor = new (url: string) => ClientWebSocket;
+
+const WS_CONNECTING = 0;
+const WS_OPEN = 1;
+
 export interface ComposioTriggerOptions {
   composio: Composio;
   /** Tests only: override `wss://ws-${cluster}.pusher.com` base URL for local fake Pusher servers. */
   pusherUrl?: string | undefined;
   /** Tests only: inject a custom WebSocket implementation. */
-  webSocket?: typeof WebSocket | undefined;
+  webSocket?: ClientWebSocketConstructor | undefined;
   now?: (() => number) | undefined;
   warn?: ((message: string) => void) | undefined;
   catalogTtlMs?: number | undefined;
@@ -175,7 +196,7 @@ export class ComposioTriggerProvider implements TriggerProvider {
 
   readonly #composio: Composio;
   readonly #pusherUrl: string | undefined;
-  readonly #WebSocketImpl: typeof WebSocket;
+  readonly #WebSocketImpl: ClientWebSocketConstructor;
   readonly #now: () => number;
   readonly #warn: (message: string) => void;
   readonly #catalogTtlMs: number;
@@ -195,9 +216,9 @@ export class ComposioTriggerProvider implements TriggerProvider {
   #stopped = false;
   #started = false;
   #connecting = false;
-  #ws: WebSocket | undefined;
+  #ws: ClientWebSocket | undefined;
   #wsEpoch = 0;
-  #intentionallyClosed = new WeakSet<WebSocket>();
+  #intentionallyClosed = new WeakSet<ClientWebSocket>();
   #channelName: string | undefined;
   #serverActivityMs = DEFAULT_ACTIVITY_TIMEOUT_MS;
   #streamError: string | null = null;
@@ -212,7 +233,13 @@ export class ComposioTriggerProvider implements TriggerProvider {
   constructor(options: ComposioTriggerOptions) {
     this.#composio = options.composio;
     this.#pusherUrl = options.pusherUrl;
-    this.#WebSocketImpl = options.webSocket ?? WebSocket;
+    this.#WebSocketImpl =
+      options.webSocket ??
+      (
+        globalThis as unknown as {
+          WebSocket: ClientWebSocketConstructor;
+        }
+      ).WebSocket;
     this.#now = options.now ?? Date.now;
     this.#warn = options.warn ?? ((message) => console.warn(message));
     this.#catalogTtlMs = options.catalogTtlMs ?? CATALOG_TTL_MS;
@@ -755,7 +782,7 @@ export class ComposioTriggerProvider implements TriggerProvider {
     const channelName = `private-${creds.projectId}_triggers`;
     this.#channelName = channelName;
 
-    let ws: WebSocket;
+    let ws: ClientWebSocket;
     try {
       ws = new this.#WebSocketImpl(wsUrl);
     } catch (error) {
@@ -829,13 +856,13 @@ export class ComposioTriggerProvider implements TriggerProvider {
       url.searchParams.set("client", "js");
       url.searchParams.set("version", "8.6.0");
       url.searchParams.set("flash", "false");
-      return url.toString();
+      return `${url.origin}${url.pathname}${url.search}${url.hash}`;
     }
     return `wss://ws-${cluster}.pusher.com/app/${encodeURIComponent(pusherKey)}?protocol=7&client=js&version=8.6.0&flash=false`;
   }
 
   async #onFrame(
-    ws: WebSocket,
+    ws: ClientWebSocket,
     epoch: number,
     composioEpoch: number,
     channelName: string,
@@ -946,7 +973,7 @@ export class ComposioTriggerProvider implements TriggerProvider {
   }
 
   async #authorizeAndSubscribe(
-    ws: WebSocket,
+    ws: ClientWebSocket,
     epoch: number,
     composioEpoch: number,
     channelName: string,
@@ -958,7 +985,7 @@ export class ComposioTriggerProvider implements TriggerProvider {
       epoch !== this.#wsEpoch ||
       composioEpoch !== this.#composio.triggerEpoch() ||
       !this.#shouldConnect() ||
-      ws.readyState !== WebSocket.OPEN;
+      ws.readyState !== WS_OPEN;
 
     if (stale()) return;
 
@@ -1057,7 +1084,7 @@ export class ComposioTriggerProvider implements TriggerProvider {
       const timer = setTimeout(() => {
         this.#chunks.delete(id);
       }, this.#chunkTimeoutMs);
-      timer.unref?.();
+      timer.unref();
       buf = {
         parts: new Map<number, string>(),
         finalIndex: undefined,
@@ -1070,7 +1097,7 @@ export class ComposioTriggerProvider implements TriggerProvider {
       buf.timer = setTimeout(() => {
         this.#chunks.delete(id);
       }, this.#chunkTimeoutMs);
-      buf.timer.unref?.();
+      buf.timer.unref();
     }
 
     const partBytes = Buffer.byteLength(part, "utf8");
@@ -1156,7 +1183,7 @@ export class ComposioTriggerProvider implements TriggerProvider {
     });
   }
 
-  #resetActivityTimer(ws: WebSocket, epoch: number): void {
+  #resetActivityTimer(ws: ClientWebSocket, epoch: number): void {
     if (this.#activityTimer !== undefined) clearTimeout(this.#activityTimer);
     const baseMs =
       this.#activityTimeoutOverrideMs ??
@@ -1168,7 +1195,7 @@ export class ComposioTriggerProvider implements TriggerProvider {
         this.#stopped ||
         ws !== this.#ws ||
         epoch !== this.#wsEpoch ||
-        ws.readyState !== WebSocket.OPEN
+        ws.readyState !== WS_OPEN
       ) {
         return;
       }
@@ -1185,10 +1212,10 @@ export class ComposioTriggerProvider implements TriggerProvider {
           // Ignore close errors.
         }
       }, this.#pongTimeoutMs);
-      pongTimer.unref?.();
+      pongTimer.unref();
       this.#pongTimer = pongTimer;
     }, delayMs);
-    timer.unref?.();
+    timer.unref();
     this.#activityTimer = timer;
   }
 
@@ -1225,7 +1252,7 @@ export class ComposioTriggerProvider implements TriggerProvider {
       this.#reconnectTimer = undefined;
       this.syncBindings();
     }, delayMs);
-    timer.unref?.();
+    timer.unref();
     this.#reconnectTimer = timer;
   }
 
@@ -1246,10 +1273,7 @@ export class ComposioTriggerProvider implements TriggerProvider {
     if (ws !== undefined) {
       this.#intentionallyClosed.add(ws);
       try {
-        if (
-          ws.readyState === WebSocket.OPEN ||
-          ws.readyState === WebSocket.CONNECTING
-        ) {
+        if (ws.readyState === WS_OPEN || ws.readyState === WS_CONNECTING) {
           ws.close(1000, "client stopped");
         }
       } catch {
@@ -1258,8 +1282,8 @@ export class ComposioTriggerProvider implements TriggerProvider {
     }
   }
 
-  #sendFrame(ws: WebSocket, payload: unknown): void {
-    if (ws.readyState !== WebSocket.OPEN) return;
+  #sendFrame(ws: ClientWebSocket, payload: unknown): void {
+    if (ws.readyState !== WS_OPEN) return;
     try {
       ws.send(JSON.stringify(payload));
     } catch {

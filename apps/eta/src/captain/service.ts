@@ -15,7 +15,7 @@ import type {
   ThinkingLevel,
 } from "@eta/client-contracts";
 import type { SessionMeta } from "@eta/server";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { AgentRecord, AgentStore } from "../agents/store";
 import type { ChannelService } from "../channels/service";
 import type { StoredTarget } from "../channels/store";

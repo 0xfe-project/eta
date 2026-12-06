@@ -14,7 +14,14 @@ function write(error: unknown, depth: number, seen: Set<unknown>): string {
   if (seen.has(error) || depth > MAX_DEPTH)
     return `${error.name}: ${error.message}`;
   seen.add(error);
-  const parts = [error.stack ?? `${error.name}: ${error.message}`];
+  const header = `${error.name}: ${error.message}`;
+  const stack =
+    error.stack === undefined || error.stack === ""
+      ? header
+      : error.stack.startsWith(header) || error.stack.includes(`${error.name}:`)
+        ? error.stack
+        : `${header}\n${error.stack}`;
+  const parts = [stack];
   if (error.cause !== undefined)
     parts.push(`Caused by: ${write(error.cause, depth + 1, seen)}`);
   if (error instanceof AggregateError)

@@ -10,14 +10,12 @@ import type {
   ServiceManager,
   ServiceUnit,
 } from "./service";
-import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
 import process from "node:process";
-import { promisify } from "node:util";
-import { serviceArgv, serviceDefinition } from "./service";
+import { execFileAsync, serviceArgv, serviceDefinition } from "./service";
 
 /** A stop can take as long as systemd gives the service before it kills it. */
 const SYSTEMCTL_TIMEOUT_MS = 120_000;
@@ -25,7 +23,7 @@ const SYSTEMCTL_TIMEOUT_MS = 120_000;
 export function systemdManager(
   unit: ServiceUnit,
   home: string = homedir(),
-  run: Exec = promisify(execFile),
+  run: Exec = execFileAsync,
 ): ServiceManager {
   const { name } = unit;
   const file = `${name}.service`;
@@ -110,7 +108,8 @@ export function systemdManager(
     install: async (command) => {
       const installing = definition(command);
       await mkdir(dirname(installing.path), { recursive: true });
-      await writeFile(installing.path, installing.content, { mode: 0o600 });
+      await writeFile(installing.path, installing.content);
+      await chmod(installing.path, 0o600);
       await systemctl("daemon-reload");
       await systemctl("enable", file);
       // A restart, not `--now`: a unit that is already running (an install over an older one) has
@@ -128,7 +127,7 @@ export function systemdManager(
   };
 }
 
-export function systemdRunner(run: Exec = promisify(execFile)): DetachedRunner {
+export function systemdRunner(run: Exec = execFileAsync): DetachedRunner {
   return {
     start: async ({ argv, name, passEnv }) => {
       // A name alone takes the value from this process, so a token is not on any command line. A

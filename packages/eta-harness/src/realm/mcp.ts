@@ -1,6 +1,5 @@
 import type { McpSink, McpToolInfo } from "./hooks";
-import type { Realm } from "./realm";
-import vm from "node:vm";
+import type { Mount, Realm } from "./realm";
 
 export const MCP_PREFIX = "mcp:";
 export const MCP_NOT_CONNECTED = "MCP not connected on this machine";
@@ -42,7 +41,7 @@ export async function linkMcpModule(
   realm: Realm,
   sink: McpSink | undefined,
   specifier: string,
-): Promise<vm.Module> {
+): Promise<Mount> {
   const server = specifier.slice(MCP_PREFIX.length);
   if (sink === undefined)
     throw new Error(`cannot import "${specifier}": ${MCP_NOT_CONNECTED}`);
@@ -51,18 +50,9 @@ export async function linkMcpModule(
   const named = Object.keys(functions).filter(
     (name) => IDENTIFIER.test(name) && !RESERVED.has(name),
   );
-  return new vm.SyntheticModule(
-    ["default", ...named],
-    function () {
-      const object = Object.assign(
-        vm.runInContext("({})", realm.context) as object,
-        functions,
-      );
-      this.setExport("default", object);
-      for (const name of named) this.setExport(name, functions[name]);
-    },
-    { context: realm.context, identifier: specifier },
-  );
+  const exports: Record<string, unknown> = { default: { ...functions } };
+  for (const name of named) exports[name] = functions[name];
+  return realm.synthetic(specifier, exports);
 }
 
 /** `eta.mcp`: discovery over cached metadata. None of these start a server. */

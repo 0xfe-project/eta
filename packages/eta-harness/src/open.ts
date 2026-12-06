@@ -988,11 +988,9 @@ export async function openSession(
     ask: () =>
       ask === undefined
         ? undefined
-        : {
-            ...(ask.pendingAsks()[0] === undefined
-              ? {}
-              : { pending: ask.pendingAsks()[0] }),
-          },
+        : ask.pendingAsks()[0] === undefined
+          ? {}
+          : { pending: ask.pendingAsks()[0] },
     // Side threads and subagents are gone from the harness; the sections stay
     // empty until the view drops them.
     sideThread: () => [],

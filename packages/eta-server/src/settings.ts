@@ -16,7 +16,7 @@
  */
 
 import type { ThinkingLevel } from "@eta/core";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { THINKING_LEVELS } from "@eta/core";
 
@@ -109,7 +109,12 @@ export class SettingsStore {
       await mkdir(dirname(this.path), { recursive: true });
       // Atomic like everything else that is read by someone who did not write it: a settings
       // page that reads a half-written file sees defaults nobody chose.
-      await writeFile(temporary, raw, { encoding: "utf8", flag: "wx" });
+      const handle = await open(temporary, "wx");
+      try {
+        await handle.writeFile(raw, "utf8");
+      } finally {
+        await handle.close();
+      }
       await rename(temporary, this.path);
     } finally {
       await rm(temporary, { force: true });

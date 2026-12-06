@@ -184,6 +184,7 @@ export interface ChannelServiceOptions {
   changed: () => void;
   warn: (message: string) => void;
   fetch?: ChannelFetch | undefined;
+  safeFetch?: typeof safeFetch | undefined;
   /** Let requests reach private addresses with no check at all. Only a test sets it. */
   allowPrivateNetwork?: boolean | undefined;
   timeoutMs?: number | undefined;
@@ -747,7 +748,7 @@ export class ChannelService {
             response.headers,
           );
         }
-        const response = await safeFetch(url, {
+        const response = await (this.#options.safeFetch ?? safeFetch)(url, {
           // `safeFetch` types its method as GET, POST or HEAD but hands it to `fetch` as it is, so PUT goes through.
           method: method as "POST",
           headers,

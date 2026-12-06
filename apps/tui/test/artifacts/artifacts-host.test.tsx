@@ -7,7 +7,7 @@ import { Buffer } from "node:buffer";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import { call, say } from "../../../eta/test/support/models";
 import { screenShows } from "../conversation/view-host-world";
 import { askedStarting, enter, manageWorld } from "../manage/world";
@@ -15,9 +15,12 @@ import { baseUrl } from "../support/host";
 import { until } from "../support/temp";
 import { KEYS, plain, realDelay } from "../ui-support/render";
 
+const savedTmux = process.env.TMUX;
+
 afterEach(() => {
   vi.restoreAllMocks();
-  vi.unstubAllEnvs();
+  if (savedTmux === undefined) delete process.env.TMUX;
+  else process.env.TMUX = savedTmux;
 });
 
 interface ArtifactRow {
@@ -140,9 +143,9 @@ describe("/artifacts", () => {
     expect(page.status).toBe(200);
     expect(await page.text()).toContain("<h1>hello</h1>");
 
-    vi.stubEnv("TMUX", "");
+    process.env.TMUX = "";
     const written: string[] = [];
-    vi.spyOn(process.stdout, "write").mockImplementation((data) => {
+    vi.spyOn(process.stdout, "write").mockImplementation((data: unknown) => {
       written.push(String(data));
       return true;
     });

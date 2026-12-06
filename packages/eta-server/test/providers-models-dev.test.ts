@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MODEL_SOURCES } from "@eta/client-contracts";
 import { Context } from "cordis";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import { providersPlugin } from "../src/bundled/providers";
 import { discoverModels } from "../src/providers/discovery";
 import {
@@ -36,6 +36,7 @@ import {
 import { ProviderConfigStore } from "../src/providers/store";
 import { WireService } from "../src/wire-service";
 import snapshot from "./fixtures/models-dev-opencode.json";
+import { startHttpEndpoint } from "./helpers/http-server";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -128,7 +129,7 @@ describe("parsing a models.dev model", () => {
     ).toBe(true);
   });
 
-  it.each([
+  it.each<[Record<string, unknown>, string]>([
     [{ id: "other" }, "model id"],
     [{ id: "x", name: "" }, "name"],
     [{ id: "x", limit: { context: 0 } }, "context limit"],
@@ -173,9 +174,9 @@ describe("discovering OpenCode models from models.dev", () => {
     expect(found.models.length + found.unsupported!.length).toBe(
       Object.keys(snapshot.opencode.models).length,
     );
-    expect(send).toHaveBeenCalledExactlyOnceWith(MODELS_DEV_URL, {
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(MODELS_DEV_URL, {
       headers: { Accept: "application/json" },
-      credentials: "omit",
       redirect: "error",
       signal: expect.any(AbortSignal),
     });
@@ -334,23 +335,19 @@ describe("openCode's session header", () => {
       session: string | null;
       authorization: string | null;
     }[] = [];
-    const endpoint = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch(request) {
-        seen.push({
-          path: new URL(request.url).pathname,
-          session: request.headers.get("x-opencode-session"),
-          authorization: request.headers.get("authorization"),
-        });
-        return Response.json(
-          {
-            type: "error",
-            error: { type: "authentication_error", message: "stop" },
-          },
-          { status: 401 },
-        );
-      },
+    const endpoint = await startHttpEndpoint((request) => {
+      seen.push({
+        path: new URL(request.url).pathname,
+        session: request.headers.get("x-opencode-session"),
+        authorization: request.headers.get("authorization"),
+      });
+      return Response.json(
+        {
+          type: "error",
+          error: { type: "authentication_error", message: "stop" },
+        },
+        { status: 401 },
+      );
     });
     try {
       const baseUrl = `http://127.0.0.1:${endpoint.port}/v1`;
@@ -431,7 +428,7 @@ async function plugin(send: typeof fetch) {
   const started = Date.now();
   while (config() === undefined) {
     if (Date.now() - started > 2_000) throw new Error("no providers state");
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 5));
   }
   return { store, call, config, checks };
 }

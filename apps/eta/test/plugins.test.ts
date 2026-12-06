@@ -17,6 +17,9 @@ import type {
   SessionMcpServer,
 } from "@eta/client-contracts";
 import type { World } from "./support/world";
+import { Buffer } from "node:buffer";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   readdirSync,
@@ -38,7 +41,7 @@ import { fileURLToPath } from "node:url";
 import { createRuntimeRegistry } from "@botiverse/oar";
 import { scriptedRuntime } from "@botiverse/oar/testing";
 import { createOarRuntimes } from "@eta/runtime-oar";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { databasePath, openDatabase } from "../src/db";
 import { connect, until } from "./support/client";
 import { tempDir, testHost } from "./support/host";
@@ -139,8 +142,7 @@ function filesUnder(dir: string): string[] {
 function expectNowhere(dir: string, values: readonly string[]): void {
   for (const path of filesUnder(dir)) {
     const content = readFileSync(path).toString("latin1");
-    for (const value of values)
-      expect(content.includes(value), `${value} in ${path}`).toBe(false);
+    for (const value of values) expect(content.includes(value)).toBe(false);
   }
 }
 
@@ -875,7 +877,7 @@ describe("a session on an external runtime", () => {
     await ask(w, await alone(w, agent), "hi");
     const answer = await callServer(pluginServer(turns[0]!));
     const sha256 = (text: string): string =>
-      new Bun.CryptoHasher("sha256").update(text).digest("hex");
+      createHash("sha256").update(text).digest("hex");
     expect(answer).toMatchObject({
       greeting: "Hello Ada from ops",
       max: "3",
@@ -962,12 +964,10 @@ async function callServer(
     readonly env?: Readonly<Record<string, string>>;
   },
 ): Promise<unknown> {
-  const child = Bun.spawn([server.command, ...(server.args ?? [])], {
-    stdin: "pipe",
-    stdout: "pipe",
+  const child = spawn(server.command, [...(server.args ?? [])], {
+    stdio: ["pipe", "pipe", "ignore"],
     env: { PATH: process.env.PATH ?? "", ...server.env },
   });
-  const reader = child.stdout.getReader();
   try {
     const lines = [
       {
@@ -987,22 +987,28 @@ async function callServer(
     child.stdin.write(
       `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`,
     );
-    await child.stdin.flush();
     let text = "";
-    while (text.split("\n").filter((line) => line !== "").length < 2) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      text += new TextDecoder().decode(value);
-    }
+    await new Promise<void>((resolve, reject) => {
+      child.once("error", reject);
+      child.stdout.on("data", (chunk: Buffer | string) => {
+        text += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+        if (text.split("\n").filter((line) => line !== "").length >= 2)
+          resolve();
+      });
+      child.once("close", () => resolve());
+    });
     const reply = JSON.parse(text.trim().split("\n")[1]!) as {
       result: { content: { text: string }[] };
     };
     return JSON.parse(reply.result.content[0]!.text);
   } finally {
-    await reader.cancel().catch(() => undefined);
-    await Promise.resolve(child.stdin.end()).catch(() => undefined);
+    child.stdin.end();
     child.kill();
-    await child.exited;
+    if (child.exitCode === null) {
+      await new Promise<void>((resolve) =>
+        child.once("close", () => resolve()),
+      );
+    }
   }
 }
 
@@ -1194,10 +1200,9 @@ describe("a plugin from git", () => {
   }> {
     const dir = await tempDir("eta-plugin-repo-");
     const git = async (...args: string[]) => {
-      const child = Bun.spawn(["git", ...args], {
+      const result = spawnSync("git", args, {
         cwd: dir,
-        stdout: "pipe",
-        stderr: "pipe",
+        encoding: "utf8",
         env: {
           ...process.env,
           GIT_AUTHOR_NAME: "t",
@@ -1206,8 +1211,7 @@ describe("a plugin from git", () => {
           GIT_COMMITTER_EMAIL: "t@example.com",
         },
       });
-      if ((await child.exited) !== 0)
-        throw new Error(await new Response(child.stderr).text());
+      if (result.status !== 0) throw new Error(result.stderr ?? "");
     };
     await git("init", "-q", "-b", "main");
     await git("config", "uploadpack.allowAnySHA1InWant", "true");

@@ -6,7 +6,7 @@
  *   (`blocked` -> `blocked`, `in_review` / `done` -> `completed`, `cancelled` / deleted -> `cancelled`).
  */
 import type { InteractionView } from "@eta/client-contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { until } from "./support/client";
 import { call, gate, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
@@ -103,7 +103,7 @@ describe("captain assignment closing", () => {
           conversationId: group.id,
         } as InteractionView),
       ).toBeDefined();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await new Promise<void>((resolve) => setTimeout(resolve, 50));
       expect(
         captain.store.assignment(assigned.assignment.id)!.targets[0]!.status,
       ).toBe("dispatched");

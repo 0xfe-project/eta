@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
+import { parse as parseYaml } from "yaml";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
@@ -20,7 +21,10 @@ const SCRIPT_EXEMPTIONS: Record<RequiredScript, Record<string, string>> = {
   },
 };
 
-const ESLINT_EXEMPTIONS: Record<string, string> = {};
+/** The repository's linter (oxlint through `scripts/lint.ts`), as a workspace's lint script calls it. */
+const LINTER = /\bscripts\/lint\.ts\b/;
+
+const LINT_EXEMPTIONS: Record<string, string> = {};
 
 const CANONICAL_TURBO_TASKS = [
   "build",
@@ -141,6 +145,10 @@ function extractTurboCommandTasks(command: string): string[] {
   return [];
 }
 
+function expectMessage(condition: unknown, message: string): void {
+  expect(condition ? true : message).toBe(true);
+}
+
 describe("workspace check coverage contract", () => {
   it("tracks all non-workspace directories under apps/ and packages/ without stale exemptions", () => {
     const missingPkg: string[] = [];
@@ -175,11 +183,30 @@ describe("workspace check coverage contract", () => {
       for (const script of REQUIRED_SCRIPTS) {
         if (!scripts[script]) {
           const reason = SCRIPT_EXEMPTIONS[script][dir];
-          expect(
-            reason?.trim().length ?? 0,
+          expectMessage(
+            (reason?.trim().length ?? 0) > 0,
             `${dir} (${pkg.name ?? "unnamed"}) is missing scripts.${script} without an exemption`,
-          ).toBeGreaterThan(0);
+          );
         }
+      }
+      if (scripts.test) {
+        expectMessage(
+          !/\bvitest\b/.test(scripts.test),
+          `${dir} (${pkg.name ?? "unnamed"}) still references vitest in scripts.test`,
+        );
+        expectMessage(
+          !/\bxmas\s+test(?:\s+--\S+(?:\s+\S+)?)*\s+\.(?:\s|$)/.test(
+            scripts.test,
+          ) &&
+            !scripts.test
+              .split("&&")
+              .some(
+                (segment) =>
+                  segment.trim().split(/\s+/).slice(0, 2).join(" ") ===
+                    "xmas test" && segment.trim().split(/\s+/).includes("."),
+              ),
+          `${dir} (${pkg.name ?? "unnamed"}) passes "." to xmas test, which matches 0 files`,
+        );
       }
     }
 
@@ -187,14 +214,14 @@ describe("workspace check coverage contract", () => {
       for (const [dir, reason] of Object.entries(SCRIPT_EXEMPTIONS[script])) {
         expect(reason.trim().length).toBeGreaterThan(0);
         const pkg = byDir.get(dir);
-        expect(
-          pkg,
+        expectMessage(
+          pkg !== undefined,
           `stale ${script} exemption for missing workspace ${dir}`,
-        ).toBeDefined();
-        expect(
-          pkg?.scripts?.[script],
+        );
+        expectMessage(
+          pkg?.scripts?.[script] === undefined,
           `stale ${script} exemption for ${dir}: script now exists`,
-        ).toBeUndefined();
+        );
       }
     }
 
@@ -207,7 +234,7 @@ describe("workspace check coverage contract", () => {
     ).toEqual([]);
   });
 
-  it("ensures every TypeScript workspace runs eslint in its lint script", () => {
+  it("ensures every TypeScript workspace runs the linter in its lint script", () => {
     const workspaces = listWorkspaces();
     const byDir = new Map(workspaces.map((w) => [w.dir, w.pkg]));
 
@@ -218,20 +245,20 @@ describe("workspace check coverage contract", () => {
         walkFiles(absDir, (rel) => TS_FILE_PATTERN.test(rel), dir).length > 0;
       if (!isTs) continue;
       const lint = pkg.scripts?.lint ?? "";
-      if (!/\beslint\b/.test(lint)) {
-        const reason = ESLINT_EXEMPTIONS[dir];
-        expect(
-          reason?.trim().length ?? 0,
-          `${dir} is TypeScript but scripts.lint (${JSON.stringify(lint)}) skips eslint`,
-        ).toBeGreaterThan(0);
+      if (!LINTER.test(lint)) {
+        const reason = LINT_EXEMPTIONS[dir];
+        expectMessage(
+          (reason?.trim().length ?? 0) > 0,
+          `${dir} is TypeScript but scripts.lint (${JSON.stringify(lint)}) skips the linter`,
+        );
       }
     }
 
-    for (const [dir, reason] of Object.entries(ESLINT_EXEMPTIONS)) {
+    for (const [dir, reason] of Object.entries(LINT_EXEMPTIONS)) {
       expect(reason.trim().length).toBeGreaterThan(0);
       const pkg = byDir.get(dir);
       expect(pkg).toBeDefined();
-      expect(/\beslint\b/.test(pkg?.scripts?.lint ?? "")).toBe(false);
+      expect(LINTER.test(pkg?.scripts?.lint ?? "")).toBe(false);
     }
   });
 
@@ -248,10 +275,10 @@ describe("workspace check coverage contract", () => {
       for (const file of testFiles) {
         const wsDir = file.split("/").slice(0, 2).join("/");
         const pkg = workspaces.get(wsDir);
-        expect(
-          pkg?.scripts?.test,
+        expectMessage(
+          Boolean(pkg?.scripts?.test),
           `test file ${file} belongs to ${wsDir} which lacks scripts.test`,
-        ).toBeTruthy();
+        );
       }
     }
 
@@ -264,7 +291,7 @@ describe("workspace check coverage contract", () => {
 
     const rootPkg = readJson<PackageJson>(join(ROOT, "package.json"));
     const testScriptsCmd = rootPkg.scripts?.["test:scripts"] ?? "";
-    expect(testScriptsCmd).toMatch(/\bvitest\b/);
+    expect(testScriptsCmd).toMatch(/\bxmas\s+test\b/);
     expect(testScriptsCmd).toMatch(/\bscripts\b/);
   });
 
@@ -273,15 +300,15 @@ describe("workspace check coverage contract", () => {
       stripJsonComments(readFileSync(join(ROOT, "turbo.json"), "utf8")),
     ) as { tasks?: Record<string, unknown> };
     const rootPkg = readJson<PackageJson>(join(ROOT, "package.json"));
-    const ci = Bun.YAML.parse(
+    const ci = parseYaml(
       readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8"),
     ) as { env?: { TURBO_TASKS?: string } };
 
     for (const task of CANONICAL_TURBO_TASKS) {
-      expect(
-        turbo.tasks?.[task],
+      expectMessage(
+        turbo.tasks?.[task] !== undefined,
         `turbo.json missing task ${task}`,
-      ).toBeDefined();
+      );
     }
 
     const expectedSorted = [...CANONICAL_TURBO_TASKS].sort();

@@ -20,12 +20,11 @@ import type {
   ServiceStatus,
   ServiceUnit,
 } from "./service";
-import { existsSync, readFileSync } from "node:fs";
-import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { existsSync, readFileSync, readSync } from "node:fs";
+import { chmod, copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, win32 } from "node:path";
 import process from "node:process";
-import { createInterface } from "node:readline/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { passedValues, serviceDefinition } from "./service";
 import {
@@ -122,37 +121,52 @@ export function commandLine(argv: readonly string[]): string {
     .join(" ");
 }
 
+/**
+ * One line of standard input, without its line break, or `undefined` at its end. A blocking read
+ * of fd 0, byte by byte so nothing past the line is taken: Xmas.JS's `readline` and stdin stream
+ * never see piped input, and a console in line mode hands the line over at Enter either way.
+ */
+function readLine(): string | undefined {
+  const bytes: number[] = [];
+  const byte = new Uint8Array(1);
+  for (;;) {
+    if (readSync(0, byte, 0, 1, null) === 0) {
+      if (bytes.length === 0) return undefined;
+      break;
+    }
+    if (byte[0] === 0x0a) break;
+    bytes.push(byte[0] ?? 0);
+  }
+  if (bytes.at(-1) === 0x0d) bytes.pop();
+  return new TextDecoder().decode(Uint8Array.from(bytes));
+}
+
 async function askPassword(
   account: string,
   check: (typed: string) => void,
 ): Promise<string> {
-  const lines = createInterface({ input: process.stdin });
-  try {
-    if (!stdinIsConsole()) {
-      const typed = await lines[Symbol.asyncIterator]().next();
-      if (typed.done === true) throw new Error("no password on stdin");
-      check(typed.value);
-      return typed.value;
+  if (!stdinIsConsole()) {
+    const typed = readLine();
+    if (typed === undefined) throw new Error("no password on stdin");
+    check(typed);
+    return typed;
+  }
+  process.stderr.write(
+    `The service runs as ${account}, so its agents can read your Claude, Codex and gh logins.\n`,
+  );
+  for (let tries = 1; ; tries += 1) {
+    process.stderr.write(`Windows password for ${account}: `);
+    const typed = await withoutEcho(async () => readLine() ?? "");
+    process.stderr.write("\n");
+    try {
+      check(typed);
+      return typed;
+    } catch (error) {
+      const wrong =
+        error instanceof WindowsError && error.code === ERROR_LOGON_FAILURE;
+      if (!wrong || tries === PASSWORD_TRIES) throw error;
+      process.stderr.write("That is not the password.\n");
     }
-    process.stderr.write(
-      `The service runs as ${account}, so its agents can read your Claude, Codex and gh logins.\n`,
-    );
-    for (let tries = 1; ; tries += 1) {
-      process.stderr.write(`Windows password for ${account}: `);
-      const typed = await withoutEcho(() => lines.question(""));
-      process.stderr.write("\n");
-      try {
-        check(typed);
-        return typed;
-      } catch (error) {
-        const wrong =
-          error instanceof WindowsError && error.code === ERROR_LOGON_FAILURE;
-        if (!wrong || tries === PASSWORD_TRIES) throw error;
-        process.stderr.write("That is not the password.\n");
-      }
-    }
-  } finally {
-    lines.close();
   }
 }
 
@@ -170,7 +184,7 @@ async function onceReleased(action: () => Promise<void>): Promise<void> {
 
 /** Windows hands a local account back as `.\\me`, and names the same one `COMPUTER\\me`. */
 function sameAccount(registered: string, account: string): boolean {
-  const local = /^\.\\/.test(registered);
+  const local = registered.startsWith(".\\");
   const name = (text: string): string =>
     (local ? text.slice(text.indexOf("\\") + 1) : text).toLowerCase();
   return name(registered) === name(account);
@@ -254,7 +268,7 @@ export function windowsManager(
     } catch (error) {
       throw refused("Starting", name, error);
     }
-    for (const until = Date.now() + START_WAIT_MS; Date.now() < until; ) {
+    for (const until = Date.now() + START_WAIT_MS; Date.now() < until;) {
       const { state } = api.queryService(name);
       if (state === "running") return;
       if (state === "stopped") throw new Error(`${name} stopped as it started`);
@@ -364,7 +378,8 @@ export function windowsManager(
         password?.fill(0);
       }
       await stop();
-      await writeFile(path, installing.content, { mode: 0o600 });
+      await writeFile(path, installing.content);
+      await chmod(path, 0o600);
       await start();
       return installing;
     },
@@ -410,8 +425,8 @@ export function windowsRunner(options: WindowsOptions): DetachedRunner {
           once: true,
           remove: copy,
         }),
-        { mode: 0o600 },
       );
+      await chmod(config, 0o600);
       try {
         api.startService(name);
       } catch (error) {

@@ -184,7 +184,9 @@ export class FakeRpc {
         });
         return;
       case "sleep":
-        await new Promise((resolve) => setTimeout(resolve, tool.ms ?? 100));
+        await new Promise<void>((resolve) => {
+          setTimeout(() => resolve(), tool.ms ?? 100);
+        });
         this.reply(id, { content: [{ type: "text", text: "slept" }] });
         return;
       case "cwd":

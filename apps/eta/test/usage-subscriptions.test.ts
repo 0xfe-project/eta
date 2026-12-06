@@ -8,7 +8,7 @@ import type {
   AgentRuntimeInfo,
 } from "@eta/client-contracts";
 import type { SubscriptionMachine } from "../src/usage/subscriptions";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import {
   byAccount,
   subscriptionOf,

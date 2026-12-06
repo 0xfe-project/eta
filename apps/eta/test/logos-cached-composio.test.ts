@@ -3,10 +3,11 @@
  * address (memory and database), asks no server, and treats the bytes it reads back as untrusted.
  * Local fake servers only.
  */
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Buffer } from "node:buffer";
 import http from "node:http";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import { IconCache } from "../src/plugins/icon-cache";
 import { Logos, MAX_CACHED_LOGOS } from "../src/plugins/logo";
@@ -19,7 +20,7 @@ const REPO = "https://github.com/acme/plugins";
 /** Where `Logos.fromUrl` keeps what it found: a pseudo repository, the address as ref and path. */
 const KEPT = "#composio";
 const later = Date.now() + 3_600_000;
-const servers: http.Server[] = [];
+const servers: Server[] = [];
 afterEach(() => {
   for (const server of servers.splice(0)) {
     server.closeAllConnections?.();

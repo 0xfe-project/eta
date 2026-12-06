@@ -7,7 +7,7 @@
 import type { BoardTaskDetail } from "@eta/client-contracts";
 import type { Request } from "./support/models";
 import type { World } from "./support/world";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { until } from "./support/client";
 import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
@@ -132,7 +132,7 @@ describe("a mention on a task", () => {
     expect(detail.runStatus).toBe("completed");
     expect(detail.runStartedAt).toBe(detail.runs[0]!.startedAt);
     // The comment was for Bea: the executor was not woken by it, nor by her answer.
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await new Promise<void>((resolve) => setTimeout(resolve, 30));
     expect(runsOf(r.w, r.task.id)).toHaveLength(2);
   });
 

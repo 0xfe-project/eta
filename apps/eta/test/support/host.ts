@@ -1,11 +1,12 @@
 /** What every test here needs: a host on a free port, in a temp directory, with scripted models. */
+import type { ErrnoException } from "node:fs";
 import type { Host, HostOptions } from "../../src/host";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { afterEach } from "vitest";
+import { afterEach } from "xmas:test";
 import { startHost } from "../../src/host";
 
 const roots: string[] = [];
@@ -18,14 +19,14 @@ async function removeWithRetry(path: string): Promise<void> {
       await rm(path, { recursive: true, force: true });
       return;
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
+      const code = (error as ErrnoException).code;
       if (
         process.platform !== "win32" ||
         (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY") ||
         attempt >= 20
       )
         throw error;
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise<void>((resolve) => setTimeout(resolve, 100));
     }
   }
 }

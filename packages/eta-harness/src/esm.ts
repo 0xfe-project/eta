@@ -320,7 +320,7 @@ export function platformDts(
     "declare function view(path: string, options?: { start?: number; limit?: number }): Promise<string>;",
     "/** Replace exactly one occurrence of oldText; zero or several matches throw. */",
     "declare function edit(path: string, oldText: string, newText: string): Promise<void>;",
-    "/** zx lite, in the session cwd: await $`cmd`, .nothrow(), .quiet(), .timeout('5s'), .pipe(). */",
+    "/** xmas:shell, in the session cwd: await $`cmd`, .nothrow(), .quiet(), .timeout('5s'), .pipe(). */",
     "declare const $: any;",
   ].join("\n");
 }
@@ -372,8 +372,14 @@ export function esmrunDescription(
 export function openEsmSession(options: EsmSessionOptions): EsmSession {
   const { kernel, models, state, root } = options;
   const frames = new AsyncLocalStorage<Frame>();
+  let activeFrame: Frame | undefined;
+  const currentFrame = (): Frame | undefined =>
+    frames.getStore() ?? activeFrame;
   // The eta.ask stack a tool call runs under; empty at the top of the session.
   const askStack = new AsyncLocalStorage<string[]>();
+  let activeAskStack: string[] | undefined;
+  const currentAskStack = (): string[] | undefined =>
+    askStack.getStore() ?? activeAskStack;
 
   const modelOf = () => {
     const { provider, modelId } = kernel.config.read("model");
@@ -387,7 +393,7 @@ export function openEsmSession(options: EsmSessionOptions): EsmSession {
     const calls: Record<string, PlatformCall> = {};
     for (const tool of mirrored(kernel)) {
       calls[tool.name] = async (input: unknown) => {
-        const frame = frames.getStore();
+        const frame = currentFrame();
         const raw = await kernel.tools.execute(tool.name, input ?? {}, {
           turn: frame?.turn ?? kernel.turns,
           toolCallId: `${frame?.toolCallId ?? "esm"}.${tool.name}.${frame === undefined ? 0 : ++frame.seq}`,
@@ -411,7 +417,7 @@ export function openEsmSession(options: EsmSessionOptions): EsmSession {
       };
       if (typeof prompt !== "string")
         throw new TypeError("eta.platform.llm expects { prompt: string }");
-      const signal = frames.getStore()?.signal;
+      const signal = currentFrame()?.signal;
       const reply = await models.completeSimple(
         modelOf(),
         {
@@ -435,9 +441,9 @@ export function openEsmSession(options: EsmSessionOptions): EsmSession {
    * into the esmrun result, which is how it reaches the session history.
    */
   const ask = async (request: AskRequest): Promise<AskResult> => {
-    const frame = frames.getStore();
+    const frame = currentFrame();
     const stack = [
-      ...(askStack.getStore() ?? []),
+      ...(currentAskStack() ?? []),
       ...(request.parentStack ?? []),
     ];
     const signal = frame?.signal;
@@ -476,13 +482,19 @@ export function openEsmSession(options: EsmSessionOptions): EsmSession {
       if (toolCalls.length === 0) break;
       for (const call of toolCalls) {
         if (call.type !== "toolCall") continue;
-        const raw = await askStack.run(stack, () =>
-          kernel.tools.execute(call.name, call.arguments, {
-            turn: kernel.turns,
-            toolCallId: call.id,
-            ...(signal === undefined ? {} : { signal }),
-          }),
-        );
+        const previousAskStack = activeAskStack;
+        activeAskStack = stack;
+        const raw = await askStack
+          .run(stack, () =>
+            kernel.tools.execute(call.name, call.arguments, {
+              turn: kernel.turns,
+              toolCallId: call.id,
+              ...(signal === undefined ? {} : { signal }),
+            }),
+          )
+          .finally(() => {
+            activeAskStack = previousAskStack;
+          });
         messages.push(toToolResultMessage(call, raw) as Message);
       }
     }
@@ -554,7 +566,7 @@ export function openEsmSession(options: EsmSessionOptions): EsmSession {
     search: (query) => sink.search(query),
     describe: (server) => sink.describe(server),
     callTool: (server, tool, args) => {
-      const frame = frames.getStore();
+      const frame = currentFrame();
       return sink.callTool(server, tool, args, {
         toolCallId: `${frame?.toolCallId ?? "esm"}.mcp.${server}.${tool.name}.${frame === undefined ? 0 : ++frame.seq}`,
         ...(frame?.signal === undefined ? {} : { signal: frame.signal }),
@@ -571,12 +583,12 @@ export function openEsmSession(options: EsmSessionOptions): EsmSession {
       platform,
       state: etaState,
       ask,
-      signal: () => frames.getStore()?.signal,
+      signal: () => currentFrame()?.signal,
       ...(options.mcp === undefined ? {} : { mcp: frameMcp(options.mcp) }),
       onConsole: (level, line) => {
-        frames
-          .getStore()
-          ?.console.push(level === "log" ? line : `[${level}] ${line}`);
+        currentFrame()?.console.push(
+          level === "log" ? line : `[${level}] ${line}`,
+        );
       },
     },
   });
@@ -599,7 +611,7 @@ export function openEsmSession(options: EsmSessionOptions): EsmSession {
       toolCallId: call.toolCallId,
       turn: call.turn,
       signal: call.signal,
-      stack: askStack.getStore() ?? [],
+      stack: currentAskStack() ?? [],
       console: [],
       calls: [],
       asks: [],
@@ -805,42 +817,54 @@ export function openEsmSession(options: EsmSessionOptions): EsmSession {
       if (call.signal?.aborted === true) throw call.signal.reason;
     };
     await hydrate();
-    await frames.run(frame, async () => {
-      try {
-        ensureNotAborted();
-        const realm = agent.realm();
-        const module = snippetSource(source, (s) => realm.parses(s));
-        await abortable(agent.wake(), call.signal);
-        ensureNotAborted();
-        const result = await abortable(
-          agent.realm().evaluate(module, {
-            identifier: file,
-            ...(timeoutMs === undefined ? {} : { timeoutMs }),
-            onScope: (handle) => {
-              scopeHandle = handle;
-              if (sealedOnAbort) handle.seal();
-            },
-          }),
-          call.signal,
-        );
-        effects = result.effects;
-        parts.push(show(result.value));
-      } catch (error) {
-        // The run was cancelled while the script ran: that is not the script
-        // failing, and the kernel reports the call as cancelled like any other.
-        if (call.signal?.aborted === true) {
-          sealedOnAbort = true;
-          scopeHandle?.seal();
-          cancelled = true;
-          cancellation = error;
-          return;
+    const previousFrame = activeFrame;
+    activeFrame = frame;
+    try {
+      await frames.run(frame, async () => {
+        try {
+          ensureNotAborted();
+          const realm = agent.realm();
+          const module = snippetSource(source, (s) => realm.parses(s));
+          await abortable(agent.wake(), call.signal);
+          ensureNotAborted();
+          const result = await abortable(
+            agent.realm().evaluate(module, {
+              identifier: file,
+              ...(timeoutMs === undefined ? {} : { timeoutMs }),
+              onScope: (handle) => {
+                scopeHandle = handle;
+                if (sealedOnAbort) handle.seal();
+              },
+            }),
+            call.signal,
+          );
+          effects = result.effects;
+          parts.push(show(result.value));
+        } catch (error) {
+          // The run was cancelled while the script ran: that is not the script
+          // failing, and the kernel reports the call as cancelled like any other.
+          if (call.signal?.aborted === true) {
+            sealedOnAbort = true;
+            scopeHandle?.seal();
+            cancelled = true;
+            cancellation = error;
+            return;
+          }
+          isError = true;
+          const formatError = (err: unknown): string => {
+            if (!(err instanceof Error)) return String(err);
+            const head = `${err.name}: ${err.message}`;
+            if (err.stack === undefined || err.stack === "") return head;
+            return err.stack.startsWith(head) || err.stack.includes(err.message)
+              ? err.stack
+              : `${head}\n${err.stack}`;
+          };
+          parts.push(`Error: ${formatError(error)}`);
         }
-        isError = true;
-        parts.push(
-          `Error: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
-        );
-      }
-    });
+      });
+    } finally {
+      activeFrame = previousFrame;
+    }
     try {
       await flush();
     } catch (error) {

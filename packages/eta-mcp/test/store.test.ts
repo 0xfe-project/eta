@@ -2,7 +2,7 @@ import type { McpServerEntry } from "../src/types";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { parseMcpServers } from "../src/config";
 import {
   checkServerEntry,

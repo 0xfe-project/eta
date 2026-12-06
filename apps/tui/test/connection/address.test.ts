@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import {
   isLoopback,
   normalizeAddress,
@@ -52,7 +52,7 @@ describe("normalizeAddress", () => {
       "http://h:99999",
       "mailto:me@example.com",
     ]) {
-      expect(normalizeAddress(text), JSON.stringify(text)).toBeUndefined();
+      expect(normalizeAddress(text)).toBeUndefined();
     }
   });
 });
@@ -73,7 +73,7 @@ describe("isLoopback", () => {
       "http://LOCALHOST:8787",
       "https://[::1]:443",
     ])
-      expect(isLoopback(base), base).toBe(true);
+      expect(isLoopback(base)).toBe(true);
   });
 
   it("is false for any other host, and for what is not an address", () => {
@@ -85,6 +85,6 @@ describe("isLoopback", () => {
       "http://[::2]:1",
       "not an address",
     ])
-      expect(isLoopback(base), base).toBe(false);
+      expect(isLoopback(base)).toBe(false);
   });
 });

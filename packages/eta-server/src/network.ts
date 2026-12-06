@@ -28,9 +28,7 @@
 import type { NetworkConfig } from "@eta/client-contracts";
 import { execFile } from "node:child_process";
 import process from "node:process";
-import { promisify } from "node:util";
 
-const exec = promisify(execFile);
 type Environment = Record<string, string | undefined>;
 
 /** What the OS said, when it said anything. */
@@ -51,14 +49,28 @@ export interface NetworkStatus {
 /** Running a command, shaped so a test can hand in its own. */
 export type NetworkCommand = (file: string, args: string[]) => Promise<string>;
 
-const command: NetworkCommand = async (file, args) =>
-  (
-    await exec(file, args, {
-      timeout: 3_000,
-      maxBuffer: 64 * 1024,
-      windowsHide: true,
-    })
-  ).stdout;
+const command: NetworkCommand = (file, args) =>
+  new Promise((resolve, reject) => {
+    let settled = false;
+    const child = execFile(
+      file,
+      args,
+      { encoding: "utf8" },
+      (error, stdout) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (error !== null) reject(error);
+        else resolve(stdout);
+      },
+    );
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill();
+      reject(new Error(`${file} timed out after 3000ms`));
+    }, 3_000);
+  });
 
 /** Every spelling of "there is a proxy" an environment may carry. */
 export const PROXY_KEYS = [

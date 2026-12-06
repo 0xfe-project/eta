@@ -2,6 +2,7 @@
  * Integration tests for managed `cloudflared` tunnel wiring across `startHost`, `access.ts`,
  * `machines/plugin.ts`, and `main.ts` CLI flags.
  */
+import type { ProcessEnv } from "node:process";
 import type { MachineResults } from "@eta/client-contracts";
 import type { TunnelChild, TunnelSpawn } from "../src/machines/tunnel";
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
@@ -11,10 +12,11 @@ import { join } from "node:path";
 import process from "node:process";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { Tailscale } from "../src/machines/tailscale";
 import { connect, until } from "./support/client";
 import { fakeWeb, tempDir, testHost } from "./support/host";
+import { startTestServer } from "./support/http-server";
 
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
@@ -22,19 +24,18 @@ class ScriptedTunnelChild extends EventEmitter implements TunnelChild {
   readonly stdout = new PassThrough();
   readonly stderr = new PassThrough();
   exitCode: number | null = null;
-  signalCode: NodeJS.Signals | null = null;
-  readonly signals: (NodeJS.Signals | number | undefined)[] = [];
+  signalCode: string | null = null;
+  readonly signals: (string | number | undefined)[] = [];
 
-  kill(signal?: NodeJS.Signals | number): boolean {
+  kill(signal?: string | number): boolean {
     this.signals.push(signal);
     if (this.exitCode !== null || this.signalCode !== null) return false;
-    const resolved: NodeJS.Signals =
-      typeof signal === "string" ? signal : "SIGTERM";
+    const resolved: string = typeof signal === "string" ? signal : "SIGTERM";
     queueMicrotask(() => this.finish(null, resolved));
     return true;
   }
 
-  finish(code: number | null, signal: NodeJS.Signals | null): void {
+  finish(code: number | null, signal: string | null): void {
     if (this.exitCode !== null || this.signalCode !== null) return;
     this.exitCode = code;
     this.signalCode = signal;
@@ -492,7 +493,7 @@ describe("host with Named Tunnel and --public-url", () => {
     const secret = "named-tunnel-secret-value-1234";
     const child = new ScriptedTunnelChild();
     let seenArgs: readonly string[] = [];
-    let seenEnv: NodeJS.ProcessEnv = {};
+    let seenEnv: ProcessEnv = {};
     const spawn: TunnelSpawn = (_command, args, options) => {
       seenArgs = args;
       seenEnv = options.env;
@@ -568,12 +569,8 @@ describe("host with Named Tunnel and --public-url", () => {
   });
 
   it("rejects invalid --public-url early before spawning or binding a port", async () => {
-    const probe = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: () => new Response("ok"),
-    });
-    const freePort = probe.port!;
+    const probe = await startTestServer(() => new Response("ok"));
+    const freePort = probe.port;
     await probe.stop(true);
 
     let spawned = false;
@@ -591,10 +588,8 @@ describe("host with Named Tunnel and --public-url", () => {
     expect(spawned).toBe(false);
 
     // Port was never left bound.
-    const rebind = Bun.serve({
-      hostname: "127.0.0.1",
+    const rebind = await startTestServer(() => new Response("ok"), {
       port: freePort,
-      fetch: () => new Response("ok"),
     });
     expect(rebind.port).toBe(freePort);
     await rebind.stop(true);
@@ -613,10 +608,8 @@ describe("host with Named Tunnel and --public-url", () => {
     expect(boundPort).toBeGreaterThan(0);
 
     // The port bound before tunnel startup failed was released and is immediately reusable.
-    const rebind = Bun.serve({
-      hostname: "127.0.0.1",
+    const rebind = await startTestServer(() => new Response("ok"), {
       port: boundPort,
-      fetch: () => new Response("ok"),
     });
     expect(rebind.port).toBe(boundPort);
     await rebind.stop(true);
@@ -669,7 +662,6 @@ describe("eta-host CLI tunnel integration", () => {
       const run = spawnSync(process.execPath, [MAIN, ...args], {
         encoding: "utf8",
         env: { ...process.env, HOME: home, ETA_TUNNEL_TOKEN: "" },
-        timeout: 30_000,
       });
       expect(run.status).toBe(2);
       expect(run.stdout).toBe("");
@@ -703,7 +695,6 @@ if (process.argv.includes("run")) {
 process.on("SIGTERM", () => process.exit(0));
 setInterval(() => {}, 10_000);
 `,
-        { mode: 0o755 },
       );
       await chmod(fakeCloudflared, 0o755);
 
@@ -780,12 +771,11 @@ setInterval(() => {}, 10_000);
 
       // Clean shutdown on SIGTERM.
       child.kill("SIGTERM");
-      const [code, signal] = await new Promise<
-        [number | null, NodeJS.Signals | null]
-      >((resolve) =>
-        child.on("close", (exitCode, exitSignal) =>
-          resolve([exitCode, exitSignal]),
-        ),
+      const [code, signal] = await new Promise<[number | null, string | null]>(
+        (resolve) =>
+          child.on("close", (exitCode, exitSignal) =>
+            resolve([exitCode, exitSignal]),
+          ),
       );
       expect({ code, signal }).toEqual({ code: 0, signal: null });
       // Pairing instructions appear on stderr without printing the raw secret token.
@@ -819,7 +809,6 @@ console.error("INF Registered tunnel connection connIndex=0");
 process.on("SIGTERM", () => process.exit(0));
 setInterval(() => {}, 10_000);
 `,
-        { mode: 0o755 },
       );
       await chmod(fakeCloudflared, 0o755);
 
@@ -896,12 +885,11 @@ setInterval(() => {}, 10_000);
       expect(invocation.etaTunnelToken).toBeNull();
 
       child.kill("SIGTERM");
-      const [code, signal] = await new Promise<
-        [number | null, NodeJS.Signals | null]
-      >((resolve) =>
-        child.on("close", (exitCode, exitSignal) =>
-          resolve([exitCode, exitSignal]),
-        ),
+      const [code, signal] = await new Promise<[number | null, string | null]>(
+        (resolve) =>
+          child.on("close", (exitCode, exitSignal) =>
+            resolve([exitCode, exitSignal]),
+          ),
       );
       expect({ code, signal }).toEqual({ code: 0, signal: null });
       expect(stderr).toContain("https://named.example.com");

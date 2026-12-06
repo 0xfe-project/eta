@@ -186,7 +186,7 @@ async function sendDirectory(input: {
         size: bytes.byteLength,
         offset,
         data: Buffer.from(
-          bytes.buffer,
+          bytes.buffer as ArrayBuffer,
           bytes.byteOffset + offset,
           take,
         ).toString("base64"),

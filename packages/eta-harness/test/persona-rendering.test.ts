@@ -1,6 +1,6 @@
 import type { PersonaCard } from "@eta/core";
 import { Kernel } from "@eta/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { renderActivePersona, renderPersonaBlock } from "../src/index";
 function card(id: string, content = `${id} body`): PersonaCard {
   return { id, name: id, content };

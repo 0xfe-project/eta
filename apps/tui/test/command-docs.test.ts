@@ -1,34 +1,27 @@
 import type { SlashCommand } from "../src/extensions/types";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { renderCommandDocs } from "../scripts/gen-docs";
 import { extensions } from "../src/extensions.gen";
 import { createRegistry } from "../src/extensions/registry";
 
 const docsDir = resolve(import.meta.dirname, "../../../docs/tui");
-const REGENERATE = "bun run --cwd apps/tui docs";
 
 describe("docs/tui/commands*.md", () => {
   const commands = createRegistry(extensions).commands;
 
-  it.each([
+  it.each<["en" | "zh", string]>([
     ["en", "commands.md"],
     ["zh", "commands.zh.md"],
-  ] as const)(
-    "the %s file matches what the registry generates",
-    (locale, file) => {
-      const expected = renderCommandDocs(commands, locale);
-      const actual = readFileSync(resolve(docsDir, file), "utf8").replaceAll(
-        "\r\n",
-        "\n",
-      );
-      expect(
-        actual === expected,
-        `docs/tui/${file} is out of date. Run \`${REGENERATE}\`.`,
-      ).toBe(true);
-    },
-  );
+  ])("the %s file matches what the registry generates", (locale, file) => {
+    const expected = renderCommandDocs(commands, locale);
+    const actual = readFileSync(resolve(docsDir, file), "utf8").replaceAll(
+      "\r\n",
+      "\n",
+    );
+    expect(actual === expected).toBe(true);
+  });
 });
 
 describe("renderCommandDocs", () => {

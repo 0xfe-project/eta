@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { billingRetryAt, isMonthDuration } from "../src/index";
 
 describe("subscription billing windows and retry intervals", () => {

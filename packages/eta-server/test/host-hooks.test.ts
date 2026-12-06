@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { DEFAULT_SYSTEM_PROMPT } from "@eta/harness";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { FileSessionStore } from "../src/file-store";
 import { registerSessionTools, SessionManager } from "../src/manager";
 import { MemorySessionStore } from "../src/memory-store";
@@ -47,7 +47,7 @@ async function until(
   while (!predicate()) {
     if (Date.now() - started > timeoutMs)
       throw new Error("timed out waiting for the run");
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 5));
   }
 }
 

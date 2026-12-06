@@ -10,7 +10,7 @@ import type {
 } from "@eta/client-contracts";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { databasePath, openDatabase } from "../src/db";
 import { revealCommand } from "../src/places";
 import { resetData } from "../src/reset";

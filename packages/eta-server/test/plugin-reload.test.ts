@@ -14,7 +14,7 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context } from "cordis";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { PluginManager } from "../src/plugins";
 import { WireService } from "../src/wire-service";
 
@@ -273,7 +273,7 @@ describe("the watch", () => {
     await manager.loadAll(ctx);
     manager.watch(ctx);
     // The first tick must not reload anything: what is on disk is what was loaded.
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 30));
     expect(reloads).toEqual([]);
 
     // One edit, landed atomically. A plain write truncates the file first, and a 5ms watch can see
@@ -288,7 +288,7 @@ describe("the watch", () => {
     await rename(`${entry}.tmp`, entry);
     const deadline = Date.now() + 10_000;
     while (reloads.length === 0 && Date.now() < deadline)
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise<void>((resolve) => setTimeout(() => resolve(), 10));
     manager.stop();
     expect(reloads).toEqual(["watched"]);
   });

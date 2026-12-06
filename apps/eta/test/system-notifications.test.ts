@@ -5,7 +5,7 @@
  * one notification with a count, and it keeps its id while that burst of questions waits.
  */
 import type { InteractionView, NotificationView } from "@eta/client-contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { excerptOf, notificationsOf } from "../src/notifications/notifications";
 import { until } from "./support/client";
 import { call, say, scriptedModels } from "./support/models";

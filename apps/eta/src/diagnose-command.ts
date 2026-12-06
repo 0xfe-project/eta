@@ -1,13 +1,13 @@
 /* eslint-disable no-console -- a command line */
 /** `eta-host diagnose --bundle`: the diagnostics bundle, with or without a host running. */
-import { writeFileSync } from "node:fs";
 import { arch, platform, release } from "node:os";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { parseFailure } from "./cli";
 import { diagnosticBundle } from "./diagnostics/bundle";
 import { openDiagnostics } from "./diagnostics/store";
-import { VERSION_LINE } from "./version";
+import { runtimeLine, VERSION_LINE } from "./version";
+import { writePrivateFileSync } from "./private-file";
 
 const USAGE = `Usage: eta-host diagnose --bundle [file]
 
@@ -57,12 +57,12 @@ export async function diagnoseCommand(
       store,
       about: [
         VERSION_LINE,
-        `${platform()} ${release()} ${arch()}, Bun ${Bun.version}`,
+        `${platform()} ${release()} ${arch()}, ${runtimeLine()}`,
       ],
     });
     const path = resolve(options.cwd ?? ".", positionals[0] ?? bundle.name);
     try {
-      writeFileSync(path, bundle.text, { mode: 0o600 });
+      writePrivateFileSync(path, bundle.text);
     } catch (error) {
       // One line: the desktop app shows the last of stderr as the reason.
       console.error(

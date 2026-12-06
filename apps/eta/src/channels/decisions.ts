@@ -179,16 +179,16 @@ export function createDecisions(deps: ChannelDecisionDeps): ChannelDecisions {
 
   /** What waits for a decision in a conversation: its task drafts, then what Captain proposed there. */
   const waiting = (conversationId: string): Waiting[] => [
-    ...waitingDrafts(conversationId).map(
-      (draft): Waiting => ({ kind: "draft", id: draft.id, draft }),
-    ),
-    ...deps.proposals.pending(conversationId).map(
-      (operation): Waiting => ({
-        kind: "proposal",
-        id: operation.id,
-        operation,
-      }),
-    ),
+    ...waitingDrafts(conversationId).map((draft): Waiting => ({
+      kind: "draft",
+      id: draft.id,
+      draft,
+    })),
+    ...deps.proposals.pending(conversationId).map((operation): Waiting => ({
+      kind: "proposal",
+      id: operation.id,
+      operation,
+    })),
   ];
 
   /**

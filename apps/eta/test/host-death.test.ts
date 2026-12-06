@@ -3,11 +3,12 @@ import type { LogEntry } from "@eta/client-contracts";
 import type { ChildProcess } from "node:child_process";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { openDiagnostics } from "../src/diagnostics/store";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
@@ -17,7 +18,10 @@ const fixture = (path: string): string =>
 
 const children: ChildProcess[] = [];
 afterEach(() => {
-  for (const child of children.splice(0)) child.kill("SIGKILL");
+  for (const child of children.splice(0))
+    // Xmas.JS throws on a child that has exited already.
+    if (child.exitCode === null && child.signalCode === null)
+      child.kill("SIGKILL");
 });
 
 /** A host of its own home, once it says it is ready. */
@@ -56,7 +60,15 @@ async function startMain(
   return child;
 }
 
-async function end(child: ChildProcess, signal: NodeJS.Signals): Promise<void> {
+/** The pid the host says in its ready line: Xmas.JS gives a child with pipes none (-1). */
+const hostPid = (home: string): number | undefined =>
+  (
+    JSON.parse(
+      readFileSync(join(home, ".eta", "running-host.json"), "utf8"),
+    ) as { pid?: number }
+  ).pid;
+
+async function end(child: ChildProcess, signal: string): Promise<void> {
   const exited = once(child, "exit");
   child.kill(signal);
   await exited;
@@ -105,12 +117,13 @@ describe.skipIf(process.platform === "win32")("the next start", () => {
     const home = await tempDir("eta-death-");
     const dataDir = join(home, ".eta");
     const killed = await startMain(home);
+    const killedPid = hostPid(home);
     await end(killed, "SIGKILL");
     const last = logged(dataDir).at(-1)!;
     await end(await startMain(home), "SIGTERM");
     const entries = logged(dataDir);
     expect(notStopped(entries)).toMatchObject([
-      { level: "warn", source: "host", attributes: { pid: killed.pid } },
+      { level: "warn", source: "host", attributes: { pid: killedPid } },
     ]);
     expect(notStopped(entries)[0]!.message).toContain("it was last alive at");
     expect(notStopped(entries)[0]!.message).toContain(

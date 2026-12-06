@@ -13,7 +13,7 @@ import type { KernelModels } from "@eta/core";
 import type { MemoryExtractionOutcome, MemoryFs } from "../src/memory";
 import { MemoryStorage } from "@eta/core/storage";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { openSession } from "../src/open";
 
 const userMsg = (text: string) => ({
@@ -175,7 +175,7 @@ describe("the run-end extraction", () => {
     await session.runner.run();
     // The boundary does not wait for the extraction: give the fire-and-forget call
     // a moment to land.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 20));
 
     const written = await env.readTextFile("/work/eta/.eta/MEMORY.md");
     expect(written.ok && written.value).toContain(
@@ -216,7 +216,7 @@ describe("the run-end extraction", () => {
     });
     session.kernel.inject(userMsg("hi"));
     await session.runner.run();
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 10));
 
     expect(calls).toBe(0);
     expect(outcomes.at(-1)?.skipped).toBe("thin");
@@ -247,7 +247,7 @@ describe("the run-end extraction", () => {
     session.kernel.inject(userMsg("go"));
     const result = await session.runner.run();
     expect(result.status).toBe("completed");
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 10));
     // The failure is reported, not swallowed, and the run is still a completed run.
     expect(outcomes.at(-1)?.skipped).toBe("provider");
     expect(outcomes.at(-1)?.reason).toContain("extraction model is down");
@@ -294,7 +294,7 @@ describe("the run-end extraction", () => {
     });
     restarted.kernel.inject(userMsg("carry on"));
     await restarted.runner.run();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 20));
     // Both turns are in what the extraction read: the replayed one and the new one.
     expect(seen.join(" ")).toContain("a question worth remembering");
     expect(seen.join(" ")).toContain("carry on");

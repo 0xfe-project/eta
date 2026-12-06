@@ -73,7 +73,7 @@ async function up(): Promise<boolean> {
 }
 
 async function waitUp(seconds: number): Promise<boolean> {
-  for (const until = Date.now() + seconds * 1000; Date.now() < until; ) {
+  for (const until = Date.now() + seconds * 1000; Date.now() < until;) {
     if (await up()) return true;
     await sleep(250);
   }
@@ -82,7 +82,7 @@ async function waitUp(seconds: number): Promise<boolean> {
 
 /** As drive.ts's `clean`: the folder may be held for a moment after what ran from it exits. */
 async function removeDir(): Promise<void> {
-  for (const until = Date.now() + 60_000; ; ) {
+  for (const until = Date.now() + 60_000; ;) {
     try {
       rmSync(DIR, { recursive: true, force: true });
       return;

@@ -2,7 +2,7 @@
  * The product's settings table: a key and a JSON value. This is the only place that reads or
  * writes it; what a setting means is the feature's business, this only keeps it.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 
 export class SettingStore {
   readonly #db: Database;

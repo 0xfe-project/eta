@@ -8,7 +8,7 @@ import type { Localized, MessageCatalog } from "../src/extensions/types";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { extensions } from "../src/extensions.gen";
 
 /** The placeholder names in a text, each once, sorted: `{name}`, as `fillPlaceholders` fills them. */
@@ -99,11 +99,8 @@ describe("interface texts in both languages", () => {
       "ext/help/messages.ts",
       "ext/install-service/messages.ts",
     ]) {
-      expect(catalogFiles.get(file)?.length ?? 0, file).toBeGreaterThan(0);
-      expect(
-        all.some((p) => p.where.startsWith(`${file} catalog`)),
-        file,
-      ).toBe(true);
+      expect(catalogFiles.get(file)?.length ?? 0).toBeGreaterThan(0);
+      expect(all.some((p) => p.where.startsWith(`${file} catalog`))).toBe(true);
     }
   });
 
@@ -113,10 +110,7 @@ describe("interface texts in both languages", () => {
       const defined = [...text.matchAll(/\bdefineMessages\s*\(/g)].length;
       const isDefinition = file === "i18n/messages.ts";
       if (isDefinition) continue;
-      expect(
-        catalogs.length,
-        `${file} defines catalogs it does not export`,
-      ).toBeGreaterThanOrEqual(defined);
+      expect(catalogs.length).toBeGreaterThanOrEqual(defined);
     }
   });
 
@@ -128,7 +122,7 @@ describe("interface texts in both languages", () => {
     "%s: same placeholders per key",
     (_where, pair) => {
       for (const key of Object.keys(pair.en)) {
-        expect(placeholdersOf(pair.zh[key] ?? ""), `key ${key}`).toEqual(
+        expect(placeholdersOf(pair.zh[key] ?? "")).toEqual(
           placeholdersOf(pair.en[key] ?? ""),
         );
       }
@@ -138,11 +132,11 @@ describe("interface texts in both languages", () => {
   it.each(all.map((p) => [p.where, p] as const))(
     "%s: no empty text",
     (_where, pair) => {
-      for (const [key, text] of [
+      for (const [, text] of [
         ...Object.entries(pair.en),
         ...Object.entries(pair.zh),
       ])
-        expect(text.trim(), `key ${key}`).not.toBe("");
+        expect(text.trim()).not.toBe("");
     },
   );
 });

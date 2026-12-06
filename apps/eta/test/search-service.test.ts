@@ -1,8 +1,8 @@
 import type { WorkerRequest } from "../src/search/protocol";
 import type { SearchTiming } from "../src/search/service";
 import { rmSync, writeFileSync } from "node:fs";
-import { Database } from "bun:sqlite";
-import { describe, expect, it } from "vitest";
+import { Database } from "xmas:sqlite";
+import { describe, expect, it } from "xmas:test";
 import { applyMigrations, loadMigrations } from "../src/db";
 import { SearchService } from "../src/search/service";
 import { SearchIndexWriter } from "../src/search/writer";
@@ -91,7 +91,7 @@ describe("which thread makes the full sync", () => {
       "reports a failure",
       (thread: FakeThread) =>
         thread.report({ type: "failed", message: "boom" }),
-    ],
+    ] as const,
   ])(
     "leaves the full sync to the next thread when the first one %s before finishing a sync",
     (_, end) => {
@@ -270,7 +270,7 @@ describe("a search that finds the index damaged", () => {
       "fails",
       (thread: FakeThread) =>
         thread.report({ type: "failed", message: "boom" }),
-    ],
+    ] as const,
   ])("reads the index again once the rebuild thread %s", async (_, end) => {
     await withIndexedService((h) => {
       findDamage(h);

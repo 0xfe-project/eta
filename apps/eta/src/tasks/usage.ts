@@ -38,7 +38,7 @@ import type { AssistantMessage } from "@eta/core";
  * its start until the next run of the same session started, which is how `bySession` would have
  * counted them.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tokensReported } from "@eta/core";

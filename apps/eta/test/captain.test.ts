@@ -11,7 +11,7 @@ import type {
   InboxResponse,
   InteractionView,
 } from "@eta/client-contracts";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "xmas:test";
 import { taskKey } from "../src/session-owner";
 import { until } from "./support/client";
 import { call, gate, HANG, say, scriptedModels } from "./support/models";
@@ -532,7 +532,7 @@ describe("captain assignment", () => {
     expect(w.host.product.board.detail(dispatched.task.id)?.runs).toHaveLength(
       1,
     );
-    expect(
+    await until(() =>
       w
         .rows(group.id)
         .some(
@@ -541,7 +541,7 @@ describe("captain assignment", () => {
             row.agentId === ada.id &&
             row.text.includes("Implemented and verified."),
         ),
-    ).toBe(true);
+    );
     await until(
       () =>
         w.host.product.captain.store.assignment(dispatched.assignment.id)
@@ -1047,9 +1047,8 @@ describe("captain controls", () => {
   });
 
   it("redacts credentials from text and structured tool results", async () => {
-    const { redactJson, redactToolResult } = await import(
-      "../src/captain/redact"
-    );
+    const { redactJson, redactToolResult } =
+      await import("../src/captain/redact");
     expect(
       redactJson({ authorization: "Bearer sk-123456789012345" }),
     ).toContain("[REDACTED:secret]");
@@ -1591,7 +1590,7 @@ describe("captain controls", () => {
       },
     });
     // The second tick woke nobody again.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
     expect(
       w
         .rows(direct.conversationId)

@@ -22,7 +22,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import { DATABASE_EXIT } from "../src/database-failure";
 import { databasePath, openDatabase } from "../src/db";
 import { resetData, restoreReset } from "../src/reset";
@@ -40,7 +40,14 @@ afterEach(() => {
 function etaHost(home: string, args: string[]): ChildProcess {
   const child = spawn(process.execPath, [MAIN, ...args], {
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, HOME: home, USERPROFILE: home, ETA_TOKEN: "" },
+    env: {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      ETA_TOKEN: "",
+      DBUS_SESSION_BUS_ADDRESS: undefined,
+      XDG_RUNTIME_DIR: undefined,
+    },
   });
   children.push(child);
   return child;

@@ -26,7 +26,7 @@ export const CAPABILITY_TTL_MS = 60 * 60 * 1000;
 export function loadKey(path: string): Buffer {
   if (!existsSync(path)) {
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, randomBytes(32), { mode: 0o600 });
+    writeFileSync(path, randomBytes(32));
   }
   chmodSync(path, 0o600);
   return readFileSync(path);

@@ -1,7 +1,7 @@
 import type { SearchWorld } from "./support/search-world";
 import { mkdirSync, rmSync, statSync } from "node:fs";
-import { Database } from "bun:sqlite";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Database } from "xmas:sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "xmas:test";
 import { isCorrupt, SuspectDamageError } from "../src/search/corruption";
 import { SearchIndexWriter } from "../src/search/writer";
 import {

@@ -5,7 +5,7 @@
  * `DATABASE_EXIT` and its last line on stderr is `{"failure":"database","kind":…}`, which the
  * desktop app and the command line read.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { SettingStore } from "./settings/store";
 
 /** The exit status of a host that did not start because of its database. */

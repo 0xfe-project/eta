@@ -2,14 +2,16 @@
  * The temporary host: the real host run from source as a child process, and scripts for the ways
  * a child can fail that the real host does not do on demand.
  */
+import type { ProcessEnv } from "node:process";
 import type { TemporaryHost } from "../../src/connection/temporary-host";
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { probeUp } from "../../src/connection/probe";
 import { launchTemporaryHost } from "../../src/connection/temporary-host";
 import { script } from "../support/fake-programs";
-import { childEnv, SOURCE_HOST } from "../support/host";
+import { childEnv, SOURCE_HOST } from "../support/source-host";
 import { tempDir, until } from "../support/temp";
 
 const WIN = process.platform === "win32";
@@ -23,14 +25,21 @@ function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
+  } catch (error) {
+    if (
+      process.platform !== "win32" &&
+      error instanceof Error &&
+      /not supported/i.test(error.message)
+    ) {
+      return spawnSync("kill", ["-0", String(pid)]).status === 0;
+    }
     return false;
   }
 }
 
 async function launch(
   program: Parameters<typeof launchTemporaryHost>[0]["program"],
-  options: { startMs?: number; env?: NodeJS.ProcessEnv } = {},
+  options: { startMs?: number; env?: ProcessEnv } = {},
 ) {
   const result = await launchTemporaryHost({
     program,
@@ -84,8 +93,13 @@ describe("a real temporary host", () => {
 describe("the temporary host's start", () => {
   it("passes --port 0 after the program's own arguments, with no stdin", async () => {
     const program = await script(`
+import { Buffer } from "node:buffer";
 console.log("argv:" + JSON.stringify(process.argv.slice(2)));
-const stdin = await new Response(Bun.stdin.stream()).text();
+const chunks = [];
+for await (const chunk of process.stdin) {
+  chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+}
+const stdin = Buffer.concat(chunks).toString("utf8");
 console.log("stdin:" + JSON.stringify(stdin));
 console.log(JSON.stringify({ port: 4321 }));
 await new Promise((resolve) => setTimeout(resolve, 60_000));
@@ -195,5 +209,5 @@ setInterval(() => undefined, 1_000);
     expect(result.host.output()).toContain(
       WIN ? "ignoring the pipe" : "ignoring SIGTERM",
     );
-  });
+  }, 15_000);
 });

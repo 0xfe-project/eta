@@ -4,7 +4,7 @@
  */
 import type { AgentView, ProjectView } from "@eta/client-contracts";
 import { stripVTControlCharacters } from "node:util";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import manage from "../../src/ext/manage";
 import { createSetupExtension } from "../../src/ext/setup";
 import { renderWithHost } from "../ext-support/render-with-host";
@@ -87,12 +87,11 @@ describe("the first-time setup on terminals too short for it", () => {
         if (shown === undefined) continue;
         for (const row of shown) {
           if (row === "" || HINT_ROW.test(row)) continue;
-          expect(whole, `a row drawn whole: "${row}"`).toContain(row);
+          expect(whole).toContain(row);
           seen.add(row);
         }
       }
-      for (const row of outsideList)
-        expect(seen, `"${row}" reachable`).toContain(row);
+      for (const row of outsideList) expect(seen).toContain(row);
     },
     90_000,
   );

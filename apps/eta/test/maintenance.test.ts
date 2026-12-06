@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { connect, until } from "./support/client";
 import { tempDir } from "./support/host";
 
@@ -31,15 +31,24 @@ afterEach(() => {
 async function startHost(
   home: string,
 ): Promise<{ child: ChildProcess; port: number }> {
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    ETA_TOKEN: "",
+  };
+  delete env.DBUS_SESSION_BUS_ADDRESS;
+  delete env.XDG_RUNTIME_DIR;
   const child = spawn(
     process.execPath,
     [MAIN, "--port", "0", "--no-llm", "--no-web"],
     {
       stdio: ["ignore", "pipe", "inherit"],
-      env: { ...process.env, HOME: home, USERPROFILE: home, ETA_TOKEN: "" },
+      env,
     },
   );
-  pids.push(child.pid!);
+  // Xmas.JS gives no pid to a child with pipes (-1): never one to send a signal to.
+  if (child.pid !== undefined && child.pid > 0) pids.push(child.pid);
   const [line] = (await once(
     createInterface({ input: child.stdout! }),
     "line",

@@ -7,11 +7,35 @@
  * else `ETA_DAEMON_VERSION`, which the release workflow sets from the tag for every build, else
  * `dev`. The release workflow picks the files up by these names.
  */
-import type { BunPlugin } from "bun";
 import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { buildVersion } from "./build-version";
+
+interface BunPluginBuild {
+  onResolve(
+    options: { filter: RegExp },
+    callback: (args: { path: string }) => { path: string; namespace: string },
+  ): void;
+  onLoad(
+    options: { filter: RegExp; namespace: string },
+    callback: () => { contents: string; loader: string },
+  ): void;
+}
+
+interface BunPlugin {
+  name: string;
+  setup(build: BunPluginBuild): void;
+}
+
+interface BunBuildRuntime {
+  build(options: {
+    entrypoints: string[];
+    compile: { target: string; outfile: string };
+    define: Record<string, string>;
+    plugins: BunPlugin[];
+  }): Promise<{ success: boolean; logs: unknown[] }>;
+}
 
 const TARGETS = [
   { target: "bun-linux-x64", file: "eta-linux-x64" },
@@ -36,13 +60,18 @@ const withoutDevtools: BunPlugin = {
   },
 };
 
+const bunRuntime = (globalThis as unknown as { Bun?: BunBuildRuntime }).Bun;
+if (bunRuntime === undefined) {
+  throw new Error("build-binaries.ts must run under Bun");
+}
+
 const root = resolve(import.meta.dir, "..");
 const out = join(root, "out");
 const version = buildVersion(process.env);
 
 mkdirSync(out, { recursive: true });
 for (const { target, file } of TARGETS) {
-  const result = await Bun.build({
+  const result = await bunRuntime.build({
     entrypoints: [join(root, "src", "main.tsx")],
     compile: { target, outfile: join(out, file) },
     define: {

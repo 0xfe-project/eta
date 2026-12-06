@@ -11,7 +11,7 @@ import { SessionLog } from "@eta/core/session";
 import { MemoryStorage } from "@eta/core/storage";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { Type } from "typebox";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { AskRegistry } from "../src/ask";
 import { openSession } from "../src/open";
 import { defineTool } from "../src/tools/tool";
@@ -69,7 +69,7 @@ describe("what a session installs", () => {
     session.kernel.inject(userMsg("go"));
     const run = session.runner.run();
     // The UI answers while the tool waits.
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 20));
     const [waiting] = session.ask!.pendingAsks();
     expect(waiting?.question).toBe("which port?");
     expect(

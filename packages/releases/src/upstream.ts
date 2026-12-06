@@ -10,6 +10,7 @@
  * comes to says where a token may go (`releases.ts`). The address ends up in logs and on the page,
  * so one that carries a credential is refused here.
  */
+import type { ProcessEnv } from "node:process";
 import process from "node:process";
 
 declare const ETA_HOST_UPSTREAM: string | undefined;
@@ -163,7 +164,7 @@ export interface ChosenUpstream {
 export function chooseUpstream(given: {
   flag?: string | undefined;
   saved?: string | undefined;
-  env?: NodeJS.ProcessEnv;
+  env?: ProcessEnv;
 }): ChosenUpstream {
   const { flag, saved, env = process.env } = given;
   if (flag !== undefined) return { text: flag, source: "flag" };

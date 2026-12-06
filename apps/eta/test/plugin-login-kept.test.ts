@@ -5,17 +5,19 @@
  * restart is a new Plugins and pluginsPlugin over the same database and plugin directory. Local
  * fake servers only.
  */
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Buffer } from "node:buffer";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import { pluginsPlugin } from "../src/plugins/plugin";
 import { Plugins } from "../src/plugins/service";
 import { SettingStore } from "../src/settings/store";
+import { waitFor } from "./support/wait-for";
 
 const PLUGIN = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
 const MCP = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
@@ -23,7 +25,7 @@ const CHALLENGE =
   'Bearer resource_metadata="http://127.0.0.1/.well-known/oauth-protected-resource/mcp", error="invalid_token"';
 
 const dirs: string[] = [];
-const servers: http.Server[] = [];
+const servers: Server[] = [];
 afterEach(async () => {
   vi.restoreAllMocks();
   for (const server of servers.splice(0)) {
@@ -194,7 +196,7 @@ const install = (host: {
     source: "s",
     sha: "a".repeat(40),
   });
-const settle = () => new Promise((done) => setTimeout(done, 400));
+const settle = () => new Promise<void>((done) => setTimeout(done, 400));
 
 /** A host that has installed the plugin and learned that its server wants a sign-in. */
 async function learned() {
@@ -202,7 +204,7 @@ async function learned() {
   const w = await world(site.url);
   const first = await w.start();
   await install(first);
-  await vi.waitFor(() => expect(first.login()).toBe("needs_login"));
+  await waitFor(() => expect(first.login()).toBe("needs_login"));
   return { site, ...w };
 }
 

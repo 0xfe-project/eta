@@ -18,7 +18,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DaemonLink, DaemonNode } from "@eta/daemon";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { loadMigrations, statementsOf } from "../src/db";
 import { streamActivityCoversPoll } from "../src/tasks/runner";
 import { connect, until } from "./support/client";
@@ -72,14 +72,15 @@ async function room(
 ) {
   const { models, requests } = scriptedModels(respond);
   const w = await world({ models });
-  const ada = await w.agent("Ada", {
-    ...(options.instructions === undefined
+  const ada = await w.agent(
+    "Ada",
+    options.instructions === undefined
       ? {}
-      : { instructions: options.instructions }),
-  });
-  const project = await w.project({
-    ...(options.dir === undefined ? {} : { path: options.dir }),
-  });
+      : { instructions: options.instructions },
+  );
+  const project = await w.project(
+    options.dir === undefined ? {} : { path: options.dir },
+  );
   const group = await w.group(project.id, [ada.id], "login");
   await w.watch(group.id);
   return { w, ada, project, group, requests };
@@ -363,7 +364,7 @@ describe("a task run", () => {
 
       const task = await r.confirm();
       expect(task).toMatchObject({ status: "backlog", runStatus: null });
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await new Promise<void>((resolve) => setTimeout(resolve, 30));
       expect(runsOf(r.w, task.id)).toEqual([]);
       expect(r.requests.filter(isRun)).toHaveLength(0);
       // The card says where it went.
@@ -1002,7 +1003,7 @@ describe("a comment that wakes the task", () => {
     await until(
       () => runStatuses(r.w, r.task.id).join() === "completed,completed",
     );
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await new Promise<void>((resolve) => setTimeout(resolve, 30));
     expect(runStatuses(r.w, r.task.id)).toEqual(["completed", "completed"]);
     expect(
       r.w.host.product.board
@@ -1027,6 +1028,7 @@ describe("a comment that wakes the task", () => {
         taskId: r.task.id,
         body: "changed my mind",
       });
+      await new Promise<void>((resolve) => setTimeout(resolve, 30));
       expect(r.requests.filter(isRun)).toHaveLength(before);
       expect(runStatuses(r.w, r.task.id)).toEqual(["completed"]);
       // The words are kept, where a person reading the task will find them.
@@ -1055,6 +1057,7 @@ describe("a comment that wakes the task", () => {
       taskId: task.id,
       body: "while you're there",
     });
+    await new Promise<void>((resolve) => setTimeout(resolve, 30));
     expect(r.requests.filter(isRun)).toHaveLength(0);
     expect(runsOf(r.w, task.id)).toEqual([]);
   });
@@ -1076,7 +1079,7 @@ describe("a comment that wakes the task", () => {
       taskId: task.id,
       body: "use the staging db",
     });
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await new Promise<void>((resolve) => setTimeout(resolve, 30));
     // The comment went into the run that was going: it did not ask for another one.
     expect(runsOf(r.w, task.id)).toHaveLength(1);
     hold.open();

@@ -21,6 +21,7 @@
  */
 import { resolve } from "node:path";
 import process from "node:process";
+import { setTimeout as sleep } from "node:timers/promises";
 
 /** The slice of a tree's `WireClient` this uses (`apps/tui/src/connection/types.ts`). */
 interface WireClient {
@@ -85,14 +86,14 @@ async function until<T>(
   read: () => T | undefined,
   ms = 60_000,
 ): Promise<T> {
-  for (const end = Date.now() + ms; ; ) {
+  for (const end = Date.now() + ms; ;) {
     const value = read();
     if (value !== undefined) return value;
     if (Date.now() > end)
       throw new Error(
         `timed out waiting for ${what} (status ${state().status})`,
       );
-    await Bun.sleep(50);
+    await sleep(50);
   }
 }
 
@@ -144,10 +145,10 @@ if (mode === "talk") {
     const newest = after.messages.at(-1);
     return newest?.agentId === agentId && (newest.text ?? "") !== "";
   };
-  for (const end = Date.now() + 150_000; Date.now() < end; ) {
+  for (const end = Date.now() + 150_000; Date.now() < end;) {
     after = await history();
     if (answered()) break;
-    await Bun.sleep(500);
+    await sleep(500);
   }
   const newest = after.messages.at(-1);
   out.talk = {
@@ -194,5 +195,5 @@ if (mode === "degrade") {
 wire.close();
 process.stdout.write(`${JSON.stringify(out, null, 1)}\n`);
 // A file that is not a terminal takes the write asynchronously; exiting at once lands half of it.
-await Bun.sleep(100);
+await sleep(100);
 process.exit(0);

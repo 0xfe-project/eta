@@ -461,7 +461,7 @@ export function markdownSource(input: {
   /** Text between pastes: mentions and private-use characters stood in for. */
   const words = (part: string) => {
     let out = "";
-    for (let at = 0; at < part.length; ) {
+    for (let at = 0; at < part.length;) {
       const code = part.charCodeAt(at);
       if (isToken(code)) {
         out += stand({ type: DOC_NODES.text, text: part[at]! }) ?? part[at]!;

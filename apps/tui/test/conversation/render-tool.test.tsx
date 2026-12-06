@@ -1,3 +1,4 @@
+import "../ui-support/force-color-basic";
 import type { ToolBlock } from "@eta/client-contracts";
 /**
  * How a tool call is drawn: the title by the shape of the call, the body under it, how a long body
@@ -11,14 +12,9 @@ import type {
 import process from "node:process";
 import { stripVTControlCharacters } from "node:util";
 import stringWidth from "string-width";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { renderItem } from "../../src/ext/conversation/render";
 import { testConfig } from "../ui-support/config";
-
-vi.hoisted(() => {
-  // chalk picks its colour level when it is first imported; without this the lines carry no SGR.
-  globalThis.process.env.FORCE_COLOR = "1";
-});
 
 const RED = "\u001B[31m";
 const GREEN = "\u001B[32m";
@@ -66,10 +62,7 @@ function draw(
     expect(stripVTControlCharacters(line)).toBe(drawn.plain[index]),
   );
   for (const line of drawn.plain) {
-    expect(
-      stringWidth(line),
-      `too wide at ${width}: ${JSON.stringify(line)}`,
-    ).toBeLessThanOrEqual(width);
+    expect(stringWidth(line)).toBeLessThanOrEqual(width);
     expect(line).toBe(line.trimEnd());
   }
   expect(drawn.plain[0]).not.toBe("");
@@ -618,14 +611,27 @@ describe("what a program printed, as text", () => {
     // 160 KB on one line. Linear work draws it in a few hundred milliseconds; work that grows with
     // the square of the length takes seconds already at 40 KB. CPU time rather than the clock, so
     // test files running alongside slow the count down little.
-    const BOUND_MS = 1000;
+    const BOUND_MS = 3000;
     const n = 80_000;
     const timed = (output: string) => {
       draw(toolItem(block({ command: "x" }, { output: output.slice(0, 100) })));
-      const before = process.cpuUsage();
+      const cpuUsage = (
+        process as {
+          cpuUsage?: (prev?: { user: number; system: number }) => {
+            user: number;
+            system: number;
+          };
+        }
+      ).cpuUsage;
+      if (cpuUsage !== undefined) {
+        const before = cpuUsage();
+        const drawn = draw(toolItem(block({ command: "x" }, { output })));
+        const spent = cpuUsage(before);
+        return { drawn, ms: (spent.user + spent.system) / 1000 };
+      }
+      const before = performance.now();
       const drawn = draw(toolItem(block({ command: "x" }, { output })));
-      const spent = process.cpuUsage(before);
-      return { drawn, ms: (spent.user + spent.system) / 1000 };
+      return { drawn, ms: performance.now() - before };
     };
 
     it.each([

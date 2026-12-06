@@ -1,6 +1,7 @@
 /** The home screen: the splash, its narrow fallback, and the command input under it. */
+import "./ui-support/force-color";
 import type { Extension, SlashCommand } from "../src/extensions/types";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { formatKeyBinding } from "../src/config/keys";
 import { extensions as realExtensions } from "../src/extensions.gen";
 import { LOGO_LINES } from "../src/ui/logo";
@@ -9,17 +10,6 @@ import { testConfig } from "./ui-support/config";
 import { flush, KEYS, plain } from "./ui-support/render";
 import { hasBackground } from "./ui-support/sgr";
 import { testFeature } from "./ui-support/test-extension";
-
-// Ink's colour library reads this once, when it loads, so it is set before any import.
-vi.hoisted(() => {
-  globalThis.process.env.FORCE_COLOR = "3";
-});
-
-// The real extensions as a list this file owns, so one test can take a feature out of it.
-vi.mock("../src/extensions.gen", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../src/extensions.gen")>();
-  return { extensions: [...real.extensions] };
-});
 
 /** Runs `body` with the real extension `id` left out of the registry, putting it back after. */
 async function withoutExtension<T>(id: string, body: () => Promise<T>) {

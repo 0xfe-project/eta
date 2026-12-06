@@ -19,6 +19,7 @@
  * written note gets the next free number, which is then written back).
  */
 
+import type { ErrnoException } from "node:fs";
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
@@ -174,7 +175,7 @@ export function createMemoryModule(path: string): MemoryApi {
     try {
       return parse(readFileSync(path, "utf8"));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      if ((error as ErrnoException).code === "ENOENT") return [];
       throw error;
     }
   }

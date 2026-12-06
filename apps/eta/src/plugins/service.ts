@@ -31,7 +31,7 @@ import type {
   RefreshStoredTokensOptions,
 } from "@eta/mcp";
 import type { RuntimeExtras, SessionMeta } from "@eta/server";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { Buffer } from "node:buffer";
 import type { AgentStore } from "../agents/store";
 import type { MachineHub, MachineLink } from "../machines/hub";
@@ -39,6 +39,7 @@ import type { MachineStore } from "../machines/store";
 import type { PluginEntry } from "./registry";
 import type { UserHeader } from "./store";
 import process from "node:process";
+import { which } from "../which";
 import {
   agentLevel,
   agentLevels,
@@ -132,7 +133,7 @@ function isValue(value: unknown): value is PluginValue {
 
 /** Read from the environment each time, so a command installed since is found. */
 const has = (command: string): boolean =>
-  Bun.which(command, { PATH: process.env.PATH ?? "" }) !== null;
+  which(command, process.env.PATH ?? "") !== null;
 
 export class Plugins {
   readonly rows: PluginRows;

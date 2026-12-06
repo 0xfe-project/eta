@@ -7,10 +7,11 @@
  *
  * Elsewhere, or by hand, the variable is not there and this does nothing.
  */
+import type { ProcessEnv } from "node:process";
 import { createServer } from "node:net";
 import process from "node:process";
 
-export function listenForStop(env: NodeJS.ProcessEnv = process.env): void {
+export function listenForStop(env: ProcessEnv = process.env): void {
   const pipe = env.ETA_STOP_PIPE;
   if (pipe === undefined || pipe === "") return;
   delete env.ETA_STOP_PIPE;

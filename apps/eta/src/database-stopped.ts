@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { DATABASE_FAILURE_PATH } from "@eta/client-contracts";
 import { createAccess } from "./access";
 import { databasePath } from "./db";
+import { serve } from "xmas:server";
 
 const WATCH_MS = 2000;
 /** What the host leaves with for its service to start it again: any failure does, as the daemon's. */
@@ -78,7 +79,7 @@ export function serveDatabaseFailure(options: StoppedHostOptions): {
   const answer = (body: HostDatabaseFailure, status: number): Response =>
     Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
-  const server = Bun.serve({
+  const server = serve({
     hostname: options.hostname,
     port: options.port,
     fetch(request) {

@@ -1,15 +1,19 @@
 /** OSC 52: the bytes written to put text on the terminal's clipboard. */
 import process from "node:process";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import { copyToClipboard } from "../../src/ext/conversation/transcript/clipboard";
+
+// Set by hand rather than vi.stubEnv: xmas:test's vi has spies, not env stubs.
+const savedTmux = process.env.TMUX;
 
 afterEach(() => {
   vi.restoreAllMocks();
-  vi.unstubAllEnvs();
+  if (savedTmux === undefined) delete process.env.TMUX;
+  else process.env.TMUX = savedTmux;
 });
 
 function written(text: string, tmux: string): string {
-  vi.stubEnv("TMUX", tmux);
+  process.env.TMUX = tmux;
   const out: string[] = [];
   vi.spyOn(process.stdout, "write").mockImplementation((data) => {
     out.push(String(data));

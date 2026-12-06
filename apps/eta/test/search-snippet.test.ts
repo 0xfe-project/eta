@@ -1,5 +1,5 @@
 import type { SearchHit } from "@eta/client-contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { openSearch, searchWorld } from "./support/search-world";
 
 function hitOf(

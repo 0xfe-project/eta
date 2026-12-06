@@ -19,8 +19,11 @@
  * - **Logs**: the libraries write nothing themselves; their warnings and errors arrive on
  *   `node:diagnostics_channel` and go to the host's `warn`.
  *
- * Both run on Bun, as the whole host does. On Bun the libraries' optional Node peers (`undici` for
- * requests, `marked` for Markdown to HTML, `yaml` for SearXNG's proxy settings) are not used.
+ * Both run on Bun or Xmas.JS. On Bun the libraries' optional Node peers (`undici` for
+ * requests, `marked` for Markdown to HTML, `yaml` for SearXNG's proxy settings) are not used. On
+ * Xmas.JS `sex-egress` uses the bundled `undici` compat shim (`scripts/xmas-pack.ts`) over
+ * `fetch`/`node:net`, and HTML/PDF extraction runs in worker threads using the compiled host's
+ * bundled extract worker entrypoint.
  */
 import type { PrivateNetworkConfig } from "@eta/client-contracts";
 import type { PrivateNetworkAccess } from "@searxng-js/sex-egress";

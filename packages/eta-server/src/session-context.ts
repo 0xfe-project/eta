@@ -164,7 +164,7 @@ export async function attachSessionContext(
       // Keep the run's last snapshot for its durability boundary.
       void write(pending);
     }, WRITE_INTERVAL);
-    timer.unref?.();
+    timer.unref();
   }
   function invalidate(
     reason: NonNullable<ContextReading["reason"]>,

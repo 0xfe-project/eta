@@ -1,8 +1,10 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import { recordedHost } from "../installed";
 
 let dir: string;
@@ -15,33 +17,44 @@ afterEach(async () => {
 
 describe("a host already serving the data directory, before there is a host file", () => {
   it("is opened when its record names a live process that answers", async () => {
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: () => new Response("ok"),
+    const server = createServer((_req, res) => {
+      res.writeHead(200).end("ok");
     });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const closeServer = async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    };
+    const { port } = server.address() as AddressInfo;
     const data = join(dir, ".eta");
-    await Bun.write(
+    await mkdir(data, { recursive: true });
+    await writeFile(
       join(data, "running-host.json"),
       JSON.stringify({
         pid: process.pid,
         hostname: "127.0.0.1",
-        port: server.port,
+        port,
         tokenFile: null,
       }),
     );
-    expect(await recordedHost(data)).toEqual({
-      address: `http://127.0.0.1:${String(server.port)}`,
-      token: "",
-    });
-    await server.stop(true);
+    try {
+      expect(await recordedHost(data)).toEqual({
+        address: `http://127.0.0.1:${String(port)}`,
+        token: "",
+      });
+    } finally {
+      await closeServer();
+    }
     expect(await recordedHost(data)).toBeUndefined();
   });
 
   it("is nothing without a record, or with a dead one", async () => {
     const data = join(dir, ".eta");
     expect(await recordedHost(data)).toBeUndefined();
-    await Bun.write(
+    await mkdir(data, { recursive: true });
+    await writeFile(
       join(data, "running-host.json"),
       JSON.stringify({
         pid: 2 ** 22 + 7,

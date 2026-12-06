@@ -78,18 +78,18 @@ let pending: Promise<HostAddress> | undefined;
 function missing(error: unknown): boolean {
   return Boolean(
     error &&
-      typeof error === "object" &&
-      "code" in error &&
-      error.code === "ENOENT",
+    typeof error === "object" &&
+    "code" in error &&
+    error.code === "ENOENT",
   );
 }
 
 function accessDenied(error: unknown): boolean {
   return Boolean(
     error &&
-      typeof error === "object" &&
-      "code" in error &&
-      (error.code === "EACCES" || error.code === "EPERM"),
+    typeof error === "object" &&
+    "code" in error &&
+    (error.code === "EACCES" || error.code === "EPERM"),
   );
 }
 

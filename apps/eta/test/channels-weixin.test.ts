@@ -39,14 +39,16 @@ import type {
 import type { ChannelFetch } from "../src/channels/service";
 import type { ChannelsTuning } from "../src/product";
 import { Buffer } from "node:buffer";
-import { createDecipheriv, createHash } from "node:crypto";
+import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { ChannelSenderNotReachableError } from "../src/channels/adapter";
+import { decryptAes128Ecb } from "../src/channels/aes128ecb";
 import { createDecisions } from "../src/channels/decisions";
 import { createWeixinAdapter } from "../src/channels/weixin";
 import { until } from "./support/client";
+import { createFakeTimers } from "./support/fake-timers";
 import { tempDir } from "./support/host";
 import { call, gate, HANG, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
@@ -318,7 +320,7 @@ async function setup(
   };
 }
 
-const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
+const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 100));
 const lastLine = (row: MessageView) => row.text.split("\n").at(-1);
 
 describe("adding a WeChat channel", () => {
@@ -357,7 +359,7 @@ describe("adding a WeChat channel", () => {
         () => undefined,
         (failure: unknown) => failure as Error,
       );
-      expect(error?.message, baseUrl).toMatch(why);
+      expect(error?.message).toMatch(why);
       expect(error?.message).not.toContain(TOKEN);
     }
     expect(t.channels.list()).toEqual([]);
@@ -1021,8 +1023,7 @@ describe("showing typing", () => {
     t.gw.of("sendtyping").map((sent) => sent.body);
   /** Only the repeat is faked, so the beat of "typing" is ours to move and nothing else waits on a fake clock. */
   const fakeBeat = () =>
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  const beat = (ms: number) => vi.advanceTimersByTime(ms);
+    createFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 
   it("asks for the sender's ticket once, shows typing with it every 4 seconds, and takes it away when the reply is sent", async () => {
     const hold = gate();
@@ -1033,7 +1034,7 @@ describe("showing typing", () => {
     const t = await setup(gateway(), {}, { models });
     const channel = await t.add();
     await t.channels.tick();
-    fakeBeat();
+    const timers = fakeBeat();
     try {
       t.gw.push(dm(1, ANN, "think about it"));
       await t.channels.tick();
@@ -1059,10 +1060,10 @@ describe("showing typing", () => {
       });
       expect(first.body).not.toHaveProperty("context_token");
 
-      beat(3_999);
+      timers.advanceTimersByTime(3_999);
       await pause();
       expect(typings(t)).toHaveLength(1);
-      beat(1);
+      timers.advanceTimersByTime(1);
       await until(() => typings(t).length === 2);
       expect(typings(t)[1]).toMatchObject({ status: 1 });
       expect(t.gw.of("getconfig")).toHaveLength(1);
@@ -1075,8 +1076,8 @@ describe("showing typing", () => {
         typing_ticket: "ticket-1",
         status: 2,
       });
-      expect(vi.getTimerCount()).toBe(0);
-      beat(20_000);
+      expect(timers.getTimerCount()).toBe(0);
+      timers.advanceTimersByTime(20_000);
       await pause();
       expect(typings(t)).toHaveLength(3);
       expect(t.view(channel.id)).toMatchObject({
@@ -1084,7 +1085,7 @@ describe("showing typing", () => {
         lastError: null,
       });
     } finally {
-      vi.useRealTimers();
+      timers.restore();
     }
   });
 
@@ -1145,12 +1146,12 @@ describe("showing typing", () => {
     const t = await setup(gateway(), {}, { models });
     await t.add();
     await t.channels.tick();
-    fakeBeat();
+    const timers = fakeBeat();
     try {
       t.gw.push(dm(1, ANN, "never answered"));
       await t.channels.tick();
       await until(() => typings(t).length === 1);
-      beat(4_000);
+      timers.advanceTimersByTime(4_000);
       await until(() => typings(t).length === 2);
 
       await t.w.client.call("conversations", "stop", {
@@ -1158,13 +1159,13 @@ describe("showing typing", () => {
       });
       await until(() => typings(t).length === 3);
       expect(typings(t)[2]).toMatchObject({ status: 2 });
-      expect(vi.getTimerCount()).toBe(0);
-      beat(20_000);
+      expect(timers.getTimerCount()).toBe(0);
+      timers.advanceTimersByTime(20_000);
       await pause();
       expect(typings(t)).toHaveLength(3);
       expect(t.gw.sent()).toEqual([]);
     } finally {
-      vi.useRealTimers();
+      timers.restore();
     }
   });
 });
@@ -1729,11 +1730,7 @@ describe("sending a file", () => {
   /** What the CDN got, taken back to the file with the key `getuploadurl` was given. */
   const decrypted = (t: Awaited<ReturnType<typeof setup>>) => {
     const key = Buffer.from(t.gw.of("getuploadurl")[0]!.body.aeskey, "hex");
-    const decipher = createDecipheriv("aes-128-ecb", key, null);
-    return Buffer.concat([
-      decipher.update(t.gw.of("upload")[0]!.raw!),
-      decipher.final(),
-    ]);
+    return decryptAes128Ecb(key, t.gw.of("upload")[0]!.raw!);
   };
 
   it("sends a picture the way the official client does: the upload address, the ciphertext to the CDN, then the caption and an image item", async () => {

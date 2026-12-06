@@ -12,9 +12,10 @@ import { parseArgs } from "node:util";
  *   eta-daemon run                           serve the primary (the default)
  *   eta-daemon install-service               run at login as a systemd user unit or launchd agent
  *   eta-daemon uninstall-service
- *   eta-daemon version                       print the build
+ *   eta-daemon version | --version           print the build
+ *   eta-daemon --help                        print this
  *
- * One file once built (`bun build --compile`): the sessions, their journals and the one
+ * One file once built (JS bundle + Xmas.JS XMASPKG): the sessions, their journals and the one
  * credential live in `$HOME/.eta/daemon`. There is no web, no database and no provider
  * configuration here: models and product tools are the primary's.
  *
@@ -40,25 +41,63 @@ import { serviceManager } from "./service-manager";
 import { RESTART_EXIT, settleUpgrade, upgrade } from "./upgrade";
 import { VERSION } from "./version";
 
+const RUNTIME_BINS = new Set(["bun", "node", "xmas"]);
+
+function isCompiledBinary(execPath: string = process.execPath): boolean {
+  const name = basename(execPath.replaceAll("\\", "/")).toLowerCase();
+  const bin = name.endsWith(".exe") ? name.slice(0, -4) : name;
+  return !RUNTIME_BINS.has(bin);
+}
+
+/**
+ * In Xmas.JS `XMASPKG` mode `pack.rs` runs `main.js` without inserting `"main.js"` at `argv[1]`,
+ * so user CLI flags start at `argv[1]` instead of `argv[2]`.
+ */
+function cliArgs(): string[] {
+  if (!isCompiledBinary()) return process.argv.slice(2);
+  const first = process.argv[1];
+  if (first === undefined) return [];
+  if (
+    first === import.meta.filename ||
+    resolve(first) === resolve(import.meta.filename)
+  ) {
+    return process.argv.slice(2);
+  }
+  return process.argv.slice(1);
+}
+
+const USAGE = `Usage:
+  eta-daemon setup <primary-url> <code> [--no-wait]   trade an install code for a place on the primary
+  eta-daemon run                                     serve the primary (the default)
+  eta-daemon install-service                         run at login as a user service
+  eta-daemon uninstall-service                       remove the user service
+  eta-daemon version | --version                     print the build
+  eta-daemon --help                                  print this`;
+
+const argv = cliArgs();
+
 // Handle `mcp-bridge` before parseArgs and legacyDir checks so a compiled daemon binary always
 // serves stdio ↔ HTTP MCP bridging regardless of dataDir state.
-if (process.argv[2] === "mcp-bridge") {
+if (argv[0] === "mcp-bridge") {
   const controller = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const)
     process.on(signal, () => controller.abort(signal));
   process.exit(
     await runMcpBridge({
-      args: process.argv.slice(3),
+      args: argv.slice(1),
       signal: controller.signal,
     }),
   );
 }
 
 const { positionals, values } = parseArgs({
+  args: argv,
   options: {
     // `setup` returns once registered instead of waiting for the approval: the service that is
     // installed next waits instead (the primary's one-step install does this).
     "no-wait": { type: "boolean", default: false },
+    version: { type: "boolean", default: false },
+    help: { type: "boolean", short: "h", default: false },
   },
   allowPositionals: true,
   strict: true,
@@ -67,8 +106,13 @@ const dataDir = resolve(defaultDataDir());
 const legacyDir = resolve(legacyDataDir());
 const [command = "run", ...rest] = positionals;
 
+if (values.help === true) {
+  console.log(USAGE);
+  process.exit(0);
+}
+
 // What an upgrade runs to see that a new build starts: nothing else is touched.
-if (command === "version") {
+if (values.version === true || command === "version") {
   console.log(VERSION);
   process.exit(0);
 }
@@ -94,11 +138,10 @@ if (existsSync(legacyDir) && !existsSync(dataDir)) {
 
 /** How this process was started, for a service that has to start it again. */
 function selfCommand(): ServiceCommand {
-  // A compiled binary is its own program; run from source it is bun and a script.
-  const compiled = !basename(process.execPath).startsWith("bun");
-  return compiled
+  // A compiled binary is its own program; run from source it is the runtime and a script.
+  return isCompiledBinary()
     ? { program: process.execPath, args: [] }
-    : { program: process.execPath, args: [Bun.main] };
+    : { program: process.execPath, args: [import.meta.filename] };
 }
 
 async function setup(): Promise<void> {
@@ -219,10 +262,9 @@ switch (command) {
   case "install-service": {
     const command = selfCommand();
     try {
-      const definition = await serviceManager({
-        ...DAEMON_UNIT,
-        env: installedEnv(),
-      }).install(command);
+      const definition = await (
+        await serviceManager({ ...DAEMON_UNIT, env: installedEnv() })
+      ).install(command);
       console.log(`Installed ${definition.name} (${definition.path}).`);
     } catch (error) {
       if (process.platform !== "linux") throw error;
@@ -241,9 +283,9 @@ switch (command) {
     break;
   }
   case "uninstall-service": {
-    const definition = await serviceManager(DAEMON_UNIT).uninstall(
-      selfCommand(),
-    );
+    const definition = await (
+      await serviceManager(DAEMON_UNIT)
+    ).uninstall(selfCommand());
     console.log(`Removed ${definition.name}.`);
     break;
   }

@@ -1,6 +1,6 @@
 import type { SearchWorld } from "./support/search-world";
-import { Database, SQLiteError } from "bun:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Database, SQLiteError } from "xmas:sqlite";
+import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import { isCorrupt, isPossiblyDamaged } from "../src/search/corruption";
 import { fold } from "../src/search/fold";
 import { queryTerms } from "../src/search/tokens";

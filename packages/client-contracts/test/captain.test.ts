@@ -1,5 +1,5 @@
 import type { MessageView } from "../src/index";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import {
   captainOutcomeOperationId,
   captainProposalOf,
@@ -217,7 +217,6 @@ describe("a proposal card's row", () => {
     ])
       expect(
         captainProposalOf(message({ kind: "system", data })),
-        JSON.stringify(data),
       ).toBeUndefined();
   });
 });

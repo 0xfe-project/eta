@@ -4,15 +4,21 @@
  * way a crash would. A stop request reaches the host itself: SIGTERM is passed on, and on
  * Windows the host reads the stop pipe named in the environment it inherits.
  */
+import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import process from "node:process";
 
 const [command = "", ...args] = process.argv.slice(2);
-const child = Bun.spawn([command, ...args], {
+const child = spawn(command, args, {
   stdio: ["ignore", "inherit", "inherit"],
   env: process.env,
 });
-writeFileSync(process.env.RECORD_PID_FILE ?? "", String(child.pid));
+writeFileSync(process.env.RECORD_PID_FILE ?? "", String(child.pid ?? ""));
 for (const signal of ["SIGTERM", "SIGINT"] as const)
   process.on(signal, () => child.kill(signal));
-process.exit(await child.exited);
+child.once("exit", (code: number | null, signal: string | null) => {
+  process.exit(code ?? (signal ? 1 : 0));
+});
+child.once("error", () => {
+  process.exit(1);
+});

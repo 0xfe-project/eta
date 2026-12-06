@@ -21,7 +21,7 @@ import { stateDiff } from "@eta/client-wire-proto";
 import { MemoryStorage } from "@eta/core/storage";
 import { fakeModels } from "@eta/core/testing";
 import { openSession } from "@eta/harness";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 
 /** Read one section with its type, admitting that it may be absent. */
 const stateSection = <K extends keyof SessionViewSections>(

@@ -7,8 +7,10 @@
  * A build from before that subcommand takes `running` for an argument of the run, which its
  * strict flag parsing refuses: it exits non-zero without starting, and the answer is `unknown`.
  */
-import type { Subprocess } from "bun";
+import type { ChildProcess } from "node:child_process";
+import type { ProcessEnv } from "node:process";
 import type { HostProgram } from "./types";
+import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { normalizeAddress } from "./address";
 import { collect, sleep } from "./output";
@@ -79,23 +81,38 @@ export function parseRunning(stdout: string): RunningAnswer {
  */
 export async function askRunning(options: {
   program: HostProgram;
-  env: NodeJS.ProcessEnv;
+  env: ProcessEnv;
   timeoutMs: number;
   /** Aborting kills the command, and the answer is unknown. */
   signal?: AbortSignal;
 }): Promise<RunningAnswer> {
-  let child: Subprocess<"ignore", "pipe", "ignore">;
+  let child: ChildProcess;
   try {
-    child = Bun.spawn(
-      [options.program.command, ...options.program.args, "running"],
-      { stdin: "ignore", stdout: "pipe", stderr: "ignore", env: options.env },
+    child = spawn(
+      options.program.command,
+      [...options.program.args, "running"],
+      { stdio: ["ignore", "pipe", "ignore"], env: options.env },
     );
+    child.stdin?.end();
+    child.stderr?.resume();
   } catch (error) {
     return {
       result: "unknown",
       detail: error instanceof Error ? error.message : String(error),
     };
   }
+  const exited = new Promise<{ code: number | null; error?: Error }>(
+    (resolve) => {
+      let settled = false;
+      const finish = (result: { code: number | null; error?: Error }) => {
+        if (settled) return;
+        settled = true;
+        resolve(result);
+      };
+      child.once("exit", (code: number | null) => finish({ code }));
+      child.once("error", (error: Error) => finish({ code: null, error }));
+    },
+  );
   let stdout = "";
   const drained = collect(child.stdout, (text) => {
     stdout += text;
@@ -113,13 +130,16 @@ export async function askRunning(options: {
     options.timeoutMs,
     `no answer within ${options.timeoutMs} ms`,
   );
-  const code = await child.exited;
+  const exit = await exited;
   clearTimeout(timer);
   options.signal?.removeEventListener("abort", onAbort);
   await Promise.race([drained, sleep(DRAIN_AFTER_EXIT_MS)]);
+  if (exit.error !== undefined) {
+    return { result: "unknown", detail: exit.error.message };
+  }
   if (cut !== undefined) return { result: "unknown", detail: cut };
-  if (code !== 0)
-    return { result: "unknown", detail: `exited with ${String(code)}` };
+  if (exit.code !== 0)
+    return { result: "unknown", detail: `exited with ${String(exit.code)}` };
   return parseRunning(stdout);
 }
 
