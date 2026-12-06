@@ -60,6 +60,17 @@ export function languageForPath(path: string): string {
   return LANGUAGES[name.slice(dot + 1)] ?? "";
 }
 
+/** The extensions whose preview offers a rendered view beside the source. */
+const MARKDOWN_EXTENSIONS = new Set(["md", "markdown"]);
+
+/** True when the preview of `path` may be rendered as Markdown (`readme.md`). */
+export function isMarkdownPath(path: string): boolean {
+  const name = (path.split("/").pop() ?? path).toLowerCase();
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return false;
+  return MARKDOWN_EXTENSIONS.has(name.slice(dot + 1));
+}
+
 /** Wrap `code` in a Markdown code fence longer than any backtick run inside it. */
 export function fencedCode(code: string, language: string): string {
   const longest = Math.max(

@@ -4,10 +4,17 @@
  */
 import type { ProjectResults } from "@eta/client-contracts";
 import { Buffer } from "node:buffer";
-import { mkdir, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  realpath,
+  symlink,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { MAX_PREVIEW_BYTES } from "../src/projects/files";
+import { MAX_PATH_IMAGE_BYTES, MAX_PREVIEW_BYTES } from "../src/projects/files";
 import { tempDir } from "./support/host";
 import { remoteWorld } from "./support/remote";
 import { world } from "./support/world";
@@ -318,6 +325,147 @@ describe("projects.readFile", () => {
       text: "export const ok = true;\n",
       size: 24,
       truncated: false,
+    });
+  });
+});
+
+const readPath = async (
+  w: {
+    client: { call: (t: string, a: string, args: unknown) => Promise<unknown> };
+  },
+  path: string,
+  projectId?: string,
+) =>
+  (await w.client.call("projects", "readPath", {
+    path,
+    ...(projectId === undefined ? {} : { projectId }),
+  })) as ProjectResults["readPath"];
+
+/** One transparent pixel. */
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  "base64",
+);
+
+describe("projects.readPath", () => {
+  it("reads any path on the project's machine: relative to the project, absolute, outside it", async () => {
+    const dir = await tempDir("eta-path-");
+    const outside = await tempDir("eta-path-outside-");
+    await mkdir(join(dir, "src"), { recursive: true });
+    await writeFile(join(dir, "src", "app.ts"), "export {};\n");
+    await writeFile(join(outside, "notes.md"), "# far away\n");
+    const w = await world();
+    const project = await w.project({ path: dir });
+    const real = await realpath(dir);
+
+    const relative = await readPath(w, "./src/app.ts", project.id);
+    expect(relative).toMatchObject({
+      kind: "text",
+      path: join(real, "src", "app.ts"),
+      text: "export {};\n",
+      machine: { name: expect.any(String) },
+    });
+    expect(await readPath(w, "src/app.ts", project.id)).toEqual(relative);
+
+    const far = await readPath(w, join(outside, "notes.md"), project.id);
+    expect(far).toMatchObject({
+      kind: "text",
+      path: join(await realpath(outside), "notes.md"),
+      text: "# far away\n",
+    });
+    // Without a project, the primary reads it all the same.
+    expect(await readPath(w, join(outside, "notes.md"))).toMatchObject({
+      kind: "text",
+      text: "# far away\n",
+    });
+  });
+
+  it("lists a directory with absolute entry paths, and `~` is the machine's home", async () => {
+    const dir = await tempDir("eta-path-dir-");
+    await mkdir(join(dir, "sub"), { recursive: true });
+    await writeFile(join(dir, "a.txt"), "a");
+    const w = await world();
+    const project = await w.project({ path: dir });
+    const real = await realpath(dir);
+
+    const listed = await readPath(w, ".", project.id);
+    expect(listed).toMatchObject({
+      kind: "directory",
+      path: real,
+      entries: [
+        { name: "sub", kind: "directory", path: join(real, "sub") },
+        { name: "a.txt", kind: "file", path: join(real, "a.txt") },
+      ],
+      truncated: false,
+    });
+    expect(await readPath(w, "~", project.id)).toMatchObject({
+      kind: "directory",
+      path: await realpath(homedir()),
+    });
+  });
+
+  it("names the machine and the path when it cannot read one", async () => {
+    const dir = await tempDir("eta-path-missing-");
+    const w = await world();
+    const project = await w.project({ path: dir });
+    const machine = (await readPath(w, ".", project.id)).machine.name;
+    await expect(readPath(w, "nope.md", project.id)).rejects.toThrow(
+      `no such file or directory on ${machine}: nope.md`,
+    );
+    await expect(readPath(w, "", project.id)).rejects.toThrow(/needs path/);
+  });
+
+  it("sends an image whole up to 20 MiB, past the text preview's window, and a larger one without its bytes", async () => {
+    const dir = await tempDir("eta-path-picture-");
+    await mkdir(join(dir, "shots"), { recursive: true });
+    await writeFile(join(dir, "shots", "a.png"), PNG);
+    // Over the text preview's window, under the image cap: still whole.
+    const big = Buffer.alloc(MAX_PREVIEW_BYTES + 10, 7);
+    PNG.copy(big);
+    await writeFile(join(dir, "big.png"), big);
+    // Larger than the cap, without writing 20 MB: only its size is read.
+    await writeFile(join(dir, "huge.png"), PNG);
+    await truncate(join(dir, "huge.png"), MAX_PATH_IMAGE_BYTES + 1);
+    const w = await world();
+    const project = await w.project({ path: dir });
+    const real = await realpath(dir);
+
+    expect(await readPath(w, "./shots/a.png", project.id)).toMatchObject({
+      kind: "image",
+      path: join(real, "shots", "a.png"),
+      mime: "image/png",
+      size: PNG.byteLength,
+      data: PNG.toString("base64"),
+    });
+    const whole = await readPath(w, "big.png", project.id);
+    expect(whole.kind === "image" && whole.data).toBe(big.toString("base64"));
+    const huge = await readPath(w, "huge.png", project.id);
+    expect(huge).toMatchObject({
+      kind: "image",
+      size: MAX_PATH_IMAGE_BYTES + 1,
+    });
+    expect("data" in huge).toBe(false);
+    await expect(readPath(w, "gone.png", project.id)).rejects.toThrow(
+      /no such file or directory on .+: gone\.png/,
+    );
+  });
+
+  it("reads the daemon's files for a project on a daemon", async () => {
+    const r = await remoteWorld();
+    await writeFile(join(r.dir, "which.txt"), "the daemon's\n");
+    await writeFile(join(r.dir, "a.png"), PNG);
+    const sent = r.traffic.in.length + r.traffic.out.length;
+    const read = await readPath(r, "which.txt", r.remoteProject.id);
+    expect(read).toMatchObject({
+      kind: "text",
+      text: "the daemon's\n",
+      machine: { id: r.daemon.machineId },
+    });
+    // It went over the link: the daemon ran it.
+    expect(r.traffic.in.length + r.traffic.out.length).toBeGreaterThan(sent);
+    expect(await readPath(r, "a.png", r.remoteProject.id)).toMatchObject({
+      kind: "image",
+      data: PNG.toString("base64"),
     });
   });
 });

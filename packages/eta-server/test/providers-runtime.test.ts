@@ -35,6 +35,76 @@ function localProvider(
 }
 
 describe("building the model layer", () => {
+  it("sends OpenRouter Claude cache markers even when the provider has a custom id", async () => {
+    const { models } = await buildModels([
+      localProvider({
+        id: "my-router",
+        kind: "openrouter",
+        baseUrl: "https://openrouter.ai/api/v1",
+        models: [{ id: "anthropic/test" }, { id: "openai/test" }],
+      }),
+      localProvider({
+        id: "custom-router",
+        kind: "openrouter",
+        baseUrl: "https://openrouter.ai.example.test/v1",
+        models: [{ id: "anthropic/test" }],
+      }),
+    ]);
+    const sent: {
+      messages: { role: string; content: unknown }[];
+      tools: { cache_control?: unknown }[];
+    }[] = [];
+    const fakeFetch = (async (_input: unknown, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return Response.json({ error: { message: "stop" } }, { status: 400 });
+    }) as unknown as typeof fetch;
+    const context = {
+      systemPrompt: "stable prompt",
+      messages: [{ role: "user" as const, content: "hello", timestamp: 0 }],
+      tools: [
+        { name: "read", description: "read", parameters: { type: "object" } },
+      ],
+    };
+    for (const [provider, id, cacheRetention] of [
+      ["my-router", "anthropic/test", "short"],
+      ["my-router", "anthropic/test", "none"],
+      ["my-router", "openai/test", "short"],
+      ["custom-router", "anthropic/test", "short"],
+    ] as const) {
+      await models!.completeSimple(models!.getModel(provider, id)!, context, {
+        fetch: fakeFetch,
+        cacheRetention,
+        maxRetries: 0,
+      });
+    }
+    expect(sent).toHaveLength(4);
+    expect(sent[0]?.messages).toEqual([
+      {
+        role: "system",
+        content: [
+          {
+            type: "text",
+            text: "stable prompt",
+            cache_control: { type: "ephemeral" },
+          },
+        ],
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: "hello",
+            cache_control: { type: "ephemeral" },
+          },
+        ],
+      },
+    ]);
+    expect(sent[0]?.tools[0]?.cache_control).toEqual({ type: "ephemeral" });
+    for (const request of sent.slice(1))
+      expect(JSON.stringify(request)).not.toContain('"cache_control"');
+  });
+
   it("sends a manually configured unknown ID and reports the upstream rejection", async () => {
     const requests: unknown[] = [];
     const endpoint = Bun.serve({

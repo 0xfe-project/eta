@@ -7,6 +7,7 @@ import type { TranscriptItem } from "./contract";
 import type { Feed } from "./feed/store";
 import type { OutgoingMessage } from "./send";
 import type { TranscriptMode } from "./transcript/transcript";
+import { isAgentNotice } from "@eta/client-contracts";
 import { Box, Text, useBoxMetrics } from "ink";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
@@ -132,7 +133,13 @@ function LoadedConversation({ feed, active }: { feed: Feed; active: boolean }) {
     },
     unfolded,
   );
-  const below = useBelowTranscript(items, drawn?.items, held, replying);
+  // A notice the host queued for an agent (a proposal's outcome, a review prompt) waits unseen:
+  // it is context for the agent's next turn, not a message anybody sent.
+  const queued = useMemo(
+    () => held.filter((message) => !isAgentNotice(message)),
+    [held],
+  );
+  const below = useBelowTranscript(items, drawn?.items, queued, replying);
 
   const { scroll, search } = ui;
   const transcriptUi = useMemo(

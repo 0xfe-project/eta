@@ -10,12 +10,13 @@ import type { ConversationSummary } from "@eta/client-contracts";
 import type { AgentStore } from "../agents/store";
 import type { MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
+import type { SearchService } from "../search/service";
 import type { AttachmentStore } from "./attachments";
 import type { Engine } from "./engine";
 import type { ConversationPolicies } from "./policy";
 import type { ConversationRecord, ConversationStore } from "./store";
 import type { ConversationTargets } from "./targets";
-import type { Timeline } from "./timeline";
+import type { HistoryAnchor, Timeline } from "./timeline";
 import { checkExternalAgentProject } from "../agents/bounds";
 import { Args, productPlugin, publish } from "../wire";
 import { createGroup, groupNamed } from "./groups";
@@ -32,6 +33,7 @@ export interface ConversationsDeps {
   engine: Engine;
   attachments: AttachmentStore;
   targets: ConversationTargets;
+  search: SearchService;
   changed: (conversations?: readonly string[] | "all") => void;
   created: (conversationId: string) => void;
 }
@@ -39,6 +41,23 @@ export interface ConversationsDeps {
 /** The rows `history` returns when a client does not say how many. */
 const PAGE = 50;
 const MAX_PAGE = 200;
+
+function historyAnchor(args: Args): HistoryAnchor {
+  const beforeSeq = args.optionalInteger("beforeSeq");
+  const aroundSeq = args.optionalInteger("aroundSeq");
+  const afterSeq = args.optionalInteger("afterSeq");
+  const given = [beforeSeq, aroundSeq, afterSeq].filter(
+    (seq) => seq !== undefined,
+  );
+  if (given.length > 1)
+    throw new Error(
+      "conversations.history takes at most one of beforeSeq, aroundSeq, afterSeq",
+    );
+  if (aroundSeq !== undefined) return { kind: "around", seq: aroundSeq };
+  if (afterSeq !== undefined) return { kind: "after", seq: afterSeq };
+  if (beforeSeq !== undefined) return { kind: "before", seq: beforeSeq };
+  return { kind: "newest" };
+}
 
 export function conversationsPlugin(
   deps: ConversationsDeps,
@@ -328,12 +347,26 @@ export function conversationsPlugin(
             1,
             Math.min(MAX_PAGE, args.optionalInteger("limit") ?? PAGE),
           );
-          const page = timeline.page(
-            id,
-            args.optionalInteger("beforeSeq"),
-            limit,
-          );
+          const page = timeline.history(id, historyAnchor(args), limit);
           return { result: { conversationId: id, ...page } };
+        }),
+
+        wire.handle("conversations", "search", (call) => {
+          const args = new Args(call);
+          const query = args.optionalString("query");
+          if (query === undefined)
+            throw new Error("conversations.search needs query");
+          const cursor = args.optionalString("cursor");
+          const limit = args.optionalInteger("limit");
+          const snippetBefore = args.optionalInteger("snippetBefore");
+          return {
+            result: deps.search.search({
+              query,
+              ...(cursor === undefined ? {} : { cursor }),
+              ...(limit === undefined ? {} : { limit }),
+              ...(snippetBefore === undefined ? {} : { snippetBefore }),
+            }),
+          };
         }),
       ];
       return () => {

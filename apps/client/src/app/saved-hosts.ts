@@ -12,6 +12,8 @@ export interface SavedHost extends HostAddress {
   name?: string;
   /** Epoch milliseconds when this host was last connected (or migrated). */
   lastConnectedAt: number;
+  /** The host's build as its last `hello` said; omitted until a host has said one. */
+  version?: string;
 }
 
 export interface HostStorage {
@@ -36,6 +38,12 @@ function normalizeName(value: unknown): string | undefined {
 }
 
 function normalizeToken(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed || undefined;
+}
+
+function normalizeVersion(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   return trimmed || undefined;
@@ -121,6 +129,9 @@ function sortAndDedup(entries: readonly SavedHost[]): SavedHost[] {
       ...(entry.local === true ? { local: true } : {}),
       ...(normalizeName(entry.name) ? { name: normalizeName(entry.name) } : {}),
       lastConnectedAt: normalizeTimestamp(entry.lastConnectedAt),
+      ...(normalizeVersion(entry.version)
+        ? { version: normalizeVersion(entry.version) }
+        : {}),
     };
     const existing = byOrigin.get(origin);
     if (!existing) {
@@ -133,9 +144,11 @@ function sortAndDedup(entries: readonly SavedHost[]): SavedHost[] {
         : existing;
     const older = newer === normalized ? existing : normalized;
     const name = newer.name ?? older.name;
+    const version = newer.version ?? older.version;
     byOrigin.set(origin, {
       ...newer,
       ...(name ? { name } : {}),
+      ...(version ? { version } : {}),
     });
   }
   return [...byOrigin.values()].sort(
@@ -182,12 +195,14 @@ export function parseSavedHosts(raw: string | null | undefined): SavedHost[] {
     if (!origin) continue;
     const token = normalizeToken(item.token);
     const name = normalizeName(item.name);
+    const version = normalizeVersion(item.version);
     entries.push({
       origin,
       ...(token ? { token } : {}),
       ...(item.local === true ? { local: true } : {}),
       ...(name ? { name } : {}),
       lastConnectedAt: normalizeTimestamp(item.lastConnectedAt),
+      ...(version ? { version } : {}),
     });
   }
   return sortAndDedup(entries);
@@ -235,12 +250,14 @@ export function upsertSavedHost(
       ? normalizeName(options.name)
       : normalizeName(existing?.name);
   const token = normalizeToken(address.token);
+  const version = normalizeVersion(existing?.version);
   const updated: SavedHost = {
     origin,
     ...(token ? { token } : {}),
     ...(address.local === true ? { local: true } : {}),
     ...(name ? { name } : {}),
     lastConnectedAt: normalizeTimestamp(options?.now ?? Date.now()),
+    ...(version ? { version } : {}),
   };
   const rest = hosts.filter((item) => !matches(item));
   return sortAndDedup([updated, ...rest]);
@@ -263,6 +280,24 @@ export function renameSavedHost(
   );
 }
 
+/** Records the build a saved host reported; a host that is not saved stays unsaved. */
+export function noteSavedHostVersion(
+  hosts: readonly SavedHost[],
+  origin: string,
+  version: string,
+): SavedHost[] {
+  const target = normalizeHostOrigin(origin);
+  const next = normalizeVersion(version);
+  if (!target || !next) return sortAndDedup(hosts);
+  return sortAndDedup(
+    hosts.map((item) =>
+      normalizeHostOrigin(item.origin) === target
+        ? { ...item, version: next }
+        : item,
+    ),
+  );
+}
+
 export function removeSavedHost(
   hosts: readonly SavedHost[],
   origin: string,
@@ -280,6 +315,7 @@ export interface SavedHostsStore {
   load: () => Promise<HostAddress | null>;
   remember: (address: HostAddress, options?: { name?: string }) => SavedHost[];
   rename: (origin: string, name: string) => SavedHost[];
+  noteVersion: (origin: string, version: string) => SavedHost[];
   remove: (origin: string) => SavedHost[];
   displayName: (origin: string | null | undefined) => string;
 }
@@ -390,6 +426,20 @@ export function createSavedHosts(options?: {
     return next;
   }
 
+  function noteVersion(origin: string, version: string): SavedHost[] {
+    const current = untracked(hosts);
+    const target = normalizeHostOrigin(origin);
+    if (
+      current.some((item) => item.origin === target && item.version === version)
+    )
+      return current;
+    dirty = true;
+    const next = noteSavedHostVersion(current, origin, version);
+    hosts.set(next);
+    persistList(next);
+    return next;
+  }
+
   function remove(origin: string): SavedHost[] {
     const normalized = normalizeHostOrigin(origin);
     if (!normalized) return untracked(hosts);
@@ -417,6 +467,7 @@ export function createSavedHosts(options?: {
     load,
     remember,
     rename,
+    noteVersion,
     remove,
     displayName,
   };
@@ -428,6 +479,7 @@ const emptyStore: SavedHostsStore = {
   load: async () => null,
   remember: () => [],
   rename: () => [],
+  noteVersion: () => [],
   remove: () => [],
   displayName: (origin) => (origin ? hostOriginLabel(origin) : ""),
 };

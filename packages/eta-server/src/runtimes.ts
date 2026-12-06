@@ -113,6 +113,13 @@ export interface RuntimeListing {
   list: (fresh?: boolean) => Promise<AgentRuntimeInfo[]>;
   /** A runtime's sign-in and plan usage; undefined when the runtime is not this set's. */
   account?: (runtime: string) => Promise<AgentRuntimeAccount | undefined>;
+  /**
+   * Only a runtime's plan usage, with its own read-only usage query (no sign-in status query):
+   * undefined when the runtime is not this set's, null when it has no usage query.
+   */
+  usage?: (
+    runtime: string,
+  ) => Promise<AgentRuntimeAccount["usage"] | null | undefined>;
 }
 
 /** Runtimes that can also say what they are: what a host and a daemon are given. */
@@ -151,6 +158,13 @@ export function composeRuntimes(
         for (const part of parts) {
           const account = await part.catalog?.account?.(runtime);
           if (account !== undefined) return account;
+        }
+        return undefined;
+      },
+      usage: async (runtime) => {
+        for (const part of parts) {
+          const usage = await part.catalog?.usage?.(runtime);
+          if (usage !== undefined) return usage;
         }
         return undefined;
       },

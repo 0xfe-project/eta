@@ -1,6 +1,6 @@
 import type { Layout } from "../../components";
 import type { HostAddress } from "../../services/host";
-import type { ConnectionFailure } from "./diagnostics";
+import type { ConnectionFailure, Diagnosis } from "./diagnostics";
 import { parseConnectLink } from "@eta/client-contracts/connect-link";
 import { cleanup, effect, platform, signal, View } from "nsh";
 import {
@@ -100,6 +100,8 @@ export function Connection(props: {
   const databaseKind = signal<string | undefined>(undefined);
   const databaseProgram = signal<string | undefined>(undefined);
   const databaseArgv = signal<readonly string[] | undefined>(undefined);
+  /** The host that stopped is on another computer, and said so itself. */
+  const databaseRemote = signal(false);
   const problem = signal<ConnectionFailure | undefined>(
     host.paused() && !props.choosingHost ? "lost" : undefined,
   );
@@ -115,7 +117,8 @@ export function Connection(props: {
   const tablet = () => !phone() && !desktop();
   const remoteFailure = () =>
     !desktop() &&
-    ["token", "address", "not-eta", "unknown"].includes(problem() ?? "");
+    (["token", "address", "not-eta", "unknown"].includes(problem() ?? "") ||
+      (problem() === "database" && databaseRemote()));
   /** A 401 to an attempt that carried no token is a missing token, not a wrong one. */
   const remoteMessage = () => {
     const next = problem();
@@ -127,8 +130,15 @@ export function Connection(props: {
           : "address"
     ];
   };
-  const remoteTitle = () => uiText(remoteMessage()[0]);
-  const remoteReason = () => uiText(remoteMessage()[1]);
+  const remoteDatabase = () => problem() === "database" && databaseRemote();
+  const remoteTitle = () =>
+    remoteDatabase()
+      ? uiText("connectRemoteDatabase")
+      : uiText(remoteMessage()[0]);
+  const remoteReason = () =>
+    remoteDatabase()
+      ? databaseMessage(databaseKind())[1]!
+      : uiText(remoteMessage()[1]);
   const scanNotice = () =>
     scanFailure() === "invalid"
       ? uiText("connectNotAConnectCode")
@@ -143,7 +153,10 @@ export function Connection(props: {
   const busy = () => connecting() || localBusy();
   const failure = () => {
     const next = problem();
-    if (next === "database") return databaseMessage(databaseKind());
+    if (next === "database")
+      return databaseRemote()
+        ? [uiText("connectRemoteDatabase"), databaseMessage(databaseKind())[1]!]
+        : databaseMessage(databaseKind());
     return next && next !== "token"
       ? failureText[next].map((key) => uiText(key))
       : undefined;
@@ -161,30 +174,33 @@ export function Connection(props: {
     const next = host.address();
     if (host.failures() !== 1 || !next || host.hasConnected()) return;
     const revision = ++generation;
-    void diagnose(next).then(({ failure, detail: answer }) => {
+    void diagnose(next).then((diagnosis) => {
       if (
         revision !== generation ||
         host.address() !== next ||
         host.hasConnected()
       )
         return;
-      attempt.set(next);
-      detail.set(answer);
-      problem.set(failure);
-      if (failure === "token") host.start(null);
+      show(next, diagnosis);
+      if (diagnosis.failure === "token") host.start(null);
     });
   });
 
+  // A host that went away, or one that stopped at its database, is asked again until it is back.
   effect(() => {
     const address = attempt();
-    if (problem() !== "lost" || !address) return;
+    const waitingFor = problem();
+    if ((waitingFor !== "lost" && !remoteDatabase()) || !address) return;
     let waiting = false;
     const timer = setInterval(() => {
       if (waiting) return;
       waiting = true;
       void diagnose(address)
-        .then(({ failure }) => {
-          if (failure !== "address" && problem() === "lost") begin(address);
+        .then((diagnosis) => {
+          if (problem() !== waitingFor || diagnosis.failure === "address")
+            return;
+          if (diagnosis.failure !== "database") begin(address);
+          else if (waitingFor === "lost") show(address, diagnosis);
         })
         .finally(() => {
           waiting = false;
@@ -192,6 +208,20 @@ export function Connection(props: {
     }, 5000);
     cleanup(() => clearInterval(timer));
   });
+
+  /** What a failed attempt at a host on an address turned out to be. */
+  function show(address: HostAddress, diagnosis: Diagnosis) {
+    attempt.set(address);
+    detail.set(diagnosis.detail);
+    databaseRemote.set(diagnosis.database !== undefined);
+    if (diagnosis.database !== undefined) {
+      databaseKind.set(diagnosis.database.kind);
+      // On its computer the host is `eta-host`, when it did not say more.
+      databaseProgram.set(diagnosis.database.program ?? "eta-host");
+      databaseArgv.set(undefined);
+    }
+    problem.set(diagnosis.failure);
+  }
 
   function begin(address: HostAddress) {
     generation++;
@@ -222,6 +252,7 @@ export function Connection(props: {
     host.start(null);
     error.set("");
     problem.set(undefined);
+    databaseRemote.set(false);
     starting.set(true);
     try {
       begin({ ...(await startLocalHost()), local: true });
@@ -280,7 +311,8 @@ export function Connection(props: {
   }
 
   function retryConnection() {
-    if (
+    if (remoteDatabase() && attempt()) begin(attempt()!);
+    else if (
       ["local", "offline", "checksum", "database"].includes(problem() ?? "") ||
       attempt()?.local
     )
@@ -389,6 +421,7 @@ export function Connection(props: {
             error={error() || detail()}
             program={databaseProgram()}
             argv={databaseArgv()}
+            remote={databaseRemote()}
             lastOnline={host.lastOnline()}
             onRetry={retryConnection}
             onChange={

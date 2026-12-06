@@ -57,10 +57,18 @@ export function useLoadState(options: {
       return "unsupported";
     if (names().some((name) => name !== undefined && state.missing[name]))
       return "missing";
-    if (host.disconnected() || host.paused()) return "offline";
+    if (
+      host.disconnected() ||
+      host.paused() ||
+      (late() && state.status !== "open")
+    )
+      return "offline";
     if (late()) return "slow";
     return undefined;
   };
+  effect(() => {
+    if (failure() === "offline") host.noteBlocked();
+  });
   // Once a skeleton appeared it stays its least time, whatever came (#380).
   const over = settled(() => here() || !!failure());
   const status = () =>
@@ -68,14 +76,28 @@ export function useLoadState(options: {
 
   // Patience runs while it is loading, from when it started to.
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let activeKey: string | undefined;
   const key = () => names().join("|");
   effect(() => {
-    key();
-    const waiting = !here() && !host.disconnected();
+    const nextKey = key();
+    const waiting = !here() && !host.disconnected() && !host.paused();
+    if (!waiting) {
+      activeKey = nextKey;
+      clearTimeout(timer);
+      timer = undefined;
+      untracked(() => late.set(false));
+      return;
+    }
+    if (nextKey === activeKey && (timer !== undefined || untracked(late)))
+      return;
+    activeKey = nextKey;
     clearTimeout(timer);
     timer = undefined;
     untracked(() => late.set(false));
-    if (waiting) timer = setTimeout(() => late.set(true), LOAD_PATIENCE_MS);
+    timer = setTimeout(() => {
+      timer = undefined;
+      late.set(true);
+    }, LOAD_PATIENCE_MS);
   });
   // A retry is over when it landed or failed again.
   let settle: ReturnType<typeof setTimeout> | undefined;
@@ -96,11 +118,15 @@ export function useLoadState(options: {
     failure,
     retrying,
     retry() {
+      activeKey = untracked(key);
       retrying.set(true);
       late.set(false);
       clearTimeout(timer);
       clearTimeout(settle);
-      timer = setTimeout(() => late.set(true), LOAD_PATIENCE_MS);
+      timer = setTimeout(() => {
+        timer = undefined;
+        late.set(true);
+      }, LOAD_PATIENCE_MS);
       settle = setTimeout(() => retrying.set(false), LOAD_PATIENCE_MS);
       if (host.paused() || failure() === "missing") host.retry();
       else host.wake();

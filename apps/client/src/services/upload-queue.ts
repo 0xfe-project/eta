@@ -5,6 +5,7 @@ import type { useHost } from "./host";
 import { ATTACH_CHUNK_BYTES } from "@eta/client-contracts";
 import { signal } from "nsh";
 import { uiText } from "../i18n";
+import { isConnectionWireError } from "./host";
 import { forgetPicture, rememberPicture } from "./pictures";
 import { problemText } from "./problem-text";
 
@@ -36,14 +37,19 @@ export const conversationUploads = (
   attach: (chunk) =>
     host.call("conversations", "attach", { conversationId, ...chunk }),
   unattach: (attachmentId) =>
-    host.call("conversations", "unattach", { conversationId, attachmentId }),
+    host.call(
+      "conversations",
+      "unattach",
+      { conversationId, attachmentId },
+      { silent: true },
+    ),
 });
 
 /** A task's comment's files: `tasks.attach`. */
 export const taskUploads = (host: Host, taskId: string): UploadTarget => ({
   attach: (chunk) => host.call("tasks", "attach", { taskId, ...chunk }),
   unattach: (attachmentId) =>
-    host.call("tasks", "unattach", { taskId, attachmentId }),
+    host.call("tasks", "unattach", { taskId, attachmentId }, { silent: true }),
 });
 
 /**
@@ -123,8 +129,10 @@ export function createUploadQueue(
           }
         }
       } catch (error) {
-        if (host.address()?.origin === origin)
+        if (host.address()?.origin === origin) {
+          if (isConnectionWireError(error)) host.noteBlocked();
           await target.unattach(id).catch(() => {});
+        }
         setState(id, {
           state: "failed",
           error: problemText(error),

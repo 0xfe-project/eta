@@ -225,7 +225,6 @@ export function MemberRun(props: {
   const runState = () => {
     const run = props.taskRun;
     if (!run) return undefined;
-    const start = run.startedAt ?? run.createdAt;
     const active =
       run.status === "running" ||
       run.status === "starting" ||
@@ -245,10 +244,10 @@ export function MemberRun(props: {
           ? "runStatusStopped"
           : run.status,
     );
-    if (run.status === "running")
+    if (run.status === "running" && run.startedAt !== null)
       return {
         color,
-        word: `${word} ${runLength(now() - start, true)}`,
+        word: `${word} ${runLength(now() - run.startedAt, true)}`,
         took: "",
       };
     return {

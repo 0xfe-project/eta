@@ -43,6 +43,7 @@ function Fixture() {
       error: "",
     }),
     disconnected: () => false,
+    noteBlocked: () => {},
     paused: () => false,
     section: () => undefined,
     list: () => [],

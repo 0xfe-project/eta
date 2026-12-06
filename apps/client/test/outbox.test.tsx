@@ -144,7 +144,48 @@ test("a message sent while the connection is down goes once it is back", async (
   await app.press("label:Disconnect");
   await send(app, "when you can");
   await app.waitFor("label:Sending: when you can");
+  expect(app.shows("text:Disconnected no")).toBe(true);
   await app.press("label:Reconnect");
   await app.waitUntil(() => !inTranscript(app, "when you can"));
   expect(copies(app, "when you can")).toBe(1);
+});
+
+test("transient connection failure during send retries silently without marking host disconnected", async () => {
+  const app = await fixture();
+  await app.press("label:Fail wire once");
+  await send(app, "transient drop");
+  await app.waitFor("label:Sending: transient drop");
+  expect(app.shows("text:Disconnected no")).toBe(true);
+  await app.clock!.runFor(900);
+  expect(app.shows("text:Disconnected no")).toBe(true);
+  await app.clock!.runFor(200);
+  await app.waitUntil(() => !inTranscript(app, "transient drop"));
+  expect(app.shows("text:Disconnected no")).toBe(true);
+  expect(copies(app, "transient drop")).toBe(1);
+});
+
+test("exhausting outbox retries with a connection WireError marks host disconnected and reconnect clears it", async () => {
+  const app = await fixture();
+  await app.press("label:Fail wire");
+  await send(app, "stuck send");
+  await app.waitFor("text:Send attempts 1");
+  expect(app.shows("text:Disconnected no")).toBe(true);
+
+  await app.waitFor("text:Send attempts 2");
+  expect(app.shows("text:Disconnected no")).toBe(true);
+
+  await app.waitFor("label:Not sent: stuck send");
+  expect(app.shows("text:Disconnected yes")).toBe(true);
+
+  await app.press("label:Heal sends");
+  await app.press("label:Reconnect");
+  expect(app.shows("text:Disconnected no")).toBe(true);
+});
+
+test("server WireError on send fails without marking host disconnected", async () => {
+  const app = await fixture();
+  await app.press("label:Fail server");
+  await send(app, "server refused");
+  await app.waitFor("label:Not sent: server refused");
+  expect(app.shows("text:Disconnected no")).toBe(true);
 });

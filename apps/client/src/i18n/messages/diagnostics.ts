@@ -347,6 +347,16 @@ export const diagnosticsMessages = {
   dataKeep: ["Keep", "保留"],
   dataKeepCount: ["{{count}} backups", "{{count}} 份"],
   dataLimit: ["Total size limit", "总大小上限"],
+  dataCopyTo: ["Also copy to", "另存一份到"],
+  dataCopyToNone: ["A folder's full path", "文件夹的完整路径"],
+  dataCopyToHint: [
+    "A folder on the host's computer, on another disk or one that syncs, for when this disk is lost. It gets the daily backups and the ones you make. The key that seals sign-ins is not copied: after a restore from there, sign in to model services again.",
+    "主机所在电脑上的文件夹，放在另一块盘或会同步的位置，这块盘丢了还能找回。每日备份和你手动做的备份会复制过去。封存登录信息的密钥不会复制：从那里恢复后，需要重新登录模型服务。",
+  ],
+  dataCopyToRefused: [
+    "The host can't use this folder. Give the full path of an existing folder outside its data directory.",
+    "主机用不了这个文件夹。请填写一个已存在、且不在数据目录内的文件夹的完整路径。",
+  ],
   dataNoLimit: ["No limit", "不限"],
   dataSpace: ["Space used", "占用空间"],
   dataMeasure: ["Measure again", "重新计算"],
@@ -419,10 +429,30 @@ export const diagnosticsMessages = {
     "The database was last checked {{at}}",
     "数据库上次检查是 {{at}}",
   ],
+  overviewDatabaseAhead: [
+    "Another version of the host wrote this database",
+    "这个数据库被另一个版本的主机写过",
+  ],
+  overviewDatabaseAheadDetail: [
+    "Migrations this version does not have: {{count}}, the last {{last}}. Use a version that has them.",
+    "当前版本没有的迁移：{{count}} 个，最后一个是 {{last}}。请使用包含它们的版本。",
+  ],
   overviewNoBackups: ["There are no backups", "还没有备份"],
   overviewBackupOld: [
     "The newest backup is from {{at}}",
     "最新的备份是 {{at}} 的",
+  ],
+  overviewBackupFailed: [
+    "The daily backup failed {{at}}",
+    "每日备份在 {{at}} 失败",
+  ],
+  overviewCopyFailed: [
+    "Copying backups to the other folder failed {{at}}",
+    "{{at}} 把备份复制到另一个文件夹失败",
+  ],
+  overviewBackupsDamaged: [
+    "Damaged backups: {{count}}",
+    "已损坏的备份：{{count}} 份",
   ],
   overviewExportFailing: [
     "Sending to the collector fails: {{error}}",

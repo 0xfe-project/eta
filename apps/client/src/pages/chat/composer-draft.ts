@@ -8,8 +8,8 @@ import type { StickyTarget } from "@eta/client-contracts/composer-target";
 import type { Uploads } from "../../components/eta-editor";
 import type { useHost } from "../../services/host";
 import { legacyDraftToDoc } from "@eta/client-contracts/composer-doc";
-import { WireError } from "@eta/client-contracts/wire";
 import { cleanup, computed, effect, signal, Storage } from "nsh";
+import { isConnectionWireError } from "../../services/host";
 import { problemText } from "../../services/problem-text";
 import {
   conversationUploads,
@@ -277,6 +277,7 @@ export async function drainOutbox(
             blocks: message.blocks,
             attachments: message.attachments.map((file) => file.id),
           },
+          { silent: true },
         );
         // Shown where the host put it until its row comes (it may have come already).
         store.landed.update((all) => ({
@@ -295,16 +296,13 @@ export async function drainOutbox(
         setTimeout(() => store.settle([message.id]), LANDED_FOR_MS);
         return;
       } catch (cause) {
-        if (
-          cause instanceof WireError &&
-          cause.code !== "server" &&
-          attempt < 3
-        ) {
+        if (isConnectionWireError(cause) && attempt < 3) {
           await new Promise((resolve) =>
             setTimeout(resolve, 1000 * 2 ** (attempt - 1)),
           );
           continue;
         }
+        if (isConnectionWireError(cause)) host.noteBlocked();
         const failure = problemText(cause);
         edit({
           outgoing: outgoing().map((item) =>

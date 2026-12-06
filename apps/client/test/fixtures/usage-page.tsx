@@ -10,6 +10,7 @@ import type {
   UsageDayBucket,
   UsageProviderSummary,
   UsageQueryArgs,
+  UsageSubscription,
   UsageQueryResult,
   UsageRoutineSummary,
   UsageTotals,
@@ -429,6 +430,10 @@ function Fixture() {
   const empty = params.get("empty") === "1";
   const noQuotas = params.get("noQuotas") === "1";
   const showTrace = params.get("trace") === "1";
+  // `subs=1`: the host reads the CLIs' own subscriptions (#685); `subs=none` reads none, and with
+  // `gateway=none` there is no quota at all: the empty state.
+  const subsMode = params.get("subs");
+  const noGateway = params.get("gateway") === "none";
   const requestedLocale = params.get("locale");
 
   const language = createLanguagePreference();
@@ -647,7 +652,10 @@ function Fixture() {
   host.state.update((state) => ({
     ...state,
     status: "open",
-    ops: ["usage.query", "llm.refresh"],
+    ops:
+      subsMode === null
+        ? ["usage.query", "llm.refresh"]
+        : ["usage.query", "llm.refresh", "usage.subscriptions"],
     targets: {
       ...state.targets,
       agents: { version: 1, revisions: {}, sections: { list: agents } },
@@ -674,7 +682,7 @@ function Fixture() {
         sections: {
           accounts,
           models: [],
-          quota: initialQuotas,
+          quota: noGateway ? [] : initialQuotas,
         },
       },
       usage: {
@@ -700,6 +708,17 @@ function Fixture() {
         `usage.query:${payload.window}:${payload.provider ?? "all"}`,
       ]);
       return computeQueryResult(payload, empty) as T;
+    }
+    if (target === "usage" && action === "subscriptions") {
+      const fresh = (args as { fresh?: boolean } | undefined)?.fresh === true;
+      calls.update((prev) => [
+        ...prev,
+        `usage.subscriptions:${fresh ? "fresh" : "cached"}`,
+      ]);
+      return {
+        subscriptions: subsMode === "1" ? cliSubscriptions(Date.now()) : [],
+        observedAt: null,
+      } as T;
     }
     if (target === "llm" && action === "refresh") {
       calls.update((prev) => [...prev, "llm.refresh"]);
@@ -778,6 +797,70 @@ function Fixture() {
       </Host.Provider>
     </LanguageSettings.Provider>
   );
+}
+
+/** The shapes a real host answered with, ids and times made up. */
+function cliSubscriptions(now: number): UsageSubscription[] {
+  const at = (ms: number) => new Date(now + ms).toISOString();
+  const HOUR = 3_600_000;
+  return [
+    {
+      id: "primary:claude",
+      machines: [{ id: "primary", name: "this host" }],
+      runtime: "claude",
+      label: "Claude Code",
+      state: "available",
+      plan: "Max 20x",
+      rateLimited: false,
+      windows: [
+        {
+          id: "five_hour",
+          label: "Current session",
+          used: 41,
+          resetsAt: at(2 * HOUR),
+          durationMs: 5 * HOUR,
+          scope: { kind: "account" },
+        },
+        {
+          id: "seven_day",
+          label: "Current week (all models)",
+          used: 23,
+          resetsAt: at(80 * HOUR),
+          durationMs: 168 * HOUR,
+          scope: { kind: "account" },
+        },
+        {
+          id: "seven_day_opus",
+          label: "Current week (Opus)",
+          used: 57,
+          resetsAt: at(80 * HOUR),
+          durationMs: 168 * HOUR,
+          scope: { kind: "model", name: "Opus" },
+        },
+      ],
+      observedAt: at(0),
+    },
+    {
+      id: "laptop:codex",
+      machines: [{ id: "laptop", name: "laptop" }],
+      runtime: "codex",
+      label: "Codex",
+      state: "expired",
+      reason: "access_token_expired",
+      windows: [],
+      observedAt: at(0),
+    },
+    {
+      id: "laptop:antigravity",
+      machines: [{ id: "laptop", name: "laptop" }],
+      runtime: "antigravity",
+      label: "Antigravity",
+      state: "signed_out",
+      reason: "not_authenticated",
+      windows: [],
+      observedAt: at(0),
+    },
+  ];
 }
 
 mount(Fixture);

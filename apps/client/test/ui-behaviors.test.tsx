@@ -81,3 +81,17 @@ test("createSelection, createAdjustable, and definePrimitive + createDisclosure 
   await app.press("id:primitive-trigger");
   expect(app.shows("text:Hidden body")).toBe(true);
 });
+
+test("Escape closes a layer opened after an earlier layer has closed", async () => {
+  const app = await open("./fixtures/dismiss-layers.tsx", {
+    width: 800,
+    height: 600,
+  });
+  for (const time of [1, 2]) {
+    await app.press("label:Open");
+    await app.waitFor("text:layer open");
+    await app.keyboard.press("escape");
+    await app.waitFor(`text:closed: ${time}`);
+    expect(app.shows("text:layer open")).toBe(false);
+  }
+});

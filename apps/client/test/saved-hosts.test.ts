@@ -8,6 +8,7 @@ import {
   migrateSavedHosts,
   needsLocalHostStart,
   normalizeHostOrigin,
+  noteSavedHostVersion,
   parseLegacyHost,
   parseSavedHosts,
   removeSavedHost,
@@ -390,4 +391,36 @@ test("upsertSavedHost replaces ephemeral local host port while preserving alias 
       canStartHost: true,
     }),
   ).toBe(false);
+});
+
+test("a saved host keeps the version it last reported across reconnects and storage", async () => {
+  const saved = noteSavedHostVersion(
+    upsertSavedHost([], { origin: "https://a.example" }, { now: 100 }),
+    "HTTPS://A.EXAMPLE/",
+    " 0.4.1 ",
+  );
+  expect(saved).toEqual([
+    { origin: "https://a.example", lastConnectedAt: 100, version: "0.4.1" },
+  ]);
+  expect(
+    upsertSavedHost(saved, { origin: "https://a.example" }, { now: 200 }),
+  ).toEqual([
+    { origin: "https://a.example", lastConnectedAt: 200, version: "0.4.1" },
+  ]);
+  expect(noteSavedHostVersion(saved, "https://b.example", "0.5.0")).toEqual(
+    saved,
+  );
+
+  const storage = memoryStorage({
+    [SAVED_HOSTS_KEY]: JSON.stringify([
+      { origin: "https://a.example", lastConnectedAt: 100, version: 7 },
+    ]),
+  });
+  const store = createSavedHosts({ storage, syncLegacy: false });
+  await store.load();
+  expect(store.hosts()[0]?.version).toBeUndefined();
+  store.noteVersion("https://a.example", "0.5.0");
+  expect(parseSavedHosts(storage.data.get(SAVED_HOSTS_KEY))).toEqual([
+    { origin: "https://a.example", lastConnectedAt: 100, version: "0.5.0" },
+  ]);
 });

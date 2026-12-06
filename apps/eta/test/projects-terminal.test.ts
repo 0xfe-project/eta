@@ -202,44 +202,50 @@ describe("projects terminal", () => {
     next.close();
   });
 
-  it("keeps only the tail of a long output, and says when a shell exits", async () => {
-    const w = await world();
-    const project = await w.project();
-    const id = await open(w.client, project.id);
-    // 80K characters of digits (more than is kept), then a marker: the kept text ends with the
-    // marker and is no longer than the limit. One process, not a loop of the shell's: ConPTY on a
-    // loaded Windows runner draws a long output slowly.
-    await send(
-      w.client,
-      id,
-      "yes 0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789 | head -n 800; printf 'tail-%s\\n' end\n",
-    );
-    await until(
-      () => output(w.client, id).includes("tail-end"),
-      process.platform === "win32" ? 120_000 : 30_000,
-    );
-    const replay = (await w.client.call("projects", "terminalAttach", {
-      terminalId: id,
-    })) as { text: string; end: number };
-    expect(replay.text.length).toBeLessThanOrEqual(TERMINAL_LIMITS.keepChars);
-    expect(replay.text).toContain("tail-end");
-    expect(replay.end).toBeGreaterThan(TERMINAL_LIMITS.keepChars);
+  // On Windows the wait for the output below takes up to 120 s, past the 60 s the config gives a
+  // test there: this one gets that wait and room for the exit after it.
+  it(
+    "keeps only the tail of a long output, and says when a shell exits",
+    async () => {
+      const w = await world();
+      const project = await w.project();
+      const id = await open(w.client, project.id);
+      // 80K characters of digits (more than is kept), then a marker: the kept text ends with the
+      // marker and is no longer than the limit. One process, not a loop of the shell's: ConPTY on a
+      // loaded Windows runner draws a long output slowly.
+      await send(
+        w.client,
+        id,
+        "yes 0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789 | head -n 800; printf 'tail-%s\\n' end\n",
+      );
+      await until(
+        () => output(w.client, id).includes("tail-end"),
+        process.platform === "win32" ? 120_000 : 30_000,
+      );
+      const replay = (await w.client.call("projects", "terminalAttach", {
+        terminalId: id,
+      })) as { text: string; end: number };
+      expect(replay.text.length).toBeLessThanOrEqual(TERMINAL_LIMITS.keepChars);
+      expect(replay.text).toContain("tail-end");
+      expect(replay.end).toBeGreaterThan(TERMINAL_LIMITS.keepChars);
 
-    await send(w.client, id, "exit 3\n");
-    await until(() =>
-      w.client.frames.some(
-        (frame) =>
-          frame.type === "event" &&
-          frame.target === `projects.terminals.${id}` &&
-          frame.name === "exit",
-      ),
-    );
-    const listed = (await w.client.call("projects", "terminalList", {
-      projectId: project.id,
-    })) as { terminals: { open: boolean; code: number | null }[] };
-    expect(listed.terminals).toMatchObject([{ open: false, code: 3 }]);
-    expect(await send(w.client, id, "\n")).toEqual({ ok: false });
-  });
+      await send(w.client, id, "exit 3\n");
+      await until(() =>
+        w.client.frames.some(
+          (frame) =>
+            frame.type === "event" &&
+            frame.target === `projects.terminals.${id}` &&
+            frame.name === "exit",
+        ),
+      );
+      const listed = (await w.client.call("projects", "terminalList", {
+        projectId: project.id,
+      })) as { terminals: { open: boolean; code: number | null }[] };
+      expect(listed.terminals).toMatchObject([{ open: false, code: 3 }]);
+      expect(await send(w.client, id, "\n")).toEqual({ ok: false });
+    },
+    process.platform === "win32" ? 180_000 : undefined,
+  );
 
   it("has no limit on how many are open", async () => {
     const w = await world();

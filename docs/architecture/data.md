@@ -9,6 +9,7 @@ No second root is allowed here. There used to be a `--data-dir`: it only moved c
 ```text
 <data directory>/
   eta.sqlite(-wal, -shm)    product database
+  search.sqlite(-wal, -shm) full-text index of group messages, derived from eta.sqlite; written only by the search thread, and built again from eta.sqlite when deleted
   logs.sqlite(-wal, -shm)   the host's log and its runs' timings (see [diagnostics](diagnostics.md)); can be deleted while no host runs
   backups/                  copies of eta.sqlite to go back to: <reason>-<time>-<version>.sqlite, its manifest (.json) and the config.json of that moment (.config.json). Before migrations, upgrades and restores (3 of each kept), and once a day while the host runs (`backup.auto`, `backup.keepDaily` copies, `backup.maxBytes` together; on, 7, 1 GB by default); `eta-host restore` lists them and puts one back; see `src/backups.ts`. `eta-host reset [--factory]` moves the data aside into `reset-<time>[-factory]/` here, which `eta-host restore` puts back whole; see `src/reset.ts`. The `data` target lists both, makes a backup now (`manual-…`, kept until deleted), deletes one, changes the daily settings, measures the data directory and checks the database (`src/data-plugin.ts`); Settings → Logs & debugging → Data shows it, and copies the `eta-host restore` and `eta-host reset` commands, which need the host stopped
   config.json               upstream settings (models, providers, etc.; maintained by the providers plugin)

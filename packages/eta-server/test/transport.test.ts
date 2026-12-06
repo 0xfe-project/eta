@@ -83,6 +83,11 @@ describe("hello", () => {
       heartbeat: true,
     });
   });
+
+  it("names the host's build when the host has one", () => {
+    const { frames } = harness({ build: "0.5.0" });
+    expect(hellos(frames)[0]?.build).toBe("0.5.0");
+  });
 });
 
 describe("ping", () => {

@@ -12,6 +12,7 @@
 import type {
   DaemonRunEvent,
   PromptImage,
+  RunMessageUsage,
   RunOutcome,
   ThinkingLevel,
 } from "@eta/client-contracts";
@@ -122,6 +123,44 @@ export interface SessionSettings {
 export const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
+/** Whose session a run was: what a usage row is counted for. */
+export interface RunOwner {
+  sessionId: string;
+  agentId: string | undefined;
+  /** What the session is held in: a conversation, a task or a routine's run (`session-owner.ts`). */
+  conversationId: string | undefined;
+  cwd: string;
+}
+
+/**
+ * A run on an external runtime ended and said what its messages used (`RunOutcome.usage`). eta's
+ * own loop never reports here: its requests are counted where they go out, in the model layer.
+ * Told for every run, wherever its session is (this process or a daemon) and whatever it was for
+ * (a reply in a conversation, a task's run, a routine's run): the one road all of them share.
+ */
+export type RunUsageSink = (
+  owner: RunOwner,
+  usage: readonly RunMessageUsage[],
+) => void;
+
+/** Tell the sink what an outcome used, never failing the run over it. */
+export function tellUsage(
+  sink: RunUsageSink | undefined,
+  owner: RunOwner,
+  outcome: RunOutcome,
+  warn: (message: string) => void,
+): void {
+  if (sink === undefined || outcome.usage === undefined) return;
+  if (outcome.usage.length === 0) return;
+  try {
+    sink(owner, outcome.usage);
+  } catch (error) {
+    warn(
+      `[eta] could not count what session ${owner.sessionId} used: ${messageOf(error)}`,
+    );
+  }
+}
+
 /** The runtime a session's row names; a row that names none runs on eta's own loop. */
 const runtimeOf = (runtime: string | undefined): string => runtime ?? "eta";
 
@@ -129,10 +168,19 @@ const runtimeOf = (runtime: string | undefined): string => runtime ?? "eta";
 class LocalHandle implements SessionHandle {
   readonly #sessions: SessionsService;
   readonly #managed: ManagedSession;
+  readonly #usage: RunUsageSink | undefined;
+  readonly #warn: (message: string) => void;
 
-  constructor(sessions: SessionsService, managed: ManagedSession) {
+  constructor(
+    sessions: SessionsService,
+    managed: ManagedSession,
+    usage: RunUsageSink | undefined,
+    warn: (message: string) => void,
+  ) {
     this.#sessions = sessions;
     this.#managed = managed;
+    this.#usage = usage;
+    this.#warn = warn;
   }
 
   get id(): string {
@@ -187,7 +235,23 @@ class LocalHandle implements SessionHandle {
     keepGoing: () => boolean,
     images?: PromptImage[],
   ): Promise<RunOutcome> {
-    return runAndWait(this.#managed, prompt, keepGoing, images);
+    return runAndWait(this.#managed, prompt, keepGoing, images).then(
+      (outcome) => {
+        const { meta } = this.#managed;
+        tellUsage(
+          this.#usage,
+          {
+            sessionId: meta.id,
+            agentId: meta.agentId,
+            conversationId: meta.conversationId,
+            cwd: meta.cwd,
+          },
+          outcome,
+          this.#warn,
+        );
+        return outcome;
+      },
+    );
   }
 
   abort(): void {
@@ -219,6 +283,7 @@ class LocalHandle implements SessionHandle {
 export class LocalPlace implements SessionPlace {
   readonly #opened: Map<string, string>;
   readonly #warn: (message: string) => void;
+  readonly #usage: RunUsageSink | undefined;
   #sessions: SessionsService | undefined;
 
   /**
@@ -228,9 +293,11 @@ export class LocalPlace implements SessionPlace {
   constructor(options: {
     opened: Map<string, string>;
     warn: (message: string) => void;
+    usage?: RunUsageSink | undefined;
   }) {
     this.#opened = options.opened;
     this.#warn = options.warn;
+    this.#usage = options.usage;
   }
 
   attach(sessions: SessionsService): void {
@@ -245,7 +312,7 @@ export class LocalPlace implements SessionPlace {
   handleOf(managed: ManagedSession): SessionHandle | undefined {
     return this.#sessions === undefined
       ? undefined
-      : new LocalHandle(this.#sessions, managed);
+      : new LocalHandle(this.#sessions, managed, this.#usage, this.#warn);
   }
 
   async ensure(input: EnsureInput): Promise<SessionHandle> {
@@ -261,6 +328,8 @@ export class LocalPlace implements SessionPlace {
           return new LocalHandle(
             sessions,
             (await sessions.open(input.existing)).managed,
+            this.#usage,
+            this.#warn,
           );
         }
         // The agent moved to another runtime: a conversation is one runtime's, so it starts over.
@@ -294,7 +363,12 @@ export class LocalPlace implements SessionPlace {
         .thinkingLevel(id, agent.thinkingLevel, { fallback: true })
         .catch((error: unknown) => this.#warn(`[eta] ${messageOf(error)}`));
     }
-    const handle = new LocalHandle(sessions, (await sessions.open(id)).managed);
+    const handle = new LocalHandle(
+      sessions,
+      (await sessions.open(id)).managed,
+      this.#usage,
+      this.#warn,
+    );
     return handle;
   }
 

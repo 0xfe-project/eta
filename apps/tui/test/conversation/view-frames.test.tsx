@@ -340,3 +340,43 @@ describe("the rows under the transcript on a short terminal", () => {
     expect(screen).toHaveLength(SHORT);
   });
 });
+
+describe("the queue under the transcript", () => {
+  it("leaves out the notices queued for Captain, keeping a channel's message and the user's", async () => {
+    const notice = (seq: number, text: string, data: MessageView["data"]) =>
+      row(seq, { author: "system", text, data: { held: true, ...data } });
+    const r = await show(
+      [
+        row(1, { text: "make a group" }),
+        row(2, { author: "agent", agentId: "a1", text: "", status: "working" }),
+      ],
+      {},
+      [
+        notice(
+          3,
+          'Your proposed group "docs" (operation 6f1c2a3b-0d4e-4f5a-8b6c-7d8e9f0a1b2c) was confirmed by the user and created.',
+          {
+            captainOutcome: {
+              operationId: "6f1c2a3b-0d4e-4f5a-8b6c-7d8e9f0a1b2c",
+              kind: "create_group",
+              status: "applied",
+            },
+          },
+        ),
+        notice(4, "<captain-review>\n1. Task #9 stalled\n</captain-review>", {
+          captainReview: { reviewIds: ["rev-9"] },
+        }),
+        notice(5, "[Telegram] Lin: is the site up?", {
+          channel: { channelId: "ch1", platform: "telegram", senderId: "42" },
+        }),
+        row(6, { text: "also rename it" }),
+      ],
+    );
+    const screen = plainLines(r);
+    expect(screen).toContain("⧗ [Telegram] Lin: is the site up?");
+    expect(screen).toContain("⧗ also rename it");
+    const all = screen.join("\n");
+    expect(all).not.toContain("Your proposed group");
+    expect(all).not.toContain("captain-review");
+  });
+});
