@@ -1558,10 +1558,13 @@ export class Engine {
     // Stopped before its turn, or gone with its conversation: nothing to run.
     if (reply === undefined || reply.status !== "queued") return;
     // The message this reply answers reached its lane, so it is a message now. Idempotent: a
-    // message that was never held is not `queued` and this touches nothing.
-    if (reply.rootMessageId !== null) {
-      const held = this.#timeline.get(reply.rootMessageId);
-      this.#timeline.deliver(reply.rootMessageId);
+    // message that was never held is not `queued` and this touches nothing. That is the message
+    // the reply was queued for (`replyToId`), not the thread's root: Captain's assignment sent from
+    // inside its own turn carries that turn's root, and delivering the root left it held for good.
+    const answered = reply.replyToId ?? reply.rootMessageId;
+    if (answered !== null) {
+      const held = this.#timeline.get(answered);
+      this.#timeline.deliver(answered);
       // It became a message of the conversation just now; a replay or a second reply finds it delivered.
       if (held?.data.held !== undefined)
         this.#tellMessaged(this.#timeline.get(held.id)!);
