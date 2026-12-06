@@ -205,6 +205,12 @@ try {
       join(staging, "src/pages/chat/artifacts/system-share.ts"),
       `/** HarmonyOS has no nsh-extra build. Nothing shares there. */\nexport async function shareAvailable(): Promise<boolean> {\n  return false;\n}\nexport async function showShare(content: { title: string; files: string[] }): Promise<{ action: "dismissed" }> {\n  return { action: "dismissed" };\n}\n`,
     );
+
+    // nsh-fonts has no build for it either: font rows fall back to manual input.
+    writeFileSync(
+      join(staging, "src/pages/settings/system-fonts.ts"),
+      `/** HarmonyOS has no nsh-fonts build. Font rows fall back to manual input. */\nexport function checkNativeFontsAvailable(): boolean {\n  return false;\n}\nexport async function listNativeFontFamilies(): Promise<string[]> {\n  return [];\n}\n`,
+    );
     const harmonyosLock = join(cwd, "harmonyos.nsh.lock");
     if (existsSync(harmonyosLock))
       copyFileSync(harmonyosLock, join(staging, "nsh.lock"));
