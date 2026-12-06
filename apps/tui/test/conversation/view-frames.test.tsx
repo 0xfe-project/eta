@@ -379,4 +379,26 @@ describe("the queue under the transcript", () => {
     expect(all).not.toContain("Your proposed group");
     expect(all).not.toContain("captain-review");
   });
+
+  it("leaves out what Captain sent a busy agent, keeping the user's message", async () => {
+    const r = await show(
+      [
+        row(1, { text: "write the docs" }),
+        row(2, { author: "agent", agentId: "a1", text: "", status: "working" }),
+      ],
+      {},
+      [
+        row(3, {
+          author: "captain",
+          agentId: "captain",
+          text: "@Ada also check the changelog",
+          data: { held: true },
+        }),
+        row(4, { text: "and the readme", data: { held: true } }),
+      ],
+    );
+    const screen = plainLines(r);
+    expect(screen).toContain("⧗ and the readme");
+    expect(screen.join("\n")).not.toContain("check the changelog");
+  });
 });

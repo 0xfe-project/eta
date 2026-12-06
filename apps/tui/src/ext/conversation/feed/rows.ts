@@ -27,8 +27,10 @@ export function foldWindow(
 
 /**
  * The rows to draw: a reply waiting under a held message is not in the conversation yet, and the
- * host keeps such replies in its window (they carry no `held` of their own). Answers `known`
- * itself when nothing is hidden.
+ * host keeps such replies in its window (they carry no `held` of their own). The reply answers the
+ * held message (`replyToId`) and usually descends from it too; a message Captain sends from inside
+ * its own turn carries that turn's root, so only `replyToId` names it. Answers `known` itself when
+ * nothing is hidden.
  */
 export function visibleRows(
   known: readonly MessageView[],
@@ -37,7 +39,12 @@ export function visibleRows(
   if (held.length === 0) return known;
   const waitingOn = new Set(held.map((row) => row.id));
   const shown = known.filter(
-    (row) => row.author !== "agent" || !waitingOn.has(row.rootMessageId ?? ""),
+    (row) =>
+      row.author !== "agent" ||
+      !(
+        waitingOn.has(row.rootMessageId ?? "") ||
+        waitingOn.has(row.replyToId ?? "")
+      ),
   );
   return shown.length === known.length ? known : shown;
 }
