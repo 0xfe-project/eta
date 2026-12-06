@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer";
 import process from "node:process";
 import { afterEach, vi } from "xmas:test";
 
-// oxlint-disable-next-line no-control-regex
+// eslint-disable-next-line no-control-regex
 const OSC52 = /\u001B\]52;c;([^\u0007]*)\u0007/g;
 
 let savedTmux: string | undefined;

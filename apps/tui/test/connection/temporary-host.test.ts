@@ -94,7 +94,7 @@ describe("the temporary host's start", () => {
   it("passes --port 0 after the program's own arguments, with no stdin", async () => {
     const program = await script(`
 import { Buffer } from "node:buffer";
-process.stdout.write("argv:" + JSON.stringify(process.argv.slice(2)) + "\\n");
+console.log("argv:" + JSON.stringify(process.argv.slice(2)));
 let stdin = "";
 if (Symbol.asyncIterator in process.stdin) {
   const chunks = [];
@@ -103,8 +103,8 @@ if (Symbol.asyncIterator in process.stdin) {
   }
   stdin = Buffer.concat(chunks).toString("utf8");
 }
-process.stdout.write("stdin:" + JSON.stringify(stdin) + "\\n");
-process.stdout.write(JSON.stringify({ port: 4321 }) + "\\n");
+console.log("stdin:" + JSON.stringify(stdin));
+console.log(JSON.stringify({ port: 4321 }));
 await new Promise((resolve) => setTimeout(resolve, 60_000));
 `);
     program.args.push("--first");
@@ -122,7 +122,7 @@ await new Promise((resolve) => setTimeout(resolve, 60_000));
       // Ready first, listening on the stop pipe half a second later: the order the host has
       // (`apps/eta/src/main.ts` prints its summary, then calls `listenForStop`), drawn out.
       const program = await script(`
-process.stdout.write(JSON.stringify({ port: 4321 }) + "\\n");
+console.log(JSON.stringify({ port: 4321 }));
 await new Promise((resolve) => setTimeout(resolve, 500));
 const { createServer } = await import("node:net");
 createServer((socket) => socket.on("data", () => process.exit(0))).listen(process.env.ETA_STOP_PIPE);
@@ -139,7 +139,7 @@ setInterval(() => undefined, 1_000);
 
   it("fails, and kills the child, when it never says its port in time", async () => {
     const program = await script(`
-process.stdout.write("pid:" + process.pid + "\\n");
+console.log("pid:" + process.pid);
 await new Promise((resolve) => setTimeout(resolve, 60_000));
 `);
     const started = Date.now();
@@ -153,7 +153,7 @@ await new Promise((resolve) => setTimeout(resolve, 60_000));
 
   it("keeps the last 200 lines of output", async () => {
     const program = await script(`
-for (let i = 1; i <= 450; i += 1) process.stdout.write("line " + i + "\\n");
+for (let i = 1; i <= 450; i += 1) console.log("line " + i);
 process.exit(1);
 `);
     const result = await launch(program);
@@ -171,11 +171,11 @@ describe("the temporary host while it runs", () => {
     // 4 MiB, far more than a pipe buffer holds: a child nobody reads would stop early on.
     // In 128 lines, fewer than the 200 kept, so both end markers stay in the tail.
     const program = await script(`
-process.stdout.write(JSON.stringify({ port: 4321 }) + "\\n");
+console.log(JSON.stringify({ port: 4321 }));
 const chunk = "x".repeat(32 * 1024 - 1) + "\\n";
 for (let i = 0; i < 128; i += 1) process.stderr.write(chunk);
 process.stderr.write("stderr finished\\n");
-process.stdout.write("finished writing\\n");
+console.log("finished writing");
 // No process.exit: on Linux, Bun drops pipe writes still pending at exit when the reader is slow.
 `);
     const result = await launch(program);
@@ -188,16 +188,16 @@ process.stdout.write("finished writing\\n");
 
   it("is killed after the stop wait when it ignores the stop request", async () => {
     const program = await script(`
-process.on("SIGTERM", () => process.stdout.write("ignoring SIGTERM\\n"));
+process.on("SIGTERM", () => console.log("ignoring SIGTERM"));
 ${
   WIN
     ? `
 const { createServer } = await import("node:net");
-createServer((socket) => socket.on("data", () => process.stdout.write("ignoring the pipe\\n"))).listen(process.env.ETA_STOP_PIPE);
+createServer((socket) => socket.on("data", () => console.log("ignoring the pipe"))).listen(process.env.ETA_STOP_PIPE);
 `
     : ""
 }
-process.stdout.write(JSON.stringify({ port: 4321 }) + "\\n");
+console.log(JSON.stringify({ port: 4321 }));
 setInterval(() => undefined, 1_000);
 `);
     const result = await launch(program);

@@ -36,6 +36,7 @@ import {
   bundleForXmas,
   isXmasPlatform,
   packXmasBinary,
+  type XmasPlatform,
 } from "../../../scripts/xmas-pack";
 import { WIN32_SHIM, win32ShimFile } from "../src/win32-shim";
 
@@ -73,14 +74,14 @@ function bunExecutable(): string {
 
 const here = `${process.platform}-${process.arch}`;
 const all = process.argv.includes("--all");
-const targets = all ? [...PLATFORMS] : [here];
-const version = versionOf();
-
-for (const platform of targets) {
+const requested = all ? [...PLATFORMS] : [here];
+const targets: XmasPlatform[] = requested.map((platform) => {
   if (!isXmasPlatform(platform)) {
     throw new Error(`Unsupported target platform for eta-daemon: ${platform}`);
   }
-}
+  return platform;
+});
+const version = versionOf();
 
 rmSync(dist, { recursive: true, force: true });
 rmSync(bundleDir, { recursive: true, force: true });
@@ -109,11 +110,6 @@ interface Described {
 const builds: Record<string, Described & { asset?: Described }> = {};
 try {
   for (const platform of targets) {
-    if (!isXmasPlatform(platform)) {
-      throw new Error(
-        `Unsupported target platform for eta-daemon: ${platform}`,
-      );
-    }
     const file = `eta-daemon-${platform}${platform.startsWith("win32") ? ".exe" : ""}`;
     const outfile = join(dist, file);
     await packXmasBinary({

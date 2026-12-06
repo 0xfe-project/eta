@@ -202,7 +202,7 @@ export interface RealmExample {
 }
 
 // The examples are scripts as text: their `${...}` is the realm's template, not ours.
-/* oxlint-disable no-template-curly-in-string */
+/* eslint-disable no-template-curly-in-string */
 export const REALM_EXAMPLES: RealmExample[] = [
   {
     title:

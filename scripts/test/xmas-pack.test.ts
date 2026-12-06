@@ -26,7 +26,9 @@ import {
   isXmasPlatform,
   packXmasBinary,
   parseSha256Sums,
+  XMAS_CACHE_KEY,
   XMAS_TARGETS,
+  XMAS_VERSION,
   type BundleOptions,
   type PackEntry,
   type XmasPlatform,
@@ -153,7 +155,9 @@ describe("XMAS_TARGETS", () => {
     for (const platform of platforms) {
       expect(isXmasPlatform(platform)).toBe(true);
       const target: XmasTarget = XMAS_TARGETS[platform];
-      expect(target.archive.startsWith("xmas-libc-v0.10.0-rc.6-")).toBe(true);
+      expect(target.archive.startsWith(`xmas-libc-${XMAS_VERSION}-`)).toBe(
+        true,
+      );
     }
     expect(isXmasPlatform("freebsd-x64")).toBe(false);
   });
@@ -165,11 +169,13 @@ describe("parseSha256Sums", () => {
     const b = "b".repeat(64);
     expect(
       parseSha256Sums(
-        `${a}  xmas-libc-v0.10.0-rc.6-x86_64-unknown-linux-gnu.tar.gz\n\n${b} *xmas-libc-v0.10.0-rc.6-x86_64-pc-windows-msvc.zip\n`,
+        `${a}  xmas-libc-${XMAS_VERSION}-x86_64-unknown-linux-gnu.tar.gz\n\n${b} *xmas-libc-${XMAS_VERSION}-x86_64-pc-windows-msvc.zip\n`,
       ),
     ).toEqual({
-      "xmas-libc-v0.10.0-rc.6-x86_64-unknown-linux-gnu.tar.gz": "a".repeat(64),
-      "xmas-libc-v0.10.0-rc.6-x86_64-pc-windows-msvc.zip": b,
+      [`xmas-libc-${XMAS_VERSION}-x86_64-unknown-linux-gnu.tar.gz`]: "a".repeat(
+        64,
+      ),
+      [`xmas-libc-${XMAS_VERSION}-x86_64-pc-windows-msvc.zip`]: b,
     });
   });
 });
@@ -292,7 +298,7 @@ function preparePackWorkspace(prefix: string):
   const defaultCached = join(
     process.env.ETA_XMAS_CACHE?.trim() ||
       join(process.env.HOME ?? "", ".cache", "xmas"),
-    "v0.10.0-rc.6-libc",
+    XMAS_CACHE_KEY,
     target.binary,
   );
   const sourceXmas =
@@ -301,7 +307,7 @@ function preparePackWorkspace(prefix: string):
 
   const work = makeTempDir(prefix);
   const cacheDir = join(work, "cache");
-  const runtimeDir = join(cacheDir, "v0.10.0-rc.6-libc");
+  const runtimeDir = join(cacheDir, XMAS_CACHE_KEY);
   mkdirSync(runtimeDir, { recursive: true });
   copyFileSync(sourceXmas, join(runtimeDir, target.binary));
   return { work, platform, target, cacheDir };

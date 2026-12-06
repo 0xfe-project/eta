@@ -350,7 +350,7 @@ rules:
 });
 
 function readInput(root: string): string {
-  // oxlint-disable-next-line ts/no-require-imports -- a test helper
+  // eslint-disable-next-line ts/no-require-imports -- a test helper
   return require("node:fs").readFileSync(
     join(root, "hooks", "decide.input"),
     "utf8",

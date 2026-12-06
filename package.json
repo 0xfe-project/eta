@@ -23,12 +23,12 @@
     "test": "turbo run test",
     "test:scripts": "xmas test scripts",
     "typecheck:scripts": "tsc --noEmit -p tsconfig.scripts.json",
-    "lint": "xmas scripts/lint.ts",
+    "lint": "turbo run lint //#lint:repo",
     "lint:fix": "xmas scripts/lint.ts --fix",
     "format": "xmas scripts/format.ts",
     "format:check": "xmas scripts/format.ts --check",
     "knip": "knip",
-    "lint:repo": "xmas scripts/lint.ts ."
+    "lint:repo": "xmas scripts/lint.ts --ignore-pattern 'apps/**' --ignore-pattern 'packages/**' ."
   },
   "devDependencies": {
     "@resvg/resvg-wasm": "^2.6.2",

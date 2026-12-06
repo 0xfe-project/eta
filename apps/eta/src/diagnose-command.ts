@@ -1,4 +1,4 @@
-/* oxlint-disable no-console -- a command line */
+/* eslint-disable no-console -- a command line */
 /** `eta-host diagnose --bundle`: the diagnostics bundle, with or without a host running. */
 import { arch, platform, release } from "node:os";
 import { resolve } from "node:path";

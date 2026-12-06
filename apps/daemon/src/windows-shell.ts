@@ -33,7 +33,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { connect } from "sockets";
+import { connect } from "node:net";
 import { homedir } from "node:os";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -244,17 +244,16 @@ class Shell {
   }
 
   /** Reaches the host's stop channel; false when it is not listening yet. */
-  async #tell(): Promise<boolean> {
-    try {
-      const socket = connect({ path: this.#pipe });
-      await socket.opened;
-      const writer = socket.writable.getWriter();
-      await writer.write(new TextEncoder().encode("stop\n"));
-      await writer.close();
-      return true;
-    } catch {
-      return false;
-    }
+  #tell(): Promise<boolean> {
+    return new Promise((resolve) => {
+      const socket = connect(this.#pipe, () => {
+        socket.write("stop\n", () => {
+          socket.end();
+          resolve(true);
+        });
+      });
+      socket.on("error", () => resolve(false));
+    });
   }
 
   /**

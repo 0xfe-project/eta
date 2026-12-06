@@ -89,8 +89,8 @@ eta's network setup (`initializeNetwork` in `@eta/server`) writes the proxy into
 
 These packages declare `node >= 24` in `engines`, while the repository root's `engines` is `node >= 22.12`. In practice they only run in the main node, which is always Bun (`bun apps/eta/src/main.ts`, the same for Docker and the desktop shell), and tests use `xmas test`; the daemon does not load them. So:
 
-- No Node 24 required, and the root `engines` is not changed (that's for the toolchain running on Node, e.g. eslint, knip).
-- On Bun, none of the library's optional peer dependencies are used: requests use Bun's `fetch` (not `undici`), Markdown to HTML uses `Bun.markdown` (not `marked`), and SearXNG's proxy config uses `Bun.YAML` (not `yaml`). So `apps/eta` does not declare them. To run the main node on Node in the future, these three must be added first.
+- No Node 24 required, and the root `engines` is not changed (that's for the toolchain running on Node, e.g. oxlint, knip).
+- On Bun, none of the library's optional peer dependencies are used: requests use Bun's `fetch` (not `undici`), Markdown to HTML uses `Bun.markdown` (not `marked`), and SearXNG's proxy config uses `Bun.YAML` (`apps/eta` declares `yaml` separately for Xmas.JS compatibility). To run the main node on Node in the future, `undici` and `marked` must be added first.
 
 ## Errors and logging
 

@@ -73,7 +73,7 @@ export function defaultAddress(): HostAddress | null {
   if (platform.os !== "web") {
     if (!appInfo().development) return null;
     // NSH exposes environment metadata on the VM global.
-    // oxlint-disable-next-line node/prefer-global/process
+    // eslint-disable-next-line node/prefer-global/process
     const devHost = globalThis.process?.env?.ETA_HOST_ORIGIN;
     if (!devHost) return null;
     try {

@@ -88,6 +88,7 @@ type ParsedBridgeCommand =
 interface SpawnTarget {
   readonly command: string;
   readonly args: readonly string[];
+  readonly windowsVerbatimArguments: boolean;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -436,20 +437,24 @@ function resolveSpawnTarget(
   if (process.platform !== "win32") {
     return {
       ok: true,
-      target: { command, args },
+      target: { command, args, windowsVerbatimArguments: false },
     };
   }
   const resolved = resolveWindowsCommand(command, childEnv, cwd);
   if (resolved === null) {
     return {
       ok: true,
-      target: { command, args },
+      target: { command, args, windowsVerbatimArguments: false },
     };
   }
   if (!WINDOWS_BATCH.test(resolved)) {
     return {
       ok: true,
-      target: { command: resolved, args },
+      target: {
+        command: resolved,
+        args,
+        windowsVerbatimArguments: false,
+      },
     };
   }
   if (
@@ -483,6 +488,7 @@ function resolveSpawnTarget(
     target: {
       command: shell,
       args: shellArgs,
+      windowsVerbatimArguments: true,
     },
   };
 }
@@ -649,7 +655,9 @@ async function runExecBridge(
       customOutput !== undefined ? "pipe" : "inherit",
       customError !== undefined ? "pipe" : "inherit",
     ],
-  });
+    windowsHide: true,
+    windowsVerbatimArguments: target.windowsVerbatimArguments,
+  } as Parameters<typeof spawn>[2]);
 
   if (customInput !== undefined && child.stdin !== null) {
     child.stdin.on("error", () => undefined);

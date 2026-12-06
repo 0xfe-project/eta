@@ -1,4 +1,4 @@
-/* oxlint-disable no-console -- a command line */
+/* eslint-disable no-console -- a command line */
 /** `eta-host reset`: start over, with what was there moved aside to be put back. */
 import { parseArgs } from "node:util";
 import { parseFailure } from "./cli";

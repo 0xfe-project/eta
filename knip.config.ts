@@ -5,9 +5,8 @@ export default {
   // System tools the code runs at run time: eta-mcp resolves `uvx` MCP servers through uv.
   // `xmas` is the runtime the scripts run on; nothing installs it from npm.
   ignoreBinaries: ["uv", "xmas"],
-  // The runtime's own modules: `xmas:test`, `xmas:sqlite` and the rest, and the WinterTC
-  // `sockets` module. Builtins, not packages.
-  ignoreDependencies: ["xmas", "sockets"],
+  // The runtime's own modules (`xmas:test`, `xmas:sqlite` and the rest): builtins, not packages.
+  ignoreDependencies: ["xmas"],
   // `packages/TOBEREFR` holds plugins parked until the ESM rework is done (TODO.md there).
   ignore: ["**/test/**/fixtures/**", "packages/TOBEREFR/**"],
   // CSS files are part of the module graph: their @imports reference
@@ -44,8 +43,6 @@ export default {
         "scripts/lint.ts",
       ],
       ignoreDependencies: [
-        "xmas",
-        "sockets",
         // Installed by that workflow for its run, to press the real button.
         "playwright-core",
         // scripts/oxc.ts reads their versions to download the release binaries.

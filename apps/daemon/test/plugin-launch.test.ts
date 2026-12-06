@@ -1,4 +1,4 @@
-/* oxlint-disable no-template-curly-in-string -- `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` are the spec's literal placeholders */
+/* eslint-disable no-template-curly-in-string -- `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` are the spec's literal placeholders */
 /** From a read plugin to what a runtime is given: §9's expansion, and the configuration going in. */
 import type { SessionMcpServer } from "@eta/client-contracts";
 import { execFileSync } from "node:child_process";

@@ -1,4 +1,4 @@
-/* oxlint-disable antfu/no-top-level-await, no-console -- the entry point of a program, not a module */
+/* eslint-disable antfu/no-top-level-await, no-console -- the entry point of a program, not a module */
 import type { ServiceCommand } from "./service";
 import { existsSync } from "node:fs";
 import { basename, resolve } from "node:path";
@@ -59,9 +59,7 @@ function cliArgs(): string[] {
   if (first === undefined) return [];
   if (
     first === import.meta.filename ||
-    resolve(first) === resolve(import.meta.filename) ||
-    first.startsWith("/$bunfs/") ||
-    /^[A-Za-z]:[\\/]~BUN[\\/]/.test(first)
+    resolve(first) === resolve(import.meta.filename)
   ) {
     return process.argv.slice(2);
   }

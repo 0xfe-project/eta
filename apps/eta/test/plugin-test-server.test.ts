@@ -251,7 +251,7 @@ async function setup(url: string, claude = false) {
             type: "http",
             url,
             headers: {
-              // oxlint-disable-next-line no-template-curly-in-string -- a plugin variable, not a template
+              // eslint-disable-next-line no-template-curly-in-string -- a plugin variable, not a template
               "X-Api-Key": "${API_KEY}",
             },
           },

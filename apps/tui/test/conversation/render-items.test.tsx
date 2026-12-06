@@ -623,7 +623,7 @@ describe("terminal codes in what is drawn", () => {
   // Colour codes are all a line may carry: anything else could move the cursor, set the clipboard
   // or reset the terminal.
   const SGR_ALL = new RegExp(`${ESC_}\\[[\\d;]*m`, "g");
-  // oxlint-disable-next-line no-control-regex
+  // eslint-disable-next-line no-control-regex
   const CONTROL = /[\u0000-\u001F\u007F-\u009F]/;
 
   it.each(items)("leaves only colour codes in a drawn %s", (_kind, item) => {

@@ -494,7 +494,7 @@ export function ExternalAgentForm(props: {
           </Label>
         </View>
       </If>
-      {/* oxlint-disable-next-line no-restricted-syntax -- as on main since #776; not this change's */}
+      {/* eslint-disable-next-line no-restricted-syntax -- as on main since #776; not this change's */}
       <Scroll style={props.phone ? grow : { flexShrink: 1 }} scrollbar={false}>
         <View
           style={{

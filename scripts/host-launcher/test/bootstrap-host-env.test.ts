@@ -87,7 +87,7 @@ setTimeout(() => process.exit(0), 30_000);
 `,
   );
   const built = spawnSync(
-    process.execPath,
+    "bun",
     ["build", "--compile", src, "--outfile", stubExe],
     { encoding: "utf8" },
   );

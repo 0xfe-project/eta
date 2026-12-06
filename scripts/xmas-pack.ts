@@ -1,6 +1,6 @@
 /**
  * Bundle & pack ESM entrypoints and assets into standalone executables using
- * Xmas.JS `v0.10.0-rc.6` (libc build)'s native `XMASPKG\0` self-extracting binary layout:
+ * Xmas.JS (libc build)'s native `XMASPKG\0` self-extracting binary layout:
  *
  *   [prebuilt xmas binary][gzipped POSIX/PAX tar payload][payload_len: u64 LE][b"XMASPKG\0"]
  *
@@ -30,9 +30,15 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync, inflateRawSync } from "node:zlib";
 
-const XMAS_VERSION = "v0.10.0-rc.6";
+const rawXmasVersion = readFileSync(
+  resolve(import.meta.dirname, "../.xmas-version"),
+  "utf8",
+).trim();
+export const XMAS_VERSION = rawXmasVersion.startsWith("v")
+  ? rawXmasVersion
+  : `v${rawXmasVersion}`;
 const XMAS_VARIANT = "libc";
-const XMAS_CACHE_KEY = `${XMAS_VERSION}-${XMAS_VARIANT}`;
+export const XMAS_CACHE_KEY = `${XMAS_VERSION}-${XMAS_VARIANT}`;
 const XMAS_RELEASE_BASE = `https://github.com/0xfe-project/Xmas.JS/releases/download/${XMAS_VERSION}`;
 const XMASPKG_MAGIC = Buffer.from("XMASPKG\0", "ascii");
 const TAR_BLOCK = 512;
@@ -41,13 +47,7 @@ const SHIM_NS = "xmas-compat";
 const CJS_SHIM_NS = "xmas-cjs-compat";
 const REAL_PREFIX = "xmas-real:";
 
-const DEFAULT_EXTERNALS = [
-  "xmas:*",
-  "sockets",
-  "cloudflare:sockets",
-  "bun:ffi",
-  "node-pty",
-] as const;
+const DEFAULT_EXTERNALS = ["xmas:*", "bun:ffi", "node-pty"] as const;
 
 const XMAS_NODE_BUILTINS = new Set([
   "assert",

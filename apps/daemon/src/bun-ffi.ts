@@ -150,7 +150,7 @@ function getBunRuntime(): BunHostRuntime {
   const host = (globalThis as { Bun?: BunHostRuntime }).Bun;
   if (host === undefined) {
     throw new Error(
-      "Windows service management requires the Bun runtime (pending Xmas.JS FFI/service support)",
+      "Windows service shell spawning requires Bun.spawn/Bun.sleepSync (pending Xmas.JS support)",
     );
   }
   return host;

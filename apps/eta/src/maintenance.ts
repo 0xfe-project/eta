@@ -1,4 +1,4 @@
-/* oxlint-disable no-console -- the worker is a command line; what it prints is its output */
+/* eslint-disable no-console -- the worker is a command line; what it prints is its output */
 /**
  * Putting a backup back and starting over from the page: what `eta-host restore` and `eta-host
  * reset` do, with the host stopped before and started again after.

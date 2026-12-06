@@ -1,6 +1,6 @@
 import process from "node:process";
 import { describe, expect, it } from "xmas:test";
-import { dlopen, FFIType, JSCallback, startBlobWorker } from "../src/bun-ffi";
+import { dlopen, FFIType } from "../src/bun-ffi";
 import {
   callFailed,
   createKillJob,
@@ -31,49 +31,22 @@ describe("a failed Windows call", () => {
 });
 
 if (process.platform === "win32") {
-  const errorText = (error: unknown): string =>
-    error instanceof Error ? error.message : String(error);
-
-  const probe = <T>(
-    label: string,
-    fn: () => T,
-  ): { label: string; ok: boolean; detail: string } => {
-    try {
-      const value = fn();
-      return {
-        label,
-        ok: true,
-        detail: JSON.stringify(value) ?? String(value),
-      };
-    } catch (error) {
-      return { label, ok: false, detail: errorText(error) };
-    }
-  };
-
-  describe("xmas:ffi win32 probe", () => {
-    it("reports which windows-api and windows-shell calls succeed or fail under xmas:ffi", () => {
-      const results: { label: string; ok: boolean; detail: string }[] = [];
+  describe("xmas:ffi win32", () => {
+    it("opens kernel32, loads the error-code shim, and exercises Windows SCM/job APIs", () => {
       const prevRequireShim = process.env.ETA_REQUIRE_WIN32_SHIM;
       try {
-        results.push(
-          probe("dlopen kernel32 GetCurrentProcessId", () => {
-            const lib = dlopen("kernel32.dll", {
-              GetCurrentProcessId: { args: [], returns: FFIType.u32 },
-            });
-            try {
-              return lib.symbols.GetCurrentProcessId();
-            } finally {
-              lib.close();
-            }
-          }),
-        );
+        const lib = dlopen("kernel32.dll", {
+          GetCurrentProcessId: { args: [], returns: FFIType.u32 },
+        });
+        try {
+          expect(lib.symbols.GetCurrentProcessId()).toBeGreaterThan(0);
+        } finally {
+          lib.close();
+        }
 
         process.env.ETA_REQUIRE_WIN32_SHIM = "1";
-        const elevated = probe("isElevated (shim required)", () =>
-          isElevated(),
-        );
-        results.push(elevated);
-        expect(elevated.ok).toBe(true);
+        expect(typeof isElevated()).toBe("boolean");
+
         // A call that has to fail, with the code Windows gave it, read in the shim (#367).
         let missing: unknown;
         try {
@@ -81,79 +54,25 @@ if (process.platform === "win32") {
         } catch (error) {
           missing = error;
         }
-        results.push({
-          label: "startService nonexistent (shim required)",
-          ok: false,
-          detail: errorText(missing),
-        });
         expect(missing).toBeInstanceOf(WindowsError);
         expect((missing as WindowsError).code).toBe(1060);
-        expect(
-          probe("queryService nonexistent (shim required)", () =>
-            queryService("eta-nonexistent-ffi-probe"),
-          ),
-        ).toMatchObject({ ok: true, detail: '{"installed":false}' });
+        expect(queryService("eta-nonexistent-ffi-probe")).toEqual({
+          installed: false,
+        });
 
-        const user = probe("currentUser", () => currentUser());
-        results.push(user);
-        expect(user.ok).toBe(true);
-        results.push(probe("stdinIsConsole", () => stdinIsConsole()));
-        results.push(
-          probe("createKillJob + terminateJob", () => {
-            const job = createKillJob();
-            terminateJob(job, 0);
-            return { job };
-          }),
-        );
+        const user = currentUser();
+        expect(user.account.length).toBeGreaterThan(0);
+        expect(user.sid.length).toBeGreaterThan(0);
+        expect(typeof stdinIsConsole()).toBe("boolean");
 
-        let threadsafeError = "";
-        try {
-          const cb = new JSCallback(() => {}, {
-            args: [FFIType.u32, FFIType.ptr],
-            returns: FFIType.void,
-            threadsafe: true,
-          });
-          cb.close();
-          results.push({
-            label: "JSCallback threadsafe=true",
-            ok: true,
-            detail: "constructed",
-          });
-        } catch (error) {
-          threadsafeError = errorText(error);
-          results.push({
-            label: "JSCallback threadsafe=true",
-            ok: false,
-            detail: threadsafeError,
-          });
-        }
-        expect(threadsafeError).not.toBe("");
-
-        let workerError = "";
-        try {
-          const w = startBlobWorker("self.onmessage = () => {}");
-          w.terminate();
-          results.push({
-            label: "startBlobWorker",
-            ok: true,
-            detail: "started",
-          });
-        } catch (error) {
-          workerError = errorText(error);
-          results.push({
-            label: "startBlobWorker",
-            ok: false,
-            detail: workerError,
-          });
-        }
-        expect(workerError).not.toBe("");
+        const job = createKillJob();
+        terminateJob(job, 0);
       } finally {
         if (prevRequireShim === undefined) {
           delete process.env.ETA_REQUIRE_WIN32_SHIM;
         } else {
           process.env.ETA_REQUIRE_WIN32_SHIM = prevRequireShim;
         }
-        console.log("[xmas:ffi win32 probe]", JSON.stringify(results, null, 2));
       }
     });
   });

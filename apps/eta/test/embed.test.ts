@@ -26,6 +26,7 @@ import {
   bundleForXmas,
   isXmasPlatform,
   packXmasBinary,
+  XMAS_CACHE_KEY,
   XMAS_TARGETS,
   type PackEntry,
 } from "../../../scripts/xmas-pack";
@@ -205,7 +206,7 @@ describe("a compiled executable", () => {
     const defaultCached = join(
       process.env.ETA_XMAS_CACHE?.trim() ||
         join(process.env.HOME ?? "", ".cache", "xmas"),
-      "v0.10.0-rc.6-libc",
+      XMAS_CACHE_KEY,
       target.binary,
     );
     const sourceXmas =
@@ -215,7 +216,7 @@ describe("a compiled executable", () => {
     const dir = await tempDir(prefix);
     const xmasHome = await tempDir("eta-xmas-home-");
     const cacheDir = join(dir, "xmas-cache");
-    const runtimeDir = join(cacheDir, "v0.10.0-rc.6-libc");
+    const runtimeDir = join(cacheDir, XMAS_CACHE_KEY);
     mkdirSync(runtimeDir, { recursive: true });
     copyFileSync(sourceXmas, join(runtimeDir, target.binary));
     return { platform, target, dir, xmasHome, cacheDir };

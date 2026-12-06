@@ -126,17 +126,12 @@ async function stop(code: number): Promise<void> {
   const closed = Promise.all(
     children.map(({ child }) => child.exited.catch(() => null)),
   ).then(() => true);
-  let timer: ReturnType<typeof setInterval> | undefined;
-  const deadline = Date.now() + 3_000;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<boolean>((resolve) => {
-    timer = setInterval(() => {
-      if (Date.now() < deadline) return;
-      clearInterval(timer);
-      resolve(false);
-    }, 50);
+    timer = setTimeout(() => resolve(false), 3_000);
   });
   const done = await Promise.race([closed, timedOut]);
-  clearInterval(timer);
+  clearTimeout(timer);
   if (done) return;
 
   for (const { child } of children) {

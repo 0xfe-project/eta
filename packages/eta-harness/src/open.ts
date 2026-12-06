@@ -415,7 +415,7 @@ export async function openSession(
       : openEsmSession({
           kernel,
           models: options.models,
-          // oxlint-disable-next-line ts/no-use-before-define -- read when a script runs, after assembly
+          // eslint-disable-next-line ts/no-use-before-define -- read when a script runs, after assembly
           runner: () => runner,
           state: sessionStateKV(log, journaling),
           root: options.esm.root,
@@ -729,9 +729,9 @@ export async function openSession(
     ...(options.runner?.systemPrompt === undefined
       ? {
           systemPrompt: async () => {
-            // oxlint-disable-next-line ts/no-use-before-define -- only read when a prompt is composed, after the assembly below
+            // eslint-disable-next-line ts/no-use-before-define -- only read when a prompt is composed, after the assembly below
             const { state } = await refreshPrompt();
-            // oxlint-disable-next-line ts/no-use-before-define -- only read when a prompt is composed, after the assembly below
+            // eslint-disable-next-line ts/no-use-before-define -- only read when a prompt is composed, after the assembly below
             return composeEtaSystemPrompt(base, state);
           },
         }
@@ -811,7 +811,7 @@ export async function openSession(
     // What the view shows the Context panel: the last blocks a generation used, and
     // the size of what memory said. Both are reads of what already happened, so the
     // frame never waits on I/O.
-    // oxlint-disable-next-line ts/no-use-before-define -- only read when a prompt is composed, after the assembly below
+    // eslint-disable-next-line ts/no-use-before-define -- only read when a prompt is composed, after the assembly below
     memoryBox.chars = memoryBlock?.length ?? 0;
     return {
       ...(kernel.goal.current === undefined
@@ -850,7 +850,7 @@ export async function openSession(
     const state = await promptState();
     const blocks = etaPromptBlockChars(base, state);
     const sections = etaPromptSectionsDetailed(base, state);
-    // oxlint-disable-next-line ts/no-use-before-define -- only read when a prompt is composed, after the assembly below
+    // eslint-disable-next-line ts/no-use-before-define -- only read when a prompt is composed, after the assembly below
     if (revision === promptRevision) promptBox.value = { sections, ...blocks };
     return { state, sections, ...blocks };
   };

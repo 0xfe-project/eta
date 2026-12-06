@@ -26,10 +26,8 @@ function cliArgs(argv: readonly string[], entryPath?: string): string[] {
   const first = argv[1];
   if (first === undefined) return [];
   if (
-    first.startsWith("/$bunfs/") ||
-    /^[A-Za-z]:[\\/]~BUN[\\/]/.test(first) ||
-    (entryPath !== undefined &&
-      (first === entryPath || resolve(first) === resolve(entryPath)))
+    entryPath !== undefined &&
+    (first === entryPath || resolve(first) === resolve(entryPath))
   ) {
     return argv.slice(2);
   }

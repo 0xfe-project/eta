@@ -109,20 +109,15 @@ async function stopProcess(
     await managed.exited;
     return;
   }
-  let timer: ReturnType<typeof setInterval> | undefined;
-  const deadline = Date.now() + graceMs;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const gaveUp = new Promise<"timeout">((resolve) => {
-    timer = setInterval(() => {
-      if (Date.now() < deadline) return;
-      clearInterval(timer);
-      resolve("timeout");
-    }, 50);
+    timer = setTimeout(() => resolve("timeout"), graceMs);
   });
   const outcome = await Promise.race([
     managed.exited.then(() => "exited" as const),
     gaveUp,
   ]);
-  clearInterval(timer);
+  clearTimeout(timer);
   if (
     outcome === "timeout" &&
     child.exitCode === null &&

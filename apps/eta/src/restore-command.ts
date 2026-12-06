@@ -1,4 +1,4 @@
-/* oxlint-disable no-console -- a command line */
+/* eslint-disable no-console -- a command line */
 import type { DatabaseMark } from "./database-mark";
 /** `eta-host restore`: list the database's backups and the reset archives, and put one back. */
 import { parseArgs } from "node:util";

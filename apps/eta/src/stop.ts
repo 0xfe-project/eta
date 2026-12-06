@@ -8,48 +8,21 @@
  * Elsewhere, or by hand, the variable is not there and this does nothing.
  */
 import type { ProcessEnv } from "node:process";
-import { listen } from "sockets";
+import { createServer } from "node:net";
 import process from "node:process";
 
-export async function listenForStop(
-  env: ProcessEnv = process.env,
-): Promise<void> {
+export function listenForStop(env: ProcessEnv = process.env): void {
   const pipe = env.ETA_STOP_PIPE;
   if (pipe === undefined || pipe === "") return;
   delete env.ETA_STOP_PIPE;
-
-  const server = listen({ path: pipe });
-
-  // Don't wait for opened; just start accepting in the background.
-  (async () => {
-    try {
-      // Keep accepting until something kills us or the listener closes.
-      while (true) {
-        const conn = await server.accept();
-        if (conn === null) {
-          // Listener closed.
-          break;
-        }
-        // The stop signal arrives as data on the socket. When we see it, emit SIGTERM.
-        const reader = conn.readable.getReader();
-        try {
-          while (true) {
-            const { done } = await reader.read();
-            if (done) break;
-            // Any data means: stop.
-            if (process.listenerCount("SIGTERM") === 0) {
-              process.exit(143);
-            }
-            process.emit("SIGTERM", "SIGTERM");
-            break;
-          }
-        } finally {
-          reader.releaseLock();
-        }
-        await conn.close();
-      }
-    } catch {
-      // Errors are fine; just stop the loop.
-    }
-  })();
+  const server = createServer((socket) => {
+    socket.on("data", () => {
+      // With nothing to handle it a signal would end the process, so that is what this does too.
+      if (process.listenerCount("SIGTERM") === 0) process.exit(143);
+      process.emit("SIGTERM", "SIGTERM");
+    });
+    socket.on("error", () => undefined);
+  });
+  server.unref();
+  server.listen(pipe);
 }

@@ -191,9 +191,9 @@ describe("computeServerHash", () => {
     ).toBe(hash);
   });
 
-  // oxlint-disable-next-line no-template-curly-in-string -- the library interpolates these
+  // eslint-disable-next-line no-template-curly-in-string -- the library interpolates these
   it("hashes what ${VAR} resolves to", () => {
-    // oxlint-disable-next-line no-template-curly-in-string -- the library interpolates this
+    // eslint-disable-next-line no-template-curly-in-string -- the library interpolates this
     const entry = { command: "node", env: { TOKEN: "${T}" } };
     expect(computeServerHash(entry, { T: "one" })).not.toBe(
       computeServerHash(entry, { T: "two" }),

@@ -95,17 +95,13 @@ export async function upUrl(args: readonly string[]): Promise<string> {
   return `http://${host}:${port}/up`;
 }
 
-/**
- * `node:http`, not `fetch`: Bun's `fetch` honours `http_proxy` for anything but loopback, and a
- * proxy cannot reach a tailnet address, which would read as a host that did not come up.
- */
+/** Probe `/up` with a short abort timeout; any failure or non-200 counts as down. */
 export const askUp = async (url: string): Promise<boolean> => {
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), UP_TIMEOUT_MS);
     try {
       const response = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeout);
       return response.status === 200;
     } finally {
       clearTimeout(timeout);

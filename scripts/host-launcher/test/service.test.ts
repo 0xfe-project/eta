@@ -153,7 +153,7 @@ beforeAll(async () => {
   jobExe = join(jobDir, "eta-host.exe");
   await writeFile(src, FAKE_JOB);
   const built = spawnSync(
-    process.execPath,
+    "bun",
     ["build", "--compile", src, "--outfile", jobExe],
     { encoding: "utf8" },
   );

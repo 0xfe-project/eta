@@ -35,7 +35,7 @@ const KEY = {
 const ADA_COLOUR = "\u001B[94m";
 const BEA_COLOUR = "\u001B[35m";
 const ACCENT = "\u001B[36m";
-// oxlint-disable-next-line no-control-regex
+// eslint-disable-next-line no-control-regex
 const SGR = /\u001B\[[\d;]*m/;
 
 function row(seq: number, patch: Partial<MessageView> = {}): MessageView {
@@ -235,7 +235,7 @@ describe("frames in a group conversation", () => {
       words.lastIndexOf(ADA_COLOUR),
     );
     expect(stripVTControlCharacters(inner).trim()).toBe("ada says done");
-    // oxlint-disable-next-line no-control-regex
+    // eslint-disable-next-line no-control-regex
     expect(inner.replace(/^\u001B\[39m/, "")).not.toMatch(SGR);
   });
 

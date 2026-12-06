@@ -37,30 +37,23 @@ async function control(program: string, ...args: string[]): Promise<string> {
     });
     const chunks: Buffer[] = [];
     let timedOut = false;
-    // Poll a deadline with a short interval (do NOT replace with a single `setTimeout`):
-    // in Xmas.JS v0.10.0-rc.3, `clearTimeout(setTimeout(..., 12_000))` clears the callback
-    // without releasing the event loop (`timer.unref` is absent; `timeout 6` -> exit 124),
-    // which stalls fast paths like `openRunning()` for the full 12s.
-    const deadline = Date.now() + 12_000;
-    const timer = setInterval(() => {
-      if (Date.now() < deadline) return;
-      clearInterval(timer);
+    const timer = setTimeout(() => {
       timedOut = true;
       try {
         child.kill("SIGKILL");
       } catch {
         // Child may already have exited before close was drained.
       }
-    }, 50);
+    }, 12_000);
     child.stdout.on("data", (chunk: Buffer | string) => {
       chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
     });
     child.once("error", (error) => {
-      clearInterval(timer);
+      clearTimeout(timer);
       reject(error);
     });
     child.once("close", (code, signal) => {
-      clearInterval(timer);
+      clearTimeout(timer);
       if (timedOut) {
         reject(new Error(`${executable} ${args[0]} timed out.`));
         return;
