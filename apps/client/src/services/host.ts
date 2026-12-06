@@ -19,6 +19,7 @@ import {
   fromWebSocket,
   initialWireState,
   Wire,
+  WireError,
 } from "@eta/client-contracts/wire";
 import {
   appInfo,
@@ -153,11 +154,10 @@ function openSocket(
   };
 }
 
-/**
- * How long the connection may be away before the app says so. Most drops (a phone switching
- * networks, a host restarting) are over sooner, and a notice that flashes for them is noise.
- */
-const RECONNECT_GRACE_MS = 2_000;
+/** Whether `problem` is a connection-level wire failure (not a server-side refusal). */
+export function isConnectionWireError(problem: unknown): boolean {
+  return problem instanceof WireError && problem.code !== "server";
+}
 
 export interface HostOptions {
   /** How a socket to `address` is opened; a test supplies its own. */
@@ -182,24 +182,20 @@ export function createHost(options: HostOptions = {}) {
   let wire: Wire | undefined;
   const subscriptionWire = signal<Wire | undefined>(undefined);
 
-  // `reconnecting` that has lasted the grace period: what the app shows as disconnected.
+  // Whether a user-facing action, send, or uncached load is blocked by a lost connection.
   const disconnected = signal(false);
-  let grace: ReturnType<typeof setTimeout> | undefined;
   effect(() => {
-    if (state().status !== "reconnecting") {
-      clearTimeout(grace);
-      grace = undefined;
-      disconnected.set(false);
-      return;
-    }
-    // Every failed attempt sets the status again: the period runs from the first.
-    if (grace !== undefined || untracked(disconnected)) return;
-    grace = setTimeout(() => {
-      grace = undefined;
-      disconnected.set(true);
-    }, RECONNECT_GRACE_MS);
+    if (state().status === "open" && !paused()) disconnected.set(false);
   });
-  cleanup(() => clearTimeout(grace));
+
+  /** Marks the connection as visibly blocked if it is currently not open (or retries are paused). */
+  function noteBlocked() {
+    if (
+      (untracked(state).status !== "open" || untracked(paused)) &&
+      !untracked(disconnected)
+    )
+      disconnected.set(true);
+  }
 
   // Back in the foreground (the system may have cut the connection meanwhile, and the retries
   // have slowed to their longest pause, or given up): reconnect now, or check the one that looks
@@ -234,6 +230,7 @@ export function createHost(options: HostOptions = {}) {
     errorDetail.set("");
     failures.set(0);
     paused.set(false);
+    disconnected.set(false);
     hasConnected.set(false);
     upgradeCheck.set(undefined);
     upgrades.start(next);
@@ -340,6 +337,7 @@ export function createHost(options: HostOptions = {}) {
     fields: Record<string, unknown>,
     work: () => Promise<T>,
   ): Promise<T> {
+    const activeWire = wire;
     const turn = ++aheadTurn;
     aheadTurns.set(id, turn);
     ahead.update((rows) => ({ ...rows, [id]: { ...rows[id], ...fields } }));
@@ -350,6 +348,7 @@ export function createHost(options: HostOptions = {}) {
       return result;
     } catch (problem) {
       dropAhead(id, turn);
+      if (wire === activeWire && isConnectionWireError(problem)) noteBlocked();
       throw problem;
     }
   }
@@ -362,18 +361,38 @@ export function createHost(options: HostOptions = {}) {
     target: string,
     action: string,
     args?: unknown,
-    options?: { timeoutMs?: number },
+    options?: { timeoutMs?: number; silent?: boolean },
   ): Promise<T> {
-    if (!wire) throw new Error("Connect to an Eta host first.");
-    return wire.call<T>(target, action, args, options);
+    const activeWire = wire;
+    if (!activeWire) throw new Error("Connect to an Eta host first.");
+    try {
+      return await activeWire.call<T>(
+        target,
+        action,
+        args,
+        options?.timeoutMs !== undefined
+          ? { timeoutMs: options.timeoutMs }
+          : undefined,
+      );
+    } catch (problem) {
+      if (
+        !options?.silent &&
+        wire === activeWire &&
+        isConnectionWireError(problem)
+      )
+        noteBlocked();
+      throw problem;
+    }
   }
 
   async function action<T>(work: () => Promise<T>): Promise<T | undefined> {
+    const activeWire = wire;
     error.set("");
     errorDetail.set("");
     try {
       return await work();
     } catch (problem) {
+      if (wire === activeWire && isConnectionWireError(problem)) noteBlocked();
       logProblem(problem);
       error.set(problemText(problem));
       errorDetail.set(problemHasDetail(problem) ? problemDetail(problem) : "");
@@ -383,7 +402,12 @@ export function createHost(options: HostOptions = {}) {
 
   async function checkUpgrade() {
     const activeWire = wire;
-    const result = await call<UpgradeCheckView>("upgrade", "check", {});
+    const result = await call<UpgradeCheckView>(
+      "upgrade",
+      "check",
+      {},
+      { silent: true },
+    );
     if (wire === activeWire) upgradeCheck.set(result);
   }
 
@@ -398,6 +422,7 @@ export function createHost(options: HostOptions = {}) {
     address,
     state,
     disconnected,
+    noteBlocked,
     error,
     errorDetail,
     failures,
@@ -559,7 +584,7 @@ export function followSession(session: () => string | undefined) {
       return;
     }
     void host
-      .call("sessions", "resync", { session: id })
+      .call("sessions", "resync", { session: id }, { silent: true })
       .then(
         () => opened.add(id),
         () => {},

@@ -14,6 +14,8 @@
 import type {
   McpAuthState,
   McpCredentialCall,
+  McpFileScope,
+  McpFileView,
   McpServerView,
 } from "@eta/client-contracts";
 import type { McpHostOptions } from "@eta/daemon";
@@ -25,8 +27,11 @@ import {
   createOAuthLogins,
   createOAuthProvider,
   createRefreshDedupingFetch,
+  globalMcpPath,
   lifecycleOf,
   LoginError,
+  McpServersFile,
+  projectMcpPath,
 } from "@eta/mcp";
 import { CredentialRows } from "./credentials";
 import { MCP_CALLBACK_PATH } from "./path";
@@ -89,6 +94,15 @@ export interface McpServiceOptions {
   warn: (message: string) => void;
   fetch?: McpHostOptions["fetch"];
   manager?: Partial<McpHostOptions["manager"]>;
+  /**
+   * Where a project write scope resolves to, when that project is on this host's own machine
+   * (the projects and machines of the primary). The client never names paths; this is the whole
+   * map from its project id to the file that is written, so nothing outside a project directory
+   * can be reached.
+   */
+  projectDirectory?:
+    | ((projectId: string) => { path: string } | undefined)
+    | undefined;
 }
 
 export class McpService {
@@ -217,6 +231,66 @@ export class McpService {
     if (this.credentials.has(mcpServerKey(definition.url), "tokens"))
       return "signed_in";
     return source.startsWith(PLUGIN) ? "none" : "needs_login";
+  }
+
+  /**
+   * The file a write scope names. The global one is under the home; a project's is beside that
+   * project, on this machine only: `projectDirectory` answers, and a project of another machine
+   * (or an unknown one) is refused rather than written at a lookalike path here.
+   */
+  #fileOf(scope: McpFileScope): McpServersFile {
+    if (scope.kind === "global")
+      return new McpServersFile(globalMcpPath(this.#options.home));
+    if (scope.kind !== "project" || scope.projectId.trim() === "")
+      throw new Error(
+        'the scope is { kind: "global" } or { kind: "project", projectId }',
+      );
+    const project = this.#options.projectDirectory?.(scope.projectId.trim());
+    if (project === undefined)
+      throw new Error("no such project on this machine");
+    return new McpServersFile(projectMcpPath(project.path));
+  }
+
+  /**
+   * The servers one writable file lists now, as the settings page's form edits them. Not the
+   * merged view of the list above: what a save changes is the file, and this is what it holds.
+   */
+  fileServers(scope: McpFileScope): McpFileView {
+    const file = this.#fileOf(scope);
+    return {
+      path: file.path,
+      servers: file.servers().map(({ name, entry }) => ({ name, ...entry })),
+    };
+  }
+
+  /**
+   * Add a server to the file the scope names, change one in place (`previousName` is its name)
+   * or rename one. The entry is checked against the file's rules (`McpServersFile.save`); what
+   * it does not name stays as the file has it. The next session picks the file up; nothing is
+   * restarted here.
+   */
+  saveServer(
+    scope: McpFileScope,
+    raw: unknown,
+    previousName?: string,
+  ): { path: string } {
+    const file = this.#fileOf(scope);
+    const name =
+      typeof raw === "object" && raw !== null && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>).name
+        : undefined;
+    file.save(typeof name === "string" ? name : "", raw, previousName);
+    // What the file now holds is what the settings page reads back.
+    this.#options.changed();
+    return { path: file.path };
+  }
+
+  /** Take a server out of the file the scope names. Running servers wind down as they did. */
+  deleteServer(scope: McpFileScope, name: string): { path: string } {
+    const file = this.#fileOf(scope);
+    file.remove(name);
+    this.#options.changed();
+    return { path: file.path };
   }
 
   #scopeOf(agentId: string, server: string): McpScope {

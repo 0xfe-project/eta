@@ -980,6 +980,14 @@ export function createProduct(options: {
     agents: () => agents.list().map(({ id, name }) => ({ id, name })),
     // Read when a session opens or the settings page asks; the plugins are made just below.
     pluginSources: ({ agentId }) => later.plugins?.mcpSourcesFor(agentId) ?? [],
+    // Where a project's .mcp.json is: only a project on this machine is writable from here.
+    projectDirectory: (projectId) => {
+      const project = projects.get(projectId);
+      if (project === undefined) return undefined;
+      const machine = machines.get(project.machineId);
+      if (machine?.kind !== "primary") return undefined;
+      return { path: project.path };
+    },
     publicUrl: options.publicUrl,
     changed: () => {
       wire?.pushNow("mcp");

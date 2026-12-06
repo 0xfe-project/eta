@@ -6,6 +6,11 @@
  * connected, how many tools it has, its last error and, for an OAuth server, whether anyone has
  * signed in. Credentials never leave the host: a sign-in is a URL to open and a redirect URL to
  * hand back.
+ *
+ * The write half is per file, not per agent: `servers` reads one writable file whole (global, or
+ * a project's `.mcp.json`, whose path the host resolves from the project), `saveServer` adds,
+ * changes or renames one of its entries, `deleteServer` takes one out. A plugin's servers are not
+ * writable: they live in the plugin, not in these files.
  */
 
 /** The actions this target has. One list, so the wire and the plugin cannot disagree. */
@@ -15,6 +20,9 @@ export const MCP_ACTIONS = [
   "login",
   "completeLogin",
   "logout",
+  "servers",
+  "saveServer",
+  "deleteServer",
 ] as const;
 export type McpAction = (typeof MCP_ACTIONS)[number];
 
@@ -77,6 +85,19 @@ export interface McpArgs {
   completeLogin: { pendingId: string; callbackUrl: string };
   /** Forget the credentials of the server (they are shared by every agent that uses its URL). */
   logout: McpServerRef;
+  /** The servers one writable file lists now: global, or a project's `.mcp.json`. */
+  servers: McpFileScope;
+  /**
+   * Add a server to the file the scope names, change one in place (`previousName` is its name) or
+   * rename one. `server` is the form's fields; the host checks it and keeps what it does not name.
+   */
+  saveServer: {
+    scope: McpFileScope;
+    server: unknown;
+    previousName?: string;
+  };
+  /** Remove the server from the file the scope names. */
+  deleteServer: { scope: McpFileScope; name: string };
 }
 export interface McpResults {
   connect: { ok: boolean; message: string | null };
@@ -84,4 +105,35 @@ export interface McpResults {
   login: { pendingId: string; authorizationUrl: string };
   completeLogin: { ok: true };
   logout: Record<string, never>;
+  servers: McpFileView;
+  saveServer: { path: string };
+  deleteServer: { path: string };
+}
+
+/**
+ * Which writable file a call is about: the user's `~/.eta/mcp.json`, or a project's `.mcp.json`.
+ * The path is the host's to resolve (from the project it knows), never the caller's to name.
+ */
+export type McpFileScope =
+  | { kind: "global" }
+  | { kind: "project"; projectId: string };
+
+/** One server as a writable file holds it: the fields the form edits, plus the ones it shows. */
+export interface McpFileServer {
+  name: string;
+  url?: string;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  headers?: Record<string, string>;
+  description?: string;
+  lifecycle?: McpLifecycleKind;
+  disabled?: boolean;
+}
+
+/** A file's servers and where it lives; what `servers` answers. */
+export interface McpFileView {
+  /** The host-resolved file; the client never names paths. */
+  path: string;
+  servers: McpFileServer[];
 }

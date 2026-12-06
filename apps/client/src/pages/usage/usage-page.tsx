@@ -100,10 +100,15 @@ export function UsagePage(props: {
     if (canQuery && status === "open") {
       const seq = ++requestSeq;
       void host
-        .call<UsageQueryResult>("usage", "query", {
-          window,
-          provider: filter === "all" ? null : filter,
-        })
+        .call<UsageQueryResult>(
+          "usage",
+          "query",
+          {
+            window,
+            provider: filter === "all" ? null : filter,
+          },
+          { silent: true },
+        )
         .then((next) => {
           if (seq === requestSeq) report.set(next);
         })

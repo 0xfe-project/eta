@@ -166,9 +166,14 @@ function ComposerBody(
     if (filesAsked || !props.projectId) return;
     filesAsked = true;
     void host
-      .call<ProjectResults["files"]>("projects", "files", {
-        projectId: props.projectId,
-      })
+      .call<ProjectResults["files"]>(
+        "projects",
+        "files",
+        {
+          projectId: props.projectId,
+        },
+        { silent: true },
+      )
       .then((result) => files.set(result.files))
       .catch(() => {
         filesAsked = false;
