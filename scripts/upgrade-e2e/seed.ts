@@ -139,7 +139,8 @@ export function restoreSeed(seed: string, dataDir: string, home: string): void {
 
 /**
  * What a host makes for itself when it starts, out of what it is checked on: a later build makes
- * agents with a system role (Captain) and Captain's own conversation, which no seed has. The
+ * agents with a system role (Captain) and Captain's own conversation, which no seed has, and writes
+ * its own `database.*` settings. The
  * agents are told by `system_role`, not by name, so a person's agent called Captain is still the
  * seed's. Temporary views of the same names come first in every query of this connection, the
  * manifest's own included; nothing is written to the database.
@@ -159,6 +160,14 @@ export function restoreSeed(seed: string, dataDir: string, home: string): void {
  * checked. apps/eta/test/upgrade-e2e.test.ts holds both rules.
  */
 export function leaveOutSystemData(db: Database): void {
+  // Settings the host keeps about its own database (which build wrote it last, when it was last
+  // checked) are not the seed's: a build since #1249/#1253 writes them on every start. Any build
+  // with a `setting` table gets this view, with or without system agents.
+  if (tables(db).includes("setting"))
+    db.exec(`
+      CREATE TEMP VIEW setting AS
+        SELECT * FROM main.setting WHERE key NOT LIKE 'database.%';
+    `);
   const columns = db
     .query<{ name: string }, []>("PRAGMA table_info(agent)")
     .all();

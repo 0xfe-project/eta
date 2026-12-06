@@ -39,6 +39,7 @@ import type {
   WebhookTuning,
   WebMonitorTuning,
 } from "./product";
+import type { SearchTiming } from "./search/service";
 import type { UpgradePluginOptions } from "./upgrade/plugin";
 import type { WebOptions } from "./web/service";
 import { mkdirSync } from "node:fs";
@@ -67,9 +68,11 @@ import {
   applyMigrations,
   databasePath,
   loadMigrations,
+  migrationsAhead,
   openDatabase,
 } from "./db";
 import { transportEntry } from "./diagnostics/events";
+import { lastBlocked } from "./diagnostics/pulse";
 import { openDiagnostics } from "./diagnostics/store";
 import { createWebRoutes } from "./http";
 import { GatewayModels } from "./llm/models";
@@ -178,10 +181,12 @@ export interface HostOptions {
   tasks?: TasksOptions;
   /** How long a stopped reply waits for its run; a test shortens it. */
   replies?: RepliesOptions;
+  search?: Partial<SearchTiming>;
   /** Whether this host starts El Capitan. Tests that are not about Captain leave it off. */
   captain?: boolean;
   /**
-   * The external agent runtimes (Claude Code, Codex, OpenCode, Pi, Antigravity, Grok Build, Qwen Code)
+   * The external agent runtimes (Claude Code, Codex, OpenCode, Pi, Antigravity, Grok Build,
+   * Qwen Code, Qoder, CodeBuddy Code, Devin, DeepSeek Harness, Factory Droid, Kimi Code)
    * agents may run on: oar's, on this machine, by default. A test hands in scripted ones; `false`
    * runs none.
    */
@@ -427,6 +432,11 @@ export async function startHost(options: HostOptions): Promise<Host> {
       access.setDynamicGate(true);
 
     const warn = options.warn ?? ((message: string) => console.warn(message));
+    const ahead = migrationsAhead(db, loadMigrations());
+    if (ahead.length > 0)
+      warn(
+        `[eta] the database has ${ahead.length} migration(s) this build (${VERSION}) does not carry, the last ${ahead.at(-1)}: another build wrote it`,
+      );
     const acp =
       options.acp === false
         ? undefined
@@ -466,6 +476,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
       ...(options.routines === undefined ? {} : { routines: options.routines }),
       ...(options.tasks === undefined ? {} : { tasks: options.tasks }),
       ...(options.replies === undefined ? {} : { replies: options.replies }),
+      ...(options.search === undefined ? {} : { search: options.search }),
       ...(options.captain === undefined ? {} : { captain: options.captain }),
       artifactLimits: options.artifactLimits,
       publicUrl: options.publicUrl,
@@ -489,6 +500,8 @@ export async function startHost(options: HostOptions): Promise<Host> {
             runtimes: async (fresh) => await runtimes.catalog.list(fresh),
             runtimeAccount: async (runtime) =>
               await runtimes.catalog.account?.(runtime),
+            runtimeUsage: async (runtime) =>
+              await runtimes.catalog.usage?.(runtime),
           }),
       ...(acp === undefined ? {} : { acp }),
       ...(options.tailscale === undefined || options.tailscale === false
@@ -530,6 +543,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
       configPath: join(options.dataDir, "config.json"),
       port: options.port,
       hostname,
+      build: VERSION,
       // The product's pages (artifacts) first; they answer for their own paths, found or not.
       fetch: async (request) =>
         (await product.fetch(request)) ?? (await web(request)),
@@ -566,7 +580,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
         : {}),
       ...(options.home === undefined ? {} : { home: options.home }),
       ...(options.network === undefined ? {} : { network: options.network }),
-      observe: (event) => diagnostics.log(transportEntry(event)),
+      observe: (event) => diagnostics.log(transportEntry(event, lastBlocked())),
       // `web.privateNetwork` in the config, now and whenever it changes: no restart.
       onPrivateNetwork: (privateNetwork) =>
         product.setPrivateNetwork(privateNetwork),

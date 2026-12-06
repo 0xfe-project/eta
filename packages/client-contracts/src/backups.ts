@@ -18,8 +18,10 @@ export interface BackupView {
   /** The last migration it has; null when an older host made it. */
   migration: string | null;
   bytes: number;
-  /** What `PRAGMA quick_check` said of it; null when an older host made it. */
+  /** `ok`, or what is wrong with its file; null when an older host made it and none has read it. */
   check: string | null;
+  /** When its file was last read and found as `check` says; absent from a host older than this. */
+  checkedAt?: number | null;
   /** Whether what it sealed opens under this host's key; null when that is not known. */
   sameKey: boolean | null;
 }
@@ -38,6 +40,17 @@ export interface ResetView {
 export interface DataBackups {
   backups: BackupView[];
   resets: ResetView[];
+  /** The last daily backup that failed, until one succeeds; absent from a host older than this. */
+  failed?: BackupFailure | null;
+  /** The last copy to the `copyTo` folder that failed, until all are there. */
+  copyFailed?: BackupFailure | null;
+}
+
+export interface BackupFailure {
+  /** Epoch milliseconds. */
+  at: number;
+  /** The error as the host had it. */
+  message: string;
 }
 
 /** The `settings` section: the daily backups. */
@@ -46,12 +59,19 @@ export interface BackupSettings {
   keepDaily: number;
   /** What the daily backups may take together; null is no limit. */
   maxBytes: number | null;
+  /**
+   * A folder on the host's computer that also gets the daily backups and the ones the user made;
+   * null is none. Absent from a host older than this.
+   */
+  copyTo?: string | null;
 }
 
 /** The `check` section. */
 export interface DatabaseCheck {
   /** When `quick_check` last said the database is whole; null before the first time. */
   at: number | null;
+  /** The migrations the database has that the host's build does not carry, when it has any. */
+  ahead?: string[];
 }
 
 /** What `check` answers. */

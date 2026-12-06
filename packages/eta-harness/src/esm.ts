@@ -933,7 +933,10 @@ export function openEsmSession(options: EsmSessionOptions): EsmSession {
     get description() {
       return esmrunDescription(
         kernel,
-        options.mcp?.servers().map((server) => server.name) ?? [],
+        options.mcp
+          ?.servers()
+          .map((server) => server.name)
+          .sort() ?? [],
       );
     },
     parameters: Type.Object({

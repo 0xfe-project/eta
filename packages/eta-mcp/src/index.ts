@@ -30,6 +30,16 @@ export type {
 } from "./scope";
 export { ServerManager, ServerUnavailableError } from "./server-manager";
 export type { Connection, ManagerOptions } from "./server-manager";
+export {
+  checkServerEntry,
+  checkServerName,
+  globalMcpPath,
+  McpFileError,
+  McpServersFile,
+  projectMcpPath,
+  removeServer,
+  upsertServer,
+} from "./store";
 export type {
   ApproveTools,
   AuthProviderContext,

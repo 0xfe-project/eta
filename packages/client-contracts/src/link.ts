@@ -50,6 +50,23 @@ export const INSTALL_SCRIPT_PATH = "/machines/install.sh";
 export const INSTALL_DOWNLOAD_PATH = "/machines/install";
 /** Unauthenticated read-only identity probe (`GET`/`HEAD`) returning `{ hostId }`. */
 export const WELL_KNOWN_HOST_PATH = "/.well-known/eta/host";
+/**
+ * What a host that stopped at its database answers, while its service keeps it on its port.
+ * `/up` says so to anyone, with the kind alone and status 503; this path adds the host's own words
+ * and how to run it there, behind the token where the host has one.
+ */
+export const DATABASE_FAILURE_PATH = "/database-failure";
+
+/** The body of both: `detail` and `program` only from `DATABASE_FAILURE_PATH`. */
+export interface HostDatabaseFailure {
+  failure: "database";
+  /** `notadb`, `corrupt`, `migration`, `disk` or `rolledback`. */
+  kind: string;
+  detail?: string;
+  /** How to run that host from a terminal on its computer. */
+  program?: string;
+}
+
 /** Same-origin `POST` endpoint that trades a Bearer token for the session cookie (`204 No Content`). */
 export const AUTH_SESSION_PATH = "/auth/session";
 
@@ -244,6 +261,12 @@ export interface DaemonServiceParams {
   /** One of this machine's runtimes' sign-in and plan usage, as it reports them. */
   runtimeAccount: { runtime: string };
   /**
+   * Only the plan usage of one of this machine's runtimes, with the CLI's own read-only usage
+   * query: no sign-in status query, which some CLIs answer by renewing their sign-in. Absent
+   * (`null`) for a runtime that has no usage query.
+   */
+  runtimeUsage: { runtime: string };
+  /**
    * The ACP agents in this machine's own `~/.eta/acp.json`, as the settings page shows them: as
    * known now, or (`settled`) once every look under way has finished. A file that cannot be read
    * whole is an error saying so.
@@ -304,6 +327,7 @@ export interface DaemonServiceResults {
   upgrade: { ok: true } | { ok: false; reason: string };
   runtimes: { runtimes: AgentRuntimeInfo[] };
   runtimeAccount: AgentRuntimeAccount;
+  runtimeUsage: { usage: AgentRuntimeAccount["usage"] | null };
   acpList: { agents: AcpAgentView[] };
   acpSave: AcpAgentView;
   acpDelete: Record<string, never>;
@@ -336,6 +360,46 @@ export interface ToolSpec {
   description?: string;
   /** A JSON schema. */
   parameters: unknown;
+  /**
+   * String parameters that name a directory on the session's machine. The primary cannot read
+   * that machine's disk, so the daemon reads each directory there (`listTree` in `@eta/places`, with
+   * these limits), sends its files ahead of the call (`tool.upload`) and names the upload in
+   * `tool.call`'s `directories`. A daemon that does not know this field sends the path alone,
+   * and the tool says it cannot read it.
+   */
+  directories?: DirectoryParameter[];
+}
+
+/** A parameter of a tool that names a directory to hand over, and what that directory may hold. */
+export interface DirectoryParameter {
+  /** The parameter's name in the tool's arguments. */
+  name: string;
+  /** At most this many files. */
+  files: number;
+  /** At most this many bytes in all, counted as stored, not as encoded for the link. */
+  bytes: number;
+  /** What a refusal calls the directory: "a site may have at most 5000 files". */
+  label: string;
+  /** Said after "<path> is not a directory: ". */
+  hint?: string;
+}
+
+/**
+ * Raw bytes of one `tool.upload` call at most. Base64 makes them 4/3 as many on the wire, so a call
+ * stays in one frame (`LINK_LIMITS.maxFrameBytes`), whatever the size of the directory.
+ */
+export const UPLOAD_PIECE_BYTES = 4 * 1024 * 1024;
+
+/** A piece of a file of a directory being handed over. */
+export interface UploadPiece {
+  /** The file's relative path in the directory, with `/` separators. */
+  file: string;
+  /** The whole file's size in bytes. */
+  size: number;
+  /** Where in the file this piece starts. */
+  offset: number;
+  /** The piece, base64. */
+  data: string;
 }
 
 /** A model, as the daemon needs to know it: nothing that reaches a provider. */
@@ -501,6 +565,21 @@ export interface ServiceMethodParams {
     name: string;
     toolCallId: string;
     args: unknown;
+    /** A directory parameter's upload, by parameter name (`ToolSpec.directories`). */
+    directories?: Record<string, string>;
+  };
+  /**
+   * Pieces of the files of a directory a tool call hands over (`ToolSpec.directories`), sent ahead
+   * of the call, in order. `upload` is the daemon's name for it, unique in the session; `drop`
+   * says the daemon gave it up (the directory could not be read), and the primary forgets it.
+   */
+  "tool.upload": {
+    session: string;
+    name: string;
+    parameter: string;
+    upload: string;
+    pieces: UploadPiece[];
+    drop?: boolean;
   };
   /** Does the user want to be asked before this tool runs? */
   "tool.gate": { session: string; name: string };

@@ -49,6 +49,7 @@ import {
   runDoingText,
   runElapsed,
   runTitle,
+  startedTaskRun,
 } from "./run-log";
 import { statusName, TaskGlyph } from "./status";
 import { TabletOverview } from "./tablet-overview";
@@ -77,12 +78,14 @@ function RunSummary(props: { item: BoardTaskDetail; state: TaskDetailState }) {
   const { log, stop, submitting } = props.state;
   const name = useRunName(props.state);
   const lines = () => liveRuns(props.item);
-  const now = runClock(() => lines().some((line) => activeTaskRun(line.run)));
+  const now = runClock(() => lines().some((line) => startedTaskRun(line.run)));
   const caption = (entry: TaskRunView, doing: RunDoing) => {
     const title = runTitle(props.item.runs, entry, name(entry));
+    const time = runElapsed(entry, now());
+    if (!time) return title;
     return doing === "delivered"
-      ? `${title} · ${uiText("taskRunCompletedIn", { time: runElapsed(entry) })}`
-      : `${title} · ${runElapsed(entry, now())}`;
+      ? `${title} · ${uiText("taskRunCompletedIn", { time })}`
+      : `${title} · ${time}`;
   };
   return (
     <If when={lines().length ? lines() : undefined}>
@@ -205,7 +208,7 @@ function RunRow(props: {
           )}
         </Label>
         <Label variant="caption" lines={1} tone={active() ? "blue" : "muted"}>
-          {`${state()} · ${runElapsed(props.run)}`}
+          {[state(), runElapsed(props.run)].filter(Boolean).join(" · ")}
         </Label>
       </View>
       <PhoneRunTokens
@@ -232,7 +235,7 @@ export function RunLine(props: {
   const { log, stop, submitting } = props.state;
   const name = useRunName(props.state);
   const lines = () => liveRuns(props.item);
-  const now = runClock(() => lines().some((line) => activeTaskRun(line.run)));
+  const now = runClock(() => lines().some((line) => startedTaskRun(line.run)));
   return (
     <If when={lines().length ? lines() : undefined}>
       {(list) => (
@@ -271,7 +274,7 @@ export function RunLine(props: {
                   </Label>
                   <If when={activeTaskRun(line().run)}>
                     <Label variant="caption" tone="muted">
-                      {runElapsed(line().run, now())}
+                      {runElapsed(line().run, now()) ?? ""}
                     </Label>
                   </If>
                 </View>

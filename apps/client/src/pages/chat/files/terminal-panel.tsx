@@ -267,11 +267,16 @@ function Shell(props: { projectId: string }) {
             data: queued,
           });
         if (cols >= 1 && rows >= 1)
-          void host.call("projects", "terminalResize", {
-            terminalId: id,
-            cols,
-            rows,
-          });
+          void host.call(
+            "projects",
+            "terminalResize",
+            {
+              terminalId: id,
+              cols,
+              rows,
+            },
+            { silent: true },
+          );
       })
       .catch((error: unknown) => {
         if (!alive) return;
@@ -296,11 +301,16 @@ function Shell(props: { projectId: string }) {
     rows = nextRows;
     const id = untracked(terminalId);
     if (id === undefined || untracked(ended) !== undefined) return;
-    void host.call("projects", "terminalResize", {
-      terminalId: id,
-      cols: nextCols,
-      rows: nextRows,
-    });
+    void host.call(
+      "projects",
+      "terminalResize",
+      {
+        terminalId: id,
+        cols: nextCols,
+        rows: nextRows,
+      },
+      { silent: true },
+    );
   }
 
   const endedText = () => {

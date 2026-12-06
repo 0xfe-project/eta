@@ -167,6 +167,23 @@ function brokenReferences(db: Database): Set<string> {
   );
 }
 
+/**
+ * The migrations a migrated database has that are not among `migrations`: another build ran them,
+ * a newer one or one from another branch. This build reads and writes such a database as it would
+ * its own.
+ */
+export function migrationsAhead(
+  db: Database,
+  migrations: readonly Migration[],
+): string[] {
+  const known = new Set(migrations.map(({ id }) => id));
+  return db
+    .query<{ id: string }, []>(`SELECT id FROM ${MIGRATION_TABLE} ORDER BY id`)
+    .all()
+    .map((row) => row.id)
+    .filter((id) => !known.has(id));
+}
+
 /** Apply what has not run yet. Returns the ids it applied, which is empty on a second run. */
 export function applyMigrations(
   db: Database,

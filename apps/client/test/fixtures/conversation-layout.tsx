@@ -125,19 +125,102 @@ function captainReviewTimeline(): TimelineSection {
 }
 
 /**
+ * Captain replying to the user while four messages wait for it, each with the reply the host
+ * queued under it: how a proposal it made ended, a review prompt (both notices for Captain), a
+ * Telegram message brought in by a channel and one the user wrote.
+ */
+function captainHeldTimeline(): TimelineSection {
+  const row = (
+    seq: number,
+    author: MessageView["author"],
+    text: string,
+    data: MessageView["data"],
+  ): MessageView => ({
+    ...message(seq, author, text),
+    id: `h${seq}`,
+    conversationId: "captain",
+    data: { held: true, woke: ["Captain"], ...data },
+  });
+  const queuedReply = (seq: number, root: MessageView): MessageView => ({
+    ...message(seq, "agent", ""),
+    id: `h${seq}`,
+    conversationId: "captain",
+    agentId: "Captain",
+    status: "queued",
+    rootMessageId: root.id,
+    replyToId: root.id,
+  });
+  const outcome = row(
+    3,
+    "system",
+    'Your proposed group "docs-site" (operation 6f1c2a3b-0d4e-4f5a-8b6c-7d8e9f0a1b2c) was confirmed by the user and created.',
+    {
+      captainOutcome: {
+        operationId: "6f1c2a3b-0d4e-4f5a-8b6c-7d8e9f0a1b2c",
+        kind: "create_group",
+        status: "applied",
+      },
+    },
+  );
+  const review = row(
+    5,
+    "system",
+    '<captain-review>\n1. [task_stalled] Task #9 stalled\n{"taskNumber":9}\n</captain-review>',
+    { captainReview: { reviewIds: ["rev-9"] } },
+  );
+  const channel = row(7, "system", "[Telegram] Lin: is the site up?", {
+    channel: {
+      channelId: "ch1",
+      platform: "telegram",
+      senderId: "42",
+      senderName: "Lin",
+    },
+  });
+  const typed = row(9, "user", "Also rename it", {});
+  const asked = {
+    ...message(1, "user", "Make a docs group"),
+    id: "h1",
+    conversationId: "captain",
+  };
+  const working: MessageView = {
+    ...message(2, "agent", ""),
+    id: "r2",
+    conversationId: "captain",
+    agentId: "Captain",
+    status: "working",
+    rootMessageId: asked.id,
+    replyToId: asked.id,
+  };
+  return {
+    messages: [
+      asked,
+      working,
+      queuedReply(4, outcome),
+      queuedReply(6, review),
+      queuedReply(8, channel),
+      queuedReply(10, typed),
+    ],
+    hasMore: false,
+    held: [outcome, review, channel, typed],
+  };
+}
+
+/**
  * The conversation page in one of its states, picked by the opening URL:
  * eta://fixture/loading (no timeline yet), /empty, /short, /long (40 messages, for the rail), /offline (a phone
  * that lost the host before any message arrived), /held (Ada busy, one message
  * waiting for her, with the reply the host queued for it; "Deliver" hands it
  * to her lane as the host does), /captain-review (Captain replying to a
- * Supervisor review card, ready for inline Insert).
+ * Supervisor review card, ready for inline Insert), /captain-held (Captain busy, its two
+ * notices, a channel's message and the user's waiting for it).
  */
 function Fixture() {
   const host = createHost();
   const lastSend = signal("");
   const scenario = UrlScheme.url()?.replace("eta://fixture/", "") ?? "";
   const followsReply = scenario === "follow-reply";
-  const conversationId = scenario === "captain-review" ? "captain" : "group";
+  const captain = scenario === "captain-review" || scenario === "captain-held";
+  const conversationId = captain ? "captain" : "group";
   const timeline: TimelineSection | undefined =
     scenario === "empty"
       ? { messages: [], hasMore: false, held: [] }
@@ -164,7 +247,9 @@ function Fixture() {
             ? heldTimeline(false)
             : scenario === "captain-review"
               ? captainReviewTimeline()
-              : undefined;
+              : scenario === "captain-held"
+                ? captainHeldTimeline()
+                : undefined;
   host.state.update((s) => ({
     ...s,
     status: scenario === "offline" ? "reconnecting" : "open",
@@ -354,7 +439,7 @@ function Fixture() {
         >
           <Conversation
             id={conversationId}
-            captain={scenario === "captain-review"}
+            captain={captain}
             rail={scenario === "short" || scenario === "long"}
             layout={layout()}
             onTask={noop}

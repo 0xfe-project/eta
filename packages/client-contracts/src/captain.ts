@@ -457,3 +457,15 @@ export interface CaptainTaskControl {
   action: "continue" | "pause" | "interrupt" | "cancel" | "rerun" | "delete";
   status?: BoardTaskStatus;
 }
+
+/**
+ * Whether a held message is a notice the host queued for an agent rather than one somebody wrote:
+ * a proposal's outcome or a review prompt. It is context for the agent's next turn, so the queue
+ * above the composer leaves it out; a channel's message is `system` too but comes from a person,
+ * so it stays.
+ */
+export function isAgentNotice(
+  message: Pick<MessageView, "author" | "kind" | "text" | "data">,
+): boolean {
+  return isCaptainOutcome(message) || isCaptainReview(message);
+}

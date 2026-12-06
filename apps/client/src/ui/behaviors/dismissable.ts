@@ -10,11 +10,14 @@ interface DismissEntry {
 }
 
 const stack = signal<DismissEntry[]>([]);
-let bound = false;
 
-function ensureBound() {
-  if (bound) return;
-  bound = true;
+/*
+ * Escape is bound by each layer, for as long as the layer is there: a binding made while a
+ * component renders leaves with the component, so one shared binding made by the first layer
+ * would be gone once that layer closed (Escape then did nothing in every later one). The newest
+ * binding fires, and each dismisses the top of the stack.
+ */
+function bindEscape() {
   keymap.bind(
     "escape",
     () => {
@@ -34,7 +37,7 @@ export function createDismissable(options: {
   onDismiss: () => void;
   enabled?: () => boolean;
 }) {
-  ensureBound();
+  bindEscape();
   const enabled = () => (options.enabled ? options.enabled() : true);
   const entry: DismissEntry = {
     dismiss: () => {

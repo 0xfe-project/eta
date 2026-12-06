@@ -56,6 +56,8 @@ export async function fakeWeb(buildId: string | null = "b1"): Promise<string> {
   return dir;
 }
 
+const SEARCH_START_OUT_OF_REACH_MS = 2_000_000_000;
+
 export async function testHost(
   overrides: Partial<HostOptions> = {},
 ): Promise<Host> {
@@ -75,6 +77,7 @@ export async function testHost(
     // runtimes hands in scripted ones.
     runtimes: false,
     ...overrides,
+    search: overrides.search ?? { startDelayMs: SEARCH_START_OUT_OF_REACH_MS },
   });
   hosts.push(host);
   return host;

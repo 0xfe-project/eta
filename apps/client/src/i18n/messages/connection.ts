@@ -56,6 +56,14 @@ export const connectionMessages = {
     "Its database could not be written: the disk is full, or the data directory cannot be written to.",
     "数据库无法写入：磁盘已满，或数据目录没有写入权限。",
   ],
+  connectRemoteDatabase: [
+    "The host stopped at its database",
+    "主机因数据库问题停止了",
+  ],
+  connectRemoteDatabaseWhere: [
+    "Run these on the host's computer. This window goes back by itself once the host is up.",
+    "请在主机所在的电脑上执行。主机恢复后，此窗口会自动返回。",
+  ],
   connectCopyBackups: ["Copy command to list backups", "复制列出备份的命令"],
   connectCopyBundle: [
     "Copy command to write a diagnostics bundle",
@@ -119,6 +127,7 @@ export const connectionMessages = {
   ],
   hostRenameLabel: ["Host name", "主机名称"],
   hostRenameTitle: ["Rename {{name}}", "重命名 {{name}}"],
+  hostVersion: ["Version {{version}}", "版本 {{version}}"],
   hostsHint: [
     "Switch between saved Eta hosts or connect to a new host on this device.",
     "在此设备上切换已保存的 Eta 主机，或连接新主机。",

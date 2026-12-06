@@ -27,8 +27,8 @@ import { dirname, join } from "node:path";
  * as `Authorization: Bearer …` (a script), as `X-Eta-Token` (the phone app, whose runtime refuses
  * credential headers on a WebSocket handshake), or as a cookie (a browser), which `/?token=…`
  * trades the token for once. The cookie holds a hash of the token, never the token, and is
- * `SameSite=Strict` so another site's request does not carry it. This is the dev gateway of the
- * upstream repository (scripts/dev/gateway.ts) moved into the host.
+ * `SameSite=Lax` so a cross-site POST or subresource does not carry it. This is the dev gateway of
+ * the upstream repository (scripts/dev/gateway.ts) moved into the host.
  */
 import {
   AUTH_SESSION_PATH,
@@ -204,7 +204,7 @@ function isWellKnownHost(request: Request, pathname: string): boolean {
 
 function sessionCookieHeader(request: Request, cookieValue: string): string {
   const secure = askedFor(request).origin.startsWith("https:");
-  return `${secure ? SECURE_COOKIE : COOKIE}=${cookieValue}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${COOKIE_MAX_AGE}${secure ? "; Secure" : ""}`;
+  return `${secure ? SECURE_COOKIE : COOKIE}=${cookieValue}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${COOKIE_MAX_AGE}${secure ? "; Secure" : ""}`;
 }
 
 function bearerToken(request: Request): string | undefined {
@@ -217,7 +217,10 @@ function bearerToken(request: Request): string | undefined {
 const refuse = (status: number, message: string): Response =>
   new Response(message, {
     status,
-    headers: { "content-type": "text/plain; charset=utf-8" },
+    headers: {
+      "content-type": "text/plain; charset=utf-8",
+      "cache-control": "no-store",
+    },
   });
 
 function normalizeOrigin(raw: string): string | undefined {

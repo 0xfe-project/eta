@@ -116,6 +116,26 @@ export async function findHostService(): Promise<HostService | undefined> {
   return (await desktopService()) ?? (await installedService());
 }
 
+/**
+ * Whether the computer's own service manager runs this process: not the desktop app, and not a
+ * host someone started. A manager that cannot be asked counts as none.
+ */
+export async function runByInstalledService(
+  execPath: string = process.execPath,
+): Promise<boolean> {
+  try {
+    if ((await desktopService()) !== undefined) return false;
+    const service = await installedService();
+    return (
+      service !== undefined &&
+      (await service.status()).running &&
+      sameFile(service.program, execPath)
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** The service the computer's own manager runs, leaving the desktop app out. */
 async function installedService(): Promise<HostService | undefined> {
   const manager = hostManager();

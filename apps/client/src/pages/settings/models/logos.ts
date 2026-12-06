@@ -92,7 +92,12 @@ export function useSourceLogos(): (key: string) => string | undefined {
     if (request === asked) return;
     asked = request;
     void host
-      .call<ProviderLogosResult>("providers", "logos", { sources })
+      .call<ProviderLogosResult>(
+        "providers",
+        "logos",
+        { sources },
+        { silent: true },
+      )
       .then((result) => {
         if (asked === request && askedHost === address)
           fetched.set({ ...untracked(fetched), ...result.logos });

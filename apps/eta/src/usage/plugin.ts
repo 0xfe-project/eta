@@ -8,10 +8,15 @@
  */
 import type { UsageWindow } from "@eta/client-contracts";
 import type { UsageStore } from "./store";
+import type { Subscriptions } from "./subscriptions";
 import { USAGE_WINDOWS } from "@eta/client-contracts";
 import { Args, productPlugin, publish } from "../wire";
 
-export function usagePlugin(usage: UsageStore, applied: () => void) {
+export function usagePlugin(
+  usage: UsageStore,
+  applied: () => void,
+  subscriptions?: Subscriptions,
+) {
   return productPlugin(
     "usage",
     ({ wire }) => {
@@ -37,7 +42,22 @@ export function usagePlugin(usage: UsageStore, applied: () => void) {
           }),
         };
       });
+      // The subscriptions external CLIs are signed in to, on each machine (`subscriptions.ts`).
+      const stopSubscriptions = wire.handle(
+        "usage",
+        "subscriptions",
+        async (call) => {
+          const fresh = new Args(call).optionalBoolean("fresh") === true;
+          return {
+            result:
+              subscriptions === undefined
+                ? { subscriptions: [], observedAt: null }
+                : await subscriptions.read(fresh),
+          };
+        },
+      );
       return () => {
+        stopSubscriptions();
         stopQuery();
         stopPublish();
       };

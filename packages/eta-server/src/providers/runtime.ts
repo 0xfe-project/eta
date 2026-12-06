@@ -164,6 +164,14 @@ function runtimeModel(
     provider.kind === undefined
       ? undefined
       : compatFor(provider.kind, model.id, api);
+  // pi-ai detects OpenRouter's Claude cache markers by provider id, but eta lets
+  // people name providers freely. Limit this override to the official endpoint;
+  // an OpenRouter-kind custom gateway may not understand these markers.
+  const openRouterClaude =
+    provider.kind === "openrouter" &&
+    new URL(provider.baseUrl).origin === "https://openrouter.ai" &&
+    api === "openai-completions" &&
+    model.id.startsWith("anthropic/");
   return {
     id: model.id,
     name: model.name ?? model.id,
@@ -188,7 +196,11 @@ function runtimeModel(
     // ever asked for it: eta declares no constrained sampling on any tool, so the key has
     // only ever gone out as `strict: false`. Turning it off also keeps the raw JSON
     // Schema, instead of the strict dialect `makeStrictJsonSchema` would rewrite it into.
-    compat: { ...compat, supportsStrictMode: false },
+    compat: {
+      ...compat,
+      ...(openRouterClaude ? { cacheControlFormat: "anthropic" } : {}),
+      supportsStrictMode: false,
+    },
     // Not a pi-ai field: read by `withSessionHeader`, which knows the session.
     ...(source.sessionHeader === undefined
       ? {}

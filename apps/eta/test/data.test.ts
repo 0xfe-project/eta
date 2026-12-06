@@ -11,14 +11,15 @@ import type {
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { databasePath, openDatabase } from "../src/db";
 import { revealCommand } from "../src/places";
 import { resetData } from "../src/reset";
 import { until } from "./support/client";
-import { tempDir } from "./support/host";
+import { tempDir, testHost } from "./support/host";
 import { world } from "./support/world";
 
-async function data() {
-  const w = await world();
+async function data(options: Parameters<typeof world>[0] = {}) {
+  const w = await world(options);
   w.client.subscribe("data");
   const section = <T>(name: string) => w.client.section<T>("data", name);
   await until(() => section<DataBackups>("backups") !== undefined);
@@ -112,6 +113,7 @@ describe("over the wire", () => {
       auto: true,
       keepDaily: 7,
       maxBytes: 1024 * 1024 * 1024,
+      copyTo: null,
     });
     await w.client.call("data", "setSettings", {
       auto: false,
@@ -123,6 +125,7 @@ describe("over the wire", () => {
       auto: false,
       keepDaily: 14,
       maxBytes: null,
+      copyTo: null,
     });
     await expect(
       w.client.call("data", "setSettings", { keepDaily: 0 }),
@@ -161,5 +164,26 @@ describe("over the wire", () => {
     const result = (await w.client.call("data", "check")) as CheckResult;
     expect(result.ok).toBe(true);
     await until(() => section<DatabaseCheck>("check")!.at !== null);
+  });
+
+  it("runs on a database another build wrote, and says which migrations it does not carry", async () => {
+    const dataDir = await tempDir("eta-ahead-");
+    await (await testHost({ dataDir })).close();
+    const db = openDatabase(databasePath(dataDir));
+    db.query("INSERT INTO eta_migrations (id, applied_at) VALUES (?, ?)").run(
+      "9999-from-another-build",
+      new Date().toISOString(),
+    );
+    db.close();
+    const warned: string[] = [];
+    const { section } = await data({
+      dataDir,
+      warn: (message) => warned.push(message),
+    });
+    await until(() => section<DatabaseCheck>("check") !== undefined);
+    expect(section<DatabaseCheck>("check")!.ahead).toEqual([
+      "9999-from-another-build",
+    ]);
+    expect(warned.join("\n")).toContain("9999-from-another-build");
   });
 });

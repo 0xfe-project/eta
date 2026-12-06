@@ -102,6 +102,41 @@ export const usageMessages = {
   usageQuotaProblemInvalidKey: ["Invalid API key", "API Key 无效"],
   usageQuotaProblemForbidden: ["Access denied", "权限不足"],
   usageQuotaProblemExhausted: ["Quota exhausted", "配额已用尽"],
+  // Subscriptions external CLIs are signed in to, read on each machine (#685).
+  usageListSeparator: [", ", "、"],
+  usageSubStateExpired: ["Sign-in expired", "登录已过期"],
+  usageSubStateSignedOut: ["Not signed in", "未登录"],
+  usageSubStateNoPlan: [
+    "No plan quota (API key or no subscription)",
+    "没有订阅额度（API Key 或未订阅）",
+  ],
+  usageSubStateUnsupported: [
+    "Cannot report its quota ({{reason}})",
+    "无法提供额度（{{reason}}）",
+  ],
+  usageSubStateOffline: ["Machine offline", "机器离线"],
+  usageSubStateError: ["Could not read", "读取失败"],
+  usageSubExpiredHint: [
+    "{{cli}} renews it the next time it runs, or sign in again there.",
+    "{{cli}} 下次运行时会自行续期，或在那台机器上重新登录。",
+  ],
+  usageSubNotesHeading: ["No quota read", "未读到额度"],
+  usageSubRateLimited: ["Limit reached", "已达上限"],
+  usageQuotaReading: [
+    "Reading the CLIs' quotas on each machine…",
+    "正在读取各机器上 CLI 的额度…",
+  ],
+  usageQuotaEmptyTitle: [
+    "No subscription quota to show",
+    "没有可显示的订阅额度",
+  ],
+  usageQuotaEmptyBody: [
+    "Quotas come from two places: accounts connected in Settings › Model services, and Claude Code, Codex, Antigravity or Kimi signed in on this host or on a connected machine. None of them has a quota to read right now.",
+    "额度来自两处：设置 › 模型服务里连接的账号，以及本机或已连接机器上登录的 Claude Code、Codex、Antigravity、Kimi。现在它们都没有可读的额度。",
+  ],
+  usageQuotaEmptyAction: ["Open model services", "打开模型服务"],
+  usageSubWindowExtra: ["Extra usage", "额外用量"],
+  usageSubWindowOAuthApps: ["OAuth apps 7d", "OAuth 应用 7d"],
   usageKpiCost: ["Est. cost", "估算费用"],
   usageKpiAvgPerReq: ["Avg {{cost}} / req", "均次 {{cost}}"],
   usageKpiTotalTokens: ["Total tokens", "总 Tokens"],

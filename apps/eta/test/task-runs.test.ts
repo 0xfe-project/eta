@@ -15,7 +15,7 @@ import type { Request } from "./support/models";
 import type { World } from "./support/world";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readdir, realpath } from "node:fs/promises";
+import { mkdir, readdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DaemonLink, DaemonNode } from "@eta/daemon";
 import { describe, expect, it } from "vitest";
@@ -1020,13 +1020,14 @@ describe("a comment that wakes the task", () => {
         status: "in_review",
       });
       await r.w.client.call("tasks", "update", { taskId: r.task.id, status });
-      const before = r.requests.length;
+      // Only the executor's requests count: the conversation's reply to "hello" may still come.
+      const before = r.requests.filter(isRun).length;
+      // The comment decides at once whether a run is queued, so nothing needs waiting for.
       await r.w.client.call("tasks", "comment", {
         taskId: r.task.id,
         body: "changed my mind",
       });
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      expect(r.requests.length).toBe(before);
+      expect(r.requests.filter(isRun)).toHaveLength(before);
       expect(runStatuses(r.w, r.task.id)).toEqual(["completed"]);
       // The words are kept, where a person reading the task will find them.
       expect(
@@ -1054,7 +1055,6 @@ describe("a comment that wakes the task", () => {
       taskId: task.id,
       body: "while you're there",
     });
-    await new Promise((resolve) => setTimeout(resolve, 30));
     expect(r.requests.filter(isRun)).toHaveLength(0);
     expect(runsOf(r.w, task.id)).toEqual([]);
   });
@@ -1256,6 +1256,35 @@ describe("a task run on a daemon's machine", () => {
       .rows(group.id)
       .find((row) => row.data.event === "task_result")!;
     expect(result.text).toContain("Done over there.");
+  });
+
+  it("publishes a directory of the daemon's machine, which the daemon sends", async () => {
+    let answer = "";
+    const { r, ada, group } = await remote((request) => {
+      if (!isRun(request)) return say("ok");
+      if (request.lastRole !== "toolResult")
+        return answer === ""
+          ? call("publish_artifact", { path: "site", title: "Remote site" })
+          : call("finish_task", { summary: "reported" });
+      if (answer === "") answer = request.last;
+      return answer === request.last
+        ? call("finish_task", { summary: "reported" })
+        : say("finished");
+    });
+    await mkdir(join(r.dir, "site"));
+    await writeFile(join(r.dir, "site", "index.html"), "<h1>over there</h1>");
+    const task = make({ w: r, ada, group }, "Publish over there");
+    await until(() => reviewed(r, task.id));
+    expect(answer).toMatch(/^Published "Remote site" as artifact /);
+    expect(
+      r.traffic.out.some((text) => text.includes('"method":"tool.upload"')),
+    ).toBe(true);
+    const rows = r.host.db
+      .query<{ title: string; task_id: string | null }, []>(
+        "SELECT title, task_id FROM artifact",
+      )
+      .all();
+    expect(rows).toEqual([{ title: "Remote site", task_id: task.id }]);
   });
 
   it.skipIf(process.platform === "win32")(

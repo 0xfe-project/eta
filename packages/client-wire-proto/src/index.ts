@@ -11,7 +11,7 @@
  * ```
  * in : call { target, action, args?, requestId? }   subscribe | unsubscribe { target }   native
  *      ping                                         (is anybody there?)
- * out: hello { ops, mounted, state, heartbeat? }    reply { requestId, ok, result|error }
+ * out: hello { ops, mounted, state, heartbeat?, build? }   reply { requestId, ok, result|error }
  *      state { target, version, snapshot|patch }    event { target, name, data }
  *      error { message }                            (a frame that cannot be read at all)
  *      pong                                         (the answer to a ping, at once)
@@ -123,6 +123,8 @@ export interface HelloFrame<Mounted = unknown, Diagnostics = unknown> {
   diagnostics?: Diagnostics | undefined;
   /** The server answers `ping` with `pong`. Absent from an older one, which a client must not ping. */
   heartbeat?: true | undefined;
+  /** Which build the host is, as `eta-host --version` names it. Absent from an older host. */
+  build?: string | undefined;
 }
 
 export interface ReplyFrame {
