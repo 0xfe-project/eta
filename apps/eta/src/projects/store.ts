@@ -70,6 +70,18 @@ export class ProjectStore {
       .map(recordOf);
   }
 
+  /** The active project paths on just this machine, most recently updated first. */
+  *activePathsOn(machineId: string) {
+    using statement = this.#db.prepare<
+      Pick<ProjectRecord, "id" | "path">,
+      [string]
+    >(
+      `SELECT id, path FROM project WHERE machine_id = ? AND archived = 0
+         ORDER BY updated_at DESC, created_at DESC, rowid DESC`,
+    );
+    yield* statement.iterate(machineId);
+  }
+
   get(id: string): ProjectRecord | undefined {
     const row = this.#db
       .query<Row, [string]>("SELECT * FROM project WHERE id = ?")

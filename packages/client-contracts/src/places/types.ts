@@ -117,13 +117,16 @@ export interface PlaceListing extends PlaceRef {
   drives: string[];
 }
 
-/** A directory found by name under the machine's home, best match first. */
-export type PlaceMatch = Omit<PlaceEntry, "hidden">;
+/** A directory found by search, best match first. */
+export interface PlaceMatch extends Omit<PlaceEntry, "hidden" | "git"> {
+  /** Omitted when repository metadata is unavailable within the search budget. */
+  git?: boolean;
+}
 
 export interface PlaceSearchResult {
   query: string;
   matches: PlaceMatch[];
-  /** The walk stopped at its limits before it saw the whole home. */
+  /** More candidates may exist beyond the search budget or result limit. */
   truncated: boolean;
 }
 
@@ -260,7 +263,8 @@ export type MachinePlaceOp =
   | { op: "capabilities" }
   | { op: "resolve"; path: string }
   | { op: "list"; path?: string }
-  | { op: "search"; query: string; limit?: number }
+  /** Optional host-known directories on this machine; older daemons use their usual home search. */
+  | { op: "search"; query: string; limit?: number; knownDirs?: string[] }
   | { op: "mkdir"; parent: string; name: string }
   | { op: "repos"; query: string }
   /** Streams `CloneProgress` events; cancelling the call stops git and removes what it left. */

@@ -219,6 +219,73 @@ describe("/new, the ways", () => {
 });
 
 describe("/new, searching", () => {
+  it("keeps the highlighted directory when the machine inserts a better match", async () => {
+    const { w, work } = await placesWorld();
+    for (const name of ["app-ui", "apple"]) {
+      const path = join(work, name);
+      await mkdir(path);
+      await w.raw.call("places", "remember", { path });
+    }
+    await w.agent("Ada");
+    const r = await w.showHome();
+    await w.agentsArrived(1);
+    await enter(r, "/new");
+    await way(r, "Search directories");
+    const held = w.holdOn("places.search");
+    await r.type("app");
+    await held.asked;
+    await r.press(KEYS.down);
+    const chosen = cursorRow(r).split(/\s+/)[0];
+    expect([tilde("work/apple"), tilde("work/app-ui")]).toContain(chosen);
+    held.release();
+    await screenShows(r, (screen) =>
+      screen
+        .split("\n")
+        .some(
+          (line) =>
+            line.replace(/[│›]/g, "").trim().split(/\s+/)[0] ===
+            tilde("work/app"),
+        ),
+    );
+    expect(cursorRow(r).split(/\s+/)[0]).toBe(chosen);
+    await r.press(KEYS.enter);
+    await until(
+      () => askedStarting(w.wire, "projects.create").length > 0,
+      10_000,
+      "the chosen project",
+    );
+    expect(askedStarting(w.wire, "projects.create")[0]?.args.path).toBe(
+      join(work, chosen === tilde("work/apple") ? "apple" : "app-ui"),
+    );
+  }, 60_000);
+
+  it("keeps a highlighted typed home path when its machine result replaces it", async () => {
+    const { w, work } = await placesWorld();
+    await w.agent("Ada");
+    const r = await w.showHome();
+    await w.agentsArrived(1);
+    await enter(r, "/new");
+    await way(r, "Search directories");
+    const held = w.holdOn("places.search");
+    const path = tilde("work/lib");
+    await r.type(path);
+    await held.asked;
+    await r.press(KEYS.down); // The typed path is the only row.
+    expect(cursorRow(r)).toBe(`Open ${path}`);
+    held.release();
+    await screenShows(r, (screen) => !screen.includes(`Open ${path}`));
+    expect(cursorRow(r)).toBe(path);
+    await r.press(KEYS.enter);
+    await until(
+      () => askedStarting(w.wire, "projects.create").length > 0,
+      10_000,
+      "the project",
+    );
+    expect(askedStarting(w.wire, "projects.create")[0]?.args.path).toBe(
+      join(work, "lib"),
+    );
+  }, 60_000);
+
   it("lists the projects first, and starts in the one chosen with the only agent", async () => {
     const { w, proj } = await placesWorld();
     const ada = await w.agent("Ada");
@@ -471,6 +538,31 @@ describe("/new <path>", () => {
 });
 
 describe("/new, a new directory", () => {
+  it("accepts a relative parent fragment beyond the home walk without typing its leading directories", async () => {
+    const { w, home } = await placesWorld();
+    const parent = join(home, "a/b/c/d/e/f/g/open-source");
+    const target = join(parent, "weapp-vite");
+    await mkdir(target, { recursive: true });
+    await w.raw.call("places", "remember", { path: parent });
+    await w.agent("Ada");
+    const r = await w.showHome();
+    await w.agentsArrived(1);
+    await enter(r, "/new");
+    await way(r, "New directory");
+    await screenShows(r, "Where should the new directory go?");
+    await r.type("open-source/weapp-v");
+    await screenShows(r, () => cursorRow(r).includes("weapp-vite"));
+    await r.press(KEYS.enter);
+    await screenShows(r, "Name of the new directory");
+    await r.type("fresh");
+    await r.press(KEYS.enter);
+    await until(
+      () => existsSync(join(target, "fresh")),
+      10_000,
+      "created under the selected result",
+    );
+  }, 60_000);
+
   it("chooses where, names it, makes it on the machine and starts there", async () => {
     const { w, home } = await placesWorld();
     await w.agent("Ada");

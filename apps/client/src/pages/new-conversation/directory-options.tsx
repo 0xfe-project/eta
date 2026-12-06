@@ -46,7 +46,6 @@ export function DirectoryOptions(props: {
     busy,
     clone,
     selected,
-    options,
     select,
     rows,
     kind,
@@ -135,9 +134,7 @@ export function DirectoryOptions(props: {
   // The bindings leave with these rows, so Enter can edit the conversation name on the members step.
   const move = (direction: "next" | "previous") => {
     if (!busy() && !clone())
-      flow.update((state) =>
-        moveActive(setActive(state, selected()), options(), direction),
-      );
+      flow.update((state) => moveActive(state, rows(), direction));
   };
   keymap.bind(
     { down: () => move("next"), up: () => move("previous") },
@@ -302,7 +299,7 @@ export function DirectoryOptions(props: {
           )}
         </Label>
       </If>
-      <Each of={rows()} key={(entry) => entry.id}>
+      <Each of={rows()} key={(entry) => entry.key}>
         {(entry, index) => (
           <View
             role="button"
@@ -311,9 +308,12 @@ export function DirectoryOptions(props: {
               disabled: !!entry().disabled || busy() || !!clone(),
               selected: selected() === index(),
             }}
+            onMouseMove={() => {
+              if (!busy() && !clone() && !entry().disabled)
+                flow.update((state) => setActive(state, entry().key));
+            }}
             onPress={() => select(entry())}
             focusVisibleStyle={focusRing(c(), "inset")}
-            hoverStyle={{ backgroundColor: c().selected }}
             style={{
               ...row,
               minHeight: phone()

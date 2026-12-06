@@ -4,7 +4,6 @@ import type {
   MachineView,
   PlaceFailure,
   PlaceListing,
-  PlaceMatch,
   PlaceRef,
   PlacesAction,
   PlacesArgs,
@@ -13,10 +12,11 @@ import type {
 } from "@eta/client-contracts";
 import type { ChoiceRow } from "./place-choices";
 import {
+  activeRowIndex,
   chooseNewParent,
-  clampActive,
   currentPage,
   openFlow,
+  parentsOf,
   setMachines,
 } from "@eta/client-contracts";
 import { cleanup, computed, effect, signal } from "nsh";
@@ -37,10 +37,11 @@ export function usePlaceFlow() {
   const host = useHost();
   follow(() => "machines");
   follow(() => "places");
-  const machines = () =>
+  const machines = computed(() =>
     host
       .list<MachineView>("machines")
-      .filter((machine) => machine.status !== "pending");
+      .filter((machine) => machine.status !== "pending"),
+  );
   const flow = signal(openFlow({ machines: machines() }));
   effect(() => {
     const values = machines();
@@ -51,7 +52,9 @@ export function usePlaceFlow() {
     const current = page();
     return current.kind === "machine" ? undefined : current.machineId;
   });
-  const machine = () => machines().find((entry) => entry.id === machineId());
+  const machine = computed(() =>
+    machines().find((entry) => entry.id === machineId()),
+  );
   const machineName = () => machine()?.name ?? localizedText("Machine", "机器");
   /** The home folder of this Mac, when the machine is the one the host this app started runs
    * on: what it reads there is what macOS lets Eta.app read. */
@@ -96,7 +99,10 @@ export function usePlaceFlow() {
   });
 
   const listing = signal<PlaceListing | undefined>(undefined);
-  const matches = signal<PlaceMatch[]>([]);
+  const search = signal<{
+    machineId: string;
+    result: PlacesResults["search"];
+  }>();
   const repositories = signal<PlacesResults["repos"] | undefined>(undefined);
   const loading = signal(false);
   const query = computed(() => page().query.trim());
@@ -121,11 +127,9 @@ export function usePlaceFlow() {
     if (contextKey !== lastContext) {
       lastContext = contextKey;
       listing.set(undefined);
-      matches.set([]);
       repositories.set(undefined);
-    } else if (!filter && mode !== "browse" && !githubSearch) {
-      matches.set([]);
     }
+    search.set(undefined);
     loading.set(false);
     if (!id) return;
     const browsing = mode === "browse" && canBrowse();
@@ -160,7 +164,7 @@ export function usePlaceFlow() {
               })
             : place("search", { machineId: id, query: filter, limit: 40 }).then(
                 (value) => {
-                  if (current) matches.set(value.matches);
+                  if (current) search.set({ machineId: id, result: value });
                 },
               );
         void request
@@ -263,11 +267,30 @@ export function usePlaceFlow() {
     }
   }
 
-  const recent = () =>
-    host
+  const remembered = computed(() => {
+    const id = machineId();
+    const recent = host
       .list<RecentPlace>("places", "recent")
-      .filter((entry) => entry.machineId === machineId());
-  const rows = () =>
+      .filter((entry) => entry.machineId === id);
+    const mode = kind();
+    if (mode !== "new-parent" && mode !== "clone-location") return recent;
+    const parents = parentsOf(recent);
+    const caps = capabilities();
+    if (caps)
+      parents.unshift(
+        mode === "clone-location"
+          ? caps.cloneParent
+          : { path: caps.home, display: "~" },
+      );
+    return parents;
+  });
+  const projects = computed(() => host.projects());
+  const projectNames = computed(() => {
+    const names = new Map<string, string>();
+    for (const project of projects()) names.set(project.id, project.name);
+    return names;
+  });
+  const rows = computed(() =>
     placeChoices({
       page,
       capabilities,
@@ -276,7 +299,14 @@ export function usePlaceFlow() {
       machineName,
       host,
       error,
-      matches,
+      matches: () => {
+        const answer = search();
+        return answer &&
+          answer.machineId === machineId() &&
+          answer.result.query === query()
+          ? answer.result.matches
+          : [];
+      },
       query,
       listing,
       repositories,
@@ -284,10 +314,11 @@ export function usePlaceFlow() {
       perform,
       place,
       takeLocation,
-      recent,
-    });
-  const options = () => rows().map((entry) => !entry.disabled);
-  const selected = () => clampActive(page().activeIndex, options());
+      remembered,
+      projectName: (id) => projectNames().get(id),
+    }),
+  );
+  const selected = computed(() => activeRowIndex(page(), rows()));
   function select(entry: ChoiceRow | undefined) {
     if (!busy() && !clone() && entry && !entry.disabled) {
       error.set(undefined);
@@ -307,7 +338,6 @@ export function usePlaceFlow() {
     loading,
     machineId,
     machineName,
-    options,
     page,
     place,
     query,

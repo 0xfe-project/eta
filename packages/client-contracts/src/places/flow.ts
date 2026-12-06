@@ -33,7 +33,8 @@ export interface FlowMachine {
 export type MethodId = "search" | "browse" | "github" | "new";
 
 interface Base {
-  activeIndex: number;
+  /** Null follows the best available row. An explicit choice follows its key, never its index. */
+  activeKey: string | null;
   /** What the last thing tried on this page ran into. */
   error: PlaceFailure | null;
   /** Something taken on this page is under way (a check, a mkdir, a clone). */
@@ -71,7 +72,7 @@ export type FlowPageKind = FlowPage["kind"];
 
 interface Draft {
   query: string;
-  activeIndex: number;
+  activeKey: string | null;
 }
 
 export interface FlowState {
@@ -81,7 +82,7 @@ export interface FlowState {
   drafts: Record<string, Draft>;
 }
 
-const base: Base = { activeIndex: 0, error: null, busy: false };
+const base: Base = { activeKey: null, error: null, busy: false };
 
 /** Who a page is: the same page opened again for the same thing finds its draft. */
 export function pageKey(page: FlowPage): string {
@@ -104,7 +105,7 @@ export function pageKey(page: FlowPage): string {
 function withDraft(state: FlowState, page: FlowPage): FlowPage {
   const draft = state.drafts[pageKey(page)];
   if (draft === undefined) return page;
-  return { ...page, query: draft.query, activeIndex: draft.activeIndex };
+  return { ...page, ...draft };
 }
 
 function push(state: FlowState, page: FlowPage): FlowState {
@@ -188,7 +189,10 @@ export function currentPage(state: FlowState): FlowPage {
 /** One page back; null on the first page, where Escape closes the flow. */
 export function back(state: FlowState): FlowState | null {
   if (state.pages.length <= 1) return null;
-  return { ...state, pages: state.pages.slice(0, -1) };
+  const pages = state.pages.slice(0, -1);
+  const last = pages.length - 1;
+  pages[last] = withDraft(state, pages[last]!);
+  return { ...state, pages };
 }
 
 function updateCurrent(
@@ -207,7 +211,13 @@ function updateCurrent(
       ...state.drafts,
       [pageKey(page)]: {
         query: page.query,
-        activeIndex: page.activeIndex,
+        // Re-entering a directory search restores its text, not a choice from the previous list.
+        activeKey:
+          page.kind === "search" ||
+          page.kind === "new-parent" ||
+          page.kind === "clone-location"
+            ? null
+            : page.activeKey,
       },
     },
   };
@@ -215,53 +225,56 @@ function updateCurrent(
 
 /** What is in the box changed: the list starts over at its top, and the last error is gone. */
 export function setQuery(state: FlowState, query: string): FlowState {
+  if (currentPage(state).query === query) return state;
   return updateCurrent(state, (page) => ({
     ...page,
     query,
-    activeIndex: 0,
+    activeKey: null,
     error: null,
   }));
 }
 
-export function setActive(state: FlowState, activeIndex: number): FlowState {
-  return updateCurrent(state, (page) => ({ ...page, activeIndex }));
+export function setActive(state: FlowState, activeKey: string): FlowState {
+  if (currentPage(state).activeKey === activeKey) return state;
+  return updateCurrent(state, (page) => ({ ...page, activeKey }));
+}
+
+export interface SelectableRow {
+  key: string;
+  /** An earlier identity that chose the same target, e.g. its path as typed before lookup. */
+  alternateKey?: string | undefined;
+  disabled?: boolean;
+}
+
+/** A vanished or disabled explicit choice has no cursor: Enter must not take its replacement. */
+export function activeRowIndex(
+  page: FlowPage,
+  rows: readonly SelectableRow[],
+): number {
+  return rows.findIndex(
+    (row) =>
+      !row.disabled &&
+      (page.activeKey === null ||
+        row.key === page.activeKey ||
+        row.alternateKey === page.activeKey),
+  );
 }
 
 /** Up or down to the next row that can be taken, round the ends. */
 export function moveActive(
   state: FlowState,
-  selectable: readonly boolean[],
+  rows: readonly SelectableRow[],
   direction: "next" | "previous",
 ): FlowState {
-  return setActive(
-    state,
-    moveSelection(currentPage(state).activeIndex, selectable, direction),
-  );
-}
-
-export function moveSelection(
-  activeIndex: number,
-  selectable: readonly boolean[],
-  direction: "next" | "previous",
-): number {
-  const count = selectable.length;
-  if (!selectable.some(Boolean)) return 0;
-  let next = Math.min(Math.max(activeIndex, 0), count - 1);
-  for (let step = 0; step < count; step += 1) {
-    next = (next + (direction === "next" ? 1 : -1) + count) % count;
-    if (selectable[next]) return next;
+  const step = direction === "next" ? 1 : -1;
+  let at = activeRowIndex(currentPage(state), rows);
+  if (at === -1 && step === -1) at = 0;
+  for (let i = 0; i < rows.length; i++) {
+    at = (at + step + rows.length) % rows.length;
+    const row = rows[at]!;
+    if (!row.disabled) return setActive(state, row.key);
   }
-  return activeIndex;
-}
-
-/** The first row that can be taken, from `activeIndex` on; for Enter on a stale index. */
-export function clampActive(
-  activeIndex: number,
-  selectable: readonly boolean[],
-): number {
-  if (selectable[activeIndex] === true) return activeIndex;
-  const found = selectable.findIndex(Boolean);
-  return found === -1 ? 0 : found;
+  return state;
 }
 
 export function setBusy(state: FlowState, busy: boolean): FlowState {
@@ -338,7 +351,7 @@ export function setShowHidden(
   showHidden: boolean,
 ): FlowState {
   return updateCurrent(state, (page) =>
-    page.kind === "browse" ? { ...page, showHidden, activeIndex: 0 } : page,
+    page.kind === "browse" ? { ...page, showHidden, activeKey: null } : page,
   );
 }
 

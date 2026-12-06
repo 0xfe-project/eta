@@ -21,8 +21,10 @@ import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { PlaceError, Places } from "@eta/places";
+import { PlaceError, nodeFs as placeFs, Places } from "@eta/places";
 import { describe, expect, it } from "vitest";
+import { PlaceStore } from "../src/places/store";
+import { ProjectStore } from "../src/projects/store";
 import { until } from "./support/client";
 import { approve, startDaemon } from "./support/daemon";
 import { tempDir } from "./support/host";
@@ -117,6 +119,101 @@ describe("places on the primary", () => {
       git: true,
     });
     expect(project.display).toBe(hostDisplay("Developer/eta"));
+  });
+
+  it("completes a sibling outside the home from a remembered directory, not from client-supplied hints", async () => {
+    const { w } = await primaryWorld();
+    const root = await realpath(await tempDir("eta-place-hints-"));
+    const parent = join(root, "open-source");
+    await mkdir(join(parent, "weapp-vite"), { recursive: true });
+    await mkdir(join(parent, "eta"));
+    const query = "open-source/weapp-v";
+    const untrusted = await call<PlaceSearchResult>(w, "search", {
+      query,
+      knownDirs: [parent],
+    });
+    expect(untrusted.matches).toEqual([]);
+    await call(w, "remember", { path: join(parent, "eta") });
+    const found = await call<PlaceSearchResult>(w, "search", { query });
+    expect(found.matches.map((match) => match.path)).toEqual([
+      join(parent, "weapp-vite"),
+    ]);
+  });
+
+  it("can search every parent the picker offers, even with a full recent history", async () => {
+    const { w } = await primaryWorld();
+    const root = await realpath(await tempDir("eta-picker-ranked-"));
+    const parent = join(root, "older-project");
+    const target = join(parent, "new-directory");
+    await mkdir(target, { recursive: true });
+    const machineId = primaryId(w);
+    const history = new PlaceStore(w.host.db, () => 1);
+    for (let i = 0; i < 20; i++)
+      history.remember(machineId, join(root, `recent-${i}`, "used"));
+    const projects = new ProjectStore(w.host.db);
+    const oldest = projects.create({
+      machineId,
+      path: join(parent, "repo"),
+      name: "older",
+    });
+    w.host.db
+      .query("UPDATE project SET updated_at = 1000 WHERE id = ?")
+      .run(oldest.id);
+    for (let i = 0; i < 20; i++)
+      projects.create({
+        machineId,
+        path: join(root, `project-${i}`, "repo"),
+        name: `p${i}`,
+      });
+    await call(w, "remember", {
+      machineId,
+      path: join(root, "recent-0", "used"),
+    });
+    await until(() =>
+      recentOf(w, machineId).some((row) => row.parent?.path === parent),
+    );
+    const result = await call<PlaceSearchResult>(w, "search", {
+      machineId,
+      query: "older-project/new",
+    });
+    expect(result.matches.map((m) => m.path)).toEqual([target]);
+  });
+
+  it("does not attach an archived project to a machine reply arriving later", async () => {
+    const home = await realpath(await tempDir("eta-project-reply-"));
+    const path = join(home, "project");
+    await mkdir(path);
+    const asked = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const places = new Places({
+      home,
+      os: hostOs,
+      fs: {
+        ...placeFs,
+        async stat(p) {
+          if (p === path) {
+            asked.resolve();
+            await release.promise;
+          }
+          return placeFs.stat(p);
+        },
+      },
+    });
+    const w = await world({ places });
+    const store = new ProjectStore(w.host.db);
+    const project = store.create({
+      machineId: primaryId(w),
+      path,
+      name: "project",
+    });
+    const search = call<PlaceSearchResult>(w, "search", { query: "~/project" });
+    await asked.promise;
+    try {
+      store.update(project.id, { archived: true });
+    } finally {
+      release.resolve();
+    }
+    expect((await search).matches[0]).toMatchObject({ path, projectId: null });
   });
 
   it("makes a directory, and says why it cannot", async () => {
@@ -468,7 +565,7 @@ describe("places on a remote machine", () => {
   it("takes a Windows path on a Windows daemon, whatever the host runs on", async () => {
     const w = await world();
     w.client.subscribe("places");
-    const fs = windowsFs(["C:\\Users\\Ada\\code\\eta", "D:\\work"]);
+    const fs = windowsFs(["C:\\Users\\Ada\\code\\eta", "D:\\work\\weapp-vite"]);
     const daemon = await startDaemon(w.host, w.client, {
       node: {
         places: new Places({
@@ -503,6 +600,13 @@ describe("places on a remote machine", () => {
       path: "d:/work/",
     })) as ProjectResults["create"];
     expect(drive.project).toMatchObject({ path: "d:\\work", name: "work" });
+    const fragment = await call<PlaceSearchResult>(w, "search", {
+      machineId,
+      query: "work/weapp-v",
+    });
+    expect(fragment.matches.map((match) => match.path.toLowerCase())).toEqual([
+      "d:\\work\\weapp-vite",
+    ]);
     await expect(
       w.client.call("projects", "create", { machineId, path: "/home/ada" }),
     ).rejects.toThrow(/not a path on that machine/);
@@ -535,6 +639,16 @@ describe("places on a remote machine", () => {
       path: "c:\\users\\ada\\code\\eta",
       projectId: made.project.id,
     });
+
+    const alias = (await w.client.call("projects", "create", {
+      machineId,
+      path: "c:\\users\\ada\\code\\ETA",
+    })) as ProjectResults["create"];
+    const refreshed = await call<PlaceListing>(w, "list", {
+      machineId,
+      path: "C:\\Users\\Ada\\code",
+    });
+    expect(refreshed.entries[0]?.projectId).toBe(alias.project.id);
   });
 
   it("does not reach an SSH machine yet, and says so", async () => {

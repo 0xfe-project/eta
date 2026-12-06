@@ -3,10 +3,22 @@
  * both sets of rules are exercised wherever the tests run.
  */
 import type { PlaceRunner, RunResult } from "../src";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { EventEmitter, once } from "node:events";
+import {
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import process from "node:process";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Places, SEARCH_LIMITS } from "../src";
 import { fakeFs } from "./fake-fs";
 
@@ -295,6 +307,567 @@ describe("search", () => {
     expect((await places.search("/eta")).matches.map((m) => m.display)).toEqual(
       ["~\\code\\eta"],
     );
+  });
+
+  it("completes only matching parent segments and reuses them across keystrokes", async () => {
+    const a = "/disk/Open-Source";
+    const b = "/disk/open-source";
+    const c = "/other/Open-Source";
+    const hints = ["/skip/not-open-source", a, b, c, `${a}/eta`, a];
+    const fs = fakeFs("posix", [
+      "/home",
+      `${a}/WeApp-vite`,
+      `${a}/weapp-vite`,
+      `${a}/WeApp-vite/Src`,
+      `${a}/.hidden`,
+      `${a}/build`,
+      `${b}/weapp-video`,
+      `${c}/Weapp-View`,
+    ]);
+    const places = new Places({ home: "/home", os: "linux", fs });
+    const found = await places.serve({
+      op: "search",
+      query: "open-source/weapp-v",
+      knownDirs: hints,
+    });
+    const paths = [
+      `${b}/weapp-video`,
+      `${a}/WeApp-vite`,
+      `${a}/weapp-vite`,
+      `${c}/Weapp-View`,
+    ];
+    expect(found).toMatchObject({
+      ok: true,
+      value: { matches: paths.map((path) => ({ path })) },
+    });
+    expect(fs.listed).toEqual([a, b, c]);
+    expect(
+      (await places.search("open-source/", 10, hints)).matches.map(
+        (m) => m.path,
+      ),
+    ).toEqual(paths);
+    expect(fs.listed).toHaveLength(3);
+    expect(
+      (await places.search("open-source/WEAPP-VITE/s", 10, hints)).matches.map(
+        (m) => m.path,
+      ),
+    ).toEqual([`${a}/WeApp-vite/Src`]);
+    expect(fs.listed.slice(3)).toEqual([`${a}/WeApp-vite`, `${a}/weapp-vite`]);
+    expect(fs.walked).toEqual([]);
+  });
+
+  it("uses local drive hints on Windows, never a share, drive root, or drive-relative guess", async () => {
+    const parent = "D:\\Projects\\Open-Source";
+    const fs = fakeFs("win32", [
+      "C:\\home",
+      `${parent}\\WeApp-vite`,
+      `${parent}\\node_modules`,
+    ]);
+    const hints = [
+      "\\\\nas\\share",
+      "//nas/share/Open-Source",
+      "C:\\",
+      "D:",
+      "D:folder",
+      parent,
+    ];
+    const places = new Places({ home: "C:\\home", os: "win32", fs });
+    expect((await places.search("D:foo", 10, hints)).matches).toEqual([]);
+    expect(
+      (await places.search("open-source\\..\\p", 10, hints)).matches,
+    ).toEqual([]);
+    expect(fs.listed).toEqual([]);
+    for (const query of [
+      "WeApp-vite",
+      "OPEN-source\\",
+      "projects/open-source\\w",
+    ]) {
+      expect(
+        (await places.search(query, 10, hints)).matches.map((m) => m.path),
+      ).toEqual([`${parent}\\WeApp-vite`]);
+    }
+    expect(fs.listed).toEqual([parent]);
+    expect(fs.walked).toEqual([]);
+  });
+
+  it("treats a POSIX backslash as part of the name, not a directory separator", async () => {
+    const path = "/work/open\\source/WeApp";
+    const fs = fakeFs("posix", ["/home", path, "/other/open/source/wrong"]);
+    const places = new Places({ home: "/home", os: "linux", fs });
+    const found = await places.search("open\\source/w", 10, [
+      "/work/open\\source",
+      "/other/open/source",
+    ]);
+    expect(found.matches.map((m) => m.path)).toEqual([path]);
+    expect(fs.listed).toEqual(["/work/open\\source"]);
+    expect(fs.walked).toEqual([]);
+  });
+
+  it("bounds bare-name probes, ranks exact before prefix, and shares the fallback walk for prefixes", async () => {
+    const roots = Array.from({ length: 18 }, (_, i) => `/work/dir-${i}`);
+    const fs = fakeFs("posix", [
+      "/home",
+      ...roots,
+      `${roots[0]}/weapp-more`,
+      `${roots[1]}/WeApp`,
+    ]);
+    const places = new Places({ home: "/home", os: "linux", fs });
+    const hints = [
+      "/",
+      "//nas/share",
+      "/.hidden/path",
+      "/foo/../open",
+      ...roots,
+    ];
+    const [one, two] = await Promise.all([
+      places.search("WeApp", 1, hints),
+      places.search("wea", 10, hints),
+    ]);
+    expect(one.matches.map((m) => m.name)).toEqual(["WeApp"]);
+    expect(one.truncated).toBe(true);
+    expect(two.matches).toHaveLength(2);
+    expect(fs.listed).toEqual(roots.slice(0, 8));
+    expect(fs.walked).toEqual(["/home"]);
+  });
+
+  it("shares a cold fallback walk and caches stale hints as well as positive listings", async () => {
+    const fs = fakeFs("posix", ["/home/only", "/work/empty"]);
+    const places = new Places({ home: "/home", os: "linux", fs });
+    const hints = ["/work/empty", "/work/missing"];
+    const [a, b] = await Promise.all([
+      places.search("only", 10, hints),
+      places.search("onl", 10, hints),
+    ]);
+    expect(a.matches.map((m) => m.path)).toEqual(["/home/only"]);
+    expect(b.matches).toEqual(a.matches);
+    expect(fs.listed).toEqual(hints);
+    expect(fs.walked).toEqual(["/home", "/home/only"]);
+    await places.search("other", 10, hints);
+    expect(fs.listed).toHaveLength(2);
+    expect(fs.walked).toHaveLength(2);
+    await places.mkdir("/work/empty", "other");
+    expect(
+      (await places.search("other", 10, hints)).matches.map((m) => m.path),
+    ).toEqual(["/work/empty/other"]);
+    expect(fs.listed).toEqual([...hints, "/work/empty"]);
+    expect(fs.walked).toHaveLength(2);
+  });
+
+  it("returns fast roots while a slow one is still pending without starting it twice", async () => {
+    vi.useFakeTimers();
+    const gate = new EventEmitter();
+    try {
+      const roots = ["/slow/code", "/local/code"];
+      const fs = fakeFs("posix", ["/home", `${roots[1]}/weapp`]);
+      const list = fs.list;
+      let slow = 0;
+      fs.list = async (dir, cap) => {
+        if (dir === roots[0]) {
+          slow++;
+          await once(gate, "release");
+        }
+        return await list(dir, cap);
+      };
+      const places = new Places({ home: "/home", os: "linux", fs });
+      for (const query of ["code/we", "code/wea"]) {
+        const pending = places.search(query, 10, roots);
+        await vi.advanceTimersByTimeAsync(101);
+        const found = await pending;
+        expect(found.matches.map((m) => m.path)).toEqual(["/local/code/weapp"]);
+        expect(found.truncated).toBe(true);
+      }
+      expect(slow).toBe(1);
+      expect(fs.listed).toEqual([roots[1]!]);
+      expect(fs.walked).toEqual([]);
+    } finally {
+      gate.emit("release");
+      vi.useRealTimers();
+    }
+  });
+
+  it("shares the first listing deadline, retains physical read slots, and caches the eventual answers", async () => {
+    vi.useFakeTimers();
+    const gate = new EventEmitter();
+    const released = once(gate, "release");
+    try {
+      const roots = Array.from({ length: 8 }, (_, i) => `/mnt/${i}/code`);
+      const extra = "/local/code";
+      const fs = fakeFs("posix", [
+        "/home",
+        ...roots.map((dir) => `${dir}/web`),
+        `${extra}/web`,
+      ]);
+      const started: string[] = [];
+      const list = fs.list;
+      fs.list = async (path, cap) => {
+        started.push(path);
+        if (path !== extra) await released;
+        return await list(path, cap);
+      };
+      const places = new Places({ home: "/home", os: "linux", fs });
+      const first = places.search("code/we", 10, roots);
+      await vi.advanceTimersByTimeAsync(75);
+      const completed = vi.fn();
+      void places.search("code/web", 10, roots).then(completed);
+      await vi.advanceTimersByTimeAsync(25);
+      expect(await first).toMatchObject({ matches: [], truncated: true });
+      // The overlapping query joins the first 100ms, not a fresh 100ms wait.
+      expect(completed).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ matches: [], truncated: true }),
+      );
+
+      await vi.advanceTimersByTimeAsync(SEARCH_LIMITS.cacheMs + 1);
+      completed.mockClear();
+      for (let i = 0; i < 16; i++) {
+        void places
+          .search("code/we", 10, [...roots.slice(1), extra])
+          .then(completed);
+      }
+      // No timer tick for a new wait and no slot for a ninth read, even beyond the cache TTL.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(completed).toHaveBeenCalledTimes(16);
+      expect(started).toEqual(roots);
+
+      gate.emit("release");
+      await vi.advanceTimersByTimeAsync(0);
+      const warm = await places.search("code/web", 10, roots);
+      expect(warm.matches.map(({ path }) => path)).toEqual(
+        roots.map((dir) => `${dir}/web`),
+      );
+      expect(started).toEqual(roots);
+      expect(
+        (await places.search("code/web", 1, [extra])).matches[0]?.path,
+      ).toBe(`${extra}/web`);
+    } finally {
+      gate.emit("release");
+      vi.useRealTimers();
+    }
+  });
+
+  it.skipIf(isWin)(
+    "does not discover projects through symlink children or symlink roots",
+    async () => {
+      const at = await home();
+      await dirs(at, ["home", "real/weapp", "workspace/ordinary"]);
+      await symlink(join(at, "real"), join(at, "workspace", "link"));
+      const places = new Places({ home: join(at, "home"), os: hostOs });
+      const hints = [join(at, "workspace"), join(at, "workspace", "link")];
+      expect(
+        (await places.search("workspace/", 10, hints)).matches.map(
+          (m) => m.name,
+        ),
+      ).toEqual(["ordinary"]);
+      expect((await places.search("weapp", 10, hints)).matches).toEqual([]);
+    },
+  );
+
+  it("falls back on a missing leaf but keeps an empty recognized directory empty", async () => {
+    const hints = ["/outside/open-source", "/outside/empty"];
+    const target = "/home/dev/else/open-source/weapp-vite";
+    const fs = fakeFs("posix", [
+      "/outside/open-source/old",
+      "/outside/empty",
+      target,
+    ]);
+    const places = new Places({ home: "/home", os: "linux", fs });
+    expect((await places.search("empty/", 10, hints)).matches).toEqual([]);
+    expect(fs.walked).toEqual([]);
+    expect(
+      (await places.search("open-source/weapp-vite", 10, hints)).matches.map(
+        (m) => m.path,
+      ),
+    ).toEqual([target]);
+    expect(fs.listed).toEqual(["/outside/empty", "/outside/open-source"]);
+    expect(fs.walked.filter((path) => path === "/home")).toHaveLength(1);
+  });
+
+  it("merges bare-name hints with exact home matches at any depth, before applying the limit", async () => {
+    const fs = fakeFs("posix", [
+      "/mnt/work/api-copy",
+      "/home/dev/else/api",
+      "/home/dev/api-copy",
+    ]);
+    const places = new Places({ home: "/home", os: "linux", fs });
+    const hints = ["/mnt/work", "/home/dev"];
+    expect(await places.search("api", 1, hints)).toMatchObject({
+      matches: [{ path: "/home/dev/else/api" }],
+      truncated: true,
+    });
+    const all = await places.search("api", 10, hints);
+    expect(all.matches.map((row) => row.path)).toEqual([
+      "/home/dev/else/api",
+      "/home/dev/api-copy",
+      "/mnt/work/api-copy",
+    ]);
+    expect(all.truncated).toBe(false);
+  });
+
+  it("falls back for an unconfirmed trailing parent, filters unrelated paths, and preserves partial misses", async () => {
+    const hints = Array.from({ length: 9 }, (_, i) => `/mnt/${i}/src`);
+    const fs = fakeFs("posix", [
+      "/home/not-src/logs",
+      "/home/SRC/other",
+      "/home/dev/src/child/grandchild",
+    ]);
+    const places = new Places({ home: "/home", os: "linux", fs });
+    const found = await places.search("src/", 10, hints);
+    expect(found.matches.map((row) => row.path)).toEqual([
+      "/home/dev/src/child",
+      "/home/SRC/other",
+    ]);
+    expect(found.truncated).toBe(true);
+    expect(await places.search("absent", 10, hints)).toMatchObject({
+      matches: [],
+      truncated: true,
+    });
+    expect(fs.listed).toHaveLength(8);
+  });
+
+  it("shares one 100ms deadline between hint listings and git metadata without losing healthy rows", async () => {
+    vi.useFakeTimers();
+    const gate = new EventEmitter();
+    try {
+      const fs = fakeFs("posix", [
+        "/home",
+        "/mnt/code/good/.git",
+        "/mnt/code/plain",
+        "/mnt/code/stuck/.git",
+        "/mnt/code/unreadable",
+      ]);
+      const list = fs.list;
+      fs.list = async (path, cap) => {
+        await once(gate, "list");
+        return await list(path, cap);
+      };
+      const stat = fs.stat;
+      let probes = 0;
+      const released = once(gate, "release");
+      fs.stat = async (path) => {
+        if (path === "/mnt/code/unreadable/.git") throw new Error("denied");
+        if (path === "/mnt/code/stuck/.git") {
+          probes++;
+          await released;
+        }
+        return await stat(path);
+      };
+      const places = new Places({ home: "/home", os: "linux", fs });
+      const pending = places.search("code/", 10, ["/mnt/code"]);
+      await vi.advanceTimersByTimeAsync(70);
+      gate.emit("list");
+      await vi.advanceTimersByTimeAsync(30);
+      const { matches } = await pending;
+      expect(matches.map(({ name, git }) => [name, git])).toEqual([
+        ["good", true],
+        ["plain", false],
+        ["stuck", undefined],
+        ["unreadable", undefined],
+      ]);
+      expect(matches[2]).not.toHaveProperty("git");
+      expect(
+        (await places.search("code/st", 10, ["/mnt/code"])).matches[0],
+      ).not.toHaveProperty("git");
+      expect(probes).toBe(1);
+      gate.emit("release");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(matches[2]).not.toHaveProperty("git");
+      expect(
+        (await places.search("code/st", 10, ["/mnt/code"])).matches[0]?.git,
+      ).toBe(true);
+      expect(fs.walked).toEqual([]);
+    } finally {
+      gate.emit("release");
+      vi.useRealTimers();
+    }
+  });
+
+  it("bounds outstanding git probes on merged results across subsequent keystrokes", async () => {
+    vi.useFakeTimers();
+    const gate = new EventEmitter();
+    try {
+      const root = "/mnt/work";
+      const fs = fakeFs("posix", [
+        "/home/deep/api",
+        ...Array.from({ length: 20 }, (_, i) => `${root}/api-copy${i}`),
+      ]);
+      const started: string[] = [];
+      const stat = fs.stat;
+      fs.stat = async (path) => {
+        started.push(path);
+        await once(gate, "release");
+        return await stat(path);
+      };
+      const places = new Places({ home: "/home", os: "linux", fs });
+      const pending = places.search("api", 30, [root]);
+      await vi.advanceTimersByTimeAsync(100);
+      const first = await pending;
+      expect(first.matches).toHaveLength(21);
+      expect(first.matches[0]?.path).toBe("/home/deep/api");
+      expect(first.matches.every((row) => !("git" in row))).toBe(true);
+      expect(started).toHaveLength(8);
+      for (const query of ["ap", "api", "work/api-c", "work/api-copy1"]) {
+        expect(
+          (await places.search(query, 30, [root])).matches.length,
+        ).toBeGreaterThan(0);
+      }
+      expect(started).toHaveLength(8);
+      expect(fs.listed).toEqual([root]);
+      gate.emit("release");
+      await vi.advanceTimersByTimeAsync(1);
+      expect(started).toHaveLength(8);
+    } finally {
+      gate.emit("release");
+      vi.useRealTimers();
+    }
+  });
+
+  it("shares and invalidates both listing caches by Windows identity while preserving native path spelling", async () => {
+    const root = "D:\\Work";
+    const alias = "d:\\work";
+    const fs = fakeFs("win32", [
+      "C:\\home\\Fresh\\unrelated",
+      `${root}\\Old`,
+      `${root}\\Freshness`,
+    ]);
+    const places = new Places({ home: "C:\\home", os: "win32", fs });
+    const children = async (parent: string) => [
+      (await places.search(`${parent}\\fr`)).matches.map((row) => row.name),
+      (await places.search("work/fr", 10, [parent])).matches.map(
+        (row) => row.name,
+      ),
+    ];
+    expect(await children(root)).toEqual([["Freshness"], ["Freshness"]]);
+    expect(await children(alias)).toEqual([["Freshness"], ["Freshness"]]);
+    expect(fs.listed).toEqual([root, root]);
+    const target = `${root}\\Fresh`;
+    expect(
+      (await places.search("Fresh/", 10, [target])).matches.map(
+        (row) => row.name,
+      ),
+    ).toEqual(["unrelated"]);
+    const sibling = `${root}\\Freshness`;
+    expect((await places.search("Freshness/", 10, [sibling])).matches).toEqual(
+      [],
+    );
+    await fs.mkdir(`${sibling}\\external`);
+    await places.mkdir(alias, "Fresh");
+    expect(await children(root)).toEqual([
+      ["Fresh", "Freshness"],
+      ["Fresh", "Freshness"],
+    ]);
+    expect((await places.search("Fresh/", 10, [target])).matches).toEqual([]);
+    expect((await places.search("Freshness/", 10, [sibling])).matches).toEqual(
+      [],
+    );
+    expect(fs.listed).toEqual([
+      root,
+      root,
+      target,
+      sibling,
+      root,
+      root,
+      target,
+    ]);
+  });
+
+  it("invalidates typed and known listings after a real local clone", async () => {
+    const at = await home();
+    const root = join(at, "Work");
+    const origin = join(at, "origin");
+    const machineHome = join(at, "home");
+    const target = join(root, "copy");
+    const src = join(target, "src");
+    await dirs(at, ["Work", "home", "origin/src/module"]);
+    await writeFile(join(origin, "src/module/tracked"), "tracked");
+    const exec = promisify(execFile);
+    await exec("git", ["init", "-q", origin]);
+    await exec("git", ["-C", origin, "add", "src"]);
+    await exec("git", [
+      "-C",
+      origin,
+      "-c",
+      "user.name=test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "-qm",
+      "source",
+    ]);
+    const places = new Places({
+      home: machineHome,
+      os: hostOs,
+      run: programs().run,
+    });
+    const typed = join(root, "co");
+    expect((await places.search(typed)).matches).toEqual([]);
+    expect((await places.search("Work/", 10, [root])).matches).toEqual([]);
+    expect((await places.search("copy/", 10, [target])).matches).toEqual([]);
+    expect((await places.search("src/", 10, [src])).matches).toEqual([]);
+    await places.clone({
+      op: "clone",
+      url: pathToFileURL(origin).href,
+      target: join(isWin ? root.toLowerCase() : root, "copy"),
+    });
+    for (const found of [
+      await places.search(typed),
+      await places.search("Work/", 10, [root]),
+    ]) {
+      expect(found.matches).toMatchObject([{ name: "copy", git: true }]);
+    }
+    expect(
+      (await places.search("copy/", 10, [target])).matches.map(
+        (row) => row.path,
+      ),
+    ).toEqual([src]);
+    expect(
+      (await places.search("src/", 10, [src])).matches.map((row) => row.path),
+    ).toEqual([join(src, "module")]);
+  });
+
+  it("prefers literal spelling even when the result limit is one", async () => {
+    const root = "/outside/code";
+    const fs = fakeFs("posix", [
+      "/home",
+      `${root}/Repo`,
+      `${root}/repo`,
+      `${root}/repo-more`,
+    ]);
+    const places = new Places({ home: "/home", os: "darwin", fs });
+    for (const name of ["Repo", "repo"]) {
+      const result = await places.search(`code/${name}`, 1, [root]);
+      expect(result.matches.map((m) => m.name)).toEqual([name]);
+      expect(result.truncated).toBe(true);
+    }
+    expect(fs.listed).toEqual([root]);
+    expect(fs.walked).toEqual([]);
+  });
+
+  it("does not let a read begun before mkdir overwrite the refreshed cache", async () => {
+    const root = "/work/code";
+    const fs = fakeFs("posix", ["/home", root]);
+    const gate = new EventEmitter();
+    const snapshotTaken = once(gate, "snapshot");
+    const list = fs.list;
+    fs.list = async (path, limit) => {
+      const snapshot = await list(path, limit);
+      if (fs.listed.length === 1) {
+        gate.emit("snapshot");
+        await once(gate, "release");
+      }
+      return snapshot;
+    };
+    const places = new Places({ home: "/home", os: "linux", fs });
+    const old = places.search("code/", 5, [root]);
+    await snapshotTaken;
+    await places.mkdir(root, "new");
+    const refreshed = await places.search("code/", 5, [root]);
+    expect(refreshed.matches.map((m) => m.name)).toEqual(["new"]);
+    gate.emit("release");
+    await old;
+    expect((await places.search("code/", 5, [root])).matches).toEqual(
+      refreshed.matches,
+    );
+    expect(fs.listed).toEqual([root, root]);
+    expect(fs.walked).toEqual([]);
   });
 });
 

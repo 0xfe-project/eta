@@ -18,11 +18,13 @@ import type {
   RecentPlace,
   RepoChoice,
   ReposResult,
+  SelectableRow,
 } from "@eta/client-contracts";
 import type { WireClient } from "../../../connection/types";
 import type { Translate as TranslateOf } from "../../../i18n/messages";
 import type { manageMessages } from "../messages";
 import {
+  activeRowIndex,
   back,
   buildSuggestions,
   childDisplay,
@@ -30,7 +32,6 @@ import {
   chooseMethod,
   chooseNewParent,
   chooseRepo,
-  clampActive,
   currentPage,
   machineOptions,
   manualRepoChoices,
@@ -42,12 +43,12 @@ import {
   PLACE_PROBLEMS,
   repoName,
   repoOptions,
-  setActive,
   setBusy,
   setError,
   setMachines,
   setQuery,
   setShowHidden,
+  TYPED_PATH_KEY,
 } from "@eta/client-contracts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
@@ -62,11 +63,9 @@ export interface PlaceChoice {
   display: string;
 }
 
-export interface FlowRow {
-  key: string;
+export interface FlowRow extends SelectableRow {
   label: string;
   note?: string;
-  disabled: boolean;
   take: () => void;
 }
 
@@ -374,6 +373,7 @@ export function usePlaceFlow(options: {
           query: page.query,
           flavor,
           os: machine?.os,
+          home: caps?.home ?? machine?.home,
           recent:
             page.kind === "search"
               ? recent
@@ -383,7 +383,7 @@ export function usePlaceFlow(options: {
         }).map((suggestion) => {
           if (suggestion.kind === "typed")
             return {
-              key: `typed:${suggestion.path}`,
+              key: TYPED_PATH_KEY,
               label: t("openPath", { path: suggestion.path }),
               disabled: false,
               take: () =>
@@ -403,7 +403,8 @@ export function usePlaceFlow(options: {
               : []),
           ];
           return {
-            key: `${suggestion.kind}:${place.path}`,
+            key: place.path,
+            alternateKey: suggestion.alternateKey,
             label:
               name === undefined
                 ? place.display
@@ -497,8 +498,7 @@ export function usePlaceFlow(options: {
     }
   })();
 
-  const selectable = rows.map((row) => !row.disabled);
-  const active = clampActive(page.activeIndex, selectable);
+  const active = activeRowIndex(page, rows);
 
   /** What a key does; false when it is the caller's (Esc on the first page closes). */
   const key = (
@@ -506,11 +506,7 @@ export function usePlaceFlow(options: {
   ): boolean => {
     if (name === "up" || name === "down") {
       update((now) =>
-        moveActive(
-          setActive(now, active),
-          selectable,
-          name === "down" ? "next" : "previous",
-        ),
+        moveActive(now, rows, name === "down" ? "next" : "previous"),
       );
       return true;
     }

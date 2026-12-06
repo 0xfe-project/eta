@@ -9,7 +9,12 @@ export function fakeFs(
   flavor: "posix" | "win32",
   paths: string[],
   options: { denied?: string[]; links?: Record<string, string> } = {},
-): PlaceFs & { dirs: Set<string>; removed: string[] } {
+): PlaceFs & {
+  dirs: Set<string>;
+  removed: string[];
+  listed: string[];
+  walked: string[];
+} {
   const sep = flavor === "win32" ? "\\" : "/";
   const norm = (path: string) =>
     flavor === "win32" ? path.toLowerCase().replace(/\//g, "\\") : path;
@@ -35,6 +40,8 @@ export function fakeFs(
   const denied = new Set((options.denied ?? []).map(norm));
   const links = options.links ?? {};
   const removed: string[] = [];
+  const listed: string[] = [];
+  const walked: string[] = [];
   const childrenOf = (path: string): FsEntry[] => {
     const prefix = norm(path).replace(/[\\/]+$/, "") + sep;
     const out: FsEntry[] = [];
@@ -60,8 +67,17 @@ export function fakeFs(
   return {
     dirs,
     removed,
-    list,
-    walker: walkerOver(list),
+    listed,
+    walked,
+    async list(path, entryLimit) {
+      listed.push(path);
+      const entries = await list(path);
+      return entryLimit === undefined ? entries : entries.slice(0, entryLimit);
+    },
+    walker: walkerOver((path) => {
+      walked.push(path);
+      return list(path);
+    }),
     async stat(path) {
       if (
         dirs.has(norm(path)) ||
