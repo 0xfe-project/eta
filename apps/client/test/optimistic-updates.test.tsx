@@ -197,6 +197,49 @@ test("archive restore hides row optimistically, brings it back on failure, and r
   expectNoInlineStatus(app);
 });
 
+test("archived task delete asks first, then removes the row once the host says so", async () => {
+  const app = await openMode("archive");
+  await app.waitFor("text:Archived cleanup");
+
+  // The row's … menu offers the delete; choosing it asks before anything goes.
+  await app.press("label:#9 Archived cleanup");
+  await app.waitFor("label:Delete…");
+  await app.press("label:Delete…");
+  await app.waitFor("text:Delete “#9 Archived cleanup”?");
+  expect(
+    app.texts().some((t) => t.startsWith("The task and its activity")),
+  ).toBe(true);
+
+  // Cancelling keeps the task and calls nothing.
+  await app.press("label:Cancel");
+  await app.waitUntil(() => !app.shows("text:Delete “#9 Archived cleanup”?"));
+  expect(app.texts()).toContain("Archived cleanup");
+  expect(app.shows("text:Calls: 0")).toBe(true);
+
+  // A refused delete keeps the row and the dialog's question, for another try.
+  await app.press("label:Mode: succeed"); // fail mode
+  await app.press("label:#9 Archived cleanup");
+  await app.waitFor("label:Delete…");
+  await app.press("label:Delete…");
+  await app.waitFor("text:Delete “#9 Archived cleanup”?");
+  await app.press("label:Delete"); // the dialog's confirm
+  await app.clock!.runFor(350);
+  expect(app.texts()).toContain("Archived cleanup");
+  expect(app.shows("text:Delete “#9 Archived cleanup”?")).toBe(true);
+  await app.press("label:Cancel");
+  await app.waitUntil(() => !app.shows("text:Delete “#9 Archived cleanup”?"));
+
+  // The retried delete lands: the dialog closes and the host's list has the task no more.
+  await app.press("label:Mode: fail"); // succeed mode
+  await app.press("label:#9 Archived cleanup");
+  await app.waitFor("label:Delete…");
+  await app.press("label:Delete…");
+  await app.waitFor("text:Delete “#9 Archived cleanup”?");
+  await app.press("label:Delete");
+  await app.waitUntil(() => !app.shows("text:Archived cleanup"));
+  expect(app.shows("text:Calls: 2")).toBe(true);
+});
+
 test("model source toggle updates optimistically, rolls back on failure, and retries via toast", async () => {
   const app = await openMode("models");
   await app.waitFor("text:Codex");
