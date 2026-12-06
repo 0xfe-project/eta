@@ -97,7 +97,7 @@ setTimeout(() => process.exit(0), 30_000);
 }, 60_000);
 
 async function removeWithRetry(dir: string): Promise<void> {
-  const retryable = new Set(["EBUSY", "EPERM", "ENOTEMPTY"]);
+  const retryable = new Set(["EBUSY", "EPERM", "ENOTEMPTY", "EACCES"]);
   for (let attempt = 0; ; attempt += 1) {
     try {
       await rm(dir, { recursive: true, force: true });

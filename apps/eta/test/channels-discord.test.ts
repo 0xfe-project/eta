@@ -164,7 +164,7 @@ function discord(token = TOKEN) {
   const state = {
     url: "wss://gateway.discord.gg",
     resumeUrl: "wss://resume.discord.gg",
-    heartbeatMs: 20,
+    heartbeatMs: 60_000,
     /** False: heartbeats get no ack. */
     ack: true,
     /** False: Identify is never answered with Ready. */
@@ -700,8 +700,8 @@ describe("reading", () => {
 
 describe("keeping the connection", () => {
   /** A channel that is reading, with one message written so far. */
-  async function reading() {
-    const t = await setup();
+  async function reading(gw?: Gateway) {
+    const t = await setup(gw);
     const channel = await t.add();
     await t.channels.tick();
     t.gw.push(dm(1, ANN, "one"));
@@ -770,7 +770,9 @@ describe("keeping the connection", () => {
   });
 
   it("heartbeats with the last sequence number, and reconnects when a heartbeat gets no ack", async () => {
-    const { t } = await reading();
+    const gw = discord();
+    gw.state.heartbeatMs = 20;
+    const { t } = await reading(gw);
     await until(() => t.gw.heartbeats.includes(t.gw.state.seq));
     t.gw.state.ack = false;
     await until(() => t.gw.sockets[0]!.closedWith === 4000);

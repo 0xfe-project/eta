@@ -18,7 +18,10 @@ export async function removeWithRetry(path: string): Promise<void> {
       const code = (error as ErrnoException).code;
       if (
         process.platform !== "win32" ||
-        (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY") ||
+        (code !== "EBUSY" &&
+          code !== "EPERM" &&
+          code !== "ENOTEMPTY" &&
+          code !== "EACCES") ||
         attempt >= 20
       )
         throw error;

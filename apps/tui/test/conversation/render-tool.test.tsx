@@ -611,7 +611,7 @@ describe("what a program printed, as text", () => {
     // 160 KB on one line. Linear work draws it in a few hundred milliseconds; work that grows with
     // the square of the length takes seconds already at 40 KB. CPU time rather than the clock, so
     // test files running alongside slow the count down little.
-    const BOUND_MS = 3000;
+    const BOUND_MS = "Xmas" in globalThis ? 10_000 : 3000;
     const n = 80_000;
     const timed = (output: string) => {
       draw(toolItem(block({ command: "x" }, { output: output.slice(0, 100) })));

@@ -330,10 +330,12 @@ describe("one full session", () => {
 
   it("an aborted run keeps what it committed, and the next run starts clean", async () => {
     const created: string[] = [];
+    const started = Promise.withResolvers<void>();
     const slow: KernelTool = {
       name: "task",
       execute: async (args) => {
         created.push(String((args as { content?: string }).content ?? ""));
+        started.resolve();
         await new Promise<void>((resolve) => setTimeout(() => resolve(), 50));
         return "slowly recorded";
       },
@@ -347,7 +349,7 @@ describe("one full session", () => {
     );
     s.kernel.inject(userMsg("start"));
     const run = s.runner.run();
-    await new Promise<void>((resolve) => setTimeout(() => resolve(), 10));
+    await started.promise;
     s.runner.abort();
     const aborted = await run;
     expect(aborted.status).toBe("aborted");

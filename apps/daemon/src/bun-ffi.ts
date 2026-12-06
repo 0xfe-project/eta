@@ -1,5 +1,5 @@
 /**
- * Narrow runtime boundary for Windows FFI (`xmas:ffi` on Xmas.JS `v0.10.0-rc.13` libc build,
+ * Narrow runtime boundary for Windows FFI (`xmas:ffi` on Xmas.JS `v0.10.0-rc.14` libc build,
  * falling back to `bun:ffi` under Bun) and Windows SCM host APIs.
  *
  * `windows-api.ts` and `windows-shell.ts` are lazy-loaded only on `win32` when managing Windows
