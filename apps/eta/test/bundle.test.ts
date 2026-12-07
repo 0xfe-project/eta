@@ -90,7 +90,7 @@ function ranIn(
   mkdirSync(join(dataDir, "sessions", sessionId), { recursive: true });
   writeFileSync(
     join(dataDir, "sessions", sessionId, "journal.jsonl"),
-    `${JSON.stringify({ w: [{ text: said, args: '{"token": "sk-ant-planted0000000000"}' }], t: 1 })}\n{"w":[{"te`,
+    `${JSON.stringify({ w: [{ text: said, args: '{"token": "sk-ant-planted0000000000"}', arguments: { command: "login", password: "plain-words-in-a-field" } }], t: 1 })}\n{"w":[{"te`,
   );
 }
 
@@ -210,6 +210,8 @@ describe("a bundle", () => {
     ]);
     expect(text).toContain("about the question I send");
     expect(text).not.toContain("sk-ant-planted");
+    expect(text).not.toContain("plain-words-in-a-field");
+    expect(text).toContain('"command": "login"');
     expect(bundle).not.toHaveProperty("log");
   });
 

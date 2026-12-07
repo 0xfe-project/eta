@@ -51,6 +51,7 @@ import { markOf, readMarkFile } from "../database-mark";
 import { databasePath, openToRead } from "../db";
 import { listResets } from "../reset";
 import { reportOf } from "./plugin";
+import { HIDDEN, namesSecret } from "./scrub";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Enough of the log to read around a problem, small enough to send. */
@@ -247,7 +248,10 @@ export function bundleSessions(
   return [...sessions.values()];
 }
 
-/** Every string in a value, cleaned. */
+/**
+ * Every string in a value, scrubbed; a string in a field named like a credential is taken out
+ * whole, as the text of a value cannot say what it is.
+ */
 function cleanStrings(
   value: unknown,
   clean: (text: string) => string,
@@ -259,7 +263,9 @@ function cleanStrings(
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [
       key,
-      cleanStrings(item, clean),
+      typeof item === "string" && namesSecret(key)
+        ? HIDDEN
+        : cleanStrings(item, clean),
     ]),
   );
 }
@@ -295,7 +301,8 @@ function linesBefore(fd: number, end: number): number {
 function trajectoryOf(
   dataDir: string,
   sessionId: string,
-  clean: (text: string) => string,
+  /** Absent when the trajectory goes in as it is. */
+  clean: ((text: string) => string) | undefined,
   budget: number,
 ): { sessionId: string; cut: number; entries: unknown[]; bytes: number } {
   const fd = openSync(journalPath(dataDir, sessionId), "r");
@@ -320,7 +327,8 @@ function trajectoryOf(
       const lineBytes = Buffer.byteLength(line);
       if (bytes + lineBytes > budget) break;
       try {
-        entries.push(cleanStrings(JSON.parse(line), clean));
+        const entry: unknown = JSON.parse(line);
+        entries.push(clean === undefined ? entry : cleanStrings(entry, clean));
         bytes += lineBytes;
       } catch {
         // Half a line, from a session that was writing it.
@@ -539,9 +547,7 @@ export async function diagnosticBundle(
             }),
           ],
           () => {
-            const clean = redacts("credentials")
-              ? store.scrubber()
-              : (text: string) => text;
+            const clean = redacts("credentials") ? store.scrubber() : undefined;
             let budget = MAX_TRAJECTORY_BYTES;
             return {
               trajectories: choice.sessions.map((sessionId) => {

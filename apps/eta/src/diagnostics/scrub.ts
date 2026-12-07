@@ -12,7 +12,14 @@
 /** Shorter than this and a "secret" would be cut out of ordinary words. */
 const MIN_SECRET = 8;
 
-const HIDDEN = "[redacted]";
+export const HIDDEN = "[redacted]";
+
+/** A field whose name says its value is a credential: `apiKey`, `password`, `access_token`. */
+const SECRET_FIELD =
+  /(?:api[_-]?key|access[_-]?key|private[_-]?key|passw(?:or)?d|secret|token|authorization|cookie)$/i;
+
+/** Whether a field named `name` holds a credential, whatever its value looks like. */
+export const namesSecret = (name: string): boolean => SECRET_FIELD.test(name);
 
 const SHAPES: readonly [RegExp, string][] = [
   // A whole header: its value has spaces and separators in it, up to the quote or line it ends at.
