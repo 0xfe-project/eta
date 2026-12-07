@@ -1,6 +1,8 @@
+import type { Platform, ProcessEnv } from "node:process";
 import type { HostProgram } from "./types";
 import { statSync } from "node:fs";
 import { posix, win32 } from "node:path";
+import { which } from "./which";
 
 const PROGRAM = "eta-host";
 
@@ -13,10 +15,7 @@ function isFile(path: string): boolean {
 }
 
 // A copy of the Windows environment is a plain object, so the casing of `Path` survives in it.
-function pathVariable(
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-): string {
+function pathVariable(env: ProcessEnv, platform: Platform): string {
   if (platform !== "win32") return env.PATH ?? "";
   const name = Object.keys(env).find((key) => key.toUpperCase() === "PATH");
   return name === undefined ? "" : (env[name] ?? "");
@@ -28,15 +27,19 @@ function pathVariable(
  * names no file the answer is undefined, not a program found elsewhere.
  */
 export function findHostProgram(options: {
-  env: NodeJS.ProcessEnv;
-  platform: NodeJS.Platform;
+  env: ProcessEnv;
+  platform: Platform;
   home: string;
 }): HostProgram | undefined {
   const { env, platform, home } = options;
   const pinned = env.ETA_HOST_BIN;
   if (pinned !== undefined && pinned !== "")
     return isFile(pinned) ? { command: pinned, args: [] } : undefined;
-  const onPath = Bun.which(PROGRAM, { PATH: pathVariable(env, platform) });
+  const onPath = which(PROGRAM, {
+    path: pathVariable(env, platform),
+    platform,
+    pathext: env.PATHEXT,
+  });
   if (onPath !== null) return { command: onPath, args: [] };
   const path = platform === "win32" ? win32 : posix;
   const installed = path.join(

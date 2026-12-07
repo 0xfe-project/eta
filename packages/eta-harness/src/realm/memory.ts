@@ -8,6 +8,7 @@
  * end-of-run extraction; writes go through the same `updateMemoryFile`.
  */
 
+import type { ErrnoException } from "node:fs";
 import type { MemoryEntry } from "../memory";
 import type { MemoryNote, MemorySection } from "../memory-document";
 import { readFileSync } from "node:fs";
@@ -99,7 +100,7 @@ export function createMemoryModule(path: string): MemoryApi {
         .notes()
         .map(entry);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      if ((error as ErrnoException).code === "ENOENT") return [];
       throw error;
     }
   }

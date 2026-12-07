@@ -93,7 +93,7 @@ export class AskRegistry {
           { kind: "none" },
           "expired",
         );
-        timer.unref?.();
+        timer.unref();
         this.deadlines.set(payload.questionId, Date.now() + options.timeoutMs);
       }
       options.signal?.addEventListener("abort", onAbort, { once: true });

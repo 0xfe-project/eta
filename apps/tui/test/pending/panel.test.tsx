@@ -2,7 +2,7 @@
  * The panel of waiting items and conversations: what each line says and in what order, moving
  * through it and scrolling, what Enter does on each kind of line, and Esc.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { HANG } from "../../../eta/test/support/models";
 import { until } from "../support/temp";
 import { KEYS, plain } from "../ui-support/render";
@@ -172,7 +172,8 @@ describe("a long panel", () => {
       // Each in a millisecond of its own: two made in the same one are ordered by their random
       // ids, and the order below would only hold by luck (it did not on a fast CI machine).
       const before = Date.now();
-      while (Date.now() === before) await new Promise((r) => setTimeout(r, 1));
+      while (Date.now() === before)
+        await new Promise<void>((r) => setTimeout(r, 1));
       await w.conversation(place.id, [owner.id], name);
     }
     // Newest first: the room made last is at the top.

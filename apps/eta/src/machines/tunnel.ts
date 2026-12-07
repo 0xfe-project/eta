@@ -11,6 +11,8 @@
  *   `TUNNEL_TOKEN` in the child process environment (never CLI argv, so `ps` does not expose it),
  *   paired with `--public-url` / `ETA_PUBLIC_URL` for the external URL.
  */
+import type { Readable } from "node:stream";
+import type { ProcessEnv } from "node:process";
 import { spawn } from "node:child_process";
 import process from "node:process";
 
@@ -24,20 +26,20 @@ export type TunnelConfig =
 
 /** Minimal child-process handle required by the tunnel manager (satisfied by `ChildProcess`). */
 export interface TunnelChild {
-  readonly stdout: NodeJS.ReadableStream | null;
-  readonly stderr: NodeJS.ReadableStream | null;
+  readonly stdout: Readable | null;
+  readonly stderr: Readable | null;
   readonly exitCode: number | null;
-  readonly signalCode: NodeJS.Signals | null;
-  kill: (signal?: NodeJS.Signals | number) => boolean;
+  readonly signalCode: string | null;
+  kill: (signal?: string | number) => boolean;
   on: ((event: "error", listener: (error: Error) => void) => unknown) &
     ((
       event: "exit",
-      listener: (code: number | null, signal: NodeJS.Signals | null) => void,
+      listener: (code: number | null, signal: string | null) => void,
     ) => unknown);
   off: ((event: "error", listener: (error: Error) => void) => unknown) &
     ((
       event: "exit",
-      listener: (code: number | null, signal: NodeJS.Signals | null) => void,
+      listener: (code: number | null, signal: string | null) => void,
     ) => unknown);
 }
 
@@ -46,7 +48,7 @@ export type TunnelSpawn = (
   args: readonly string[],
   options: {
     stdio: ["ignore", "pipe", "pipe"];
-    env: NodeJS.ProcessEnv;
+    env: ProcessEnv;
   },
 ) => TunnelChild;
 
@@ -61,17 +63,14 @@ export interface CloudflaredTunnelOptions {
   /** Grace period between `SIGTERM` and `SIGKILL` during `stop()`, in milliseconds. Defaults to 5_000. */
   stopGraceMs?: number | undefined;
   /** Base environment for the child process. Defaults to `process.env`. */
-  env?: NodeJS.ProcessEnv | undefined;
+  env?: ProcessEnv | undefined;
   /** Injectable process spawner for deterministic tests. */
   spawn?: TunnelSpawn | undefined;
   /** Non-fatal warnings (e.g. missing `--public-url` or unexpected exit after startup). */
   warn?: ((message: string) => void) | undefined;
   /** Called if `cloudflared` exits unexpectedly after startup (never called on `stop()`). */
   onExit?:
-    | ((details: {
-        code: number | null;
-        signal: NodeJS.Signals | null;
-      }) => void)
+    | ((details: { code: number | null; signal: string | null }) => void)
     | undefined;
 }
 
@@ -260,7 +259,7 @@ export async function startCloudflaredTunnel(
   const warn = options.warn ?? (() => undefined);
 
   let args: string[];
-  const childEnv: NodeJS.ProcessEnv = { ...(options.env ?? process.env) };
+  const childEnv: ProcessEnv = { ...(options.env ?? process.env) };
   delete childEnv.ETA_TUNNEL_TOKEN;
 
   let secretToken: string | undefined;
@@ -400,7 +399,7 @@ export async function startCloudflaredTunnel(
       }
     };
 
-    const attachStream = (stream: NodeJS.ReadableStream | null): void => {
+    const attachStream = (stream: Readable | null): void => {
       if (stream === null) return;
       let remainder = "";
       streamEndPromises.push(
@@ -441,7 +440,7 @@ export async function startCloudflaredTunnel(
       }
     });
 
-    child.on("exit", (code: number | null, signal: NodeJS.Signals | null) => {
+    child.on("exit", (code: number | null, signal: string | null) => {
       exited = true;
       const reason =
         signal !== null ? `signal ${signal}` : `exit code ${code ?? "unknown"}`;

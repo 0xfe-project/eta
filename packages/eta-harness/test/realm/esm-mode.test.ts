@@ -1,4 +1,5 @@
 import type { Effect } from "../../src/realm/index";
+import type { ErrnoException } from "node:fs";
 import { Buffer } from "node:buffer";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
@@ -8,7 +9,7 @@ import hostOs, { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import {
   Agent,
   mountGlobals,
@@ -142,10 +143,11 @@ describe("realm", () => {
       expect(result.effects).toHaveLength(1);
       expect(result.effects[0]?.name).toBe("fs.readFile");
       expect(result.effects[0]?.at.line).toBe(3);
-      // 1-based, at the callee: `const text = await |readFile(`.
-      expect(result.effects[0]?.at.column).toBe(
-        "const text = await readFile(".indexOf("readFile") + 1,
-      );
+      // 1-based, at the callee (or its opening paren on QuickJS): `const text = await |readFile(`.
+      const calleeStart =
+        "const text = await readFile(".indexOf("readFile") + 1;
+      const callParen = "const text = await readFile(".indexOf("(") + 1;
+      expect([calleeStart, callParen]).toContain(result.effects[0]?.at.column);
       expect(result.effects[0]?.status).toBe("ok");
     },
   );
@@ -337,7 +339,7 @@ describe("authorize", () => {
       name: "test",
       mounts: (r) => mountModules(r, { root }),
       authorize: async (request) => {
-        await new Promise((done) => setTimeout(done, 5));
+        await new Promise<void>((done) => setTimeout(() => done(), 5));
         asked.push(request.name);
         return undefined;
       },
@@ -461,7 +463,7 @@ describe("$", () => {
         .run(script, { identifier: join(root, "probe.js") })
         .catch((e: Error) => e)) as Error;
       // Bun and Node word the same failure differently; both name the code.
-      expect(error.message).toMatch(/zx error|exit code:? 3/);
+      expect(error.message).toMatch(/zx error|exit code:? 3|exited with 3/);
     },
   );
 
@@ -551,14 +553,14 @@ describe("$", () => {
       const elapsed = Date.now() - started;
       expect(elapsed).toBeLessThan(2000);
       expect(res.value).toEqual({ stdout: "ok", waitTimedOut: true });
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise<void>((resolve) => setTimeout(() => resolve(), 100));
       for (const file of ["bg1.pid", "bg2.pid"]) {
         const pid = Number((await readFile(join(root, file), "utf8")).trim());
         let alive = true;
         try {
           process.kill(pid, 0);
         } catch (error) {
-          alive = (error as NodeJS.ErrnoException).code !== "ESRCH";
+          alive = (error as ErrnoException).code !== "ESRCH";
         }
         expect(alive).toBe(false);
       }

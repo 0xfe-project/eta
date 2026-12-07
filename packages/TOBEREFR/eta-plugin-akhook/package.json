@@ -1,29 +1,22 @@
 {
   "name": "@eta/plugin-akhook",
-  "type": "module",
   "version": "0.1.0",
   "private": true,
   "description": "Declarative akhook rules for eta sessions: tool-call rules as middleware, lifecycle rules around runs, and streaming rules that interrupt and regenerate.",
   "license": "MIT",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts"
   },
-  "main": "./src/index.ts",
-  "types": "./src/index.ts",
   "scripts": {
     "embed": "bun scripts/embed-presets.ts",
     "test": "bun --bun vitest --run --passWithNoTests",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint ."
+    "lint": "xmas ../../../scripts/lint.ts ."
   },
   "dependencies": {
-    "@ast-grep/lang-bash": "0.0.8",
-    "@ast-grep/lang-go": "0.0.6",
-    "@ast-grep/lang-json": "0.0.7",
-    "@ast-grep/lang-python": "0.0.6",
-    "@ast-grep/lang-rust": "0.0.7",
-    "@ast-grep/lang-yaml": "0.0.6",
-    "@ast-grep/napi": "0.51.0",
     "@eta/core": "*",
     "@eta/harness": "*",
     "picomatch": "4.0.7",

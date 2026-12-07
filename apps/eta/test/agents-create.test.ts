@@ -3,12 +3,12 @@
  * the agent, its home project and its plugins in one transaction, the directory taken away again
  * when that fails, its first prompt versions recorded as whoever asked, and one rule for names.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { AgentCreateDeps } from "../src/agents/create";
 import type { Plugins } from "../src/plugins/service";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import {
   checkAgentName,
   checkNewAgent,

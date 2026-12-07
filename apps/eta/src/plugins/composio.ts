@@ -23,7 +23,7 @@ import type {
   Redaction,
 } from "@eta/client-contracts";
 import type { McpConfigSource } from "@eta/mcp";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { SettingStore } from "../settings/store";
 import type { CatalogCache } from "./market-cache";
 import { Buffer } from "node:buffer";

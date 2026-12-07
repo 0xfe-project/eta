@@ -3,7 +3,8 @@
  * steering and stopping a reply, the order Esc closes things in, coming back to a tab, folded
  * pastes, the read mark.
  */
-import { describe, expect, it, vi } from "vitest";
+import "../ui-support/force-color";
+import { describe, expect, it } from "xmas:test";
 import { HANG, say } from "../../../eta/test/support/models";
 import { until } from "../support/temp";
 import { flush, KEYS, plain, realDelay } from "../ui-support/render";
@@ -14,11 +15,6 @@ import {
   screenShows,
   withAda,
 } from "./view-host-world";
-
-// Ink's colour library reads this once, when it loads, so it is set before any import.
-vi.hoisted(() => {
-  globalThis.process.env.FORCE_COLOR = "3";
-});
 
 const REPLYING = "Ada is replying · escape to stop · tab to steer";
 const HINT = "Write a message";

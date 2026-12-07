@@ -3,10 +3,10 @@
  * shared with the end-of-run extraction and with a person, so a delete may
  * take out its one line and nothing else.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { agentHome, AgentStore } from "../src/agents/store";
 import { CaptainMemory } from "../src/captain/memory";
 import { ConversationStore } from "../src/conversations/store";
@@ -63,9 +63,8 @@ describe("captain's memory", () => {
     ]);
     const ship = listed[0]!;
     await memory.softDelete(ada.id, ship.id, "captain");
-    expect(
-      await readFile(file, "utf8"),
-    ).toBe(`Ada's notes; the pinned ones are mine.
+    expect(await readFile(file, "utf8"))
+      .toBe(`Ada's notes; the pinned ones are mine.
 ## pinned
 - [7] never deploy on Friday
 ## decision

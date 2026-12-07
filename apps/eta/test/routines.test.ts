@@ -21,8 +21,8 @@ import type {
 import type { HostOptions } from "../src/host";
 import type { Answer, Request } from "./support/models";
 import { captainProposalOf } from "@eta/client-contracts";
-import { Database } from "bun:sqlite";
-import { describe, expect, it } from "vitest";
+import { Database } from "xmas:sqlite";
+import { describe, expect, it } from "xmas:test";
 import { databasePath } from "../src/db";
 import { PRIVATE_CLOSE, PRIVATE_OPEN } from "../src/routines/prompts";
 import { until } from "./support/client";
@@ -182,7 +182,7 @@ describe("the routines actions", () => {
     expect(t.status()).toEqual({ captainOn: true, reason: null });
   });
 
-  it.each([
+  it.each<[string, Record<string, unknown>, RegExp]>([
     ["no name", { name: " " }, /needs (a )?name/],
     ["no brief", { brief: " " }, /needs (a )?brief/],
     ["a bad zone", { timezone: "Mars/Base" }, /unknown time zone/],
@@ -360,7 +360,7 @@ describe("a run is Captain's", () => {
       report: null,
       title: null,
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
     expect(
       t.w.rows(t.direct).some((row) => row.data?.event === "routine_report"),
     ).toBe(false);
@@ -500,7 +500,7 @@ describe("a run is Captain's", () => {
       text: "Weekly: all green.",
       mentions: [],
     });
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise<void>((resolve) => setTimeout(resolve, 100));
     // Nobody was woken: no reply row, and Ada was never asked.
     expect(t.w.rows(group)).toHaveLength(1);
     expect(t.requests.some((r) => r.agent === "Ada")).toBe(false);

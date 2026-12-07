@@ -1,5 +1,5 @@
 import type { MessageView } from "@eta/client-contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { Timeline } from "../src/conversations/timeline";
 import { world } from "./support/world";
 

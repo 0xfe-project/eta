@@ -2,9 +2,9 @@
  * Where an agent lives: `homeOf` finds the home project, and `ensureHome` makes it only when it is
  * missing.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { Plugins } from "../src/plugins/service";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { createAgent } from "../src/agents/create";
 import { ensureHome, homeOf } from "../src/agents/home";
 import { agentHome, AgentStore } from "../src/agents/store";

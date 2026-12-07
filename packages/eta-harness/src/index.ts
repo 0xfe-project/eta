@@ -121,10 +121,7 @@ export {
   detectSupportedImageMimeType,
   readImageSize,
 } from "./tools/image";
-export {
-  createStepTools,
-  type TaskStatus,
-} from "./tools/tasks";
+export { createStepTools, type TaskStatus } from "./tools/tasks";
 export {
   defineTool,
   type HarnessTool,

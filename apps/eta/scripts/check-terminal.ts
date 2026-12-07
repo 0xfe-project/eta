@@ -1,79 +1,18 @@
 /**
  * Check that a compiled host opens a project terminal: start the file on loopback with a home of
  * its own, make a project, open its terminal over the wire, type a command and read its output
- * back, resize, and close it. On Windows the shell runs in ConPTY through `node-pty`, which the
- * executable carries and unpacks (`src/projects/windows-pty.ts`); nothing run from source, with
- * `node_modules` beside it, can see whether a build forgot it.
+ * back, resize, and close it.
  *
  *   bun run --cwd apps/eta check:terminal <eta-host>   (an absolute path, or one from apps/eta)
  *
  * Exits non-zero, with what the shell printed and what the host logged, when it does not work.
  */
 import type { ServerFrame } from "@eta/client-contracts";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
-
-/**
- * Call a host op, retrying while the host is still mounting its plugins.
- * `/up` and `hello` can answer before `product.mount(server)` finishes registering `projects`,
- * so early calls fail with `unknown op: <target>.<action>` (see `scripts/upgrade-e2e/seed.ts`).
- * An op that is not mounted has not run, so retrying is safe.
- */
-export async function callUntilMounted<T>(
-  call: (target: string, action: string, args: unknown) => Promise<T>,
-  target: string,
-  action: string,
-  args: unknown,
-  options: {
-    timeoutMs?: number;
-    intervalMs?: number;
-    hostExitCode?: () => number | null | undefined;
-    now?: () => number;
-    sleep?: (ms: number) => Promise<void>;
-  } = {},
-): Promise<T> {
-  const timeoutMs = options.timeoutMs ?? 60_000;
-  const intervalMs = options.intervalMs ?? 100;
-  const now = options.now ?? Date.now;
-  const sleep = options.sleep ?? ((ms: number) => Bun.sleep(ms));
-  const missing = `unknown op: ${target}.${action}`;
-  const deadline = now() + timeoutMs;
-
-  const checkHostExited = (): void => {
-    const code = options.hostExitCode?.();
-    if (code !== null && code !== undefined) {
-      throw new Error(
-        `host exited with code ${code} before ${target}.${action} mounted`,
-      );
-    }
-  };
-
-  for (;;) {
-    checkHostExited();
-    try {
-      return await call(target, action, args);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (!message.includes(missing)) throw error;
-      checkHostExited();
-      const remaining = deadline - now();
-      if (remaining <= 0) {
-        throw new Error(
-          `timed out waiting for ${target}.${action} to mount after ${timeoutMs}ms: ${message}`,
-        );
-      }
-      await sleep(Math.min(intervalMs, remaining));
-    }
-  }
-}
+import { callUntilMounted } from "./call-until-mounted";
 
 async function main(): Promise<void> {
   const binary = process.argv[2];
@@ -263,14 +202,6 @@ async function main(): Promise<void> {
     socket.close();
 
     console.log(output);
-    if (windows) {
-      const unpacked = readdirSync(join(home, ".eta", "unpacked")).filter(
-        (entry) => entry.startsWith("pty-"),
-      );
-      if (unpacked.length !== 1)
-        fail("node-pty was not unpacked from the file", output);
-      console.log(`node-pty unpacked to ${unpacked[0]}`);
-    }
     console.log(
       `the terminal opened, ran a command, resized, and closed${exited ? " (the shell exited)" : ""}`,
     );

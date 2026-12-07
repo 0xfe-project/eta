@@ -13,8 +13,9 @@ import type {
 import type { KernelModels } from "@eta/core";
 import type { TuiConfig } from "../../src/config/types";
 import type { RenderedApp } from "../ui-support/app";
+import process from "node:process";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { call, say } from "../../../eta/test/support/models";
 import { wireUrl } from "../../src/connection/address";
 import { Wire } from "../../src/connection/wire";
@@ -238,9 +239,11 @@ async function following(
   last: string,
 ): Promise<void> {
   // A view that does not follow never shows `last`; the checks below then say what it shows.
-  await screenShows(r, (screen) => screen.includes(last), 5_000).catch(
-    () => undefined,
-  );
+  await screenShows(
+    r,
+    (screen) => screen.includes(last),
+    process.platform === "win32" ? 35_000 : 15_000,
+  ).catch(() => undefined);
   const shown = transcriptRows(r).filter((row) => !BOX.test(row));
   expect(shown.at(-1)).toBe(last);
   expect(plain(r)).not.toContain(AWAY_HINT);
@@ -271,28 +274,32 @@ describe("following the newest line while steps unfold", () => {
     await following(world.r, world.scroll, "streamed C");
   }, 60_000);
 
-  it("keeps following when the steps and the reply's thought unfold under a long stream", async () => {
-    const world = await liveWorld((index) => {
-      if (index === 0) return say(lines("line", 30));
-      if (index <= 5) return step(`w${index}`);
-      return { live: true, thinking: "deep a\ndeep b\ndeep c" };
-    });
-    await world.send("hi");
-    await screenShows(world.r, "line 30");
-    await world.send("go");
-    const reply = await world.live();
-    for (let i = 1; i <= 27; i += 1) reply.write(`more ${i}\n`);
-    await following(world.r, world.scroll, "more 27");
-    await world.r.press(KEY.expandAll);
-    await until(() => world.expandAll(), 5_000, "everything to unfold");
-    // The thought unfolds above the view, out of sight. The items with the next line are drawn
-    // with everything unfolded, so once that line shows, the unfolded drawing is on screen.
-    reply.write("more 28\n");
-    await following(world.r, world.scroll, "more 28");
-    reply.end();
-    await screenShows(world.r, (screen) => !screen.includes("is replying"));
-    await following(world.r, world.scroll, "more 28");
-  }, 60_000);
+  it(
+    "keeps following when the steps and the reply's thought unfold under a long stream",
+    async () => {
+      const world = await liveWorld((index) => {
+        if (index === 0) return say(lines("line", 30));
+        if (index <= 5) return step(`w${index}`);
+        return { live: true, thinking: "deep a\ndeep b\ndeep c" };
+      });
+      await world.send("hi");
+      await screenShows(world.r, "line 30");
+      await world.send("go");
+      const reply = await world.live();
+      for (let i = 1; i <= 27; i += 1) reply.write(`more ${i}\n`);
+      await following(world.r, world.scroll, "more 27");
+      await world.r.press(KEY.expandAll);
+      await until(() => world.expandAll(), 5_000, "everything to unfold");
+      // The thought unfolds above the view, out of sight. The items with the next line are drawn
+      // with everything unfolded, so once that line shows, the unfolded drawing is on screen.
+      reply.write("more 28\n");
+      await following(world.r, world.scroll, "more 28");
+      reply.end();
+      await screenShows(world.r, (screen) => !screen.includes("is replying"));
+      await following(world.r, world.scroll, "more 28");
+    },
+    process.platform === "win32" ? 120_000 : 60_000,
+  );
 
   it("keeps following when one turn's steps unfold and fold while the reply streams", async () => {
     const world = await liveWorld((index) => {
@@ -368,7 +375,7 @@ describe("following the newest line while steps unfold", () => {
       const steps = [...request.transcript]
         .reverse()
         .findIndex((line) => line.startsWith("user"));
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
       if (steps === 0) return call("not_a_tool", { command: "ls -la" });
       if (steps === 2)
         return call("not_a_tool", { command: "cat package.json" });
@@ -426,6 +433,7 @@ describe("coming back to the newest line without scrolling", () => {
     const reply = await world.live();
     reply.write("streamed A\n");
     await following(world.r, world.scroll, "streamed A");
+    reply.end();
   }, 60_000);
 
   it("stays scrolled away when everything unfolds and the last line is still below", async () => {

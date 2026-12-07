@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { fold } from "../src/search/fold";
 
 function referencePiece(char: string): string {

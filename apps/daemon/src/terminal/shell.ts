@@ -11,10 +11,11 @@
  * Windows PowerShell, Git's `sh.exe`, then `cmd.exe`. `ETA_TERMINAL_SHELL`, a full path, comes
  * before all of them.
  */
+import type { Platform } from "node:process";
 import { execFileSync } from "node:child_process";
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
-import { isAbsolute } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import process from "node:process";
 import { localWindowsProbe, windowsShell } from "@eta/ssh";
 
@@ -26,7 +27,7 @@ export interface TerminalShell {
 
 /** What `findShell` looks at; a test passes its own. */
 export interface ShellProbe {
-  platform: NodeJS.Platform;
+  platform: Platform;
   env: Readonly<Record<string, string | undefined>>;
   /** The account's login shell, when the system says one. */
   loginShell: () => string | undefined;
@@ -47,14 +48,39 @@ const runnable = (path: string): boolean => {
   }
 };
 
+/** Whether `command` resolves to a runnable binary on `pathEnv` (or directly when given a path). */
+export function commandExists(
+  command: string,
+  pathEnv: string = process.env.PATH ?? "",
+): boolean {
+  if (command === "") return false;
+  if (command.includes("/") || command.includes("\\")) return runnable(command);
+  const windows = process.platform === "win32";
+  const exts =
+    windows && !/\.[^\\/]+$/.test(command)
+      ? (process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD")
+          .split(";")
+          .filter((ext) => ext !== "")
+      : [];
+  for (const dir of pathEnv.split(delimiter)) {
+    if (dir === "") continue;
+    const direct = join(dir, command);
+    if (runnable(direct)) return true;
+    for (const ext of exts) {
+      if (runnable(`${direct}${ext}`)) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * The account's login shell, from the user database. Not `os.userInfo().shell`: Bun answers that
  * from `$SHELL` (and `unknown` without it), which is exactly what a service does not have.
  */
 export function accountShell(
-  platform: NodeJS.Platform = process.platform,
+  platform: Platform = process.platform,
   run: (file: string, args: string[]) => string = (file, args) =>
-    execFileSync(file, args, { encoding: "utf8", timeout: 3_000 }),
+    execFileSync(file, args, { encoding: "utf8" }),
   passwd: () => string = () => readFileSync("/etc/passwd", "utf8"),
 ): string | undefined {
   if (platform === "win32") return undefined;

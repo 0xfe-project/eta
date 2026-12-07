@@ -1,3 +1,4 @@
+import "../ui-support/force-color";
 import type { KeyBinding, TuiConfig } from "../../src/config/types";
 /**
  * The transcript drawn in memory and driven with real keys: scrolling, the "below" hint, search,
@@ -9,7 +10,7 @@ import type {
 } from "../../src/ext/conversation/contract";
 import type { TranscriptUi } from "../../src/ext/conversation/transcript/ui";
 import { useState, useSyncExternalStore } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import { createStore } from "zustand/vanilla";
 import { Transcript } from "../../src/ext/conversation/transcript/transcript";
 import { INITIAL_TRANSCRIPT_UI } from "../../src/ext/conversation/transcript/ui";
@@ -18,11 +19,6 @@ import { LocaleContext } from "../../src/i18n/react";
 import { clipboardCopies } from "../ui-support/clipboard";
 import { testConfig } from "../ui-support/config";
 import { flush, KEYS, plain, realDelay, renderInk } from "../ui-support/render";
-
-// Ink's colour library reads this once, when it loads, so it is set before any import.
-vi.hoisted(() => {
-  globalThis.process.env.FORCE_COLOR = "3";
-});
 
 const KEY = {
   pageUp: "\u001B[5~",
@@ -106,7 +102,6 @@ const mounted: { unmount: () => void }[] = [];
 afterEach(() => {
   for (const one of mounted.splice(0)) one.unmount();
   vi.restoreAllMocks();
-  vi.unstubAllEnvs();
 });
 
 function mount(

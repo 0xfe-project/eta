@@ -118,7 +118,7 @@ export class DaemonLink {
           headers: {
             authorization: `Bearer ${identity.machineId}.${identity.secret}`,
           },
-        } as never);
+        });
       } catch (error) {
         resolve({ admitted, revoked: false, reason: String(error) });
         return;

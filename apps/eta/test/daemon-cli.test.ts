@@ -1,3 +1,4 @@
+import type { ProcessEnv } from "node:process";
 import type { Buffer } from "node:buffer";
 /**
  * The daemon as a program: `setup` against a host, the approval, and `run` as a separate process.
@@ -7,11 +8,17 @@ import type { Buffer } from "node:buffer";
  * a real machine.
  */
 import type { ChildProcess } from "node:child_process";
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  statSync,
+  writeFileSync,
+  chmodSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { until } from "./support/client";
 import { machineView, makeCode } from "./support/daemon";
 import { tempDir } from "./support/host";
@@ -37,7 +44,7 @@ afterEach(() => {
 });
 
 /** Start the daemon's command line as a user whose home is `home`; `output()` is what it printed. */
-function daemon(home: string, args: string[], env: NodeJS.ProcessEnv = {}) {
+function daemon(home: string, args: string[], env: ProcessEnv = {}) {
   const child = spawn(process.execPath, [MAIN, ...args], {
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, HOME: home, ...env },
@@ -137,11 +144,9 @@ describe.skipIf(process.platform === "win32")(
       "keeps the systemctl error and prints the manual run command",
       async () => {
         const home = await tempDir("eta-daemon-cli-");
-        writeFileSync(
-          join(home, "systemctl"),
-          "#!/bin/sh\necho 'No user bus' >&2\nexit 1\n",
-          { mode: 0o755 },
-        );
+        const systemctl = join(home, "systemctl");
+        writeFileSync(systemctl, "#!/bin/sh\necho 'No user bus' >&2\nexit 1\n");
+        chmodSync(systemctl, 0o755);
         const install = daemon(home, ["install-service"], { PATH: home });
         expect(await install.exited).toBe(1);
         expect(install.output()).toContain("No user bus");
@@ -150,12 +155,13 @@ describe.skipIf(process.platform === "win32")(
         );
         const command = install.output().trim().split("\n").at(-1)!;
         // Execute the printed command as copied, from outside the checkout.
-        const run = Bun.spawnSync(["/bin/sh", "-c", command], {
+        const run = spawnSync("/bin/sh", ["-c", command], {
           cwd: home,
+          encoding: "utf8",
           env: { ...process.env, HOME: home },
         });
-        expect(run.exitCode).toBe(2);
-        expect(run.stderr.toString()).toContain("has no identity");
+        expect(run.status).toBe(2);
+        expect(run.stderr).toContain("has no identity");
       },
     );
 

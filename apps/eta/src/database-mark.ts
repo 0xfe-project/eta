@@ -17,12 +17,12 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { Database } from "bun:sqlite";
+import { Database } from "xmas:sqlite";
 import { databasePath } from "./db";
 import { SettingStore } from "./settings/store";
+import { writePrivateFileSync } from "./private-file";
 
 export interface DatabaseMark {
   count: number;
@@ -65,7 +65,7 @@ export function readMarkFile(dataDir: string): DatabaseMark | undefined {
 
 function writeMarkFile(dataDir: string, mark: DatabaseMark): void {
   const path = markFilePath(dataDir);
-  writeFileSync(`${path}.part`, `${JSON.stringify(mark)}\n`, { mode: 0o600 });
+  writePrivateFileSync(`${path}.part`, `${JSON.stringify(mark)}\n`);
   renameSync(`${path}.part`, path);
 }
 

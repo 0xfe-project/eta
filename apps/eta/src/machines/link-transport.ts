@@ -31,7 +31,10 @@ export class LinkTransport implements SshTransport {
     const input =
       options.input === undefined
         ? undefined
-        : Buffer.from(options.input).toString("base64");
+        : (typeof options.input === "string"
+            ? Buffer.from(options.input)
+            : Buffer.from(options.input)
+          ).toString("base64");
     try {
       const result = await this.#link.daemon(
         "exec",

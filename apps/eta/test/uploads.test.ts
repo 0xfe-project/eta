@@ -4,7 +4,7 @@
  */
 import type { DirectoryParameter, UploadPiece } from "@eta/client-contracts";
 import { Buffer } from "node:buffer";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { UploadRefused, Uploads } from "../src/machines/uploads";
 
 const LIMITS: DirectoryParameter = {

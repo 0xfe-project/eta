@@ -38,6 +38,7 @@ import type {
 import type { WebSocketEndpoint } from "@eta/server";
 import type { DaemonBuilds } from "./builds";
 import type { MachineRecord, MachineStore } from "./store";
+import { readFile } from "node:fs/promises";
 import {
   DAEMON_DOWNLOAD_PATH,
   ENROLL_PATH,
@@ -265,7 +266,12 @@ export class MachineHub {
       return { context: machine };
     },
     open: (socket, context) => {
-      const machine = context as MachineRecord;
+      const initial = context as MachineRecord;
+      const machine = this.#options.machines.get(initial.id);
+      if (machine === undefined) {
+        socket.close(LINK_CLOSE.revoked, "revoked");
+        return { message: () => undefined, close: () => undefined };
+      }
       // A newer connection from the same device takes the older one's place, now: whatever the
       // old one was doing for the primary fails as unknown rather than waiting to be noticed.
       const older = this.#connections.get(machine.id);
@@ -599,7 +605,7 @@ export class MachineHub {
       if (machineId !== undefined) this.#unserved.set(machineId, why);
       return new Response(`${why}\n`, { status: 502 });
     }
-    return new Response(Bun.file(path), {
+    return new Response(await readFile(path), {
       headers: {
         "content-type": "application/octet-stream",
         "cache-control": "no-store",

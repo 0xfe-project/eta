@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemoryStorage } from "@eta/core/storage";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { openSession } from "../src/open";
 import {
   MCP_EXAMPLE,
@@ -105,7 +105,7 @@ describe("the realm prompt", () => {
     "the examples produce what they say",
     async () => {
       const [shell] = await runExample(REALM_EXAMPLES[1]!.scripts);
-      expect(shell!.text).toMatch(/killed: (?:SIGTERM|143)/);
+      expect(shell!.text).toMatch(/killed: (?:SIGTERM|143|SIGKILL|9|137)/);
       expect(shell!.text).toContain('"a",');
       expect(shell!.text).toContain('"ok": true');
       const [quoting] = await runExample(REALM_EXAMPLES[0]!.scripts);

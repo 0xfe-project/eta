@@ -1,8 +1,10 @@
 /** How eta ends: quitting, crashing, the signals, and a render error inside Ink. */
+import type { ReadStream, WriteStream } from "node:process";
 import { EventEmitter } from "node:events";
 import { render, Text } from "ink";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "xmas:test";
 import { createShutdown, watchRenderErrors } from "../src/ui/shutdown";
+import { until } from "./support/temp";
 import { realDelay } from "./ui-support/render";
 
 function harness(options: { stopMs?: number; deadlineMs?: number } = {}) {
@@ -96,7 +98,7 @@ describe("signals", () => {
       shutdown.runChild(Promise.reject(new Error("ENOENT"))),
     ).rejects.toThrow("ENOENT");
     shutdown.onSignal("SIGINT");
-    await realDelay(10);
+    await until(() => events.at(-1) === "exit:0", 5_000);
     expect(events.at(-1)).toBe("exit:0");
   });
 });
@@ -129,15 +131,16 @@ describe("watchRenderErrors", () => {
   it("hands the error to the crash path when Ink ends because a component threw", async () => {
     const onError = vi.fn();
     const instance = render(<Broken />, {
-      stdout: new MemoryStream() as unknown as NodeJS.WriteStream,
-      stderr: new MemoryStream() as unknown as NodeJS.WriteStream,
-      stdin: new MemoryStdin() as unknown as NodeJS.ReadStream,
+      stdout: new MemoryStream() as unknown as WriteStream,
+      stderr: new MemoryStream() as unknown as WriteStream,
+      stdin: new MemoryStdin() as unknown as ReadStream,
       debug: true,
       exitOnCtrlC: false,
       patchConsole: false,
     });
     watchRenderErrors(() => instance.waitUntilExit(), onError);
-    await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+    await until(() => onError.mock.calls.length === 1);
+    expect(onError).toHaveBeenCalledTimes(1);
     expect(String(onError.mock.calls[0]?.[0])).toContain(
       "a view threw while rendering",
     );
@@ -146,9 +149,9 @@ describe("watchRenderErrors", () => {
   it("does nothing when Ink ends normally", async () => {
     const onError = vi.fn();
     const instance = render(<Text>fine</Text>, {
-      stdout: new MemoryStream() as unknown as NodeJS.WriteStream,
-      stderr: new MemoryStream() as unknown as NodeJS.WriteStream,
-      stdin: new MemoryStdin() as unknown as NodeJS.ReadStream,
+      stdout: new MemoryStream() as unknown as WriteStream,
+      stderr: new MemoryStream() as unknown as WriteStream,
+      stdin: new MemoryStdin() as unknown as ReadStream,
       debug: true,
       exitOnCtrlC: false,
       patchConsole: false,

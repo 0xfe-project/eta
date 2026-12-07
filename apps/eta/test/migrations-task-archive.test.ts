@@ -7,9 +7,9 @@
  * Nothing here is copied from a person's data: the rows are made by the same INSERTs an old host
  * made, so what the migration sees is the shape, not one board's contents.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import {
   applyMigrations,
   databasePath,

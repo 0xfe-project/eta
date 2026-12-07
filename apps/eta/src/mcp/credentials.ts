@@ -11,7 +11,7 @@ import type {
   CredentialRecord,
   CredentialStore,
 } from "@eta/mcp";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { EncryptedCredentialTable } from "../credentials/table";

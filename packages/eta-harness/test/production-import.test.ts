@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process";
+import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { expect, it } from "vitest";
+import { expect, it } from "xmas:test";
 
 it.skipIf(process.platform === "win32")(
   "default harness import builds and loads no test code",
   () => {
     const output = execFileSync(
-      "bun",
+      process.execPath,
       [
         fileURLToPath(
           new URL("./production-import.smoke.mjs", import.meta.url),

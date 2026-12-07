@@ -20,12 +20,12 @@ import type {
   SpanView,
   TraceDetail,
 } from "@eta/client-contracts";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { LOG_LEVELS } from "@eta/client-contracts";
-import { Database } from "bun:sqlite";
+import { Database } from "xmas:sqlite";
 import { scrub } from "./scrub";
 
 export const KEEP_DAYS = 14;
@@ -180,7 +180,10 @@ function fingerprintOf(
     .replace(/(?:[a-z]:)?(?:[\\/][\w.@~-]+){2,}/gi, "<path>")
     .replace(/\b(?=[a-z_-]*\d)[\w-]{12,}\b/gi, "<id>")
     .replace(/\d+/g, "<n>");
-  return Bun.hash(`${level}\n${source}\n${shape}`).toString(36);
+  const hash = createHash("sha256")
+    .update(`${level}\n${source}\n${shape}`)
+    .digest("hex");
+  return BigInt(`0x${hash.slice(0, 16)}`).toString(36);
 }
 
 const iso = (at: number): string => new Date(at).toISOString();
@@ -223,11 +226,16 @@ export class DiagnosticsStore {
   constructor(path: string, now: () => number = Date.now) {
     this.#now = now;
     this.#db = new Database(path, { create: true, strict: true });
-    this.#db.exec("PRAGMA busy_timeout = 1000");
-    this.#db.exec("PRAGMA journal_mode = WAL");
-    this.#db.exec("PRAGMA synchronous = NORMAL");
-    this.#db.exec(SCHEMA);
-    this.prune();
+    try {
+      this.#db.exec("PRAGMA busy_timeout = 1000");
+      this.#db.exec("PRAGMA journal_mode = WAL");
+      this.#db.exec("PRAGMA synchronous = NORMAL");
+      this.#db.exec(SCHEMA);
+      this.prune();
+    } catch (error) {
+      this.#db.close();
+      throw error;
+    }
   }
 
   /** What to take out of every entry, asked as each is written. */

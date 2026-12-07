@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Database } from "bun:sqlite";
+import { Database } from "xmas:sqlite";
 import { AgentStore } from "../../src/agents/store";
 import { ConversationStore } from "../../src/conversations/store";
 import { Timeline } from "../../src/conversations/timeline";
@@ -338,7 +338,7 @@ function walIsSettled(path: string): boolean {
   try {
     return statSync(`${path}-wal`).size === 0;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+    if ((error as { code?: string }).code === "ENOENT") return true;
     throw error;
   }
 }
@@ -382,19 +382,23 @@ export function damageIndexPages(
 ): void {
   assertNoWal(indexPath);
   const bytes = readFileSync(indexPath);
-  const pageSize = bytes.readUInt16BE(16);
+  const pageSize = u16be(bytes, 16);
   for (const page of pages)
-    bytes.fill(0xff, (page - 1) * pageSize + 8, page * pageSize);
+    (bytes as Uint8Array).fill(
+      0xff,
+      (page - 1) * pageSize + 8,
+      page * pageSize,
+    );
   writeFileSync(indexPath, bytes);
 }
 
 export function scrambleIndexCells(indexPath: string, page: number): void {
   assertNoWal(indexPath);
   const bytes = readFileSync(indexPath);
-  const pageSize = bytes.readUInt16BE(16);
+  const pageSize = u16be(bytes, 16);
   const start = (page - 1) * pageSize;
   let seed = 7;
-  for (let i = start + bytes.readUInt16BE(start + 5); i < start + pageSize; i++)
+  for (let i = start + u16be(bytes, start + 5); i < start + pageSize; i++)
     bytes[i] =
       (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) & 0xff;
   writeFileSync(indexPath, bytes);
@@ -404,7 +408,7 @@ export function damageFtsVersion(indexPath: string): void {
   assertNoWal(indexPath);
   const bytes = readFileSync(indexPath);
   const needle = new Uint8Array([...new TextEncoder().encode("version"), 4]);
-  const at = bytes.indexOf(needle);
+  const at = indexOfBytes(bytes, needle);
   if (at === -1)
     throw new Error("the FTS5 version row is not where the fixture expects it");
   bytes[at + "version".length] = 0;
@@ -422,8 +426,27 @@ export function damageMessageIndexes(world: SearchWorld): void {
     .map((row) => row.name);
   const pages = indexPagesNamed(world.mainPath, names);
   const bytes = readFileSync(world.mainPath);
-  const pageSize = bytes.readUInt16BE(16);
+  const pageSize = u16be(bytes, 16);
   for (const page of pages)
-    bytes.fill(0xff, (page - 1) * pageSize + 8, page * pageSize);
+    (bytes as Uint8Array).fill(
+      0xff,
+      (page - 1) * pageSize + 8,
+      page * pageSize,
+    );
   writeFileSync(world.mainPath, bytes);
+}
+
+/** A big-endian u16 at `at` (xmas-types' Buffer has no readUInt16BE). */
+function u16be(bytes: Uint8Array, at: number): number {
+  return (bytes[at]! << 8) | bytes[at + 1]!;
+}
+
+/** Where `needle` first starts in `bytes`, or -1 (xmas-types' Buffer.indexOf takes a number). */
+function indexOfBytes(bytes: Uint8Array, needle: Uint8Array): number {
+  outer: for (let i = 0; i + needle.length <= bytes.length; i++) {
+    for (let j = 0; j < needle.length; j++)
+      if (bytes[i + j] !== needle[j]) continue outer;
+    return i;
+  }
+  return -1;
 }

@@ -25,15 +25,13 @@ const steps: RunBlock[] = [
     output: "ok",
     status: "completed",
   },
-  ...[1, 2, 3, 4, 5, 6].map(
-    (index): RunBlock => ({
-      type: "tool",
-      id: `later-${index}`,
-      name: "bash",
-      input: { command: `echo ${index}` },
-      status: "completed",
-    }),
-  ),
+  ...[1, 2, 3, 4, 5, 6].map((index): RunBlock => ({
+    type: "tool",
+    id: `later-${index}`,
+    name: "bash",
+    input: { command: `echo ${index}` },
+    status: "completed",
+  })),
 ];
 
 function Fixture() {

@@ -15,23 +15,10 @@ import type {
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import { SkillFiles } from "../src/skill-files";
 
-const calls = vi.hoisted(() => ({ realpath: 0 }));
-vi.mock("node:fs/promises", async (original) => {
-  const mod = await original<typeof import("node:fs/promises")>();
-  const realpath = mod.realpath as unknown as (
-    ...args: unknown[]
-  ) => Promise<string>;
-  return {
-    ...mod,
-    realpath: (...args: unknown[]) => {
-      calls.realpath++;
-      return realpath(...args);
-    },
-  };
-});
+const calls = { realpath: 0 };
 
 let home: string, files: SkillFiles, location: SkillFileLocation;
 async function call<A extends keyof SkillFileArgs>(
@@ -45,7 +32,12 @@ async function call<A extends keyof SkillFileArgs>(
 
 beforeEach(async () => {
   home = await realpath(await mkdtemp(join(tmpdir(), "eta-skill-plan-")));
-  files = new SkillFiles(home);
+  files = new SkillFiles(home, {
+    realpath: async (path) => {
+      calls.realpath++;
+      return realpath(path);
+    },
+  });
   location = { home, scope: "personal" };
 });
 afterEach(async () => {

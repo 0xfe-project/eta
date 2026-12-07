@@ -1,3 +1,4 @@
+import "./ui-support/force-color-basic";
 /**
  * The components taken from Gemini CLI, on official Ink 8: the parts the transcript does not reach
  * through one item at a time.
@@ -6,16 +7,11 @@ import type { Palette } from "../src/ui/gemini/colors";
 import { stripVTControlCharacters } from "node:util";
 import { renderToString } from "ink";
 import stringWidth from "string-width";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { DiffRenderer } from "../src/ui/gemini/diff-renderer";
 import { parseInlineMarkdown } from "../src/ui/gemini/markdown-parsing";
 import { spansWidth, wrapSpans } from "../src/ui/gemini/styled-spans";
 import { TableRenderer } from "../src/ui/gemini/table-renderer";
-
-vi.hoisted(() => {
-  // chalk picks its colour level when it is first imported; without this the lines carry no SGR.
-  globalThis.process.env.FORCE_COLOR = "1";
-});
 
 const palette: Palette = {
   text: undefined,

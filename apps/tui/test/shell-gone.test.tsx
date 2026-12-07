@@ -4,8 +4,9 @@
  * carries, records each re-rendered component's changed props by reading every enumerable property
  * of the old and new values; reading must not throw once the wire is gone.
  */
+import "./ui-support/console-timestamp";
 import process from "node:process";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { createShellContext } from "../src/ui/shell-context";
 import { createSession } from "../src/ui/shell/session";
 import { renderApp, TEST_PATHS, TEST_URL } from "./ui-support/app";
@@ -13,12 +14,6 @@ import { testConfig } from "./ui-support/config";
 import { FakeController } from "./ui-support/fake-controller";
 import { fakeWire } from "./ui-support/fake-wire";
 import { flush, plain, realDelay } from "./ui-support/render";
-
-// React records renders only where `console.timeStamp` exists. Bun has it; the test runner's
-// console does not, so it is given one before React loads.
-vi.hoisted(() => {
-  globalThis.console.timeStamp ??= () => {};
-});
 
 const open: { unmount: () => void }[] = [];
 afterEach(() => {

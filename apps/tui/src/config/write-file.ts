@@ -22,7 +22,7 @@ export async function writeFileAtomically(
     `.${basename(file)}.${process.pid}.${crypto.randomUUID()}.tmp`,
   );
   try {
-    await writeFile(temporary, text, { mode: PRIVATE_FILE });
+    await writeFile(temporary, text);
     // The mode given at creation is narrowed by the umask; this states it exactly.
     if (process.platform !== "win32") await chmod(temporary, PRIVATE_FILE);
     await rename(temporary, file);

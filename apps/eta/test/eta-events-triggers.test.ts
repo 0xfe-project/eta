@@ -24,7 +24,7 @@ import type {
   TriggerBinding,
 } from "../src/routines/triggers";
 import type { Request as ModelRequest } from "./support/models";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import {
   EtaEventBus,
   EtaEventsTriggerProvider,

@@ -2,7 +2,7 @@
  * What a group is called when nobody named it, for the one case a socket cannot reach: a project
  * with no name. The project's name itself, through a real socket, is in routing.test.ts.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { defaultGroupName } from "../src/conversations/views";
 
 describe("the default name of a group", () => {

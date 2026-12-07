@@ -24,7 +24,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { DaemonLink, DaemonNode } from "@eta/daemon";
 import { fakeAgent } from "@eta/runtime-acp/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { until } from "./support/client";
 import { machineView } from "./support/daemon";
 import { scriptedModels } from "./support/models";

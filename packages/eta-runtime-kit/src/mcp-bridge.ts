@@ -15,12 +15,14 @@
  *    (`ETA_HOST_MCP_*`, `ETA_MCP_*`), injects `<PREFIX>_ENAME_<j>` / `<PREFIX>_EVAL_<j>_SECRET`,
  *    and spawns the target stdio MCP server while forwarding stdio, signals, and exit code.
  */
+import type { Writable } from "node:stream";
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import { constants as osConstants } from "node:os";
 import { basename, dirname, join, win32 } from "node:path";
 import process from "node:process";
+import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 
 export const HOST_MCP_URL_ENV = "ETA_HOST_MCP_URL";
@@ -42,13 +44,30 @@ export interface BridgedMcpServer {
   readonly env: Readonly<Record<string, string>>;
 }
 
+export interface BridgeReadable {
+  on(event: "data", listener: (chunk: string | Buffer) => void): unknown;
+  once(event: "end" | "close", listener: () => void): unknown;
+  once(event: "error", listener: (error: unknown) => void): unknown;
+  off(event: "data", listener: (chunk: string | Buffer) => void): unknown;
+  off(event: "end" | "close", listener: () => void): unknown;
+  off(event: "error", listener: (error: unknown) => void): unknown;
+  resume?: () => unknown;
+  pipe?: (destination: Writable) => unknown;
+  unpipe?: (destination?: Writable) => unknown;
+}
+
+export interface BridgeWritable {
+  write(chunk: string | Uint8Array): unknown;
+  writableEnded?: boolean;
+}
+
 export interface McpBridgeOptions {
   args?: readonly string[];
   env?: Readonly<Record<string, string | undefined>>;
   cwd?: string;
-  input?: NodeJS.ReadableStream;
-  output?: NodeJS.WritableStream;
-  error?: NodeJS.WritableStream;
+  input?: BridgeReadable;
+  output?: BridgeWritable;
+  error?: BridgeWritable;
   fetch?: (
     ...args: Parameters<typeof globalThis.fetch>
   ) => ReturnType<typeof globalThis.fetch>;
@@ -89,7 +108,8 @@ export function defaultMcpBridge(): McpBridgeLauncher {
   const name = basename(process.execPath).toLowerCase();
   const bin = name.endsWith(".exe") ? name.slice(0, -4) : name;
   const compiled =
-    import.meta.url.includes("/$bunfs/") || (bin !== "bun" && bin !== "node");
+    import.meta.url.includes("/$bunfs/") ||
+    (bin !== "bun" && bin !== "node" && bin !== "xmas");
   if (compiled) return { command: process.execPath, args: ["mcp-bridge"] };
   // Resolve via `dirname` + `join` rather than a static `new URL("./mcp-bridge-cli.ts", import.meta.url)`
   // so `bun build --compile` never pulls the CLI entrypoint in as an embedded asset.
@@ -430,7 +450,11 @@ function resolveSpawnTarget(
   if (!WINDOWS_BATCH.test(resolved)) {
     return {
       ok: true,
-      target: { command: resolved, args, windowsVerbatimArguments: false },
+      target: {
+        command: resolved,
+        args,
+        windowsVerbatimArguments: false,
+      },
     };
   }
   if (
@@ -469,13 +493,13 @@ function resolveSpawnTarget(
   };
 }
 
-function exitCodeForSignal(signal: NodeJS.Signals | null): number {
+function exitCodeForSignal(signal: string | null): number {
   if (signal === null) return 1;
   const sigNum = osConstants.signals[signal];
   return typeof sigNum === "number" ? 128 + sigNum : 1;
 }
 
-function abortSignalOf(reason: unknown): NodeJS.Signals {
+function abortSignalOf(reason: unknown): string {
   return reason === "SIGINT" || reason === "SIGTERM" ? reason : "SIGTERM";
 }
 
@@ -550,12 +574,12 @@ async function forwardSseResponse(
     return;
   }
   const reader = response.body.getReader();
-  const decoder = new TextDecoder();
+  const decoder = new StringDecoder("utf8");
   let buffer = "";
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+    buffer += decoder.write(value);
     let match = /\r?\n\r?\n/u.exec(buffer);
     while (match !== null) {
       const block = buffer.slice(0, match.index);
@@ -564,7 +588,7 @@ async function forwardSseResponse(
       match = /\r?\n\r?\n/u.exec(buffer);
     }
   }
-  buffer += decoder.decode();
+  buffer += decoder.end();
   if (buffer.trim() !== "") forwardSseBlock(buffer, write);
 }
 
@@ -633,20 +657,24 @@ async function runExecBridge(
     ],
     windowsHide: true,
     windowsVerbatimArguments: target.windowsVerbatimArguments,
-  });
+  } as Parameters<typeof spawn>[2]);
 
   if (customInput !== undefined && child.stdin !== null) {
     child.stdin.on("error", () => undefined);
-    customInput.pipe(child.stdin);
+    customInput.pipe?.(child.stdin);
   }
   if (customOutput !== undefined && child.stdout !== null) {
-    child.stdout.pipe(customOutput, { end: false });
+    child.stdout.on("data", (chunk: Buffer) => {
+      customOutput.write(chunk);
+    });
   }
   if (customError !== undefined && child.stderr !== null) {
-    child.stderr.pipe(customError, { end: false });
+    child.stderr.on("data", (chunk: Buffer) => {
+      customError.write(chunk);
+    });
   }
 
-  const sendSignal = (sig: NodeJS.Signals): void => {
+  const sendSignal = (sig: string): void => {
     if (child.exitCode !== null || child.signalCode !== null) return;
     try {
       child.kill(sig);
@@ -709,7 +737,7 @@ async function runExecBridge(
       process.off("SIGTERM", onSigterm);
     }
     if (customInput !== undefined && child.stdin !== null) {
-      customInput.unpipe(child.stdin);
+      customInput.unpipe?.(child.stdin);
     }
   }
 }
@@ -719,7 +747,7 @@ async function runHttpBridge(
   options: McpBridgeOptions,
 ): Promise<number> {
   const env = options.env ?? process.env;
-  const input = options.input ?? process.stdin;
+  const input: BridgeReadable = options.input ?? process.stdin;
   const output = options.output ?? process.stdout;
   const error = options.error ?? process.stderr;
   const fetchImpl = options.fetch ?? globalThis.fetch;

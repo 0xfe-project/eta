@@ -17,7 +17,7 @@ import { SessionLog } from "@eta/core/session";
 import { MemoryStorage } from "@eta/core/storage";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { Context } from "cordis";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { openSession } from "../src/open";
 import {
   builtinViewContributions,
@@ -176,7 +176,7 @@ describe("the built-in sections a session contributes", () => {
       "sideThread",
       "subagents",
     ]) {
-      expect(names, `missing section: ${expected}`).toContain(expected);
+      expect(names).toContain(expected);
     }
     // A session without an ask channel has no ask section: absence is the truth.
     expect(names).not.toContain("ask");
@@ -248,9 +248,7 @@ describe("the built-in sections a session contributes", () => {
     for (const [name, revision] of Object.entries(once.revisions)) {
       // `metrics` is a live rate on purpose; every other section is stable when idle.
       if (name === "metrics") continue;
-      expect(twice.revisions[name], `section ${name} moved while idle`).toBe(
-        revision,
-      );
+      expect(twice.revisions[name]).toBe(revision);
     }
     await session.kernel.dispose();
     session.stop();

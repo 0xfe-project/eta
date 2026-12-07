@@ -22,7 +22,7 @@ import type { World } from "./support/world";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeAgent } from "@eta/runtime-acp/testing";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import {
   applyMigrations,
   databasePath,
@@ -441,7 +441,12 @@ describe("a task's usage, on eta's own loop", () => {
       (r.w.client.section<BoardTaskView[]>("tasks", "list") ?? []).find(
         (task) => task.id === id,
       );
-    await until(() => card(quiet.id)?.usage?.runs === 1);
+    await until(
+      () =>
+        card(quiet.id)?.usage?.runs === 1 &&
+        card(a.id)?.usage?.liveSessionId === null &&
+        card(a.id)?.usage?.tokens?.total === 4004,
+    );
     // #2 ran twice on m2 (2000 in, 2 out each): its card says the total and the model.
     expect(card(a.id)?.usage).toMatchObject({
       tokens: { total: 4004 },

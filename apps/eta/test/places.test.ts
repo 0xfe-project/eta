@@ -20,15 +20,23 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
 import { PlaceError, Places } from "@eta/places";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { until } from "./support/client";
 import { approve, startDaemon } from "./support/daemon";
 import { tempDir } from "./support/host";
 import { world } from "./support/world";
 
-const exec = promisify(execFile);
+const exec = (
+  file: string,
+  args: readonly string[],
+): Promise<{ stdout: string; stderr: string }> =>
+  new Promise((resolve, reject) => {
+    execFile(file, [...args], { encoding: "utf8" }, (error, stdout, stderr) => {
+      if (error) reject(error);
+      else resolve({ stdout, stderr });
+    });
+  });
 
 interface Caller {
   client: {
@@ -346,13 +354,7 @@ describe("cloning on the primary", () => {
         script,
         'process.stderr.write("Receiving objects:  20% (2/10)\\r");\nsetInterval(() => {}, 1000);\n',
       );
-      await exec(process.execPath, [
-        "build",
-        "--compile",
-        script,
-        "--outfile",
-        git,
-      ]);
+      await exec("bun", ["build", "--compile", script, "--outfile", git]);
     } else {
       git = join(bin, "git");
       await writeFile(

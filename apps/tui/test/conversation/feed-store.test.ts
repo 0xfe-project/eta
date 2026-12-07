@@ -15,9 +15,11 @@ import type {
   WireEvent,
   WireState,
 } from "../../src/connection/types";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import type { FakeTimers } from "../support/fake-timers";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { createStore } from "zustand/vanilla";
 import { feedFor, feedItems } from "../../src/ext/conversation/feed/store";
+import { createFakeTimers } from "../support/fake-timers";
 
 interface Scripted extends WireClient {
   calls: { target: string; action: string; args: unknown }[];
@@ -144,8 +146,11 @@ const flushPromises = async () => {
   for (let i = 0; i < 5; i += 1) await Promise.resolve();
 };
 
+let activeTimers: FakeTimers | undefined;
+
 afterEach(() => {
-  vi.useRealTimers();
+  activeTimers?.restore();
+  activeTimers = undefined;
 });
 
 describe("attach", () => {
@@ -321,7 +326,7 @@ describe("what the feed reads", () => {
 
 describe("the session's events", () => {
   async function watching() {
-    vi.useFakeTimers();
+    const timers = (activeTimers = createFakeTimers());
     const wire = scriptedWire();
     const feed = feedFor(wire, "c1");
     feed.attach();
@@ -329,7 +334,7 @@ describe("the session's events", () => {
     wire.settle("sessions.resync", { ok: {} });
     await flushPromises();
     const live = () => feed.store.getState().sessions.get("s1")!;
-    return { wire, feed, live };
+    return { wire, feed, live, timers };
   }
   const message = (text: string) => ({
     role: "assistant",
@@ -340,20 +345,20 @@ describe("the session's events", () => {
   it.each(["turn:run-start", "turn:run-end", "generation:interrupted"])(
     "clear the streamed message on %s",
     async (name) => {
-      const { wire, live } = await watching();
+      const { wire, live, timers } = await watching();
       wire.emit("sessions.s1", {
         name: "message:update",
         data: { message: message("a") },
       });
-      vi.advanceTimersByTime(40);
+      timers.advanceTimersByTime(40);
       wire.emit("sessions.s1", { name, data: {} });
-      vi.advanceTimersByTime(40);
+      timers.advanceTimersByTime(40);
       expect(live().streamed).toBeUndefined();
     },
   );
 
   it("collect what a running tool printed, at most once per 100 ms, and drop it when the call ends", async () => {
-    const { wire, live } = await watching();
+    const { wire, live, timers } = await watching();
     const update = (id: string, texts: string[]) =>
       wire.emit("sessions.s1", {
         name: "tool:update",
@@ -369,9 +374,9 @@ describe("the session's events", () => {
       });
     update("c1", ["line 1", "line 2"]);
     update("c2", ["other"]);
-    vi.advanceTimersByTime(99);
+    timers.advanceTimersByTime(99);
     expect(live().progress.size).toBe(0);
-    vi.advanceTimersByTime(1);
+    timers.advanceTimersByTime(1);
     expect(live().progress).toEqual(
       new Map([
         ["c1", "line 1\nline 2"],
@@ -379,26 +384,26 @@ describe("the session's events", () => {
       ]),
     );
     wire.emit("sessions.s1", { name: "tool:end", data: { toolCallId: "c1" } });
-    vi.advanceTimersByTime(100);
+    timers.advanceTimersByTime(100);
     expect(live().progress).toEqual(new Map([["c2", "other"]]));
     wire.emit("sessions.s1", { name: "turn:run-end", data: {} });
-    vi.advanceTimersByTime(100);
+    timers.advanceTimersByTime(100);
     expect(live().progress.size).toBe(0);
   });
 
   it("are not heard after the member stops running", async () => {
-    const { wire, live } = await watching();
+    const { wire, live, timers } = await watching();
     wire.setTarget("conversations.c1", conversation([ada("idle")], []));
     wire.emit("sessions.s1", {
       name: "message:update",
       data: { message: message("late") },
     });
-    vi.advanceTimersByTime(100);
+    timers.advanceTimersByTime(100);
     expect(live().streamed).toBeUndefined();
   });
 
   it("make the live items: the stream shows as the reply's text", async () => {
-    const { wire, feed } = await watching();
+    const { wire, feed, timers } = await watching();
     wire.setTarget(
       "conversations.c1",
       conversation(
@@ -414,7 +419,7 @@ describe("the session's events", () => {
       name: "message:update",
       data: { message: message("hello wor") },
     });
-    vi.advanceTimersByTime(40);
+    timers.advanceTimersByTime(40);
     expect(feedItems(feed.store.getState(), "en")).toMatchObject([
       { kind: "text", text: "hello wor", streaming: true },
     ]);
@@ -541,7 +546,7 @@ describe("a stream left over from an earlier watch", () => {
     row(1, { author: "agent", agentId: "ada", status });
 
   async function streamedThenStopped() {
-    vi.useFakeTimers();
+    const timers = (activeTimers = createFakeTimers());
     const wire = scriptedWire();
     const feed = feedFor(wire, "c1");
     const release = feed.attach();
@@ -566,7 +571,7 @@ describe("a stream left over from an earlier watch", () => {
         partialResult: { content: [{ type: "text", text: "old output" }] },
       },
     });
-    vi.advanceTimersByTime(100);
+    timers.advanceTimersByTime(100);
     const live = () => feed.store.getState().sessions.get("s1")!;
     expect(live().streamed).toEqual(message("half an old answ"));
     return { wire, feed, release, live };

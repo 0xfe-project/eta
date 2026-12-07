@@ -8,10 +8,10 @@ import type { AgentFields } from "./agent-file";
 import type { ProblemsAnswer } from "./problems-layer";
 import type { ShellWatch } from "./shell-watch";
 import { randomBytes } from "node:crypto";
-import { constants } from "node:fs";
-import { copyFile, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, open, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import process from "node:process";
 import { translatorFor } from "../../i18n/messages";
 import { callErrorText } from "../kit/errors";
 import {
@@ -71,6 +71,20 @@ function tempFileFor(agentId: string, kind?: "yours" | "unsent"): string {
   );
 }
 
+async function writePrivateFile(
+  path: string,
+  data: string | Uint8Array,
+  flag: "w" | "wx",
+): Promise<void> {
+  const handle = await open(path, flag, 0o600);
+  try {
+    await handle.writeFile(data);
+  } finally {
+    await handle.close();
+  }
+  if (process.platform !== "win32") await chmod(path, 0o600);
+}
+
 /**
  * Keeps everything the user wrote in this edit once its shell has ended: the file being edited is
  * copied to a new file, and the earlier versions kept after conflicts stay. Says so in the status
@@ -83,7 +97,7 @@ async function keepUnsent(
   earlierVersions: readonly string[],
 ): Promise<void> {
   const kept = tempFileFor(agent.id, "unsent");
-  await copyFile(file, kept, constants.COPYFILE_EXCL);
+  await writePrivateFile(kept, await readFile(file), "wx");
   ctx.notify(
     translatorFor(agentMessages, ctx.locale)("shellGone", { name: agent.name }),
     "warning",
@@ -192,7 +206,7 @@ export async function editAgent(
     ctx.notify(t("gone", { id: agentId }), "error");
     return;
   }
-  const choices = await readChoices(ctx, agent);
+  const choices = await readChoices(ctx, agent, shell.signal);
   if (shell.ended()) {
     ctx.notify(t("shellGoneBefore", { name: agent.name }), "warning");
     return;
@@ -200,7 +214,7 @@ export async function editAgent(
   const file = tempFileFor(agent.id);
   const keptCopies: string[] = [];
   const exportAgent = async (view: AgentView, saved?: string) =>
-    writeFile(
+    writePrivateFile(
       file,
       writeAgentFile(
         agentFields(view),
@@ -211,7 +225,7 @@ export async function editAgent(
           ...(saved === undefined ? {} : { savedEdit: saved }),
         }),
       ),
-      { flag: saved === undefined ? "wx" : "w", mode: 0o600 },
+      saved === undefined ? "wx" : "w",
     );
   let current = agent;
   // Set once the edit ends with its shell: the user's earlier versions then stay.
@@ -239,10 +253,7 @@ export async function editAgent(
         return;
       }
       if (outcome.kind === "conflict") {
-        await writeFile(outcome.keptAt, outcome.userText, {
-          flag: "wx",
-          mode: 0o600,
-        });
+        await writePrivateFile(outcome.keptAt, outcome.userText, "wx");
         keptCopies.push(outcome.keptAt);
         current = outcome.latest;
         await exportAgent(current, outcome.keptAt);

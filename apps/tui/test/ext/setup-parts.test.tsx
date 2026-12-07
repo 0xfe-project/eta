@@ -8,11 +8,12 @@
 import type { AgentView, LlmAccounts, LlmModel } from "@eta/client-contracts";
 import type { TargetState, WireState } from "../../src/connection/types";
 import type { ShellContext } from "../../src/extensions/types";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { readSetupFacts } from "../../src/ext/setup/first-run";
 import { SetupLayer } from "../../src/ext/setup/setup-layer";
 import { RunningShellContext } from "../../src/extensions/react";
 import { renderKit } from "../ext-support/render-kit";
+import { createFakeTimers } from "../support/fake-timers";
 import { fakeWire } from "../ui-support/fake-wire";
 import { flush, KEYS, plain } from "../ui-support/render";
 
@@ -345,7 +346,7 @@ describe("the agents step while it creates", () => {
   });
 
   it("when the host's list does not come in time, creates nothing, says so, and creates on Enter once it has come", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const timers = createFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const { r, creates, wire, line } = renderCreating({
         sections: { list: [] },
@@ -355,7 +356,7 @@ describe("the agents step while it creates", () => {
       await flush();
       await r.press(KEYS.enter);
       await flush();
-      vi.advanceTimersByTime(10_000);
+      timers.advanceTimersByTime(10_000);
       await flush();
       expect(plain(r)).toContain("Cannot read the host's agents right now");
       expect(creates).toEqual([]);
@@ -382,7 +383,7 @@ describe("the agents step while it creates", () => {
       await flush();
       expect(creates.map((create) => create.name)).toEqual(["Bea", "Cat"]);
     } finally {
-      vi.useRealTimers();
+      timers.restore();
     }
   });
 });

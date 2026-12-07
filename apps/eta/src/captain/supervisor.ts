@@ -50,7 +50,7 @@ export class CaptainSupervisor {
     this.tick();
     this.#lastPatrol = this.#now();
     this.#timer = setInterval(() => this.tick(), TICK);
-    this.#timer.unref?.();
+    this.#timer.unref();
     if (this.#deps.timer === false) {
       clearInterval(this.#timer);
       this.#timer = undefined;
@@ -77,7 +77,7 @@ export class CaptainSupervisor {
       this.#requested = false;
       this.tick();
     }, delayMs);
-    this.#requestTimer.unref?.();
+    this.#requestTimer.unref();
   }
 
   /** Look at failures, inactivity, Inbox age and the patrol interval. Re-entrant calls coalesce. */

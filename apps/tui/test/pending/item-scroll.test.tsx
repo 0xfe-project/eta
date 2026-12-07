@@ -2,7 +2,7 @@
  * A waiting question taller than its layer: ↑ ↓ move the answer cursor and nothing else, the layer
  * keeps the cursor's row in view, and Enter sends the row the cursor is on.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { until } from "../support/temp";
 import { KEYS, plain } from "../ui-support/render";
 import { askedFor, screenShows, twoRooms } from "./world";
@@ -83,7 +83,7 @@ describe("a waiting question taller than its layer on a 20-row terminal", () => 
     await r.press("\u001B[5~");
     expect(cursorRow(plain(r))).toBeUndefined();
     await r.press(KEYS.enter);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise<void>((resolve) => setTimeout(resolve, 300));
     expect(askedFor(w.wire, "inbox.answer")).toEqual([]);
     expect(cursorRow(plain(r))).toBe("red");
     await r.press(KEYS.enter);

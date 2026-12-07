@@ -10,11 +10,7 @@ export {
   type LinkState,
 } from "./client";
 export { enroll } from "./enroll";
-export {
-  groupFingerprint,
-  type Identity,
-  loadIdentity,
-} from "./identity";
+export { groupFingerprint, type Identity, loadIdentity } from "./identity";
 export {
   type CallOptions,
   LinkError,

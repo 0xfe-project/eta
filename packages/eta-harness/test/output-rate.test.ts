@@ -4,26 +4,31 @@
  * rate it is actually producing. Sampling the session total next to a single
  * message's own output is what used to put 25000 tok/s in the panel.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "xmas:test";
 import { OutputRate } from "../src/metrics/output-rate";
 
 describe("output rate", () => {
+  let now = 0;
+  const setTime = (ms: number): void => {
+    now = ms;
+  };
+
   beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(0);
+    now = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
   });
 
   afterEach(() => {
-    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it("is 0 until the samples span half a second", () => {
     const rate = new OutputRate();
     rate.inFlight(0);
-    vi.setSystemTime(400);
+    setTime(400);
     rate.inFlight(16);
     expect(rate.value).toBe(0);
-    vi.setSystemTime(500);
+    setTime(500);
     rate.inFlight(20);
     expect(rate.value).toBeCloseTo(40, 5);
   });
@@ -32,7 +37,7 @@ describe("output rate", () => {
     const rate = new OutputRate();
     rate.inFlight(0);
     for (let ms = 250; ms <= 2_000; ms += 250) {
-      vi.setSystemTime(ms);
+      setTime(ms);
       rate.inFlight((ms / 1_000) * 40);
     }
     expect(rate.value).toBeCloseTo(40, 5);
@@ -42,12 +47,12 @@ describe("output rate", () => {
     const rate = new OutputRate();
     let peak = 0;
     const stream = (ms: number, inFlightOut: number) => {
-      vi.setSystemTime(ms);
+      setTime(ms);
       rate.inFlight(inFlightOut);
       peak = Math.max(peak, rate.value);
     };
     const commit = (ms: number, messageOut: number) => {
-      vi.setSystemTime(ms);
+      setTime(ms);
       rate.commit(messageOut);
       peak = Math.max(peak, rate.value);
     };
@@ -75,14 +80,14 @@ describe("output rate", () => {
   it("keeps measuring when the streaming estimate overshot the committed count", () => {
     const rate = new OutputRate();
     rate.inFlight(0);
-    vi.setSystemTime(1_000);
+    setTime(1_000);
     rate.inFlight(100);
     expect(rate.value).toBeCloseTo(100, 5);
 
     // chars/3 guessed 100 tokens, the provider says 20. The series dips; the
     // window is corrected rather than dropped, so the readout stays live.
     rate.commit(20);
-    vi.setSystemTime(2_500);
+    setTime(2_500);
     rate.inFlight(30);
     expect(rate.value).toBeCloseTo(20, 5);
   });
@@ -90,14 +95,14 @@ describe("output rate", () => {
   it("starts over on a new run", () => {
     const rate = new OutputRate();
     rate.inFlight(0);
-    vi.setSystemTime(1_000);
+    setTime(1_000);
     rate.inFlight(50);
     expect(rate.value).toBeCloseTo(50, 5);
     rate.reset();
     expect(rate.value).toBe(0);
-    vi.setSystemTime(2_000);
+    setTime(2_000);
     rate.inFlight(5);
-    vi.setSystemTime(3_000);
+    setTime(3_000);
     rate.inFlight(15);
     expect(rate.value).toBeCloseTo(10, 5);
   });

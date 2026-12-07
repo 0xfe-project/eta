@@ -4,7 +4,7 @@
  * is promised, which is mostly what happens on the two nights a year the clocks move.
  */
 import type { RoutineSchedule } from "@eta/client-contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import {
   checkSchedule,
   cronOf,
@@ -57,7 +57,7 @@ describe("reading a schedule from JSON", () => {
     expect(cronOf(cron)).toBe("*/15 9-17 * * 1-5");
   });
 
-  it.each([
+  it.each<[string, unknown]>([
     ["not an object", "daily"],
     ["an array", []],
     ["no kind", { time: "07:30" }],

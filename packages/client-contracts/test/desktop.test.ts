@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { compareVersions, desktopTooOld } from "../src/desktop";
 
 describe("compareVersions", () => {
-  it.each([
+  it.each<[string, string, number]>([
     ["0.1.0", "0.1.0", 0],
     ["0.1.0", "0.2.0", -1],
     ["0.10.0", "0.9.0", 1],

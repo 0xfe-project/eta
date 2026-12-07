@@ -1,5 +1,5 @@
 import { rmSync } from "node:fs";
-import { Database } from "bun:sqlite";
+import { Database } from "xmas:sqlite";
 import { IN_FLIGHT } from "../conversations/timeline";
 import { isCorrupt, isPossiblyDamaged, SuspectDamageError } from "./corruption";
 import { fold } from "./fold";

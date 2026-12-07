@@ -30,7 +30,6 @@ import {
   closeSync,
   constants,
   copyFileSync,
-  createReadStream,
   existsSync,
   mkdirSync,
   openSync,
@@ -40,14 +39,14 @@ import {
   renameSync,
   rmSync,
   statSync,
-  writeFileSync,
 } from "node:fs";
-import { copyFile, rename, rm, stat } from "node:fs/promises";
+import { copyFile, open, rename, rm, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { Database } from "bun:sqlite";
+import { Database } from "xmas:sqlite";
 import { noteChecked } from "./database-failure";
 import { markOf, stampPutBack } from "./database-mark";
 import { databasePath } from "./db";
+import { writePrivateFileSync } from "./private-file";
 
 /**
  * How many of each reason are kept, newest first; each is as big as the database. The daily ones
@@ -243,8 +242,18 @@ function hashOf(path: string): string {
 /** The same, without holding the host while a slow disk answers. */
 async function hashOfSlowly(path: string): Promise<string> {
   const hash = createHash("sha256");
-  for await (const piece of createReadStream(path))
-    hash.update(piece as Buffer);
+  // Through a handle, not createReadStream: avoids UTF-8 text-decoding overhead on binary SQLite files.
+  const file = await open(path, "r");
+  try {
+    const piece = Buffer.alloc(1 << 20);
+    for (;;) {
+      const { bytesRead } = await file.read(piece, 0, piece.length, null);
+      if (bytesRead === 0) break;
+      hash.update(piece.subarray(0, bytesRead));
+    }
+  } finally {
+    await file.close();
+  }
   return hash.digest("hex");
 }
 
@@ -280,9 +289,10 @@ function verifyBackup(backup: Backup, now: number): Backup {
 }
 
 function writeManifest(path: string, manifest: Manifest): void {
-  writeFileSync(manifestPath(path), `${JSON.stringify(manifest, null, 2)}\n`, {
-    mode: 0o600,
-  });
+  writePrivateFileSync(
+    manifestPath(path),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+  );
 }
 
 /** The migrations that have run on `db`; none when it has never been migrated. */
@@ -550,7 +560,9 @@ export function copyBackups(
  */
 async function copyAside(from: string, to: string): Promise<void> {
   await rm(`${to}.part`, { force: true });
-  await copyFile(from, `${to}.part`, constants.COPYFILE_EXCL);
+  // An exclusive open claims the name first, failing on any pre-existing entry (symlinks included).
+  await (await open(`${to}.part`, "wx")).close();
+  await copyFile(from, `${to}.part`);
 }
 
 async function copyOut(

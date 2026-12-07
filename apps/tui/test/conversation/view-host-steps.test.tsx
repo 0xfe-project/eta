@@ -3,15 +3,11 @@
  * conversation shows one line for the calls while the reply works and after it ends, unfolding
  * and folding with the toggle key.
  */
-import { describe, expect, it, vi } from "vitest";
+import "../ui-support/force-color";
+import { describe, expect, it } from "xmas:test";
 import { call, gate, say } from "../../../eta/test/support/models";
 import { KEYS, plain } from "../ui-support/render";
 import { screenShows, withAda } from "./view-host-world";
-
-// Ink's colour library reads this once, when it loads, so it is set before any import.
-vi.hoisted(() => {
-  globalThis.process.env.FORCE_COLOR = "3";
-});
 
 describe("a reply that calls tools", () => {
   it("folds its calls into one line while it works and once it is done, and unfolds on the toggle key", async () => {

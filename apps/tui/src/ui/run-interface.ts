@@ -1,3 +1,4 @@
+import type { SpawnOptions } from "node:child_process";
 import type { ProcessLaunch } from "./editor";
 import type { MouseReporting } from "./mouse/reporting";
 import type { ShutdownSignal } from "./shutdown";
@@ -39,10 +40,13 @@ export interface TerminalProgram {
 
 /** Starts a program on this terminal, with eta's stdin, stdout and stderr. */
 export function runOnTerminal(launch: ProcessLaunch): TerminalProgram {
-  const child = spawn(launch.command, launch.args, {
+  const spawnOptions: SpawnOptions & { windowsVerbatimArguments?: boolean } = {
     stdio: "inherit",
-    windowsVerbatimArguments: launch.windowsVerbatimArguments,
-  });
+    ...(launch.windowsVerbatimArguments
+      ? { windowsVerbatimArguments: true }
+      : {}),
+  };
+  const child = spawn(launch.command, launch.args, spawnOptions);
   const exited = new Promise<number | null>((resolveExit, reject) => {
     child.once("error", reject);
     child.once("exit", (code) => resolveExit(code));

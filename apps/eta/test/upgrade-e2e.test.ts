@@ -8,19 +8,22 @@
  * The real runs are `upgrade-cross.yml` (between releases, over `test/upgrade-seed`) and
  * `host-upgrade-e2e.yml`.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { Check } from "../../../scripts/upgrade-e2e/button";
 import type { Manifest } from "../../../scripts/upgrade-e2e/seed";
 import { Buffer } from "node:buffer";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { order as xmasSemverOrder } from "xmas:semver";
+import { describe, expect, it } from "xmas:test";
+import { parse as parseYaml } from "yaml";
 import { hasPrereleaseSwitch } from "../../../scripts/upgrade-e2e/button";
 import {
   leaveOutSystemData,
   problemsIn,
   tables,
 } from "../../../scripts/upgrade-e2e/seed";
+import { semverOrder } from "../../../scripts/upgrade-e2e/semver";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 
 const SAMPLES = [
@@ -249,7 +252,7 @@ describe("hasPrereleaseSwitch", () => {
 });
 
 describe("host-upgrade-e2e.yml's trigger pattern", () => {
-  const { env } = Bun.YAML.parse(
+  const { env } = parseYaml(
     readFileSync(
       join(
         import.meta.dirname,
@@ -272,5 +275,45 @@ describe("host-upgrade-e2e.yml's trigger pattern", () => {
     expect(triggerPattern.test("apps/client/src/components/controls.tsx")).toBe(
       false,
     );
+  });
+});
+
+describe("semverOrder", () => {
+  it("matches xmas:semver across stable, prerelease, build metadata, and v-prefixed versions", () => {
+    const ordered = [
+      "0.9.0-alpha.1",
+      "0.9.0-beta",
+      "0.9.0-rc.1",
+      "0.9.0-rc.2",
+      "0.9.0-rc.10",
+      "0.9.0",
+      "0.9.1",
+      "1.0.0-alpha.1",
+      "1.0.0",
+    ];
+    for (let i = 0; i < ordered.length; i += 1) {
+      for (let j = 0; j < ordered.length; j += 1) {
+        const a = ordered[i]!;
+        const b = ordered[j]!;
+        const expected = i < j ? -1 : i > j ? 1 : 0;
+        expect(semverOrder(a, b)).toBe(expected);
+        expect(semverOrder(a, b)).toBe(xmasSemverOrder(a, b));
+      }
+    }
+    expect(semverOrder("1.0.0+a", "1.0.0+b")).toBe(
+      xmasSemverOrder("1.0.0+a", "1.0.0+b"),
+    );
+    expect(semverOrder("1.0.0+a", "1.0.0+b")).toBe(0);
+    expect(semverOrder("v1.2.3", "1.2.3")).toBe(
+      xmasSemverOrder("v1.2.3", "1.2.3"),
+    );
+    expect(semverOrder("v1.2.3", "1.2.3")).toBe(0);
+  });
+
+  it("throws on invalid or malformed semver strings", () => {
+    for (const invalid of ["0.9", "1.0.0-a..b", "not-a-version", ""]) {
+      expect(() => semverOrder(invalid, "1.0.0")).toThrow();
+      expect(() => semverOrder("1.0.0", invalid)).toThrow();
+    }
   });
 });

@@ -1,5 +1,5 @@
 /** Backups of the database: when they are made, what is kept beside them, and how many. */
-import type { Database as Connection } from "bun:sqlite";
+import type { Database as Connection } from "xmas:sqlite";
 import { Buffer } from "node:buffer";
 import {
   appendFileSync,
@@ -12,8 +12,8 @@ import {
 } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { Database } from "xmas:sqlite";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import {
   backupBeforeMigrating,
   backupDatabase,

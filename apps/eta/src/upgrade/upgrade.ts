@@ -30,6 +30,7 @@ import {
   readFileSync,
   rmSync,
   writeSync,
+  type ErrnoException,
 } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
@@ -47,6 +48,7 @@ import { downloadChecked, hostFile } from "@eta/releases";
 import { backupDatabase, restoreDatabase } from "../backups";
 import { appliedMigrations, busyAgents, busyText } from "./database";
 import { sameFile } from "./service";
+import { order as semverOrder } from "xmas:semver";
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
@@ -77,7 +79,7 @@ export const versionOrder = (
   version: string,
   than: string,
 ): -1 | 0 | 1 | undefined =>
-  isReleaseVersion(than) ? Bun.semver.order(version, than) : undefined;
+  isReleaseVersion(than) ? semverOrder(version, than) : undefined;
 
 /**
  * Whether this build waits on a pre-release for a full release: it is a pre-release, pre-releases
@@ -92,7 +94,7 @@ export const heldOnPrerelease = (
   !prerelease &&
   isReleaseVersion(version) &&
   version.includes("-") &&
-  Bun.semver.order(latest, version) <= 0;
+  semverOrder(latest, version) <= 0;
 
 /** Told as an upgrade moves, for whoever watches it from outside this process. */
 interface UpgradeReport {
@@ -163,8 +165,7 @@ export function takeLock(dataDir: string): () => void {
       closeSync(file);
       return () => rmSync(path, { force: true });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || tries > 0)
-        throw error;
+      if ((error as ErrnoException).code !== "EEXIST" || tries > 0) throw error;
     }
     const holder = Number(readFileSync(path, "utf8"));
     if (alive(holder))
@@ -225,7 +226,7 @@ async function watch(
       throw new Error(`/up did not answer in ${upMs / 1000}s`);
     await sleep(pollMs);
   }
-  for (const until = Date.now() + holdMs; Date.now() < until; ) {
+  for (const until = Date.now() + holdMs; Date.now() < until;) {
     await sleep(pollMs);
     const status = await service.status();
     if (!status.running || status.pid !== pid)
@@ -308,7 +309,7 @@ async function listMigrations(
     ]);
     return listed.split("\n").filter((line) => line !== "");
   } catch (error) {
-    if (Bun.semver.order(version, LAST_WITHOUT_MIGRATIONS) > 0)
+    if (semverOrder(version, LAST_WITHOUT_MIGRATIONS) > 0)
       throw new Error(`the new build did not run: ${message(error)}`);
   }
   // Releases come in order, so a newer one carries what an older one ran. A checkout's build may

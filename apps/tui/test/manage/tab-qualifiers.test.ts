@@ -5,7 +5,7 @@
  */
 import type { AgentView, ConversationSummary } from "@eta/client-contracts";
 import type { WireState } from "../../src/connection/types";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { conversationStewardName } from "../../src/ext/conversation/facts";
 
 const ID = "3f2a9c41-7d0e-4b6a-9f1e-2c5d8a7b6e10";

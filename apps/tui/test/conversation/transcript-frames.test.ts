@@ -13,7 +13,7 @@ import type {
 import type { TranscriptLayout } from "../../src/ext/conversation/transcript/layout";
 import { stripVTControlCharacters } from "node:util";
 import stringWidth from "string-width";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import {
   agentColour,
   agentColourIndex,
@@ -388,8 +388,8 @@ describe("layoutTranscript with frames", () => {
       WIDTH,
     );
     for (const line of visible(layout)) {
-      expect(stringWidth(line), line).toBe(WIDTH);
-      expect(/[│╮╯]$/.test(line), line).toBe(true);
+      expect(stringWidth(line)).toBe(WIDTH);
+      expect(/[│╮╯]$/.test(line)).toBe(true);
     }
   });
 
@@ -474,8 +474,8 @@ describe("layoutTranscript with frames", () => {
     );
     const shown = visible(layout);
     for (const line of shown) {
-      expect(stringWidth(line), line).toBe(WIDTH);
-      expect(/[│╮╯]$/.test(line), line).toBe(true);
+      expect(stringWidth(line)).toBe(WIDTH);
+      expect(/[│╮╯]$/.test(line)).toBe(true);
     }
     expect(shown[1]).toBe(`│ ${"x".repeat(WIDTH - 5)}… │`);
     // A cut between wide characters can leave one column before the bar.
@@ -529,8 +529,8 @@ describe("places in a framed layout", () => {
   it("names every line by an item and finds the same line again", () => {
     layout.lines.forEach((_, line) => {
       const place = placeOfLine(layout, line);
-      expect(place.key, `line ${line}`).not.toBe("");
-      expect(lineOfPlace(layout, place), `line ${line}`).toBe(line);
+      expect(place.key).not.toBe("");
+      expect(lineOfPlace(layout, place)).toBe(line);
     });
   });
 

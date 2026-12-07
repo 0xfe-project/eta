@@ -1,9 +1,11 @@
 /** The entry point, run as the user runs it: a child process with its own home directories. */
+import type { SpawnSyncOptions } from "node:child_process";
+import type { ProcessEnv } from "node:process";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 
 const main = resolve(import.meta.dirname, "../src/main.tsx");
 const homes: string[] = [];
@@ -11,7 +13,7 @@ const homes: string[] = [];
 function run(args: string[]) {
   const home = mkdtempSync(join(tmpdir(), "eta-tui-main-"));
   homes.push(home);
-  const env: NodeJS.ProcessEnv = {
+  const env: ProcessEnv = {
     PATH: process.env.PATH,
     SystemRoot: process.env.SystemRoot,
     HOME: home,
@@ -25,11 +27,12 @@ function run(args: string[]) {
     BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
   };
   // Pipes, not a terminal: stdin and stdout are not TTYs.
-  const result = spawnSync(process.execPath, [main, ...args], {
+  const options: SpawnSyncOptions & { encoding: "utf8"; timeout?: number } = {
     env,
     encoding: "utf8",
     timeout: 20_000,
-  });
+  };
+  const result = spawnSync(process.execPath, [main, ...args], options);
   return { ...result, home };
 }
 

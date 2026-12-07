@@ -8,7 +8,7 @@
  * their prompt histories, recorded as whoever asked for it (the user, or Captain).
  */
 import type { AgentRuntime, ThinkingLevel } from "@eta/client-contracts";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { MachineStore } from "../machines/store";
 import type { Plugins } from "../plugins/service";
 import type { ProjectRecord, ProjectStore } from "../projects/store";

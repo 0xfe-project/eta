@@ -2,6 +2,7 @@
  * How each kind of transcript item other than a tool call is drawn: the plain lines, what copying
  * it gives, whether it folds, and that no line is wider than asked.
  */
+import "../ui-support/force-color-basic";
 import type {
   RenderedItem,
   RenderOptions,
@@ -9,14 +10,9 @@ import type {
 } from "../../src/ext/conversation/contract";
 import { stripVTControlCharacters } from "node:util";
 import stringWidth from "string-width";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { renderItem } from "../../src/ext/conversation/render";
 import { testConfig } from "../ui-support/config";
-
-vi.hoisted(() => {
-  // chalk picks its colour level when it is first imported; without this the lines carry no SGR.
-  globalThis.process.env.FORCE_COLOR = "1";
-});
 
 const ESC = String.fromCharCode(27);
 const SGR = new RegExp(`${ESC}\\[[\\d;]*m`);
@@ -70,10 +66,7 @@ function expectWellFormed(drawn: RenderedItem, width: number) {
     expect(stripVTControlCharacters(line)).toBe(drawn.plain[index]);
   });
   for (const line of drawn.plain) {
-    expect(
-      stringWidth(line),
-      `too wide at ${width}: ${JSON.stringify(line)}`,
-    ).toBeLessThanOrEqual(width);
+    expect(stringWidth(line)).toBeLessThanOrEqual(width);
     expect(line).toBe(line.trimEnd());
     expect(SGR.test(line)).toBe(false);
   }
@@ -637,12 +630,9 @@ describe("terminal codes in what is drawn", () => {
     for (const expanded of [false, true]) {
       const drawn = renderItem(item, options({ expanded }));
       for (const line of drawn.lines)
-        expect(
-          CONTROL.test(line.replace(SGR_ALL, "")),
-          JSON.stringify(line),
-        ).toBe(false);
+        expect(CONTROL.test(line.replace(SGR_ALL, ""))).toBe(false);
       if (drawn.frame !== undefined)
-        expect(CONTROL.test(drawn.frame.name), drawn.frame.name).toBe(false);
+        expect(CONTROL.test(drawn.frame.name)).toBe(false);
     }
   });
 });

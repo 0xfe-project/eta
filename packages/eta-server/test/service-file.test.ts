@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { claimServiceFile, readServiceFile } from "../src/service-file";
 
 async function runFile(): Promise<string> {
@@ -69,7 +69,9 @@ describe("the run file", () => {
 
   it("takes over a file that is not a descriptor", async () => {
     const path = await runFile();
-    await (await claimServiceFile(path, { pid: 1 })).kind;
+    await (
+      await claimServiceFile(path, { pid: 1 })
+    ).kind;
     await writeFile(path, "not json");
     expect((await claimServiceFile(path, { pid: 2 })).kind).toBe("claimed");
   });

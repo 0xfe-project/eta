@@ -1,14 +1,14 @@
 /**
  * A pseudo-terminal running a shell on this machine.
  *
- * POSIX uses Bun's PTY, part of the runtime the compiled host and daemon already are. Windows has
- * none, so the shell runs in ConPTY through Microsoft's `node-pty`, loaded only then: it is a
- * native addon, which a POSIX build neither ships nor needs. A compiled host has no
- * `node_modules` to find it in and hands its own unpacked copy over (`WindowsPtyLoader`).
+ * `xmas:pty` provides both POSIX PTY and Windows ConPTY inside the Xmas.JS runtime. Outside Xmas.JS
+ * (e.g. under Bun), Windows falls back to Microsoft's `node-pty` via `WindowsPtyLoader`.
  */
 import type { IPty } from "node-pty";
 import { createRequire } from "node:module";
 import process from "node:process";
+import { StringDecoder } from "node:string_decoder";
+import { spawn as spawnRuntimePty } from "xmas:pty";
 
 export interface LivePty {
   write: (data: string) => void;
@@ -49,53 +49,56 @@ export type WindowsPtyLoader = () => Promise<NodePtySpawn>;
 export const nodeModulesPty: WindowsPtyLoader = async () =>
   (createRequire(import.meta.url)("node-pty") as { spawn: NodePtySpawn }).spawn;
 
+const IS_XMAS =
+  typeof (process.versions as Record<string, string | undefined>).xmas ===
+  "string";
+
 export async function openPty(
   input: OpenPty,
   windows: WindowsPtyLoader = nodeModulesPty,
 ): Promise<LivePty> {
-  return process.platform === "win32"
-    ? openWindows(input, await windows())
-    : openPosix(input);
+  return IS_XMAS || process.platform !== "win32"
+    ? openXmasPty(input)
+    : openWindows(input, await windows());
 }
 
-function openPosix(input: OpenPty): LivePty {
+function openXmasPty(input: OpenPty): LivePty {
   let killed = false;
-  const decoder = new TextDecoder();
-  const proc = Bun.spawn([input.file, ...input.args], {
+  const decoder = new StringDecoder("utf8");
+  const proc = spawnRuntimePty(input.file, input.args, {
     cwd: input.cwd,
     env: input.env,
-    terminal: {
-      cols: input.cols,
-      rows: input.rows,
-      data(_terminal, data) {
-        const text = decoder.decode(data, { stream: true });
-        if (text !== "") input.onData(text);
-      },
-    },
+    cols: input.cols,
+    rows: input.rows,
   });
-  const terminal = proc.terminal;
-  if (terminal === null || terminal === undefined) {
-    proc.kill("SIGKILL");
-    throw new Error("this machine cannot open a terminal");
-  }
-  void proc.exited.then((code) => {
-    const rest = decoder.decode();
+  const stopData = proc.onData((data) => {
+    const text = decoder.write(data);
+    if (text !== "") input.onData(text);
+  });
+  void proc.exited.then((exit) => {
+    stopData();
+    const rest = decoder.end();
     if (rest !== "") input.onData(rest);
-    input.onExit(code);
+    input.onExit(exit.code);
   });
   return {
     write(data) {
-      if (!killed) terminal.write(data);
+      if (!killed) proc.write(data);
     },
     resize(cols, rows) {
-      if (!killed) terminal.resize(cols, rows);
+      if (!killed) proc.resize(cols, rows);
     },
     kill() {
       if (killed) return;
       killed = true;
+      if (process.platform === "win32") {
+        proc.kill();
+        proc.close();
+        return;
+      }
       // Closing the PTY hangs up the shell (SIGHUP). A shell that ignores that is killed
       // outright, so a closed terminal does not leave it running.
-      terminal.close();
+      proc.close();
       const timer = setTimeout(() => {
         try {
           proc.kill("SIGKILL");

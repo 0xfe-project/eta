@@ -3,7 +3,10 @@ import type { KnipConfig } from "knip";
 // Dead code check for the workspaces (`turbo run knip`).
 export default {
   // System tools the code runs at run time: eta-mcp resolves `uvx` MCP servers through uv.
-  ignoreBinaries: ["uv", "uvx"],
+  // `xmas` is the runtime the scripts run on; nothing installs it from npm.
+  ignoreBinaries: ["uv", "uvx", "xmas"],
+  // The runtime's own modules (`xmas:test`, `xmas:sqlite` and the rest): builtins, not packages.
+  ignoreDependencies: ["xmas"],
   // `packages/TOBEREFR` holds plugins parked until the ESM rework is done (TODO.md there).
   ignore: ["**/test/**/fixtures/**", "packages/TOBEREFR/**"],
   // CSS files are part of the module graph: their @imports reference
@@ -35,13 +38,24 @@ export default {
         "scripts/nsh-host-bootstrap.ts",
         "scripts/host-launcher/test/*.test.ts",
         "scripts/test/*.test.ts",
+        // `xmas scripts/format.ts` and `xmas scripts/lint.ts` in package.json.
+        "scripts/format.ts",
+        "scripts/lint.ts",
       ],
-      // Installed by that workflow for its run, to press the real button.
-      ignoreDependencies: ["playwright-core"],
+      ignoreDependencies: [
+        // Installed by that workflow for its run, to press the real button.
+        "playwright-core",
+        // scripts/oxc.ts reads their versions to download the release binaries.
+        "oxfmt",
+        "oxlint",
+      ],
     },
     // `apps/eta/scripts/embed.ts` writes the import of this into a compiled host's entry.
     "apps/daemon": {
-      entry: ["src/windows-shell.ts"],
+      entry: ["src/windows-shell.ts", "test/**/*.test.ts"],
+    },
+    "apps/eta": {
+      entry: ["test/**/*.test.ts"],
     },
     // The eta packages are libraries read straight from source (package.json
     // `exports` and `main` point at src/index.ts and the `testing` subpaths,
@@ -49,18 +63,27 @@ export default {
     // surface later steps consume, so an export used inside its own file is
     // not dead.
     "packages/{eta-*,client-*}": {
+      entry: ["src/{index,cli,main}.ts", "test/**/*.test.ts"],
       ignoreExportsUsedInFile: true,
     },
     "packages/client-contracts": {
       // A browser-side consumer, typechecked on its own to prove the client
       // contracts need nothing but the wire package; nothing imports it.
-      entry: ["test/browser-consumer.ts"],
+      entry: ["test/browser-consumer.ts", "test/**/*.test.ts"],
+    },
+    "packages/releases": {
+      entry: ["test/**/*.test.ts"],
     },
     "apps/tui": {
       // extensions.gen.ts is gitignored, which knip skips, so the feature
       // modules it imports are entries themselves, and so are the scripts
       // package.json runs.
-      entry: ["src/ext/*.{ts,tsx}", "src/ext/*/index.{ts,tsx}", "scripts/*.ts"],
+      entry: [
+        "src/ext/*.{ts,tsx}",
+        "src/ext/*/index.{ts,tsx}",
+        "scripts/*.ts",
+        "test/**/*.test.{ts,tsx}",
+      ],
       // A feature's message catalog is exported for the test that checks
       // both languages, and used in its own file.
       ignoreExportsUsedInFile: true,

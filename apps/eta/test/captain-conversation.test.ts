@@ -9,7 +9,7 @@ import type {
   MemberView,
 } from "@eta/client-contracts";
 import { captainProposalOf, isCaptainOutcome } from "@eta/client-contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { until } from "./support/client";
 import { call, gate, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
@@ -223,7 +223,7 @@ describe("tasks in captain's direct conversation", () => {
     expect(tasks[0]!.conversationId).toBe(directId);
 
     await until(() => w.host.product.board.find("2")?.status === "in_review");
-    expect(
+    await until(() =>
       w
         .rows(directId)
         .some(
@@ -232,7 +232,7 @@ describe("tasks in captain's direct conversation", () => {
             row.agentId === bola.id &&
             row.text.includes("Bola completed subtask."),
         ),
-    ).toBe(true);
+    );
 
     // Assigning a subtask to Captain is also refused even from a direct-chat task.
     expect(() =>

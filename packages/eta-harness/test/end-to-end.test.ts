@@ -13,7 +13,12 @@ import type { KernelTool } from "@eta/core";
 import type { GoalEntry } from "@eta/core/session";
 import type { UsageRow } from "@eta/core/storage";
 import type { FakeCompaction } from "@eta/core/testing";
-import { applyGoalEntries, kernelOn, Runner } from "@eta/core";
+import {
+  applyGoalEntries,
+  DEFAULT_RETRY_POLICY,
+  kernelOn,
+  Runner,
+} from "@eta/core";
 import { recordGoalEntries, SessionLog } from "@eta/core/session";
 import { MemoryStorage, sessionTokenTotal } from "@eta/core/storage";
 import {
@@ -21,7 +26,7 @@ import {
   fakeCompaction,
   fakeModels,
 } from "@eta/core/testing";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { composeEtaSystemPrompt, MetricsService } from "../src/index";
 import { renderActivePersona } from "../src/prompts/persona";
 import { journaledKernel } from "../src/testing";
@@ -90,6 +95,11 @@ function session(script: AssistantMessage[], tools: KernelTool[] = []) {
       model: { provider: "p", modelId: "m" },
       activeToolNames: tools.map((tool) => tool.name),
       thinkingLevel: "low",
+      retryPolicy: {
+        ...DEFAULT_RETRY_POLICY,
+        baseDelayMs: 10,
+        maxAgentDelayMs: 50,
+      },
       compaction: {
         enabled: true,
         reserveTokens: 1_000,
@@ -185,14 +195,6 @@ const taskTool = (created: string[]): KernelTool => ({
   },
 });
 
-beforeEach(() => {
-  vi.useFakeTimers();
-});
-
-afterEach(() => {
-  vi.useRealTimers();
-});
-
 describe("one full session", () => {
   it("streams, retries, recovers from overflow, steers, and lands in the journal", async () => {
     const created: string[] = [];
@@ -234,10 +236,7 @@ describe("one full session", () => {
       },
     });
 
-    const run = s.runner.run();
-    // Let the retry backoff elapse (1s base delay).
-    await vi.advanceTimersByTimeAsync(5_000);
-    const result = await run;
+    const result = await s.runner.run();
 
     expect(result.status).toBe("completed");
     expect(result.error).toBeUndefined();
@@ -331,11 +330,13 @@ describe("one full session", () => {
 
   it("an aborted run keeps what it committed, and the next run starts clean", async () => {
     const created: string[] = [];
+    const started = Promise.withResolvers<void>();
     const slow: KernelTool = {
       name: "task",
       execute: async (args) => {
         created.push(String((args as { content?: string }).content ?? ""));
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        started.resolve();
+        await new Promise<void>((resolve) => setTimeout(() => resolve(), 50));
         return "slowly recorded";
       },
     };
@@ -348,9 +349,8 @@ describe("one full session", () => {
     );
     s.kernel.inject(userMsg("start"));
     const run = s.runner.run();
-    await vi.advanceTimersByTimeAsync(5);
+    await started.promise;
     s.runner.abort();
-    await vi.advanceTimersByTimeAsync(100);
     const aborted = await run;
     expect(aborted.status).toBe("aborted");
     expect(created).toEqual(["half done"]); // the effect could not be un-run

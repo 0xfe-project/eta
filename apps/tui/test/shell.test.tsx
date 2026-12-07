@@ -1,17 +1,16 @@
 /** The shell while connected: tab bar, tabs, layers, status area, quitting, settings problems. */
+import "./ui-support/force-color";
 import type { TuiState } from "../src/config/types";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import type { FakeTimers } from "./support/fake-timers";
+import { afterEach, describe, expect, it } from "xmas:test";
+import { createFakeTimers } from "./support/fake-timers";
 import { renderApp, TEST_URL } from "./ui-support/app";
 import { testConfig } from "./ui-support/config";
 import { flush, KEYS, plain } from "./ui-support/render";
 import { hasBackground } from "./ui-support/sgr";
 import { testFeature } from "./ui-support/test-extension";
 
-// Ink's colour library reads this once, when it loads, so it is set before any import.
-vi.hoisted(() => {
-  globalThis.process.env.FORCE_COLOR = "3";
-});
-
+let activeTimers: FakeTimers | undefined;
 const open: { unmount: () => void }[] = [];
 async function app(...args: Parameters<typeof renderApp>) {
   const rendered = await renderApp(...args);
@@ -19,7 +18,8 @@ async function app(...args: Parameters<typeof renderApp>) {
   return rendered;
 }
 afterEach(() => {
-  vi.useRealTimers();
+  activeTimers?.restore();
+  activeTimers = undefined;
   for (const r of open.splice(0)) r.unmount();
 });
 
@@ -445,51 +445,55 @@ describe("status area", () => {
   });
 
   it("clears an info notice after 5 seconds and a warning or error after 8", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const timers = (activeTimers = createFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "Date"],
+    }));
     const { r } = await shellWith({ tabs: [], activeTab: undefined });
     await r.type("/say info hello there");
     await r.press(KEYS.enter);
     expect(plain(r)).toContain("hello there");
-    await vi.advanceTimersByTimeAsync(4_900);
+    await timers.advanceTimersByTimeAsync(4_900);
     await flush();
     expect(plain(r)).toContain("hello there");
-    await vi.advanceTimersByTimeAsync(200);
+    await timers.advanceTimersByTimeAsync(200);
     await flush();
     expect(plain(r)).not.toContain("hello there");
 
     await r.type("/say warning careful now");
     await r.press(KEYS.enter);
-    await vi.advanceTimersByTimeAsync(7_900);
+    await timers.advanceTimersByTimeAsync(7_900);
     await flush();
     expect(plain(r)).toContain("careful now");
-    await vi.advanceTimersByTimeAsync(200);
+    await timers.advanceTimersByTimeAsync(200);
     await flush();
     expect(plain(r)).not.toContain("careful now");
 
     await r.type("/say error it broke");
     await r.press(KEYS.enter);
-    await vi.advanceTimersByTimeAsync(7_900);
+    await timers.advanceTimersByTimeAsync(7_900);
     await flush();
     expect(plain(r)).toContain("it broke");
-    await vi.advanceTimersByTimeAsync(200);
+    await timers.advanceTimersByTimeAsync(200);
     await flush();
     expect(plain(r)).not.toContain("it broke");
   });
 
   it("replaces an old notice with a new one, and the old one's timer does not clear the new", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const timers = (activeTimers = createFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "Date"],
+    }));
     const { r } = await shellWith({ tabs: [], activeTab: undefined });
     await r.type("/say info first notice");
     await r.press(KEYS.enter);
-    await vi.advanceTimersByTimeAsync(4_000);
+    await timers.advanceTimersByTimeAsync(4_000);
     await r.type("/say info second notice");
     await r.press(KEYS.enter);
     expect(plain(r)).not.toContain("first notice");
     expect(plain(r)).toContain("second notice");
-    await vi.advanceTimersByTimeAsync(2_000); // the first notice's 5 s are up
+    await timers.advanceTimersByTimeAsync(2_000); // the first notice's 5 s are up
     await flush();
     expect(plain(r)).toContain("second notice");
-    await vi.advanceTimersByTimeAsync(3_100);
+    await timers.advanceTimersByTimeAsync(3_100);
     await flush();
     expect(plain(r)).not.toContain("second notice");
   });
@@ -506,13 +510,15 @@ describe("quitting", () => {
   });
 
   it("forgets the first press after 2 seconds", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const timers = (activeTimers = createFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "Date"],
+    }));
     const r = await app();
     await r.press(KEYS.ctrlC);
-    await vi.advanceTimersByTimeAsync(1_900);
+    await timers.advanceTimersByTimeAsync(1_900);
     await flush();
     expect(plain(r)).toContain("Press ctrl+c again to quit");
-    await vi.advanceTimersByTimeAsync(200);
+    await timers.advanceTimersByTimeAsync(200);
     await flush();
     expect(plain(r)).not.toContain("Press ctrl+c again to quit");
     await r.press(KEYS.ctrlC);

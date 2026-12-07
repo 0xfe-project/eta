@@ -15,10 +15,12 @@ import type {
   RequestPermissionResponse,
   SessionNotification,
 } from "@agentclientprotocol/sdk";
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import type { ChildProcessWithStreams } from "node:child_process";
+import type { Readable, Writable } from "node:stream";
+import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import process from "node:process";
-import { Readable, Writable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 import * as acp from "@agentclientprotocol/sdk";
 
 const { methods } = acp;
@@ -69,14 +71,14 @@ const STDERR_KEPT = 8;
 const STDERR_LOGGED = 200;
 
 export class AcpProcess {
-  readonly #child: ChildProcessWithoutNullStreams;
+  readonly #child: ChildProcessWithStreams;
   readonly #connection: acp.ClientConnection;
   readonly init: InitializeResponse;
   #gone = false;
   readonly #stderr: string[];
 
   private constructor(
-    child: ChildProcessWithoutNullStreams,
+    child: ChildProcessWithStreams,
     connection: acp.ClientConnection,
     init: InitializeResponse,
     stderr: string[],
@@ -100,7 +102,7 @@ export class AcpProcess {
   ): Promise<AcpProcess> {
     const warn = options.warn ?? (() => undefined);
     const label = options.label ?? launch.command;
-    let child: ChildProcessWithoutNullStreams;
+    let child: ChildProcessWithStreams;
     try {
       child = spawn(launch.command, [...launch.args], {
         cwd: launch.cwd,
@@ -112,10 +114,11 @@ export class AcpProcess {
     }
     const stderr: string[] = [];
     let logged = 0;
+    const decoder = new StringDecoder("utf8");
     let rest = "";
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk: string) => {
-      const lines = `${rest}${chunk}`.split(/\r?\n/);
+    child.stderr.on("data", (chunk: string | Uint8Array) => {
+      const text = typeof chunk === "string" ? chunk : decoder.write(chunk);
+      const lines = `${rest}${text}`.split(/\r?\n/);
       rest = lines.pop() ?? "";
       for (const line of lines) {
         if (line.trim() === "") continue;
@@ -131,11 +134,11 @@ export class AcpProcess {
     // says less.
     let died: AcpStartError | undefined;
     const failed = new Promise<never>((_resolve, reject) => {
-      child.once("error", (error) => {
+      child.once("error", (error: Error) => {
         died ??= startError(launch.command, error);
         reject(died);
       });
-      child.once("exit", (code, signal) => {
+      child.once("exit", (code: number | null, signal: string | null) => {
         died ??= new AcpStartError(
           `${launch.command} exited before it answered (${signal ?? `code ${code}`})${tail(stderr)}`,
           "error",
@@ -156,8 +159,8 @@ export class AcpProcess {
       )
       .connect(
         acp.ndJsonStream(
-          Writable.toWeb(child.stdin) as WritableStream<Uint8Array>,
-          Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>,
+          writableToWeb(child.stdin),
+          readableToWeb(child.stdout),
         ),
       );
     connection.closed.catch(() => undefined);
@@ -198,7 +201,7 @@ export class AcpProcess {
       await killTree(child);
       connection.close();
       if (died === undefined && !(error instanceof AcpStartError))
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        await new Promise<void>((resolve) => setTimeout(() => resolve(), 100));
       void kill(child);
       if (died !== undefined) throw died;
       if (error instanceof AcpStartError) throw error;
@@ -257,19 +260,63 @@ export function messageOf(error: unknown): string {
   return String(error);
 }
 
+function writableToWeb(stream: Writable): WritableStream<Uint8Array> {
+  return new WritableStream<Uint8Array>({
+    write: (chunk) =>
+      new Promise<void>((resolve, reject) => {
+        stream.write(chunk, (error) => {
+          if (error != null) reject(error);
+          else resolve();
+        });
+      }),
+    close: () =>
+      new Promise<void>((resolve) => {
+        stream.end(() => resolve());
+      }),
+    abort: () => {
+      if ("destroy" in stream && typeof stream.destroy === "function")
+        (stream as { destroy: () => void }).destroy();
+    },
+  });
+}
+
+function readableToWeb(stream: Readable): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start: (controller) => {
+      stream.on("data", (chunk: string | Uint8Array) => {
+        controller.enqueue(
+          typeof chunk === "string" ? Buffer.from(chunk) : chunk,
+        );
+      });
+      stream.once("end", () => {
+        try {
+          controller.close();
+        } catch {
+          // Stream already closed or cancelled.
+        }
+      });
+      stream.once("error", (error: unknown) => {
+        controller.error(error);
+      });
+    },
+    cancel: () => {
+      stream.destroy();
+    },
+  });
+}
+
 /**
  * On Windows, end a child and everything it started, and wait for that. A signal there ends only
  * the process itself, and an agent started through a shim leaves its real process behind, still
  * in the directory it was started in. It goes before the pipes are closed: a parent that has
  * exited can no longer be asked for its children. Elsewhere there is nothing to do here.
  */
-async function killTree(child: ChildProcessWithoutNullStreams): Promise<void> {
+async function killTree(child: ChildProcessWithStreams): Promise<void> {
   if (process.platform !== "win32" || child.pid === undefined) return;
   if (child.exitCode !== null || child.signalCode !== null) return;
   await new Promise<void>((resolve) => {
     spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
       stdio: "ignore",
-      windowsHide: true,
     })
       .once("error", () => resolve())
       .once("close", () => resolve());
@@ -277,7 +324,7 @@ async function killTree(child: ChildProcessWithoutNullStreams): Promise<void> {
 }
 
 /** End a child: its stdin first (an agent on stdio exits on EOF), then the signals. */
-async function kill(child: ChildProcessWithoutNullStreams): Promise<void> {
+async function kill(child: ChildProcessWithStreams): Promise<void> {
   // One that never started has nothing to end, and will never say it exited.
   if (child.pid === undefined) return;
   if (child.exitCode !== null || child.signalCode !== null) return;

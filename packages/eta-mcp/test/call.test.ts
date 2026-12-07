@@ -4,8 +4,23 @@ import type { ApproveTools, McpHooks, McpToolResult } from "../src/types";
  * the veto hook, elicitation, reconnecting and cancelling.
  */
 import { readFileSync } from "node:fs";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { cleanupAll, setup, tool } from "./helpers/harness";
+
+async function waitFor(check: () => void, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      check();
+      return;
+    } catch (error) {
+      if (Date.now() >= deadline) throw error;
+      await new Promise<void>((resolve) => {
+        setTimeout(() => resolve(), 15);
+      });
+    }
+  }
+}
 
 afterEach(cleanupAll);
 
@@ -198,7 +213,9 @@ describe("delivery", () => {
       tools: [tool("die", { behavior: "crash" }), tool("ok")],
     });
     await call("die");
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise<void>((resolve) => {
+      setTimeout(() => resolve(), 100);
+    });
     const result = await call("ok");
     expect(text(result)).toBe("ok ok");
     expect(h.starts()).toBe(2);
@@ -418,7 +435,9 @@ describe("elicitation", () => {
         extra: { requestTimeoutMs: 1000 },
         hooks: {
           elicit: async () => {
-            await new Promise((resolve) => setTimeout(resolve, 1500));
+            await new Promise<void>((resolve) => {
+              setTimeout(() => resolve(), 1500);
+            });
             return { action: "accept", content: { pick: "a" } };
           },
         },
@@ -444,7 +463,7 @@ describe("tool list changes", () => {
     });
 
     await call("announce");
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(scope.tools("s")?.map((t) => t.name)).toEqual([
         "a",
         "announce",

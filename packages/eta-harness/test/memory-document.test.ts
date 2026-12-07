@@ -4,7 +4,7 @@
  * ever changes the lines a change is about.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { MemoryDocument } from "../src/memory-document";
 
 const handEdited = [

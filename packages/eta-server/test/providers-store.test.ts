@@ -9,7 +9,7 @@
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { ProviderConfigStore, revisionOf } from "../src/providers/store";
 
 const roots: string[] = [];
@@ -277,7 +277,7 @@ describe("watching the file", () => {
     );
     const deadline = Date.now() + 2_000;
     while (changes.length === 0 && Date.now() < deadline)
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise<void>((resolve) => setTimeout(() => resolve(), 10));
     store.stop();
     expect(changes).toEqual([["a", "external"]]);
     // The revision the store had is not the one the file has any more.
@@ -291,7 +291,7 @@ describe("watching the file", () => {
     const store = new ProviderConfigStore({ path, watchIntervalMs: 5 });
     await store.save({ revision: revisionOf(""), provider: provider("a") });
     store.watch((view) => changes.push(view));
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 40));
     store.stop();
     expect(changes).toEqual([]);
   });

@@ -7,10 +7,10 @@
  * holds. The promise checked is the task's: a message that names nobody goes to the same agent as
  * before, except that nobody is pulled into a group for it any more.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { projectMachinesOf } from "../src/acp/service";
 import { AgentStore } from "../src/agents/store";
 import { CaptainMemory } from "../src/captain/memory";
@@ -250,13 +250,13 @@ describe("0055-steward-only-in-groups", () => {
     for (const c of cases) {
       const old = was.get(c.name)!;
       // Nobody joined anything.
-      expect(membersOf(db, c.name), c.name).toEqual(c.members);
+      expect(membersOf(db, c.name)).toEqual(c.members);
       if (!old.pulledIn) {
         // The same agent as before.
-        expect(after(db, c.name), c.name).toEqual(old.targets);
+        expect(after(db, c.name)).toEqual(old.targets);
       } else {
         // The outsider is not woken: the group's own rule decides, among its members.
-        expect(after(db, c.name), c.name).toEqual(
+        expect(after(db, c.name)).toEqual(
           c.members.length === 1 ? c.members : [],
         );
       }

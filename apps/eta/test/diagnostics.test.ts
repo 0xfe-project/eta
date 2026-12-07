@@ -10,13 +10,12 @@ import type {
   RunPage,
   TraceDetail,
 } from "@eta/client-contracts";
-import type { Server } from "bun";
 import type { Blocked } from "../src/diagnostics/pulse";
 import type { Client } from "./support/client";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { Database } from "xmas:sqlite";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import { EncryptedCredentialTable } from "../src/credentials/table";
 import { captureConsole } from "../src/diagnostics/console";
 import { crashReportOf } from "../src/diagnostics/crash-report";
@@ -26,6 +25,7 @@ import { DiagnosticsStore, openDiagnostics } from "../src/diagnostics/store";
 import { loadSecretKey } from "../src/secret";
 import { connect, until } from "./support/client";
 import { tempDir, testHost } from "./support/host";
+import { startTestServer } from "./support/http-server";
 import { call, say, scriptedModels } from "./support/models";
 import { remoteWorld } from "./support/remote";
 import { world } from "./support/world";
@@ -477,24 +477,22 @@ interface Received {
   body: unknown;
 }
 
-function collector(answer: () => Response = () => Response.json({})): {
+async function collector(
+  answer: () => Response = () => Response.json({}),
+): Promise<{
   url: string;
   received: Received[];
   answerWith: (next: () => Response) => void;
-} {
+}> {
   const received: Received[] = [];
   let current = answer;
-  const server: Server<undefined> = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    async fetch(request) {
-      received.push({
-        path: new URL(request.url).pathname,
-        headers: request.headers,
-        body: await request.json(),
-      });
-      return current();
-    },
+  const server = await startTestServer(async (request) => {
+    received.push({
+      path: new URL(request.url).pathname,
+      headers: request.headers,
+      body: await request.json(),
+    });
+    return current();
   });
   closers.push(() => server.stop(true));
   return {
@@ -581,11 +579,11 @@ describe("over the wire", () => {
 
   it("a call the database failed is an error, and one a constraint refused is not", () => {
     const db = new Database(":memory:");
-    db.run("CREATE TABLE one (id INTEGER PRIMARY KEY)");
-    db.run("INSERT INTO one VALUES (1)");
+    db.exec("CREATE TABLE one (id INTEGER PRIMARY KEY)");
+    db.exec("INSERT INTO one VALUES (1)");
     const thrownBy = (sql: string): unknown => {
       try {
-        db.run(sql);
+        db.exec(sql);
       } catch (error) {
         return error;
       }
@@ -807,7 +805,7 @@ describe("the export", () => {
   });
 
   it("sends what is written from then on, as OTLP, with the headers", async () => {
-    const { url, received } = collector();
+    const { url, received } = await collector();
     const { w, store } = await diagnosed();
     warn(store, "before it was on");
     await w.client.call("diagnostics", "setExport", {
@@ -855,7 +853,7 @@ describe("the export", () => {
   });
 
   it("sends spans under their parent", async () => {
-    const { url, received } = collector();
+    const { url, received } = await collector();
     const { w, store } = await diagnosed();
     await w.client.call("diagnostics", "setExport", {
       endpoint: url,
@@ -903,7 +901,7 @@ describe("the export", () => {
   });
 
   it("shows a run's conversation title here and never sends it", async () => {
-    const { url, received } = collector();
+    const { url, received } = await collector();
     const { w, store } = await diagnosed();
     await w.client.call("diagnostics", "setExport", {
       endpoint: url,
@@ -932,7 +930,7 @@ describe("the export", () => {
   });
 
   it("keeps what a collector that is away did not take, and says why", async () => {
-    const { url, received, answerWith } = collector(
+    const { url, received, answerWith } = await collector(
       () => new Response("", { status: 503 }),
     );
     const { w, store } = await diagnosed();
@@ -956,7 +954,7 @@ describe("the export", () => {
   });
 
   it("is not held up by a batch the collector will never take", async () => {
-    const { url, answerWith } = collector(
+    const { url, answerWith } = await collector(
       () => new Response("", { status: 400 }),
     );
     const { w, store } = await diagnosed();
@@ -977,8 +975,10 @@ describe("the export", () => {
   });
 
   it("does not follow a redirect with the headers", async () => {
-    const elsewhere = collector();
-    const { url } = collector(() => Response.redirect(elsewhere.url, 307));
+    const elsewhere = await collector();
+    const { url } = await collector(() =>
+      Response.redirect(elsewhere.url, 307),
+    );
     const { w, store } = await diagnosed();
     await w.client.call("diagnostics", "setExport", {
       endpoint: url,
@@ -1007,8 +1007,8 @@ describe("the export", () => {
   });
 
   it("gives its headers to no other collector", async () => {
-    const first = collector();
-    const second = collector();
+    const first = await collector();
+    const second = await collector();
     const { w } = await diagnosed();
     const { client } = w;
     await client.call("diagnostics", "setExport", { endpoint: first.url });
@@ -1048,7 +1048,7 @@ describe("the export", () => {
   });
 
   it("is tried before it is on, and the answer is said", async () => {
-    const { url, received, answerWith } = collector();
+    const { url, received, answerWith } = await collector();
     const { w } = await diagnosed();
     await w.client.call("diagnostics", "setExport", { endpoint: url });
     expect(await w.client.call("diagnostics", "testExport")).toEqual({
@@ -1063,7 +1063,7 @@ describe("the export", () => {
   });
 
   it("says how many a collector left out", async () => {
-    const { url } = collector(() =>
+    const { url } = await collector(() =>
       Response.json({
         partialSuccess: { rejectedLogRecords: "1", errorMessage: "too old" },
       }),
@@ -1083,7 +1083,7 @@ describe("the export", () => {
 });
 
 describe("the pulse", () => {
-  it.each([
+  it.each<[number, number, string | undefined]>([
     // late, processor time, what is said
     [1500, 1400, undefined],
     [3000, 2900, "blocked for 3.0 s"],

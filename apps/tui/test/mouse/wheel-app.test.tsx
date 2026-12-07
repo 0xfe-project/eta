@@ -4,11 +4,13 @@
  * `runInterface` hands it the terminal. The wheel scrolls the conversation as the line keys do, leaves nothing in the input,
  * stops under a layer, and the reporting follows the setting through `/config`.
  */
+import "../ui-support/force-color";
 import type {
   AgentView,
   ConversationInfo,
   MessageView,
 } from "@eta/client-contracts";
+import type { WriteStream } from "node:process";
 import type { LoadedConfig, TuiConfig } from "../../src/config/types";
 import type {
   RenderedItem,
@@ -20,8 +22,8 @@ import type { ProcessLaunch } from "../../src/ui/editor";
 import { EventEmitter } from "node:events";
 import { stripVTControlCharacters } from "node:util";
 import { render as inkRender, Text } from "ink";
-import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, useState } from "react";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { CONVERSATION_VIEW } from "../../src/ext/conversation/kind";
 import { Transcript } from "../../src/ext/conversation/transcript/transcript";
 import { INITIAL_TRANSCRIPT_UI } from "../../src/ext/conversation/transcript/ui";
@@ -44,10 +46,6 @@ import { loaded, testConfig } from "../ui-support/config";
 import { FakeController } from "../ui-support/fake-controller";
 import { fakeWire } from "../ui-support/fake-wire";
 import { flush, KEYS, plain, realDelay, renderInk } from "../ui-support/render";
-
-vi.hoisted(() => {
-  globalThis.process.env.FORCE_COLOR = "3";
-});
 
 const ESC = "\u001B";
 const sgr = (button: number, final: "M" | "m" = "M") =>
@@ -180,6 +178,21 @@ afterEach(() => {
   for (const one of mounted.splice(0)) one.unmount();
 });
 
+/**
+ * Runs `fn` inside React's `act(...)` so updates scheduled during `fn` wait until `fn` returns
+ * instead of committing mid-loop when Xmas.JS yields its 200 µs microtask slice to `setImmediate`.
+ */
+async function batchBeforeRender(fn: () => Promise<void>): Promise<void> {
+  const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const prev = env.IS_REACT_ACT_ENVIRONMENT;
+  env.IS_REACT_ACT_ENVIRONMENT = true;
+  try {
+    await act(fn);
+  } finally {
+    env.IS_REACT_ACT_ENVIRONMENT = prev;
+  }
+}
+
 async function mount(options: MountOptions = {}) {
   const config = options.config ?? testConfig();
   const wire = conversationWire(options.messages ?? 40, options.hasMore);
@@ -254,8 +267,8 @@ async function mount(options: MountOptions = {}) {
           />,
         ),
         {
-          stdout: stdout as unknown as NodeJS.WriteStream,
-          stderr: stderr as unknown as NodeJS.WriteStream,
+          stdout: stdout as unknown as WriteStream,
+          stderr: stderr as unknown as WriteStream,
           stdin: terminalMouse.stdin,
           debug: true,
           exitOnCtrlC: false,
@@ -300,11 +313,14 @@ async function mount(options: MountOptions = {}) {
      */
     sendReadsBeforeRender: async (reads: string[]) => {
       const before = stdout.frames.length;
-      for (const data of reads) {
-        terminal.write(data);
-        for (let i = 0; i < 5; i += 1) await Promise.resolve();
-      }
-      const framesBetween = stdout.frames.length - before;
+      let framesBetween = -1;
+      await batchBeforeRender(async () => {
+        for (const data of reads) {
+          terminal.write(data);
+          await Promise.resolve();
+        }
+        framesBetween = stdout.frames.length - before;
+      });
       await flush();
       return framesBetween;
     },
@@ -671,13 +687,17 @@ describe("the wheel over the transcript", () => {
     // Each read must reach the transcript on its own: merged into one call, the stale position
     // this test is about could not show.
     const updatesAfterRead: number[] = [];
-    for (const _read of [1, 2]) {
-      wheel.emit("up");
-      for (let i = 0; i < 5; i += 1) await Promise.resolve();
-      updatesAfterRead.push(updates.length);
-    }
+    let framesBetween = -1;
+    await batchBeforeRender(async () => {
+      for (const _read of [1, 2]) {
+        wheel.emit("up");
+        await Promise.resolve();
+        updatesAfterRead.push(updates.length);
+      }
+      framesBetween = view.stdout.frames.length - before;
+    });
     expect(updatesAfterRead).toEqual([1, 2]);
-    expect(view.stdout.frames.length - before).toBe(0);
+    expect(framesBetween).toBe(0);
     await flush();
     // Following shows lines 19 to 28; two turns up, three lines each, start the view at line 13.
     expect(plain(view).split("\n")[0]).toBe("item4.1");

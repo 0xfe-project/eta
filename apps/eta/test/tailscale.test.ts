@@ -3,7 +3,7 @@
  * adapted from pingdotgg/t3code (`packages/tailscale/src/tailscale.test.ts`; Copyright (c) 2026
  * T3 Tools Inc., MIT). See THIRD_PARTY_NOTICES.md.
  */
-import type { IncomingMessage, RequestListener } from "node:http";
+import type { IncomingMessage, RequestListener, Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { NetworkInterfaceInfo } from "node:os";
 import type { HttpsRequestFn } from "../src/machines/tailscale";
@@ -11,15 +11,19 @@ import { Buffer } from "node:buffer";
 import { execFile } from "node:child_process";
 import { lookup } from "node:dns/promises";
 import { EventEmitter } from "node:events";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  writeFileSync,
+  type ErrnoException,
+} from "node:fs";
 import { rm } from "node:fs/promises";
 import https from "node:https";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { promisify } from "node:util";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import {
   buildTailscaleHttpsBaseUrl,
   DEFAULT_TAILSCALE_SERVE_PORT,
@@ -39,15 +43,11 @@ import {
   tailscaleServeOffArgs,
 } from "../src/machines/tailscale";
 
-const localhostHasIpv6 = (
-  await lookup("localhost", { all: true }).catch(() => [])
-).some((address) => address.family === 6);
-
 function assertCarriesNoSecret(error: object, secret: string): void {
   const seen = new WeakSet<object>();
   const walk = (value: unknown, path: string): void => {
     if (typeof value === "string") {
-      expect(value, `${path} leaked stderr`).not.toContain(secret);
+      expect(value).not.toContain(secret);
       return;
     }
     if (typeof value !== "object" || value === null || seen.has(value)) return;
@@ -427,7 +427,7 @@ describe("parseTailscaleServeRootHolders and readServeRootHolder", () => {
     await new Promise<void>((resolve) =>
       server.listen(0, "127.0.0.1", () => resolve()),
     );
-    const livePort = (server.address() as net.AddressInfo).port;
+    const livePort = (server.address() as AddressInfo).port;
     try {
       const otherLiveTs = new Tailscale({
         run: async () =>
@@ -729,7 +729,7 @@ async function startTlsServer(
       key: options.key ?? VALID_PROBE_KEY,
     },
     handler,
-  );
+  ) as unknown as Server;
   await new Promise<void>((resolve) =>
     server.listen(0, options.host ?? "127.0.0.1", () => resolve()),
   );
@@ -905,43 +905,44 @@ describe("probeHttpsEndpoint", () => {
 
   // The server listens on ::1 only, so `localhost` has to resolve there; a machine whose hosts file
   // maps it to 127.0.0.1 alone (many minimal containers) cannot run this one.
-  it.skipIf(!localhostHasIpv6)(
-    "works when tailnetIpv4 is omitted and falls back to url.hostname when tailnetIpv4 is unreachable",
-    async () => {
-      const ipv6Server = await startTlsServer(
-        (_req, res) => {
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ hostId: "host-v6" }));
-        },
-        { host: "::1" },
-      );
+  it("works when tailnetIpv4 is omitted and falls back to url.hostname when tailnetIpv4 is unreachable", async () => {
+    const hasIpv6 = (
+      await lookup("localhost", { all: true }).catch(() => [])
+    ).some((address) => address.family === 6);
+    if (!hasIpv6) return;
+    const ipv6Server = await startTlsServer(
+      (_req, res) => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ hostId: "host-v6" }));
+      },
+      { host: "::1" },
+    );
 
-      try {
-        // Omitted tailnetIpv4 -> resolves localhost directly.
-        expect(
-          await probeHttpsEndpoint({
-            baseUrl: `https://localhost:${ipv6Server.port}`,
-            expectedHostId: "host-v6",
-            attempts: 1,
-            ca: VALID_PROBE_CERT,
-          }),
-        ).toBe(true);
+    try {
+      // Omitted tailnetIpv4 -> resolves localhost directly.
+      expect(
+        await probeHttpsEndpoint({
+          baseUrl: `https://localhost:${ipv6Server.port}`,
+          expectedHostId: "host-v6",
+          attempts: 1,
+          ca: VALID_PROBE_CERT,
+        }),
+      ).toBe(true);
 
-        // Unreachable tailnetIpv4 (nothing listens on 127.0.0.1:<port>) -> falls back to localhost (::1).
-        expect(
-          await probeHttpsEndpoint({
-            baseUrl: `https://localhost:${ipv6Server.port}`,
-            tailnetIpv4: "127.0.0.1",
-            expectedHostId: "host-v6",
-            attempts: 1,
-            ca: VALID_PROBE_CERT,
-          }),
-        ).toBe(true);
-      } finally {
-        await ipv6Server.close();
-      }
-    },
-  );
+      // Unreachable tailnetIpv4 (nothing listens on 127.0.0.1:<port>) -> falls back to localhost (::1).
+      expect(
+        await probeHttpsEndpoint({
+          baseUrl: `https://localhost:${ipv6Server.port}`,
+          tailnetIpv4: "127.0.0.1",
+          expectedHostId: "host-v6",
+          attempts: 1,
+          ca: VALID_PROBE_CERT,
+        }),
+      ).toBe(true);
+    } finally {
+      await ipv6Server.close();
+    }
+  });
 
   it("retries transient TLS/timeout/502 failures with real TLS servers and mock request options", async () => {
     // 1. Real TLS server: first request stalls past timeoutMs, second returns 502, third succeeds.
@@ -1080,7 +1081,16 @@ describe("probeHttpsEndpoint", () => {
   });
 });
 
-const exec = promisify(execFile);
+const exec = (
+  file: string,
+  args: readonly string[],
+): Promise<{ stdout: string; stderr: string }> =>
+  new Promise((resolve, reject) => {
+    execFile(file, [...args], { encoding: "utf8" }, (error, stdout, stderr) => {
+      if (error) reject(error);
+      else resolve({ stdout, stderr });
+    });
+  });
 const isWin = process.platform === "win32";
 
 /**
@@ -1141,14 +1151,14 @@ async function removeWithRetry(target: string): Promise<void> {
       await rm(target, { recursive: true, force: true });
       return;
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
+      const code = (error as ErrnoException).code;
       if (
         !isWin ||
         (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY") ||
         attempt >= 20
       )
         throw error;
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await new Promise<void>((resolve) => setTimeout(resolve, 100));
     }
   }
 }

@@ -6,7 +6,7 @@ import {
   value,
 } from "@eta/core/storage";
 import { storageContract } from "@eta/core/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 
 // The shared behavioural suite: every backend runs the same checks.
 storageContract("memory", async () => {

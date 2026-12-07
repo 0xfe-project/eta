@@ -16,7 +16,7 @@ import { createRuntimeRegistry } from "@botiverse/oar";
 import { scriptedRuntime } from "@botiverse/oar/testing";
 import { fakeAgent } from "@eta/runtime-acp/testing";
 import { createOarRuntimes } from "@eta/runtime-oar";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
 import { say, scriptedModels } from "./support/models";

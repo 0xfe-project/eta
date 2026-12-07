@@ -3,7 +3,7 @@
  * them. The service and the disk are not involved.
  */
 import { MemoryDocument } from "@eta/harness";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { fileEntries } from "../src/captain/memory-file";
 
 const PATH = "agents/ada/.eta/MEMORY.md";

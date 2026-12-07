@@ -1,13 +1,15 @@
 import type { MarketEntry, MarketRejected } from "@eta/client-contracts";
+import type { TestServer } from "./support/http-server";
 /**
  * The plugin market against a local catalog server and a local git repository: nothing here
  * reaches the network. The registry is the real one, so an install is the real git-source add.
  */
 import { Buffer } from "node:buffer";
+import { spawnSync } from "node:child_process";
 import { cp, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import { githubProxy, normalizeProxy, viaProxy } from "../src/plugins/git";
 import {
@@ -21,6 +23,7 @@ import { PluginRegistry } from "../src/plugins/registry";
 import { PluginRows } from "../src/plugins/store";
 import { SettingStore } from "../src/settings/store";
 import { tempDir } from "./support/host";
+import { startTestServer } from "./support/http-server";
 
 const FIXTURE = fileURLToPath(
   new URL("./fixtures/plugins/hello-plugin/", import.meta.url),
@@ -28,10 +31,9 @@ const FIXTURE = fileURLToPath(
 const NAME = "hello-plugin";
 
 async function git(dir: string, ...args: string[]): Promise<string> {
-  const child = Bun.spawn(["git", ...args], {
+  const result = spawnSync("git", args, {
     cwd: dir,
-    stdout: "pipe",
-    stderr: "pipe",
+    encoding: "utf8",
     env: {
       ...process.env,
       GIT_AUTHOR_NAME: "t",
@@ -40,10 +42,8 @@ async function git(dir: string, ...args: string[]): Promise<string> {
       GIT_COMMITTER_EMAIL: "t@example.com",
     },
   });
-  const out = await new Response(child.stdout).text();
-  if ((await child.exited) !== 0)
-    throw new Error(await new Response(child.stderr).text());
-  return out.trim();
+  if (result.status !== 0) throw new Error(result.stderr ?? "");
+  return (result.stdout ?? "").trim();
 }
 
 /**
@@ -82,7 +82,7 @@ async function repo(): Promise<{ url: string; sha: string }> {
 }
 
 let handler: (request: Request) => Response | Promise<Response>;
-let server: ReturnType<typeof Bun.serve>;
+let server: TestServer;
 
 /** One source's catalog, flat: what most tests look at. */
 interface Flat {
@@ -92,9 +92,9 @@ interface Flat {
   error: string | null;
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   githubProxy.prefix = "";
-  server = Bun.serve({ port: 0, fetch: (request) => handler(request) });
+  server = await startTestServer((request) => handler(request));
 });
 afterEach(async () => {
   await server.stop(true);
@@ -455,7 +455,7 @@ describe("the catalog", () => {
 
   it("gives up on a catalog that does not answer", async () => {
     handler = async () => {
-      await Bun.sleep(1000);
+      await new Promise<void>((resolve) => setTimeout(resolve, 1000));
       return json({ plugins: [] });
     };
     const c = await failure({ timeoutMs: 100 });

@@ -1,3 +1,4 @@
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Buffer } from "node:buffer";
 /**
@@ -5,7 +6,7 @@ import { Buffer } from "node:buffer";
  * Local fake servers only.
  */
 import http from "node:http";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import { IconCache } from "../src/plugins/icon-cache";
 import { Logos, MAX_CACHED_BYTES, MAX_CACHED_LOGOS } from "../src/plugins/logo";
@@ -14,7 +15,7 @@ const PNG = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3,
 ]);
 const REPO = "https://github.com/acme/plugins";
-const servers: http.Server[] = [];
+const servers: Server[] = [];
 afterEach(() => {
   for (const server of servers.splice(0)) {
     server.closeAllConnections?.();
@@ -88,7 +89,7 @@ describe("logosCached", () => {
     const waiting = [1, 2, 3, 4, 5].map((n) =>
       logos.fromRepo(REPO, "HEAD", `slow/${n}`),
     );
-    await new Promise((done) => setTimeout(done, 50));
+    await new Promise<void>((done) => setTimeout(done, 50));
     // cached() is synchronous: it must return the hit without waiting for the queued lookups.
     // Measuring wall-clock time here also measures runner scheduling, not just this call.
     const answer = logos.cached([ask("p/hit")]);

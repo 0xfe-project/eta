@@ -1,4 +1,4 @@
-import { SQLiteError } from "bun:sqlite";
+import { SQLiteError } from "xmas:sqlite";
 import { messageOf } from "./protocol";
 
 function codeOf(error: unknown): string | undefined {

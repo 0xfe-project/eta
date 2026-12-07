@@ -1,3 +1,4 @@
+import type { Platform, ProcessEnv } from "node:process";
 import type { ConnectionPhase } from "../../connection/types";
 import { isLoopbackHostname } from "../kit/connection";
 
@@ -23,8 +24,8 @@ export function isLocalHost(phase: ConnectionPhase): boolean {
  * `HOME` elsewhere, and `fallback()` when that variable is unset or empty.
  */
 export function homeOf(
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
+  env: ProcessEnv,
+  platform: Platform,
   fallback: () => string,
 ): string {
   const value = platform === "win32" ? env.USERPROFILE : env.HOME;

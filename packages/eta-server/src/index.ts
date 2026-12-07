@@ -21,10 +21,7 @@
  * read is listed *with its reason* — a session must never silently disappear.
  */
 
-export {
-  personasPlugin,
-  type PersonasPluginOptions,
-} from "./bundled/personas";
+export { personasPlugin, type PersonasPluginOptions } from "./bundled/personas";
 /**
  * The server's parts, as parts. `assembleServer` is the one place they are put together: the
  * transport, the target registry, the plugin manager and `hello`, with every feature — including
@@ -41,10 +38,7 @@ export {
   type SessionsPluginOptions,
   type SessionsService,
 } from "./bundled/sessions";
-export {
-  settingsPlugin,
-  type SettingsPluginOptions,
-} from "./bundled/settings";
+export { settingsPlugin, type SettingsPluginOptions } from "./bundled/settings";
 
 /* ------------------------------------------------------------------ the floor */
 
@@ -144,11 +138,7 @@ export {
   type TargetSummary,
   UnknownOpError,
 } from "./registry";
-export {
-  createEventRing,
-  DEFAULT_RING_CAPACITY,
-  type EventRing,
-} from "./ring";
+export { createEventRing, DEFAULT_RING_CAPACITY, type EventRing } from "./ring";
 export type { RuntimeIdlePolicy } from "./runtime-idle";
 export type {
   ListedRuntimes,

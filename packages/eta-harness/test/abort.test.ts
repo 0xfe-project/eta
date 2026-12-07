@@ -9,7 +9,7 @@
 
 import { Kernel, Runner } from "@eta/core";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 
 const userMsg = (text: string) => ({
   role: "user" as const,
@@ -17,7 +17,16 @@ const userMsg = (text: string) => ({
   timestamp: 0,
 });
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(() => resolve(), ms));
+
+function gate(): { promise: Promise<void>; fire: () => void } {
+  let fire!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    fire = resolve;
+  });
+  return { promise, fire };
+}
 
 describe("aborting a run", () => {
   it("stops waiting for a tool that already started", async () => {
@@ -31,10 +40,12 @@ describe("aborting a run", () => {
       }),
     ]);
     let finished = false;
+    const started = gate();
     const runner = new Runner(kernel, { models: fake });
     kernel.tools.register({
       name: "slow",
       execute: async () => {
+        started.fire();
         await sleep(30);
         finished = true;
         return "done";
@@ -42,7 +53,7 @@ describe("aborting a run", () => {
     });
     kernel.inject(userMsg("go"));
     const run = runner.run();
-    await sleep(5);
+    await started.promise;
     runner.abort();
     const result = await run;
     // The effect cannot be un-run, but the run does not hang on it either: it
@@ -69,11 +80,13 @@ describe("aborting a run", () => {
       }),
     ]);
     const ran: string[] = [];
+    const started = gate();
     const runner = new Runner(kernel, { models: fake });
     kernel.tools.register({
       name: "slow",
       execute: async () => {
         ran.push("slow");
+        started.fire();
         await sleep(30);
         return "slow done";
       },
@@ -87,7 +100,7 @@ describe("aborting a run", () => {
     });
     kernel.inject(userMsg("go"));
     const run = runner.run();
-    await sleep(5);
+    await started.promise;
     runner.abort();
     await run;
 

@@ -13,9 +13,22 @@ import { join, resolve } from "node:path";
 import { kernelEmit } from "@eta/core";
 import { MemoryStorage } from "@eta/core/storage";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { openSession } from "../src/open";
 import { DEFAULT_SYSTEM_PROMPT } from "../src/prompts";
+
+async function waitFor(check: () => void, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      check();
+      return;
+    } catch (error) {
+      if (Date.now() >= deadline) throw error;
+      await new Promise<void>((resolve) => setTimeout(() => resolve(), 10));
+    }
+  }
+}
 
 const roots: string[] = [];
 
@@ -109,9 +122,7 @@ describe("the default system prompt", () => {
       "KUMQUAT-9",
     ].map((needle) => {
       const at = prompt.indexOf(needle);
-      expect(at, `missing from the prompt: ${needle}`).toBeGreaterThanOrEqual(
-        0,
-      );
+      expect(at).toBeGreaterThanOrEqual(0);
       return at;
     });
     expect(order).toEqual([...order].sort((a, b) => a - b));
@@ -620,7 +631,7 @@ describe("what the prompt panel reads", () => {
     ]);
     session.kernel.persona.setActive(["Executor"]);
     // The switch re-reads the prompt off the event; the card moved, so the panel moves.
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(
         promptSection(session)?.sections.map((section) => section.name),
       ).toContain("persona");

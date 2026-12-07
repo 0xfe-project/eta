@@ -1,5 +1,6 @@
 import type { LookupAddress } from "node:dns";
-import type { IncomingMessage } from "node:http";
+import type { ClientRequest, IncomingMessage } from "node:http";
+import type { RequestOptions as HttpsRequestOptions } from "node:https";
 import type { IconCache } from "./icon-cache";
 /**
  * Plugin logos for the market: the host fetches them, so the client never contacts a catalog's
@@ -850,7 +851,16 @@ export class Logos {
     const secure = url.protocol === "https:";
     const timeoutMs = this.#options.timeoutMs ?? TIMEOUT_MS;
     return await new Promise((resolve, reject) => {
-      const request = (secure ? https : http).request(
+      type LogoRequestOptions = HttpsRequestOptions & {
+        servername?: string | undefined;
+        ca?: string | Buffer | readonly (string | Buffer)[] | undefined;
+        timeout?: number | undefined;
+      };
+      const requestFn = (secure ? https.request : http.request) as (
+        options: LogoRequestOptions,
+        callback: (response: IncomingMessage) => void,
+      ) => ClientRequest;
+      const request = requestFn(
         {
           host: this.#options.dial?.(pinned) ?? pinned,
           port: url.port || (secure ? 443 : 80),

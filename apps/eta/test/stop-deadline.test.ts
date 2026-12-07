@@ -12,7 +12,7 @@ import process from "node:process";
 import { createRuntimeRegistry } from "@botiverse/oar";
 import { scriptedRuntime } from "@botiverse/oar/testing";
 import { createOarRuntimes } from "@eta/runtime-oar";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { until } from "./support/client";
 import { machineView } from "./support/daemon";
 import { tempDir } from "./support/host";
@@ -115,7 +115,7 @@ describe("a run that does not stop when told to", () => {
     expect(ended.status).toBe("stopped");
 
     late.open();
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise<void>((resolve) => setTimeout(resolve, 200));
     const after = w.row(group.id, reply.id)!;
     expect(after.status).toBe("stopped");
     expect(after.text).not.toContain("too late");
@@ -149,20 +149,24 @@ describe("a run that does not stop when told to", () => {
 
   it("does not keep the agent's next message waiting once the old run is let go of", async () => {
     const { models, requests, late } = deaf();
-    const w = await world({ models, replies: { stopGraceMs: GRACE } });
-    const { group } = await ada(w);
-    const first = await w.send(group.id, "think forever");
-    await w.settled(group.id, first.replies[0]!.id, ["working"]);
-    await until(() => requests.length === 1);
-    await stop(w, group.id, first.replies[0]!.id);
-    await w.settled(group.id, first.replies[0]!.id);
+    const w = await world({ models, replies: { stopGraceMs: 1_500 } });
+    try {
+      const { group } = await ada(w);
+      const first = await w.send(group.id, "think forever");
+      await w.settled(group.id, first.replies[0]!.id, ["working"]);
+      await until(() => requests.length === 1);
+      await stop(w, group.id, first.replies[0]!.id);
+      await w.settled(group.id, first.replies[0]!.id);
 
-    // The old run ends a moment later, as a slow one does; the next message is answered.
-    const second = await w.send(group.id, "are you there?");
-    setTimeout(() => late.open(), 100);
-    const answered = await w.settled(group.id, second.replies[0]!.id);
-    expect(answered).toMatchObject({ status: "done", text: "answer 1" });
-    expect(w.row(group.id, first.replies[0]!.id)?.status).toBe("stopped");
+      // The old run ends a moment later, as a slow one does; the next message is answered.
+      const second = await w.send(group.id, "are you there?");
+      setTimeout(() => late.open(), 100);
+      const answered = await w.settled(group.id, second.replies[0]!.id);
+      expect(answered).toMatchObject({ status: "done", text: "answer 1" });
+      expect(w.row(group.id, first.replies[0]!.id)?.status).toBe("stopped");
+    } finally {
+      late.open();
+    }
   });
 
   it("a next message to an agent whose stopped run never ends fails and says why, instead of waiting forever", async () => {

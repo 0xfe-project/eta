@@ -7,7 +7,7 @@ Two product tools: `web_fetch` reads a web page and returns Markdown; `web_searc
 These are tools that `sessionTools` hands to each session, not MCP servers:
 
 - The libraries called are in the same process; no MCP client, port, or subprocess is needed to connect.
-- Sessions on the daemon get them via `tool.call` (proxies for product tools, see [Machines and daemon](machines.md)); both scraping and search happen on the main node; the daemon does not need these libraries installed, and the single file produced by `bun build --compile` is unchanged.
+- Sessions on the daemon get them via `tool.call` (proxies for product tools, see [Machines and daemon](machines.md)); both scraping and search happen on the main node; the daemon does not need these libraries installed, and the single-file Xmas.JS (`XMASPKG`) `eta-daemon` binary is unchanged.
 - Reading web pages is a basic capability every agent should have, so it is available by default, just like the task and artifact tools.
 
 ## Switches and configuration
@@ -87,10 +87,10 @@ eta's network setup (`initializeNetwork` in `@eta/server`) writes the proxy into
 
 ## Runtime
 
-These packages declare `node >= 24` in `engines`, while the repository root's `engines` is `node >= 22.12`. In practice they only run in the main node, which is always Bun (`bun apps/eta/src/main.ts`, the same for Docker and the desktop shell), and tests use `bun --bun vitest`; the daemon does not load them. So:
+These packages declare `node >= 24` in `engines`, while the repository root's `engines` is `node >= 22.12`. In practice they only run in the main node, which is always Bun (`bun apps/eta/src/main.ts`, the same for Docker and the desktop shell), and tests use `xmas test`; the daemon does not load them. So:
 
-- No Node 24 required, and the root `engines` is not changed (that's for the toolchain running on Node, e.g. eslint, knip).
-- On Bun, none of the library's optional peer dependencies are used: requests use Bun's `fetch` (not `undici`), Markdown to HTML uses `Bun.markdown` (not `marked`), and SearXNG's proxy config uses `Bun.YAML` (not `yaml`). So `apps/eta` does not declare them. To run the main node on Node in the future, these three must be added first.
+- No Node 24 required, and the root `engines` is not changed (that's for the toolchain running on Node, e.g. oxlint, knip).
+- On Bun, none of the library's optional peer dependencies are used: requests use Bun's `fetch` (not `undici`), Markdown to HTML uses `Bun.markdown` (not `marked`), and SearXNG's proxy config uses `Bun.YAML` (`apps/eta` declares `yaml` separately for Xmas.JS compatibility). To run the main node on Node in the future, `undici` and `marked` must be added first.
 
 ## Errors and logging
 

@@ -247,7 +247,7 @@ function ranges(codes: Set<number>): string[] {
   const lines: string[] = [];
   const hex = (code: number) =>
     code.toString(16).toUpperCase().padStart(4, "0");
-  for (let i = 0; i < sorted.length; ) {
+  for (let i = 0; i < sorted.length;) {
     let j = i;
     while (j + 1 < sorted.length && sorted[j + 1] === sorted[j]! + 1) j++;
     lines.push(

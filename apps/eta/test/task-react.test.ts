@@ -7,7 +7,7 @@
 import type { BoardTaskDetail, TaskBoardSettings } from "@eta/client-contracts";
 import type { Request } from "./support/models";
 import type { World } from "./support/world";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { until } from "./support/client";
 import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
@@ -15,7 +15,7 @@ import { world } from "./support/world";
 const onTask = (request: Request): boolean =>
   request.system.includes("In this task you are");
 
-const quiet = () => new Promise((resolve) => setTimeout(resolve, 400));
+const quiet = () => new Promise<void>((resolve) => setTimeout(resolve, 400));
 
 async function room(
   options: {

@@ -36,7 +36,6 @@ import {
 import { dirname, join } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import {
   chooseUpstream,
@@ -211,7 +210,9 @@ function releaseSource(
       throw new Error(
         `${asset.url} is not the file this host was built with (sha256 ${got}, not ${asset.sha256})`,
       );
-    const bytes = await promisify(gunzip)(packed);
+    const bytes = await new Promise<Buffer>((resolve, reject) =>
+      gunzip(packed, (err, result) => (err ? reject(err) : resolve(result))),
+    );
     if (sha256Of(bytes) !== entry.sha256)
       throw new Error(`${asset.url} does not unpack to ${entry.file}`);
     mkdirSync(dir, { recursive: true });
@@ -221,7 +222,7 @@ function releaseSource(
       `.${entry.file}.${process.pid}.${randomBytes(4).toString("hex")}.part`,
     );
     try {
-      writeFileSync(part, bytes, { mode: 0o755 });
+      writeFileSync(part, bytes);
       chmodSync(part, 0o755);
       renameSync(part, target);
     } catch (error) {

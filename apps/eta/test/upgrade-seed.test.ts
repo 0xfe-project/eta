@@ -15,8 +15,9 @@
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { order as semverOrder } from "xmas:semver";
+import { Database } from "xmas:sqlite";
+import { afterEach, describe, expect, it } from "xmas:test";
 import {
   chooseSeed,
   leaveOutSystemData,
@@ -39,7 +40,7 @@ const SEEDS = fileURLToPath(
 
 const seeds = readdirSync(SEEDS)
   .filter((name) => /^\d/.test(name))
-  .sort((a, b) => Bun.semver.order(a, b));
+  .sort((a, b) => semverOrder(a, b));
 
 const open: Database[] = [];
 

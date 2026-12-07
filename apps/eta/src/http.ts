@@ -12,34 +12,58 @@
  * there is one and otherwise the file gzipped here, once, and kept. Anything else gets the file as
  * it is.
  */
-import type { BunFile } from "bun";
-import { stat } from "node:fs/promises";
+import type { Buffer } from "node:buffer";
+import { readFile, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
-import { promisify } from "node:util";
 import { gzip } from "node:zlib";
+import { mimeTypeOf } from "./mime";
 import { embeddedFiles } from "./resources";
 
-const gzipped = promisify(gzip);
+const gzipped = (input: Buffer): Promise<Buffer> =>
+  new Promise((resolve, reject) =>
+    gzip(input, (err, out) => (err ? reject(err) : resolve(out))),
+  );
 
 /** The immutable names the web build writes under `assets/` are the only ones safe to cache for good. */
 const IMMUTABLE = "public, max-age=31536000, immutable";
 
+interface WebFile {
+  readonly size: number;
+  readonly lastModified: number;
+  readonly type: string;
+  bytes: () => Promise<Buffer>;
+  text: () => Promise<string>;
+}
+
 /** The page's files, each at a path under `root`. */
 interface WebFiles {
   root: string;
-  file: (path: string) => Promise<BunFile | undefined>;
+  file: (path: string) => Promise<WebFile | undefined>;
+}
+
+async function openWebFile(
+  diskPath: string,
+  mimePath: string = diskPath,
+): Promise<WebFile | undefined> {
+  try {
+    const info = await stat(diskPath);
+    if (!info.isFile()) return undefined;
+    return {
+      size: info.size,
+      lastModified: info.mtimeMs,
+      type: mimeTypeOf(mimePath),
+      bytes: () => readFile(diskPath),
+      text: () => readFile(diskPath, "utf8"),
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 function directory(root: string): WebFiles {
   return {
     root,
-    file: async (path) => {
-      try {
-        return (await stat(path)).isFile() ? Bun.file(path) : undefined;
-      } catch {
-        return undefined;
-      }
-    },
+    file: (path) => openWebFile(path),
   };
 }
 
@@ -53,9 +77,7 @@ function embedded(files: Readonly<Record<string, string>>): WebFiles {
     root,
     file: async (path) => {
       const inside = files[relative(root, path).split(sep).join("/")];
-      return inside === undefined
-        ? undefined
-        : Bun.file(inside, { type: Bun.file(path).type });
+      return inside === undefined ? undefined : await openWebFile(inside, path);
     },
   };
 }
@@ -78,9 +100,9 @@ function accepted(request: Request): Set<string> {
  * Files gzipped for requests that take nothing better, by path and by what the file was when it
  * was read: a page rebuilt under a running host is compressed again.
  */
-const gzips = new Map<string, { stamp: string; bytes: Promise<Uint8Array> }>();
+const gzips = new Map<string, { stamp: string; bytes: Promise<Buffer> }>();
 
-function gzipOf(path: string, file: BunFile): Promise<Uint8Array> {
+function gzipOf(path: string, file: WebFile): Promise<Buffer> {
   const stamp = `${file.size}:${file.lastModified}`;
   let kept = gzips.get(path);
   if (kept?.stamp !== stamp) {
@@ -101,13 +123,15 @@ function gzipOf(path: string, file: BunFile): Promise<Uint8Array> {
 async function send(
   web: WebFiles,
   path: string,
-  file: BunFile,
+  file: WebFile,
   request: Request,
   cacheControl: string,
 ): Promise<Response> {
   const brotli = await web.file(`${path}.br`);
   if (brotli === undefined)
-    return new Response(file, { headers: { "cache-control": cacheControl } });
+    return new Response(await file.bytes(), {
+      headers: { "cache-control": cacheControl, "content-type": file.type },
+    });
   const takes = accepted(request);
   const headers = {
     "cache-control": cacheControl,
@@ -115,16 +139,20 @@ async function send(
     vary: "Accept-Encoding",
   };
   if (takes.has("br"))
-    return new Response(brotli, {
+    return new Response(await brotli.bytes(), {
       headers: { ...headers, "content-encoding": "br" },
     });
   if (takes.has("gzip")) {
-    const body = (await web.file(`${path}.gz`)) ?? (await gzipOf(path, file));
+    const precompressed = await web.file(`${path}.gz`);
+    const body =
+      precompressed !== undefined
+        ? await precompressed.bytes()
+        : await gzipOf(path, file);
     return new Response(body, {
       headers: { ...headers, "content-encoding": "gzip" },
     });
   }
-  return new Response(file, { headers });
+  return new Response(await file.bytes(), { headers });
 }
 
 /**
@@ -152,7 +180,9 @@ export function createWebRoutes(
     if (pathname === "/version") {
       // The id of the bundle on disk, read per request: a rebuild under a running host is
       // what a tab's "an update is waiting" check has to see.
-      const id = await (await web.file(join(root, "BUILD")))
+      const id = await (
+        await web.file(join(root, "BUILD"))
+      )
         ?.text()
         .catch(() => undefined);
       if (id === undefined || id.trim() === "") return undefined;

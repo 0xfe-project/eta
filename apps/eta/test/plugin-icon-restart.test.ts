@@ -1,3 +1,4 @@
+import type { RequestListener, Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Buffer } from "node:buffer";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -9,7 +10,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import { IconCache } from "../src/plugins/icon-cache";
 import { Logos } from "../src/plugins/logo";
@@ -17,7 +18,7 @@ import { Logos } from "../src/plugins/logo";
 const PNG = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3,
 ]);
-const servers: http.Server[] = [];
+const servers: Server[] = [];
 const dirs: string[] = [];
 afterEach(async () => {
   for (const server of servers.splice(0)) {
@@ -28,7 +29,7 @@ afterEach(async () => {
     await rm(dir, { recursive: true, force: true });
 });
 
-async function listen(handler: http.RequestListener): Promise<string> {
+async function listen(handler: RequestListener): Promise<string> {
   const server = http.createServer(handler);
   servers.push(server);
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));

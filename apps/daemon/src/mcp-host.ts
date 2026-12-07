@@ -24,6 +24,7 @@ import type {
   McpScope,
 } from "@eta/mcp";
 import type { SessionMcpWiring, SessionMeta } from "@eta/server";
+import type { ErrnoException } from "node:fs";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createMcpRealmAdapter, McpManager, parseMcpServers } from "@eta/mcp";
@@ -70,7 +71,7 @@ function readSource(
   try {
     text = readFileSync(path, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+    if ((error as ErrnoException).code !== "ENOENT")
       warn(`[eta] ${path}: ${messageOf(error)}`);
     return undefined;
   }

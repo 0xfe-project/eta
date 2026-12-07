@@ -1,5 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
-import { callUntilMounted } from "../scripts/check-terminal";
+import { describe, expect, it, vi } from "xmas:test";
+import { callUntilMounted } from "../scripts/call-until-mounted";
+
+type Call = (target: string, action: string, args: unknown) => Promise<unknown>;
 
 describe("callUntilMounted", () => {
   it("retries unknown op: projects.create and resolves once the op mounts", async () => {
@@ -48,7 +50,7 @@ describe("callUntilMounted", () => {
   it("rejects immediately on non-unknown op errors", async () => {
     const sleeps: number[] = [];
     const failure = new Error("directory does not exist");
-    const call = vi.fn().mockRejectedValueOnce(failure);
+    const call = vi.fn<Call>().mockRejectedValueOnce(failure);
 
     await expect(
       callUntilMounted(
@@ -68,7 +70,7 @@ describe("callUntilMounted", () => {
     expect(sleeps).toEqual([]);
 
     const wrongOp = new Error("unknown op: agents.create");
-    const callOther = vi.fn().mockRejectedValueOnce(wrongOp);
+    const callOther = vi.fn<Call>().mockRejectedValueOnce(wrongOp);
 
     await expect(
       callUntilMounted(
@@ -89,7 +91,7 @@ describe("callUntilMounted", () => {
   });
 
   it("fails fast if the host has already exited", async () => {
-    const preExitedCall = vi.fn();
+    const preExitedCall = vi.fn<Call>();
     const sleeps: number[] = [];
 
     await expect(
@@ -111,7 +113,7 @@ describe("callUntilMounted", () => {
 
     // Exit code 0 is falsy and must still trigger fast failure after an unknown op reply.
     let exitCode: number | null = null;
-    const zeroExitCall = vi.fn().mockImplementation(async () => {
+    const zeroExitCall = vi.fn<Call>().mockImplementation(async () => {
       exitCode = 0;
       throw new Error("unknown op: projects.create");
     });
@@ -136,7 +138,7 @@ describe("callUntilMounted", () => {
     // Host exiting while sleeping before the next retry must also fail before retrying.
     let sleepExitCode: number | null = null;
     const sleepExitCall = vi
-      .fn()
+      .fn<Call>()
       .mockRejectedValue(new Error("unknown op: projects.create"));
 
     await expect(
@@ -164,7 +166,7 @@ describe("callUntilMounted", () => {
     let time = 1_000;
     const sleeps: number[] = [];
     const call = vi
-      .fn()
+      .fn<Call>()
       .mockRejectedValue(new Error("unknown op: projects.create"));
 
     await expect(

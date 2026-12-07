@@ -41,17 +41,15 @@ function configuredModels(view: ProvidersView): Model[] {
   return view.providers.flatMap((provider) => {
     const providerName = providerLabel(provider);
     const available = !keyMissing(provider);
-    return provider.models.map(
-      (model): Model => ({
-        id: `${provider.id}:${model.id}`,
-        provider: provider.id,
-        providerName,
-        name: model.name ?? model.id,
-        contextWindow: model.contextWindow,
-        available,
-        thinking: etaModelThinking(model),
-      }),
-    );
+    return provider.models.map((model): Model => ({
+      id: `${provider.id}:${model.id}`,
+      provider: provider.id,
+      providerName,
+      name: model.name ?? model.id,
+      contextWindow: model.contextWindow,
+      available,
+      thinking: etaModelThinking(model),
+    }));
   });
 }
 

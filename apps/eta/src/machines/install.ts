@@ -21,7 +21,10 @@
  * blotted out. Without a password ssh runs in batch mode and never asks.
  */
 import type { DaemonBuild, DaemonBuilds } from "./builds";
+import { Buffer } from "node:buffer";
+import { spawn } from "node:child_process";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
 import { FETCH_DAEMON, quote } from "./install-script";
@@ -48,9 +51,7 @@ const SSH_OPTIONS = [
 function askpassHelper(dir: string): string {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const path = join(dir, "ssh-askpass");
-  writeFileSync(path, "#!/bin/sh\nprintf '%s\\n' \"$ETA_SSH_PASSWORD\"\n", {
-    mode: 0o700,
-  });
+  writeFileSync(path, "#!/bin/sh\nprintf '%s\\n' \"$ETA_SSH_PASSWORD\"\n");
   chmodSync(path, 0o700);
   return path;
 }
@@ -79,18 +80,28 @@ export function sshRunner(dir: string): SshRunner {
         ETA_SSH_PASSWORD: password,
       });
     }
-    const child = Bun.spawn(["ssh", ...args, host, script], {
-      stdin: input ?? "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
+    const child = spawn("ssh", [...args, host, script], {
+      stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       env,
     });
-    const [stdout, stderr, code] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    return { code, stdout, stderr };
+    const outChunks: Buffer[] = [];
+    const errChunks: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => outChunks.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => errChunks.push(chunk));
+    const exitPromise = new Promise<number>((resolve, reject) => {
+      child.on("error", reject);
+      child.on("close", (code) => resolve(code ?? 1));
+    });
+    if (input !== undefined) {
+      const payload = Buffer.from(await input.arrayBuffer());
+      child.stdin.end(payload);
+    }
+    const code = await exitPromise;
+    return {
+      code,
+      stdout: Buffer.concat(outChunks).toString("utf8"),
+      stderr: Buffer.concat(errChunks).toString("utf8"),
+    };
   };
 }
 
@@ -180,7 +191,7 @@ export async function installDaemon(
     await step(
       "Sending the daemon",
       `mkdir -p "$HOME/.eta/bin" && cat > ${BIN}.part && chmod 755 ${BIN}.part && mv -f ${BIN}.part ${BIN}`,
-      Bun.file(await build.path()),
+      new Blob([await readFile(await build.path())]),
     );
   else
     await step(

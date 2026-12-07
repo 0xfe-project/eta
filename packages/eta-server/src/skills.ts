@@ -113,9 +113,8 @@ export async function renderSkillsBlock(
 ): Promise<string> {
   // The loader is imported here rather than at the top so this file can be used (and its directory
   // walk tested) without pulling in the harness's YAML and ignore-file machinery.
-  const { formatSkillsForSystemPrompt, loadSkills } = await import(
-    "@eta/harness"
-  );
+  const { formatSkillsForSystemPrompt, loadSkills } =
+    await import("@eta/harness");
   const { skills, diagnostics } = await loadSkills([
     ...discoverSkillDirs(options.cwd, options.home),
     ...(options.extraDirs ?? []),
@@ -133,9 +132,8 @@ export async function renderSkillDirs(
   dirs: readonly string[],
   warn?: (message: string) => void,
 ): Promise<string> {
-  const { formatSkillsForSystemPrompt, loadSkills } = await import(
-    "@eta/harness"
-  );
+  const { formatSkillsForSystemPrompt, loadSkills } =
+    await import("@eta/harness");
   const { skills, diagnostics } = await loadSkills([...dirs]);
   for (const diagnostic of diagnostics)
     warn?.(`[eta-skills] ${diagnostic.path}: ${diagnostic.message}`);

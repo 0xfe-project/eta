@@ -14,8 +14,17 @@
  */
 
 import type { ServiceDescriptor } from "@eta/client-contracts";
+import type { ErrnoException } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  open,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { dirname } from "node:path";
 import process from "node:process";
 
@@ -26,7 +35,7 @@ export function pidAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
+    return (error as ErrnoException).code === "EPERM";
   }
 }
 
@@ -96,16 +105,17 @@ export async function claimServiceFile(
   const startedAt = now();
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      await writeFile(
-        path,
-        `${JSON.stringify({ state: "starting", pid, startedAt })}\n`,
-        {
-          flag: "wx",
-          mode: 0o600,
-        },
-      );
+      const handle = await open(path, "wx", 0o600);
+      try {
+        await handle.writeFile(
+          `${JSON.stringify({ state: "starting", pid, startedAt })}\n`,
+          "utf8",
+        );
+      } finally {
+        await handle.close();
+      }
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if ((error as ErrnoException).code !== "EEXIST") throw error;
       const owner = await readServiceFile(path);
       if (owner !== undefined && owner.pid !== pid && alive(owner.pid))
         return { kind: "taken", owner };
@@ -122,10 +132,8 @@ export async function claimServiceFile(
         await writeFile(
           temp,
           `${JSON.stringify({ state: "ready", pid, startedAt, ...descriptor }, null, "\t")}\n`,
-          {
-            mode: 0o600,
-          },
         );
+        await chmod(temp, 0o600);
         await rename(temp, path);
       },
       async release() {

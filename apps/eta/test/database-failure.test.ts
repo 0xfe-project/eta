@@ -15,7 +15,7 @@ import {
 import { join } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { DATABASE_EXIT } from "../src/database-failure";
 import { databasePath, openDatabase } from "../src/db";
 import { SettingStore } from "../src/settings/store";

@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PROVIDER_ACTIONS } from "@eta/client-contracts";
 import { Context } from "cordis";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import { providersPlugin } from "../src/bundled/providers";
 import { MODELS_DEV_URL } from "../src/providers/metadata";
 import { ProviderConfigStore } from "../src/providers/store";
@@ -113,7 +113,7 @@ async function until(
   while (!predicate()) {
     if (Date.now() - started > timeoutMs)
       throw new Error("timed out waiting for the state");
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 5));
   }
 }
 
@@ -219,7 +219,7 @@ describe("the config over the wire", () => {
     );
     const deadline = Date.now() + 2_000;
     while (h.config()?.providers.length !== 1 && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise<void>((resolve) => setTimeout(() => resolve(), 10));
     }
     expect(h.config()?.providers.map((entry) => entry.id)).toEqual([
       "external",
@@ -511,7 +511,7 @@ describe("unsaved model discovery", () => {
     },
   );
 
-  it.each([
+  it.each<[() => Response, string]>([
     [
       () => new Response("secret upstream body", { status: 401 }),
       "discovery_http_401",
@@ -953,12 +953,17 @@ describe("account balances through the saved source", () => {
     }
   });
 
-  it.each([
+  it.each<
+    [
+      401 | 403 | 429 | 502,
+      "invalid_key" | "forbidden" | "rate_limited" | "unavailable",
+    ]
+  >([
     [401, "invalid_key"],
     [403, "forbidden"],
     [429, "rate_limited"],
     [502, "unavailable"],
-  ] as const)(
+  ])(
     "reports HTTP %i without changing connection health",
     async (status, state) => {
       const request = vi.fn(

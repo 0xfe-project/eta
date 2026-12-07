@@ -408,15 +408,13 @@ export class EtaEventsTriggerProvider implements TriggerProvider {
     const sourceFilter = filter?.source?.trim();
     const query = filter?.query?.trim().toLowerCase();
     const dropdowns = this.#dropdownProperties();
-    return ETA_EVENT_SPECS.map(
-      (spec): TriggerCatalogItem => ({
-        ...spec.catalogItem,
-        configSchema: {
-          type: "object",
-          properties: { ...spec.configProperties, ...dropdowns },
-        },
-      }),
-    ).filter((item) => {
+    return ETA_EVENT_SPECS.map((spec): TriggerCatalogItem => ({
+      ...spec.catalogItem,
+      configSchema: {
+        type: "object",
+        properties: { ...spec.configProperties, ...dropdowns },
+      },
+    })).filter((item) => {
       if (
         sourceFilter !== undefined &&
         sourceFilter !== "" &&

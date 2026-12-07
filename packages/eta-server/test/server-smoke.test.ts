@@ -18,11 +18,12 @@ import type { KernelModels } from "@eta/core";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { FileSessionStore } from "../src/file-store";
 import { buildModels } from "../src/providers/runtime";
 import { ProviderConfigStore } from "../src/providers/store";
 import { assembleServer } from "../src/server";
+import { openClientWebSocket } from "./helpers/ws-client";
 
 const configPath = process.env.ETA_SMOKE_CONFIG;
 const modelSelector = process.env.ETA_SMOKE_MODEL;
@@ -36,7 +37,7 @@ function connect(port: number): Promise<{
   close: () => void;
 }> {
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const socket = openClientWebSocket(`ws://127.0.0.1:${port}/ws`);
     const frames: ServerFrame[] = [];
     const pending = new Map<
       string,
@@ -44,9 +45,7 @@ function connect(port: number): Promise<{
     >();
     let nextId = 1;
     socket.addEventListener("message", (event) => {
-      const frame = JSON.parse(
-        String((event as MessageEvent).data),
-      ) as ServerFrame;
+      const frame = JSON.parse(String(event.data)) as ServerFrame;
       frames.push(frame);
       if (frame.type === "error") {
         for (const waiter of pending.values())
@@ -98,7 +97,7 @@ async function until(
   const started = Date.now();
   while (!predicate()) {
     if (Date.now() - started > timeoutMs) throw new Error("timed out");
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise<void>((resolve) => setTimeout(() => resolve(), 20));
   }
 }
 

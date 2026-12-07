@@ -1,6 +1,6 @@
 import type { WorkerReport, WorkerRequest } from "../src/search/protocol";
 import type { SyncTarget } from "../src/search/sync-loop";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { SuspectDamageError } from "../src/search/corruption";
 import { SyncLoop } from "../src/search/sync-loop";
 import { SearchIndexWriter } from "../src/search/writer";

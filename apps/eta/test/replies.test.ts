@@ -8,7 +8,7 @@ import type {
   ViewMessageRow,
 } from "@eta/client-contracts";
 import type { World } from "./support/world";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { Timeline } from "../src/conversations/timeline";
 import { holdNextDelivery, uploadNote } from "./support/briefing";
 import { until } from "./support/client";
@@ -350,22 +350,27 @@ describe("a message that arrives while the agent is answering", () => {
     const w = await world({ models });
     const { group } = await ada(w);
 
-    const one = await w.send(group.id, "first question");
-    await w.settled(group.id, one.replies[0]!.id, ["working"]);
-    const two = await w.send(group.id, "second question");
-    expect(two.joined).toEqual([]);
-    const queued = two.replies[0]!;
-    expect(queued.status).toBe("queued");
-    // It does not start while the session is busy.
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(w.row(group.id, queued.id)?.status).toBe("queued");
-    expect(requests).toHaveLength(1);
+    try {
+      const one = await w.send(group.id, "first question");
+      await w.settled(group.id, one.replies[0]!.id, ["working"]);
+      await until(() => requests.length === 1);
+      const two = await w.send(group.id, "second question");
+      expect(two.joined).toEqual([]);
+      const queued = two.replies[0]!;
+      expect(queued.status).toBe("queued");
+      // It does not start while the session is busy.
+      await new Promise<void>((resolve) => setTimeout(resolve, 50));
+      expect(w.row(group.id, queued.id)?.status).toBe("queued");
+      expect(requests).toHaveLength(1);
 
-    first.open();
-    await w.settled(group.id, one.replies[0]!.id);
-    const done = await w.settled(group.id, queued.id);
-    expect(done.text).toBe("answer 2");
-    expect(order[1]).toContain("second question");
+      first.open();
+      await w.settled(group.id, one.replies[0]!.id);
+      const done = await w.settled(group.id, queued.id);
+      expect(done.text).toBe("answer 2");
+      expect(order[1]).toContain("second question");
+    } finally {
+      first.open();
+    }
   });
 });
 
@@ -450,7 +455,7 @@ describe("stopping", () => {
     expect(waiting).toMatchObject({ status: "stopped", text: "" });
     await w.settled(group.id, one.replies[0]!.id);
     // The queued one was never given to the model.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
     expect(requests).toHaveLength(1);
   });
 

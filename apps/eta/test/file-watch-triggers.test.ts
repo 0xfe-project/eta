@@ -17,7 +17,7 @@ import type {
   TriggerCatalogItem,
   TriggerProviderStatus,
 } from "@eta/client-contracts";
-import type { FSWatcher } from "node:fs";
+import type { FSWatcher, ErrnoException } from "node:fs";
 import type { HostOptions } from "../src/host";
 import type {
   FileWatchEventPayload,
@@ -31,7 +31,7 @@ import { Buffer } from "node:buffer";
 import { EventEmitter } from "node:events";
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { openDatabase } from "../src/db";
 import { FileWatchTriggerProvider } from "../src/routines/file-watch-triggers";
 import {
@@ -454,7 +454,7 @@ describe("file-watch runtime detection, filtering, debounce, and fallback", () =
 
     // .git notifications do not trigger scans.
     listener("change", ".git/index");
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise<void>((r) => setTimeout(r, 100));
     expect(events).toHaveLength(1);
 
     // Watcher error degrades cleanly to polling fallback without throwing or failing.
@@ -466,7 +466,7 @@ describe("file-watch runtime detection, filtering, debounce, and fallback", () =
     await provider.stop();
     writeFileSync(target, "after-stop-write", "utf8");
     listener("change", "burst.txt");
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise<void>((r) => setTimeout(r, 100));
     expect(events).toHaveLength(1);
   });
 
@@ -479,9 +479,7 @@ describe("file-watch runtime detection, filtering, debounce, and fallback", () =
     const fakeWatch: FileWatchFn = (_path, opts) => {
       calls++;
       if (opts.recursive) {
-        const err = new Error(
-          "recursive watch unsupported",
-        ) as NodeJS.ErrnoException;
+        const err = new Error("recursive watch unsupported") as ErrnoException;
         err.code = "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM";
         throw err;
       }

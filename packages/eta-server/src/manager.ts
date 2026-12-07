@@ -85,6 +85,7 @@ export function registerSessionTools(
 }
 
 /** A session the manager has open. */
+
 export interface ManagedSession {
   meta: SessionMeta;
   session: OpenSession;
@@ -800,7 +801,7 @@ export class SessionManager {
       void this.sweepRuntimes();
     }, policy.everyMs);
     // The sweep alone keeps nothing alive.
-    this.sweepTimer.unref?.();
+    this.sweepTimer.unref();
   }
 
   /**

@@ -10,6 +10,7 @@
  * - `FAKE_ACP_SYSTEM_PROMPT=1`: it takes a system prompt.
  * - `FAKE_ACP_INIT_DELAY_MS`: how long `initialize` waits before it answers (none by default).
  */
+import { Buffer } from "node:buffer";
 import {
   appendFileSync,
   existsSync,
@@ -18,7 +19,6 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
-import { Readable, Writable } from "node:stream";
 import * as acp from "@agentclientprotocol/sdk";
 
 const { methods } = acp;
@@ -79,8 +79,9 @@ const systemPromptOf = (prompt: acp.SystemPrompt | null | undefined) =>
   null;
 
 const cancelled = new Set<string>();
-const sleep = async (ms: number) =>
-  await new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = async (ms: number): Promise<void> => {
+  await new Promise<void>((resolve) => setTimeout(() => resolve(), ms));
+};
 
 const app = acp
   .agent({ name: "fake-agent" })
@@ -513,10 +514,48 @@ const app = acp
   });
 
 log({ method: "started", caps, cwd: process.cwd() });
-const connection = app.connect(
-  acp.ndJsonStream(
-    Writable.toWeb(process.stdout) as WritableStream<Uint8Array>,
-    Readable.toWeb(process.stdin) as unknown as ReadableStream<Uint8Array>,
-  ),
-);
+const stdoutWeb = new WritableStream<Uint8Array>({
+  write: (chunk) =>
+    new Promise<void>((resolve, reject) => {
+      process.stdout.write(chunk, (error) => {
+        if (error != null) reject(error);
+        else resolve();
+      });
+    }),
+});
+
+const stdinWeb = new ReadableStream<Uint8Array>({
+  start: (controller) => {
+    if (process.versions.xmas !== undefined) {
+      void (async () => {
+        try {
+          for (;;) {
+            const line = await question("");
+            if (line === null) break;
+            controller.enqueue(Buffer.from(`${line}\n`));
+          }
+          controller.close();
+        } catch (error) {
+          controller.error(error);
+        }
+      })();
+      return;
+    }
+    process.stdin.on("data", (chunk: string | Uint8Array) => {
+      controller.enqueue(
+        typeof chunk === "string" ? Buffer.from(chunk) : chunk,
+      );
+    });
+    process.stdin.once("end", () => {
+      try {
+        controller.close();
+      } catch {
+        // Stream already closed.
+      }
+    });
+    process.stdin.once("error", (error: Error) => controller.error(error));
+  },
+});
+
+const connection = app.connect(acp.ndJsonStream(stdoutWeb, stdinWeb));
 void connection.closed.then(() => process.exit(0));

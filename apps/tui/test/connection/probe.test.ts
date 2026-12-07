@@ -1,37 +1,35 @@
 /** Probes against real hosts: one open on loopback, one behind the token gate. */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { checkAddress, probeToken, probeUp } from "../../src/connection/probe";
 import { baseUrl, closedPort, testHost } from "../support/host";
+import { startTestServer } from "../support/http-server";
 
 const TOKEN = "tok-0123456789abcdef";
 const TIMEOUT = 1_500;
 
 /** A loopback server that accepts connections and never answers. */
-function silentServer(): { url: string; stop: () => void } {
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    fetch: () => new Promise<Response>(() => undefined),
-  });
+async function silentServer(): Promise<{
+  url: string;
+  stop: () => Promise<void>;
+}> {
+  const server = await startTestServer(
+    () => new Promise<Response>(() => undefined),
+  );
   return {
     url: `http://127.0.0.1:${server.port}`,
-    stop: () => void server.stop(true),
+    stop: () => server.stop(true),
   };
 }
 
 /** A loopback server that answers every path with one status and body. */
-function fixedServer(
+async function fixedServer(
   status: number,
   body: string,
-): { url: string; stop: () => void } {
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    fetch: () => new Response(body, { status }),
-  });
+): Promise<{ url: string; stop: () => Promise<void> }> {
+  const server = await startTestServer(() => new Response(body, { status }));
   return {
     url: `http://127.0.0.1:${server.port}`,
-    stop: () => void server.stop(true),
+    stop: () => server.stop(true),
   };
 }
 
@@ -44,25 +42,25 @@ describe("probeUp", () => {
   });
 
   it("is false for a 200 that does not say ok, and for an ok that is not 200", async () => {
-    const wrongBody = fixedServer(200, "hello");
-    const wrongStatus = fixedServer(503, "ok");
+    const wrongBody = await fixedServer(200, "hello");
+    const wrongStatus = await fixedServer(503, "ok");
     try {
       expect(await probeUp(wrongBody.url, TIMEOUT)).toBe(false);
       expect(await probeUp(wrongStatus.url, TIMEOUT)).toBe(false);
     } finally {
-      wrongBody.stop();
-      wrongStatus.stop();
+      await wrongBody.stop();
+      await wrongStatus.stop();
     }
   });
 
   it("gives up after its timeout on a server that never answers", async () => {
-    const silent = silentServer();
+    const silent = await silentServer();
     try {
       const started = Date.now();
       expect(await probeUp(silent.url, 200)).toBe(false);
       expect(Date.now() - started).toBeLessThan(3_000);
     } finally {
-      silent.stop();
+      await silent.stop();
     }
   });
 });
@@ -76,24 +74,21 @@ describe("probeToken", () => {
         TIMEOUT,
       ),
     ).toBe("unreachable");
-    const silent = silentServer();
+    const silent = await silentServer();
     try {
       expect(await probeToken(silent.url, undefined, 200)).toBe("unreachable");
     } finally {
-      silent.stop();
+      await silent.stop();
     }
   });
 
   it("passes on any status other than 401", async () => {
     for (const status of [200, 403, 404, 500]) {
-      const server = fixedServer(status, "x");
+      const server = await fixedServer(status, "x");
       try {
-        expect(
-          await probeToken(server.url, undefined, TIMEOUT),
-          String(status),
-        ).toBe("pass");
+        expect(await probeToken(server.url, undefined, TIMEOUT)).toBe("pass");
       } finally {
-        server.stop();
+        await server.stop();
       }
     }
   });

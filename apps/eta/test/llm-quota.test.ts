@@ -1,12 +1,13 @@
 import type { CpaClient } from "@cpajs/cpa-lite/client";
 import type { Connection } from "../src/llm/state";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "xmas:test";
 import { Codex } from "../src/llm/codex";
 import { Gateway } from "../src/llm/gateway";
 import { Gemini } from "../src/llm/gemini";
 import { LlmError } from "../src/llm/problems";
 import { selectSourceQuota } from "../src/llm/source-quota";
 import { XAI } from "../src/llm/xai";
+import { waitFor } from "./support/wait-for";
 
 const account: Connection = {
   id: "account",
@@ -121,7 +122,7 @@ describe("monthly summaries", () => {
     phase = 1;
     const first = read();
     const second = read();
-    await vi.waitFor(() => expect(usage).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(usage).toHaveBeenCalledTimes(4));
     paused.resolve();
     expect(await first).toEqual(await second);
     expect(usage).toHaveBeenCalledTimes(4);

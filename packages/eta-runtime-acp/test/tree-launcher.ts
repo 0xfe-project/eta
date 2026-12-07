@@ -11,7 +11,6 @@ import "./fake-agent";
 
 const holder = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
   stdio: "ignore",
-  detached: true,
 });
 writeFileSync(
   join(process.env.FAKE_ACP_DIR ?? process.cwd(), "holder.pid"),

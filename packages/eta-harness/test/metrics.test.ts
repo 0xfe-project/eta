@@ -10,7 +10,7 @@
 import type { Usage } from "@earendil-works/pi-ai";
 import { Kernel, kernelEmit, Runner } from "@eta/core";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import { MetricsService } from "../src/index";
 
 const userMsg = (text: string) => ({

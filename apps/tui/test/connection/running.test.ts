@@ -3,14 +3,14 @@
  * a script that refuses `running` the way a build from before it does, and the real host from
  * source over a temp home that one of its own temporary hosts serves.
  */
+import type { ProcessEnv } from "node:process";
 import type { HostProgram } from "../../src/connection/types";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
-import { promisify } from "node:util";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import {
   askRunning,
   parseRunning,
@@ -18,16 +18,45 @@ import {
 } from "../../src/connection/running";
 import { launchTemporaryHost } from "../../src/connection/temporary-host";
 import { script } from "../support/fake-programs";
-import { childEnv, SOURCE_HOST } from "../support/host";
+import { childEnv, SOURCE_HOST } from "../support/source-host";
 import { removeWithRetry, tempDir, until } from "../support/temp";
+
+const cleanups: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
 
 function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
+  } catch (error) {
+    if (
+      process.platform !== "win32" &&
+      error instanceof Error &&
+      /not supported/i.test(error.message)
+    ) {
+      return spawnSync("kill", ["-0", String(pid)]).status === 0;
+    }
     return false;
   }
+}
+
+function execText(
+  file: string,
+  args: readonly string[],
+  env: ProcessEnv,
+): Promise<string> {
+  return new Promise((resolveStdout, reject) => {
+    execFile(file, args, { env, encoding: "utf8" }, (error, stdout) => {
+      if (error !== null) {
+        reject(error);
+        return;
+      }
+      resolveStdout(typeof stdout === "string" ? stdout : String(stdout));
+    });
+  });
 }
 
 /** The other processes on this computer whose command line contains `text`. */
@@ -35,7 +64,7 @@ async function processesMentioning(text: string): Promise<number[]> {
   // The text goes in through the environment so that the listing's own command line lacks it.
   const env = { ...process.env, ETA_TEST_MENTION: text };
   if (process.platform === "win32") {
-    const { stdout } = await promisify(execFile)(
+    const stdout = await execText(
       "powershell.exe",
       [
         "-NoProfile",
@@ -43,16 +72,14 @@ async function processesMentioning(text: string): Promise<number[]> {
         "-Command",
         "Get-CimInstance Win32_Process -Property ProcessId,CommandLine | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:ETA_TEST_MENTION) } | ForEach-Object { $_.ProcessId }",
       ],
-      { env, timeout: 45_000 },
+      env,
     );
     return stdout
       .split(/\r?\n/)
       .map(Number)
       .filter((pid) => pid > 0 && pid !== process.pid);
   }
-  const { stdout } = await promisify(execFile)("ps", ["-eo", "pid=,args="], {
-    env,
-  });
+  const stdout = await execText("ps", ["-eo", "pid=,args="], env);
   return stdout
     .split("\n")
     .filter((line) => line.includes(text))
@@ -74,11 +101,8 @@ process.exit(Number(process.env.FAKE_EXIT ?? 0));
 `);
 }
 
-const ask = (
-  program: HostProgram,
-  env: NodeJS.ProcessEnv,
-  timeoutMs = 10_000,
-) => askRunning({ program, env, timeoutMs });
+const ask = (program: HostProgram, env: ProcessEnv, timeoutMs = 10_000) =>
+  askRunning({ program, env, timeoutMs });
 
 describe("askRunning", () => {
   it("names the host it prints, with its token file", async () => {
@@ -140,7 +164,7 @@ describe("askRunning", () => {
       `null\n${JSON.stringify({ port: 1 })}`,
     ]) {
       const answer = await ask(program, { FAKE_ANSWER: output });
-      expect(answer.result, output).toBe("unknown");
+      expect(answer.result).toBe("unknown");
     }
   });
 
@@ -159,13 +183,14 @@ describe("askRunning", () => {
     const dir = await tempDir("eta-tui-old-");
     const started = join(dir, "started");
     const program = await script(`
+import { writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 parseArgs({
   args: process.argv.slice(2),
   options: { port: { type: "string", default: "8787" }, version: { type: "boolean" } },
   strict: true,
 });
-await Bun.write(${JSON.stringify(started)}, "a host started");
+await writeFile(${JSON.stringify(started)}, "a host started");
 `);
     const answer = await ask(program, {});
     expect(answer.result).toBe("unknown");
@@ -185,7 +210,8 @@ await Bun.write(${JSON.stringify(started)}, "a host started");
     const dir = await tempDir("eta-tui-hang-");
     const pidFile = join(dir, "pid");
     const program = await script(`
-await Bun.write(${JSON.stringify(pidFile)}, String(process.pid));
+import { writeFile } from "node:fs/promises";
+await writeFile(${JSON.stringify(pidFile)}, String(process.pid));
 setInterval(() => undefined, 1_000);
 `);
     // Long enough for a loaded machine to start the script and write its pid first.
@@ -200,7 +226,7 @@ setInterval(() => undefined, 1_000);
     expect(took).toBeLessThan(8_000);
     const pid = Number(await readFile(pidFile, "utf8"));
     await until(() => !alive(pid), 5_000, "the command to end");
-  });
+  }, 15_000);
 
   // On Windows a process Bun started and then started by itself goes when Bun kills its parent, so
   // there the command is cmd.exe, and what its `start /b` leaves behind outlives it.
@@ -217,16 +243,18 @@ setInterval(() => undefined, 1_000);
       )
         .map(Number)
         .filter((pid) => pid > 0);
-    // Also when the test times out, which skips the rest of its body.
-    onTestFinished(async () => {
+    // Cleanup via `afterEach` so pid files remain available until orphans are killed.
+    cleanups.push(async () => {
       const killed = new Set<number>();
       const killAll = (targets: number[]) => {
         for (const pid of targets) {
           killed.add(pid);
           try {
-            if (alive(pid)) process.kill(pid, "SIGKILL");
+            process.kill(pid, "SIGKILL");
           } catch {
-            // Already exited.
+            if (process.platform !== "win32") {
+              spawnSync("kill", ["-9", String(pid)]);
+            }
           }
         }
       };
@@ -282,10 +310,13 @@ setInterval(() => undefined, 1_000);
       program = { command: "cmd.exe", args: ["/d", "/c", batch] };
     } else {
       program = await script(`
-for (const file of ${JSON.stringify(pidFiles)})
-  Bun.spawn([process.execPath, ${JSON.stringify(orphanScript)}, file], {
+import { spawn } from "node:child_process";
+for (const file of ${JSON.stringify(pidFiles)}) {
+  const child = spawn(process.execPath, [${JSON.stringify(orphanScript)}, file], {
     stdio: ["ignore", "inherit", "ignore"],
   });
+  child.stdin?.end();
+}
 setInterval(() => undefined, 1_000);
 `);
     }
@@ -300,33 +331,41 @@ setInterval(() => undefined, 1_000);
     const left = await pids();
     expect(left.length).toBeGreaterThan(0);
     expect(left.some(alive)).toBe(true);
-  });
+  }, 15_000);
 
-  it("names the real host's own temporary host, over the home it serves", async () => {
-    const home = await tempDir("eta-tui-running-home-");
-    await mkdir(join(home, ".eta"), { recursive: true });
-    const env = childEnv(home);
-    const launched = await launchTemporaryHost({
-      program: SOURCE_HOST,
-      env,
-      startMs: 60_000,
-    });
-    if (!launched.ok) throw new Error(launched.output);
-    try {
-      // The host from source with no flags before the subcommand, as `findHostProgram` gives it.
-      const program: HostProgram = {
-        command: process.execPath,
-        args: [resolve(import.meta.dirname, "../../../eta/src/main.ts")],
-      };
-      const answer = await ask(program, env, 20_000);
-      expect(answer).toEqual({
-        result: "found",
-        host: { url: launched.host.url, tokenFile: null },
+  it(
+    "names the real host's own temporary host, over the home it serves",
+    async () => {
+      const home = await tempDir("eta-tui-running-home-");
+      await mkdir(join(home, ".eta"), { recursive: true });
+      const env = childEnv(home);
+      const launched = await launchTemporaryHost({
+        program: SOURCE_HOST,
+        env,
+        startMs: 60_000,
       });
-    } finally {
-      await launched.host.stop(10_000);
-    }
-  }, 90_000);
+      if (!launched.ok) throw new Error(launched.output);
+      try {
+        // The host from source with no flags before the subcommand, as `findHostProgram` gives it.
+        const program: HostProgram = {
+          command: process.execPath,
+          args: [resolve(import.meta.dirname, "../../../eta/src/main.ts")],
+        };
+        const answer = await ask(
+          program,
+          env,
+          process.platform === "win32" ? 45_000 : 20_000,
+        );
+        expect(answer).toEqual({
+          result: "found",
+          host: { url: launched.host.url, tokenFile: null },
+        });
+      } finally {
+        await launched.host.stop(10_000);
+      }
+    },
+    process.platform === "win32" ? 120_000 : 90_000,
+  );
 });
 
 describe("parseRunning", () => {

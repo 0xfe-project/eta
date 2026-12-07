@@ -24,6 +24,7 @@
 import type { ArtifactViewer } from "@eta/client-contracts";
 import type { ArtifactService } from "./service";
 import type { VersionRecord } from "./store";
+import { readFile } from "node:fs/promises";
 import { withPrintListener } from "./print";
 
 const SANDBOX =
@@ -58,9 +59,13 @@ function seal(response: Response, cache: string): Response {
   return response;
 }
 
-function zipResponse(path: string, title: string, version: number): Response {
+async function zipResponse(
+  path: string,
+  title: string,
+  version: number,
+): Promise<Response> {
   const name = `${title}-v${version}.zip`;
-  return new Response(Bun.file(path), {
+  return new Response(await readFile(path), {
     headers: {
       "content-type": "application/zip",
       // A header is ASCII: a title with other letters goes in `filename*`, with a plain fallback.
@@ -203,7 +208,7 @@ export function createArtifactRoutes(
         );
       }
       if (rest.length === 1 && rest[0] === "archive.zip") {
-        return zipResponse(
+        return await zipResponse(
           artifacts.archiveOf(opened.version),
           opened.artifact.title,
           opened.version.number,
@@ -219,7 +224,7 @@ export function createArtifactRoutes(
         ? artifacts.versionOf(key, Number(parts[3]))
         : undefined;
     if (found === undefined) return notFound();
-    return zipResponse(
+    return await zipResponse(
       artifacts.archiveOf(found.version),
       found.artifact.title,
       found.version.number,

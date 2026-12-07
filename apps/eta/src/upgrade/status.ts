@@ -15,9 +15,16 @@ import type {
   UpgradeState,
   UpgradeStatusView,
 } from "@eta/client-contracts";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+  chmodSync,
+} from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
+import { sleepSync } from "../timers";
 
 /** The worker gets this long to start and say its pid. */
 const START_GRACE_MS = 30_000;
@@ -38,7 +45,8 @@ function write(dataDir: string, status: StoredStatus): void {
   mkdirSync(dataDir, { recursive: true });
   const path = statusPath(dataDir);
   const part = `${path}.${process.pid}.part`;
-  writeFileSync(part, JSON.stringify(status), { mode: 0o600 });
+  writeFileSync(part, JSON.stringify(status));
+  chmodSync(part, 0o600);
   for (let tries = 1; ; tries += 1) {
     try {
       renameSync(part, path);
@@ -46,7 +54,7 @@ function write(dataDir: string, status: StoredStatus): void {
     } catch (error) {
       // On Windows a reader in that instant refuses the rename: the page and the command poll this.
       if (process.platform !== "win32" || tries === RENAME_TRIES) throw error;
-      Bun.sleepSync(RENAME_RETRY_MS);
+      sleepSync(RENAME_RETRY_MS);
     }
   }
 }

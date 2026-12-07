@@ -2,11 +2,24 @@
  * The app as its host's service, with a script standing in for the host: it prints a summary
  * line, answers `/up` on the port it was given, and writes down what it was started with.
  */
+import type { ProcessEnv } from "node:process";
 import type { ServiceServer } from "../service";
-import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   afterAll,
   afterEach,
@@ -15,7 +28,7 @@ import {
   describe,
   expect,
   it,
-} from "vitest";
+} from "xmas:test";
 import {
   LocalHost,
   SERVICE_ENV,
@@ -30,27 +43,39 @@ let jobDir: string | undefined;
 let jobExe: string | undefined;
 
 const FAKE_HOST = String.raw`
-const { createServer } = require("node:net");
+import type { AddressInfo } from "node:net";
+import { writeFile } from "node:fs/promises";
+import { createServer as createHttpServer } from "node:http";
+import { createServer as createNetServer } from "node:net";
+import process from "node:process";
+
 const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
-const server = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response("ok") });
-await Bun.write(process.env.STARTS + "/" + Date.now() + "-" + process.pid, JSON.stringify({
+const server = createHttpServer((_req, res) => {
+  res.writeHead(200).end("ok");
+});
+await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+const bound = (server.address() as AddressInfo).port;
+await writeFile(process.env.STARTS + "/" + Date.now() + "-" + process.pid, JSON.stringify({
   service: process.env.ETA_DESKTOP_SERVICE ?? null,
   hasToken: (process.env.ETA_DESKTOP_SERVICE_TOKEN ?? "") !== "",
 }));
-const stop = () => { server.stop(true); process.exit(0); };
+const stop = () => {
+  server.closeAllConnections();
+  server.close(() => process.exit(0));
+};
 process.on("SIGTERM", stop);
 if (process.env.ETA_STOP_PIPE) {
-  const pipe = createServer((conn) => {
+  const pipe = createNetServer((conn) => {
     conn.once("data", () => {
       pipe.close();
       stop();
     });
   });
   pipe.listen(process.env.ETA_STOP_PIPE, () => {
-    console.log(JSON.stringify({ port: server.port }));
+    process.stdout.write(JSON.stringify({ port: bound }) + "\n");
   });
 } else {
-  console.log(JSON.stringify({ port: server.port }));
+  process.stdout.write(JSON.stringify({ port: bound }) + "\n");
 }
 setInterval(() => {}, 1000);
 `;
@@ -58,7 +83,9 @@ setInterval(() => {}, 1000);
 /** A job that writes its argv and environment where the test can read them, then waits. */
 const FAKE_JOB = String.raw`
 import { renameSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
+import process from "node:process";
 const out = process.env.JOB_OUT ?? "";
 const payload = JSON.stringify({
   argv: process.argv.slice(2),
@@ -67,7 +94,7 @@ const payload = JSON.stringify({
 });
 // Whole or not there: the test reads the file as soon as it exists.
 const write = async () => {
-  await Bun.write(out + ".part", payload);
+  await writeFile(out + ".part", payload);
   renameSync(out + ".part", out);
 };
 process.on("SIGTERM", () => process.exit(130));
@@ -85,20 +112,40 @@ if (process.env.ETA_STOP_PIPE) {
 setInterval(() => {}, 1000);
 `;
 
+async function removeWithRetry(target: string): Promise<void> {
+  const retryable = new Set(["EBUSY", "EPERM", "ENOTEMPTY"]);
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rm(target, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (
+        process.platform !== "win32" ||
+        !code ||
+        !retryable.has(code) ||
+        attempt >= 20
+      ) {
+        throw error;
+      }
+      await sleep(100);
+    }
+  }
+}
+
 beforeAll(async () => {
   if (process.platform !== "win32") return;
   jobDir = await mkdtemp(join(tmpdir(), "eta-service-job-"));
   const src = join(jobDir, "job.ts");
   jobExe = join(jobDir, "eta-host.exe");
   await writeFile(src, FAKE_JOB);
-  const built = Bun.spawnSync(
-    [process.execPath, "build", "--compile", src, "--outfile", jobExe],
-    { stdout: "pipe", stderr: "pipe" },
+  const built = spawnSync(
+    "bun",
+    ["build", "--compile", src, "--outfile", jobExe],
+    { encoding: "utf8" },
   );
-  if (built.exitCode !== 0) {
-    throw new Error(
-      `failed to compile Windows fake job: ${built.stderr.toString()}`,
-    );
+  if (built.status !== 0) {
+    throw new Error(`failed to compile Windows fake job: ${built.stderr}`);
   }
 }, 60_000);
 
@@ -109,22 +156,12 @@ afterEach(async () => {
   server?.close();
   await host?.stop();
   [host, server] = [undefined, undefined];
-  await rm(dir, {
-    recursive: true,
-    force: true,
-    maxRetries: 20,
-    retryDelay: 100,
-  });
+  await removeWithRetry(dir);
 });
 
 afterAll(async () => {
   if (jobDir) {
-    await rm(jobDir, {
-      recursive: true,
-      force: true,
-      maxRetries: 20,
-      retryDelay: 100,
-    });
+    await removeWithRetry(jobDir);
   }
 });
 
@@ -132,15 +169,16 @@ async function setUp() {
   const fake = join(dir, "host.ts");
   const starts = join(dir, "starts");
   await writeFile(fake, FAKE_HOST);
-  const env: NodeJS.ProcessEnv = { ...process.env, STARTS: starts };
-  await Bun.write(join(starts, ".keep"), "");
+  const env: ProcessEnv = { ...process.env, STARTS: starts };
+  await mkdir(starts, { recursive: true });
+  await writeFile(join(starts, ".keep"), "");
   host = new LocalHost({
     command: [process.execPath, fake],
     cwd: dir,
     env,
     summary: join(dir, "summary"),
   });
-  // The job's program is the host's file; on POSIX a script bun runs, on Windows a compiled exe.
+  // The job's program is the host's file; on POSIX a script bun/xmas runs, on Windows a compiled exe.
   let program: string;
   if (process.platform === "win32") {
     program = join(dir, "eta-host.exe");
@@ -149,14 +187,12 @@ async function setUp() {
     program = join(dir, "eta-host");
     await writeFile(
       program,
-      `#!/bin/sh\nexec ${process.execPath} ${join(dir, "job.ts")} "$@"\n`,
-      {
-        mode: 0o755,
-      },
+      `#!/bin/sh\nexec "${process.execPath}" "${join(dir, "job.ts")}" "$@"\n`,
     );
+    await chmod(program, 0o755);
     await writeFile(join(dir, "job.ts"), FAKE_JOB);
   }
-  server = startServiceServer({ host, program, dir, env });
+  server = await startServiceServer({ host, program, dir, env });
   Object.assign(env, server.env);
   await host.spawn();
   const port = await host.ready();
@@ -186,14 +222,16 @@ const until = async (ready: () => Promise<boolean>, ms = 10_000) => {
   const deadline = Date.now() + ms;
   while (!(await ready())) {
     if (Date.now() > deadline) throw new Error("timed out");
-    await Bun.sleep(50);
+    await sleep(50);
   }
 };
 
 describe("the app as the host's service", () => {
   it("tells the host where to find it, and only with the token", async () => {
     const { env, program, starts } = await setUp();
-    const [first] = await Array.fromAsync(new Bun.Glob("*-*").scan(starts));
+    const [first] = (await readdir(starts)).filter((entry) =>
+      entry.includes("-"),
+    );
     const told = JSON.parse(
       await readFile(join(starts, first ?? ""), "utf8"),
     ) as {
@@ -243,7 +281,9 @@ describe("the app as the host's service", () => {
 
   it("says a host that exited by itself crashed", async () => {
     const { env, starts } = await setUp();
-    const [name] = await Array.fromAsync(new Bun.Glob("*-*").scan(starts));
+    const [name] = (await readdir(starts)).filter((entry) =>
+      entry.includes("-"),
+    );
     // The fake host's file is named <time>-<pid>.
     process.kill(Number(name?.split("-")[1]), "SIGKILL");
     await until(async () => {
@@ -263,7 +303,7 @@ describe("the app as the host's service", () => {
       env: { PASSED: "yes", JOB_OUT: out },
     });
     expect(answer.status).toBe(200);
-    await until(() => Bun.file(out).exists());
+    await until(async () => existsSync(out));
     const job = JSON.parse(await readFile(out, "utf8")) as Record<
       string,
       unknown
@@ -299,11 +339,19 @@ describe("the app as the host's service", () => {
 describe("a host whose migrations run", () => {
   /** A host that says its migrations run, and is ready `after` ms later. */
   const migrating = (after: number) => String.raw`
+import type { AddressInfo } from "node:net";
+import { createServer } from "node:http";
+import process from "node:process";
+import { setTimeout as sleep } from "node:timers/promises";
+
 const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
 console.log(JSON.stringify({ phase: "migrating" }));
-await Bun.sleep(${after});
-const server = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response("ok") });
-console.log(JSON.stringify({ port: server.port }));
+await sleep(${after});
+const server = createServer((_req, res) => {
+  res.writeHead(200).end("ok");
+});
+await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+console.log(JSON.stringify({ port: (server.address() as AddressInfo).port }));
 process.on("SIGTERM", () => process.exit(0));
 setInterval(() => {}, 1000);
 `;
@@ -318,7 +366,7 @@ setInterval(() => {}, 1000);
       env: process.env,
       summary: join(dir, "summary"),
       onMigrating: () => (told += 1),
-      readyMs: 200,
+      readyMs: process.platform === "win32" ? 1500 : 200,
       migratingMs,
     });
     await host.spawn();
@@ -326,7 +374,10 @@ setInterval(() => {}, 1000);
   }
 
   it("is waited for past the usual time, and says so", async () => {
-    const { told } = await start(800, 10_000);
+    const { told } = await start(
+      process.platform === "win32" ? 2500 : 800,
+      10_000,
+    );
     expect(await host!.ready()).toBeGreaterThan(0);
     expect(told()).toBe(1);
   });

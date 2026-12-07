@@ -3,9 +3,12 @@
  * paths that hold spaces and quotes, in the machine's own shell.
  */
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { hostProgram } from "../src/program";
 
 const AWKWARD = "/tmp/Jo Ann's data/eta-host main.ts";
@@ -43,7 +46,7 @@ describe("the command to paste", () => {
     },
   );
 
-  it.runIf(process.platform === "win32")(
+  it.skipIf(process.platform !== "win32")(
     "runs in PowerShell with its words as they are",
     () => {
       const program = hostProgram({
@@ -53,13 +56,11 @@ describe("the command to paste", () => {
         home: "C:\\Users\\me",
         ownHome: "C:\\Users\\me",
       });
+      const script = join(mkdtempSync(join(tmpdir(), "eta-program-")), "a.mjs");
+      writeFileSync(script, "console.log(process.argv.slice(2).join('|'))");
       const ran = spawnSync(
         "powershell",
-        [
-          "-NoProfile",
-          "-Command",
-          `${program} -e "console.log(Bun.argv.slice(1).join('|'))" "it's" 'a b'`,
-        ],
+        ["-NoProfile", "-Command", `${program} '${script}' "it's" 'a b'`],
         { encoding: "utf8" },
       );
       expect(ran.stdout.trim()).toBe("it's|a b");
@@ -72,17 +73,15 @@ describe("the command to paste", () => {
       const program = fileURLToPath(
         new URL("../src/program.ts", import.meta.url),
       );
-      const said = spawnSync(
-        process.execPath,
-        [
-          "-e",
-          `import { hostProgram } from ${JSON.stringify(program)}; console.log(hostProgram());`,
-        ],
-        {
-          encoding: "utf8",
-          env: { ...process.env, HOME: "/tmp/eta-other-home" },
-        },
+      const script = join(mkdtempSync(join(tmpdir(), "eta-program-")), "a.ts");
+      writeFileSync(
+        script,
+        `import { hostProgram } from ${JSON.stringify(program)}; console.log(hostProgram());`,
       );
+      const said = spawnSync(process.execPath, [script], {
+        encoding: "utf8",
+        env: { ...process.env, HOME: "/tmp/eta-other-home" },
+      });
       expect(said.stdout.trim()).toMatch(/^HOME=\/tmp\/eta-other-home /);
     },
   );

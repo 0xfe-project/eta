@@ -50,7 +50,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
-import { Database } from "bun:sqlite";
+import { Database } from "./sqlite";
 import { connect, until } from "../../apps/eta/test/support/client";
 import { hasPrereleaseSwitch } from "./button";
 import {
@@ -165,7 +165,7 @@ async function waitFor(
   check: () => boolean | Promise<boolean>,
   seconds = 60,
 ): Promise<boolean> {
-  for (const until = Date.now() + seconds * 1000; Date.now() < until; ) {
+  for (const until = Date.now() + seconds * 1000; Date.now() < until;) {
     if (await check()) return true;
     await sleep(250);
   }

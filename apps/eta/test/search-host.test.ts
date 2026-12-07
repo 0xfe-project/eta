@@ -3,8 +3,8 @@ import type { World } from "./support/world";
 import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { Database } from "bun:sqlite";
-import { describe, expect, it } from "vitest";
+import { Database } from "xmas:sqlite";
+import { describe, expect, it } from "xmas:test";
 import { Timeline } from "../src/conversations/timeline";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
@@ -15,24 +15,55 @@ import {
 } from "./support/search-world";
 import { world } from "./support/world";
 
-function indexedRows(dataDir: string): number {
+function readIndexTable<T>(
+  dataDir: string,
+  tableName: string,
+  fallback: T,
+  read: (index: Database) => T,
+): T {
   const path = join(dataDir, "search.sqlite");
-  if (!existsSync(path)) return 0;
+  if (!existsSync(path)) return fallback;
   const index = new Database(path, { readonly: true });
   try {
     index.run("PRAGMA busy_timeout = 5000");
     const table = index
-      .query<{ n: number }, []>(
-        "SELECT count(*) AS n FROM sqlite_master WHERE name = 'doc'",
+      .query<{ n: number }, [string]>(
+        "SELECT count(*) AS n FROM sqlite_master WHERE name = ?",
       )
-      .get();
-    if (table?.n !== 1) return 0;
-    return index
-      .query<{ n: number }, []>("SELECT count(*) AS n FROM doc WHERE state = 2")
-      .get()!.n;
+      .get(tableName);
+    if (table?.n !== 1) return fallback;
+    return read(index);
   } finally {
     index.close();
   }
+}
+
+function indexedRows(dataDir: string): number {
+  return readIndexTable(
+    dataDir,
+    "doc",
+    0,
+    (index) =>
+      index
+        .query<{ n: number }, []>(
+          "SELECT count(*) AS n FROM doc WHERE state = 2",
+        )
+        .get()!.n,
+  );
+}
+
+function indexBuilt(dataDir: string): boolean {
+  return readIndexTable(
+    dataDir,
+    "meta",
+    false,
+    (index) =>
+      index
+        .query<{ value: string }, []>(
+          "SELECT value FROM meta WHERE key = 'built'",
+        )
+        .get()?.value === "1",
+  );
 }
 
 async function walSettled(indexPath: string): Promise<void> {
@@ -40,8 +71,13 @@ async function walSettled(indexPath: string): Promise<void> {
   try {
     await until(() => {
       const outcome = settleWal(indexPath);
-      left = outcome.left;
-      return outcome.settled;
+      const shmPresent = existsSync(`${indexPath}-shm`);
+      left = outcome.settled
+        ? shmPresent
+          ? "shm still present"
+          : ""
+        : outcome.left;
+      return outcome.settled && !shmPresent;
     });
   } catch (error) {
     throw new Error(`the index's WAL was not emptied: ${left}`, {
@@ -196,7 +232,7 @@ describe("a damaged index in a running host", () => {
         });
     })();
     await w.send(group.id, "a message that starts the first sync");
-    await until(() => indexedRows(dataDir) >= 1500);
+    await until(() => indexBuilt(dataDir) && indexedRows(dataDir) >= 1500);
     await walSettled(indexPath);
 
     scrambleIndexCells(indexPath, indexPagesNamed(indexPath, ["f_data"])[12]!);

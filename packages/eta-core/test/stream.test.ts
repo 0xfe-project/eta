@@ -9,7 +9,7 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "xmas:test";
 import { Kernel, kernelOn, Runner } from "../src/index";
 import { consumeInterruptibleStream } from "../src/kernel/assistant";
 

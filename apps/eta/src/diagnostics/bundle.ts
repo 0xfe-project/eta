@@ -9,13 +9,14 @@
  * in it: the database, conversations, files, `config.json`'s values, keys and tokens. The home
  * directory is written `~`, so the user's name is not.
  */
+import type { Platform } from "node:process";
 import type { LogEntry } from "@eta/client-contracts";
 import type { DiagnosticsStore } from "./store";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { Database } from "bun:sqlite";
+import { Database } from "xmas:sqlite";
 import { listBackups } from "../backups";
 import { spaceOf } from "../data-plugin";
 import { markOf, readMarkFile } from "../database-mark";
@@ -36,7 +37,7 @@ export interface BundleInput {
   now?: number;
   /** Where macOS keeps crash reports; for a test. */
   crashReports?: string;
-  platform?: NodeJS.Platform;
+  platform?: Platform;
 }
 
 /** The migrations the database has, and when it last passed its check; read apart from the host. */
@@ -119,7 +120,7 @@ export async function diagnosticBundle(
   const { dataDir, store, about } = input;
   const now = input.now ?? Date.now();
   const entries: LogEntry[] = [];
-  for (let before: number | undefined; entries.length < MAX_ENTRIES; ) {
+  for (let before: number | undefined; entries.length < MAX_ENTRIES;) {
     const page = store.logs({
       limit: 200,
       ...(before === undefined ? {} : { before }),

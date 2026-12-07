@@ -8,7 +8,7 @@
  */
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import { MODEL_SOURCES } from "@eta/client-contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { checkOf, listProviderModels } from "../src/providers/discovery";
 import {
   MODELS_DEV_URL,
@@ -16,6 +16,7 @@ import {
   publicModelMetadata,
 } from "../src/providers/metadata";
 import { buildModels } from "../src/providers/runtime";
+import { startHttpEndpoint } from "./helpers/http-server";
 
 const GATEWAY = MODEL_SOURCES.eta.baseUrl;
 const KEY = "sk-eta-test";
@@ -221,41 +222,37 @@ describe("talking to Eta Token Plan", () => {
         model: "claude-sonnet-5",
         choices: [{ index: 0, delta, finish_reason: finish }],
       })}\n\n`;
-    const gateway = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      async fetch(request) {
-        authorizations.push(request.headers.get("authorization"));
-        const body = (await request.json()) as Record<string, unknown>;
-        bodies.push(body);
-        const toolTurn = bodies.length === 1;
-        const events = toolTurn
-          ? [
-              chunk({ role: "assistant", content: "" }),
-              chunk({
-                tool_calls: [
-                  {
-                    index: 0,
-                    id: "call_1",
-                    type: "function",
-                    function: { name: "read", arguments: '{"path":' },
-                  },
-                ],
-              }),
-              chunk({
-                tool_calls: [{ index: 0, function: { arguments: '"a.txt"}' } }],
-              }),
-              chunk({}, "tool_calls"),
-            ]
-          : [
-              chunk({ role: "assistant", content: "It says " }),
-              chunk({ content: "hello." }),
-              chunk({}, "stop"),
-            ];
-        return new Response(`${events.join("")}data: [DONE]\n\n`, {
-          headers: { "content-type": "text/event-stream" },
-        });
-      },
+    const gateway = await startHttpEndpoint(async (request) => {
+      authorizations.push(request.headers.get("authorization"));
+      const body = (await request.json()) as Record<string, unknown>;
+      bodies.push(body);
+      const toolTurn = bodies.length === 1;
+      const events = toolTurn
+        ? [
+            chunk({ role: "assistant", content: "" }),
+            chunk({
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "call_1",
+                  type: "function",
+                  function: { name: "read", arguments: '{"path":' },
+                },
+              ],
+            }),
+            chunk({
+              tool_calls: [{ index: 0, function: { arguments: '"a.txt"}' } }],
+            }),
+            chunk({}, "tool_calls"),
+          ]
+        : [
+            chunk({ role: "assistant", content: "It says " }),
+            chunk({ content: "hello." }),
+            chunk({}, "stop"),
+          ];
+      return new Response(`${events.join("")}data: [DONE]\n\n`, {
+        headers: { "content-type": "text/event-stream" },
+      });
     });
     try {
       const { models } = await buildModels([

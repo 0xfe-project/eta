@@ -1,3 +1,4 @@
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Buffer } from "node:buffer";
 /**
@@ -7,14 +8,14 @@ import { Buffer } from "node:buffer";
  * network.
  */
 import http from "node:http";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import { IconCache } from "../src/plugins/icon-cache";
 import { Logos } from "../src/plugins/logo";
 
 const MAX_ICON_BYTES = 16 * 1024;
 const REPO = "https://github.com/cursor/plugins.git";
-const servers: http.Server[] = [];
+const servers: Server[] = [];
 afterEach(() => {
   for (const server of servers.splice(0)) server.close();
 });
@@ -22,17 +23,18 @@ afterEach(() => {
 /** An ico of pictures `[side, payload bytes]`; the payloads are filler, a cut never reads them. */
 function ico(pictures: [number, number][]): Buffer {
   const head = Buffer.alloc(6 + 16 * pictures.length);
-  head.writeUInt16LE(1, 2);
-  head.writeUInt16LE(pictures.length, 4);
+  const view = new DataView(head.buffer, head.byteOffset, head.byteLength);
+  view.setUint16(2, 1, true);
+  view.setUint16(4, pictures.length, true);
   let offset = head.length;
   const payloads = pictures.map(([side, size], index) => {
     const at = 6 + 16 * index;
     head[at] = side === 256 ? 0 : side;
     head[at + 1] = side === 256 ? 0 : side;
-    head.writeUInt16LE(1, at + 4);
-    head.writeUInt16LE(32, at + 6);
-    head.writeUInt32LE(size, at + 8);
-    head.writeUInt32LE(offset, at + 12);
+    view.setUint16(at + 4, 1, true);
+    view.setUint16(at + 6, 32, true);
+    view.setUint32(at + 8, size, true);
+    view.setUint32(at + 12, offset, true);
     offset += size;
     return Buffer.alloc(size, side);
   });
@@ -40,11 +42,12 @@ function ico(pictures: [number, number][]): Buffer {
 }
 /** The pictures of an ico: side and payload, in directory order. */
 function pictures(bytes: Buffer): [number, Buffer][] {
-  const count = bytes.readUInt16LE(4);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const count = view.getUint16(4, true);
   return Array.from({ length: count }, (_, index) => {
     const at = 6 + 16 * index;
-    const size = bytes.readUInt32LE(at + 8);
-    const offset = bytes.readUInt32LE(at + 12);
+    const size = view.getUint32(at + 8, true);
+    const offset = view.getUint32(at + 12, true);
     return [bytes[at] || 256, bytes.subarray(offset, offset + size)];
   });
 }

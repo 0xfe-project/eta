@@ -4,6 +4,9 @@
  *
  *   bun scripts/upgrade-e2e/fake-model.ts [port]
  */
+import type { AddressInfo } from "node:net";
+import { Buffer } from "node:buffer";
+import { createServer } from "node:http";
 import process from "node:process";
 
 interface Message {
@@ -102,20 +105,55 @@ function stream(said: Answer): string {
   ].join("");
 }
 
-export const serveModel = (port: number): ReturnType<typeof Bun.serve> =>
-  Bun.serve({
-    port,
-    hostname: "127.0.0.1",
-    async fetch(request) {
-      const { pathname } = new URL(request.url);
-      if (pathname.endsWith("/models"))
-        return Response.json({ data: [{ id: "m1" }] });
-      if (!pathname.endsWith("/chat/completions"))
-        return new Response("Not Found", { status: 404 });
-      return new Response(stream(answer((await request.json()) as Request)), {
-        headers: { "content-type": "text/event-stream" },
-      });
-    },
-  });
+export interface FakeModelServer {
+  readonly port: number;
+  stop(closeActive?: boolean): Promise<void>;
+}
 
-if (import.meta.main) serveModel(Number(process.argv[2] ?? 19_901));
+export async function serveModel(port: number): Promise<FakeModelServer> {
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer | string) => {
+      chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+    });
+    req.once("end", () => {
+      void (async () => {
+        const host = req.headers.host ?? `127.0.0.1:${port}`;
+        const { pathname } = new URL(req.url ?? "/", `http://${host}`);
+        if (pathname.endsWith("/models")) {
+          const body = JSON.stringify({ data: [{ id: "m1" }] });
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(body);
+          return;
+        }
+        if (!pathname.endsWith("/chat/completions")) {
+          res.writeHead(404);
+          res.end("Not Found");
+          return;
+        }
+        const parsed = JSON.parse(
+          Buffer.concat(chunks).toString("utf8"),
+        ) as Request;
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end(stream(answer(parsed)));
+      })().catch((error) => {
+        if (res.writableEnded) return;
+        if (!res.headersSent) res.writeHead(500);
+        res.end(error instanceof Error ? error.message : String(error));
+      });
+    });
+  });
+  await new Promise<void>((resolve) =>
+    server.listen(port, "127.0.0.1", resolve),
+  );
+  const address = server.address() as AddressInfo;
+  return {
+    port: address.port,
+    stop: async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+if (import.meta.main) void serveModel(Number(process.argv[2] ?? 19_901));

@@ -28,13 +28,11 @@ function physicalKey(namespace: string, key: string): string {
 
 /** Code-point comparison: stable for keys that mix numbers and letters. */
 export function compareKeys(left: string, right: string): number {
-  const leftCodePoints = Array.from(
-    left,
-    (character) => character.codePointAt(0)!,
+  const leftCodePoints = Array.from(left, (character) =>
+    character.codePointAt(0)!,
   );
-  const rightCodePoints = Array.from(
-    right,
-    (character) => character.codePointAt(0)!,
+  const rightCodePoints = Array.from(right, (character) =>
+    character.codePointAt(0)!,
   );
   const length = Math.min(leftCodePoints.length, rightCodePoints.length);
   for (let index = 0; index < length; index++) {

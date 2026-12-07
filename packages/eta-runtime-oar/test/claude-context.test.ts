@@ -1,6 +1,6 @@
 import type { Event, RuntimeEventBody } from "@botiverse/oar";
 import type { RuntimeId } from "../src";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { HostCalls } from "../src/host-calls";
 import { Translator } from "../src/translate";
 
@@ -136,7 +136,7 @@ describe("claude context from a native result", () => {
     expect(observations).toEqual([expect.objectContaining(missing)]);
   });
 
-  it.each([
+  it.each<[string, Record<string, unknown> | undefined]>([
     ["only a normalized running total", undefined],
     ["no raw usage", { ...result, usage: undefined }],
     [

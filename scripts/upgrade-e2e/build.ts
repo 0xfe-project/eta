@@ -11,8 +11,10 @@
  *   0.9.3   a migration that cannot be undone, then it answers /up and dies two seconds later
  *   0.9.4   good, and ignores being told to stop
  */
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
-  cpSync,
+  copyFileSync,
   mkdirSync,
   readFileSync,
   rmSync,
@@ -20,7 +22,6 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import process from "node:process";
-import { $ } from "bun";
 
 const root = resolve(import.meta.dir, "..", "..");
 const out = resolve(process.argv[2] ?? "builds");
@@ -41,18 +42,58 @@ const asset =
     : `eta-host-${process.platform}-${process.arch}`;
 const staged = process.platform === "win32" ? "eta-host.exe" : "eta-host";
 
+async function runQuiet(
+  command: string,
+  args: string[],
+  version: string,
+): Promise<void> {
+  await new Promise<void>((done, fail) => {
+    const child = spawn(command, args, {
+      cwd: root,
+      env: { ...process.env, ETA_DAEMON_VERSION: version },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      stdout += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    });
+    child.stderr?.on("data", (chunk: Buffer | string) => {
+      stderr += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    });
+    child.once("error", fail);
+    child.once("exit", (code, signal) => {
+      if (code === 0) {
+        done();
+        return;
+      }
+      const output = [stderr.trim(), stdout.trim()]
+        .filter((part) => part !== "")
+        .join("\n");
+      const tail =
+        output.length > 16_384
+          ? `...\n${output.slice(output.length - 16_384)}`
+          : output;
+      fail(
+        new Error(
+          `${command} failed (${signal ? `signal ${signal}` : `exit ${String(code)}`})${tail === "" ? "" : `:\n${tail}`}`,
+        ),
+      );
+    });
+  });
+}
+
 async function stage(version: string): Promise<void> {
-  await $`${process.execPath} ${join(root, "apps", "eta", "scripts", "build-host.ts")}`
-    .cwd(root)
-    .env({ ...process.env, ETA_DAEMON_VERSION: version })
-    .quiet();
+  await runQuiet(
+    process.execPath,
+    [join(root, "apps", "eta", "scripts", "build-host.ts")],
+    version,
+  );
   const dir = join(out, version);
   mkdirSync(dir, { recursive: true });
   const file = join(dir, asset);
-  cpSync(join(root, "apps", "eta", "out", "host", staged), file);
-  const sha256 = new Bun.CryptoHasher("sha256")
-    .update(readFileSync(file))
-    .digest("hex");
+  copyFileSync(join(root, "apps", "eta", "out", "host", staged), file);
+  const sha256 = createHash("sha256").update(readFileSync(file)).digest("hex");
   writeFileSync(join(dir, "SHA256SUMS"), `${sha256}  ${asset}\n`);
   console.log(`built ${version}`);
 }

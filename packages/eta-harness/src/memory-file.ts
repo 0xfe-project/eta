@@ -14,8 +14,10 @@
  *   leaves the old file, never half of the new one.
  */
 
+import type { ErrnoException } from "node:fs";
 import {
   mkdir,
+  open,
   readdir,
   readFile,
   rename,
@@ -90,10 +92,15 @@ async function lockFile(path: string): Promise<() => Promise<void>> {
   await mkdir(dirname(lockPath), { recursive: true });
   for (let attempt = 0; attempt < LOCK_ATTEMPTS; attempt++) {
     try {
-      await writeFile(lockPath, `${process.pid}\n`, { flag: "wx" });
+      const handle = await open(lockPath, "wx");
+      try {
+        await handle.writeFile(`${process.pid}\n`, "utf8");
+      } finally {
+        await handle.close();
+      }
       return () => rm(lockPath, { force: true });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if ((error as ErrnoException).code !== "EEXIST") throw error;
     }
     const age = await stat(lockPath).then(
       (s) => Date.now() - s.mtimeMs,
@@ -105,7 +112,7 @@ async function lockFile(path: string): Promise<() => Promise<void>> {
       await rm(lockPath, { force: true });
       continue;
     }
-    await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
+    await new Promise<void>((resolve) => setTimeout(resolve, LOCK_RETRY_MS));
   }
   throw new Error(
     `memory file ${path} is locked by ${lockPath}; gave up after ${(LOCK_ATTEMPTS * LOCK_RETRY_MS) / 1000}s`,
@@ -117,7 +124,7 @@ let tmpSeq = 0;
 /** Memory on the local disk, through `node:fs`. Missing files read as undefined. */
 export function nodeMemoryFs(): MemoryFs {
   const missing = (error: unknown): boolean => {
-    const code = (error as NodeJS.ErrnoException).code;
+    const code = (error as ErrnoException).code;
     return code === "ENOENT" || code === "ENOTDIR";
   };
   return {

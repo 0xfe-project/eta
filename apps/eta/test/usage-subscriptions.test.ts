@@ -8,13 +8,14 @@ import type {
   AgentRuntimeInfo,
 } from "@eta/client-contracts";
 import type { SubscriptionMachine } from "../src/usage/subscriptions";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import {
   byAccount,
   subscriptionOf,
   Subscriptions,
 } from "../src/usage/subscriptions";
 import samples from "./fixtures/runtime-usage-samples.json";
+import { waitFor } from "./support/wait-for";
 
 type Usage = NonNullable<AgentRuntimeAccount["usage"]>;
 const signedIn = samples.signedIn as unknown as Record<string, Usage>;
@@ -259,7 +260,7 @@ describe("reading every machine", () => {
     // The old read, answered without waiting for the CLIs; a new read has started behind it.
     expect(stale).toBe(first);
     expect(asked.length).toBeGreaterThan(before);
-    await vi.waitFor(() => expect(reads).toBe(1));
+    await waitFor(() => expect(reads).toBe(1));
     expect(subscriptions.last()!.subscriptions[0]!.state).toBe("signed_out");
     // Asking again while that read is fresh starts nothing.
     const after = asked.length;

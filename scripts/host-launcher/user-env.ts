@@ -12,24 +12,23 @@
  * Only what is missing, and only on macOS: a name the environment already carries always wins, and
  * the platforms that never lose these names keep their behaviour.
  */
+import type { Platform, ProcessEnv } from "node:process";
+import { spawnSync } from "node:child_process";
 import process from "node:process";
 
 /** The login name of the user this process runs as, or null where it cannot be read. */
 export function accountName(
-  platform: NodeJS.Platform = process.platform,
+  platform: Platform = process.platform,
 ): string | null {
   // Only macOS is known to hand a Dock-launched app an environment without these two.
   if (platform !== "darwin") return null;
   // Not `userInfo()`: with `$USER` unset it answers the literal string "unknown" (bun 1.4.4) — this
   // very case, and a name no login owns. `id -un` asks libc, which asks the password database.
   try {
-    const id = Bun.spawnSync(["/usr/bin/id", "-un"], {
-      stdin: "ignore",
-      stderr: "ignore",
-    });
-    return accountFrom(id);
+    const id = spawnSync("/usr/bin/id", ["-un"]);
+    return accountFrom({ exitCode: id.status, stdout: id.stdout });
   } catch {
-    // `Bun.spawnSync` throws when the binary cannot be spawned at all; a name is not worth the host
+    // `spawnSync` throws when the binary cannot be spawned at all; a name is not worth the host
     // failing to start over.
     return null;
   }
@@ -46,13 +45,14 @@ export function accountFrom(result: {
 }
 
 export function userNames(
-  env: NodeJS.ProcessEnv = process.env,
+  env: ProcessEnv = process.env,
   name?: string | null,
-): NodeJS.ProcessEnv {
+  lookup: () => string | null = accountName,
+): ProcessEnv {
   // Destructured rather than read as a property: `process.env` is an index signature.
   const { USER, LOGNAME } = env;
   if (USER && LOGNAME) return {};
-  const login = name === undefined ? accountName() : name;
+  const login = name === undefined ? lookup() : name;
   if (!login) return {};
   return {
     ...(USER ? {} : { USER: login }),

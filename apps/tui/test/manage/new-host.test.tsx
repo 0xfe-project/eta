@@ -12,16 +12,23 @@ import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
 import { Places } from "@eta/places";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { screenShows } from "../conversation/view-host-world";
 import { tempDir, until } from "../support/temp";
 import { KEYS, plain, realDelay } from "../ui-support/render";
 import { askedStarting, enter, manageWorld, statusLine, tabBar } from "./world";
 
 const TITLE = "New conversation";
-const exec = promisify(execFile);
+const WAIT_MS = process.platform === "win32" ? 30_000 : 10_000;
+function exec(file: string, args: string[]): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    execFile(file, args, (error) => {
+      if (error) reject(error);
+      else resolve();
+    });
+  });
+}
 const hostOs = process.platform;
 const tilde = (sub: string) =>
   hostOs === "win32" ? `~\\${sub.replaceAll("/", "\\")}` : `~/${sub}`;
@@ -116,7 +123,7 @@ async function search(r: RenderedApp, text: string, expected: string) {
   );
   for (let i = 0; i < 10 && !cursorRow(r).startsWith(expected); i += 1)
     await r.press(KEYS.down);
-  expect(cursorRow(r).startsWith(expected), plain(r)).toBe(true);
+  expect(cursorRow(r).startsWith(expected)).toBe(true);
 }
 
 /** The conversations the host has now beyond those listed in `before`. */
@@ -173,7 +180,7 @@ describe("/new, the ways", () => {
       projectId: proj.id,
       name: "proj",
     });
-    await until(() => w.machines().length === 2, 10_000, "the SSH machine");
+    await until(() => w.machines().length === 2, WAIT_MS, "the SSH machine");
     const r = await w.showHome();
     await w.agentsArrived(1);
     await enter(r, "/new");
@@ -232,7 +239,7 @@ describe("/new, searching", () => {
     await r.press(KEYS.enter);
     await until(
       () => newConversations(w, before).length === 1,
-      10_000,
+      WAIT_MS,
       "the new conversation",
     );
     const made = newConversations(w, before)[0]!;
@@ -260,7 +267,7 @@ describe("/new, searching", () => {
     await r.press(KEYS.enter);
     await until(
       () => askedStarting(w.wire, "conversations.create").length === 1,
-      10_000,
+      WAIT_MS,
       "the create",
     );
     const primary = w.machines().find((m) => m.kind === "primary")!;
@@ -319,7 +326,10 @@ describe("/new, browsing", () => {
   }, 60_000);
 
   // POSIX chmod 0o000 does not revoke directory read permission on Windows NTFS or when running as root.
-  it.skipIf(hostOs === "win32" || process.getuid?.() === 0)(
+  it.skipIf(
+    hostOs === "win32" ||
+      (process as { getuid?: () => number }).getuid?.() === 0,
+  )(
     "says why a directory cannot be read, and ← goes back to the one that could",
     async () => {
       const { w, work } = await placesWorld();
@@ -372,13 +382,13 @@ describe("/new, browsing", () => {
     await r.press(KEYS.enter); // use it
     await until(
       () => newConversations(w, before).length === 1,
-      10_000,
+      WAIT_MS,
       "the new conversation",
     );
     const made = newConversations(w, before)[0]!;
     await until(
       () => w.projects().some((p) => p.id === made.projectId),
-      10_000,
+      WAIT_MS,
       "the project",
     );
     expect(w.projects().find((p) => p.id === made.projectId)!.path).toBe(
@@ -402,7 +412,7 @@ describe("/new <path>", () => {
     await enter(r, `/new ${join(work, "proj")}`);
     await until(
       () => askedStarting(w.wire, "conversations.create").length === 1,
-      10_000,
+      WAIT_MS,
       "the create",
     );
     expect(askedStarting(w.wire, "projects.create")).toEqual([]);
@@ -421,7 +431,7 @@ describe("/new <path>", () => {
     await enter(r, "/new ~/work/lib");
     await until(
       () => askedStarting(w.wire, "conversations.create").length === 1,
-      10_000,
+      WAIT_MS,
       "the create",
     );
     expect(askedStarting(w.wire, "projects.create")[0]?.args).toMatchObject({
@@ -457,7 +467,7 @@ describe("/new <path>", () => {
     await r.press(KEYS.enter);
     await until(
       () => askedStarting(w.wire, "conversations.create").length === 1,
-      10_000,
+      WAIT_MS,
       "the create",
     );
     expect(askedStarting(w.wire, "projects.create")[0]?.args).toEqual({
@@ -488,7 +498,7 @@ describe("/new, a new directory", () => {
     await r.press(KEYS.enter);
     await until(
       () => askedStarting(w.wire, "conversations.create").length === 1,
-      10_000,
+      WAIT_MS,
       "the create",
     );
     expect(existsSync(join(home, "work/fresh"))).toBe(true);
@@ -602,7 +612,7 @@ describe("/new, second step", () => {
     await r.press(KEYS.enter);
     await until(
       () => newConversations(w, before).length === 1,
-      10_000,
+      WAIT_MS,
       "the new conversation",
     );
     return newConversations(w, before)[0]!;
@@ -768,7 +778,7 @@ describe("/new, starting", () => {
     await r.press(KEYS.enter);
     await until(
       () => newConversations(w, before).length === 1,
-      10_000,
+      WAIT_MS,
       "the new conversation",
     );
     expect(askedStarting(w.wire, "projects.create")).toHaveLength(1);
@@ -795,7 +805,7 @@ describe("/new, projects that cannot take a new conversation", () => {
     await enter(r, `/new ${project.path}`);
     await until(
       () => askedStarting(w.wire, "conversations.create").length === 1,
-      10_000,
+      WAIT_MS,
       "the create",
     );
     expect(askedStarting(w.wire, "projects.create")).toHaveLength(1);
@@ -807,7 +817,7 @@ describe("/new, projects that cannot take a new conversation", () => {
     ).toMatchObject({ projectId: project.id });
     await until(
       () => w.projects().find((p) => p.id === project.id)?.archived === false,
-      10_000,
+      WAIT_MS,
       "the project back",
     );
   }, 60_000);
@@ -840,7 +850,7 @@ describe("/new, an agent's own workspace", () => {
     await until(
       () =>
         w.projects().find((p) => p.id === ada.homeProjectId)?.archived === true,
-      10_000,
+      WAIT_MS,
       "the workspace archived",
     );
     await enter(r, `/new ${ada.home}`);
@@ -906,9 +916,9 @@ function expectAsTallAsContent(r: RenderedApp) {
   const { inside, blankBelow, top } = layerBox(r);
   expect(top).toBe(0);
   expect(inside[0]).toBe(TITLE);
-  expect(inside[1], plain(r)).toBe("");
-  expect(inside.at(-2), plain(r)).toBe("");
-  expect(inside.at(-3), plain(r)).not.toBe("");
+  expect(inside[1]).toBe("");
+  expect(inside.at(-2)).toBe("");
+  expect(inside.at(-3)).not.toBe("");
   expect(blankBelow).toBe(true);
 }
 

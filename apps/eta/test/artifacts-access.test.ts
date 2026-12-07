@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
  * their own capability, and nothing else is opened by that.
  */
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { tempDir, testHost } from "./support/host";
 
 const TOKEN = "a-long-enough-test-token";
@@ -41,13 +41,11 @@ describe("the token gate and artifact pages", () => {
       "/version",
       "/ws",
     ]) {
-      expect((await fetch(base + path)).status, path).toBe(401);
+      expect((await fetch(base + path)).status).toBe(401);
     }
     // Only reads are exempt.
     for (const method of ["POST", "PUT", "DELETE"]) {
-      expect((await fetch(`${base}/share/x/`, { method })).status, method).toBe(
-        401,
-      );
+      expect((await fetch(`${base}/share/x/`, { method })).status).toBe(401);
     }
     // A dot-segment cannot walk out of the exempt prefix.
     expect((await fetch(`${base}/share/%2e%2e/version`)).status).toBe(401);

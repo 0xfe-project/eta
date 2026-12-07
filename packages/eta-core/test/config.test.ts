@@ -1,6 +1,6 @@
 import type { RecordedAssistantMessage } from "../src/index";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import {
   DEFAULT_COMPACTION_SETTINGS,
   DEFAULT_RETRY_POLICY,
@@ -34,9 +34,7 @@ describe("config validation", () => {
       { ...DEFAULT_RETRY_POLICY, baseDelayMs: Number.NaN },
       { ...DEFAULT_RETRY_POLICY, maxAgentDelayMs: -1 },
     ]) {
-      expect(() => validateRetryPolicy(bad), JSON.stringify(bad)).toThrow(
-        RangeError,
-      );
+      expect(() => validateRetryPolicy(bad)).toThrow(RangeError);
     }
   });
 

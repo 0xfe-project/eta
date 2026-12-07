@@ -13,7 +13,7 @@ import { kernelOn, Runner } from "@eta/core";
 import { SessionLog } from "@eta/core/session";
 import { MemoryStorage } from "@eta/core/storage";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { journaledKernel } from "../src/testing";
 
 const userMsg = (text: string) => ({
@@ -104,7 +104,7 @@ describe("tool:update", () => {
       execute: async (_args, call: ToolCallInfo) => {
         for (const line of ["line 1", "line 2", "line 3"]) {
           call.update?.(line);
-          await new Promise((resolve) => setTimeout(resolve, 1));
+          await new Promise<void>((resolve) => setTimeout(() => resolve(), 1));
         }
         return "done";
       },

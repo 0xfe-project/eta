@@ -5,7 +5,7 @@ valid:
   - "const inset = space[12];"
   - "const columnWidth = { runs: 60, tokens: 92 } as const;"
   - "const itemHeight = { phone: sizes.phoneNav - border.hair, rail: 48 };"
-  - "const bubbleWidth = { phone: \"84%\", desktop: \"72%\" } as const;"
+  - 'const bubbleWidth = { phone: "84%", desktop: "72%" } as const;'
   - "const MAX_HEIGHT = 1_200;"
   - "const hairGap = 1;"
   - "const PAGE_SIZE = 15;"

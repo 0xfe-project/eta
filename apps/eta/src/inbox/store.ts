@@ -10,7 +10,7 @@ import type {
   InteractionStatus,
   InteractionView,
 } from "@eta/client-contracts";
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 
 /** How long a settled question is kept, counted from the moment it was settled. */
 const INTERACTION_RETENTION_DAYS = 30;

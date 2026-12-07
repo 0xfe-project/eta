@@ -9,6 +9,7 @@
 //   where its squares meet on whole pixels: drawn straight at 1024, each seam shows a faint line.
 import { Buffer } from "node:buffer";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
@@ -21,9 +22,9 @@ export async function writeClientIcons(root: string): Promise<void> {
   const logo = join(root, "apps", "client", "assets");
   const out = join(root, "apps", "client", ".nsh", "icons");
   await initWasm(
-    await Bun.file(
+    await readFile(
       createRequire(import.meta.url).resolve("@resvg/resvg-wasm/index_bg.wasm"),
-    ).arrayBuffer(),
+    ),
   );
   const render = (svg: string, width = size) =>
     new Resvg(svg, {
@@ -38,7 +39,7 @@ export async function writeClientIcons(root: string): Promise<void> {
   writeFileSync(
     join(out, "macos.png"),
     render(
-      image(await Bun.file(join(logo, "Eta-Logo.png")).bytes(), offset, inset),
+      image(await readFile(join(logo, "Eta-Logo.png")), offset, inset),
     ).asPng(),
   );
   writeFileSync(
@@ -47,7 +48,7 @@ export async function writeClientIcons(root: string): Promise<void> {
       render(
         image(
           render(
-            await Bun.file(join(logo, "Eta-Logo.svg")).text(),
+            await readFile(join(logo, "Eta-Logo.svg"), "utf8"),
             2000,
           ).asPng(),
           0,
@@ -68,17 +69,27 @@ function opaque(rgba: Uint8Array): Uint8Array {
       raw.set(rgba.subarray(from, from + 3), y * row + 1 + x * 3);
     }
   }
+  const u32be = (value: number): Buffer => {
+    const out = Buffer.alloc(4);
+    new DataView(out.buffer, out.byteOffset, out.byteLength).setUint32(
+      0,
+      value,
+      false,
+    );
+    return out;
+  };
   const chunk = (type: string, data: Uint8Array) => {
     const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
-    const length = Buffer.alloc(4);
-    length.writeUInt32BE(data.length);
-    const check = Buffer.alloc(4);
-    check.writeUInt32BE(crc32(body));
-    return Buffer.concat([length, body, check]);
+    return Buffer.concat([u32be(data.length), body, u32be(crc32(body))]);
   };
   const header = Buffer.alloc(13);
-  header.writeUInt32BE(size, 0);
-  header.writeUInt32BE(size, 4);
+  const headerView = new DataView(
+    header.buffer,
+    header.byteOffset,
+    header.byteLength,
+  );
+  headerView.setUint32(0, size, false);
+  headerView.setUint32(4, size, false);
   header.set([8, 2, 0, 0, 0], 8);
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),

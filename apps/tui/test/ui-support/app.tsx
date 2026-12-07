@@ -2,6 +2,7 @@
  * Renders the whole interface against test doubles: a hand-driven controller, a fake wire,
  * in-memory settings and state, and a process runner that records what it was asked to start.
  */
+import type { Platform, ProcessEnv } from "node:process";
 import type {
   ConfigProblem,
   LoadedConfig,
@@ -44,8 +45,8 @@ export interface AppOptions {
   ops?: string[];
   columns?: number;
   rows?: number;
-  platform?: NodeJS.Platform;
-  env?: NodeJS.ProcessEnv;
+  platform?: Platform;
+  env?: ProcessEnv;
   loadConfig?: (file: string) => Promise<LoadedConfig>;
   ensureConfigFile?: (file: string) => Promise<SaveProblem | undefined>;
   saveState?: (

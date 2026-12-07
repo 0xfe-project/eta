@@ -28,6 +28,7 @@ import type {
   ChannelMessage,
   ChannelPoll,
 } from "./adapter";
+import { Buffer } from "node:buffer";
 import {
   ChannelAuthError,
   ChannelConflictError,
@@ -309,7 +310,7 @@ export function createTelegramAdapter(
             if (caption !== "") form.append("caption", caption);
             form.append(
               field,
-              new Blob([file.bytes], { type: file.contentType }),
+              new Blob([Buffer.from(file.bytes)], { type: file.contentType }),
               file.name,
             );
             return form;

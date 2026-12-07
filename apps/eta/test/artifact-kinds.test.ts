@@ -2,12 +2,12 @@
  * Kinds of artifact: what a kind may decide and what stays with the core, proved with a kind the
  * routes and the service have never heard of, and the migration that made every old version a site.
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { ArtifactKinds } from "../src/artifacts/kinds";
 import type { ArtifactKind } from "../src/artifacts/kinds/kind";
 import { Buffer } from "node:buffer";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { DEFAULT_LIMITS } from "../src/artifacts/files";
 import { artifactKinds, KINDS } from "../src/artifacts/kinds";
 import { kind } from "../src/artifacts/kinds/kind";
@@ -75,9 +75,10 @@ async function bench(kinds: ArtifactKinds, db?: Database) {
   const artifacts = service(kinds);
   const get = (path: string, accept?: string) =>
     createArtifactRoutes(artifacts)(
-      new Request(`http://host${path}`, {
-        ...(accept === undefined ? {} : { headers: { accept } }),
-      }),
+      new Request(
+        `http://host${path}`,
+        accept === undefined ? {} : { headers: { accept } },
+      ),
     ) as Promise<Response>;
   return { db: database_, artifacts, service, get };
 }
@@ -125,13 +126,13 @@ describe("a kind the core has never heard of", () => {
     for (const url of [preview, `${preview}gone`, `${shared}files/`]) {
       const { headers } = await get(url);
       const csp = headers.get("content-security-policy");
-      expect(csp, url).toMatch(/^sandbox allow-scripts /);
-      expect(csp, url).not.toContain("allow-same-origin");
-      expect(csp, url).not.toContain("default-src");
-      expect(headers.get("referrer-policy"), url).toBe("no-referrer");
-      expect(headers.get("x-content-type-options"), url).toBe("nosniff");
-      expect(headers.get("set-cookie"), url).toBeNull();
-      expect(headers.get("cache-control"), url).not.toContain("public");
+      expect(csp).toMatch(/^sandbox allow-scripts /);
+      expect(csp).not.toContain("allow-same-origin");
+      expect(csp).not.toContain("default-src");
+      expect(headers.get("referrer-policy")).toBe("no-referrer");
+      expect(headers.get("x-content-type-options")).toBe("nosniff");
+      expect(headers.get("set-cookie")).toBeNull();
+      expect(headers.get("cache-control")).not.toContain("public");
     }
     // A share can be taken back, so nothing of it is kept, whatever the kind says.
     expect((await get(`${shared}files/`)).headers.get("cache-control")).toBe(

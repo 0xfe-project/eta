@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CURSOR_AUTH_HEADER } from "@eta/client-contracts";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 import { pluginsPlugin } from "../src/plugins/plugin";
 import { Plugins } from "../src/plugins/service";
@@ -263,7 +263,7 @@ describe("the Cursor credential, saved once for the host", () => {
   it("changes the stamp of what a session was opened with, so its sessions reopen", async () => {
     const { plugins } = await setup();
     const before = plugins.stampOf("ada");
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
     plugins.setCursorCredential(HOST);
     expect(plugins.stampOf("ada")).not.toBe(before);
   });

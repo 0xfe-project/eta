@@ -49,7 +49,6 @@ export async function fetchModelsDev(
 ): Promise<Record<string, unknown>> {
   const response = await send(MODELS_DEV_URL, {
     headers: { Accept: "application/json" },
-    credentials: "omit",
     redirect: "error",
     signal,
   });

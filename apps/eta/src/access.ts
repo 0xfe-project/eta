@@ -114,9 +114,7 @@ export function isLoopback(hostname: string): boolean {
 function loadToken(path: string): string {
   if (!existsSync(path)) {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    writeFileSync(path, `${randomBytes(24).toString("base64url")}\n`, {
-      mode: 0o600,
-    });
+    writeFileSync(path, `${randomBytes(24).toString("base64url")}\n`);
   }
   chmodSync(path, 0o600);
   const token = readFileSync(path, "utf8").trim();

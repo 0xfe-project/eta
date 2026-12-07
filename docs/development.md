@@ -94,7 +94,8 @@ bun run dev       # host and client dev server
 bun run check     # everything CI runs
 ```
 
-`bun run dev` starts the host and the client's dev server together:
+`bun run dev` starts the host (on `xmas`, which has to be on `PATH`; it does not reload on changes)
+and the client's dev server together:
 
 - Client: http://127.0.0.1:3000 (`ETA_WEB_PORT` changes the port)
 - host: http://127.0.0.1:8787 (`ETA_PORT` changes the port), data in `~/.eta/` — the same directory an

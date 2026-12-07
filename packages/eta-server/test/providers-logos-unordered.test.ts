@@ -7,7 +7,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context } from "cordis";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it } from "xmas:test";
 import { providersPlugin } from "../src/bundled/providers";
 import { ProviderConfigStore } from "../src/providers/store";
 import { createConnection } from "../src/transport";
@@ -67,7 +67,10 @@ it("does not hold up the calls behind a slow logos lookup", async () => {
     call("providers", "logos", "r1", { sources: [{ key: "a", id: "openai" }] }),
   );
   const second = connection.handle(call("sessions", "prompt", "r2"));
-  await Promise.race([second, new Promise((done) => setTimeout(done, 100))]);
+  await Promise.race([
+    second,
+    new Promise<void>((done) => setTimeout(() => done(), 100)),
+  ]);
   expect(ids()).toEqual(["r2"]);
 
   open();

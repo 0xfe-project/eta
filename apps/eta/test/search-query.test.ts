@@ -1,8 +1,8 @@
 import type { SearchHit } from "@eta/client-contracts";
 import type { NewRow } from "../src/conversations/timeline";
 import type { SearchWorld } from "./support/search-world";
-import { Database } from "bun:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Database } from "xmas:sqlite";
+import { afterEach, beforeEach, describe, expect, it } from "xmas:test";
 import { fold } from "../src/search/fold";
 import { SearchIndexReader } from "../src/search/reader";
 import {
@@ -548,7 +548,6 @@ describe("the index finds exactly what a scan of every message finds", () => {
     for (const query of ["搜索", "搜索消息文字", "kindword", LONG_QUERY])
       expect(
         scanned.some((row) => row.eligible && row.folded.includes(fold(query))),
-        `query ${JSON.stringify(query)} has a findable message`,
       ).toBe(true);
     const queries = [...FIXED_QUERIES, ...sampledQueries(scanned, rng, 80)];
     let answered = 0;
@@ -559,10 +558,9 @@ describe("the index finds exactly what a scan of every message finds", () => {
       );
       const limit = pick(rng, [1, 2, 7, 30, 100]);
       const { hits } = allPages(search.reader, query, limit);
-      expect(
-        hits.map((hit) => hit.messageId),
-        `query ${JSON.stringify(query)} limit ${limit}`,
-      ).toEqual(expected.map((row) => row.id));
+      expect(hits.map((hit) => hit.messageId)).toEqual(
+        expected.map((row) => row.id),
+      );
       expect(hits.map(shapeOfHit)).toStrictEqual(expected.map(shapeOf));
       if (expected.length > 0) answered += 1;
     }

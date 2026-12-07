@@ -29,6 +29,7 @@ export interface ShellWatch {
    * host, is another shell, and the command's context opens no layers there.
    */
   ended: () => boolean;
+  readonly signal: AbortSignal;
   stop: () => void;
 }
 
@@ -36,8 +37,13 @@ export interface ShellWatch {
 export function watchShell(ctx: ShellContext): ShellWatch {
   const startWire = shellWireOf(ctx.connection.getState());
   let ended = startWire === undefined;
+  const abort = new AbortController();
+  if (ended) abort.abort();
   const stop = ctx.connection.subscribe(() => {
-    if (shellWireOf(ctx.connection.getState()) !== startWire) ended = true;
+    if (!ended && shellWireOf(ctx.connection.getState()) !== startWire) {
+      ended = true;
+      abort.abort();
+    }
   });
   const pinned = Object.create(ctx, {
     wire: {
@@ -48,5 +54,5 @@ export function watchShell(ctx: ShellContext): ShellWatch {
       },
     },
   }) as ShellContext;
-  return { ctx: pinned, ended: () => ended, stop };
+  return { ctx: pinned, ended: () => ended, signal: abort.signal, stop };
 }

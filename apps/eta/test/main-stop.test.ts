@@ -1,7 +1,7 @@
 /** The host as a program, asked to stop the moment it says it is ready. */
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { tempDir } from "./support/host";
 
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
@@ -39,12 +39,11 @@ describe("eta-host stopped as soon as it is ready", () => {
       let output = "";
       child.stdout.on("data", (chunk: unknown) => (output += String(chunk)));
       child.stderr.on("data", (chunk: unknown) => (output += String(chunk)));
-      const [code, signal] = await new Promise<
-        [number | null, NodeJS.Signals | null]
-      >((resolve) =>
-        child.on("exit", (exitCode, exitSignal) =>
-          resolve([exitCode, exitSignal]),
-        ),
+      const [code, signal] = await new Promise<[number | null, string | null]>(
+        (resolve) =>
+          child.on("exit", (exitCode, exitSignal) =>
+            resolve([exitCode, exitSignal]),
+          ),
       );
       // It got as far as saying it was ready, so the stop came after that.
       expect(output).toContain('"port":');

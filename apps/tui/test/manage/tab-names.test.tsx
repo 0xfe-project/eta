@@ -3,20 +3,16 @@
  * at a time, until the names differ or the qualifiers run out. A tab whose name is unique, and a
  * tab of a kind without qualifiers, shows the name alone.
  */
+import "../ui-support/force-color";
 import type { StoreApi } from "zustand/vanilla";
 import type { Extension } from "../../src/extensions/types";
 import type { RenderedApp } from "../ui-support/app";
 import { Text } from "ink";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "xmas:test";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { renderApp } from "../ui-support/app";
 import { flush, KEYS, plain } from "../ui-support/render";
-
-// Ink's colour library reads this once, when it loads, so it is set before any import.
-vi.hoisted(() => {
-  globalThis.process.env.FORCE_COLOR = "3";
-});
 
 const open: RenderedApp[] = [];
 afterEach(() => {

@@ -9,6 +9,7 @@
  * environment under 24 hours old. Any flag other than `--from`, any version range or extras, and
  * any miss leave the original command alone.
  */
+import type { ProcessEnv } from "node:process";
 import type { LaunchCommand, ResolverEnv } from "./shared";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
@@ -83,7 +84,7 @@ export function parseUvxArgs(args: string[]): ParsedUvx | null {
 
 let uvCacheMemo: string | null | undefined;
 
-function defaultUvCacheDir(env: NodeJS.ProcessEnv): string | undefined {
+function defaultUvCacheDir(env: ProcessEnv): string | undefined {
   if (env.UV_CACHE_DIR) return env.UV_CACHE_DIR;
   if (uvCacheMemo === undefined) {
     try {

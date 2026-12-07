@@ -1,6 +1,8 @@
 /** Installing the local host as the user's service: `eta-host install-service`, then its `/up`. */
-import type { Subprocess } from "bun";
+import type { ChildProcess } from "node:child_process";
+import type { ProcessEnv } from "node:process";
 import type { HostProgram } from "./types";
+import { spawn } from "node:child_process";
 import { collect, sleep } from "./output";
 import { probeUp } from "./probe";
 
@@ -16,7 +18,7 @@ export type InstallResult =
 
 export interface InstallOptions {
   program: HostProgram;
-  env: NodeJS.ProcessEnv;
+  env: ProcessEnv;
   /** The service's HTTP base, where `/up` is asked. */
   localUrl: string;
   /** How long `install-service` may run. */
@@ -42,12 +44,14 @@ export async function installService(
   const append = (text: string) => {
     output += text;
   };
-  let child: Subprocess<"ignore", "pipe", "pipe">;
+  let child: ChildProcess;
   try {
-    child = Bun.spawn(
-      [options.program.command, ...options.program.args, "install-service"],
-      { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: options.env },
+    child = spawn(
+      options.program.command,
+      [...options.program.args, "install-service"],
+      { stdio: ["ignore", "pipe", "pipe"], env: options.env },
     );
+    child.stdin?.end();
   } catch (error) {
     return {
       ok: false,
@@ -55,6 +59,28 @@ export async function installService(
       output: error instanceof Error ? error.message : String(error),
     };
   }
+  const exited = new Promise<{
+    code: number | null;
+    signal: string | null;
+    error?: Error;
+  }>((resolve) => {
+    let settled = false;
+    const finish = (result: {
+      code: number | null;
+      signal: string | null;
+      error?: Error;
+    }) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    child.once("exit", (code: number | null, signal: string | null) =>
+      finish({ code, signal }),
+    );
+    child.once("error", (error: Error) =>
+      finish({ code: null, signal: null, error }),
+    );
+  });
   const drained = Promise.all([
     collect(child.stdout, append),
     collect(child.stderr, append),
@@ -62,12 +88,15 @@ export async function installService(
   const kill = () => child.kill("SIGKILL");
   options.signal?.addEventListener("abort", kill, { once: true });
   const timer = setTimeout(kill, options.runMs);
-  const code = await child.exited;
+  const exit = await exited;
   clearTimeout(timer);
   options.signal?.removeEventListener("abort", kill);
   await Promise.race([drained, sleep(UP_POLL_MS)]);
   const aborted = () => options.signal?.aborted === true;
-  if (code !== 0 || child.signalCode !== null || aborted())
+  if (exit.error !== undefined) {
+    return { ok: false, step: "running", output: output || exit.error.message };
+  }
+  if (exit.code !== 0 || exit.signal !== null || aborted())
     return { ok: false, step: "running", output };
 
   options.onStep?.("waiting-up");

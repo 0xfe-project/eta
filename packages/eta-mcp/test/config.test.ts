@@ -1,7 +1,7 @@
 /**
  * Config sources: parsing the standard shape, merging in order, and the hash that keys the cache.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import {
   computeServerHash,
   parseMcpServers,

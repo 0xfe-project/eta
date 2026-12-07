@@ -5,7 +5,7 @@
  * the session that holds the agent's side (made at its first wake) and how far the agent has been
  * shown the timeline. What was said lives in the timeline (`timeline.ts`).
  */
-import type { Database } from "bun:sqlite";
+import type { Database } from "xmas:sqlite";
 import type { SessionSettings } from "./places";
 
 type PendingSettings = Omit<SessionSettings, "model"> & {

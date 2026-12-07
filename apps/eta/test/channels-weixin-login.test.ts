@@ -15,7 +15,7 @@ import type {
   WeixinLoginView,
 } from "@eta/client-contracts";
 import type { ChannelFetch } from "../src/channels/service";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { until } from "./support/client";
 import { world } from "./support/world";
 
@@ -263,7 +263,7 @@ describe("following a WeChat login", () => {
       const { sessionId } = await t.start();
       t.gw.script(confirmed({ baseurl }));
       const failed = await t.status(sessionId);
-      expect(failed, baseurl).toMatchObject({
+      expect(failed).toMatchObject({
         state: "failed",
         reason: "host_rejected",
       });
@@ -391,7 +391,7 @@ describe("the gateway moves or refuses the login", () => {
     ]) {
       const { sessionId } = await t.start();
       t.gw.script({ status: "scaned_but_redirect", redirect_host: host });
-      expect(await t.status(sessionId), host).toMatchObject({
+      expect(await t.status(sessionId)).toMatchObject({
         state: "failed",
         reason: "host_rejected",
       });

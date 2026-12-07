@@ -35,11 +35,11 @@ export interface WireOptions {
 }
 
 function bunSocket(url: string, token: string | undefined): WireSocket {
-  return token === undefined
+  return (token === undefined
     ? new WebSocket(url)
     : new WebSocket(url, {
         headers: { Authorization: `Bearer ${token}` },
-      });
+      })) as unknown as WireSocket;
 }
 
 /** One host's `/ws`, kept open across drops until `close`. Call `connect` once to begin. */

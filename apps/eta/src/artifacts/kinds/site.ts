@@ -5,7 +5,8 @@
  * app, so a navigation there gets `index.html`. Only a navigation does: a missing script or image
  * stays a 404, because an HTML page in its place is a white screen nobody can trace.
  */
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
+import { mimeTypeOf } from "../../mime";
 import { ArtifactError } from "../files";
 import { kind } from "./kind";
 
@@ -80,7 +81,7 @@ const DOCUMENT_START = /^\s*(<!doctype[^>]*>)?/i;
  * relative too, which keeps the kind from knowing where the site is served.
  */
 async function pageAt(path: string, name: string): Promise<Response> {
-  const html = await Bun.file(name).text();
+  const html = await readFile(name, "utf8");
   const up = "../".repeat(path.split("/").length - 1);
   const head = HEAD.test(html) ? HEAD : DOCUMENT_START;
   return new Response(
@@ -106,8 +107,10 @@ export const site = kind<SiteManifest>({
     const name = path === "" || path.endsWith("/") ? `${path}index.html` : path;
     const found = file(name);
     if (found !== undefined && (await isFile(found))) {
-      const body = Bun.file(found);
-      return new Response(body, { headers: { "content-type": body.type } });
+      const body = await readFile(found);
+      return new Response(body, {
+        headers: { "content-type": mimeTypeOf(found) },
+      });
     }
     const navigates =
       http.headers.get("accept")?.includes("text/html") === true ||

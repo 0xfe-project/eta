@@ -11,7 +11,7 @@ import type { KernelTool } from "@eta/core";
 import { kernelOn } from "@eta/core";
 import { MemoryStorage } from "@eta/core/storage";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "xmas:test";
 import { openSession } from "../src/open";
 import { STEP_REVIEW_PROMPT } from "../src/prompts";
 
@@ -375,10 +375,8 @@ describe("the reminder reaching a request", () => {
       session.kernel.inject(userMsg("go"));
       await session.runner.run();
 
-      expect(
-        reminderToolResults(models.calls[1]!),
-        `${toolExecution}: mixed batch must not emit a reminder`,
-      ).toHaveLength(0);
+      // A mixed batch must not emit a reminder, whatever the tool execution.
+      expect(reminderToolResults(models.calls[1]!)).toHaveLength(0);
       expect(JSON.stringify(models.calls[1]!.context.messages)).toContain(
         "[~] t1: mixed batch task",
       );
