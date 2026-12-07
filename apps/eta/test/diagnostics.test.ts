@@ -616,18 +616,11 @@ describe("over the wire", () => {
   });
 
   /** The entry of a connection that closed with `code`, the event loop last held as `blocked` says. */
-  const closedWith = (code: number, blocked?: Blocked, now = 100_000) =>
+  const closedWith = (code: number, blocked?: Blocked, durationMs = 60_000) =>
     transportEntry(
-      {
-        kind: "closed",
-        socket: 1,
-        code,
-        reason: "",
-        durationMs: 60_000,
-        clients: 0,
-      },
+      { kind: "closed", socket: 1, code, reason: "", durationMs, clients: 0 },
       blocked,
-      now,
+      100_000,
     );
 
   it("a close after the event loop was held longer than a client waits is a warning that says so", () => {
@@ -641,6 +634,12 @@ describe("over the wire", () => {
   it("a close after a short hold, or long after a long one, is not put down to it", () => {
     expect(closedWith(1005, { at: 95_000, lateMs: 3000 }).level).toBe("info");
     expect(closedWith(1005, { at: 10_000, lateMs: 12_300 }).level).toBe("info");
+  });
+
+  it("a close of a connection made after the hold is not put down to it", () => {
+    expect(closedWith(1005, { at: 95_000, lateMs: 12_300 }, 2100).level).toBe(
+      "info",
+    );
   });
 
   it("a connection that ended without saying so is no problem, and one closed for breaking a rule is", () => {
