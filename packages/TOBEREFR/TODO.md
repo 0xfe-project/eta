@@ -80,7 +80,7 @@ git checkout 2d4d160d -- <path> # 取回原文件
 
 - `approvals.test.ts`：审批列表会拦截工具。原来靠 akhook 中间件拦截，要等 authorize 接回来。
 - `github-host.test.ts`：akhook 的 `gh pr create` 规则，以及 daemon shell 带 GitHub 登录（用的是 `bash` 工具）。
-- `remote-conversations.test.ts`：daemon 上的 `bash` 工具、审批、`publish_artifact` 通过 link 读远端文件。
+- `remote-conversations.test.ts`：daemon 上的 `bash` 工具、审批。（`publish_artifact` 读远端文件已恢复，见下面第 3 条。）
 
 断言改成不再期望 `bash`/`read`/`mcp` 工具的：`remote-conversations.test.ts`、`replies.test.ts`、`task-runs.test.ts`。
 
@@ -94,4 +94,4 @@ git checkout 2d4d160d -- <path> # 取回原文件
 
 1. ~~MCP 工具放在 realm 里还是保留成静态工具？~~ 已定：realm 模块（#33）。
 2. 审批：`approvals` 列表（inbox `setApprovals`）怎样接到 `binding()` 的 authorize 上？daemon 上的会话还走 `tool.gate` 吗？
-3. 远程会话的文件和 shell：`ExecutionEnv` 没了以后，daemon 上的 realm 直接用 node:fs 和 `$`，primary 侧的工具（如 `publish_artifact`）怎样读远端文件？
+3. ~~远程会话的文件和 shell：`ExecutionEnv` 没了以后，daemon 上的 realm 直接用 node:fs 和 `$`，primary 侧的工具（如 `publish_artifact`）怎样读远端文件？~~ 文件部分已定（#634）：工具声明目录参数（`ToolSpec.directories`），daemon 的 `proxyTools` 在本机读目录、用 `tool.upload` 分片发给 primary，工具从 `toolContext` 收字节、不读盘。shell 部分仍未定。

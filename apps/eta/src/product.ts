@@ -1,4 +1,4 @@
-import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 /**
  * The product: the stores, the engine, and the plugins that put them on the wire.
  *
@@ -34,6 +34,7 @@ import type { PromptIn } from "./channels/decisions";
 import type { DiscordOptions } from "./channels/discord";
 import type { ChannelFetch } from "./channels/service";
 import type { StoredTarget } from "./channels/store";
+import type { RunUsageSink } from "./conversations/places";
 import type { DiagnosticsStore } from "./diagnostics/store";
 import type { DaemonBuilds } from "./machines/builds";
 import type { SshRunner } from "./machines/install";
@@ -51,6 +52,7 @@ import type { WebOptions } from "./web/service";
 import { readFile } from "node:fs/promises";
 import { arch, homedir, hostname, platform, release } from "node:os";
 import { join } from "node:path";
+import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import { WELL_KNOWN_HOST_PATH } from "@eta/client-contracts";
 import { kernelOn, thinkingLevelsFor } from "@eta/core";
 import { parseModelId, peerAddressOf, redactionMiddleware } from "@eta/server";
@@ -184,8 +186,9 @@ import { workspaceChooser } from "./tasks/workspace";
 import { busyAgents } from "./upgrade/database";
 import { upgradePlugin, upgradeRoutes, upstreamOf } from "./upgrade/plugin";
 import { usagePlugin } from "./usage/plugin";
-import { entryOf } from "./usage/recorder";
+import { catalogPrice, entryOf, transcriptEntries } from "./usage/recorder";
 import { UsageStore } from "./usage/store";
+import { Subscriptions } from "./usage/subscriptions";
 import { VERSION, VERSION_LINE } from "./version";
 import { Web } from "./web/service";
 import { webSessionTools } from "./web/tools";
@@ -421,6 +424,15 @@ export function createProduct(options: {
   runtimeAccount?:
     | ((runtime: string) => Promise<AgentRuntimeAccount | undefined>)
     | undefined;
+  /**
+   * Only a runtime's plan usage on the primary, with its read-only usage query: null for one that
+   * has no such query, undefined for one the primary does not have.
+   */
+  runtimeUsage?:
+    | ((
+        runtime: string,
+      ) => Promise<AgentRuntimeAccount["usage"] | null | undefined>)
+    | undefined;
   /** The ACP agents this host runs (`~/.eta/acp.json`), for the `acp` target; absent has none. */
   acp?: AcpRuntimes | undefined;
   /**
@@ -634,9 +646,12 @@ export function createProduct(options: {
   // A model request ended, for a session of this host or of a daemon: count it.
   const generated = (meta: SessionMeta, message: AssistantMessage): void => {
     try {
-      usage.record(
-        entryOf(originOf(meta), message, runner.routineOf(meta) ?? null),
-      );
+      const run = runRows.bySession(meta.id);
+      usage.record({
+        ...entryOf(originOf(meta), message, runner.routineOf(meta) ?? null),
+        taskId: run?.taskId ?? null,
+        runId: run?.id ?? null,
+      });
       // Run traffic, not a click: the paced push, so a busy agent costs a bounded number of frames.
       wire?.push("usage");
     } catch (error) {
@@ -647,6 +662,77 @@ export function createProduct(options: {
     } catch (error) {
       warn(`[eta] could not count a generation for its task: ${String(error)}`);
     }
+  };
+  // An external runtime's run ended, for a session of this host or of a daemon, and said what its
+  // messages used: counted in the same table, for whoever the session was, the way `generated` is.
+  // A task's run is still counted into `task_usage` by the task runner for the task's own panel;
+  // the Usage page reads this table only, so nothing is counted twice there.
+  // The server once it is up: prices, other machines and the runtimes read its models when asked.
+  let running: AssembledServer | undefined;
+  const priceOf = catalogPrice(
+    (provider, model) =>
+      running?.models.getModel(provider, model) ??
+      (getBuiltinModels(provider as never) as Model<Api>[]).find(
+        (each) => each.id === model,
+      ),
+  );
+  const runUsage: RunUsageSink = (owner, reported) => {
+    const meta = {
+      id: owner.sessionId,
+      createdAt: 0,
+      cwd: owner.cwd,
+      ...(owner.agentId === undefined ? {} : { agentId: owner.agentId }),
+      ...(owner.conversationId === undefined
+        ? {}
+        : { conversationId: owner.conversationId }),
+    } satisfies SessionMeta;
+    const origin = originOf(meta);
+    const run = runRows.bySession(owner.sessionId);
+    usage.recordAll(
+      transcriptEntries(
+        {
+          sessionId: owner.sessionId,
+          agentId: origin.agentId ?? null,
+          conversationId: origin.conversationId ?? null,
+          routineId: runner.routineOf(meta) ?? null,
+          taskId: run?.taskId ?? null,
+          runId: run?.id ?? null,
+        },
+        reported,
+        priceOf,
+      ),
+    );
+    wire?.push("usage");
+  };
+  // What external runtimes' task runs used before this table took transcripts: adopted once,
+  // after `task_usage` has filled in its own earlier runs (`UsageStore.adoptable`).
+  const adoptTaskUsage = (): void => {
+    const entries = usage.adoptable().flatMap((row) => {
+      const run = runRows.get(row.runId);
+      const task = taskRows.get(row.taskId);
+      const tokens = {
+        input: row.input,
+        output: row.output,
+        cacheRead: row.cacheRead,
+        cacheWrite: row.cacheWrite,
+        reasoning: row.reasoning,
+      };
+      return transcriptEntries(
+        {
+          sessionId: row.sessionId,
+          agentId:
+            run?.agentId ?? (task === undefined ? null : executorOf(task)),
+          conversationId: task?.originConversationId ?? null,
+          routineId: null,
+          taskId: row.taskId,
+          runId: row.runId,
+        },
+        [{ at: row.at, provider: row.provider, model: row.model, tokens }],
+        priceOf,
+      ).map((entry) => ({ ...entry, ref: `task_usage:${row.id}` }));
+    });
+    const added = usage.adopt(entries);
+    if (added > 0) wire?.push("usage");
   };
   const scheduler: Scheduler = new Scheduler({
     store: routines,
@@ -796,7 +882,6 @@ export function createProduct(options: {
 
   // Other machines. What the primary does for them needs the server (its models) and the
   // product's own hooks and tables, none of which exist yet, so it reads them when asked.
-  let running: AssembledServer | undefined;
   const remoteAccess = new RemoteAccess({
     settings: new SettingStore(db),
     hostname: options.hostname ?? "127.0.0.1",
@@ -900,6 +985,14 @@ export function createProduct(options: {
     agents: () => agents.list().map(({ id, name }) => ({ id, name })),
     // Read when a session opens or the settings page asks; the plugins are made just below.
     pluginSources: ({ agentId }) => later.plugins?.mcpSourcesFor(agentId) ?? [],
+    // Where a project's .mcp.json is: only a project on this machine is writable from here.
+    projectDirectory: (projectId) => {
+      const project = projects.get(projectId);
+      if (project === undefined) return undefined;
+      const machine = machines.get(project.machineId);
+      if (machine?.kind !== "primary") return undefined;
+      return { path: project.path };
+    },
     publicUrl: options.publicUrl,
     changed: () => {
       wire?.pushNow("mcp");
@@ -949,6 +1042,7 @@ export function createProduct(options: {
   });
   const remotePlace = new RemotePlace({
     hub,
+    runUsage: (owner, reported) => runUsage(owner, reported),
     mirrors,
     models: () => running?.models,
     defaults: async () => (await running?.defaults()) ?? {},
@@ -1224,6 +1318,7 @@ export function createProduct(options: {
     changed,
     warn,
     remote: remotePlace,
+    runUsage,
     stopGraceMs: options.replies?.stopGraceMs,
     pluginStamp: (agent) => plugins.stampOf(agent.id),
     pluginsRead: () => plugins.registry.refresh(),
@@ -1238,6 +1333,15 @@ export function createProduct(options: {
   // The executors of tasks: a fresh session of the agent that made a task for each run, on the
   // machine of the task's project.
   const transport = (machine: MachineRecord) => transportOn(machine, hub);
+  /** Where a session runs: its row knows, and a session with no row is this process's. */
+  const machineOfSession = (sessionId: string): MachineRecord | undefined => {
+    const machineId =
+      conversations.ofSession(sessionId)?.machineId ??
+      runRows.bySession(sessionId)?.machineId;
+    return machineId === undefined || machineId === null
+      ? machines.primary()
+      : machines.get(machineId);
+  };
   const taskWorkspaceFor = workspaceChooser({
     conversations,
     projects,
@@ -1271,6 +1375,12 @@ export function createProduct(options: {
     .catch((error: unknown) =>
       warn(
         `[eta] could not fill in the usage of earlier task runs: ${String(error)}`,
+      ),
+    )
+    .then(() => adoptTaskUsage())
+    .catch((error: unknown) =>
+      warn(
+        `[eta] could not count earlier task runs on the Usage page: ${String(error)}`,
       ),
     );
   const captain = new CaptainService({
@@ -1734,6 +1844,14 @@ export function createProduct(options: {
         board,
         limits,
         taskOfRun,
+        placeOf: (sessionId) => {
+          const machine = machineOfSession(sessionId);
+          if (machine?.kind === "primary") return undefined;
+          return {
+            machine: machine?.name ?? "a machine eta no longer knows",
+            host: machines.primary()?.name ?? "the eta machine",
+          };
+        },
         workingRunOf: (taskId, agentId, sessionId) => {
           const bySession = runRows.bySession(sessionId);
           if (
@@ -1755,14 +1873,7 @@ export function createProduct(options: {
       sessionTools: pluginSessionTools({
         plugins,
         transportOf: (meta) => {
-          // Where the session runs: its row knows, and a session with no row is this process's.
-          const machineId =
-            conversations.ofSession(meta.id)?.machineId ??
-            runRows.bySession(meta.id)?.machineId;
-          const machine =
-            machineId === undefined || machineId === null
-              ? machines.primary()
-              : machines.get(machineId);
+          const machine = machineOfSession(meta.id);
           if (machine === undefined) throw new Error("no such machine");
           return transport(machine);
         },
@@ -2276,7 +2387,49 @@ export function createProduct(options: {
           applied("notifications"),
         ),
       );
-      server.mount("usage", usagePlugin(usage, applied("usage")));
+      const subscriptions = new Subscriptions({
+        machines: () =>
+          machines.list().map((machine) => ({
+            id: machine.id,
+            name: machine.name,
+            primary: machine.kind === "primary",
+            online:
+              machine.kind === "primary" ||
+              (machine.status === "online" &&
+                hub.link(machine.id) !== undefined),
+          })),
+        runtimes: async (machine) => {
+          if (machine.primary) return (await options.runtimes?.(false)) ?? [];
+          const link = hub.link(machine.id);
+          if (link === undefined)
+            throw new Error(`${machine.name} is not online`);
+          return (
+            await link.daemon(
+              "runtimes",
+              { fresh: false },
+              { timeoutMs: 60_000 },
+            )
+          ).runtimes;
+        },
+        usage: async (machine, runtime) => {
+          if (machine.primary) return await options.runtimeUsage?.(runtime);
+          const link = hub.link(machine.id);
+          if (link === undefined)
+            throw new Error(`${machine.name} is not online`);
+          return (
+            await link.daemon(
+              "runtimeUsage",
+              { runtime },
+              { timeoutMs: 70_000 },
+            )
+          ).usage;
+        },
+        warn,
+      });
+      server.mount(
+        "usage",
+        usagePlugin(usage, applied("usage"), subscriptions),
+      );
       server.mount(
         "data",
         dataPlugin(

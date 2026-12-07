@@ -14,7 +14,14 @@ import { createServer } from "node:http";
 import process from "node:process";
 import {
   antigravityRuntime,
+  codebuddyRuntime,
   createRuntimeRegistry,
+  defaultRuntimes,
+  devinRuntime,
+  dshRuntime,
+  factoryRuntime,
+  kimiRuntime,
+  qoderRuntime,
   ResumeCwdError,
   UnsupportedOptionError,
 } from "@botiverse/oar";
@@ -51,6 +58,11 @@ const SPELLED: Record<string, string> = {
   pi: "mcp__eta__echo",
   opencode: "eta_echo",
   antigravity: "mcp_eta_echo",
+  qoder: "mcp__eta__echo",
+  codebuddy: "mcp__eta__echo",
+  dsh: "mcp__eta__echo",
+  factory: "eta___echo",
+  kimi: "mcp__eta__echo",
 };
 
 /** The runtimes that call every MCP tool through one tool of their own, and what it answers. */
@@ -105,6 +117,97 @@ function asReal(id: string, scripted: Runtime): Runtime {
         return await scripted.session(installation, options);
       },
     };
+  if (id === "qoder")
+    return {
+      ...scripted,
+      refusedSessionOptions: qoderRuntime.refusedSessionOptions,
+      manualCompaction: qoderRuntime.manualCompaction,
+    };
+  if (id === "codebuddy")
+    return {
+      ...scripted,
+      refusedSessionOptions: codebuddyRuntime.refusedSessionOptions,
+      manualCompaction: codebuddyRuntime.manualCompaction,
+      session: async (installation, options, context) => {
+        if (options.appendSystemPrompt !== undefined)
+          throw new UnsupportedOptionError(
+            "appendSystemPrompt",
+            "CodeBuddy ACP prompt append has no verified private input channel",
+          );
+        return await scripted.session(installation, options, context);
+      },
+    };
+  if (id === "devin")
+    return {
+      ...scripted,
+      refusedSessionOptions: devinRuntime.refusedSessionOptions,
+      manualCompaction: devinRuntime.manualCompaction,
+      session: async (installation, options, context) => {
+        if (options.appendSystemPrompt !== undefined)
+          throw new UnsupportedOptionError(
+            "appendSystemPrompt",
+            "Devin ACP exposes no verified system prompt append channel",
+          );
+        for (const server of options.mcpServers ?? []) {
+          const creds = "type" in server ? server.headers : server.env;
+          if (creds !== undefined && Object.keys(creds).length > 0)
+            throw new UnsupportedOptionError(
+              "mcpServers",
+              "Devin refuses MCP entries with credentials",
+            );
+        }
+        return await scripted.session(installation, options, context);
+      },
+    };
+  if (id === "dsh")
+    return {
+      ...scripted,
+      refusedSessionOptions: dshRuntime.refusedSessionOptions,
+      manualCompaction: dshRuntime.manualCompaction,
+      session: async (installation, options, context) => {
+        if ((options.launchArgs?.length ?? 0) > 0)
+          throw new UnsupportedOptionError(
+            "launchArgs",
+            "DSH refuses launchArgs",
+          );
+        return await scripted.session(installation, options, context);
+      },
+    };
+  if (id === "factory")
+    return {
+      ...scripted,
+      refusedSessionOptions: factoryRuntime.refusedSessionOptions,
+      manualCompaction: factoryRuntime.manualCompaction,
+      session: async (installation, options, context) => {
+        if (
+          options.resume !== undefined &&
+          options.appendSystemPrompt !== undefined
+        )
+          throw new UnsupportedOptionError(
+            "appendSystemPrompt",
+            "droid load_session takes no system prompt",
+          );
+        return await scripted.session(installation, options, context);
+      },
+    };
+  if (id === "kimi")
+    return {
+      ...scripted,
+      refusedSessionOptions: kimiRuntime.refusedSessionOptions,
+      sessionCapabilities: kimiRuntime.sessionCapabilities,
+      session: async (installation, options, context) => {
+        if (
+          options.appendSystemPrompt !== undefined &&
+          kimiRuntime.sessionCapabilities?.(installation).refusedSessionOptions
+            ?.appendSystemPrompt !== undefined
+        )
+          throw new UnsupportedOptionError(
+            "appendSystemPrompt",
+            "kimi acp has no per-session system prompt append input",
+          );
+        return await scripted.session(installation, options, context);
+      },
+    };
   return scripted;
 }
 
@@ -146,6 +249,22 @@ async function run(managed: ManagedSession, prompt: string) {
   return await managed.session.runner.run();
 }
 
+const REFUSES_APPEND = new Set(["codebuddy", "devin", "kimi"]);
+const KEEPS_APPEND = new Set(["grok", "factory"]);
+const BRIDGES_MCP = new Set(["antigravity", "devin"]);
+
+describe("defaultRuntimes alignment", () => {
+  it("exposes all 13 OAR defaultRuntimes and excludes cursor", () => {
+    const defaultIds = defaultRuntimes
+      .list()
+      .map((runtime) => runtime.id)
+      .sort();
+    expect(defaultIds).toHaveLength(13);
+    expect(defaultIds).not.toContain("cursor");
+    expect([...RUNTIME_IDS].sort()).toEqual(defaultIds);
+  });
+});
+
 describe.each(RUNTIME_IDS)("%s, scripted", (id) => {
   it("replies, calls a host tool, steers, stops and resumes", async () => {
     const turns: ScriptedTurn[] = [];
@@ -177,10 +296,18 @@ describe.each(RUNTIME_IDS)("%s, scripted", (id) => {
         .map((message) => `${message.role}:${textOf(message)}`);
 
     expect((await run(created, "hello")).status).toBe("completed");
-    expect(turns[0]!.options.appendSystemPrompt).toContain("You are Probe.");
+    if (REFUSES_APPEND.has(id)) {
+      expect(turns[0]!.options.appendSystemPrompt).toBeUndefined();
+      expect(turns[0]!.input).toBe(
+        "<agent>\nYou are Probe.\n</agent>\n\nhello",
+      );
+    } else {
+      expect(turns[0]!.options.appendSystemPrompt).toContain("You are Probe.");
+    }
     expect(turns[0]!.options.mcpServers).toHaveLength(1);
-    if (id === "antigravity") {
+    if (BRIDGES_MCP.has(id)) {
       expect(turns[0]!.options.mcpServers?.[0]).not.toHaveProperty("env");
+      expect(turns[0]!.options.mcpServers?.[0]).not.toHaveProperty("headers");
       expect(turns[0]!.options.env).toMatchObject({
         [HOST_MCP_URL_ENV]: expect.stringMatching(/^http:\/\/127\.0\.0\.1:/),
         [HOST_MCP_TOKEN_ENV]: expect.any(String),
@@ -213,10 +340,17 @@ describe.each(RUNTIME_IDS)("%s, scripted", (id) => {
     const reopened = (await manager.session(created.meta.id))!;
     expect((await run(reopened, "again")).status).toBe("completed");
     expect(turns.at(-1)!.options.resume).toBe(native);
-    // Grok keeps the prompt it was opened with; the others are told it again.
-    expect(turns.at(-1)!.options.appendSystemPrompt).toBe(
-      id === "grok" ? undefined : turns[0]!.options.appendSystemPrompt,
-    );
+    if (REFUSES_APPEND.has(id) || KEEPS_APPEND.has(id)) {
+      expect(turns.at(-1)!.options.appendSystemPrompt).toBeUndefined();
+    } else {
+      expect(turns.at(-1)!.options.appendSystemPrompt).toBe(
+        turns[0]!.options.appendSystemPrompt,
+      );
+    }
+    if (REFUSES_APPEND.has(id)) {
+      // A resumed conversation already heard its introduction, so it is not repeated.
+      expect(turns.at(-1)!.input).toBe("again");
+    }
     // The journal survives the close: the reopened session holds everything heard before.
     expect(transcript(reopened)).toEqual([
       ...heard,
@@ -941,6 +1075,244 @@ describe("a runtime that refuses MCP credentials (Antigravity)", () => {
       status: "failed",
       error: "input_too_large: unsupported: Prompt exceeds 185,000 UTF-8 bytes",
     });
+    await manager.closeAll();
+  });
+});
+
+describe("new built-in OAR runtime quirks (qoder, codebuddy, devin, dsh, factory, kimi)", () => {
+  it("reads Factory Droid sign-in via authStatus since listModels answers signed out", async () => {
+    const factory = (
+      kind: "logged_in" | "logged_out" | "unknown",
+    ): Runtime => ({
+      ...scriptedRuntime({ id: "factory", turn: (turn) => turn.say("ok") }),
+      listModels: async () => ({
+        kind: "ok" as const,
+        models: [{ id: "claude-opus-4-6" }],
+      }),
+      authStatus: async () =>
+        kind === "logged_in"
+          ? {
+              kind,
+              source: "droid exec --output-format acp: auth/status",
+              account: { credential: "account" },
+            }
+          : { kind, source: "droid exec --output-format acp: auth/status" },
+    });
+    const statusOf = async (runtime: Runtime) => {
+      const { catalog } = createOarRuntimes({
+        registry: createRuntimeRegistry([runtime]),
+      });
+      return (await catalog.list(true)).find((info) => info.id === "factory");
+    };
+
+    expect(await statusOf(factory("logged_out"))).toMatchObject({
+      status: "unauthenticated",
+      detail: "is not signed in",
+      models: [{ id: "claude-opus-4-6" }],
+    });
+    expect((await statusOf(factory("logged_in")))?.status).toBe("available");
+    expect((await statusOf(factory("unknown")))?.status).toBe("available");
+  });
+
+  it("bridges host tools over stdio + SessionOptions.env on devin, introduces via prompt, and reports unsupported manual compaction", async () => {
+    const turns: ScriptedTurn[] = [];
+    const seenArgs: unknown[] = [];
+    const ping = {
+      name: "ping",
+      description: "Ping",
+      parameters: {
+        type: "object",
+        properties: { text: { type: "string" } },
+        required: ["text"],
+        additionalProperties: false,
+      },
+      execute: (args: Record<string, unknown>) => {
+        seenArgs.push(args);
+        return {
+          content: [{ type: "text", text: `pong:${String(args.text)}` }],
+        };
+      },
+    } as unknown as KernelTool;
+
+    const manager = new SessionManager({
+      store: new MemorySessionStore(),
+      modelsFor: () => {
+        throw new Error("an eta model was asked for");
+      },
+      runtimes: createOarRuntimes({
+        registry: createRuntimeRegistry([
+          asReal(
+            "devin",
+            scriptedRuntime({
+              id: "devin",
+              turn: async (turn) => {
+                turns.push(turn);
+                const server = turn.options.mcpServers?.find(
+                  (entry) => entry.name === "eta",
+                );
+                if (server === undefined || "type" in server)
+                  throw new Error("expected stdio bridge for devin");
+                const reply = await callViaBridge(
+                  server,
+                  turn.options.env,
+                  "ping",
+                  { text: "devin" },
+                );
+                turn.say(reply);
+              },
+            }),
+          ),
+        ]),
+      }),
+      agentPromptFor: () => "You are Devin Probe.",
+      sessionTools: () => [ping],
+    });
+
+    const created = await manager.create({ cwd: "/work", runtime: "devin" });
+    expect((await run(created, "first")).status).toBe("completed");
+    expect(seenArgs).toEqual([{ text: "devin" }]);
+    expect(turns[0]!.options.appendSystemPrompt).toBeUndefined();
+    expect(turns[0]!.input).toBe(
+      "<agent>\nYou are Devin Probe.\n</agent>\n\nfirst",
+    );
+    expect(turns[0]!.options.mcpServers?.[0]).not.toHaveProperty("env");
+    expect(turns[0]!.options.env).toMatchObject({
+      [HOST_MCP_URL_ENV]: expect.stringMatching(/^http:\/\/127\.0\.0\.1:/),
+      [HOST_MCP_TOKEN_ENV]: expect.any(String),
+    });
+    expect(await manager.compactRuntime(created)).toEqual({
+      runtime: "Devin",
+      outcome: "unsupported",
+    });
+    expect((await run(created, "second")).status).toBe("completed");
+    expect(turns[1]!.input).toBe("second");
+    await manager.closeAll();
+  });
+
+  it("omits launchArgs with a warning when dsh refuses them", async () => {
+    const turns: ScriptedTurn[] = [];
+    const warnings: string[] = [];
+    const manager = new SessionManager({
+      store: new MemorySessionStore(),
+      modelsFor: () => {
+        throw new Error("an eta model was asked for");
+      },
+      runtimes: createOarRuntimes({
+        registry: createRuntimeRegistry([
+          asReal(
+            "dsh",
+            scriptedRuntime({
+              id: "dsh",
+              turn: (turn) => {
+                turns.push(turn);
+                turn.say("ok");
+              },
+            }),
+          ),
+        ]),
+        warn: (message) => warnings.push(message),
+      }),
+      agentPromptFor: () => "You are DSH Probe.",
+      runtimeExtrasFor: async () => ({
+        launchArgs: ["--custom-flag", "value"],
+      }),
+    });
+
+    const created = await manager.create({ cwd: "/work", runtime: "dsh" });
+    expect((await run(created, "hello")).status).toBe("completed");
+    expect(turns[0]!.options.launchArgs).toBeUndefined();
+    expect(turns[0]!.options.appendSystemPrompt).toBe("You are DSH Probe.");
+    expect(warnings.join("\n")).toContain("dsh refuses launchArgs");
+    await manager.closeAll();
+  });
+
+  it("falls back to #introduced when Kimi dynamically refuses appendSystemPrompt at open time", async () => {
+    const turns: ScriptedTurn[] = [];
+    const base = scriptedRuntime({
+      id: "kimi",
+      turn: (turn) => {
+        turns.push(turn);
+        turn.say("ok");
+      },
+    });
+    const runtime: Runtime = {
+      ...base,
+      // Simulate an executable 2.7.3+ installation whose sessionCapabilities allows appendSystemPrompt,
+      // but whose runtime session falls back to ACP and rejects appendSystemPrompt at open.
+      installation: async () => ({
+        kind: "available",
+        via: "executable",
+        command: "/usr/bin/kimi",
+        version: "2.7.3",
+      }),
+      sessionCapabilities: kimiRuntime.sessionCapabilities,
+      session: async (installation, options, context) => {
+        if (options.appendSystemPrompt !== undefined)
+          throw new UnsupportedOptionError(
+            "appendSystemPrompt",
+            "kimi acp has no per-session system prompt append input",
+          );
+        return await base.session(installation, options, context);
+      },
+    };
+    const manager = new SessionManager({
+      store: new MemorySessionStore(),
+      modelsFor: () => {
+        throw new Error("an eta model was asked for");
+      },
+      runtimes: createOarRuntimes({
+        registry: createRuntimeRegistry([runtime]),
+      }),
+      agentPromptFor: () => "You are Kimi Probe.",
+    });
+
+    const created = await manager.create({ cwd: "/work", runtime: "kimi" });
+    expect((await run(created, "hello")).status).toBe("completed");
+    expect(turns[0]!.options.appendSystemPrompt).toBeUndefined();
+    expect(turns[0]!.input).toBe(
+      "<agent>\nYou are Kimi Probe.\n</agent>\n\nhello",
+    );
+    expect((await run(created, "follow up")).status).toBe("completed");
+    expect(turns[1]!.input).toBe("follow up");
+    await manager.closeAll();
+  });
+
+  it("supports host tools and manual compaction declaration on qoder", async () => {
+    const manager = new SessionManager({
+      store: new MemorySessionStore(),
+      modelsFor: () => {
+        throw new Error("an eta model was asked for");
+      },
+      runtimes: createOarRuntimes({
+        registry: createRuntimeRegistry([
+          asReal(
+            "qoder",
+            scriptedRuntime({
+              id: "qoder",
+              turn: async (turn) => {
+                await turn.tool("mcp__eta__echo", "{}", () => "echoed");
+                turn.say("qoder ok");
+              },
+            }),
+          ),
+        ]),
+      }),
+      sessionTools: () => [echo],
+    });
+
+    const created = await manager.create({ cwd: "/work", runtime: "qoder" });
+    expect((await run(created, "hello")).status).toBe("completed");
+    expect(created.session.view.snapshot().sections.compaction).toMatchObject({
+      manual: { supported: true },
+    });
+    expect(
+      created.session.journaling
+        .transcript()
+        .some(
+          (message) =>
+            message.role === "toolResult" && message.toolName === "echo",
+        ),
+    ).toBe(true);
     await manager.closeAll();
   });
 });

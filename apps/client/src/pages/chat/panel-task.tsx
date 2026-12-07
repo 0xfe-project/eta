@@ -32,6 +32,7 @@ import {
   runClock,
   runDoingText,
   runElapsed,
+  startedTaskRun,
 } from "../tasks/run-log";
 import { statusName, TaskGlyph } from "../tasks/status";
 import { StatusSelect } from "../tasks/status-select";
@@ -65,7 +66,7 @@ export function PanelTask(props: {
   const state = createTaskDetailState({ ...props, docked: true });
   const { task, activity, log } = state;
   const fullGoal = signal(false);
-  const now = runClock(() => (task()?.runs ?? []).some(activeTaskRun));
+  const now = runClock(() => (task()?.runs ?? []).some(startedTaskRun));
   // Once, when the task and its timeline first show: later replies do not pull the reader down.
   let opened = false;
   const end = (node: ViewRef | null) => {
@@ -280,7 +281,7 @@ export function PanelTask(props: {
                     {runDoingText(line().doing, runName(line().run))}
                   </Label>
                   <Label variant="caption" tone="muted" style={{ flex: 1 }}>
-                    {runElapsed(line().run, now())}
+                    {runElapsed(line().run, now()) ?? ""}
                   </Label>
                   <View
                     role="button"

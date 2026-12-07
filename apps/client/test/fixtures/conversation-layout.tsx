@@ -84,6 +84,47 @@ function heldTimeline(delivered: boolean): TimelineSection {
       };
 }
 
+/**
+ * Ada answering "ping" while a message Captain sent her and one the user wrote wait for her, each
+ * with the reply the host queued under it; delivered, Ada's lane took Captain's message.
+ */
+function assignedTimeline(delivered: boolean): TimelineSection {
+  const assigned: MessageView = {
+    ...message(3, "captain", "Please also check the changelog"),
+    agentId: "Captain",
+    mentions: ["Ada"],
+    data: delivered ? { woke: ["Ada"] } : { held: true, woke: ["Ada"] },
+  };
+  const typed: MessageView = {
+    ...message(5, "user", "And the readme"),
+    data: { held: true, woke: ["Ada"] },
+  };
+  const queuedReply = (seq: number, root: MessageView): MessageView => ({
+    ...message(seq, "agent", ""),
+    status: "queued",
+    rootMessageId: root.id,
+    replyToId: root.id,
+  });
+  const working: MessageView = {
+    ...message(2, "agent", ""),
+    status: delivered ? "done" : "working",
+    text: delivered ? "Pong." : "",
+    rootMessageId: "m1",
+    replyToId: "m1",
+  };
+  return {
+    messages: [
+      message(1, "user", "ping"),
+      working,
+      ...(delivered ? [assigned] : []),
+      queuedReply(4, assigned),
+      queuedReply(6, typed),
+    ],
+    hasMore: false,
+    held: delivered ? [typed] : [assigned, typed],
+  };
+}
+
 const captainSummary: ConversationSummary = {
   ...summary,
   id: "captain",
@@ -125,19 +166,103 @@ function captainReviewTimeline(): TimelineSection {
 }
 
 /**
+ * Captain replying to the user while four messages wait for it, each with the reply the host
+ * queued under it: how a proposal it made ended, a review prompt (both notices for Captain), a
+ * Telegram message brought in by a channel and one the user wrote.
+ */
+function captainHeldTimeline(): TimelineSection {
+  const row = (
+    seq: number,
+    author: MessageView["author"],
+    text: string,
+    data: MessageView["data"],
+  ): MessageView => ({
+    ...message(seq, author, text),
+    id: `h${seq}`,
+    conversationId: "captain",
+    data: { held: true, woke: ["Captain"], ...data },
+  });
+  const queuedReply = (seq: number, root: MessageView): MessageView => ({
+    ...message(seq, "agent", ""),
+    id: `h${seq}`,
+    conversationId: "captain",
+    agentId: "Captain",
+    status: "queued",
+    rootMessageId: root.id,
+    replyToId: root.id,
+  });
+  const outcome = row(
+    3,
+    "system",
+    'Your proposed group "docs-site" (operation 6f1c2a3b-0d4e-4f5a-8b6c-7d8e9f0a1b2c) was confirmed by the user and created.',
+    {
+      captainOutcome: {
+        operationId: "6f1c2a3b-0d4e-4f5a-8b6c-7d8e9f0a1b2c",
+        kind: "create_group",
+        status: "applied",
+      },
+    },
+  );
+  const review = row(
+    5,
+    "system",
+    '<captain-review>\n1. [task_stalled] Task #9 stalled\n{"taskNumber":9}\n</captain-review>',
+    { captainReview: { reviewIds: ["rev-9"] } },
+  );
+  const channel = row(7, "system", "[Telegram] Lin: is the site up?", {
+    channel: {
+      channelId: "ch1",
+      platform: "telegram",
+      senderId: "42",
+      senderName: "Lin",
+    },
+  });
+  const typed = row(9, "user", "Also rename it", {});
+  const asked = {
+    ...message(1, "user", "Make a docs group"),
+    id: "h1",
+    conversationId: "captain",
+  };
+  const working: MessageView = {
+    ...message(2, "agent", ""),
+    id: "r2",
+    conversationId: "captain",
+    agentId: "Captain",
+    status: "working",
+    rootMessageId: asked.id,
+    replyToId: asked.id,
+  };
+  return {
+    messages: [
+      asked,
+      working,
+      queuedReply(4, outcome),
+      queuedReply(6, review),
+      queuedReply(8, channel),
+      queuedReply(10, typed),
+    ],
+    hasMore: false,
+    held: [outcome, review, channel, typed],
+  };
+}
+
+/**
  * The conversation page in one of its states, picked by the opening URL:
  * eta://fixture/loading (no timeline yet), /empty, /short, /long (40 messages, for the rail), /offline (a phone
  * that lost the host before any message arrived), /held (Ada busy, one message
  * waiting for her, with the reply the host queued for it; "Deliver" hands it
  * to her lane as the host does), /captain-review (Captain replying to a
- * Supervisor review card, ready for inline Insert).
+ * Supervisor review card, ready for inline Insert), /captain-held (Captain busy, its two
+ * notices, a channel's message and the user's waiting for it), /captain-assigned (Ada busy, a
+ * message Captain sent her and the user's waiting for her; "Deliver" hands Captain's to her lane).
  */
 function Fixture() {
   const host = createHost();
   const lastSend = signal("");
   const scenario = UrlScheme.url()?.replace("eta://fixture/", "") ?? "";
   const followsReply = scenario === "follow-reply";
-  const conversationId = scenario === "captain-review" ? "captain" : "group";
+  const captain = scenario === "captain-review" || scenario === "captain-held";
+  const conversationId = captain ? "captain" : "group";
   const timeline: TimelineSection | undefined =
     scenario === "empty"
       ? { messages: [], hasMore: false, held: [] }
@@ -164,7 +289,11 @@ function Fixture() {
             ? heldTimeline(false)
             : scenario === "captain-review"
               ? captainReviewTimeline()
-              : undefined;
+              : scenario === "captain-held"
+                ? captainHeldTimeline()
+                : scenario === "captain-assigned"
+                  ? assignedTimeline(false)
+                  : undefined;
   host.state.update((s) => ({
     ...s,
     status: scenario === "offline" ? "reconnecting" : "open",
@@ -220,7 +349,12 @@ function Fixture() {
       targets: {
         ...s.targets,
         "conversations.group": {
-          sections: { timeline: heldTimeline(true) },
+          sections: {
+            timeline:
+              scenario === "captain-assigned"
+                ? assignedTimeline(true)
+                : heldTimeline(true),
+          },
           revisions: {},
           version: 0,
         },
@@ -331,7 +465,7 @@ function Fixture() {
   return (
     <Host.Provider value={host}>
       <View style={{ flex: 1 }}>
-        <If when={scenario === "held"}>
+        <If when={scenario === "held" || scenario === "captain-assigned"}>
           <Button label="Deliver" onPress={deliver} />
         </If>
         <If when={followsReply}>
@@ -354,7 +488,7 @@ function Fixture() {
         >
           <Conversation
             id={conversationId}
-            captain={scenario === "captain-review"}
+            captain={captain}
             rail={scenario === "short" || scenario === "long"}
             layout={layout()}
             onTask={noop}

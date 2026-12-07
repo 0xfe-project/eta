@@ -2,15 +2,14 @@ import type { TextStyle, ViewStyle } from "nsh";
 import type { Flavor, PaletteId } from "./palettes";
 import type { DensityName } from "./tokens";
 import { context } from "nsh";
-import dwg from "../../assets/AKRDWGSCNFM-Regular.woff2";
 import inter from "../../assets/InterVariable.woff2";
 import { catppuccin, shared } from "./palettes";
 import { densities, focus } from "./tokens";
-// One family, three real faces: an imported font registers under the family name and the weight
-// inside its file, so these add Light (300) and Bold (700) to the Regular above, and a `fontWeight`
-// of 600 or 700 draws Bold instead of a bold the platform synthesizes (THIRD_PARTY_NOTICES.md).
-import "../../assets/AKRDWGSCNFM-Light.woff2";
-import "../../assets/AKRDWGSCNFM-Bold.woff2";
+
+/** The family name inside every AKRDWGSCNFM file, the whole faces and their common-character cuts
+ * alike (`fonts/app-fonts.ts` registers them before the app mounts; scripts/subset-fonts.ts checks
+ * the name). */
+const dwg = "AKR DWG SC NFM";
 
 export const light = {
   canvas: "#ffffff",

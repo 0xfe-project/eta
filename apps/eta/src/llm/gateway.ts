@@ -72,7 +72,13 @@ interface Check {
 }
 
 export interface GatewayOptions {
-  cpa: () => CpaClient;
+  /** CPA's management API, as of now; none while CPA has not been started. */
+  cpa: () => CpaClient | undefined;
+  /**
+   * Start CPA if it is not running: before a login or a key goes in. Reads never call it, and
+   * read as no accounts while CPA is not running.
+   */
+  start?: (() => Promise<void>) | undefined;
   connectors: readonly Connector[];
   /** Where the models seen so far are kept. */
   catalogPath: string;
@@ -80,7 +86,8 @@ export interface GatewayOptions {
 }
 
 export class Gateway {
-  readonly #cpa: () => CpaClient;
+  readonly #client: () => CpaClient | undefined;
+  readonly #start: () => Promise<void>;
   readonly #connectors: readonly Connector[];
   readonly #byId = new Map<string, Connector>();
   readonly #byProvider = new Map<string, Connector>();
@@ -99,7 +106,8 @@ export class Gateway {
   #refreshing: Promise<GatewayStatus & { quota: LlmQuota[] }> | undefined;
 
   constructor(options: GatewayOptions) {
-    this.#cpa = options.cpa;
+    this.#client = options.cpa;
+    this.#start = options.start ?? (async () => {});
     this.#connectors = options.connectors;
     this.#catalogPath = options.catalogPath;
     this.#now = options.now ?? Date.now;
@@ -143,7 +151,9 @@ export class Gateway {
 
   /** The accounts: CPA's credential files and the API keys in its config. */
   async #connections(): Promise<Connection[]> {
-    const cpa = this.#cpa();
+    const cpa = this.#client();
+    // Not started: nothing was ever added.
+    if (cpa === undefined) return [];
     const now = this.#now();
     const [{ files }, keys] = await Promise.all([
       cpa.credentials.list(),
@@ -194,6 +204,13 @@ export class Gateway {
         order.indexOf(a.connector) - order.indexOf(b.connector) ||
         a.createdAt.localeCompare(b.createdAt),
     );
+  }
+
+  /** CPA, for what is only asked of an account it lists, so it is running. */
+  #cpa(): CpaClient {
+    const cpa = this.#client();
+    if (cpa === undefined) throw notFound();
+    return cpa;
   }
 
   async #connection(id: string): Promise<Connection> {
@@ -789,6 +806,8 @@ export class Gateway {
   async loginStart(connectorId: string): Promise<LlmLogin> {
     const connector = this.#byId.get(connectorId);
     if (connector === undefined) throw notFound();
+    // An API key goes to CPA when it is submitted; a device login talks to it from the start.
+    if (connector.info.flow !== "api_key") await this.#start();
     const login = await connector.start();
     const now = this.#now();
     for (const [id, entry] of this.#logins) {
@@ -813,6 +832,7 @@ export class Gateway {
 
   async loginSubmit(id: string, apiKey: string): Promise<LlmLogin> {
     const connector = this.#login(id);
+    await this.#start();
     await connector.submit(id, apiKey);
     return connector.poll(id);
   }

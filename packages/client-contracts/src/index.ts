@@ -19,6 +19,7 @@ export * from "./inbox";
 export * from "./link";
 export * from "./llm";
 export * from "./mcp";
+export * from "./mcp-form";
 export * from "./notifications";
 export * from "./operations";
 export * from "./places";

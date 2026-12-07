@@ -1,4 +1,5 @@
 import type {
+  BackupSettings,
   DataBackups,
   DatabaseCheck,
   DiagnosticsSettings,
@@ -57,6 +58,7 @@ export function OverviewPage(props: {
   const data = () => host.can("data.backupNow");
   follow(() => (data() ? "data" : undefined));
   const backups = () => host.section<DataBackups>("data", "backups");
+  const daily = () => host.section<BackupSettings>("data", "settings");
   const check = () => host.section<DatabaseCheck>("data", "check");
   const problems = useProblems(props.moved, props.cleared);
   const exporting = () =>
@@ -71,7 +73,16 @@ export function OverviewPage(props: {
     const found: { title: string; detail?: string; target: OverviewTarget }[] =
       [];
     if (data() && check() !== undefined) {
-      const at = check()!.at;
+      const { at, ahead } = check()!;
+      if (ahead !== undefined && ahead.length > 0)
+        found.push({
+          title: uiText("overviewDatabaseAhead"),
+          detail: uiText("overviewDatabaseAheadDetail", {
+            count: String(ahead.length),
+            last: ahead.at(-1)!,
+          }),
+          target: "data",
+        });
       if (at === null)
         found.push({ title: uiText("overviewNeverChecked"), target: "data" });
       else if (Date.now() - at > 7 * DAY_MS)
@@ -81,12 +92,38 @@ export function OverviewPage(props: {
         });
     }
     if (data() && backups() !== undefined) {
-      const newest = backups()!.backups[0];
-      if (newest === undefined)
+      const { backups: all, failed, copyFailed } = backups()!;
+      const newest = all[0];
+      const damaged = all.filter(
+        (one) => one.check !== null && one.check !== "ok",
+      ).length;
+      if (failed)
+        found.push({
+          title: uiText("overviewBackupFailed", { at: when(failed.at) }),
+          detail: failed.message,
+          target: "data",
+        });
+      // With the daily backups turned off, how old the newest is was chosen.
+      else if (daily()?.auto !== false && newest === undefined)
         found.push({ title: uiText("overviewNoBackups"), target: "data" });
-      else if (Date.now() - newest.at > 2 * DAY_MS)
+      else if (
+        daily()?.auto !== false &&
+        newest !== undefined &&
+        Date.now() - newest.at > 2 * DAY_MS
+      )
         found.push({
           title: uiText("overviewBackupOld", { at: when(newest.at) }),
+          target: "data",
+        });
+      if (copyFailed)
+        found.push({
+          title: uiText("overviewCopyFailed", { at: when(copyFailed.at) }),
+          detail: copyFailed.message,
+          target: "data",
+        });
+      if (damaged > 0)
+        found.push({
+          title: uiText("overviewBackupsDamaged", { count: String(damaged) }),
           target: "data",
         });
     }
@@ -153,6 +190,7 @@ export function OverviewPage(props: {
           {(item) => (
             <ListRow
               title={item().title}
+              detail={item().detail}
               chevron
               onPress={() => props.onOpen(item().target)}
             />

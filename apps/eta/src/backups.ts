@@ -3,30 +3,47 @@
  *
  * `VACUUM INTO` writes one consistent file, with the write-ahead log folded in, even under a
  * running host, and every copy is checked before anything depends on it. Beside each one: a
- * manifest (`.json`) that says what it is, and the `config.json` of that moment (`.config.json`).
+ * manifest (`.json`) that says what it is, with the hash its file is read against later, and the
+ * `config.json` of that moment (`.config.json`).
  * `secret.key` stays where it is: the manifest keeps its fingerprint, so that a restore can tell
  * whether the values sealed in the copy still open.
  *
  * Each reason keeps its own newest few. A file of any other name is not ours to touch.
+ *
+ * The daily backups and the ones the user made can also be copied to a folder elsewhere, on
+ * another disk or one that is synced: `backups/` stays what a restore reads, and the folder is for
+ * when the computer is lost. `secret.key` is not copied there.
  */
-import type { BackupReason, BackupSettings } from "@eta/client-contracts";
+import type {
+  BackupFailure,
+  BackupReason,
+  BackupSettings,
+} from "@eta/client-contracts";
 import type { DatabaseMark } from "./database-mark";
 import type { Migration } from "./db";
 import type { SettingStore } from "./settings/store";
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import {
+  accessSync,
   chmodSync,
+  closeSync,
+  constants,
   copyFileSync,
+  createReadStream,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  readSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { copyFile, rename, rm, stat } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { Database } from "bun:sqlite";
 import { noteChecked } from "./database-failure";
 import { markOf, stampPutBack } from "./database-mark";
@@ -47,26 +64,52 @@ export const BACKUPS_KEPT: Record<
 
 const MB = 1024 * 1024;
 
-const DEFAULT_BACKUP_SETTINGS: BackupSettings = {
+const DEFAULT_BACKUP_SETTINGS: Required<BackupSettings> = {
   auto: true,
   keepDaily: 7,
   maxBytes: 1024 * MB,
+  copyTo: null,
 };
 
 const SETTING = {
   auto: "backup.auto",
   keepDaily: "backup.keepDaily",
   maxBytes: "backup.maxBytes",
+  copyTo: "backup.copyTo",
 } as const;
+
+const COPY_FAILED_SETTING = "backup.copyFailed";
+/** The names this host copied to the folder: what it may remove from there. */
+const COPIED_SETTING = "backup.copied";
 
 const positive = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value > 0;
+
+/** Why `folder` cannot take copies of the backups; undefined when it can. */
+function unfit(folder: string, dataDir: string): string | undefined {
+  if (!isAbsolute(folder)) return "it is not a full path";
+  const inside = relative(resolve(dataDir), resolve(folder));
+  if (inside === "" || (!inside.startsWith("..") && !isAbsolute(inside)))
+    return "it is inside the data directory";
+  try {
+    if (!statSync(folder).isDirectory()) return "it is not a folder";
+    accessSync(folder, constants.W_OK);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  return undefined;
+}
 
 /** Change what is given; a value that is not one is an error. */
 export function setBackupSettings(
   settings: Pick<SettingStore, "get" | "set">,
   change: Partial<BackupSettings>,
-): BackupSettings {
+  dataDir: string,
+): Required<BackupSettings> {
+  if (typeof change.copyTo === "string") {
+    const why = unfit(change.copyTo, dataDir);
+    if (why !== undefined) throw new Error(`invalid_setting: copyTo: ${why}`);
+  }
   if (change.keepDaily !== undefined && !positive(change.keepDaily))
     throw new Error("invalid_setting: keepDaily");
   if (
@@ -80,17 +123,24 @@ export function setBackupSettings(
     settings.set(SETTING.keepDaily, change.keepDaily);
   if (change.maxBytes !== undefined)
     settings.set(SETTING.maxBytes, change.maxBytes);
+  if (change.copyTo !== undefined) {
+    settings.set(SETTING.copyTo, change.copyTo);
+    // What went wrong with another folder is not this one's.
+    settings.set(COPY_FAILED_SETTING, null);
+  }
   return backupSettings(settings);
 }
 
 /** The settings as stored; a value that is not one is the default. */
 export function backupSettings(
   settings: Pick<SettingStore, "get">,
-): BackupSettings {
+): Required<BackupSettings> {
   const auto = settings.get(SETTING.auto);
   const keepDaily = settings.get(SETTING.keepDaily);
   const maxBytes = settings.get(SETTING.maxBytes);
+  const copyTo = settings.get(SETTING.copyTo);
   return {
+    copyTo: typeof copyTo === "string" ? copyTo : null,
     auto: typeof auto === "boolean" ? auto : DEFAULT_BACKUP_SETTINGS.auto,
     keepDaily: positive(keepDaily)
       ? keepDaily
@@ -114,8 +164,12 @@ export interface Backup {
   /** The last migration the copy has; null when its manifest is missing. */
   migration: string | null;
   bytes: number;
-  /** What `PRAGMA quick_check` said of the copy; null when its manifest is missing. */
+  /** `ok`, or what is wrong with the file; null when its manifest is missing. */
   check: string | null;
+  /** When the file was last read and found as `check` says; null when it never was. */
+  checkedAt: number | null;
+  /** The file's SHA-256 when it passed its check; null when an older host made it. */
+  sha256: string | null;
   /** The fingerprint of `secret.key` when it was made; null when there was none. */
   key: string | null;
   /** The database's mark (`database-mark.ts`); null when it had none or the manifest says none. */
@@ -167,6 +221,68 @@ function checkDatabase(path: string): string {
   } finally {
     db.close();
   }
+}
+
+/** The SHA-256 of a file, read a piece at a time: a backup is as big as the database. */
+function hashOf(path: string): string {
+  const hash = createHash("sha256");
+  const piece = Buffer.allocUnsafe(1024 * 1024);
+  const file = openSync(path, "r");
+  try {
+    let read = readSync(file, piece);
+    while (read > 0) {
+      hash.update(piece.subarray(0, read));
+      read = readSync(file, piece);
+    }
+  } finally {
+    closeSync(file);
+  }
+  return hash.digest("hex");
+}
+
+/** The same, without holding the host while a slow disk answers. */
+async function hashOfSlowly(path: string): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const piece of createReadStream(path))
+    hash.update(piece as Buffer);
+  return hash.digest("hex");
+}
+
+/**
+ * Read a backup's file again: `ok`, or what is wrong with it. A file whose hash is the one it had
+ * when it passed its check is the same file; one without a hash is checked as a database.
+ */
+function readBackup(backup: Pick<Backup, "path" | "sha256">): string {
+  try {
+    if (backup.sha256 !== null)
+      return hashOf(backup.path) === backup.sha256
+        ? "ok"
+        : "the file changed after the backup was made";
+    return checkDatabase(backup.path);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/** Read a backup's file again and note in its manifest what was found, and when. */
+function verifyBackup(backup: Backup, now: number): Backup {
+  const check = readBackup(backup);
+  const { name, path, ...manifest } = backup;
+  const verified: Manifest = {
+    ...manifest,
+    check,
+    checkedAt: now,
+    // An older host's copy is read against this hash from now on.
+    sha256: backup.sha256 ?? (check === "ok" ? hashOf(path) : null),
+  };
+  writeManifest(path, verified);
+  return { name, path, ...verified };
+}
+
+function writeManifest(path: string, manifest: Manifest): void {
+  writeFileSync(manifestPath(path), `${JSON.stringify(manifest, null, 2)}\n`, {
+    mode: 0o600,
+  });
 }
 
 /** The migrations that have run on `db`; none when it has never been migrated. */
@@ -231,12 +347,12 @@ export function backupDatabase(
     migration,
     bytes: statSync(path).size,
     check,
+    checkedAt: at.getTime(),
+    sha256: hashOf(path),
     key: keyFingerprint(dataDir),
     mark,
   };
-  writeFileSync(manifestPath(path), `${JSON.stringify(manifest, null, 2)}\n`, {
-    mode: 0o600,
-  });
+  writeManifest(path, manifest);
   const config = join(dataDir, "config.json");
   if (existsSync(config)) {
     copyFileSync(config, configPath(path));
@@ -270,6 +386,8 @@ export function listBackups(dataDir: string): Backup[] {
         migration: null,
         bytes: statSync(path).size,
         check: null,
+        checkedAt: null,
+        sha256: null,
         key: null,
         mark: null,
       };
@@ -323,10 +441,10 @@ export function restoreBackup(
 ): Restored {
   const restored = listBackups(dataDir).find((one) => one.name === name);
   if (restored === undefined) throw new Error(`there is no backup ${name}`);
-  const check = checkDatabase(restored.path);
+  const now = new Date();
+  const { check } = verifyBackup(restored, now.getTime());
   if (check !== "ok")
     throw new Error(`the backup ${name} is damaged: ${check}`);
-  const now = new Date();
   let kept: Backup | undefined;
   let broken: string | undefined;
   try {
@@ -343,7 +461,8 @@ export function restoreBackup(
     restored,
     ...(kept === undefined ? {} : { kept }),
     ...(broken === undefined ? {} : { broken }),
-    keyChanged: restored.key !== null && key !== null && restored.key !== key,
+    // With no key here a new one is made at the next start, and that is another key too.
+    keyChanged: restored.key !== null && restored.key !== key,
     ahead:
       restored.migration !== null &&
       !build.migrations.some(({ id }) => id === restored.migration),
@@ -376,8 +495,119 @@ export function backupBeforeMigrating(
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
+/** How long a backup goes before its file is read again. */
+const VERIFY_EVERY = 7 * DAY;
+const FAILED_SETTING = "backup.failed";
+
+/** The last daily backup that failed, until one succeeds; of `copy`, the last copy to the folder. */
+export function backupFailure(
+  settings: Pick<SettingStore, "get">,
+  of: "daily" | "copy" = "daily",
+): BackupFailure | null {
+  const failed = settings.get(
+    of === "daily" ? FAILED_SETTING : COPY_FAILED_SETTING,
+  ) as Partial<BackupFailure> | null;
+  return typeof failed?.at === "number" && typeof failed.message === "string"
+    ? { at: failed.at, message: failed.message }
+    : null;
+}
 /** The first look waits for the host to be up: a start is not held up by a copy. */
 const FIRST_LOOK = 60 * 1000;
+
+const copying = new Map<string, Promise<void>>();
+
+/**
+ * Bring the folder the settings name up to the daily backups and the ones the user made: copy
+ * what it lacks, each read back against its hash, and remove what this host put there and no
+ * longer keeps. One at a time for a data directory; a failure is kept until a run gets through.
+ */
+export function copyBackups(
+  dataDir: string,
+  settings: Pick<SettingStore, "get" | "set">,
+  now: number = Date.now(),
+): Promise<void> {
+  const running = copying.get(dataDir);
+  if (running !== undefined) return running;
+  const run = copyOut(dataDir, settings)
+    .then(() => {
+      if (backupFailure(settings, "copy") !== null)
+        settings.set(COPY_FAILED_SETTING, null);
+    })
+    .catch((error: unknown) => {
+      settings.set(COPY_FAILED_SETTING, {
+        at: now,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    })
+    .finally(() => copying.delete(dataDir));
+  copying.set(dataDir, run);
+  return run;
+}
+
+/**
+ * Copy `from` to `to`.part as a new file: what is at that name already, a link left there to
+ * lead the write elsewhere included, is removed and never written through.
+ */
+async function copyAside(from: string, to: string): Promise<void> {
+  await rm(`${to}.part`, { force: true });
+  await copyFile(from, `${to}.part`, constants.COPYFILE_EXCL);
+}
+
+async function copyOut(
+  dataDir: string,
+  settings: Pick<SettingStore, "get" | "set">,
+): Promise<void> {
+  const folder = backupSettings(settings).copyTo;
+  if (folder === null) return;
+  // A folder that is away, a disk unplugged, is said as it is: nothing is taken as removed.
+  await stat(folder);
+  const kept = listBackups(dataDir).filter(
+    (one) =>
+      (one.reason === "daily" || one.reason === "manual") && one.check === "ok",
+  );
+  const stored = settings.get(COPIED_SETTING);
+  const copied = new Set(
+    Array.isArray(stored)
+      ? stored.filter((name): name is string => typeof name === "string")
+      : [],
+  );
+  const note = (): void => settings.set(COPIED_SETTING, [...copied]);
+  for (const name of [...copied]) {
+    if (kept.some((one) => one.name === name)) continue;
+    for (const file of [name, manifestPath(name), configPath(name)])
+      await rm(join(folder, file), { force: true });
+    copied.delete(name);
+    note();
+  }
+  // Oldest first: a run that is cut short has the earlier ones whole.
+  for (const one of [...kept].reverse()) {
+    // The manifest goes last, so a copy that has one is whole.
+    if (
+      copied.has(one.name) &&
+      existsSync(join(folder, manifestPath(one.name)))
+    )
+      continue;
+    const target = join(folder, one.name);
+    await copyAside(one.path, target);
+    if (
+      one.sha256 !== null &&
+      (await hashOfSlowly(`${target}.part`)) !== one.sha256
+    ) {
+      await rm(`${target}.part`, { force: true });
+      throw new Error(
+        `the copy of ${one.name} in ${folder} does not read back as written`,
+      );
+    }
+    await rename(`${target}.part`, target);
+    copied.add(one.name);
+    note();
+    for (const beside of [configPath, manifestPath]) {
+      if (!existsSync(beside(one.path))) continue;
+      await copyAside(beside(one.path), beside(target));
+      await rename(`${beside(target)}.part`, beside(target));
+    }
+  }
+}
 
 interface DailyBackupsDeps {
   dataDir: string;
@@ -391,7 +621,8 @@ interface DailyBackupsDeps {
 
 /**
  * A copy a day while the host runs: looked at a minute after the start and every hour, made when
- * the newest is a day old. The settings are read on every look.
+ * the newest is a day old. The settings are read on every look. Each look also reads one backup's
+ * file again, the one longest unread, so that a copy that went bad is known before it is needed.
  */
 export class DailyBackups {
   readonly #deps: DailyBackupsDeps;
@@ -417,13 +648,42 @@ export class DailyBackups {
 
   /** Back up if a day has gone by, then keep what the settings allow. The copy it made, if any. */
   look(): Backup | undefined {
+    const now = this.#deps.now?.() ?? Date.now();
+    try {
+      return this.#backUp(now);
+    } finally {
+      this.#verifyOne(now);
+      void copyBackups(this.#deps.dataDir, this.#deps.settings, now);
+    }
+  }
+
+  #verifyOne(now: number): void {
+    try {
+      const due = listBackups(this.#deps.dataDir)
+        .filter(
+          (one) =>
+            (one.check === null || one.check === "ok") &&
+            now - (one.checkedAt ?? 0) >= VERIFY_EVERY,
+        )
+        .sort((a, b) => (a.checkedAt ?? 0) - (b.checkedAt ?? 0))[0];
+      if (due === undefined) return;
+      const { check } = verifyBackup(due, now);
+      if (check !== "ok")
+        this.#deps.warn?.(`[eta] the backup ${due.name} is damaged: ${check}`);
+    } catch (error) {
+      this.#deps.warn?.(
+        `[eta] the backups could not be verified: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  #backUp(now: number): Backup | undefined {
     const { dataDir, version } = this.#deps;
     const settings = backupSettings(this.#deps.settings);
     if (!settings.auto) return undefined;
-    const now = this.#deps.now?.() ?? Date.now();
-    const newest = listBackups(dataDir).find((one) => one.reason === "daily");
-    if (newest !== undefined && now - newest.at < DAY) return undefined;
     try {
+      const newest = listBackups(dataDir).find((one) => one.reason === "daily");
+      if (newest !== undefined && now - newest.at < DAY) return undefined;
       const made = backupDatabase(
         dataDir,
         "daily",
@@ -433,6 +693,8 @@ export class DailyBackups {
       );
       // The copy read every page and passed its check: the database is whole as of now.
       if (made !== undefined) noteChecked(this.#deps.settings, now);
+      if (backupFailure(this.#deps.settings) !== null)
+        this.#deps.settings.set(FAILED_SETTING, null);
       if (settings.maxBytes !== null) {
         let total = 0;
         for (const [index, one] of listBackups(dataDir)
@@ -445,9 +707,9 @@ export class DailyBackups {
       }
       return made;
     } catch (error) {
-      this.#deps.warn?.(
-        `[eta] the daily database backup failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      const message = error instanceof Error ? error.message : String(error);
+      this.#deps.settings.set(FAILED_SETTING, { at: now, message });
+      this.#deps.warn?.(`[eta] the daily database backup failed: ${message}`);
       return undefined;
     }
   }

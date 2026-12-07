@@ -9,14 +9,17 @@ running host serves it at `/THIRD_PARTY_NOTICES.md`; `apps/eta/scripts/notices.t
 ## Eta Sans (font)
 
 Three faces of one family, the default interface and monospace face of the client
-(`apps/client/src/components/theme.ts`): `apps/client/assets/AKRDWGSCNFM-Light.woff2` (weight 300),
+(`apps/client/src/components/fonts/`): `apps/client/assets/AKRDWGSCNFM-Light.woff2` (weight 300),
 `apps/client/assets/AKRDWGSCNFM-Regular.woff2` (400) and `apps/client/assets/AKRDWGSCNFM-Bold.woff2` (700).
 They are the WOFF2 files of the
 [AKR DWG SC NFM 1.1.0 release](https://github.com/AkaraChen/font/releases/tag/v1.1.0), unchanged, and are in
-the client builds (web, desktop, phone) and in every compiled host. They are **not** covered by eta's MIT
+the client builds (web, desktop, phone) and in every compiled host. `AKRDWGSCNFM-Regular-Common.woff2` and
+`AKRDWGSCNFM-Bold-Common.woff2`, next to them, are the Regular and Bold files with fewer characters (the web
+app's first screen; `apps/client/scripts/subset-fonts.ts` cuts them with fontTools and lists the characters
+kept in `AKRDWGSCNFM-Common.txt`), otherwise unchanged. They are **not** covered by eta's MIT
 License. The release's own notes and the texts of both sources are next to them in `apps/client/assets/`
 (`AKRDWGSCNFM-README.txt`, `AKRDWGSCNFM-OFL-CascadiaCode.txt`, `AKRDWGSCNFM-Alibaba-PuHuiTi.txt`); they cover
-all three faces.
+all three faces and the two cuts.
 
 Each file is a merge of two fonts, named "AKR DWG SC NFM" inside it (the CJK of Light, Regular and Bold
 comes from PuHuiTi Light, Regular and SemiBold):

@@ -28,6 +28,7 @@ import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
 import { messageTime } from "../chat/message-time";
 import { TaskGlyph } from "../tasks/status";
+import { DeleteArchivedTask } from "./delete-archived-task";
 import { EntityRow, SectionHeader } from "./section";
 
 /** The quiet-period menu beside its label. */
@@ -58,6 +59,8 @@ export function ArchiveSettings(props: { phone?: boolean }) {
   }
   const restoredConversations = signal<string[]>([]);
   const restoredTasks = signal<string[]>([]);
+  /** The archived task its row's menu is deleting, awaiting the confirmation. */
+  const deleting = signal<BoardTaskView | null>(null);
   const conversations = () =>
     host
       .conversations()
@@ -297,19 +300,32 @@ export function ArchiveSettings(props: { phone?: boolean }) {
               <ArchivedTaskRow
                 task={item()}
                 onRestore={() => restoreTask(item().id)}
+                onDelete={() => deleting.set(item())}
               />
             )}
           </Each>
         </If>
       </SmoothScroll>
+      <If when={deleting()}>
+        {(task) => (
+          <DeleteArchivedTask
+            task={task()}
+            phone={props.phone ?? false}
+            onClose={() => deleting.set(null)}
+            onDeleted={() => deleting.set(null)}
+          />
+        )}
+      </If>
     </View>
   );
 }
 
-/** One archived task: its status, number and title, who put it away and when, and Restore. */
+/** One archived task: its status, number and title, who put it away and when, Restore, and,
+ * for a host that deletes tasks, a … menu with the one that goes for good. */
 function ArchivedTaskRow(props: {
   task: BoardTaskView;
   onRestore: () => void;
+  onDelete: () => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -365,6 +381,23 @@ function ArchivedTaskRow(props: {
         style={{ flexShrink: 0, paddingHorizontal: space[8] }}
         onPress={props.onRestore}
       />
+      <If when={host.can("tasks.delete")}>
+        <ActionMenu
+          label={`#${props.task.number} ${props.task.title}`}
+          triggerStyle={{
+            minWidth: space[24],
+            width: space[24],
+            height: control.sm,
+            paddingHorizontal: 0,
+          }}
+        >
+          <ActionItem
+            label={uiText("deleteArchivedTaskMenu")}
+            tone="red"
+            onSelect={props.onDelete}
+          />
+        </ActionMenu>
+      </If>
     </View>
   );
 }

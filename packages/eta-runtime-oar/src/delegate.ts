@@ -60,7 +60,11 @@ import { Buffer } from "node:buffer";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { installedSessionCapabilities, ResumeCwdError } from "@botiverse/oar";
+import {
+  installedSessionCapabilities,
+  ResumeCwdError,
+  UnsupportedOptionError,
+} from "@botiverse/oar";
 import {
   bridgeHttpMcpServer,
   bridgeStdioMcpServer,
@@ -128,12 +132,15 @@ interface Input {
 
 /**
  * The runtimes that keep a conversation's appended prompt across a resume, through compaction
- * too, and refuse it given again alone (Grok Build 1.0.89 through oar 0.128: "Omit
- * appendSystemPrompt to retain the saved append"). oar says so only when the session opens, not
- * in `resumedSessionOptions`, so it is named here. A resumed conversation keeps the words it
- * started with.
+ * too, and refuse it given again (Grok Build 1.0.89: "Omit appendSystemPrompt to retain the saved
+ * append"; Factory Droid: `droid.load_session` takes no system prompt). oar says so only when the
+ * session opens, not in `resumedSessionOptions`, so they are named here. A resumed conversation
+ * keeps the words it started with.
  */
-const KEEPS_APPEND_ON_RESUME: ReadonlySet<RuntimeId> = new Set(["grok"]);
+const KEEPS_APPEND_ON_RESUME: ReadonlySet<RuntimeId> = new Set([
+  "grok",
+  "factory",
+]);
 
 /** Whether an MCP server carries a credential, as oar reads one: a stdio env, http headers. */
 function carriesCredentials(server: McpServer): boolean {
@@ -761,7 +768,9 @@ export class OarDelegate implements RunDelegate {
         : { appendSystemPrompt: systemPrompt }),
       ...(mcpServers.length === 0 ? {} : { mcpServers }),
       ...(env === undefined || Object.keys(env).length === 0 ? {} : { env }),
-      ...(launchArgs === undefined || launchArgs.length === 0
+      ...(launchArgs === undefined ||
+      launchArgs.length === 0 ||
+      refused.launchArgs !== undefined
         ? {}
         : { launchArgs }),
     };
@@ -851,12 +860,64 @@ export class OarDelegate implements RunDelegate {
       ...(hostServer === undefined ? [] : [hostServer]),
       ...taken,
     ];
+    if (
+      refusals.launchArgs !== undefined &&
+      this.#options.launchArgs !== undefined &&
+      this.#options.launchArgs.length > 0
+    ) {
+      this.#options.warn(
+        `[eta-runtime-oar] ${id} refuses launchArgs; launch arguments left out`,
+      );
+    }
     const env = Object.keys(bridgeEnv).length === 0 ? undefined : bridgeEnv;
-    const options = (resume: string | undefined): SessionOptions =>
-      this.#sessionOptions(settings, resume, mcpServers, refusals, env);
+    let effectiveRefusals = refusals;
+    const openSession = async (
+      resume: string | undefined,
+    ): Promise<Session> => {
+      try {
+        return await runtime.session(
+          installation,
+          this.#sessionOptions(
+            settings,
+            resume,
+            mcpServers,
+            effectiveRefusals,
+            env,
+          ),
+        );
+      } catch (error) {
+        const isAppendRefusal =
+          error instanceof Error &&
+          (error instanceof UnsupportedOptionError ||
+            error.name === "UnsupportedOptionError") &&
+          (error as { option?: unknown }).option === "appendSystemPrompt";
+        if (
+          isAppendRefusal &&
+          effectiveRefusals.appendSystemPrompt === undefined &&
+          this.#systemPrompt(effectiveRefusals) !== undefined &&
+          !(resume !== undefined && KEEPS_APPEND_ON_RESUME.has(id))
+        ) {
+          effectiveRefusals = {
+            ...effectiveRefusals,
+            appendSystemPrompt: error.message,
+          };
+          return await runtime.session(
+            installation,
+            this.#sessionOptions(
+              settings,
+              resume,
+              mcpServers,
+              effectiveRefusals,
+              env,
+            ),
+          );
+        }
+        throw error;
+      }
+    };
     let session: Session;
     try {
-      session = await runtime.session(installation, options(this.#resume));
+      session = await openSession(this.#resume);
     } catch (error) {
       if (this.#resume === undefined || !isUnlistedResumeError(error))
         throw error;
@@ -864,7 +925,8 @@ export class OarDelegate implements RunDelegate {
         `[eta-runtime-oar] ${id} session ${this.#resume} is gone; starting a new one`,
       );
       this.#resume = undefined;
-      session = await runtime.session(installation, options(undefined));
+      effectiveRefusals = refusals;
+      session = await openSession(undefined);
     }
     const resumed = this.#resume !== undefined;
     this.#resume = session.id;
@@ -875,7 +937,7 @@ export class OarDelegate implements RunDelegate {
       session,
       ...settings,
       // A resumed conversation already heard who it is.
-      prompted: this.#systemPrompt(refusals) !== undefined || resumed,
+      prompted: this.#systemPrompt(effectiveRefusals) !== undefined || resumed,
     };
   }
 

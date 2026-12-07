@@ -33,7 +33,7 @@ import type { ChannelFile } from "../channels/adapter";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { AttachmentRecord, AttachmentStore } from "./attachments";
-import type { SessionHandle, SessionPlace } from "./places";
+import type { RunUsageSink, SessionHandle, SessionPlace } from "./places";
 import type { ConversationPolicies } from "./policy";
 import type { ConversationRecord, ConversationStore } from "./store";
 import type { Timeline } from "./timeline";
@@ -143,6 +143,8 @@ export function combineRunHooks(hooks: readonly RunHooks[]): RunHooks {
 
 export interface EngineOptions {
   runHooks?: RunHooks | undefined;
+  /** What a run of this process's sessions on an external runtime used (`places.ts`). */
+  runUsage?: RunUsageSink | undefined;
   /**
    * A file an agent sent with `send_file`, to be passed on to the chat the turn came from. Says in
    * a sentence what became of it (sent, or why not), which is the tool's result for the agent.
@@ -280,6 +282,7 @@ export class Engine {
     this.#local = new LocalPlace({
       opened: this.#opened,
       warn: options.warn,
+      usage: options.runUsage,
     });
   }
 
@@ -1555,10 +1558,13 @@ export class Engine {
     // Stopped before its turn, or gone with its conversation: nothing to run.
     if (reply === undefined || reply.status !== "queued") return;
     // The message this reply answers reached its lane, so it is a message now. Idempotent: a
-    // message that was never held is not `queued` and this touches nothing.
-    if (reply.rootMessageId !== null) {
-      const held = this.#timeline.get(reply.rootMessageId);
-      this.#timeline.deliver(reply.rootMessageId);
+    // message that was never held is not `queued` and this touches nothing. That is the message
+    // the reply was queued for (`replyToId`), not the thread's root: Captain's assignment sent from
+    // inside its own turn carries that turn's root, and delivering the root left it held for good.
+    const answered = reply.replyToId ?? reply.rootMessageId;
+    if (answered !== null) {
+      const held = this.#timeline.get(answered);
+      this.#timeline.deliver(answered);
       // It became a message of the conversation just now; a replay or a second reply finds it delivered.
       if (held?.data.held !== undefined)
         this.#tellMessaged(this.#timeline.get(held.id)!);

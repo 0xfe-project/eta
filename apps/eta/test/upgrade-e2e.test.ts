@@ -26,11 +26,12 @@ import { applyMigrations, loadMigrations, openDatabase } from "../src/db";
 const SAMPLES = [
   "SELECT name, model FROM agent ORDER BY name",
   "SELECT name FROM conversation ORDER BY name",
+  "SELECT key FROM setting ORDER BY key",
 ];
 
 /**
  * What a seed holds: a person's agents (one of them called Captain), a group and a talk with each
- * agent alone (a private chat, before 0061 made those groups of one).
+ * agent alone (a private chat, before 0061 made those groups of one), and a setting of the person's.
  */
 function seedDatabase(): Database {
   const db = openDatabase(":memory:");
@@ -50,6 +51,7 @@ function seedDatabase(): Database {
       ('group', 'mine', 1),
       ('ada-direct', 'ada', 1),
       ('mine-direct', 'mine', 1);
+    INSERT INTO setting (key, value, updated_at) VALUES ('approvals', '"ask"', 1);
   `);
   return db;
 }
@@ -62,7 +64,10 @@ function manifestOf(db: Database): Manifest {
     version: "0.0.0",
     home: "/tmp/eta-seed-home",
     counts: Object.fromEntries(
-      ["agent", "conversation", "participant"].map((t) => [t, count(t)]),
+      ["agent", "conversation", "participant", "setting"].map((t) => [
+        t,
+        count(t),
+      ]),
     ),
     samples: Object.fromEntries(
       SAMPLES.map((query) => [query, db.query(query).all()]),
@@ -72,7 +77,10 @@ function manifestOf(db: Database): Manifest {
   };
 }
 
-/** What a later build adds when it starts: Captain, its own conversation, and a place in the group. */
+/**
+ * What a later build adds when it starts: Captain, its own conversation, a place in the group, and
+ * the settings it keeps about its own database.
+ */
 function hostStarted(db: Database): void {
   db.exec(`
     INSERT INTO agent (id, name, model, system_role, created_at, updated_at) VALUES
@@ -82,6 +90,9 @@ function hostStarted(db: Database): void {
     INSERT INTO participant (conversation_id, agent_id, invited_at) VALUES
       ('captain-direct', 'captain', 2),
       ('group', 'captain', 2);
+    INSERT INTO setting (key, value, updated_at) VALUES
+      ('database.mark', '{}', 2),
+      ('database.checkedAt', '2', 2);
   `);
 }
 
@@ -158,6 +169,37 @@ describe("leaveOutSystemData", () => {
       "conversation: 2 rows of 3",
       `SELECT name, model FROM agent ORDER BY name: [{"name":"Adele","model":"fake:m1"},{"name":"Captain","model":"fake:m1"}], was [{"name":"Ada","model":"fake:m1"},{"name":"Captain","model":"fake:m1"}]`,
       `SELECT name FROM conversation ORDER BY name: [{"name":"My Captain alone"},{"name":"Seed talk"}], was [{"name":"Ada alone"},{"name":"My Captain alone"},{"name":"Seed talk"}]`,
+    ]);
+  });
+
+  it("leaves out the host's own database settings, and nothing else", () => {
+    const db = seedDatabase();
+    const manifest = manifestOf(db);
+    hostStarted(db);
+    db.exec(
+      "UPDATE main.setting SET value = '\"never\"' WHERE key = 'approvals'",
+    );
+    db.exec(
+      "INSERT INTO main.setting (key, value, updated_at) VALUES ('theme', '\"dark\"', 2)",
+    );
+    leaveOutSystemData(db);
+    expect(problemsIn(manifest, db, KEY)).toEqual([
+      `SELECT key FROM setting ORDER BY key: [{"key":"approvals"},{"key":"theme"}], was [{"key":"approvals"}]`,
+    ]);
+    db.exec("DELETE FROM main.setting WHERE key NOT LIKE 'database.%'");
+    expect(problemsIn(manifest, db, KEY)).toContain("setting: 0 rows of 1");
+  });
+
+  it("leaves out the host's own database settings on a build from before system agents", () => {
+    const db = openDatabase(":memory:");
+    db.exec(`
+      CREATE TABLE agent (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+      CREATE TABLE setting (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
+      INSERT INTO setting VALUES ('approvals', '"ask"', 1), ('database.mark', '{}', 2);
+    `);
+    leaveOutSystemData(db);
+    expect(db.query("SELECT key FROM setting").all()).toEqual([
+      { key: "approvals" },
     ]);
   });
 

@@ -1,9 +1,10 @@
 import type {
   LlmAccounts,
-  LlmQuota,
   ProvidersView,
   UsageQueryResult,
   UsageSections,
+  UsageSubscription,
+  UsageSubscriptionsResult,
   UsageWindow,
 } from "@eta/client-contracts";
 import type { Layout } from "../../components";
@@ -60,7 +61,31 @@ export function UsagePage(props: {
     host.section<ProvidersView>("providers", "config")?.providers ?? [];
   const connectors = () =>
     host.section<LlmAccounts>("llm", "accounts")?.connectors ?? [];
-  const quotas = () => host.section<LlmQuota[]>("llm", "quota") ?? [];
+  // The CLIs' own subscriptions, read on each machine: undefined until the first read answers.
+  const subscriptions = signal<UsageSubscription[] | undefined>(undefined);
+  let subscriptionsSeq = 0;
+  const readSubscriptions = async (fresh: boolean): Promise<void> => {
+    if (!host.can("usage.subscriptions")) {
+      subscriptions.set([]);
+      return;
+    }
+    const seq = ++subscriptionsSeq;
+    try {
+      const result = await host.call<UsageSubscriptionsResult>(
+        "usage",
+        "subscriptions",
+        { fresh },
+      );
+      if (seq === subscriptionsSeq) subscriptions.set(result.subscriptions);
+    } catch {
+      if (seq === subscriptionsSeq)
+        subscriptions.set(untracked(subscriptions) ?? []);
+    }
+  };
+  effect(() => {
+    if (host.state().status === "open")
+      void untracked(() => readSubscriptions(false));
+  });
 
   effect(() => {
     const status = host.state().status;
@@ -75,10 +100,15 @@ export function UsagePage(props: {
     if (canQuery && status === "open") {
       const seq = ++requestSeq;
       void host
-        .call<UsageQueryResult>("usage", "query", {
-          window,
-          provider: filter === "all" ? null : filter,
-        })
+        .call<UsageQueryResult>(
+          "usage",
+          "query",
+          {
+            window,
+            provider: filter === "all" ? null : filter,
+          },
+          { silent: true },
+        )
         .then((next) => {
           if (seq === requestSeq) report.set(next);
         })
@@ -139,9 +169,12 @@ export function UsagePage(props: {
     if (refreshing()) return;
     refreshing.set(true);
     try {
-      if (host.can("llm.refresh")) {
-        await host.action(() => host.call("llm", "refresh", {}));
-      }
+      await Promise.all([
+        host.can("llm.refresh")
+          ? host.action(() => host.call("llm", "refresh", {}))
+          : undefined,
+        readSubscriptions(true),
+      ]);
       reloadNonce.update((n) => n + 1);
     } finally {
       refreshing.set(false);
@@ -150,8 +183,6 @@ export function UsagePage(props: {
 
   const windowOptions = () =>
     USAGE_WINDOWS.map((win) => ({ value: win, label: win }));
-
-  const hasQuotas = () => quotas().length > 0;
 
   return (
     <View style={grow}>
@@ -191,6 +222,7 @@ export function UsagePage(props: {
             layout={props.layout}
             providerFilter={providerFilter()}
             knownProviders={knownProviders()}
+            subscriptions={subscriptions()}
             onToggleProvider={(id) =>
               providerFilter.set(providerFilter() === id ? "all" : id)
             }
@@ -200,8 +232,8 @@ export function UsagePage(props: {
           <View
             style={{
               gap: space[16],
-              paddingTop: hasQuotas() ? space[20] : 0,
-              borderTopWidth: hasQuotas() ? 1 : 0,
+              paddingTop: space[20],
+              borderTopWidth: 1,
               borderColor: c().border,
             }}
           >

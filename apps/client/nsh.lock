@@ -3,10 +3,10 @@
   "packages": [
     {
       "name": "nsh-directories",
-      "version": "0.2.0",
-      "source": "git+https://github.com/AkaraChen/nsh-directories?tag=v0.2.0",
-      "commit": "1bf2d4eb26849acf73e740a62b755d7becf1f3b2",
-      "dir": "github.com/AkaraChen/nsh-directories/0.2.0",
+      "version": "0.3.0",
+      "source": "git+https://github.com/AkaraChen/nsh-directories?tag=v0.3.0",
+      "commit": "8d451449a87c09acb5e4e968e40f57fc5df96295",
+      "dir": "github.com/AkaraChen/nsh-directories/0.3.0",
       "module": "nsh-directories"
     },
     {

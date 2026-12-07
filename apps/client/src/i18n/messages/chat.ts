@@ -78,9 +78,27 @@ export const chatMessages = {
     "该文件不是文本格式，无法预览。",
   ],
   fileEmpty: ["Empty file", "空文件"],
+  fileLineMarked: ["Line {{line}}", "第 {{line}} 行"],
+  fileOpenFolder: ["Open folder", "打开所在目录"],
+  pictureLoading: ["Loading {{name}}…", "正在加载 {{name}}…"],
+  pictureNotImage: ["Not an image: {{path}}", "不是图片：{{path}}"],
+  pictureTooLarge: [
+    "Too large to show ({{size}}, at most {{limit}}): {{path}}",
+    "图片太大，无法显示（{{size}}，上限 {{limit}}）：{{path}}",
+  ],
   fileTruncatedNotice: [
     "Showing the first {{shown}} of {{total}}.",
     "仅显示前 {{shown}}（共 {{total}}）。",
+  ],
+  fileSourceView: ["Source", "源码"],
+  filePreviewView: ["Preview", "预览"],
+  fileImageTooLarge: [
+    "Picture too large to show: {{name}} ({{size}})",
+    "图片过大，未显示：{{name}}（{{size}}）",
+  ],
+  fileLinkUnavailable: [
+    "This preview cannot open {{link}}.",
+    "无法在预览中打开 {{link}}。",
   ],
   filesOpenBrowser: ["Browse workspace", "浏览工作目录"],
   todayDate: ["Today", "今天"],

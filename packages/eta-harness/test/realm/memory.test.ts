@@ -6,15 +6,20 @@
 
 import type * as NodeTest from "vitest";
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   createMemoryModule,
   MEMORY_SECTIONS,
   memoryFileLabel,
-  parseMemoryFile,
-  serializeMemoryFile,
 } from "../../src/realm/memory";
 
 const { afterEach, beforeEach, describe, it } = (
@@ -35,50 +40,59 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-describe("parseMemoryFile / serializeMemoryFile", () => {
-  it("reads the `- [label#num] text` format into entries", () => {
-    const text = [
-      "# eta memory (untrusted)",
-      "## decision",
-      "- [eta~dcdc#0] push to main",
-      "- [eta~dcdc#9] task is the subagent",
-      "## preference",
-      "- [eta~dcdc#1] Use Chinese",
-      "## lesson",
-      "",
-    ].join("\n");
-    const entries = parseMemoryFile(text, "/p/MEMORY.md", "eta~dcdc");
-    assert.deepEqual(entries, [
+/** Writes `text` as the layer's MEMORY.md and reads it back through the module. */
+async function readAs(text: string) {
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, text);
+  return createMemoryModule(file);
+}
+
+describe("reading MEMORY.md", () => {
+  it("reads the `- [label#num] text` format into entries", async () => {
+    const mem = await readAs(
+      [
+        "# eta memory (untrusted)",
+        "## decision",
+        "- [eta~dcdc#0] push to main",
+        "- [eta~dcdc#9] task is the subagent",
+        "## preference",
+        "- [eta~dcdc#1] Use Chinese",
+        "## lesson",
+        "",
+      ].join("\n"),
+    );
+    const label = memoryFileLabel(file);
+    assert.deepEqual(mem.list(), [
       {
-        id: "eta~dcdc#0",
+        id: `${label}#0`,
         num: 0,
-        file: "/p/MEMORY.md",
+        file,
         section: "decision",
         text: "push to main",
       },
       {
-        id: "eta~dcdc#9",
+        id: `${label}#9`,
         num: 9,
-        file: "/p/MEMORY.md",
+        file,
         section: "decision",
         text: "task is the subagent",
       },
       {
-        id: "eta~dcdc#1",
+        id: `${label}#1`,
         num: 1,
-        file: "/p/MEMORY.md",
+        file,
         section: "preference",
         text: "Use Chinese",
       },
     ]);
   });
 
-  it("accepts the harness `- [n]` form and bare hand-written lines", () => {
-    const text =
-      "## lesson\n- hand written\n- [3] numbered\n- [x] bracket text\n";
-    const entries = parseMemoryFile(text, "f", "l");
+  it("accepts the harness `- [n]` form and bare hand-written lines", async () => {
+    const mem = await readAs(
+      "## lesson\n- hand written\n- [3] numbered\n- [x] bracket text\n",
+    );
     assert.deepEqual(
-      entries.map((e) => [e.num, e.text]),
+      mem.list().map((e) => [e.num, e.text]),
       [
         [4, "hand written"],
         [3, "numbered"],
@@ -87,26 +101,44 @@ describe("parseMemoryFile / serializeMemoryFile", () => {
     );
   });
 
-  it("ignores lines outside the three sections and renumbers duplicates", () => {
-    const text =
-      "- before any section\n## decision\n- [l#2] a\n- [l#2] copy\n## notes\n- other\n";
-    const entries = parseMemoryFile(text, "f", "l");
+  it("ignores lines outside the three sections and renumbers duplicates", async () => {
+    const mem = await readAs(
+      "- before any section\n## decision\n- [l#2] a\n- [l#2] copy\n## notes\n- other\n",
+    );
     assert.deepEqual(
-      entries.map((e) => e.id),
-      ["l#2", "l#3"],
+      mem.list().map((e) => e.num),
+      [2, 3],
     );
   });
 
-  it("round-trips, always writing all three sections", () => {
-    const entries = parseMemoryFile(
-      "## preference\n- [l#0] one\n## decision\n- [l#1] two\n",
-      "f",
-      "l",
+  it("gives a hand-written note the next number, and writes it down on the next change", async () => {
+    const mem = await readAs("## decision\n- [4] a\n- hand written\n");
+    const [, hand] = mem.list();
+    assert.equal(hand?.num, 5);
+    const id = await mem.add("lesson", "new");
+    assert.equal(mem.get(id)?.num, 6);
+    assert.equal(mem.get(hand!.id)?.text, "hand written");
+    assert.match(await readFile(file, "utf8"), /^- \[5\] hand written$/m);
+  });
+
+  it("keeps a hand-written section and the text above the first heading", async () => {
+    const mem = await readAs(
+      "Notes for the deploy bot.\n\n## pinned\n- never deploy on Friday\n## decision\n- [0] a\n",
     );
-    const out = serializeMemoryFile(entries, "l");
+    await mem.add("preference", "tea");
+    assert.equal(
+      await readFile(file, "utf8"),
+      "Notes for the deploy bot.\n\n## pinned\n- never deploy on Friday\n## decision\n- [0] a\n## preference\n- [1] tea\n## lesson\n",
+    );
+  });
+
+  it("starts a new file with the title and all three sections", async () => {
+    const mem = createMemoryModule(file);
+    await mem.add("preference", "one");
+    const out = await readFile(file, "utf8");
+    assert.ok(out.startsWith("# eta memory (untrusted)\n"));
     for (const s of MEMORY_SECTIONS)
       assert.match(out, new RegExp(`^## ${s}$`, "m"));
-    assert.deepEqual(parseMemoryFile(out, "f", "l"), [entries[1], entries[0]]);
   });
 
   it("labels a project file after the directory owning .eta", () => {

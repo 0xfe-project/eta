@@ -70,7 +70,7 @@ export function useSettingsOverview(theme: () => AppearanceProps["theme"]) {
       if (askedAcp.has(machine.id)) continue;
       askedAcp.add(machine.id);
       void host
-        .call("acp", "refresh", { machineId: machine.id })
+        .call("acp", "refresh", { machineId: machine.id }, { silent: true })
         .catch(() => askedAcp.delete(machine.id));
     }
   });

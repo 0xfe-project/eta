@@ -20,8 +20,13 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
-import { antigravityRuntime, createRuntimeRegistry } from "@botiverse/oar";
+import {
+  antigravityRuntime,
+  createRuntimeRegistry,
+  qoderRuntime,
+} from "@botiverse/oar";
 import { scriptedRuntime } from "@botiverse/oar/testing";
+import { AGENT_RUNTIMES } from "@eta/client-contracts";
 import { createOarRuntimes, RUNTIME_IDS } from "@eta/runtime-oar";
 import { describe, expect, it } from "vitest";
 import { until } from "./support/client";
@@ -140,9 +145,20 @@ describe("an agent's runtime", () => {
       runtimes: AgentRuntimeInfo[];
     };
     // Every runtime eta knows is listed, whatever this machine has: none is hidden.
+    expect([...AGENT_RUNTIMES]).toEqual(["eta", ...RUNTIME_IDS]);
+    expect(RUNTIME_IDS).toHaveLength(13);
     expect(runtimes.map((runtime) => runtime.id).sort()).toEqual(
       [...RUNTIME_IDS].sort(),
     );
+    await expect(
+      w.agent("Cursor", { runtime: "cursor" as never }),
+    ).rejects.toThrow(/unknown runtime/);
+    // Every built-in OAR runtime can create an agent.
+    for (const runtime of RUNTIME_IDS) {
+      expect(await w.agent(`Agent-${runtime}`, { runtime })).toMatchObject({
+        runtime,
+      });
+    }
     // The scripted one is there and comes first; the others are not in this registry at all,
     // and say so.
     expect(runtimes[0]).toMatchObject({
@@ -153,6 +169,65 @@ describe("an agent's runtime", () => {
     expect(
       runtimes.slice(1).every((runtime) => runtime.status === "error"),
     ).toBe(true);
+  });
+
+  it("runs a qoder agent end-to-end through OAR with host tools and artifacts", async () => {
+    const scripted = scriptedRuntime({
+      id: "qoder",
+      turn: async (turn) => {
+        const result = await callHostTool(turn, "publish_artifact", {
+          path: "site",
+          title: "Qoder Page",
+        });
+        await turn.tool(
+          "mcp__eta__publish_artifact",
+          JSON.stringify({ path: "site", title: "Qoder Page" }),
+          () => result.text,
+        );
+        turn.say("qoder published");
+      },
+    });
+    const w = await world({
+      runtimes: createOarRuntimes({
+        registry: createRuntimeRegistry([
+          {
+            ...scripted,
+            refusedSessionOptions: qoderRuntime.refusedSessionOptions,
+            manualCompaction: qoderRuntime.manualCompaction,
+          },
+        ]),
+      }),
+    });
+    const agent = await w.agent("Qoder", { runtime: "qoder" });
+    const project = await w.project();
+    await mkdir(join(project.path, "site"), { recursive: true });
+    await writeFile(join(project.path, "site", "index.html"), "<h1>qoder</h1>");
+    const group = await w.group(project.id, [agent.id]);
+    await w.watch(group.id);
+    w.client.subscribe("artifacts");
+    const sent = await w.send(group.id, "publish the site", {
+      mentions: [agent.id],
+    });
+    const done = await w.settled(group.id, sent.replies[0]!.id);
+    expect(done.status).toBe("done");
+    expect(done.text).toBe("qoder published");
+
+    const artifacts = () =>
+      w.client.section<ArtifactView[]>("artifacts", "list") ?? [];
+    await until(() => artifacts().length === 1);
+    const activity = (done.data as { activity: ToolActivity[] }).activity;
+    expect(activity).toHaveLength(1);
+    expect(activity[0]).toMatchObject({
+      name: "publish_artifact",
+      input: { path: "site", title: "Qoder Page" },
+      status: "completed",
+      details: {
+        artifactId: artifacts()[0]!.id,
+        title: "Qoder Page",
+        version: 1,
+        files: 1,
+      },
+    });
   });
 });
 

@@ -1,5 +1,28 @@
-import type { AgentResults, AgentRuntimeInfo } from "@eta/client-contracts";
+import type {
+  AgentResults,
+  AgentRuntimeInfo,
+  BuiltinAgentRuntime,
+} from "@eta/client-contracts";
 import type { useHost } from "../../../services/host";
+
+/** Display names for all built-in external (OAR) runtimes, aligned with `@botiverse/oar/brands`. */
+export const BUILTIN_RUNTIME_LABELS: Readonly<
+  Record<Exclude<BuiltinAgentRuntime, "eta">, string>
+> = {
+  claude: "Claude Code",
+  codex: "Codex",
+  opencode: "OpenCode",
+  pi: "Pi",
+  antigravity: "Antigravity",
+  grok: "Grok Build",
+  qwen: "Qwen Code",
+  qoder: "Qoder",
+  codebuddy: "CodeBuddy Code",
+  devin: "Devin",
+  dsh: "DeepSeek Harness",
+  factory: "Factory Droid",
+  kimi: "Kimi Code",
+};
 
 /** Why a runtime cannot be picked, in a few words. */
 export type RuntimeReason =
@@ -44,6 +67,11 @@ export const LOGIN_COMMANDS: Partial<Record<string, string>> = {
   codex: "codex login",
   antigravity: "agy acp --login",
   grok: "grok login",
+  qoder: "qodercli login",
+  codebuddy: "codebuddy",
+  devin: "devin auth login",
+  factory: "droid",
+  kimi: "kimi login",
 };
 
 /**
@@ -68,7 +96,7 @@ export async function askRuntimes(
       ...(fresh ? { fresh: true } : {}),
       ...(machineId ? { machineId } : {}),
     },
-    { timeoutMs: RUNTIMES_TIMEOUT_MS },
+    { timeoutMs: RUNTIMES_TIMEOUT_MS, silent: !fresh },
   );
   return result.runtimes;
 }

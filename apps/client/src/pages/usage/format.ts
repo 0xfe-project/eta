@@ -9,6 +9,8 @@ import type {
   UsageQueryResult,
   UsageRoutineSummary,
   UsageSections,
+  UsageSubscription,
+  UsageSubscriptionWindow,
   UsageTotals,
   UsageWindow,
 } from "@eta/client-contracts";
@@ -44,7 +46,17 @@ const PROVIDER_TONES: readonly PaletteColorKey[] = [
 const RUNTIME_LABELS: Readonly<Record<string, string>> = {
   claude: "Claude",
   codex: "Codex",
+  opencode: "OpenCode",
+  pi: "Pi",
   antigravity: "Antigravity",
+  grok: "Grok Build",
+  qwen: "Qwen Code",
+  qoder: "Qoder",
+  codebuddy: "CodeBuddy Code",
+  devin: "Devin",
+  dsh: "DeepSeek Harness",
+  factory: "Factory Droid",
+  kimi: "Kimi Code",
   gemini: "Gemini",
 };
 
@@ -159,6 +171,90 @@ export function quotaProblemText(problem: LlmProblem): string {
       return llmProblemText(problem);
   }
 }
+
+const HOUR_MS = 3_600_000;
+
+/** A window's length the way the cards say it: `5h`, `7d`, `30d`; undefined when not round. */
+function durationLabel(ms: number | undefined): string | undefined {
+  if (ms === undefined || ms <= 0) return undefined;
+  if (ms % DAY_MS === 0) return `${ms / DAY_MS}d`;
+  if (ms % HOUR_MS === 0) return `${ms / HOUR_MS}h`;
+  return undefined;
+}
+
+/**
+ * A CLI's window as a card row's label: its length, after the model it limits when it limits one
+ * (`5h`, `7d`, `Opus 7d`); the runtime's own words when it names no length.
+ */
+export function subscriptionWindowLabel(
+  window: UsageSubscriptionWindow,
+): string {
+  if (window.id === "extra_usage") return uiText("usageSubWindowExtra");
+  if (window.id === "seven_day_oauth_apps")
+    return uiText("usageSubWindowOAuthApps");
+  const length = durationLabel(window.durationMs);
+  if (length === undefined) return window.label;
+  return window.scope !== undefined && window.scope.kind !== "account"
+    ? `${window.scope.name} ${length}`
+    : length;
+}
+
+/** Where now is inside the window, as a percent of its length; null when it cannot be placed. */
+export function subscriptionTickPercent(
+  window: UsageSubscriptionWindow,
+  nowMs: number,
+): number | null {
+  if (!window.durationMs || !window.resetsAt) return null;
+  const resetsMs = Date.parse(window.resetsAt);
+  if (!Number.isFinite(resetsMs)) return null;
+  const pct = (1 - (resetsMs - nowMs) / window.durationMs) * 100;
+  if (!Number.isFinite(pct) || pct < 0 || pct > 100) return null;
+  return pct;
+}
+
+/** The machines a subscription was read on, as one line: `this host、box-a`. */
+export function subscriptionMachines(sub: UsageSubscription): string {
+  return sub.machines.map((m) => m.name).join(uiText("usageListSeparator"));
+}
+
+/** What a subscription without windows is, in a few words; undefined when it has windows. */
+export function subscriptionStateText(
+  sub: UsageSubscription,
+): string | undefined {
+  switch (sub.state) {
+    case "available":
+      return undefined;
+    case "expired":
+      return uiText("usageSubStateExpired");
+    case "signed_out":
+      return uiText("usageSubStateSignedOut");
+    case "unsupported":
+      return sub.reason === "unsupported_auth_mode" ||
+        sub.reason === "quota_unavailable"
+        ? uiText("usageSubStateNoPlan")
+        : uiText("usageSubStateUnsupported", {
+            reason: sub.reason ?? "unsupported",
+          });
+    case "offline":
+      return uiText("usageSubStateOffline");
+    case "error":
+      return uiText("usageSubStateError");
+  }
+}
+
+/** What to do about a card that is a problem (expired, could not read); undefined otherwise. */
+export function subscriptionProblemHint(
+  sub: UsageSubscription,
+): string | undefined {
+  if (sub.state === "expired")
+    return uiText("usageSubExpiredHint", { cli: sub.label });
+  if (sub.state === "error") return sub.detail;
+  return undefined;
+}
+
+/** A card the section draws for a subscription (it has windows, or something went wrong). */
+export const isSubscriptionCard = (sub: UsageSubscription): boolean =>
+  sub.state === "available" || sub.state === "expired" || sub.state === "error";
 
 export function chunkRows<T>(items: readonly T[], size: number): T[][] {
   const rows: T[][] = [];

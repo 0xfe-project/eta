@@ -547,6 +547,12 @@ export const tasksMessages = {
   searchTitleOrNumber: ["Search title or number", "搜索标题、编号"],
   noArchivedTasks: ["No archived tasks", "没有已归档的任务"],
   noArchivedTasksMatch: ["No archived tasks match", "没有符合的已归档任务"],
+  deleteArchivedTaskTitle: ["Delete “{{name}}”?", "删除「{{name}}」？"],
+  deleteArchivedTaskMenu: ["Delete…", "删除…"],
+  deleteArchivedTaskBody: [
+    "The task and its activity are deleted for good: its comments and files go with it, and it cannot be restored. Its cards stay in the timelines they are in, marked deleted; its subtasks keep, with no parent.",
+    "任务及其全部动态会被彻底删除：评论和附件一并删除，无法恢复。它在各时间线里的卡片会保留并标记为已删除；其子任务会保留，但不再属于任何父任务。",
+  ],
   noArchivedTasksDescription: [
     "Done or cancelled tasks are archived after a quiet while, and any task can be archived from its … menu.",
     "完成或取消的任务没有动静一段时间后会自动归档，也可以在任务的「…」菜单里手动归档。",

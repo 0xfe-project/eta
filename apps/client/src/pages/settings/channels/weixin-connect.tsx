@@ -57,7 +57,7 @@ export function WeixinConnect(props: {
 
   const cancelQuietly = (sessionId: string) =>
     void host
-      .call("channels", "weixinLoginCancel", { sessionId })
+      .call("channels", "weixinLoginCancel", { sessionId }, { silent: true })
       .catch(() => {});
 
   /** Takes in what the host said; true when the login goes on by itself. */

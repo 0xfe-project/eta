@@ -44,7 +44,7 @@ export function acpSlug(label: string): string {
 }
 
 /** Lines, each kept as typed past its surrounding blanks; blank lines dropped. */
-function parseAcpArgs(text: string): string[] {
+export function parseAcpArgs(text: string): string[] {
   return text
     .split("\n")
     .map((line) => line.trim())

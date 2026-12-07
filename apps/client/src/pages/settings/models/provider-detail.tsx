@@ -227,7 +227,9 @@ export function ProviderDetail(props: {
       return { ok: true };
     } catch (cause) {
       if (cause instanceof Error && cause.message === "config_changed")
-        void host.call("providers", "reload").catch(() => undefined);
+        void host
+          .call("providers", "reload", undefined, { silent: true })
+          .catch(() => undefined);
       return { ok: false, error: saveErrorText(cause) };
     } finally {
       busy.set("");
