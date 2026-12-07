@@ -10,6 +10,14 @@
       "module": "nsh-directories"
     },
     {
+      "name": "nsh-fonts",
+      "version": "0.2.0",
+      "source": "crates.io",
+      "checksum": "sha256-14cb15e46d8aa0127b3f4ecc3d1e59b9889a0db01fd1d913d6af1bcd5be1d82c",
+      "dir": "nsh-fonts/0.2.0",
+      "module": "nsh-fonts"
+    },
+    {
       "name": "nsh-platform-harmonyos",
       "version": "0.8.0",
       "source": "git+https://github.com/huacnlee/nsh-platform-harmonyos",

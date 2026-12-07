@@ -247,6 +247,7 @@ try {
             github: "huacnlee/nsh-platform-harmonyos",
           },
           "nsh-directories": meta.dependencies["nsh-directories"],
+          "nsh-fonts": meta.dependencies["nsh-fonts"],
         },
         harmonyos: {
           permissions: [

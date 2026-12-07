@@ -89,19 +89,21 @@ function metricValue(bucket: TrendBucket, metric: ChartMetric): number {
   return bucket.total;
 }
 
-function bucketHintLines(bucket: TrendBucket): string[] {
+function bucketHintLines(bucket: TrendBucket, showCost: boolean): string[] {
   return [
-    `${bucket.fullTitle} · ${formatUsd(bucket.cost)}`,
+    showCost
+      ? `${bucket.fullTitle} · ${formatUsd(bucket.cost)}`
+      : bucket.fullTitle,
     `${uiText("usageLegendInput")} ${formatTokens(bucket.input)} · ${uiText("usageLegendOutput")} ${formatTokens(bucket.output)}`,
     `${uiText("usageLegendCacheRead")} ${formatTokens(bucket.cacheRead)} · ${uiText("usageLegendCacheWrite")} ${formatTokens(bucket.cacheWrite)}`,
     `${uiText("usageReqCount", { count: formatInt(bucket.requests) })}${bucket.failed > 0 ? ` (${uiText("usageFailedInline", { count: formatInt(bucket.failed) })})` : ""}`,
   ];
 }
 
-function bucketDetailLine(bucket: TrendBucket): string {
+function bucketDetailLine(bucket: TrendBucket, showCost: boolean): string {
   return [
     bucket.fullTitle,
-    formatUsd(bucket.cost),
+    ...(showCost ? [formatUsd(bucket.cost)] : []),
     uiText("usageKpiTokenSplit", {
       input: formatTokens(bucket.input),
       output: formatTokens(bucket.output),
@@ -122,7 +124,11 @@ export function TrendCard(props: {
   providerName: (id: string) => string;
 }) {
   const c = colors();
-  const metric = signal<ChartMetric>("tokens");
+  const chosenMetric = signal<ChartMetric>("tokens");
+  /** No price in the window (subscriptions and gateways report none): no cost chart of zeros. */
+  const showCost = () => props.totals.cost > 0;
+  const metric = (): ChartMetric =>
+    chosenMetric() === "cost" && !showCost() ? "tokens" : chosenMetric();
   const granularity = signal<ChartGranularity>("daily");
   const activeIndex = signal<number | null>(null);
 
@@ -236,12 +242,13 @@ export function TrendCard(props: {
     props.layout === "desktop" ? 15 : props.layout === "tablet" ? 10 : 6;
   const heatRows = () => chunkRows(buckets(), heatCols());
 
-  const metricOptions = () =>
-    [
-      { value: "tokens" as const, label: uiText("usageMetricTokens") },
-      { value: "cost" as const, label: uiText("usageMetricCost") },
-      { value: "requests" as const, label: uiText("usageMetricRequests") },
-    ] as const;
+  const metricOptions = () => [
+    { value: "tokens" as const, label: uiText("usageMetricTokens") },
+    ...(showCost()
+      ? [{ value: "cost" as const, label: uiText("usageMetricCost") }]
+      : []),
+    { value: "requests" as const, label: uiText("usageMetricRequests") },
+  ];
 
   const dimOptions = () =>
     [
@@ -290,7 +297,7 @@ export function TrendCard(props: {
             height={control.md}
             boldActive
             onChange={(next) => {
-              metric.set(next);
+              chosenMetric.set(next);
               activeIndex.set(null);
             }}
           />
@@ -419,10 +426,15 @@ export function TrendCard(props: {
                         <View
                           role="button"
                           focusable
-                          accessibilityLabel={bucketDetailLine(bucket())}
+                          accessibilityLabel={bucketDetailLine(
+                            bucket(),
+                            showCost(),
+                          )}
                           accessibilityState={{ selected: selected() }}
                           tooltip={
-                            <HintBox lines={bucketHintLines(bucket())} />
+                            <HintBox
+                              lines={bucketHintLines(bucket(), showCost())}
+                            />
                           }
                           hoverStyle={{ backgroundColor: c().selectedSoft }}
                           focusVisibleStyle={focusRing(c(), "inset")}
@@ -553,9 +565,16 @@ export function TrendCard(props: {
                       <View
                         role="button"
                         focusable
-                        accessibilityLabel={bucketDetailLine(cell())}
+                        accessibilityLabel={bucketDetailLine(
+                          cell(),
+                          showCost(),
+                        )}
                         accessibilityState={{ selected: selected() }}
-                        tooltip={<HintBox lines={bucketHintLines(cell())} />}
+                        tooltip={
+                          <HintBox
+                            lines={bucketHintLines(cell(), showCost())}
+                          />
+                        }
                         hoverStyle={{ borderColor: c().ink }}
                         focusVisibleStyle={focusRing(c(), "inset")}
                         onMouseEnter={() => activeIndex.set(flatIndex())}
@@ -750,7 +769,7 @@ export function TrendCard(props: {
         <If when={activeBucket()}>
           {(bucket) => (
             <Label variant="caption" tone="mutedInk" mono lines={1}>
-              {bucketDetailLine(bucket())}
+              {bucketDetailLine(bucket(), showCost())}
             </Label>
           )}
         </If>

@@ -292,6 +292,24 @@ function addRow(target: UsageTotals, row: SampleRow) {
   target.cost = Math.round((target.cost + row.cost) * 1e6) / 1e6;
 }
 
+/** The same report with every cost at 0, as the host gives it when nothing has a price. */
+function withoutCosts(result: UsageQueryResult): UsageQueryResult {
+  const free = <T extends { cost: number }>(item: T): T => ({
+    ...item,
+    cost: 0,
+  });
+  return {
+    ...result,
+    totals: free(result.totals),
+    priorTotals: result.priorTotals && free(result.priorTotals),
+    days: result.days.map((day) => ({ ...free(day), costByProvider: {} })),
+    models: result.models.map(free),
+    providers: result.providers.map(free),
+    agents: result.agents.map(free),
+    routines: result.routines.map(free),
+  };
+}
+
 function computeQueryResult(
   args: UsageQueryArgs,
   empty: boolean,
@@ -434,6 +452,14 @@ function Fixture() {
   // `gateway=none` there is no quota at all: the empty state.
   const subsMode = params.get("subs");
   const noGateway = params.get("gateway") === "none";
+  // `free=1`: nothing has a price (subscriptions and gateways report none), every cost is 0.
+  const free = params.get("free") === "1";
+  // `slow=<ms>`: the host takes that long to answer a usage read, as a real one can.
+  const slowMs = Number(params.get("slow") ?? 0);
+  const answer = async <T,>(value: T): Promise<T> => {
+    if (slowMs > 0) await new Promise((done) => setTimeout(done, slowMs));
+    return value;
+  };
   const requestedLocale = params.get("locale");
 
   const language = createLanguagePreference();
@@ -707,7 +733,8 @@ function Fixture() {
         ...prev,
         `usage.query:${payload.window}:${payload.provider ?? "all"}`,
       ]);
-      return computeQueryResult(payload, empty) as T;
+      const result = computeQueryResult(payload, empty);
+      return (await answer(free ? withoutCosts(result) : result)) as T;
     }
     if (target === "usage" && action === "subscriptions") {
       const fresh = (args as { fresh?: boolean } | undefined)?.fresh === true;
@@ -715,10 +742,10 @@ function Fixture() {
         ...prev,
         `usage.subscriptions:${fresh ? "fresh" : "cached"}`,
       ]);
-      return {
+      return (await answer({
         subscriptions: subsMode === "1" ? cliSubscriptions(Date.now()) : [],
         observedAt: null,
-      } as T;
+      })) as T;
     }
     if (target === "llm" && action === "refresh") {
       calls.update((prev) => [...prev, "llm.refresh"]);

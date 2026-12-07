@@ -86,6 +86,11 @@ export interface UsageSections {
   days: DayUsage[];
   /** Every provider with usage in the retention window, the most tokens in 30 days first. */
   providers: ProviderUsage[];
+  /**
+   * The last read of the CLIs' subscriptions (what `usage.subscriptions` answers), null before
+   * the first read is in. Following the target never starts a read; a read that ends updates it.
+   */
+  subscriptions?: UsageSubscriptionsResult | null;
 }
 
 /** The RPC actions the `usage` target exposes. */
@@ -191,7 +196,10 @@ export interface UsageSubscription {
 }
 
 export interface UsageSubscriptionsArgs {
-  /** Read again now, instead of the copy read in the last few minutes. */
+  /**
+   * Wait for a new read. Without it the last read is answered at once (a new one starts behind
+   * it when it is a few minutes old, and the `subscriptions` section brings it).
+   */
   fresh?: boolean | undefined;
 }
 
