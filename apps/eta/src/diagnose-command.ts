@@ -4,7 +4,11 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { arch, platform, release } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { BUNDLE_PARTS, DEFAULT_BUNDLE_PARTS } from "@eta/client-contracts";
+import {
+  BUNDLE_PARTS,
+  BUNDLE_REDACTIONS,
+  DEFAULT_BUNDLE_PARTS,
+} from "@eta/client-contracts";
 import { Database } from "bun:sqlite";
 import { parseFailure } from "./cli";
 import { EncryptedCredentialTable } from "./credentials/table";
@@ -26,8 +30,8 @@ import { VERSION_LINE } from "./version";
 const USAGE = `Usage: eta-host diagnose --bundle [file] [options]
 
 Write a diagnostics bundle: one JSON file to send when something went wrong. It works whether a
-host runs or not, and is sent nowhere: the file is for you to send. The home directory is written
-~; the database, files, keys and tokens are never in it.
+host runs or not, and is sent nowhere: the file is for you to send. The database, files and
+config.json's values are never in it.
 
   --bundle [file]      where to write it; eta-diagnostics-<time>.json here by default
   --parts <list>       what goes in, separated by commas; ${DEFAULT_BUNDLE_PARTS.join(",")} by default
@@ -40,7 +44,10 @@ host runs or not, and is sent nowhere: the file is for you to send. The home dir
                        titles        the sessions' titles, which can be what was said
   --days <n>           the log, runs and crash reports of the last n days; ${DEFAULT_BUNDLE_DAYS} by default
   --session <id>       also the trajectory of this session: what was said, the tool calls and
-                       what they answered, scrubbed of credentials; repeat for more`;
+                       what they answered; repeat for more
+  --keep-credentials   leave the keys and tokens in the trajectories as they are; they are
+                       written [redacted] by default
+  --keep-home          leave the home directory as it is; it is written ~ by default`;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -49,6 +56,8 @@ const OPTIONS = {
   parts: { type: "string" },
   days: { type: "string" },
   session: { type: "string", multiple: true },
+  "keep-credentials": { type: "boolean" },
+  "keep-home": { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } as const;
 
@@ -90,6 +99,12 @@ export async function diagnoseCommand(
           : { parts: values.parts.split(",").map((part) => part.trim()) }),
         ...(days === undefined ? {} : { since: Date.now() - days * DAY_MS }),
         ...(values.session === undefined ? {} : { sessions: values.session }),
+        redactions: BUNDLE_REDACTIONS.filter(
+          (redaction) =>
+            values[
+              redaction === "credentials" ? "keep-credentials" : "keep-home"
+            ] !== true,
+        ),
       },
       options.dataDir,
     );

@@ -8,12 +8,16 @@
  * the database's migrations and last check, the backups, the data directory's space, the names of
  * the model services, on macOS the host's crash reports, and the session ids that tie them
  * together. What was said goes in only when picked: the sessions' titles, and the trajectory of a
- * chosen session, scrubbed as it is read. Never in it: the database, files, `config.json`'s
- * values, keys and tokens. The home directory is written `~`, so the user's name is not.
+ * chosen session. Never in it: the database, files and `config.json`'s values.
+ *
+ * Unless the user turns them off (`BundleChoice.redactions`), the trajectories are scrubbed of
+ * keys and tokens as they are read, and the home directory is written `~`, so the user's name is
+ * not in it.
  */
 import type {
   BundleChoice,
   BundlePart,
+  BundleRedaction,
   BundleSession,
   DiagnosticAttributes,
   LogEntry,
@@ -25,7 +29,11 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { BUNDLE_PARTS, DEFAULT_BUNDLE_PARTS } from "@eta/client-contracts";
+import {
+  BUNDLE_PARTS,
+  BUNDLE_REDACTIONS,
+  DEFAULT_BUNDLE_PARTS,
+} from "@eta/client-contracts";
 import { JOURNAL_FILE } from "@eta/server";
 import { Database } from "bun:sqlite";
 import { listBackups } from "../backups";
@@ -49,7 +57,7 @@ const MAX_TRAJECTORY_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_BUNDLE_DAYS = 3;
 /** A session's id names its directory: no separators, and not `.` or `..`. */
 const SESSION_ID = /^[\w-][\w.-]{0,199}$/;
-/** The keys a session's id is under, now and in entries written before. */
+/** The keys a session's id can be under. */
 const SESSION_KEYS = [
   "sessionId",
   "session.id",
@@ -77,7 +85,12 @@ const journalPath = (dataDir: string, sessionId: string): string =>
 
 /** The choice a call or a command line asked for, checked once, here. */
 export function bundleChoiceOf(
-  input: { parts?: string[]; since?: number; sessions?: string[] },
+  input: {
+    parts?: string[];
+    since?: number;
+    sessions?: string[];
+    redactions?: string[];
+  },
   dataDir: string,
   now: number = Date.now(),
 ): BundleChoice {
@@ -86,6 +99,14 @@ export function bundleChoiceOf(
     if (known === undefined) throw new Error(`no such part: ${part}`);
     return known;
   });
+  const redactions = (input.redactions ?? BUNDLE_REDACTIONS).map(
+    (redaction) => {
+      const known = BUNDLE_REDACTIONS.find((one) => one === redaction);
+      if (known === undefined)
+        throw new Error(`no such redaction: ${redaction}`);
+      return known;
+    },
+  );
   const sessions = [...new Set(input.sessions ?? [])];
   for (const id of sessions)
     if (!SESSION_ID.test(id) || !existsSync(journalPath(dataDir, id)))
@@ -94,6 +115,7 @@ export function bundleChoiceOf(
     parts: [...new Set(parts)],
     since: input.since ?? now - DEFAULT_BUNDLE_DAYS * DAY_MS,
     sessions,
+    redactions: [...new Set(redactions)],
   };
 }
 
@@ -234,7 +256,7 @@ function cleanStrings(
 }
 
 /**
- * A session's journal, an entry a line, with every string in it scrubbed: the strings and not the
+ * A session's journal, an entry a line, with every string in it cleaned: the strings and not the
  * line, so a shape that runs past a value cannot break the JSON. The newest lines that fit in
  * `budget`; `cut` says how many older ones did not. A line still being written is left out.
  */
@@ -288,6 +310,8 @@ export async function diagnosticBundle(
   const now = input.now ?? Date.now();
   const choice = input.choice ?? bundleChoiceOf({}, dataDir, now);
   const has = (part: BundlePart): boolean => choice.parts.includes(part);
+  const redacts = (redaction: BundleRedaction): boolean =>
+    choice.redactions.includes(redaction);
   /** Keys that name a session or say what it was about, when those are not picked. */
   const hidden = [
     ...(has("sessionIds") ? [] : SESSION_KEYS),
@@ -309,7 +333,7 @@ export async function diagnosticBundle(
     const { bytes, ...trajectory } = trajectoryOf(
       dataDir,
       sessionId,
-      (text) => store.scrub(text),
+      redacts("credentials") ? (text) => store.scrub(text) : (text) => text,
       budget,
     );
     budget -= bytes;
@@ -359,7 +383,7 @@ export async function diagnosticBundle(
       : {}),
     ...(trajectories.length === 0 ? {} : { trajectories }),
   };
-  const home = homedir();
+  const home = redacts("home") ? homedir() : "";
   // Without their ids the sessions are named nowhere, inside no text either: a report line has an
   // entry's attributes in it.
   const sessionIds = has("sessionIds")

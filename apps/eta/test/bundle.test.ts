@@ -234,6 +234,9 @@ describe("a bundle", () => {
     expect(() => bundleChoiceOf({ sessions: ["../.."] }, dataDir)).toThrow(
       "no such session: ../..",
     );
+    expect(() => bundleChoiceOf({ redactions: ["names"] }, dataDir)).toThrow(
+      "no such redaction: names",
+    );
   });
 
   it("has the host's crash reports on macOS", async () => {
@@ -341,7 +344,6 @@ describe("a bundle", () => {
       "I pasted [redacted] and [redacted], [redacted], [redacted], [redacted] for core",
     );
   });
-
   it("reads a database with nothing beside it, as one that was copied or restored is", async () => {
     const { dataDir: stockedDir } = await stocked();
     const dataDir = await tempDir("eta-copied-");
@@ -370,6 +372,29 @@ describe("a bundle", () => {
       (JSON.parse(text) as { database: { migrations: number } }).database
         .migrations,
     ).toBeGreaterThan(0);
+  });
+
+  it("leaves the keys and the home directory as they are when the user turns their redaction off", async () => {
+    const { dataDir, store } = await stocked();
+    ranIn(dataDir, store, "eta-mine", "my key is provider-value-1");
+    const out = await tempDir("eta-out-");
+    expect(
+      await diagnoseCommand(
+        [
+          "--bundle",
+          "mine.json",
+          "--session",
+          "eta-mine",
+          "--keep-credentials",
+          "--keep-home",
+        ],
+        { dataDir, cwd: out },
+      ),
+    ).toBe(0);
+    const text = readFileSync(join(out, "mine.json"), "utf8");
+    expect(text).toContain("my key is provider-value-1");
+    expect(text).toContain("sk-ant-planted");
+    expect(text).toContain(join(homedir(), "notes.txt"));
   });
 
   it("says in one line why it could not be written, where the page shows it", async () => {

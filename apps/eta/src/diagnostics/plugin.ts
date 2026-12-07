@@ -179,6 +179,7 @@ export function diagnosticsPlugin(
                   parts: args.optionalStrings("parts"),
                   since: args.optionalInteger("since"),
                   sessions: args.optionalStrings("sessions"),
+                  redactions: args.optionalStrings("redactions"),
                 },
                 deps.dataDir,
               ),

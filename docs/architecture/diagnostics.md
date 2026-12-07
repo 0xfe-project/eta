@@ -139,7 +139,7 @@ Target `diagnostics`. Sections: `settings` (export settings, header names) and `
 
 ## Bundle
 
-`diagnostics.bundle`, and `eta-host diagnose --bundle [file]` with or without a host running (`bundle.ts`), make one JSON file for the user to send where they choose. The user picks what goes in, from the section's export dialog or with `--parts`, `--days` and `--session`; the choice is checked once, by `bundleChoiceOf`.
+`diagnostics.bundle`, and `eta-host diagnose --bundle [file]` with or without a host running (`bundle.ts`), make one JSON file for the user to send where they choose. The user picks what goes in, from the section's export dialog or with `--parts`, `--days` and `--session`, and which redactions to make; the choice is checked once, by `bundleChoiceOf`.
 
 | part           | holds                                                                                                   | picked unless the user says otherwise |
 | -------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------- |
@@ -151,7 +151,16 @@ Target `diagnostics`. Sections: `settings` (export settings, header names) and `
 | `sessionIds`   | the session ids on runs and entries; without them every id is `[session]`, in text as well              | yes                                   |
 | `titles`       | the sessions' titles, which can be a conversation's first words                                         | no                                    |
 
-The time range is the last 3 days unless chosen. A trajectory is what was said: a chosen session's `journal.jsonl`, an entry a line, with every string scrubbed as the log is; with no host running the CLI reads the same secrets itself (the sealed credentials, the model services' keys, the plugins' saved secrets, the access token), all but a plugin setting marked secret only in its manifest and what a running host hands out. All trajectories take 8 MiB at most, counted in bytes; the newest lines of each are kept, and `cut` says how many older ones are not. Never in a bundle: the database, files, `config.json`'s values, keys or tokens; the home directory is written `~`.
+The time range is the last 3 days unless chosen. A trajectory is what was said: a chosen session's `journal.jsonl`, an entry a line. All trajectories take 8 MiB at most, counted in bytes; the newest lines of each are kept, and `cut` says how many older ones are not. Never in a bundle: the database, files or `config.json`'s values.
+
+Two redactions are made unless the user turns them off (`redactions`, or `--keep-credentials` and `--keep-home`):
+
+| redaction     | what it does                                                                                                                                                                                                                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `credentials` | every string in a trajectory is scrubbed as the log is; with no host running the CLI reads the same secrets itself (the sealed credentials, the model services' keys, the plugins' saved secrets, the access token), all but a plugin setting marked secret only in its manifest and what a running host hands out |
+| `home`        | the home directory is written `~` everywhere in the bundle                                                                                                                                                                                                                                                         |
+
+The log has no such choice: it is scrubbed when it is written, and only the scrubbed text is kept.
 
 ## Not covered
 

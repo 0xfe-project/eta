@@ -182,12 +182,21 @@ export const DEFAULT_BUNDLE_PARTS: readonly BundlePart[] = [
   "sessionIds",
 ];
 
+/**
+ * What a bundle takes out of what it holds: `credentials` writes the keys and tokens in the
+ * trajectories `[redacted]`, `home` writes the home directory `~`. Both unless the user turns them
+ * off. The log needs neither: it is scrubbed when it is written.
+ */
+export const BUNDLE_REDACTIONS = ["credentials", "home"] as const;
+export type BundleRedaction = (typeof BUNDLE_REDACTIONS)[number];
+
 export interface BundleChoice {
   parts: BundlePart[];
   /** The log, the runs and the crash reports from this time on, epoch milliseconds. */
   since: number;
   /** The sessions whose trajectory goes in. */
   sessions: string[];
+  redactions: BundleRedaction[];
 }
 
 /** A session that ran in a bundle's time range, to pick its trajectory. */
