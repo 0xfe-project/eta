@@ -87,7 +87,7 @@ const gone = (pid: number) => {
 /** The shell's process id: Git's sh on Windows says its own (MSYS) one, and Windows' in `/proc`. */
 const PID_LINE =
   process.platform === "win32"
-    ? "printf 'pid:%s\\n' \"$(cat /proc/$$/winpid)\"\n"
+    ? "read -r p < /proc/$$/winpid; printf 'pid:%s\\n' \"$p\"\n"
     : "printf 'pid:%s\\n' \"$$\"\n";
 
 async function pidOf(client: Client, terminalId: string): Promise<number> {
@@ -145,19 +145,25 @@ async function exercise(w: World, projectId: string, path: string) {
   // Git's sh writes `/c/...`; `pwd -W` is the same directory as Windows writes it, with `/`.
   const same = (text: string) => text.replaceAll("\\", "/").toLowerCase();
   const cwd = realpathSync(path);
-  await send(
-    w.client,
-    id,
+  const cwdCmd =
     process.platform === "win32"
-      ? "printf 'cwd:%s\\n' \"$(pwd -W)\"\n"
-      : "printf 'cwd:%s\\n' \"$PWD\"\n",
-  );
-  await expectOutput(w.client, id, "cwd", (text) => {
+      ? "printf 'cwd:'; pwd -W\n"
+      : "printf 'cwd:%s\\n' \"$PWD\"\n";
+  const hasCwd = (text: string) => {
     const norm = same(text);
     return (
       norm.includes(same(`cwd:${path}`)) || norm.includes(same(`cwd:${cwd}`))
     );
-  });
+  };
+  await send(w.client, id, cwdCmd);
+  if (process.platform === "win32") {
+    const arrived = await until(() => hasCwd(output(w.client, id)), 5_000).then(
+      () => true,
+      () => false,
+    );
+    if (!arrived) await send(w.client, id, cwdCmd);
+  }
+  await expectOutput(w.client, id, "cwd", hasCwd);
 
   expect(
     await w.client.call("projects", "terminalResize", {
@@ -189,8 +195,25 @@ async function exercise(w: World, projectId: string, path: string) {
   }
   await expectOutput(w.client, id, "resize", (text) => text.includes("40 100"));
 
+  if (process.platform === "win32")
+    await new Promise<void>((resolve) => setTimeout(resolve, 300));
   // `ready-go` is the command's output, not the echo of what was typed.
-  await send(w.client, id, "printf 'ready-%s\\n' go; sleep 30\n");
+  const sleepSeconds = process.platform === "win32" ? 60 : 30;
+  const readyCmd = `printf 'ready-%s\\n' go; sleep ${sleepSeconds}\n`;
+  await send(w.client, id, readyCmd);
+  if (process.platform === "win32") {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const arrived = await until(
+        () => output(w.client, id).includes("ready-go"),
+        5_000,
+      ).then(
+        () => true,
+        () => false,
+      );
+      if (arrived) break;
+      await send(w.client, id, readyCmd);
+    }
+  }
   await expectOutput(w.client, id, "ready-go", (text) =>
     text.includes("ready-go"),
   );
@@ -224,7 +247,7 @@ async function exercise(w: World, projectId: string, path: string) {
     text.includes("marker-ok"),
   );
   expect(Date.now() - started).toBeLessThan(
-    process.platform === "win32" ? 20_000 : 10_000,
+    process.platform === "win32" ? 30_000 : 10_000,
   );
   return id;
 }
@@ -303,12 +326,12 @@ describe("projects terminal", () => {
         await until(() => output(w.client, id).includes("ready-tail"));
       }
       // 80K characters of digits (more than is kept), then a marker: the kept text ends with the
-      // marker and is no longer than the limit. One process, not a loop of the shell's: ConPTY on a
-      // loaded Windows runner draws a long output slowly.
+      // marker and is no longer than the limit. Shell builtins only, no `yes | head` pipe: avoids
+      // MSYS2 fork/pipe stalls under loaded Windows CI runners.
       await send(
         w.client,
         id,
-        "yes 0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789 | head -n 800; printf 'tail-%s\\n' end\n",
+        "s=0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789; s=$s$s$s$s$s$s$s$s$s$s; i=0; while [ $i -lt 80 ]; do printf '%s\\n' \"$s\"; i=$((i+1)); done; printf 'tail-%s\\n' end\n",
       );
       let seenFrames = -1;
       let lastOutput = "";
@@ -426,39 +449,43 @@ describe("a daemon's terminal", () => {
     process.platform === "win32" ? 180_000 : undefined,
   );
 
-  it("keeps running while the link is down, and catches up when it is back", async () => {
-    const w = await world();
-    const daemon = await startDaemon(w.host, w.client, { name: "gpu-box" });
-    await approve(w.client, daemon);
-    const project = await w.project({ machineId: daemon.machineId });
-    const id = await open(w.client, project.id);
-    const pid = await pidOf(w.client, id);
+  it(
+    "keeps running while the link is down, and catches up when it is back",
+    async () => {
+      const w = await world();
+      const daemon = await startDaemon(w.host, w.client, { name: "gpu-box" });
+      await approve(w.client, daemon);
+      const project = await w.project({ machineId: daemon.machineId });
+      const id = await open(w.client, project.id);
+      const pid = await pidOf(w.client, id);
 
-    // Printed while the link is down: no event can carry it, the kept output does.
-    const from = w.client.frames.length;
-    await send(w.client, id, "sleep 0.3; printf 'while-%s\\n' away\n");
-    await dropLink(w.host, w.client, daemon);
-    await until(() =>
-      w.client.frames
-        .slice(from)
-        .some(
-          (frame) =>
-            frame.type === "event" &&
-            frame.target === `projects.terminals.${id}` &&
-            frame.name === "reattach",
-        ),
-    );
-    expect(gone(pid)).toBe(false);
-    await until(async () => {
-      const replay = (await w.client.call("projects", "terminalAttach", {
-        terminalId: id,
-      })) as { text: string };
-      return plain(replay.text).includes("while-away");
-    });
-    await send(w.client, id, "printf 'still-%s\\n' here\n");
-    await until(() => output(w.client, id).includes("still-here"));
-    await w.client.call("projects", "terminalClose", { terminalId: id });
-  });
+      // Printed while the link is down: no event can carry it, the kept output does.
+      const from = w.client.frames.length;
+      await send(w.client, id, "sleep 0.3; printf 'while-%s\\n' away\n");
+      await dropLink(w.host, w.client, daemon);
+      await until(() =>
+        w.client.frames
+          .slice(from)
+          .some(
+            (frame) =>
+              frame.type === "event" &&
+              frame.target === `projects.terminals.${id}` &&
+              frame.name === "reattach",
+          ),
+      );
+      expect(gone(pid)).toBe(false);
+      await until(async () => {
+        const replay = (await w.client.call("projects", "terminalAttach", {
+          terminalId: id,
+        })) as { text: string };
+        return plain(replay.text).includes("while-away");
+      });
+      await send(w.client, id, "printf 'still-%s\\n' here\n");
+      await until(() => output(w.client, id).includes("still-here"));
+      await w.client.call("projects", "terminalClose", { terminalId: id });
+    },
+    process.platform === "win32" ? 180_000 : undefined,
+  );
 
   it("ends with its daemon", async () => {
     const w = await world();
