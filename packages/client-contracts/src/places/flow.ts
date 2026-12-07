@@ -74,8 +74,15 @@ interface Draft {
   activeIndex: number;
 }
 
+/**
+ * The page a machine opens on: `method` asks how to get there first; `search` goes straight to
+ * the search page, whose box covers the ways itself.
+ */
+export type FlowEntry = "method" | "search";
+
 export interface FlowState {
   machines: FlowMachine[];
+  entry: FlowEntry;
   pages: FlowPage[];
   /** What was typed and where the selection was, by page identity (`pageKey`). */
   drafts: Record<string, Draft>;
@@ -124,8 +131,8 @@ export function machineClosed(
   return machine.status === "online" ? undefined : "offline";
 }
 
-function methodPage(machineId: string): FlowPage {
-  return { kind: "method", machineId, query: "", ...base };
+function entryPage(entry: FlowEntry, machineId: string): FlowPage {
+  return { kind: entry, machineId, query: "", ...base };
 }
 
 /**
@@ -135,15 +142,18 @@ function methodPage(machineId: string): FlowPage {
 export function openFlow(input: {
   machines: FlowMachine[];
   machineId?: string | undefined;
+  entry?: FlowEntry;
 }): FlowState {
-  const state: FlowState = { machines: input.machines, pages: [], drafts: {} };
+  const entry = input.entry ?? "method";
   const start = startMachine(input.machines, input.machineId);
   return {
-    ...state,
+    machines: input.machines,
+    entry,
+    drafts: {},
     pages: [
       start === undefined
         ? { kind: "machine", query: "", ...base }
-        : methodPage(start),
+        : entryPage(entry, start),
     ],
   };
 }
@@ -175,7 +185,7 @@ export function setMachines(
   return {
     ...state,
     machines,
-    pages: start === undefined ? state.pages : [methodPage(start)],
+    pages: start === undefined ? state.pages : [entryPage(state.entry, start)],
   };
 }
 
@@ -288,7 +298,29 @@ export function setError(
 }
 
 export function chooseMachine(state: FlowState, machineId: string): FlowState {
-  return push(state, methodPage(machineId));
+  return push(state, entryPage(state.entry, machineId));
+}
+
+/**
+ * Change machine from anywhere: the flow starts over on that machine's entry page, behind the
+ * machine page when the flow has one.
+ */
+export function switchMachine(state: FlowState, machineId: string): FlowState {
+  const first = state.pages[0];
+  const machinePage = first?.kind === "machine" ? [first] : [];
+  return {
+    ...state,
+    pages: [
+      ...machinePage,
+      withDraft(state, entryPage(state.entry, machineId)),
+    ],
+  };
+}
+
+/** Whether the current page is the one the machine opened on, with nothing taken after it. */
+export function atEntry(state: FlowState): boolean {
+  const page = currentPage(state);
+  return page.kind === state.entry && state.pages.at(-2)?.kind !== page.kind;
 }
 
 /** Take a way on the method page. Browsing by the system's dialog is the client's; this is the page. */
@@ -348,6 +380,21 @@ export function chooseRepo(state: FlowState, repo: RepoChoice): FlowState {
   return push(state, {
     kind: "clone-location",
     machineId: page.machineId,
+    repo,
+    query: "",
+    ...base,
+  });
+}
+
+/** Clone `repo` from any page: where it goes is the next page. */
+export function cloneRepo(
+  state: FlowState,
+  machineId: string,
+  repo: RepoChoice,
+): FlowState {
+  return push(state, {
+    kind: "clone-location",
+    machineId,
     repo,
     query: "",
     ...base,
