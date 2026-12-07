@@ -9,6 +9,7 @@ import { spawn } from "node:child_process";
 import { dirname } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
+import { which } from "./which";
 
 const root = dirname(import.meta.dirname);
 const desktop = process.argv.includes("--desktop");
@@ -63,9 +64,18 @@ console.log(`[dev] host ${hostOrigin}`);
 console.log(`[dev] web  ${webUrl.href}`);
 if (desktop) console.log("[dev] desktop enabled");
 
+// The host runs on Xmas.JS (`xmas:sqlite`, `xmas:image`), which Bun cannot load, so it is not
+// started with this script's own runtime. Xmas has no watch mode: restart after a host change.
+const xmas = which("xmas");
+if (xmas === null) {
+  console.error(
+    "[dev] no `xmas` on PATH: install the Xmas.JS release named in .xmas-version",
+  );
+  process.exit(1);
+}
+
 const host = startChild([
-  process.execPath,
-  "--watch",
+  xmas,
   "apps/eta/src/main.ts",
   "--port",
   hostPort,
