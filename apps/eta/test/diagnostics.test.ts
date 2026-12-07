@@ -1084,15 +1084,23 @@ describe("the export", () => {
 
 describe("the pulse", () => {
   it.each([
-    // late, processor time, what is said
-    [1500, 1400, undefined],
-    [3000, 2900, "blocked for 3.0 s"],
-    [8000, 100, undefined],
-    [3_600_000, 50, "did not run for 3600.0 s"],
-  ])("a tick %d ms late on %d ms of processor: %s", (late, cpu, said) => {
-    expect(stallOf(late, cpu)?.message ?? "").toContain(said ?? "");
-    expect(stallOf(late, cpu) === undefined).toBe(said === undefined);
-  });
+    // late, processor time, what the second thread counted, what is said
+    [1500, 1400, 3, undefined],
+    [3000, 2900, 6, "blocked for 3.0 s"],
+    // Waiting on a disk: no processor time, and the process ran all the while.
+    [111_500, 900, 220, "blocked for 111.5 s"],
+    [8000, 100, 1, undefined],
+    [3_600_000, 50, 2, "did not run for 3600.0 s"],
+    // Without the second thread the processor time is all there is to go by.
+    [3000, 2900, undefined, "blocked for 3.0 s"],
+    [111_500, 900, undefined, "did not run for 111.5 s"],
+  ])(
+    "a tick %d ms late on %d ms of processor and %s counted: %s",
+    (late, cpu, beats, said) => {
+      expect(stallOf(late, cpu, beats)?.message ?? "").toContain(said ?? "");
+      expect(stallOf(late, cpu, beats) === undefined).toBe(said === undefined);
+    },
+  );
 });
 
 describe("a crash report", () => {
