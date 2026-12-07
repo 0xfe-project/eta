@@ -131,7 +131,7 @@ describe("a bundle", () => {
     });
     expect((bundle.space as { total: number }).total).toBeGreaterThan(0);
     expect(text).not.toContain("provider-value-1");
-    expect(text).not.toContain(homedir());
+    expect(text).not.toContain(JSON.stringify(homedir()).slice(1, -1));
     expect((bundle.runs as unknown[]).length).toBe(1);
     expect(text).not.toContain("private plans");
   });
@@ -478,7 +478,10 @@ describe("a bundle", () => {
     const text = readFileSync(join(out, "mine.json"), "utf8");
     expect(text).toContain("my key is provider-value-1");
     expect(text).toContain("sk-ant-planted");
-    expect(text).toContain(join(homedir(), "notes.txt"));
+    // As JSON writes it: a Windows path's backslashes are escaped.
+    expect(text).toContain(
+      JSON.stringify(join(homedir(), "notes.txt")).slice(1, -1),
+    );
   });
 
   it("says in one line why it could not be written, where the page shows it", async () => {
