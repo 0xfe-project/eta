@@ -16,7 +16,7 @@ import type { Exporter } from "./exporter";
 import type { DiagnosticsStore } from "./store";
 import { LOG_LEVELS } from "@eta/client-contracts";
 import { Args, productPlugin, publish } from "../wire";
-import { diagnosticBundle } from "./bundle";
+import { bundleChoiceOf, bundleSessions, diagnosticBundle } from "./bundle";
 import { KEEP_DAYS } from "./store";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -167,12 +167,30 @@ export function diagnosticsPlugin(
         wire.handle("diagnostics", "report", () => ({
           result: { text: reportOf(deps) },
         })),
-        wire.handle("diagnostics", "bundle", async () => ({
-          result: await diagnosticBundle({
-            dataDir: deps.dataDir,
+        wire.handle("diagnostics", "bundle", async (call) => {
+          const args = new Args(call);
+          return {
+            result: await diagnosticBundle({
+              dataDir: deps.dataDir,
+              store,
+              about: deps.about(),
+              choice: bundleChoiceOf(
+                {
+                  parts: args.optionalStrings("parts"),
+                  since: args.optionalInteger("since"),
+                  sessions: args.optionalStrings("sessions"),
+                },
+                deps.dataDir,
+              ),
+            }),
+          };
+        }),
+        wire.handle("diagnostics", "bundleSessions", (call) => ({
+          result: bundleSessions(
             store,
-            about: deps.about(),
-          }),
+            deps.dataDir,
+            new Args(call).integer("since"),
+          ),
         })),
         wire.handle("diagnostics", "clear", () => {
           store.clear();

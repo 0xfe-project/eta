@@ -45,6 +45,17 @@ function providerSecrets(config: ConfigFile): string[] {
   ]);
 }
 
+/** The model providers' keys and headers in `config.json`; none when it does not read. */
+export function configSecrets(configPath: string): string[] {
+  try {
+    return providerSecrets(
+      JSON.parse(readFileSync(configPath, "utf8")) as ConfigFile,
+    );
+  } catch {
+    return [];
+  }
+}
+
 /** Reads them anew when asked; the config only when the file moved. */
 export function hostSecrets(
   credentials: EncryptedCredentialTable,

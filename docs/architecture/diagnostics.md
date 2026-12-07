@@ -124,21 +124,34 @@ The encoding is written here rather than taken from the OpenTelemetry SDK: the S
 
 Target `diagnostics`. Sections: `settings` (export settings, header names) and `status` (newest ids, errors of the last 24 hours, size, export status). Entries are not state: they are read by calls, a page at a time, and the newest ids say when there is something to read.
 
-| action          | does                                                                                                |
-| --------------- | --------------------------------------------------------------------------------------------------- |
-| `logs`          | entries by level, text or fingerprint, newest first                                                 |
-| `problems`      | grouped warnings and errors                                                                         |
-| `runs`, `trace` | finished runs; one run's spans and entries                                                          |
-| `report`        | build, system, failed plugins, how the host came and went, failed runs, the latest warnings as text |
-| `bundle`        | the diagnostics bundle: a JSON file's name and text, see below                                      |
-| `clear`         | delete every entry and span                                                                         |
-| `setExport`     | change the export; `invalid_endpoint: …` for a bad address                                          |
-| `setHeader`     | set or remove one header; `invalid_header: …`                                                       |
-| `testExport`    | send one entry now                                                                                  |
+| action           | does                                                                                                |
+| ---------------- | --------------------------------------------------------------------------------------------------- |
+| `logs`           | entries by level, text or fingerprint, newest first                                                 |
+| `problems`       | grouped warnings and errors                                                                         |
+| `runs`, `trace`  | finished runs; one run's spans and entries                                                          |
+| `report`         | build, system, failed plugins, how the host came and went, failed runs, the latest warnings as text |
+| `bundle`         | the diagnostics bundle: a JSON file's name and text, of `parts` since `since`, see below            |
+| `bundleSessions` | the sessions that ran since `since`, with the size of their trajectory, to pick from                |
+| `clear`          | delete every entry and span                                                                         |
+| `setExport`      | change the export; `invalid_endpoint: …` for a bad address                                          |
+| `setHeader`      | set or remove one header; `invalid_header: …`                                                       |
+| `testExport`     | send one entry now                                                                                  |
 
 ## Bundle
 
-`diagnostics.bundle`, and `eta-host diagnose --bundle [file]` with or without a host running (`bundle.ts`), make one JSON file for the user to send where they choose (the section's menu saves it to Downloads): the build and the system, the report, the log's newest 2,000 entries, failed runs, the database's migrations and last check, the backups and reset archives, the space each entry of the data directory takes, the names of the model services and, on macOS, the host's crash reports of the last 14 days. Not the database, conversations, files, `config.json`'s values, keys or tokens; the home directory is written `~`.
+`diagnostics.bundle`, and `eta-host diagnose --bundle [file]` with or without a host running (`bundle.ts`), make one JSON file for the user to send where they choose. The user picks what goes in, from the section's export dialog or with `--parts`, `--days` and `--session`; the choice is checked once, by `bundleChoiceOf`.
+
+| part           | holds                                                                                                   | picked unless the user says otherwise |
+| -------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `system`       | the build, the system, the names of the model services                                                  | yes                                   |
+| `log`          | the report and the log's newest 2,000 entries of the time range                                         | yes                                   |
+| `runs`         | the newest 100 runs of the time range, each with its spans: times, tokens, cache use, first chunk, rate | yes                                   |
+| `database`     | the database's migrations and last check, the backups and reset archives, the data directory's space    | yes                                   |
+| `crashReports` | on macOS, the host's crash reports of the time range, 5 at most                                         | yes                                   |
+| `sessionIds`   | the session ids on runs and entries; without them every id is `[session]`, in text as well              | yes                                   |
+| `titles`       | the sessions' titles, which can be a conversation's first words                                         | no                                    |
+
+The time range is the last 3 days unless chosen. A trajectory is what was said: a chosen session's `journal.jsonl`, an entry a line, with every string scrubbed as the log is; with no host running the CLI reads the same secrets itself (the sealed credentials, the model services' keys, the access token), all but what plugins add. All trajectories take 8 MiB at most, counted in bytes; the newest lines of each are kept, and `cut` says how many older ones are not. Never in a bundle: the database, files, `config.json`'s values, keys or tokens; the home directory is written `~`.
 
 ## Not covered
 

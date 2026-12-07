@@ -1,26 +1,50 @@
 /* eslint-disable no-console -- a command line */
 /** `eta-host diagnose --bundle`: the diagnostics bundle, with or without a host running. */
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { arch, platform, release } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { BUNDLE_PARTS, DEFAULT_BUNDLE_PARTS } from "@eta/client-contracts";
+import { Database } from "bun:sqlite";
 import { parseFailure } from "./cli";
-import { diagnosticBundle } from "./diagnostics/bundle";
+import { EncryptedCredentialTable } from "./credentials/table";
+import { databasePath } from "./db";
+import {
+  bundleChoiceOf,
+  DEFAULT_BUNDLE_DAYS,
+  diagnosticBundle,
+} from "./diagnostics/bundle";
+import { configSecrets, hostSecrets } from "./diagnostics/secrets";
 import { openDiagnostics } from "./diagnostics/store";
+import { loadSecretKey } from "./secret";
 import { VERSION_LINE } from "./version";
 
-const USAGE = `Usage: eta-host diagnose --bundle [file]
+const USAGE = `Usage: eta-host diagnose --bundle [file] [options]
 
-Write a diagnostics bundle: one JSON file with the build and the system, the log's newest entries,
-failed runs, the database's migrations and last check, the backups, the space the data directory
-takes, the names of the model services and, on macOS, the host's crash reports. Not the database,
-conversations, files, keys or tokens; the home directory is written ~. It works whether a host
-runs or not, and is sent nowhere: the file is for you to send.
+Write a diagnostics bundle: one JSON file to send when something went wrong. It works whether a
+host runs or not, and is sent nowhere: the file is for you to send. The home directory is written
+~; the database, files, keys and tokens are never in it.
 
-  --bundle [file]   where to write it; eta-diagnostics-<time>.json here by default`;
+  --bundle [file]      where to write it; eta-diagnostics-<time>.json here by default
+  --parts <list>       what goes in, separated by commas; ${DEFAULT_BUNDLE_PARTS.join(",")} by default
+                       system        the build, the system and the model services' names
+                       log           the report and the log, scrubbed of credentials
+                       runs          the runs with their timings, token counts and cache use
+                       database      migrations, last check, backups and the space taken
+                       crashReports  on macOS, the host's crash reports
+                       sessionIds    the ids that tie entries and runs to their session
+                       titles        the sessions' titles, which can be what was said
+  --days <n>           the log, runs and crash reports of the last n days; ${DEFAULT_BUNDLE_DAYS} by default
+  --session <id>       also the trajectory of this session: what was said, the tool calls and
+                       what they answered, scrubbed of credentials; repeat for more`;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const OPTIONS = {
   bundle: { type: "boolean" },
+  parts: { type: "string" },
+  days: { type: "string" },
+  session: { type: "string", multiple: true },
   help: { type: "boolean", short: "h" },
 } as const;
 
@@ -50,11 +74,35 @@ export async function diagnoseCommand(
     console.log(USAGE);
     return values.help === true ? 0 : 2;
   }
+  const days = values.days === undefined ? undefined : Number(values.days);
+  let choice;
+  try {
+    if (days !== undefined && !(days > 0))
+      throw new Error(`--days needs a number of days above 0`);
+    choice = bundleChoiceOf(
+      {
+        ...(values.parts === undefined
+          ? {}
+          : { parts: values.parts.split(",").map((part) => part.trim()) }),
+        ...(days === undefined ? {} : { since: Date.now() - days * DAY_MS }),
+        ...(values.session === undefined ? {} : { sessions: values.session }),
+      },
+      options.dataDir,
+    );
+  } catch (error) {
+    console.error(
+      `eta-host diagnose: ${error instanceof Error ? error.message : String(error)} (parts: ${BUNDLE_PARTS.join(", ")})`,
+    );
+    return 2;
+  }
   const store = openDiagnostics(options.dataDir);
+  const secrets = offlineSecrets(options.dataDir);
+  store.setSecrets(secrets.read);
   try {
     const bundle = await diagnosticBundle({
       dataDir: options.dataDir,
       store,
+      choice,
       about: [
         VERSION_LINE,
         `${platform()} ${release()} ${arch()}, Bun ${Bun.version}`,
@@ -74,5 +122,38 @@ export async function diagnoseCommand(
     return 0;
   } finally {
     store.close();
+    secrets.close();
   }
+}
+
+/**
+ * The secrets a host would scrub, read without one: the model services' keys, the credentials
+ * sealed in the database, and the access token. Nothing is made: without `secret.key` nothing
+ * sealed can be read, and none is written.
+ */
+function offlineSecrets(dataDir: string): {
+  read: () => string[];
+  close: () => void;
+} {
+  const tokenPath = join(dataDir, "access-token");
+  const token = existsSync(tokenPath)
+    ? [readFileSync(tokenPath, "utf8").trim()]
+    : [];
+  const configPath = join(dataDir, "config.json");
+  const keyPath = join(dataDir, "secret.key");
+  const db =
+    existsSync(databasePath(dataDir)) && existsSync(keyPath)
+      ? new Database(databasePath(dataDir), { readonly: true })
+      : undefined;
+  const stored =
+    db === undefined
+      ? () => configSecrets(configPath)
+      : hostSecrets(
+          new EncryptedCredentialTable(db, loadSecretKey(dataDir)),
+          configPath,
+        );
+  return {
+    read: () => [...token, ...stored()],
+    close: () => db?.close(),
+  };
 }
