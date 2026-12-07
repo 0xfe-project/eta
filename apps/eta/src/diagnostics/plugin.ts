@@ -6,6 +6,7 @@
  * page that shows them knows when to read again.
  */
 import type {
+  DataSpace,
   DiagnosticsSettings,
   DiagnosticsStatus,
   ExportSettings,
@@ -15,11 +16,19 @@ import type {
 import type { Exporter } from "./exporter";
 import type { DiagnosticsStore } from "./store";
 import { LOG_LEVELS } from "@eta/client-contracts";
+import { spaceOf } from "../data-plugin";
 import { Args, productPlugin, publish } from "../wire";
-import { bundleChoiceOf, bundleSessions, diagnosticBundle } from "./bundle";
+import {
+  bundleChoiceOf,
+  BundlePieces,
+  bundleSessions,
+  diagnosticBundle,
+} from "./bundle";
 import { KEEP_DAYS } from "./store";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** How long a bundle reuses the data directory's space: measuring walks the whole directory. */
+const SPACE_REUSE_MS = 60 * 1000;
 const MAX_SEARCH = 200;
 /** How much of each a report holds. */
 const REPORT_LIFECYCLE = 30;
@@ -125,6 +134,19 @@ export function diagnosticsPlugin(
   return productPlugin(
     "diagnostics",
     ({ wire }) => {
+      // Reused while the user picks what goes in: each choice they change makes a bundle again.
+      const pieces = new BundlePieces();
+      let space: { at: number; measured: Promise<DataSpace> } | undefined;
+      const recentSpace = (): Promise<DataSpace> => {
+        if (space === undefined || Date.now() - space.at > SPACE_REUSE_MS) {
+          const measured = spaceOf(deps.dataDir);
+          space = { at: Date.now(), measured };
+          measured.catch(() => {
+            if (space?.measured === measured) space = undefined;
+          });
+        }
+        return space.measured;
+      };
       const offs = [
         // Paced: a burst of entries is a bounded number of frames.
         store.onChange(() => wire.push("diagnostics")),
@@ -174,6 +196,8 @@ export function diagnosticsPlugin(
               dataDir: deps.dataDir,
               store,
               about: deps.about(),
+              space: recentSpace,
+              pieces,
               choice: bundleChoiceOf(
                 {
                   parts: args.optionalStrings("parts"),

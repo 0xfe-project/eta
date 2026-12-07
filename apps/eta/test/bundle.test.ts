@@ -1,6 +1,11 @@
 /** The diagnostics bundle: what is in it, what is not, from the host and from the command line. */
 import { Buffer } from "node:buffer";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -13,7 +18,11 @@ import {
   openDatabase,
 } from "../src/db";
 import { diagnoseCommand } from "../src/diagnose-command";
-import { bundleChoiceOf, diagnosticBundle } from "../src/diagnostics/bundle";
+import {
+  bundleChoiceOf,
+  BundlePieces,
+  diagnosticBundle,
+} from "../src/diagnostics/bundle";
 import { DiagnosticsStore } from "../src/diagnostics/store";
 import { PluginRows } from "../src/plugins/store";
 import { loadSecretKey } from "../src/secret";
@@ -204,6 +213,45 @@ describe("a bundle", () => {
     expect(bundle).not.toHaveProperty("log");
   });
 
+  it("made again with its pieces kept, holds what the new choice and a grown journal say", async () => {
+    const { dataDir, store } = await stocked();
+    ranIn(dataDir, store, "eta-mine", "the first question");
+    const pieces = new BundlePieces();
+    const since = Date.now() - 60_000;
+    const make = (choice: { parts?: string[]; sessions?: string[] }) =>
+      diagnosticBundle({
+        dataDir,
+        store,
+        about: [],
+        platform: "linux",
+        pieces,
+        choice: bundleChoiceOf({ since, ...choice }, dataDir),
+      });
+    const fresh = (await make({})).text;
+    expect(fresh).not.toContain("about the first question");
+    expect((await make({ parts: ["runs", "titles"] })).text).toContain(
+      "about the first question",
+    );
+    expect((await make({ sessions: ["eta-mine"] })).text).toContain(
+      "the first question",
+    );
+    appendFileSync(
+      join(dataDir, "sessions", "eta-mine", "journal.jsonl"),
+      `\n${JSON.stringify({ w: [{ text: "the second question" }], t: 2 })}\n`,
+    );
+    expect((await make({ sessions: ["eta-mine"] })).text).toContain(
+      "the second question",
+    );
+    const { made: _made, ...again } = JSON.parse(
+      (await make({})).text,
+    ) as Record<string, unknown>;
+    const { made: _first, ...first } = JSON.parse(fresh) as Record<
+      string,
+      unknown
+    >;
+    expect(again).toEqual(first);
+  });
+
   it("keeps the newest of a long trajectory, by its size in bytes", async () => {
     const { dataDir, store } = await stocked();
     ranIn(dataDir, store, "eta-long", "hello");
@@ -220,9 +268,13 @@ describe("a bundle", () => {
       choice: bundleChoiceOf({ parts: [], sessions: ["eta-long"] }, dataDir),
     });
     const [trajectory] = (
-      JSON.parse(text) as { trajectories: { cut: number }[] }
+      JSON.parse(text) as {
+        trajectories: { cut: number; entries: unknown[] }[];
+      }
     ).trajectories;
     expect(trajectory!.cut).toBeGreaterThan(0);
+    expect(trajectory!.cut + trajectory!.entries.length).toBe(3000);
+    expect(trajectory!.entries[0]).toEqual(JSON.parse(line));
     expect(Buffer.byteLength(text)).toBeLessThan(9 * 1024 * 1024);
   });
 

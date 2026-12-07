@@ -19,13 +19,23 @@ import type {
   BundlePart,
   BundleRedaction,
   BundleSession,
+  DataSpace,
   DiagnosticAttributes,
   LogEntry,
   RunTrace,
 } from "@eta/client-contracts";
 import type { DiagnosticsStore } from "./store";
 import { Buffer } from "node:buffer";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  statSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -76,6 +86,10 @@ export interface BundleInput {
   choice?: BundleChoice;
   /** Where macOS keeps crash reports; for a test. */
   crashReports?: string;
+  /** Pieces of the bundles made just before, to reuse; each piece is made here when absent. */
+  pieces?: BundlePieces;
+  /** The data directory's space; measured here when absent. */
+  space?: () => Promise<DataSpace>;
   platform?: NodeJS.Platform;
 }
 
@@ -250,10 +264,33 @@ function cleanStrings(
   );
 }
 
+/** How many bytes of a journal are read at a time when its lines are counted. */
+const COUNT_CHUNK = 4 * 1024 * 1024;
+const NEWLINE = 0x0a;
+
+/** The lines that end in the first `end` bytes of an open file. */
+function linesBefore(fd: number, end: number): number {
+  const chunk = Buffer.allocUnsafe(Math.min(COUNT_CHUNK, Math.max(end, 1)));
+  let lines = 0;
+  for (let at = 0; at < end; ) {
+    const read = readSync(fd, chunk, 0, Math.min(chunk.length, end - at), at);
+    if (read === 0) break;
+    for (
+      let index = chunk.indexOf(NEWLINE);
+      index !== -1 && index < read;
+      index = chunk.indexOf(NEWLINE, index + 1)
+    )
+      lines += 1;
+    at += read;
+  }
+  return lines;
+}
+
 /**
  * A session's journal, an entry a line, with every string in it cleaned: the strings and not the
  * line, so a shape that runs past a value cannot break the JSON. The newest lines that fit in
- * `budget`; `cut` says how many older ones did not. A line still being written is left out.
+ * `budget`, read from the end of the file; `cut` says how many older ones did not. A line still
+ * being written is left out.
  */
 function trajectoryOf(
   dataDir: string,
@@ -261,24 +298,44 @@ function trajectoryOf(
   clean: (text: string) => string,
   budget: number,
 ): { sessionId: string; cut: number; entries: unknown[]; bytes: number } {
-  const lines = readFileSync(journalPath(dataDir, sessionId), "utf8")
-    .split("\n")
-    .filter((line) => line !== "");
-  const entries: unknown[] = [];
-  let bytes = 0;
-  let index = lines.length - 1;
-  for (; index >= 0; index -= 1) {
-    const line = lines[index]!;
-    const size = Buffer.byteLength(line);
-    if (bytes + size > budget) break;
-    try {
-      entries.unshift(cleanStrings(JSON.parse(line), clean));
-      bytes += size;
-    } catch {
-      // Half a line, from a session that was writing it.
+  const fd = openSync(journalPath(dataDir, sessionId), "r");
+  try {
+    const { size } = fstatSync(fd);
+    // One byte more than the budget, to see the newline before the first line that fits.
+    const start = Math.max(0, size - budget - 1);
+    const tail = Buffer.allocUnsafe(size - start);
+    const read = readSync(fd, tail, 0, tail.length, start);
+    // A newline is never inside a character, so the text starts on a whole line.
+    const first = start === 0 ? 0 : tail.indexOf(NEWLINE) + 1 || read;
+    const lines = tail
+      .subarray(first, read)
+      .toString("utf8")
+      .split("\n")
+      .filter((line) => line !== "");
+    const entries: unknown[] = [];
+    let bytes = 0;
+    let index = lines.length - 1;
+    for (; index >= 0; index -= 1) {
+      const line = lines[index]!;
+      const lineBytes = Buffer.byteLength(line);
+      if (bytes + lineBytes > budget) break;
+      try {
+        entries.push(cleanStrings(JSON.parse(line), clean));
+        bytes += lineBytes;
+      } catch {
+        // Half a line, from a session that was writing it.
+      }
     }
+    entries.reverse();
+    return {
+      sessionId,
+      cut: linesBefore(fd, start + first) + index + 1,
+      entries,
+      bytes,
+    };
+  } finally {
+    closeSync(fd);
   }
-  return { sessionId, cut: index + 1, entries, bytes };
 }
 
 /** The session an entry was written about, under the keys it has had. */
@@ -297,6 +354,32 @@ const without = (
     Object.entries(attributes).filter(([key]) => !keys.includes(key)),
   );
 
+/** How long a piece of a bundle is reused: while the user picks what goes in. */
+const PIECE_REUSE_MS = 60 * 1000;
+const MAX_PIECES = 64;
+
+/**
+ * The pieces of bundles made in the last minute, each the JSON of some of a bundle's fields, by
+ * what it was made from. A bundle made again with one choice changed makes only the pieces that
+ * choice changes. The time range is in every key, and the export dialog fixes it when it opens.
+ */
+export class BundlePieces {
+  readonly #pieces = new Map<string, { at: number; text: string }>();
+
+  async get(key: string, make: () => Promise<string>): Promise<string> {
+    const now = Date.now();
+    for (const [old, piece] of this.#pieces)
+      if (now - piece.at > PIECE_REUSE_MS) this.#pieces.delete(old);
+    const kept = this.#pieces.get(key);
+    if (kept !== undefined) return kept.text;
+    const text = await make();
+    if (this.#pieces.size >= MAX_PIECES)
+      this.#pieces.delete(this.#pieces.keys().next().value!);
+    this.#pieces.set(key, { at: now, text });
+    return text;
+  }
+}
+
 /** The bundle's file name and text. */
 export async function diagnosticBundle(
   input: BundleInput,
@@ -312,44 +395,108 @@ export async function diagnosticBundle(
     ...(has("sessionIds") ? [] : SESSION_KEYS),
     ...(has("titles") ? [] : [TITLE_KEY]),
   ];
-  const entries: LogEntry[] = [];
-  for (let before: number | undefined; entries.length < MAX_ENTRIES; ) {
-    const page = store.logs({
-      limit: 200,
-      since: choice.since,
-      ...(before === undefined ? {} : { before }),
-    });
-    entries.push(...page.entries);
-    if (!page.more || page.entries.length === 0) break;
-    before = page.entries.at(-1)!.id;
-  }
-  let budget = MAX_TRAJECTORY_BYTES;
-  const trajectories = choice.sessions.map((sessionId) => {
-    const { bytes, ...trajectory } = trajectoryOf(
-      dataDir,
-      sessionId,
-      redacts("credentials") ? (text) => store.scrub(text) : (text) => text,
-      budget,
+  let entries: LogEntry[] | undefined;
+  const logEntries = (): LogEntry[] => {
+    if (entries !== undefined) return entries;
+    const read: LogEntry[] = [];
+    for (let before: number | undefined; read.length < MAX_ENTRIES; ) {
+      const page = store.logs({
+        limit: 200,
+        since: choice.since,
+        ...(before === undefined ? {} : { before }),
+      });
+      read.push(...page.entries);
+      if (!page.more || page.entries.length === 0) break;
+      before = page.entries.at(-1)!.id;
+    }
+    entries = read.slice(0, MAX_ENTRIES);
+    return entries;
+  };
+  const home = redacts("home") ? homedir() : "";
+  let rewrite: ((value: unknown) => unknown) | undefined;
+  /** Every string written with the home directory as `~`, and the sessions' ids hidden when asked. */
+  const rewriting = (): ((value: unknown) => unknown) => {
+    if (rewrite !== undefined) return rewrite;
+    // Without their ids the sessions are named nowhere, inside no text either: a report line has an
+    // entry's attributes in it.
+    const sessionIds = has("sessionIds")
+      ? []
+      : [
+          ...new Set([
+            ...runsSince(store, 0, MAX_LISTED_RUNS).map((run) => run.sessionId),
+            ...logEntries().flatMap(({ attributes }) => sessionsIn(attributes)),
+            ...choice.sessions,
+          ]),
+        ].filter((id) => id !== "");
+    // Found in one pass over each string; the longest first, as one id can start another.
+    const written = new Map<string, string>([
+      ...sessionIds.map((id): [string, string] => [id, NO_SESSION]),
+      ...(home === "" ? [] : [[home, "~"] as [string, string]]),
+    ]);
+    const pattern =
+      written.size === 0
+        ? undefined
+        : new RegExp(
+            [...written.keys()]
+              .sort((a, b) => b.length - a.length)
+              .map((value) => RegExp.escape(value))
+              .join("|"),
+            "g",
+          );
+    rewrite = (value) =>
+      pattern !== undefined && typeof value === "string"
+        ? value.replace(pattern, (found) => written.get(found)!)
+        : value;
+    return rewrite;
+  };
+  /** Fields of the bundle as JSON, one level in, made only when they are not kept. */
+  const pieces = input.pieces;
+  const piece = async (
+    what: unknown[],
+    make: () => Promise<Record<string, unknown>> | Record<string, unknown>,
+  ): Promise<string> => {
+    const write = async (): Promise<string> => {
+      // The head is times and part names: nothing in it is rewritten.
+      const replace =
+        what[0] === "head" ? (value: unknown) => value : rewriting();
+      return Object.entries(await make())
+        .map(
+          ([key, value]) =>
+            `${JSON.stringify(key)}: ${JSON.stringify(value, (_key, item: unknown) => replace(item), 2).replaceAll("\n", "\n  ")}`,
+        )
+        .join(",\n  ");
+    };
+    if (pieces === undefined || what[0] === "head") return write();
+    return pieces.get(
+      JSON.stringify([
+        ...what,
+        choice.since,
+        has("sessionIds"),
+        redacts("home"),
+      ]),
+      write,
     );
-    budget -= bytes;
-    return trajectory;
-  });
-  const bundle = {
-    made: new Date(now).toISOString(),
-    since: new Date(choice.since).toISOString(),
-    parts: choice.parts,
-    ...(has("system") ? { about, providers: providersOf(dataDir) } : {}),
-    ...(has("log")
-      ? {
+  };
+  const written = await Promise.all([
+    piece(["head", now, choice.parts], () => ({
+      made: new Date(now).toISOString(),
+      since: new Date(choice.since).toISOString(),
+      parts: choice.parts,
+    })),
+    has("system")
+      ? piece(["system"], () => ({ about, providers: providersOf(dataDir) }))
+      : "",
+    has("log")
+      ? piece(["log", has("titles")], () => ({
           report: reportOf({ store, about: () => about }),
-          log: entries.slice(0, MAX_ENTRIES).map((entry) => ({
+          log: logEntries().map((entry) => ({
             ...entry,
             attributes: without(entry.attributes, hidden),
           })),
-        }
-      : {}),
-    ...(has("runs")
-      ? {
+        }))
+      : "",
+    has("runs")
+      ? piece(["runs", has("titles")], () => ({
           runs: runsSince(store, choice.since, MAX_RUNS).map(
             ({ title, sessionId, ...run }) => ({
               ...run,
@@ -361,45 +508,57 @@ export async function diagnosticBundle(
               })),
             }),
           ),
-        }
-      : {}),
-    ...(has("database")
-      ? {
+        }))
+      : "",
+    has("database")
+      ? piece(["database"], async () => ({
           database: databaseOf(dataDir),
           backups: listBackups(dataDir).map(
             ({ path: _path, ...backup }) => backup,
           ),
           resets: listResets(dataDir).map(({ path: _path, ...reset }) => reset),
-          space: await spaceOf(dataDir),
-        }
-      : {}),
-    ...(has("crashReports")
-      ? { crashReports: crashReportsOf(input, choice.since) }
-      : {}),
-    ...(trajectories.length === 0 ? {} : { trajectories }),
-  };
-  const home = redacts("home") ? homedir() : "";
-  // Without their ids the sessions are named nowhere, inside no text either: a report line has an
-  // entry's attributes in it.
-  const sessionIds = has("sessionIds")
-    ? []
-    : [
-        ...new Set([
-          ...runsSince(store, 0, MAX_LISTED_RUNS).map((run) => run.sessionId),
-          ...entries.flatMap(({ attributes }) => sessionsIn(attributes)),
-          ...choice.sessions,
-        ]),
-      ].filter((id) => id !== "");
-  const text = JSON.stringify(
-    bundle,
-    (_key, value: unknown) => {
-      if (typeof value !== "string") return value;
-      let clean = home === "" ? value : value.split(home).join("~");
-      for (const id of sessionIds) clean = clean.split(id).join(NO_SESSION);
-      return clean;
-    },
-    2,
-  );
+          space: await (input.space ?? (() => spaceOf(dataDir)))(),
+        }))
+      : "",
+    has("crashReports")
+      ? piece(["crashReports"], () => ({
+          crashReports: crashReportsOf(input, choice.since),
+        }))
+      : "",
+    choice.sessions.length === 0
+      ? ""
+      : piece(
+          [
+            "trajectories",
+            redacts("credentials"),
+            ...choice.sessions.map((sessionId) => {
+              const { size, mtimeMs } = statSync(
+                journalPath(dataDir, sessionId),
+              );
+              return [sessionId, size, mtimeMs];
+            }),
+          ],
+          () => {
+            const clean = redacts("credentials")
+              ? store.scrubber()
+              : (text: string) => text;
+            let budget = MAX_TRAJECTORY_BYTES;
+            return {
+              trajectories: choice.sessions.map((sessionId) => {
+                const { bytes, ...trajectory } = trajectoryOf(
+                  dataDir,
+                  sessionId,
+                  clean,
+                  budget,
+                );
+                budget -= bytes;
+                return trajectory;
+              }),
+            };
+          },
+        ),
+  ]);
+  const text = `{\n  ${written.filter((one) => one !== "").join(",\n  ")}\n}`;
   const stamp = new Date(now).toISOString().replace(/[-:]|\.\d+/g, "");
   return { name: `eta-diagnostics-${stamp}.json`, text: `${text}\n` };
 }
