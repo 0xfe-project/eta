@@ -10,6 +10,10 @@
  *
  * Each reason keeps its own newest few. A file of any other name is not ours to touch.
  *
+ * A copy is written as `<name>.part` and takes its name once it has passed its check, so a host
+ * that stops while one is being made leaves no file that looks like a backup. A running host makes
+ * and reads them on a thread of its own (`backup-thread.ts`).
+ *
  * The daily backups and the ones the user made can also be copied to a folder elsewhere, on
  * another disk or one that is synced: `backups/` stays what a restore reads, and the folder is for
  * when the computer is lost. `secret.key` is not copied there.
@@ -45,9 +49,13 @@ import {
 import { copyFile, rename, rm, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { Database } from "bun:sqlite";
-import { noteChecked } from "./database-failure";
+import { inBackupThread } from "./backup-thread";
+import { checkDatabaseIfDue, noteChecked } from "./database-failure";
 import { markOf, stampPutBack } from "./database-mark";
 import { databasePath } from "./db";
+
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 
 /**
  * How many of each reason are kept, newest first; each is as big as the database. The daily ones
@@ -322,24 +330,40 @@ export function backupDatabase(
   while (existsSync(join(dir, named(at)))) at = new Date(at.getTime() + 1000);
   const name = named(at);
   const path = join(dir, name);
+  const part = `${path}.part`;
+  // What a host that stopped in the middle left: a day on, nothing is still writing it.
+  for (const file of readdirSync(dir)) {
+    const left = join(dir, file);
+    if (
+      file.endsWith(".sqlite.part") &&
+      now.getTime() - statSync(left).mtimeMs > DAY
+    )
+      rmSync(left, { force: true });
+  }
+  rmSync(part, { force: true });
   const source = new Database(databasePath(dataDir), { readonly: true });
   let migration: string | null;
   let mark: DatabaseMark | null;
+  let sha256: string;
   try {
     source.run("PRAGMA busy_timeout = 5000");
     migration = migrationsOf(source).at(-1) ?? null;
     mark = markOf(source) ?? null;
-    source.query("VACUUM INTO ?").run(path);
+    source.query("VACUUM INTO ?").run(part);
+    chmodSync(part, 0o600);
+    // The file is what a failed change comes back to, so it is read before anything depends on it.
+    const read = checkDatabase(part);
+    if (read !== "ok")
+      throw new Error(`the backup ${path} is damaged: ${read}`);
+    sha256 = hashOf(part);
+    renameSync(part, path);
+  } catch (error) {
+    rmSync(part, { force: true });
+    throw error;
   } finally {
     source.close();
   }
-  chmodSync(path, 0o600);
-  // The file is what a failed change comes back to, so it is read before anything depends on it.
-  const check = checkDatabase(path);
-  if (check !== "ok") {
-    removeBackup(path);
-    throw new Error(`the backup ${path} is damaged: ${check}`);
-  }
+  const check = "ok";
   const manifest: Manifest = {
     reason,
     at: at.getTime(),
@@ -348,7 +372,7 @@ export function backupDatabase(
     bytes: statSync(path).size,
     check,
     checkedAt: at.getTime(),
-    sha256: hashOf(path),
+    sha256,
     key: keyFingerprint(dataDir),
     mark,
   };
@@ -363,6 +387,56 @@ export function backupDatabase(
     .slice(keep))
     removeBackup(old.path);
   return { name, path, ...manifest };
+}
+
+/** What the backup thread is asked to do. */
+export type BackupJob =
+  | {
+      do: "backup";
+      dataDir: string;
+      reason: BackupReason;
+      version: string;
+      now: number;
+      keep?: number;
+    }
+  | { do: "verify"; backup: Backup; now: number }
+  | { do: "check"; dataDir: string; now: number };
+
+/** What comes of each: the copy made, the backup as it was read, what the check said. */
+export type BackupJobResult<Job extends BackupJob> = Job extends {
+  do: "backup";
+}
+  ? Backup | undefined
+  : Job extends { do: "verify" }
+    ? Backup
+    : { ok: true } | { ok: false; result: string };
+
+/** Do one, on the thread this is called on. */
+export function doBackupJob<Job extends BackupJob>(
+  job: Job,
+): BackupJobResult<Job>;
+export function doBackupJob(job: BackupJob): unknown {
+  if (job.do === "backup")
+    return backupDatabase(
+      job.dataDir,
+      job.reason,
+      job.version,
+      new Date(job.now),
+      job.keep,
+    );
+  if (job.do === "verify") return verifyBackup(job.backup, job.now);
+  const db = new Database(databasePath(job.dataDir), { readonly: true });
+  try {
+    checkDatabaseIfDue(db, { force: true, now: job.now });
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      result: error instanceof Error ? error.message : String(error),
+    };
+  } finally {
+    db.close();
+  }
 }
 
 export function removeBackup(path: string): void {
@@ -493,8 +567,6 @@ export function backupBeforeMigrating(
   return backupDatabase(dataDir, "migration", version);
 }
 
-const HOUR = 60 * 60 * 1000;
-const DAY = 24 * HOUR;
 /** How long a backup goes before its file is read again. */
 const VERIFY_EVERY = 7 * DAY;
 const FAILED_SETTING = "backup.failed";
@@ -626,6 +698,7 @@ interface DailyBackupsDeps {
  */
 export class DailyBackups {
   readonly #deps: DailyBackupsDeps;
+  #looking = false;
   #timers: ReturnType<typeof setTimeout>[] = [];
 
   constructor(deps: DailyBackupsDeps) {
@@ -635,8 +708,8 @@ export class DailyBackups {
   start(): void {
     if (this.#deps.timer === false || this.#timers.length > 0) return;
     this.#timers = [
-      setTimeout(() => this.look(), FIRST_LOOK),
-      setInterval(() => this.look(), HOUR),
+      setTimeout(() => void this.look(), FIRST_LOOK),
+      setInterval(() => void this.look(), HOUR),
     ];
     for (const timer of this.#timers)
       (timer as { unref?: () => void }).unref?.();
@@ -647,17 +720,21 @@ export class DailyBackups {
   }
 
   /** Back up if a day has gone by, then keep what the settings allow. The copy it made, if any. */
-  look(): Backup | undefined {
+  async look(): Promise<Backup | undefined> {
+    // A look that takes more than the hour is still the one looking.
+    if (this.#looking) return undefined;
+    this.#looking = true;
     const now = this.#deps.now?.() ?? Date.now();
     try {
-      return this.#backUp(now);
+      return await this.#backUp(now);
     } finally {
-      this.#verifyOne(now);
+      await this.#verifyOne(now);
+      this.#looking = false;
       void copyBackups(this.#deps.dataDir, this.#deps.settings, now);
     }
   }
 
-  #verifyOne(now: number): void {
+  async #verifyOne(now: number): Promise<void> {
     try {
       const due = listBackups(this.#deps.dataDir)
         .filter(
@@ -667,7 +744,11 @@ export class DailyBackups {
         )
         .sort((a, b) => (a.checkedAt ?? 0) - (b.checkedAt ?? 0))[0];
       if (due === undefined) return;
-      const { check } = verifyBackup(due, now);
+      const { check } = await inBackupThread({
+        do: "verify",
+        backup: due,
+        now,
+      });
       if (check !== "ok")
         this.#deps.warn?.(`[eta] the backup ${due.name} is damaged: ${check}`);
     } catch (error) {
@@ -677,20 +758,21 @@ export class DailyBackups {
     }
   }
 
-  #backUp(now: number): Backup | undefined {
+  async #backUp(now: number): Promise<Backup | undefined> {
     const { dataDir, version } = this.#deps;
     const settings = backupSettings(this.#deps.settings);
     if (!settings.auto) return undefined;
     try {
       const newest = listBackups(dataDir).find((one) => one.reason === "daily");
       if (newest !== undefined && now - newest.at < DAY) return undefined;
-      const made = backupDatabase(
+      const made = await inBackupThread({
+        do: "backup",
         dataDir,
-        "daily",
+        reason: "daily",
         version,
-        new Date(now),
-        settings.keepDaily,
-      );
+        now,
+        keep: settings.keepDaily,
+      });
       // The copy read every page and passed its check: the database is whole as of now.
       if (made !== undefined) noteChecked(this.#deps.settings, now);
       if (backupFailure(this.#deps.settings) !== null)
