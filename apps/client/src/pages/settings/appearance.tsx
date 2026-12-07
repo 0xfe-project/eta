@@ -1,6 +1,6 @@
 import type { JSX } from "nsh";
 import type { Flavor, PaletteId } from "../../components/palettes";
-import { colorScheme, effect, signal, View } from "nsh";
+import { cleanup, colorScheme, effect, signal, View } from "nsh";
 import {
   ActionItem,
   ActionMenu,
@@ -25,6 +25,10 @@ import { control, icon, space } from "../../components/tokens";
 import { languageChoices, LanguageSettings, useText } from "../../i18n";
 import { pictureModes, PictureModes } from "../../services/picture-mode";
 import { processDetails, ProcessDetails } from "../../services/process-detail";
+import {
+  checkNativeFontsAvailable,
+  listNativeFontFamilies,
+} from "./system-fonts";
 
 /** A choice's menu and a typed value, beside their label off phones. */
 const menuWidth = 160;
@@ -232,11 +236,18 @@ function localFontAccess(): (() => Promise<LocalFont[]>) | undefined {
   return typeof query === "function" ? query.bind(globalThis) : undefined;
 }
 
+/** Normalizes font family names: trims whitespace, drops blanks, deduplicates, and sorts. */
+export function normalizeFontFamilies(names: readonly string[]): string[] {
+  const cleaned = names
+    .filter((name): name is string => typeof name === "string")
+    .map((name) => name.trim())
+    .filter(Boolean);
+  return [...new Set(cleaned)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
 /** The families a Local Font Access answer holds: one of each, by name. */
 export function localFontFamilies(fonts: LocalFont[]): string[] {
-  return [...new Set(fonts.map((font) => font.family))].sort((a, b) =>
-    a < b ? -1 : a > b ? 1 : 0,
-  );
+  return normalizeFontFamilies(fonts.map((font) => font.family));
 }
 
 export function FontRow(props: {
@@ -256,15 +267,29 @@ export function FontRow(props: {
   const placeholder = () => (mono() ? text("sameAsInterface") : "Eta Sans");
   effect(() => draft.set(name()));
 
-  // Listing the machine's fonts needs the browser's leave, so the row asks
-  // when its menu is pressed, not when it mounts; there is nothing to list
-  // (no such browser API, a refused leave, no fonts), it keeps the input.
+  // Native enumeration (`nsh-fonts`) runs on desktop and mobile; on web/wasm
+  // `checkNativeFontsAvailable()` is false and the row falls back to the
+  // browser's Local Font Access API (asking when pressed) or the manual input.
   const query = localFontAccess();
+  const nativeProbe = checkNativeFontsAvailable();
+  const nativeAvailable = signal(
+    typeof nativeProbe === "boolean" ? nativeProbe : false,
+  );
+  let mounted = true;
+  cleanup(() => {
+    mounted = false;
+  });
+  if (typeof nativeProbe !== "boolean") {
+    void nativeProbe.then((ok) => {
+      if (mounted) nativeAvailable.set(ok);
+    });
+  }
+  const canList = () => nativeAvailable() || Boolean(query);
   const families = signal<string[] | undefined>(undefined);
   const listing = signal(false);
   const open = signal(false);
   const unavailable = signal(false);
-  const manual = () => !query || unavailable();
+  const manual = () => !canList() || unavailable();
   /** What the menu's search field holds; every opening starts over. */
   const search = signal("");
 
@@ -297,21 +322,32 @@ export function FontRow(props: {
   }
 
   async function listFonts() {
-    if (!query || listing()) return;
+    if (!canList() || listing()) return;
     if (families()) {
       open.set(true);
       return;
     }
     listing.set(true);
     try {
-      const found = localFontFamilies(await query());
+      let found: string[] = [];
+      if (nativeAvailable()) {
+        try {
+          found = normalizeFontFamilies(await listNativeFontFamilies());
+        } catch {
+          found = [];
+        }
+      }
+      if (!found.length && query) {
+        found = localFontFamilies(await query());
+      }
       if (!found.length) throw new Error("no families listed");
+      if (!mounted) return;
       families.set(found);
       open.set(true);
     } catch {
-      unavailable.set(true);
+      if (mounted) unavailable.set(true);
     } finally {
-      listing.set(false);
+      if (mounted) listing.set(false);
     }
   }
 
@@ -326,7 +362,7 @@ export function FontRow(props: {
       error={
         invalid()
           ? text("invalidFont")
-          : query && unavailable()
+          : canList() && unavailable()
             ? text("fontListUnavailable")
             : undefined
       }

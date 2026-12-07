@@ -24,6 +24,14 @@
       "commit": "a979f8f18eadb6167b9c555d1914aaf4af702b87",
       "dir": "github.com/Fldicoahkiin/nsh-file-dialogs/0.3.0",
       "module": "nsh-file-dialogs"
+    },
+    {
+      "name": "nsh-fonts",
+      "version": "0.2.0",
+      "source": "crates.io",
+      "checksum": "sha256-14cb15e46d8aa0127b3f4ecc3d1e59b9889a0db01fd1d913d6af1bcd5be1d82c",
+      "dir": "nsh-fonts/0.2.0",
+      "module": "nsh-fonts"
     }
   ]
 }
