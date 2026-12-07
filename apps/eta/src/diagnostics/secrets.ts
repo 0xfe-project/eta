@@ -1,9 +1,12 @@
+import type { Database } from "bun:sqlite";
+import type { Buffer } from "node:buffer";
 /**
  * The credentials the host holds, for taking them out of the log: model providers' keys and headers
  * (`config.json`) and the tokens and secrets sealed in the `credential` table.
  */
 import type { EncryptedCredentialTable } from "../credentials/table";
 import { readFileSync, statSync } from "node:fs";
+import { PluginRows } from "../plugins/store";
 
 /** Names whose values are secret, in what is stored as an object. */
 const SECRET_NAME =
@@ -80,4 +83,24 @@ export function hostSecrets(
       ...credentials.values().flatMap((value) => secretsIn(value)),
     ];
   };
+}
+
+/**
+ * The secrets in the plugins' saved settings, read without the plugins running: the headers and
+ * variables the user marked secret, and the settings named like secrets. A setting marked secret
+ * only in its plugin's manifest, and what a running host hands out, are not among them.
+ */
+export function savedPluginSecrets(db: Database, key: Buffer): string[] {
+  const rows = new PluginRows(db, key);
+  return db
+    .query<{ plugin: string }, []>(
+      "SELECT plugin FROM plugin_header UNION SELECT plugin FROM plugin_env UNION SELECT plugin FROM plugin_config",
+    )
+    .all()
+    .flatMap(({ plugin }) => [
+      ...[...rows.headers(plugin), ...rows.env(plugin)].flatMap((one) =>
+        one.secret ? [one.value] : [],
+      ),
+      ...secretsIn(rows.values(plugin), false),
+    ]);
 }

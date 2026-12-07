@@ -14,7 +14,11 @@ import {
   DEFAULT_BUNDLE_DAYS,
   diagnosticBundle,
 } from "./diagnostics/bundle";
-import { configSecrets, hostSecrets } from "./diagnostics/secrets";
+import {
+  configSecrets,
+  hostSecrets,
+  savedPluginSecrets,
+} from "./diagnostics/secrets";
 import { openDiagnostics } from "./diagnostics/store";
 import { loadSecretKey } from "./secret";
 import { VERSION_LINE } from "./version";
@@ -128,7 +132,7 @@ export async function diagnoseCommand(
 
 /**
  * The secrets a host would scrub, read without one: the model services' keys, the credentials
- * sealed in the database, and the access token. Nothing is made: without `secret.key` nothing
+ * sealed in the database, the plugins' saved secrets, and the access token. Nothing is made: without `secret.key` nothing
  * sealed can be read, and none is written.
  */
 function offlineSecrets(dataDir: string): {
@@ -146,15 +150,15 @@ function offlineSecrets(dataDir: string): {
       ? // Not read-only: that cannot open a database whose -shm is gone, as after a copy.
         new Database(databasePath(dataDir), { readwrite: true, create: false })
       : undefined;
+  const key = db === undefined ? undefined : loadSecretKey(dataDir);
   const stored =
-    db === undefined
+    db === undefined || key === undefined
       ? () => configSecrets(configPath)
-      : hostSecrets(
-          new EncryptedCredentialTable(db, loadSecretKey(dataDir)),
-          configPath,
-        );
+      : hostSecrets(new EncryptedCredentialTable(db, key), configPath);
+  const plugins =
+    db === undefined || key === undefined ? [] : savedPluginSecrets(db, key);
   return {
-    read: () => [...token, ...stored()],
+    read: () => [...token, ...plugins, ...stored()],
     close: () => db?.close(),
   };
 }

@@ -151,7 +151,7 @@ Target `diagnostics`. Sections: `settings` (export settings, header names) and `
 | `sessionIds`   | the session ids on runs and entries; without them every id is `[session]`, in text as well              | yes                                   |
 | `titles`       | the sessions' titles, which can be a conversation's first words                                         | no                                    |
 
-The time range is the last 3 days unless chosen. A trajectory is what was said: a chosen session's `journal.jsonl`, an entry a line, with every string scrubbed as the log is; with no host running the CLI reads the same secrets itself (the sealed credentials, the model services' keys, the access token), all but what plugins add. All trajectories take 8 MiB at most, counted in bytes; the newest lines of each are kept, and `cut` says how many older ones are not. Never in a bundle: the database, files, `config.json`'s values, keys or tokens; the home directory is written `~`.
+The time range is the last 3 days unless chosen. A trajectory is what was said: a chosen session's `journal.jsonl`, an entry a line, with every string scrubbed as the log is; with no host running the CLI reads the same secrets itself (the sealed credentials, the model services' keys, the plugins' saved secrets, the access token), all but a plugin setting marked secret only in its manifest and what a running host hands out. All trajectories take 8 MiB at most, counted in bytes; the newest lines of each are kept, and `cut` says how many older ones are not. Never in a bundle: the database, files, `config.json`'s values, keys or tokens; the home directory is written `~`.
 
 ## Not covered
 

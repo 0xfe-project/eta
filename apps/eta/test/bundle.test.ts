@@ -15,6 +15,7 @@ import {
 import { diagnoseCommand } from "../src/diagnose-command";
 import { bundleChoiceOf, diagnosticBundle } from "../src/diagnostics/bundle";
 import { DiagnosticsStore } from "../src/diagnostics/store";
+import { PluginRows } from "../src/plugins/store";
 import { loadSecretKey } from "../src/secret";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
@@ -289,6 +290,56 @@ describe("a bundle", () => {
     const text = readFileSync(join(out, "mine.json"), "utf8");
     expect(text).toContain("my key is [redacted]");
     expect(text).not.toContain("provider-value-1");
+  });
+
+  it("takes the sealed credentials, the plugins' secrets and the access token out of a trajectory with no host running", async () => {
+    const { dataDir, store } = await stocked();
+    const db = openDatabase(databasePath(dataDir));
+    const key = loadSecretKey(dataDir);
+    new EncryptedCredentialTable(db, key).write("mcp", "server-1", "oauth", {
+      access_token: "sealed-value-77",
+    });
+    const plugins = new PluginRows(db, key);
+    plugins.saveHeaders("tracker", "api", [
+      {
+        server: "api",
+        name: "X-Api-Key",
+        value: "header-value-31",
+        secret: true,
+        plainOk: false,
+      },
+    ]);
+    plugins.saveEnv("tracker", "api", [
+      {
+        server: "api",
+        name: "TRACKER_TOKEN",
+        value: "env-value-42",
+        secret: true,
+      },
+    ]);
+    plugins.saveValues("tracker", {
+      apiToken: "setting-value-53",
+      team: "core",
+    });
+    db.close();
+    writeFileSync(join(dataDir, "access-token"), "access-value-88\n");
+    ranIn(
+      dataDir,
+      store,
+      "eta-mine",
+      "I pasted sealed-value-77 and access-value-88, header-value-31, env-value-42, setting-value-53 for core",
+    );
+    const out = await tempDir("eta-out-");
+    expect(
+      await diagnoseCommand(
+        ["--bundle", "mine.json", "--session", "eta-mine"],
+        { dataDir, cwd: out },
+      ),
+    ).toBe(0);
+    const text = readFileSync(join(out, "mine.json"), "utf8");
+    expect(text).toContain(
+      "I pasted [redacted] and [redacted], [redacted], [redacted], [redacted] for core",
+    );
   });
 
   it("reads a database with nothing beside it, as one that was copied or restored is", async () => {
