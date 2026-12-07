@@ -519,6 +519,12 @@ describe("a bundle", () => {
     })) as { text: string };
     expect(JSON.parse(picked.text)).not.toHaveProperty("database");
     expect(
+      await w.client.call("diagnostics", "bundleSize", {
+        parts: ["system"],
+        since: 0,
+      }),
+    ).toEqual({ bytes: Buffer.byteLength(picked.text) });
+    expect(
       await w.client.call("diagnostics", "bundleSessions", { since: 0 }),
     ).toEqual([]);
   });

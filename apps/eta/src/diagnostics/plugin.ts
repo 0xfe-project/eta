@@ -13,8 +13,10 @@ import type {
   LogEntry,
   LogQuery,
 } from "@eta/client-contracts";
+import type { CallFrame } from "@eta/client-wire-proto";
 import type { Exporter } from "./exporter";
 import type { DiagnosticsStore } from "./store";
+import { Buffer } from "node:buffer";
 import { LOG_LEVELS } from "@eta/client-contracts";
 import { spaceOf } from "../data-plugin";
 import { Args, productPlugin, publish } from "../wire";
@@ -147,6 +149,25 @@ export function diagnosticsPlugin(
         }
         return space.measured;
       };
+      const bundleFor = (call: CallFrame) => {
+        const args = new Args(call);
+        return diagnosticBundle({
+          dataDir: deps.dataDir,
+          store,
+          about: deps.about(),
+          space: recentSpace,
+          pieces,
+          choice: bundleChoiceOf(
+            {
+              parts: args.optionalStrings("parts"),
+              since: args.optionalInteger("since"),
+              sessions: args.optionalStrings("sessions"),
+              redactions: args.optionalStrings("redactions"),
+            },
+            deps.dataDir,
+          ),
+        });
+      };
       const offs = [
         // Paced: a burst of entries is a bounded number of frames.
         store.onChange(() => wire.push("diagnostics")),
@@ -189,27 +210,13 @@ export function diagnosticsPlugin(
         wire.handle("diagnostics", "report", () => ({
           result: { text: reportOf(deps) },
         })),
-        wire.handle("diagnostics", "bundle", async (call) => {
-          const args = new Args(call);
-          return {
-            result: await diagnosticBundle({
-              dataDir: deps.dataDir,
-              store,
-              about: deps.about(),
-              space: recentSpace,
-              pieces,
-              choice: bundleChoiceOf(
-                {
-                  parts: args.optionalStrings("parts"),
-                  since: args.optionalInteger("since"),
-                  sessions: args.optionalStrings("sessions"),
-                  redactions: args.optionalStrings("redactions"),
-                },
-                deps.dataDir,
-              ),
-            }),
-          };
-        }),
+        wire.handle("diagnostics", "bundle", async (call) => ({
+          result: await bundleFor(call),
+        })),
+        // The size alone, while the user picks: the text is asked for to be shown or saved.
+        wire.handle("diagnostics", "bundleSize", async (call) => ({
+          result: { bytes: Buffer.byteLength((await bundleFor(call)).text) },
+        })),
         wire.handle("diagnostics", "bundleSessions", (call) => ({
           result: bundleSessions(
             store,

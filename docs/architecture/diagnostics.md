@@ -124,18 +124,19 @@ The encoding is written here rather than taken from the OpenTelemetry SDK: the S
 
 Target `diagnostics`. Sections: `settings` (export settings, header names) and `status` (newest ids, errors of the last 24 hours, size, export status). Entries are not state: they are read by calls, a page at a time, and the newest ids say when there is something to read.
 
-| action           | does                                                                                                |
-| ---------------- | --------------------------------------------------------------------------------------------------- |
-| `logs`           | entries by level, text or fingerprint, newest first                                                 |
-| `problems`       | grouped warnings and errors                                                                         |
-| `runs`, `trace`  | finished runs; one run's spans and entries                                                          |
-| `report`         | build, system, failed plugins, how the host came and went, failed runs, the latest warnings as text |
-| `bundle`         | the diagnostics bundle: a JSON file's name and text, of `parts` since `since`, see below            |
-| `bundleSessions` | the sessions that ran since `since`, with the size of their trajectory, to pick from                |
-| `clear`          | delete every entry and span                                                                         |
-| `setExport`      | change the export; `invalid_endpoint: …` for a bad address                                          |
-| `setHeader`      | set or remove one header; `invalid_header: …`                                                       |
-| `testExport`     | send one entry now                                                                                  |
+| action           | does                                                                                                              |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `logs`           | entries by level, text or fingerprint, newest first                                                               |
+| `problems`       | grouped warnings and errors                                                                                       |
+| `runs`, `trace`  | finished runs; one run's spans and entries                                                                        |
+| `report`         | build, system, failed plugins, how the host came and went, failed runs, the latest warnings as text               |
+| `bundle`         | the diagnostics bundle: a JSON file's name and text, of `parts` since `since`, see below                          |
+| `bundleSessions` | the sessions that ran since `since`, with the size of their trajectory, to pick from                              |
+| `bundleSize`     | the byte size of the bundle `bundle` makes of the same arguments; the export dialog shows it while the user picks |
+| `clear`          | delete every entry and span                                                                                       |
+| `setExport`      | change the export; `invalid_endpoint: …` for a bad address                                                        |
+| `setHeader`      | set or remove one header; `invalid_header: …`                                                                     |
+| `testExport`     | send one entry now                                                                                                |
 
 ## Bundle
 
