@@ -18,8 +18,10 @@
  * state, naming every machine it is on: the page says "Antigravity: not signed in on box-a and
  * box-b" once, not once per machine.
  *
- * Each read starts processes (Claude Code twice), so a read is kept for a few minutes; `fresh`
- * asks again. Reads that overlap share one.
+ * Each read starts processes (Claude Code twice) and waits for every CLI on every machine, so the
+ * last read is what a caller gets at once: after a few minutes it is still answered, and a new read
+ * starts behind it (`onRead` says when that read is in). Only the first read, and a `fresh` one,
+ * are waited for. Reads that overlap share one.
  */
 import type {
   AgentRuntimeAccount,
@@ -168,6 +170,7 @@ export class Subscriptions {
   readonly #now: () => number;
   #last: { at: number; result: UsageSubscriptionsResult } | undefined;
   #reading: Promise<UsageSubscriptionsResult> | undefined;
+  readonly #listeners = new Set<() => void>();
   /** What each machine said last, to show its cards as offline while it is away. */
   readonly #lastSeen = new Map<string, UsageSubscription[]>();
   /** Runtimes found to have no usage query, by machine: not asked again. */
@@ -178,17 +181,38 @@ export class Subscriptions {
     this.#now = sources.now ?? Date.now;
   }
 
+  /**
+   * The subscriptions: the last read at once, reading again behind it when it is a few minutes
+   * old; a new read waited for when there is none yet, or when `fresh` asks for one.
+   */
   async read(fresh = false): Promise<UsageSubscriptionsResult> {
-    if (
-      !fresh &&
-      this.#last !== undefined &&
-      this.#now() - this.#last.at < TTL_MS
-    )
-      return this.#last.result;
+    const last = this.#last;
+    if (fresh || last === undefined) return await this.#start();
+    if (this.#now() - last.at >= TTL_MS)
+      this.#start().catch((error: unknown) =>
+        this.#sources.warn?.(
+          `[eta] could not read the CLIs' subscriptions: ${messageOf(error)}`,
+        ),
+      );
+    return last.result;
+  }
+
+  /** The last read, without reading; undefined before the first is in. */
+  last(): UsageSubscriptionsResult | undefined {
+    return this.#last?.result;
+  }
+
+  /** Tells `listener` each time a read is in; returns what stops it. */
+  onRead(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  #start(): Promise<UsageSubscriptionsResult> {
     this.#reading ??= this.#readAll().finally(() => {
       this.#reading = undefined;
     });
-    return await this.#reading;
+    return this.#reading;
   }
 
   async #readAll(): Promise<UsageSubscriptionsResult> {
@@ -240,6 +264,7 @@ export class Subscriptions {
       observedAt: times[0] ?? null,
     };
     this.#last = { at: this.#now(), result };
+    for (const listener of this.#listeners) listener();
     return result;
   }
 

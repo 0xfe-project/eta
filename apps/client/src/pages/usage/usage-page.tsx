@@ -8,6 +8,7 @@ import type {
   UsageWindow,
 } from "@eta/client-contracts";
 import type { Layout } from "../../components";
+import type { HostAddress } from "../../services/host";
 import { USAGE_WINDOWS } from "@eta/client-contracts";
 import { effect, signal, untracked, View } from "nsh";
 import {
@@ -37,6 +38,38 @@ import { TrendCard } from "./trend-card";
 const maxContentWidth = 1120;
 const providerSelectWidth = 152;
 
+/**
+ * What the page showed last on a host, kept while the app runs: reopening the page draws it at
+ * once and updates it in place, instead of starting blank and waiting for the host. A report is
+ * kept per window and provider; the subscriptions are the last read.
+ */
+function usageMemory(address: HostAddress | null) {
+  return {
+    address,
+    window: signal<UsageWindow>("30d"),
+    provider: signal("all"),
+    reports: new Map<string, UsageQueryResult>(),
+    subscriptions: signal<UsageSubscription[] | undefined>(undefined),
+  };
+}
+const memories = new WeakMap<
+  ReturnType<typeof useHost>,
+  ReturnType<typeof usageMemory>
+>();
+const reportKey = (window: UsageWindow, provider: string) =>
+  `${window}|${provider}`;
+
+function useUsageMemory() {
+  const host = useHost();
+  const address = untracked(host.address);
+  let memory = memories.get(host);
+  if (memory === undefined || memory.address !== address) {
+    memory = usageMemory(address);
+    memories.set(host, memory);
+  }
+  return memory;
+}
+
 export function UsagePage(props: {
   layout: Layout;
   onOpenModelServices: () => void;
@@ -50,9 +83,14 @@ export function UsagePage(props: {
   follow(() => "usage");
   follow(() => "routines");
 
-  const activeWindow = signal<UsageWindow>("30d");
-  const providerFilter = signal("all");
-  const report = signal<UsageQueryResult | null>(null);
+  const memory = useUsageMemory();
+  const activeWindow = memory.window;
+  const providerFilter = memory.provider;
+  const report = signal<UsageQueryResult | null>(
+    memory.reports.get(
+      reportKey(untracked(activeWindow), untracked(providerFilter)),
+    ) ?? null,
+  );
   const refreshing = signal(false);
   const reloadNonce = signal(0);
   let requestSeq = 0;
@@ -62,7 +100,16 @@ export function UsagePage(props: {
   const connectors = () =>
     host.section<LlmAccounts>("llm", "accounts")?.connectors ?? [];
   // The CLIs' own subscriptions, read on each machine: undefined until the first read answers.
-  const subscriptions = signal<UsageSubscription[] | undefined>(undefined);
+  // The host answers with its last read at once and reads again behind it when that is old; the
+  // new read comes as the target's `subscriptions` section.
+  const subscriptions = memory.subscriptions;
+  effect(() => {
+    const pushed = host.section<UsageSubscriptionsResult | null>(
+      "usage",
+      "subscriptions",
+    );
+    if (pushed) subscriptions.set(pushed.subscriptions);
+  });
   let subscriptionsSeq = 0;
   const readSubscriptions = async (fresh: boolean): Promise<void> => {
     if (!host.can("usage.subscriptions")) {
@@ -97,6 +144,10 @@ export function UsagePage(props: {
     void usageVersion;
     void _nonce;
 
+    // What this window and provider showed last, while the host is asked again.
+    const known = memory.reports.get(reportKey(window, filter));
+    if (known !== undefined && untracked(report) !== known) report.set(known);
+
     if (canQuery && status === "open") {
       const seq = ++requestSeq;
       void host
@@ -110,6 +161,7 @@ export function UsagePage(props: {
           { silent: true },
         )
         .then((next) => {
+          memory.reports.set(reportKey(window, filter), next);
           if (seq === requestSeq) report.set(next);
         })
         .catch(() => {});

@@ -26,7 +26,11 @@ export function usagePlugin(
         models: () => usage.models(),
         days: () => usage.days(),
         providers: () => usage.providers(),
+        // The last read of the CLIs' subscriptions, never a read: a page following the target
+        // shows it at once and gets the next one when a read behind it is in.
+        subscriptions: () => subscriptions?.last() ?? null,
       });
+      const stopReads = subscriptions?.onRead(() => wire.push("usage"));
       const stopQuery = wire.handle("usage", "query", (call) => {
         const args = new Args(call);
         const window = args.string("window");
@@ -42,7 +46,8 @@ export function usagePlugin(
           }),
         };
       });
-      // The subscriptions external CLIs are signed in to, on each machine (`subscriptions.ts`).
+      // The subscriptions external CLIs are signed in to, on each machine (`subscriptions.ts`): the
+      // last read at once (reading again behind it when it is old), a new one only when `fresh`.
       const stopSubscriptions = wire.handle(
         "usage",
         "subscriptions",
@@ -57,6 +62,7 @@ export function usagePlugin(
         },
       );
       return () => {
+        stopReads?.();
         stopSubscriptions();
         stopQuery();
         stopPublish();

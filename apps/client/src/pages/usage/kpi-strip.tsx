@@ -4,7 +4,13 @@ import { View } from "nsh";
 import { colors, Label, row } from "../../components";
 import { space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
-import { formatInt, formatPct, formatTokens, formatUsd } from "./format";
+import {
+  chunkRows,
+  formatInt,
+  formatPct,
+  formatTokens,
+  formatUsd,
+} from "./format";
 
 function percentDelta(current: number, prior: number): number | null {
   return prior > 0 ? ((current - prior) / prior) * 100 : null;
@@ -58,15 +64,23 @@ export function KpiStrip(props: {
       ? percentDelta(props.totals.requests, props.priorTotals!.requests)
       : null;
 
-  const cells = () => [
-    {
-      key: "cost",
-      label: uiText("usageKpiCost"),
-      value: formatUsd(props.totals.cost),
-      delta: costDelta(),
-      deltaSuffix: "%",
-      sub: uiText("usageKpiAvgPerReq", { cost: avgCostText() }),
-    },
+  /** No price in the window (subscriptions and gateways report none): no $0.00 cell. */
+  const costCell = () =>
+    props.totals.cost > 0
+      ? [
+          {
+            key: "cost",
+            label: uiText("usageKpiCost"),
+            value: formatUsd(props.totals.cost),
+            delta: costDelta(),
+            deltaSuffix: "%",
+            sub: uiText("usageKpiAvgPerReq", { cost: avgCostText() }),
+          },
+        ]
+      : [];
+
+  const cells = (): KpiItem[] => [
+    ...costCell(),
     {
       key: "tokens",
       label: uiText("usageKpiTotalTokens"),
@@ -115,53 +129,56 @@ export function KpiStrip(props: {
       <If
         when={props.layout === "desktop"}
         else={
+          // Two to a row; a cell left alone takes the whole row.
           <View>
-            <View
-              style={{
-                ...row,
-                alignItems: "stretch",
-                borderBottomWidth: 1,
-                borderColor: c().border,
-              }}
-            >
-              <KpiCell
-                item={cells()[0]!}
-                borderRight
-                phone={props.layout === "phone"}
-              />
-              <KpiCell item={cells()[1]!} phone={props.layout === "phone"} />
-            </View>
-            <View style={{ ...row, alignItems: "stretch" }}>
-              <KpiCell
-                item={cells()[2]!}
-                borderRight
-                phone={props.layout === "phone"}
-              />
-              <KpiCell item={cells()[3]!} phone={props.layout === "phone"} />
-            </View>
+            <Each of={chunkRows(cells(), 2)} key={(pair) => pair[0]!.key}>
+              {(pair, index) => (
+                <View
+                  style={{
+                    ...row,
+                    alignItems: "stretch",
+                    borderTopWidth: index() === 0 ? 0 : 1,
+                    borderColor: c().border,
+                  }}
+                >
+                  <Each of={pair()} key={(item) => item.key}>
+                    {(item, at) => (
+                      <KpiCell
+                        item={item()}
+                        borderRight={at() < pair().length - 1}
+                        phone={props.layout === "phone"}
+                      />
+                    )}
+                  </Each>
+                </View>
+              )}
+            </Each>
           </View>
         }
       >
         <View style={{ ...row, alignItems: "stretch" }}>
-          <KpiCell item={cells()[0]!} borderRight />
-          <KpiCell item={cells()[1]!} borderRight />
-          <KpiCell item={cells()[2]!} borderRight />
-          <KpiCell item={cells()[3]!} />
+          <Each of={cells()} key={(item) => item.key}>
+            {(item, at) => (
+              <KpiCell item={item()} borderRight={at() < cells().length - 1} />
+            )}
+          </Each>
         </View>
       </If>
     </View>
   );
 }
 
+interface KpiItem {
+  key: string;
+  label: string;
+  value: string;
+  delta: number | null;
+  deltaSuffix: string;
+  sub: string;
+}
+
 function KpiCell(props: {
-  item: {
-    key: string;
-    label: string;
-    value: string;
-    delta: number | null;
-    deltaSuffix: string;
-    sub: string;
-  };
+  item: KpiItem;
   borderRight?: boolean;
   phone?: boolean;
 }) {
