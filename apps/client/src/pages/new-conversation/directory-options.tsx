@@ -455,7 +455,12 @@ export function DirectoryOptions(props: {
           <Each of={listing()?.crumbs ?? []} key={(crumb) => crumb.path}>
             {(crumb, index) => (
               <View style={row}>
-                <If when={index() > 0}>
+                <If
+                  when={
+                    index() > 0 &&
+                    !/[\\/]$/.test(listing()?.crumbs[index() - 1]?.name ?? "")
+                  }
+                >
                   <Label variant="small" tone="faint">
                     {flavor() === "win32" ? "\\" : "/"}
                   </Label>
