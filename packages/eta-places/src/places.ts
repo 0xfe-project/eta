@@ -321,7 +321,7 @@ export class Places {
       SEARCH_LIMITS.maxResults,
     );
     const typed = query.trim();
-    if (typed === "") return { query, matches: [], truncated: false };
+    if (typed === "") return await this.#homeRepos(query, max);
     if (isOpenablePath(typed, this.flavor))
       return await this.#searchTyped(query, typed, max);
     return await this.#searchHome(query, typed, max);
@@ -430,6 +430,25 @@ export class Places {
     };
     this.#walks.set(home, walked);
     return walked;
+  }
+
+  /** A search with no words: the repositories under the home, nearest to it first. */
+  async #homeRepos(query: string, max: number): Promise<PlaceSearchResult> {
+    const p = pathModule(this.flavor);
+    const home = this.rules.home;
+    const { repos, truncated } = await this.#walk();
+    const ranked = [...repos]
+      .map((path) => ({ path, relative: p.relative(home, path) }))
+      .filter(({ relative }) => relative !== "" && !relative.startsWith(".."))
+      .sort(
+        (a, b) =>
+          a.relative.split(p.sep).length - b.relative.split(p.sep).length ||
+          byName(a.relative, b.relative),
+      );
+    const matches = await Promise.all(
+      ranked.slice(0, max).map(async ({ path }) => await this.#match(path)),
+    );
+    return { query, matches, truncated: truncated || ranked.length > max };
   }
 
   async #searchHome(

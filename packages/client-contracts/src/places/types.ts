@@ -212,6 +212,7 @@ export interface PlacesArgs {
   resolve: { machineId?: string; path: string };
   /** One level; the machine's home when `path` is absent. */
   list: { machineId?: string; path?: string };
+  /** Directories under the home by name; with an empty query, the home's repositories. */
   search: { machineId?: string; query: string; limit?: number };
   /** A new directory `name` inside `parent`; neither may be a path the machine cannot hold. */
   mkdir: { machineId?: string; parent: string; name: string };

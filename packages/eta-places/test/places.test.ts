@@ -191,7 +191,6 @@ describe("search", () => {
     expect(
       (await places.search("eta web")).matches.map((m) => m.display),
     ).toContain(hostDisplay("Developer/eta/apps/web"));
-    expect((await places.search("")).matches).toEqual([]);
   });
 
   it("skips node_modules, .git, hidden directories and links, and keeps to its depth", async () => {
@@ -217,6 +216,23 @@ describe("search", () => {
       hostDisplay("code/work/eta"),
       hostDisplay("notes/eta"),
     ]);
+  });
+
+  it("lists the home's repositories, nearest first, when nothing is typed", async () => {
+    const at = await home();
+    await dirs(at, [
+      "work/deep/api/.git",
+      "site/.git",
+      "notes",
+      ".hidden/x/.git",
+    ]);
+    const places = new Places({ home: at, os: hostOs, run: programs().run });
+    const found = await places.search("");
+    expect(found.matches.map((m) => m.display)).toEqual([
+      hostDisplay("site"),
+      hostDisplay("work/deep/api"),
+    ]);
+    expect(found.matches.every((m) => m.git)).toBe(true);
   });
 
   it.skipIf(isWin)("leaves macOS packages out on a Mac", async () => {
