@@ -1,6 +1,6 @@
 import type {
   LlmConnector,
-  LlmProblem,
+  LlmQuota,
   LlmQuotaWindow,
   ProviderSummary,
   UsageAgentSummary,
@@ -20,7 +20,6 @@ import {
   providerLabel,
 } from "@eta/client-contracts";
 import { formatLocale, uiText } from "../../i18n";
-import { llmProblemText } from "../settings/models/add-source-model";
 
 const DAY_MS = 24 * 3_600_000;
 
@@ -150,28 +149,6 @@ export function quotaWindowLabel(kind: LlmQuotaWindow["kind"]): string {
   return uiText("usageQuotaWindowWeekly");
 }
 
-export function quotaProblemText(problem: LlmProblem): string {
-  switch (problem.code) {
-    case "login_expired":
-      return uiText("usageQuotaProblemExpired");
-    case "invalid_api_key":
-      return uiText("usageQuotaProblemInvalidKey");
-    case "rate_limited":
-      return uiText("usageQuotaProblemRateLimited");
-    case "quota_exhausted":
-    case "model_quota_exhausted":
-      return uiText("usageQuotaProblemExhausted");
-    case "usage_unavailable":
-      return uiText("usageQuotaProblemUnavailable");
-    case "no_token":
-      return uiText("usageQuotaProblemNoToken");
-    case "model_forbidden":
-      return uiText("usageQuotaProblemForbidden");
-    default:
-      return llmProblemText(problem);
-  }
-}
-
 const HOUR_MS = 3_600_000;
 
 /** A window's length the way the cards say it: `5h`, `7d`, `30d`; undefined when not round. */
@@ -217,44 +194,13 @@ export function subscriptionMachines(sub: UsageSubscription): string {
   return sub.machines.map((m) => m.name).join(uiText("usageListSeparator"));
 }
 
-/** What a subscription without windows is, in a few words; undefined when it has windows. */
-export function subscriptionStateText(
-  sub: UsageSubscription,
-): string | undefined {
-  switch (sub.state) {
-    case "available":
-      return undefined;
-    case "expired":
-      return uiText("usageSubStateExpired");
-    case "signed_out":
-      return uiText("usageSubStateSignedOut");
-    case "unsupported":
-      return sub.reason === "unsupported_auth_mode" ||
-        sub.reason === "quota_unavailable"
-        ? uiText("usageSubStateNoPlan")
-        : uiText("usageSubStateUnsupported", {
-            reason: sub.reason ?? "unsupported",
-          });
-    case "offline":
-      return uiText("usageSubStateOffline");
-    case "error":
-      return uiText("usageSubStateError");
-  }
-}
+/** A CLI's subscription the page shows: one that was read and has windows to draw. */
+export const isReadableSubscription = (sub: UsageSubscription): boolean =>
+  sub.state === "available" && sub.windows.length > 0;
 
-/** What to do about a card that is a problem (expired, could not read); undefined otherwise. */
-export function subscriptionProblemHint(
-  sub: UsageSubscription,
-): string | undefined {
-  if (sub.state === "expired")
-    return uiText("usageSubExpiredHint", { cli: sub.label });
-  if (sub.state === "error") return sub.detail;
-  return undefined;
-}
-
-/** A card the section draws for a subscription (it has windows, or something went wrong). */
-export const isSubscriptionCard = (sub: UsageSubscription): boolean =>
-  sub.state === "available" || sub.state === "expired" || sub.state === "error";
+/** A gateway account's quota the page shows: one that was read and has windows to draw. */
+export const isReadableQuota = (quota: LlmQuota): boolean =>
+  quota.error === undefined && quota.windows.length > 0;
 
 export function chunkRows<T>(items: readonly T[], size: number): T[][] {
   const rows: T[][] = [];

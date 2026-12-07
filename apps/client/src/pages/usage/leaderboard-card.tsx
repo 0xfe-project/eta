@@ -40,7 +40,7 @@ export function LeaderboardCard(props: {
   const host = useHost();
   const c = colors();
   const tab = signal<LeaderboardTab>("models");
-  const sortKey = signal<SortKey>("cost");
+  const sortKey = signal<SortKey>("total");
   const sortDir = signal<"desc" | "asc">("desc");
   const query = signal("");
 
@@ -120,9 +120,17 @@ export function LeaderboardCard(props: {
     });
   };
 
+  /**
+   * Whether anything in the window has a price. Subscriptions and gateways report none, so the
+   * cost column would be $0.00 on every row: it is left out then, and so is sorting by it.
+   */
+  const showCost = () => props.report.totals.cost > 0;
+  const activeSort = (): SortKey =>
+    sortKey() === "cost" && !showCost() ? "total" : sortKey();
+
   const rows = () => {
     const q = query().trim().toLowerCase();
-    const k = sortKey();
+    const k = activeSort();
     const dir = sortDir();
     return unfilteredRows()
       .filter(
@@ -135,13 +143,16 @@ export function LeaderboardCard(props: {
       .sort((a, b) => (dir === "desc" ? b[k] - a[k] : a[k] - b[k]));
   };
 
-  const shareDenom = () => {
-    const k = sortKey();
-    return unfilteredRows().reduce((acc, item) => acc + item[k], 0);
+  /** A row's share is of the tokens, whatever the sort: costs are often all zero. */
+  const shareDenom = () =>
+    unfilteredRows().reduce((acc, item) => acc + item.total, 0);
+  const sharePct = (item: LeaderboardRow) => {
+    const denom = shareDenom();
+    return denom > 0 ? Math.min(100, (item.total / denom) * 100) : 0;
   };
 
   const toggleSort = (next: SortKey) => {
-    if (sortKey() === next) {
+    if (activeSort() === next) {
       sortDir.set(sortDir() === "desc" ? "asc" : "desc");
     } else {
       sortKey.set(next);
@@ -150,7 +161,7 @@ export function LeaderboardCard(props: {
   };
 
   const sortArrow = (k: SortKey) =>
-    sortKey() === k ? (sortDir() === "desc" ? " ↓" : " ↑") : "";
+    activeSort() === k ? (sortDir() === "desc" ? " ↓" : " ↑") : "";
 
   const tabOptions = () =>
     [
@@ -160,12 +171,13 @@ export function LeaderboardCard(props: {
       { value: "routines" as const, label: uiText("usageTabRoutines") },
     ] as const;
 
-  const sortOptions = () =>
-    [
-      { value: "cost" as const, label: uiText("usageColCost") },
-      { value: "total" as const, label: uiText("usageColTotalTokens") },
-      { value: "requests" as const, label: uiText("usageColRequests") },
-    ] as const;
+  const sortOptions = () => [
+    { value: "total" as const, label: uiText("usageColTotalTokens") },
+    { value: "requests" as const, label: uiText("usageColRequests") },
+    ...(showCost()
+      ? [{ value: "cost" as const, label: uiText("usageColCost") }]
+      : []),
+  ];
 
   const phone = () => props.layout === "phone";
   const desktop = () => props.layout === "desktop";
@@ -229,7 +241,7 @@ export function LeaderboardCard(props: {
           </Label>
           <Segmented
             options={sortOptions()}
-            value={sortKey()}
+            value={activeSort()}
             height={control.sm}
             boldActive
             onChange={(next) => toggleSort(next)}
@@ -268,12 +280,7 @@ export function LeaderboardCard(props: {
             <View>
               <Each of={rows()} key={(item) => item.key}>
                 {(item, index) => {
-                  const sPct = () => {
-                    const denom = shareDenom();
-                    return denom > 0
-                      ? Math.min(100, (item()[sortKey()] / denom) * 100)
-                      : 0;
-                  };
+                  const sPct = () => sharePct(item());
                   return (
                     <View
                       style={{
@@ -313,7 +320,9 @@ export function LeaderboardCard(props: {
                           </If>
                         </View>
                         <Label variant="small" weight={weight.strong} mono>
-                          {formatUsd(item().cost)}
+                          {showCost()
+                            ? formatUsd(item().cost)
+                            : formatTokens(item().total)}
                         </Label>
                       </View>
                       <View style={{ ...row, gap: space[8] }}>
@@ -445,28 +454,25 @@ export function LeaderboardCard(props: {
               </If>
               <SortHeader
                 label={`${uiText("usageColTotalTokens")}${sortArrow("total")}`}
-                active={sortKey() === "total"}
+                active={activeSort() === "total"}
                 onPress={() => toggleSort("total")}
               />
               <SortHeader
                 label={`${uiText("usageColRequests")}${sortArrow("requests")}`}
-                active={sortKey() === "requests"}
+                active={activeSort() === "requests"}
                 onPress={() => toggleSort("requests")}
               />
-              <SortHeader
-                label={`${uiText("usageColCost")}${sortArrow("cost")}`}
-                active={sortKey() === "cost"}
-                onPress={() => toggleSort("cost")}
-              />
+              <If when={showCost()}>
+                <SortHeader
+                  label={`${uiText("usageColCost")}${sortArrow("cost")}`}
+                  active={activeSort() === "cost"}
+                  onPress={() => toggleSort("cost")}
+                />
+              </If>
             </View>
             <Each of={rows()} key={(item) => item.key}>
               {(item, index) => {
-                const sPct = () => {
-                  const denom = shareDenom();
-                  return denom > 0
-                    ? Math.min(100, (item()[sortKey()] / denom) * 100)
-                    : 0;
-                };
+                const sPct = () => sharePct(item());
                 return (
                   <View
                     hoverStyle={{ backgroundColor: c().selectedSoft }}
@@ -597,19 +603,21 @@ export function LeaderboardCard(props: {
                         </Label>
                       </If>
                     </View>
-                    <Label
-                      variant="small"
-                      weight={weight.strong}
-                      mono
-                      lines={1}
-                      style={{
-                        width: sortColWidth,
-                        textAlign: "right",
-                        flexShrink: 0,
-                      }}
-                    >
-                      {formatUsd(item().cost)}
-                    </Label>
+                    <If when={showCost()}>
+                      <Label
+                        variant="small"
+                        weight={weight.strong}
+                        mono
+                        lines={1}
+                        style={{
+                          width: sortColWidth,
+                          textAlign: "right",
+                          flexShrink: 0,
+                        }}
+                      >
+                        {formatUsd(item().cost)}
+                      </Label>
+                    </If>
                   </View>
                 );
               }}

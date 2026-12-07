@@ -7,7 +7,6 @@ import type { Layout } from "../../components";
 import { LLM_PROVIDER_ID } from "@eta/client-contracts";
 import { cleanup, signal, View } from "nsh";
 import { Button, colors, focusRing, Label, row } from "../../components";
-import { StatusDot } from "../../components/status-dot";
 import {
   border,
   control,
@@ -21,14 +20,12 @@ import {
   chunkRows,
   elapsedTickPercent,
   formatResetCountdown,
-  isSubscriptionCard,
+  isReadableQuota,
+  isReadableSubscription,
   pctWidth,
-  quotaProblemText,
   quotaTone,
   quotaWindowLabel,
   subscriptionMachines,
-  subscriptionProblemHint,
-  subscriptionStateText,
   subscriptionTickPercent,
   subscriptionWindowLabel,
 } from "./format";
@@ -49,7 +46,11 @@ const textColorKey = {
   red: "red",
 } as const;
 
-/** One card, whichever source it came from: a gateway account or a CLI's own sign-in. */
+/**
+ * One card, whichever source it came from: a gateway account or a CLI's own sign-in. Only quotas
+ * that were read are cards; one that could not be read (signed out, expired, offline, failed) is
+ * not shown here at all: its sign-in is fixed in Settings, where it is listed.
+ */
 interface QuotaCard {
   key: string;
   title: string;
@@ -58,25 +59,6 @@ interface QuotaCard {
   machines?: string | undefined;
   filterTarget: string;
   windows: QuotaRow[];
-  /** Why it has no windows; the card is drawn as a problem. */
-  problem?:
-    | {
-        /** What is wrong, in a few words. */
-        state: string;
-        /** What to do about it, or the reader's own words. */
-        hint?: string | undefined;
-        /** A gateway account: a button to reconnect it. */
-        reconnect: boolean;
-      }
-    | undefined;
-}
-
-/** A subscription line under the cards: a CLI with nothing to read on some machines. */
-interface QuotaNote {
-  key: string;
-  title: string;
-  state: string;
-  machines: string;
 }
 
 interface QuotaRow {
@@ -149,10 +131,6 @@ export function QuotaSection(props: {
         reset: formatResetCountdown(window.resetsAt, now()),
         tick: elapsedTickPercent(window, quota.observedAt),
       })),
-      problem:
-        quota.error === undefined
-          ? undefined
-          : { state: quotaProblemText(quota.error), reconnect: true },
     };
   };
 
@@ -160,7 +138,6 @@ export function QuotaSection(props: {
     sub: UsageSubscription,
     manyMachines: boolean,
   ): QuotaCard => {
-    const state = subscriptionStateText(sub);
     return {
       key: sub.id,
       title: sub.label,
@@ -174,38 +151,17 @@ export function QuotaSection(props: {
         reset: formatResetCountdown(window.resetsAt, now()),
         tick: subscriptionTickPercent(window, now()),
       })),
-      problem:
-        state === undefined
-          ? undefined
-          : {
-              state: manyMachines
-                ? `${state} · ${subscriptionMachines(sub)}`
-                : state,
-              hint: subscriptionProblemHint(sub),
-              reconnect: false,
-            },
     };
   };
 
-  const subs = () => props.subscriptions ?? [];
+  const subs = () => (props.subscriptions ?? []).filter(isReadableSubscription);
   /** More than one machine said something: each card says where it was read. */
   const manyMachines = () =>
     new Set(subs().flatMap((sub) => sub.machines.map((m) => m.id))).size > 1;
   const cards = (): QuotaCard[] => [
-    ...subs()
-      .filter(isSubscriptionCard)
-      .map((sub) => subscriptionCard(sub, manyMachines())),
-    ...quotas().map(gatewayCard),
+    ...subs().map((sub) => subscriptionCard(sub, manyMachines())),
+    ...quotas().filter(isReadableQuota).map(gatewayCard),
   ];
-  const notes = (): QuotaNote[] =>
-    subs()
-      .filter((sub) => !isSubscriptionCard(sub))
-      .map((sub) => ({
-        key: sub.id,
-        title: sub.label,
-        state: subscriptionStateText(sub) ?? "",
-        machines: subscriptionMachines(sub),
-      }));
   const rows = () => chunkRows(cards(), cols());
   const reading = () => props.subscriptions === undefined;
 
@@ -258,63 +214,52 @@ export function QuotaSection(props: {
                 <Each of={rowItems()} key={(item) => item.key}>
                   {(card) => {
                     const isActive = () =>
-                      card().problem === undefined &&
                       props.providerFilter === card().filterTarget;
                     return (
-                      <If
-                        when={card().problem !== undefined}
-                        else={
-                          <View
-                            role="button"
-                            focusable
-                            accessibilityLabel={[card().title, card().plan]
-                              .filter(Boolean)
-                              .join(" · ")}
-                            accessibilityState={{ selected: isActive() }}
-                            hoverStyle={{
-                              borderColor: c().strong,
-                              backgroundColor: c().surface,
-                            }}
-                            focusVisibleStyle={focusRing(c(), "inset")}
-                            onPress={() =>
-                              props.onToggleProvider(card().filterTarget)
-                            }
-                            style={{
-                              flex: 1,
-                              flexBasis: 0,
-                              minWidth: 0,
-                              borderWidth: 1,
-                              borderColor: isActive() ? c().ink : c().border,
-                              backgroundColor: isActive()
-                                ? c().surface
-                                : c().canvas,
-                              padding: space[12],
-                              gap: space[8],
-                              cursor: "pointer",
-                            }}
-                          >
-                            <QuotaCardHeader
-                              title={card().title}
-                              plan={card().plan}
-                            />
-                            <If when={card().machines}>
-                              <Label variant="caption" tone="muted" lines={1}>
-                                {card().machines}
-                              </Label>
-                            </If>
-                            <View style={{ gap: space[8] }}>
-                              <Each of={card().windows} key={(w) => w.key}>
-                                {(window) => <QuotaWindowRow row={window()} />}
-                              </Each>
-                            </View>
-                          </View>
+                      <View
+                        role="button"
+                        focusable
+                        accessibilityLabel={[card().title, card().plan]
+                          .filter(Boolean)
+                          .join(" · ")}
+                        accessibilityState={{ selected: isActive() }}
+                        hoverStyle={{
+                          borderColor: c().strong,
+                          backgroundColor: c().surface,
+                        }}
+                        focusVisibleStyle={focusRing(c(), "inset")}
+                        onPress={() =>
+                          props.onToggleProvider(card().filterTarget)
                         }
+                        style={{
+                          flex: 1,
+                          flexBasis: 0,
+                          minWidth: 0,
+                          borderWidth: 1,
+                          borderColor: isActive() ? c().ink : c().border,
+                          backgroundColor: isActive()
+                            ? c().surface
+                            : c().canvas,
+                          padding: space[12],
+                          gap: space[8],
+                          cursor: "pointer",
+                        }}
                       >
-                        <ProblemCard
-                          card={card()}
-                          onReconnect={props.onOpenModelServices}
+                        <QuotaCardHeader
+                          title={card().title}
+                          plan={card().plan}
                         />
-                      </If>
+                        <If when={card().machines}>
+                          <Label variant="caption" tone="muted" lines={1}>
+                            {card().machines}
+                          </Label>
+                        </If>
+                        <View style={{ gap: space[8] }}>
+                          <Each of={card().windows} key={(w) => w.key}>
+                            {(window) => <QuotaWindowRow row={window()} />}
+                          </Each>
+                        </View>
+                      </View>
                     );
                   }}
                 </Each>
@@ -344,42 +289,6 @@ export function QuotaSection(props: {
           </Each>
         </View>
       </If>
-      <If when={notes().length > 0}>
-        <QuotaNotes notes={notes()} />
-      </If>
-    </View>
-  );
-}
-
-/** The CLIs with nothing to read, one quiet line each, under the cards. */
-function QuotaNotes(props: { notes: QuotaNote[] }) {
-  return (
-    <View style={{ gap: space[4] }}>
-      <Label variant="caption" tone="muted">
-        {uiText("usageSubNotesHeading")}
-      </Label>
-      <Each of={props.notes} key={(note) => note.key}>
-        {(note) => (
-          <View style={{ ...row, gap: space[8], minWidth: 0 }}>
-            <Label
-              variant="small"
-              weight={weight.strong}
-              lines={1}
-              style={{ flexShrink: 0 }}
-            >
-              {note().title}
-            </Label>
-            <Label
-              variant="small"
-              tone="mutedInk"
-              lines={1}
-              style={{ flexShrink: 1, minWidth: 0 }}
-            >
-              {`${note().state} · ${note().machines}`}
-            </Label>
-          </View>
-        )}
-      </Each>
     </View>
   );
 }
@@ -390,55 +299,6 @@ function planLabel(plan: string | undefined): string | undefined {
   return plan === plan.toLowerCase()
     ? plan.charAt(0).toUpperCase() + plan.slice(1)
     : plan;
-}
-
-/**
- * A card with nothing to measure: the same frame as the others, the state in red under the title,
- * then what to do about it in a line or two.
- */
-function ProblemCard(props: { card: QuotaCard; onReconnect: () => void }) {
-  const c = colors();
-  const problem = () => props.card.problem!;
-  return (
-    <View
-      style={{
-        flex: 1,
-        flexBasis: 0,
-        minWidth: 0,
-        borderWidth: 1,
-        borderColor: c().border,
-        backgroundColor: c().canvas,
-        padding: space[12],
-        gap: space[8],
-      }}
-    >
-      <QuotaCardHeader title={props.card.title} plan={props.card.plan} />
-      <View style={{ ...row, gap: space[8], minWidth: 0 }}>
-        <StatusDot color={c().red} />
-        <Label
-          variant="small"
-          tone="red"
-          lines={1}
-          style={{ flex: 1, minWidth: 0 }}
-        >
-          {problem().state}
-        </Label>
-        <If when={problem().reconnect}>
-          <Button
-            label={uiText("usageReconnect")}
-            size={control.sm}
-            tone="ghost"
-            onPress={props.onReconnect}
-          />
-        </If>
-      </View>
-      <If when={problem().hint}>
-        <Label variant="small" tone="muted" lines={2}>
-          {problem().hint}
-        </Label>
-      </If>
-    </View>
-  );
 }
 
 function QuotaCardHeader(props: { title: string; plan?: string | undefined }) {

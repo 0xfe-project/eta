@@ -50,16 +50,16 @@ test("reloading /usage directly opens the Usage page", async () => {
   expect(app.shows("text:Est. cost")).toBe(true);
 });
 
-test("quotas render healthy meters + error reconnect state, refresh triggers llm.refresh, and clicking card toggles provider filter", async () => {
+test("quotas render healthy meters and leave out an account that could not be read, refresh triggers llm.refresh, and clicking card toggles provider filter", async () => {
   const { app } = await openUsage({
     url: "https://eta.example/usage?trace=1",
   });
   await app.waitFor("text:Subscription quotas");
-  // Healthy percentages and error card.
+  // Healthy percentages; the account that needs a sign-in is not a card.
   expect(app.texts()).toContain("68%");
   expect(app.texts()).toContain("94%");
-  expect(app.shows("text:Credentials expired")).toBe(true);
-  expect(app.shows("label:Reconnect")).toBe(true);
+  expect(app.shows("text:Credentials expired")).toBe(false);
+  expect(app.shows("label:Reconnect")).toBe(false);
 
   // Refresh calls llm.refresh and updates quota readout.
   await app.press("label:Refresh quotas");
@@ -75,10 +75,6 @@ test("quotas render healthy meters + error reconnect state, refresh triggers llm
     () =>
       app.texts().filter((item) => item === "usage.query:30d:all").length >= 2,
   );
-
-  // Clicking Reconnect opens Settings > Model services.
-  await app.press("label:Reconnect");
-  await app.waitFor("text:Model services");
 });
 
 test("window switching queries backend and gates prior-period delta chips to 24h and 7d", async () => {
@@ -143,7 +139,10 @@ test("leaderboard switches all 4 dimensions, sorts columns, and filters rows", a
   await app.press("label:Models");
   await app.waitFor("text:claude-opus-4-6");
 
-  // Sort by Total tokens.
+  // Sorted by total tokens first; another column, then back.
+  expect(app.shows("text:Total tokens ↓")).toBe(true);
+  await app.press("label:Requests >> nth=1");
+  await app.waitFor("text:Requests ↓");
   await app.press("label:Total tokens");
   await app.waitFor("text:Total tokens ↓");
 
@@ -161,8 +160,8 @@ test("zero-request edge case renders cleanly without NaN or broken ratios", asyn
   });
   await app.waitFor("text:No usage recorded in this window.");
   const texts = app.texts();
-  expect(texts).toContain("$0.00");
-  expect(texts).toContain("Avg — / req");
+  // Nothing priced: no $0.00 cost cell.
+  expect(texts).not.toContain("$0.00");
   expect(texts.join(" ")).not.toMatch(/NaN|Infinity/);
 });
 
@@ -176,8 +175,7 @@ test("Chinese locale renders translated labels and dark theme mounts cleanly", a
   expect(app.shows("text:估算费用")).toBe(true);
   expect(app.shows("text:总 Tokens")).toBe(true);
   expect(app.shows("text:缓存命中率")).toBe(true);
-  expect(app.shows("text:凭证已过期")).toBe(true);
-  expect(app.shows("label:重新连接")).toBe(true);
+  expect(app.shows("text:凭证已过期")).toBe(false);
 });
 
 test("phone layout navigates via More -> Usage and renders mobile leaderboard", async () => {
@@ -196,7 +194,7 @@ test("phone layout navigates via More -> Usage and renders mobile leaderboard", 
   expect(app.shows("text:claude-opus-4-6")).toBe(true);
 });
 
-test("subscription cards from the CLIs' own sign-ins show their windows and each problem state", async () => {
+test("subscription cards from the CLIs' own sign-ins show their windows, and nothing for one that was not read", async () => {
   const { app } = await openUsage({
     url: "https://eta.example/usage?trace=1&subs=1",
   });
@@ -205,16 +203,11 @@ test("subscription cards from the CLIs' own sign-ins show their windows and each
   expect(app.texts()).toContain("57%");
   expect(app.shows("text:5h")).toBe(true);
   expect(app.shows("text:7d")).toBe(true);
-  // One card per account; with two machines each card says where it was read.
   expect(app.shows("label:Claude Code · Max 20x")).toBe(true);
-  expect(app.shows("text:this host")).toBe(true);
-  // An expired sign-in is a card; a CLI that is not signed in is a line under the cards.
-  expect(app.shows("text:Sign-in expired · laptop")).toBe(true);
-  expect(app.texts().join(" ")).toMatch(
-    /Codex renews it the next time it runs/,
+  // An expired sign-in and a CLI that is not signed in (both on laptop) are not shown at all.
+  expect(app.texts().join(" ")).not.toMatch(
+    /laptop|Sign-in expired|Not signed in|No quota read|renews it/,
   );
-  expect(app.shows("text:No quota read")).toBe(true);
-  expect(app.shows("text:Not signed in · laptop")).toBe(true);
 
   // Refresh reads the subscriptions again, not the cached copy.
   await app.press("label:Refresh quotas");
@@ -233,4 +226,40 @@ test("with no quota anywhere the section says why and where to connect", async (
   expect(app.texts().join(" ")).toMatch(/Settings › Model services/);
   await app.press("label:Open model services");
   await app.waitFor("text:Model services");
+});
+
+test("with no price anywhere, shares come from tokens and no cost is shown", async () => {
+  const { app } = await openUsage({
+    url: "https://eta.example/usage?trace=1&free=1",
+  });
+  await app.waitFor("text:claude-opus-4-6");
+  const texts = app.texts();
+  expect(texts).not.toContain("Est. cost");
+  expect(texts.some((t) => t.startsWith("Cost"))).toBe(false);
+  expect(texts.join(" ")).not.toMatch(/\$0\.00/);
+  // Each row's share is of the tokens: they are not all 0%.
+  const shares = texts.filter((t) => /^\d+%$/.test(t));
+  expect(shares.some((t) => t !== "0%")).toBe(true);
+  expect(app.shows("text:Total tokens ↓")).toBe(true);
+});
+
+test("reopening the page shows what it showed last at once, then updates it", async () => {
+  const { app } = await openUsage({
+    url: "https://eta.example/?trace=1&subs=1&slow=1500",
+  });
+  await app.waitFor("label:Usage");
+  await app.press("label:Usage");
+  await app.waitFor("text:claude-opus-4-6");
+  await app.waitFor("label:Claude Code · Max 20x");
+
+  await app.press("label:Plugins");
+  await app.waitUntil(() => !app.shows("text:Model usage"));
+  await app.press("label:Usage");
+  await app.waitFor("text:Model usage");
+  // The host is still answering (1.5 s), and the page already has the last report and quotas.
+  expect(app.shows("text:claude-opus-4-6")).toBe(true);
+  expect(app.shows("label:Claude Code · Max 20x")).toBe(true);
+  expect(app.shows("text:Reading the CLIs' quotas on each machine…")).toBe(
+    false,
+  );
 });

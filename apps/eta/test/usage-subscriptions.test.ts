@@ -8,7 +8,7 @@ import type {
   AgentRuntimeInfo,
 } from "@eta/client-contracts";
 import type { SubscriptionMachine } from "../src/usage/subscriptions";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   byAccount,
   subscriptionOf,
@@ -238,6 +238,34 @@ describe("reading every machine", () => {
     expect(asked.length).toBe(once);
     await subscriptions.read(true);
     expect(asked.length).toBeGreaterThan(once);
+  });
+
+  it("answers an old read at once, reads again behind it, and says when the new one is in", async () => {
+    const machines = [
+      { id: "m1", name: "this host", primary: true, online: true },
+    ];
+    const table: Table = { "this host": { claude } };
+    const { subscriptions, asked, tick } = sources(machines, table);
+    expect(subscriptions.last()).toBeUndefined();
+    const first = await subscriptions.read();
+    expect(subscriptions.last()).toBe(first);
+
+    let reads = 0;
+    const stop = subscriptions.onRead(() => reads++);
+    table["this host"] = { claude: other.signedOut! };
+    tick(10 * 60_000);
+    const before = asked.length;
+    const stale = await subscriptions.read();
+    // The old read, answered without waiting for the CLIs; a new read has started behind it.
+    expect(stale).toBe(first);
+    expect(asked.length).toBeGreaterThan(before);
+    await vi.waitFor(() => expect(reads).toBe(1));
+    expect(subscriptions.last()!.subscriptions[0]!.state).toBe("signed_out");
+    // Asking again while that read is fresh starts nothing.
+    const after = asked.length;
+    expect(await subscriptions.read()).toBe(subscriptions.last());
+    expect(asked.length).toBe(after);
+    stop();
   });
 
   it("says a machine that went away holds an account only when no other machine read it", async () => {

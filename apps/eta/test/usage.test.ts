@@ -7,6 +7,7 @@ import type {
   AgentUsage,
   UsageQueryResult,
   UsageSections,
+  UsageSubscriptionsResult,
 } from "@eta/client-contracts";
 import type { UsageEntry } from "../src/usage/store";
 import type { World } from "./support/world";
@@ -813,5 +814,59 @@ describe("usage.query", () => {
     await expect(
       w.client.call("usage", "query", { window: "1y" }),
     ).rejects.toThrow(/invalid window/);
+  });
+});
+
+describe("the subscriptions of the CLIs", () => {
+  it("hold up no other call while a read waits on a CLI, and come to a follower when read", async () => {
+    let release = () => {};
+    const answered = new Promise<void>((done) => {
+      release = done;
+    });
+    const w = await world({
+      runtimes: {
+        open: () => undefined,
+        catalog: {
+          list: async () => [
+            {
+              id: "claude",
+              label: "Claude Code",
+              status: "available",
+              models: [],
+            },
+          ],
+          usage: async () => {
+            await answered;
+            return {
+              kind: "available",
+              account: "k1",
+              rateLimited: false,
+              windows: [{ id: "five_hour", label: "5h", usedRatio: 0.4 }],
+            };
+          },
+        },
+      } as never,
+    });
+    w.client.subscribe("usage");
+    await until(() => w.client.section("usage", "agents") !== undefined);
+    expect(w.client.section("usage", "subscriptions")).toBeNull();
+
+    const read = w.client.call("usage", "subscriptions", {});
+    // Sent after the read, on the same connection: answered while the CLI has not.
+    const report = (await w.client.call("usage", "query", {
+      window: "30d",
+    })) as UsageQueryResult;
+    expect(report.window).toBe("30d");
+
+    release();
+    const result = (await read) as UsageSubscriptionsResult;
+    expect(result.subscriptions.map((card) => card.state)).toEqual([
+      "available",
+    ]);
+    await until(
+      () =>
+        w.client.section<UsageSubscriptionsResult>("usage", "subscriptions")
+          ?.subscriptions.length === 1,
+    );
   });
 });
