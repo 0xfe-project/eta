@@ -154,38 +154,42 @@ const logsKept = (dataDir: string): string[] =>
 const LOST = "lost what was written";
 
 describe("a database that lost its last writes", () => {
-  it("with a backup made since, stops, names it, and is put back from it", async () => {
-    const home = await tempDir("eta-rollback-");
-    const dataDir = await established(home);
-    let host = await started(home);
-    await setKeepDaily(host, 14);
-    const backup = await backupNow(host);
-    await setKeepDaily(host, 30);
-    await kill(host);
-    damageLog(dataDir);
+  it(
+    "with a backup made since, stops, names it, and is put back from it",
+    async () => {
+      const home = await tempDir("eta-rollback-");
+      const dataDir = await established(home);
+      let host = await started(home);
+      await setKeepDaily(host, 14);
+      const backup = await backupNow(host);
+      await setKeepDaily(host, 30);
+      await kill(host);
+      damageLog(dataDir);
 
-    const refused = await start(home);
-    expect(refused).toMatchObject({ code: DATABASE_EXIT });
-    const lines = (refused as { stderr: string }).stderr.trim().split("\n");
-    expect(JSON.parse(lines.at(-1)!)).toMatchObject({
-      failure: "database",
-      kind: "rolledback",
-      backup,
-    });
-    expect(lines.at(-2)).toContain("eta-host restore --keep-current --yes");
-    expect(await start(home)).toMatchObject({ code: DATABASE_EXIT });
-    expect(logsKept(dataDir)).toHaveLength(1);
+      const refused = await start(home);
+      expect(refused).toMatchObject({ code: DATABASE_EXIT });
+      const lines = (refused as { stderr: string }).stderr.trim().split("\n");
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({
+        failure: "database",
+        kind: "rolledback",
+        backup,
+      });
+      expect(lines.at(-2)).toContain("eta-host restore --keep-current --yes");
+      expect(await start(home)).toMatchObject({ code: DATABASE_EXIT });
+      expect(logsKept(dataDir)).toHaveLength(1);
 
-    const listed = (await run(home, ["restore"])).stdout
-      .split("\n")
-      .find((line) => line.startsWith(backup));
-    expect(listed).toContain("holds more than the database now");
-    expect((await run(home, ["restore", backup, "--yes"])).code).toBe(0);
-    host = await started(home);
-    await kill(host);
-    expect(host.stderr()).not.toContain(LOST);
-    expect(keepDailyOf(dataDir)).toBe(14);
-  }, 120_000);
+      const listed = (await run(home, ["restore"])).stdout
+        .split("\n")
+        .find((line) => line.startsWith(backup));
+      expect(listed).toContain("holds more than the database now");
+      expect((await run(home, ["restore", backup, "--yes"])).code).toBe(0);
+      host = await started(home);
+      await kill(host);
+      expect(host.stderr()).not.toContain(LOST);
+      expect(keepDailyOf(dataDir)).toBe(14);
+    },
+    process.platform === "win32" ? 240_000 : 120_000,
+  );
 
   it("with only older backups, starts, says so in the log, and keeps the log it read", async () => {
     const home = await tempDir("eta-rollback-");

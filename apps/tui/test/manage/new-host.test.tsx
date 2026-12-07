@@ -20,6 +20,7 @@ import { KEYS, plain, realDelay } from "../ui-support/render";
 import { askedStarting, enter, manageWorld, statusLine, tabBar } from "./world";
 
 const TITLE = "New conversation";
+const WAIT_MS = process.platform === "win32" ? 30_000 : 10_000;
 function exec(file: string, args: string[]): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     execFile(file, args, (error) => {
@@ -179,7 +180,7 @@ describe("/new, the ways", () => {
       projectId: proj.id,
       name: "proj",
     });
-    await until(() => w.machines().length === 2, 10_000, "the SSH machine");
+    await until(() => w.machines().length === 2, WAIT_MS, "the SSH machine");
     const r = await w.showHome();
     await w.agentsArrived(1);
     await enter(r, "/new");
@@ -238,7 +239,7 @@ describe("/new, searching", () => {
     await r.press(KEYS.enter);
     await until(
       () => newConversations(w, before).length === 1,
-      10_000,
+      WAIT_MS,
       "the new conversation",
     );
     const made = newConversations(w, before)[0]!;
@@ -266,7 +267,7 @@ describe("/new, searching", () => {
     await r.press(KEYS.enter);
     await until(
       () => askedStarting(w.wire, "conversations.create").length === 1,
-      10_000,
+      WAIT_MS,
       "the create",
     );
     const primary = w.machines().find((m) => m.kind === "primary")!;
@@ -381,13 +382,13 @@ describe("/new, browsing", () => {
     await r.press(KEYS.enter); // use it
     await until(
       () => newConversations(w, before).length === 1,
-      10_000,
+      WAIT_MS,
       "the new conversation",
     );
     const made = newConversations(w, before)[0]!;
     await until(
       () => w.projects().some((p) => p.id === made.projectId),
-      10_000,
+      WAIT_MS,
       "the project",
     );
     expect(w.projects().find((p) => p.id === made.projectId)!.path).toBe(
@@ -411,7 +412,7 @@ describe("/new <path>", () => {
     await enter(r, `/new ${join(work, "proj")}`);
     await until(
       () => askedStarting(w.wire, "conversations.create").length === 1,
-      10_000,
+      WAIT_MS,
       "the create",
     );
     expect(askedStarting(w.wire, "projects.create")).toEqual([]);
@@ -430,7 +431,7 @@ describe("/new <path>", () => {
     await enter(r, "/new ~/work/lib");
     await until(
       () => askedStarting(w.wire, "conversations.create").length === 1,
-      10_000,
+      WAIT_MS,
       "the create",
     );
     expect(askedStarting(w.wire, "projects.create")[0]?.args).toMatchObject({
@@ -466,7 +467,7 @@ describe("/new <path>", () => {
     await r.press(KEYS.enter);
     await until(
       () => askedStarting(w.wire, "conversations.create").length === 1,
-      10_000,
+      WAIT_MS,
       "the create",
     );
     expect(askedStarting(w.wire, "projects.create")[0]?.args).toEqual({
@@ -497,7 +498,7 @@ describe("/new, a new directory", () => {
     await r.press(KEYS.enter);
     await until(
       () => askedStarting(w.wire, "conversations.create").length === 1,
-      10_000,
+      WAIT_MS,
       "the create",
     );
     expect(existsSync(join(home, "work/fresh"))).toBe(true);
@@ -611,7 +612,7 @@ describe("/new, second step", () => {
     await r.press(KEYS.enter);
     await until(
       () => newConversations(w, before).length === 1,
-      10_000,
+      WAIT_MS,
       "the new conversation",
     );
     return newConversations(w, before)[0]!;
@@ -777,7 +778,7 @@ describe("/new, starting", () => {
     await r.press(KEYS.enter);
     await until(
       () => newConversations(w, before).length === 1,
-      10_000,
+      WAIT_MS,
       "the new conversation",
     );
     expect(askedStarting(w.wire, "projects.create")).toHaveLength(1);
@@ -804,7 +805,7 @@ describe("/new, projects that cannot take a new conversation", () => {
     await enter(r, `/new ${project.path}`);
     await until(
       () => askedStarting(w.wire, "conversations.create").length === 1,
-      10_000,
+      WAIT_MS,
       "the create",
     );
     expect(askedStarting(w.wire, "projects.create")).toHaveLength(1);
@@ -816,7 +817,7 @@ describe("/new, projects that cannot take a new conversation", () => {
     ).toMatchObject({ projectId: project.id });
     await until(
       () => w.projects().find((p) => p.id === project.id)?.archived === false,
-      10_000,
+      WAIT_MS,
       "the project back",
     );
   }, 60_000);
@@ -849,7 +850,7 @@ describe("/new, an agent's own workspace", () => {
     await until(
       () =>
         w.projects().find((p) => p.id === ada.homeProjectId)?.archived === true,
-      10_000,
+      WAIT_MS,
       "the workspace archived",
     );
     await enter(r, `/new ${ada.home}`);

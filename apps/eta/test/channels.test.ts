@@ -2346,40 +2346,58 @@ describe("answering back", () => {
     const t = await setup(telegram(), {}, { models });
     const off = await t.add({ allowedSenders: ["42", "43"] });
     await t.channels.tick();
-    t.bot.updates.push(dm(1, 42, "while you think"), dm(2, 43, "me too"));
-    await t.channels.tick();
-    await until(() => requests.length >= 1);
-    await t.call("setEnabled", { channelId: off.id, enabled: false });
-    hold.open();
-    await until(() =>
-      t.w
-        .rows(t.conversationId)
-        .some((row) => row.author === "agent" && row.text === "too late"),
-    );
-    await pause();
-    expect(t.bot.sent()).toEqual([]);
+    try {
+      t.bot.updates.push(dm(1, 42, "while you think"), dm(2, 43, "me too"));
+      await t.channels.tick();
+      await until(() => requests.length >= 1);
+      await t.call("setEnabled", { channelId: off.id, enabled: false });
+      hold.open();
+      await until(() =>
+        t.w
+          .rows(t.conversationId)
+          .some((row) => row.author === "agent" && row.text === "too late"),
+      );
+      // Both dm(1, 42) and queued dm(2, 43) must finish before replacing `hold`, or dm(2, 43) can
+      // enter `streamSimple` against the new closed gate and starve dm(3, 42).
+      await until(() =>
+        t.w
+          .rows(t.conversationId)
+          .every(
+            (row) =>
+              row.author !== "agent" ||
+              (row.status !== "queued" &&
+                row.status !== "working" &&
+                row.status !== "waiting_for_input" &&
+                row.status !== "stopping"),
+          ),
+      );
+      await pause();
+      expect(t.bot.sent()).toEqual([]);
 
-    // Turned on again, a sender who was taken off the list while the agent thought gets nothing. The
-    // agent is held again, or a fast machine has it answered before the list changes.
-    hold = gate();
-    const asked = requests.length;
-    await t.call("setEnabled", { channelId: off.id, enabled: true });
-    await t.channels.tick();
-    t.bot.updates.push(dm(3, 42, "back again"));
-    await t.channels.tick();
-    await until(() => t.external().length === 3);
-    await until(() => requests.length > asked);
-    const answered = () =>
-      t.w
-        .rows(t.conversationId)
-        .filter((row) => row.author === "agent" && row.status === "done")
-        .length;
-    const before = answered();
-    await t.call("update", { channelId: off.id, allowedSenders: ["43"] });
-    hold.open();
-    await until(() => answered() > before);
-    await pause();
-    expect(sentTo(t, 42)).toEqual([]);
+      // Turned on again, a sender who was taken off the list while the agent thought gets nothing. The
+      // agent is held again, or a fast machine has it answered before the list changes.
+      hold = gate();
+      const asked = requests.length;
+      await t.call("setEnabled", { channelId: off.id, enabled: true });
+      await t.channels.tick();
+      t.bot.updates.push(dm(3, 42, "back again"));
+      await t.channels.tick();
+      await until(() => t.external().length === 3);
+      await until(() => requests.length > asked);
+      const answered = () =>
+        t.w
+          .rows(t.conversationId)
+          .filter((row) => row.author === "agent" && row.status === "done")
+          .length;
+      const before = answered();
+      await t.call("update", { channelId: off.id, allowedSenders: ["43"] });
+      hold.open();
+      await until(() => answered() > before);
+      await pause();
+      expect(sentTo(t, 42)).toEqual([]);
+    } finally {
+      hold.open();
+    }
   });
 
   it("keeps a send Telegram refuses as the channel's error, does not try it again, and keeps reading", async () => {

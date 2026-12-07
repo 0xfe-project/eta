@@ -1307,20 +1307,20 @@ describe("a session on an external runtime", () => {
   });
 
   it("carries a steer the runtime took and died on", async () => {
-    const { prompts, say, patch } = handDriven();
+    const { prompts, steers, say, patch } = handDriven();
     const { manager } = setup(() => undefined, { patch });
     const managed = await manager.create({ cwd: "/work", runtime: "claude" });
     const running = run(managed, "start");
-    await tick();
+    await pollUntil(() => prompts.length, 1);
     managed.session.kernel.steer("and this");
-    await tick();
+    await pollUntil(() => steers.length, 1);
     say({ kind: "exited", code: 1 });
     expect((await running).status).toBe("failed");
-    void run(managed, "next");
-    await tick();
+    const next = run(managed, "next");
+    await pollUntil(() => prompts.length, 2);
     expect(prompts.at(-1)!.input).toBe("and this\n\nnext");
     say({ kind: "turn_ended", outcome: { kind: "completed" } });
-    await tick();
+    expect((await next).status).toBe("completed");
     await manager.closeAll();
   });
 
@@ -1329,7 +1329,7 @@ describe("a session on an external runtime", () => {
     const { manager, opened } = setup(() => undefined, { patch });
     const managed = await manager.create({ cwd: "/work", runtime: "claude" });
     const first = run(managed, "before");
-    await tick();
+    await pollUntil(() => prompts.length, 1);
     say({ kind: "turn_ended", outcome: { kind: "completed" } });
     expect((await first).status).toBe("completed");
     const native = opened[0]!.session.id;
@@ -1337,7 +1337,7 @@ describe("a session on an external runtime", () => {
     say({ kind: "exited", code: null });
     await tick();
     const second = run(managed, "after");
-    await tick();
+    await pollUntil(() => prompts.length, 2);
     expect(opened).toHaveLength(2);
     expect(opened[1]!.options.resume).toBe(native);
     expect(prompts.at(-1)!.input).toBe("after");

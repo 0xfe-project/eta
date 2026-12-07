@@ -135,6 +135,8 @@ async function exercise(w: World, projectId: string, path: string) {
       rows: 40,
     }),
   ).toEqual({ ok: true });
+  if (process.platform === "win32")
+    await new Promise<void>((resolve) => setTimeout(resolve, 300));
   await send(
     w.client,
     id,
@@ -147,11 +149,25 @@ async function exercise(w: World, projectId: string, path: string) {
   await until(() => output(w.client, id).includes("ready-go"));
   // The sleep has to have started for Ctrl-C to stop it (Git's sh forks slowly), and a console's
   // Ctrl-C throws away what was typed ahead of it (Windows): the next line goes after it.
-  await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
+  await new Promise<void>((resolve) =>
+    setTimeout(resolve, process.platform === "win32" ? 1_500 : 1_000),
+  );
   const started = Date.now();
   await send(w.client, id, "\x03");
-  await new Promise<void>((resolve) => setTimeout(resolve, 300));
+  await new Promise<void>((resolve) =>
+    setTimeout(resolve, process.platform === "win32" ? 1_000 : 300),
+  );
   await send(w.client, id, "printf 'marker-%s\\n' ok\n");
+  if (process.platform === "win32") {
+    const arrived = await until(
+      () => output(w.client, id).includes("marker-ok"),
+      4_000,
+    ).then(
+      () => true,
+      () => false,
+    );
+    if (!arrived) await send(w.client, id, "printf 'marker-%s\\n' ok\n");
+  }
   await until(() => output(w.client, id).includes("marker-ok"));
   expect(Date.now() - started).toBeLessThan(
     process.platform === "win32" ? 20_000 : 10_000,

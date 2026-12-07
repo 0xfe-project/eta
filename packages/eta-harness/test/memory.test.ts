@@ -9,7 +9,8 @@
  */
 
 import type { MemoryFile, MemoryFs } from "../src/memory";
-import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { utimesSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "xmas:test";
@@ -351,7 +352,7 @@ describe("extraction", () => {
     const slowFs: MemoryFs = {
       ...fs,
       async writeFile(path, content) {
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        await new Promise<void>((resolve) => setTimeout(resolve, 10));
         await fs.writeFile(path, content);
       },
     };
@@ -421,7 +422,7 @@ describe("the local-disk filesystem", () => {
       const lock = `${file}.lock`;
       await writeFile(lock, "999999\n0\n");
       const old = new Date(Date.now() - 120_000);
-      await utimes(lock, old, old);
+      utimesSync(lock, old, old);
       const result = await applyExtraction(fs, target, {
         learn_new_lesson: ["a fresh lesson"],
       });

@@ -98,7 +98,7 @@ describe("signals", () => {
       shutdown.runChild(Promise.reject(new Error("ENOENT"))),
     ).rejects.toThrow("ENOENT");
     shutdown.onSignal("SIGINT");
-    await realDelay(10);
+    await until(() => events.at(-1) === "exit:0", 5_000);
     expect(events.at(-1)).toBe("exit:0");
   });
 });

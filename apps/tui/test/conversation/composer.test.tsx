@@ -17,6 +17,7 @@ import { InputScope } from "../../src/extensions/input-scope";
 import { ConfigContext } from "../../src/extensions/react";
 import { LocaleContext } from "../../src/i18n/react";
 import { testConfig } from "../ui-support/config";
+import { until } from "../support/temp";
 import { flush, KEYS, plain, realDelay, renderInk } from "../ui-support/render";
 import { hasBackground } from "../ui-support/sgr";
 
@@ -563,6 +564,14 @@ describe("the terminal cursor", () => {
       },
     );
     try {
+      await until(
+        async () => {
+          await flush();
+          return stdout.writes.some((w) => w.includes(SHOW_CURSOR));
+        },
+        5_000,
+        "the terminal cursor",
+      );
       await realDelay(50);
       await flush();
       return stdout.writes.filter((w) => w.includes(SHOW_CURSOR)).at(-1);
