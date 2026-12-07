@@ -374,6 +374,36 @@ describe("a bundle", () => {
     ).toBeGreaterThan(0);
   });
 
+  it("is written from a database that does not read, and says what it could not take out", async () => {
+    const { dataDir, store } = await stocked();
+    loadSecretKey(dataDir);
+    writeFileSync(databasePath(dataDir), "not a database".repeat(100));
+    ranIn(dataDir, store, "eta-mine", "my key is provider-value-1");
+    const said: string[] = [];
+    const { error } = console;
+    console.error = (...words: unknown[]) => said.push(words.join(" "));
+    closers.push(() => {
+      console.error = error;
+    });
+    const out = await tempDir("eta-out-");
+    expect(
+      await diagnoseCommand(
+        ["--bundle", "mine.json", "--session", "eta-mine"],
+        { dataDir, cwd: out },
+      ),
+    ).toBe(0);
+    const text = readFileSync(join(out, "mine.json"), "utf8");
+    expect(text).toContain("my key is [redacted]");
+    expect(
+      (JSON.parse(text) as { database: { error: string } }).database.error,
+    ).toBe("file is not a database");
+    expect(said).toEqual([
+      expect.stringMatching(
+        /^eta-host diagnose: the sealed credentials and the plugins' secrets could not be read/,
+      ),
+    ]);
+  });
+
   it("leaves the keys and the home directory as they are when the user turns their redaction off", async () => {
     const { dataDir, store } = await stocked();
     ranIn(dataDir, store, "eta-mine", "my key is provider-value-1");

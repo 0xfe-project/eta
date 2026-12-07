@@ -60,6 +60,23 @@ export function openDatabase(path: string): Database {
   return db;
 }
 
+/**
+ * Open the database at `path` to read it beside a host that may be running: read-only, so nothing
+ * is written. A WAL database whose -shm is gone (a copied or restored file) does not open
+ * read-only; that one is opened read-write, which makes its -shm and changes nothing else.
+ */
+export function openToRead(path: string): Database {
+  const db = new Database(path, { readonly: true });
+  try {
+    db.query("SELECT 1 FROM sqlite_master LIMIT 1").get();
+    return db;
+  } catch (error) {
+    db.close();
+    if ((error as { code?: string }).code !== "SQLITE_CANTOPEN") throw error;
+    return new Database(path, { readwrite: true, create: false });
+  }
+}
+
 /** Moving a new database to WAL takes a lock SQLite does not wait for, whatever the timeout. */
 function moveToWal(db: Database): void {
   for (const until = Date.now() + WAL_WAIT_MS; ; ) {

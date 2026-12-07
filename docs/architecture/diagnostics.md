@@ -162,6 +162,8 @@ Two redactions are made unless the user turns them off (`redactions`, or `--keep
 
 The log has no such choice: it is scrubbed when it is written, and only the scrubbed text is kept.
 
+With no host running the CLI opens the database read-only, and read-write only when its `-shm` is gone (a copied or restored data directory), which read-only cannot open. A database that does not read is said on stderr and in the bundle's `database.error`; the model services' keys and the shapes of credentials are still taken out.
+
 ## Not covered
 
 - A daemon machine: its sessions' runs and its own log are in its process. The host logs that its link came and went.

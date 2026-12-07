@@ -35,11 +35,10 @@ import {
   DEFAULT_BUNDLE_PARTS,
 } from "@eta/client-contracts";
 import { JOURNAL_FILE } from "@eta/server";
-import { Database } from "bun:sqlite";
 import { listBackups } from "../backups";
 import { spaceOf } from "../data-plugin";
 import { markOf, readMarkFile } from "../database-mark";
-import { databasePath } from "../db";
+import { databasePath, openToRead } from "../db";
 import { listResets } from "../reset";
 import { reportOf } from "./plugin";
 
@@ -123,11 +122,7 @@ export function bundleChoiceOf(
 function databaseOf(dataDir: string): Record<string, unknown> {
   if (!existsSync(databasePath(dataDir))) return { exists: false };
   try {
-    // Not read-only: that cannot open a database whose -shm is gone, as after a copy.
-    const db = new Database(databasePath(dataDir), {
-      readwrite: true,
-      create: false,
-    });
+    const db = openToRead(databasePath(dataDir));
     try {
       db.run("PRAGMA busy_timeout = 2000");
       const migrations = db

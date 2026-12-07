@@ -1,4 +1,5 @@
 /* eslint-disable no-console -- a command line */
+import type { Database } from "bun:sqlite";
 /** `eta-host diagnose --bundle`: the diagnostics bundle, with or without a host running. */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { arch, platform, release } from "node:os";
@@ -9,10 +10,9 @@ import {
   BUNDLE_REDACTIONS,
   DEFAULT_BUNDLE_PARTS,
 } from "@eta/client-contracts";
-import { Database } from "bun:sqlite";
 import { parseFailure } from "./cli";
 import { EncryptedCredentialTable } from "./credentials/table";
-import { databasePath } from "./db";
+import { databasePath, openToRead } from "./db";
 import {
   bundleChoiceOf,
   DEFAULT_BUNDLE_DAYS,
@@ -116,7 +116,7 @@ export async function diagnoseCommand(
   }
   const store = openDiagnostics(options.dataDir);
   const secrets = offlineSecrets(options.dataDir);
-  store.setSecrets(secrets.read);
+  store.setSecrets(() => secrets);
   try {
     const bundle = await diagnosticBundle({
       dataDir: options.dataDir,
@@ -141,39 +141,41 @@ export async function diagnoseCommand(
     return 0;
   } finally {
     store.close();
-    secrets.close();
   }
 }
 
 /**
  * The secrets a host would scrub, read without one: the model services' keys, the credentials
- * sealed in the database, the plugins' saved secrets, and the access token. Nothing is made: without `secret.key` nothing
- * sealed can be read, and none is written.
+ * sealed in the database, the plugins' saved secrets, and the access token. Nothing is made:
+ * without `secret.key` nothing sealed can be read, and none is written. A database that cannot be
+ * read leaves the model services' keys and the shapes of credentials, and says so.
  */
-function offlineSecrets(dataDir: string): {
-  read: () => string[];
-  close: () => void;
-} {
+function offlineSecrets(dataDir: string): string[] {
   const tokenPath = join(dataDir, "access-token");
   const token = existsSync(tokenPath)
     ? [readFileSync(tokenPath, "utf8").trim()]
     : [];
   const configPath = join(dataDir, "config.json");
-  const keyPath = join(dataDir, "secret.key");
-  const db =
-    existsSync(databasePath(dataDir)) && existsSync(keyPath)
-      ? // Not read-only: that cannot open a database whose -shm is gone, as after a copy.
-        new Database(databasePath(dataDir), { readwrite: true, create: false })
-      : undefined;
-  const key = db === undefined ? undefined : loadSecretKey(dataDir);
-  const stored =
-    db === undefined || key === undefined
-      ? () => configSecrets(configPath)
-      : hostSecrets(new EncryptedCredentialTable(db, key), configPath);
-  const plugins =
-    db === undefined || key === undefined ? [] : savedPluginSecrets(db, key);
-  return {
-    read: () => [...token, ...plugins, ...stored()],
-    close: () => db?.close(),
-  };
+  if (
+    !existsSync(databasePath(dataDir)) ||
+    !existsSync(join(dataDir, "secret.key"))
+  )
+    return [...token, ...configSecrets(configPath)];
+  let db: Database | undefined;
+  try {
+    db = openToRead(databasePath(dataDir));
+    const key = loadSecretKey(dataDir);
+    return [
+      ...token,
+      ...savedPluginSecrets(db, key),
+      ...hostSecrets(new EncryptedCredentialTable(db, key), configPath)(),
+    ];
+  } catch (error) {
+    console.error(
+      `eta-host diagnose: the sealed credentials and the plugins' secrets could not be read (${error instanceof Error ? error.message : String(error)}); the model services' keys and the shapes of credentials are still taken out`,
+    );
+    return [...token, ...configSecrets(configPath)];
+  } finally {
+    db?.close();
+  }
 }
