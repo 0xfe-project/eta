@@ -209,6 +209,25 @@ describe("search", () => {
     expect(SEARCH_LIMITS.maxDepth).toBeLessThan(8);
   });
 
+  it("puts repositories ahead of folders that match as well", async () => {
+    const at = await home();
+    await dirs(at, ["notes/eta", "code/work/eta/.git"]);
+    const places = new Places({ home: at, os: hostOs, run: programs().run });
+    expect((await places.search("eta")).matches.map((m) => m.display)).toEqual([
+      hostDisplay("code/work/eta"),
+      hostDisplay("notes/eta"),
+    ]);
+  });
+
+  it.skipIf(isWin)("leaves macOS packages out on a Mac", async () => {
+    const at = await home();
+    await dirs(at, ["Applications/Eta Permissions.app/Contents", "eta"]);
+    const places = new Places({ home: at, os: "darwin", run: programs().run });
+    expect((await places.search("eta")).matches.map((m) => m.name)).toEqual([
+      "eta",
+    ]);
+  });
+
   it("returns at most what it is asked for, and says it stopped", async () => {
     const at = await home();
     await dirs(
