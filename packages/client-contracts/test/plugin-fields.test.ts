@@ -3,6 +3,7 @@
  * this one module, so what passes here passes in both; the web's form has a test of its own that
  * it shows these same answers.
  */
+import process from "node:process";
 import { describe, expect, it } from "xmas:test";
 import {
   agentLevel,
@@ -12,6 +13,10 @@ import {
   parseConfigFields,
   PLUGIN_FIELD_LIMITS,
 } from "../src/plugin-fields";
+
+const IS_XMAS =
+  typeof (process.versions as Record<string, string | undefined>).xmas ===
+  "string";
 
 const field = (spec: Record<string, unknown>) => {
   const { fields, problems } = parseConfigFields({ f: spec });
@@ -225,9 +230,7 @@ describe("what a value may be", () => {
       `${"a".repeat(PLUGIN_FIELD_LIMITS.valueLength - 1)}!`,
     );
     expect(issue?.code).toBe("pattern");
-    expect(performance.now() - started).toBeLessThan(
-      "Xmas" in globalThis ? 5000 : 1000,
-    );
+    expect(performance.now() - started).toBeLessThan(IS_XMAS ? 5000 : 1000);
   });
 
   it("caps every string, whatever the manifest says", () => {

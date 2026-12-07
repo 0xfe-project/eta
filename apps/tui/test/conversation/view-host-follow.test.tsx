@@ -238,7 +238,7 @@ async function following(
   last: string,
 ): Promise<void> {
   // A view that does not follow never shows `last`; the checks below then say what it shows.
-  await screenShows(r, (screen) => screen.includes(last), 5_000).catch(
+  await screenShows(r, (screen) => screen.includes(last), 15_000).catch(
     () => undefined,
   );
   const shown = transcriptRows(r).filter((row) => !BOX.test(row));

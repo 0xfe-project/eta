@@ -366,7 +366,7 @@ setInterval(() => {}, 1000);
       env: process.env,
       summary: join(dir, "summary"),
       onMigrating: () => (told += 1),
-      readyMs: 200,
+      readyMs: process.platform === "win32" ? 1500 : 200,
       migratingMs,
     });
     await host.spawn();
@@ -374,7 +374,10 @@ setInterval(() => {}, 1000);
   }
 
   it("is waited for past the usual time, and says so", async () => {
-    const { told } = await start(800, 10_000);
+    const { told } = await start(
+      process.platform === "win32" ? 2500 : 800,
+      10_000,
+    );
     expect(await host!.ready()).toBeGreaterThan(0);
     expect(told()).toBe(1);
   });

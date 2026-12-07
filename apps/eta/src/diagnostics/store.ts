@@ -226,11 +226,16 @@ export class DiagnosticsStore {
   constructor(path: string, now: () => number = Date.now) {
     this.#now = now;
     this.#db = new Database(path, { create: true, strict: true });
-    this.#db.exec("PRAGMA busy_timeout = 1000");
-    this.#db.exec("PRAGMA journal_mode = WAL");
-    this.#db.exec("PRAGMA synchronous = NORMAL");
-    this.#db.exec(SCHEMA);
-    this.prune();
+    try {
+      this.#db.exec("PRAGMA busy_timeout = 1000");
+      this.#db.exec("PRAGMA journal_mode = WAL");
+      this.#db.exec("PRAGMA synchronous = NORMAL");
+      this.#db.exec(SCHEMA);
+      this.prune();
+    } catch (error) {
+      this.#db.close();
+      throw error;
+    }
   }
 
   /** What to take out of every entry, asked as each is written. */

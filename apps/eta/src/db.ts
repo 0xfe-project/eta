@@ -55,9 +55,14 @@ export function openDatabase(path: string): Database {
   // opening the in-memory database tests use.
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path, { create: true, strict: true });
-  db.exec("PRAGMA busy_timeout = 5000");
-  moveToWal(db);
-  db.exec("PRAGMA foreign_keys = ON");
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    moveToWal(db);
+    db.exec("PRAGMA foreign_keys = ON");
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   return db;
 }
 

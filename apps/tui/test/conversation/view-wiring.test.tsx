@@ -201,15 +201,17 @@ describe("paging back", () => {
 
   it("asks nothing for a scroll up that comes after a page and before the page is drawn", async () => {
     let answer: (page: unknown) => void = () => {};
+    let pageSettled: Promise<unknown> = Promise.resolve();
     const { r, wire } = await show({
       rows: rowsFrom(201, 240),
       hasMore: true,
-      answer: (op, args) =>
-        op === "conversations.history"
-          ? new Promise((resolve) => {
-              answer = resolve;
-            }).then(() => pages(op, args))
-          : Promise.resolve(undefined),
+      answer: (op, args) => {
+        if (op !== "conversations.history") return Promise.resolve(undefined);
+        pageSettled = new Promise((resolve) => {
+          answer = resolve;
+        }).then(() => pages(op, args));
+        return pageSettled;
+      },
     });
     await r.press(KEY.top);
     const before = () =>
@@ -217,7 +219,8 @@ describe("paging back", () => {
     expect(before()).toEqual([201]);
     answer(undefined);
     // The page reaches the store in promise callbacks; it is drawn a turn of the event loop later.
-    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    await pageSettled;
+    await Promise.resolve();
     await r.press(KEY.top);
     await realDelay(200);
     expect(before()).toEqual([201]);

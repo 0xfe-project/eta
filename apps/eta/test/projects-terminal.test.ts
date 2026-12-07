@@ -10,12 +10,20 @@ import type { World } from "./support/world";
 import { Buffer } from "node:buffer";
 import { realpathSync } from "node:fs";
 import process from "node:process";
+import { stripVTControlCharacters } from "node:util";
 import { TERMINAL_LIMITS } from "@eta/daemon";
 import { localWindowsProbe, windowsShell } from "@eta/ssh";
 import { afterAll, beforeAll, describe, expect, it } from "xmas:test";
 import { connect, until } from "./support/client";
 import { approve, dropLink, startDaemon } from "./support/daemon";
 import { world } from "./support/world";
+
+const OSC = new RegExp(
+  `${String.fromCharCode(0x1b)}\\][^${String.fromCharCode(0x07)}]*${String.fromCharCode(0x07)}`,
+  "g",
+);
+const plain = (text: string): string =>
+  stripVTControlCharacters(text).replace(OSC, "");
 
 // The shell is the person's login shell. Here it is `/bin/sh` (Git's `sh.exe` on Windows), so a
 // profile on the machine that runs the tests (a slow prompt, a banner) or PowerShell's syntax is
@@ -49,7 +57,7 @@ function output(client: Client, terminalId: string): string {
     text += data.text.slice(Math.max(0, shown - start));
     shown = data.end;
   }
-  return text;
+  return plain(text);
 }
 
 async function open(client: Client, projectId: string) {
@@ -127,7 +135,11 @@ async function exercise(w: World, projectId: string, path: string) {
       rows: 40,
     }),
   ).toEqual({ ok: true });
-  await send(w.client, id, "stty size\n");
+  await send(
+    w.client,
+    id,
+    process.platform === "win32" ? "\nstty size\n" : "stty size\n",
+  );
   await until(() => output(w.client, id).includes("40 100"));
 
   // `ready-go` is the command's output, not the echo of what was typed.
@@ -193,7 +205,7 @@ describe("projects terminal", () => {
       terminalId: id,
     })) as { text: string; end: number; open: boolean };
     expect(replay.open).toBe(true);
-    expect(replay.text).toContain("before-leaving");
+    expect(plain(replay.text)).toContain("before-leaving");
     // The same shell, still there: what it prints now comes after what was kept.
     await send(next, id, "printf 'after-%s\\n' back\n");
     await until(() => output(next, id).includes("after-back"));
@@ -210,6 +222,10 @@ describe("projects terminal", () => {
       const w = await world();
       const project = await w.project();
       const id = await open(w.client, project.id);
+      if (process.platform === "win32") {
+        await send(w.client, id, "printf 'ready-%s\\n' tail\n");
+        await until(() => output(w.client, id).includes("ready-tail"));
+      }
       // 80K characters of digits (more than is kept), then a marker: the kept text ends with the
       // marker and is no longer than the limit. One process, not a loop of the shell's: ConPTY on a
       // loaded Windows runner draws a long output slowly.
@@ -226,7 +242,7 @@ describe("projects terminal", () => {
         terminalId: id,
       })) as { text: string; end: number };
       expect(replay.text.length).toBeLessThanOrEqual(TERMINAL_LIMITS.keepChars);
-      expect(replay.text).toContain("tail-end");
+      expect(plain(replay.text)).toContain("tail-end");
       expect(replay.end).toBeGreaterThan(TERMINAL_LIMITS.keepChars);
 
       await send(w.client, id, "exit 3\n");
@@ -345,7 +361,7 @@ describe("a daemon's terminal", () => {
       const replay = (await w.client.call("projects", "terminalAttach", {
         terminalId: id,
       })) as { text: string };
-      return replay.text.includes("while-away");
+      return plain(replay.text).includes("while-away");
     });
     await send(w.client, id, "printf 'still-%s\\n' here\n");
     await until(() => output(w.client, id).includes("still-here"));

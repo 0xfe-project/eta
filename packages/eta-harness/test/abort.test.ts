@@ -20,6 +20,14 @@ const userMsg = (text: string) => ({
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(() => resolve(), ms));
 
+function gate(): { promise: Promise<void>; fire: () => void } {
+  let fire!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    fire = resolve;
+  });
+  return { promise, fire };
+}
+
 describe("aborting a run", () => {
   it("stops waiting for a tool that already started", async () => {
     const kernel = Kernel.create({
@@ -32,10 +40,12 @@ describe("aborting a run", () => {
       }),
     ]);
     let finished = false;
+    const started = gate();
     const runner = new Runner(kernel, { models: fake });
     kernel.tools.register({
       name: "slow",
       execute: async () => {
+        started.fire();
         await sleep(30);
         finished = true;
         return "done";
@@ -43,7 +53,7 @@ describe("aborting a run", () => {
     });
     kernel.inject(userMsg("go"));
     const run = runner.run();
-    await sleep(5);
+    await started.promise;
     runner.abort();
     const result = await run;
     // The effect cannot be un-run, but the run does not hang on it either: it
@@ -70,11 +80,13 @@ describe("aborting a run", () => {
       }),
     ]);
     const ran: string[] = [];
+    const started = gate();
     const runner = new Runner(kernel, { models: fake });
     kernel.tools.register({
       name: "slow",
       execute: async () => {
         ran.push("slow");
+        started.fire();
         await sleep(30);
         return "slow done";
       },
@@ -88,7 +100,7 @@ describe("aborting a run", () => {
     });
     kernel.inject(userMsg("go"));
     const run = runner.run();
-    await sleep(5);
+    await started.promise;
     runner.abort();
     await run;
 

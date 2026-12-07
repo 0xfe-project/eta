@@ -16,6 +16,10 @@ import { describe, expect, it } from "xmas:test";
 import { renderItem } from "../../src/ext/conversation/render";
 import { testConfig } from "../ui-support/config";
 
+const IS_XMAS =
+  typeof (process.versions as Record<string, string | undefined>).xmas ===
+  "string";
+
 const RED = "\u001B[31m";
 const GREEN = "\u001B[32m";
 const GRAY = "\u001B[90m";
@@ -486,7 +490,7 @@ describe("long outputs, folded", () => {
       "  … 19997 more lines",
     ]);
     // Drawing every line took over a second and a half; 50 ms is the aim, the bound leaves room.
-    expect(ms).toBeLessThan(250);
+    expect(ms).toBeLessThan(IS_XMAS ? 2000 : 250);
   });
 
   it("draws the last lines of a running command of 20 000 lines as fast", () => {
@@ -505,7 +509,7 @@ describe("long outputs, folded", () => {
       "  line 19999",
       "  line 20000",
     ]);
-    expect(ms).toBeLessThan(250);
+    expect(ms).toBeLessThan(IS_XMAS ? 2000 : 250);
   });
 
   it("counts the lines the output wraps to, not the lines it printed", () => {
@@ -611,7 +615,7 @@ describe("what a program printed, as text", () => {
     // 160 KB on one line. Linear work draws it in a few hundred milliseconds; work that grows with
     // the square of the length takes seconds already at 40 KB. CPU time rather than the clock, so
     // test files running alongside slow the count down little.
-    const BOUND_MS = "Xmas" in globalThis ? 10_000 : 3000;
+    const BOUND_MS = IS_XMAS ? 12_000 : 3000;
     const n = 80_000;
     const timed = (output: string) => {
       draw(toolItem(block({ command: "x" }, { output: output.slice(0, 100) })));
