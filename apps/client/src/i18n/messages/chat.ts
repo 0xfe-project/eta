@@ -320,6 +320,7 @@ export const chatMessages = {
     "来自 {{value1}} 的问题{{value2}}",
   ],
   questionFromWithCount: ["Question from {{value1}}", "来自 {{value1}} 的问题"],
+  captainMessage: ["Message from Captain", "Captain 的消息"],
   reject: ["Reject", "拒绝"],
   removeFrom: [
     "Remove {{memberName}} from {{name}}?",

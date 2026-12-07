@@ -9,12 +9,14 @@
 /**
  * What is waiting for the user, as one notification.
  *
- * `kind` says what it is about; `waiting` is work that cannot move until the user answers. The
- * client says it in the reader's language, from these fields.
+ * `kind` says what it is about; `waiting` is work that cannot move until the user answers, in the
+ * `pending` section; `captain` is Captain's latest reply to the user, alone in the `captain`
+ * section (its `id` is the message's, `count` is 1). The client says it in the reader's language,
+ * from these fields.
  */
 export interface NotificationView {
   /** What it is about. */
-  kind: "waiting";
+  kind: "waiting" | "captain";
   /**
    * The burst this notification belongs to. It stays the same while the same questions wait, so a
    * client raises one banner for a burst rather than one per question.
