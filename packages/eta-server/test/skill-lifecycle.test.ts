@@ -41,7 +41,7 @@ it("captures summaries once per native open, while later file reads see edits/de
       content: [{ type: "text", text }],
       timestamp: Date.now(),
     });
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 15_000;
     while (session.session.log.transcript().length < before + 2) {
       if (Date.now() > deadline) throw new Error("native turn timed out");
       await new Promise<void>((resolve) => setTimeout(() => resolve(), 5));

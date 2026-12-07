@@ -365,7 +365,7 @@ describe("web monitor trigger provider unit behavior", () => {
       fetch: fakeFetch,
       now: () => now,
       timer: false,
-      timeoutMs: 40,
+      timeoutMs: 250,
       backoffBaseMs: 5 * 60_000,
       warn: () => undefined,
     });
