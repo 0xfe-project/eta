@@ -123,23 +123,18 @@ async function expectOutput(
 
 /** Drive one terminal through a line, the directory, a resize and a Ctrl-C. */
 async function exercise(w: World, projectId: string, path: string) {
+  const winTimeout = process.platform === "win32" ? 60_000 : undefined;
   const id = await open(w.client, projectId);
   // Enter is a newline. `string` would reject it as blank; this must not.
   expect(await send(w.client, id, "\n")).toEqual({ ok: true });
 
   await send(w.client, id, "printf 'hello-%s\\n' pty\n");
-  if (process.platform === "win32") {
-    const arrived = await until(
-      () => output(w.client, id).includes("hello-pty"),
-      5_000,
-    ).then(
-      () => true,
-      () => false,
-    );
-    if (!arrived) await send(w.client, id, "printf 'hello-%s\\n' pty\n");
-  }
-  await expectOutput(w.client, id, "hello-pty", (text) =>
-    text.includes("hello-pty"),
+  await expectOutput(
+    w.client,
+    id,
+    "hello-pty",
+    (text) => text.includes("hello-pty"),
+    winTimeout,
   );
 
   // Git's sh writes `/c/...`; `pwd -W` is the same directory as Windows writes it, with `/`.
@@ -156,14 +151,7 @@ async function exercise(w: World, projectId: string, path: string) {
     );
   };
   await send(w.client, id, cwdCmd);
-  if (process.platform === "win32") {
-    const arrived = await until(() => hasCwd(output(w.client, id)), 5_000).then(
-      () => true,
-      () => false,
-    );
-    if (!arrived) await send(w.client, id, cwdCmd);
-  }
-  await expectOutput(w.client, id, "cwd", hasCwd);
+  await expectOutput(w.client, id, "cwd", hasCwd, winTimeout);
 
   expect(
     await w.client.call("projects", "terminalResize", {
@@ -172,50 +160,44 @@ async function exercise(w: World, projectId: string, path: string) {
       rows: 40,
     }),
   ).toEqual({ ok: true });
-  if (process.platform === "win32")
+  if (process.platform === "win32") {
+    // Wait for each `stty size` probe to finish (via a unique marker) before checking whether
+    // ConPTY has propagated the new size, so slow MSYS2 forks never queue duplicate commands
+    // ahead of the next step.
     await new Promise<void>((resolve) => setTimeout(resolve, 300));
-  await send(
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      const done = `rsz-${attempt}`;
+      await send(w.client, id, `stty size; printf 'rsz-%s\\n' ${attempt}\n`);
+      await expectOutput(
+        w.client,
+        id,
+        `resize-probe-${attempt}`,
+        (text) => text.includes(done),
+        winTimeout,
+      );
+      if (output(w.client, id).includes("40 100")) break;
+      await new Promise<void>((resolve) => setTimeout(resolve, 300));
+    }
+  } else {
+    await send(w.client, id, "stty size\n");
+  }
+  await expectOutput(
     w.client,
     id,
-    process.platform === "win32" ? "\nstty size\n" : "stty size\n",
+    "resize",
+    (text) => text.includes("40 100"),
+    winTimeout,
   );
-  if (process.platform === "win32") {
-    const deadline = Date.now() + 45_000;
-    while (Date.now() < deadline && !output(w.client, id).includes("40 100")) {
-      const arrived = await until(
-        () => output(w.client, id).includes("40 100"),
-        Math.min(3_000, Math.max(0, deadline - Date.now())),
-      ).then(
-        () => true,
-        () => false,
-      );
-      if (arrived || Date.now() >= deadline) break;
-      await send(w.client, id, "\nstty size\n");
-    }
-  }
-  await expectOutput(w.client, id, "resize", (text) => text.includes("40 100"));
 
-  if (process.platform === "win32")
-    await new Promise<void>((resolve) => setTimeout(resolve, 300));
   // `ready-go` is the command's output, not the echo of what was typed.
   const sleepSeconds = process.platform === "win32" ? 60 : 30;
-  const readyCmd = `printf 'ready-%s\\n' go; sleep ${sleepSeconds}\n`;
-  await send(w.client, id, readyCmd);
-  if (process.platform === "win32") {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const arrived = await until(
-        () => output(w.client, id).includes("ready-go"),
-        5_000,
-      ).then(
-        () => true,
-        () => false,
-      );
-      if (arrived) break;
-      await send(w.client, id, readyCmd);
-    }
-  }
-  await expectOutput(w.client, id, "ready-go", (text) =>
-    text.includes("ready-go"),
+  await send(w.client, id, `printf 'ready-%s\\n' go; sleep ${sleepSeconds}\n`);
+  await expectOutput(
+    w.client,
+    id,
+    "ready-go",
+    (text) => text.includes("ready-go"),
+    winTimeout,
   );
   // The sleep has to have started for Ctrl-C to stop it (Git's sh forks slowly), and a console's
   // Ctrl-C throws away what was typed ahead of it (Windows): the next line goes after it.
@@ -229,25 +211,28 @@ async function exercise(w: World, projectId: string, path: string) {
   );
   await send(w.client, id, "printf 'marker-%s\\n' ok\n");
   if (process.platform === "win32") {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const arrived = await until(
-        () => output(w.client, id).includes("marker-ok"),
-        3_000,
-      ).then(
-        () => true,
-        () => false,
-      );
-      if (arrived) break;
+    const arrived = await until(
+      () => output(w.client, id).includes("marker-ok"),
+      15_000,
+    ).then(
+      () => true,
+      () => false,
+    );
+    if (!arrived) {
       await send(w.client, id, "\x03");
       await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
       await send(w.client, id, "printf 'marker-%s\\n' ok\n");
     }
   }
-  await expectOutput(w.client, id, "marker-ok", (text) =>
-    text.includes("marker-ok"),
+  await expectOutput(
+    w.client,
+    id,
+    "marker-ok",
+    (text) => text.includes("marker-ok"),
+    winTimeout,
   );
   expect(Date.now() - started).toBeLessThan(
-    process.platform === "win32" ? 30_000 : 10_000,
+    process.platform === "win32" ? 45_000 : 10_000,
   );
   return id;
 }
@@ -264,54 +249,62 @@ describe("projects terminal", () => {
     process.platform === "win32" ? 180_000 : undefined,
   );
 
-  it("kills the shell when the terminal closes", async () => {
-    const w = await world();
-    const project = await w.project();
-    const id = await open(w.client, project.id);
-    const pid = await pidOf(w.client, id);
-    expect(
-      await w.client.call("projects", "terminalClose", { terminalId: id }),
-    ).toEqual({ closed: true });
-    await until(() => gone(pid));
-    expect(
-      await w.client.call("projects", "terminalList", {
+  it(
+    "kills the shell when the terminal closes",
+    async () => {
+      const w = await world();
+      const project = await w.project();
+      const id = await open(w.client, project.id);
+      const pid = await pidOf(w.client, id);
+      expect(
+        await w.client.call("projects", "terminalClose", { terminalId: id }),
+      ).toEqual({ closed: true });
+      await until(() => gone(pid));
+      expect(
+        await w.client.call("projects", "terminalList", {
+          projectId: project.id,
+        }),
+      ).toEqual({ terminals: [] });
+    },
+    process.platform === "win32" ? 120_000 : undefined,
+  );
+
+  it(
+    "keeps the shell for a client that leaves, and draws it again for the next",
+    async () => {
+      const w = await world();
+      const project = await w.project();
+      const id = await open(w.client, project.id);
+      const pid = await pidOf(w.client, id);
+      await send(w.client, id, "printf 'before-%s\\n' leaving\n");
+      await until(() => output(w.client, id).includes("before-leaving"));
+      w.client.close();
+
+      const next = await connect(`ws://127.0.0.1:${w.host.port}/ws`);
+      await next.hello();
+      const { terminals } = (await next.call("projects", "terminalList", {
         projectId: project.id,
-      }),
-    ).toEqual({ terminals: [] });
-  });
+      })) as { terminals: { terminalId: string; open: boolean }[] };
+      expect(
+        terminals.map(({ terminalId, open }) => ({ terminalId, open })),
+      ).toEqual([{ terminalId: id, open: true }]);
+      expect(gone(pid)).toBe(false);
 
-  it("keeps the shell for a client that leaves, and draws it again for the next", async () => {
-    const w = await world();
-    const project = await w.project();
-    const id = await open(w.client, project.id);
-    const pid = await pidOf(w.client, id);
-    await send(w.client, id, "printf 'before-%s\\n' leaving\n");
-    await until(() => output(w.client, id).includes("before-leaving"));
-    w.client.close();
-
-    const next = await connect(`ws://127.0.0.1:${w.host.port}/ws`);
-    await next.hello();
-    const { terminals } = (await next.call("projects", "terminalList", {
-      projectId: project.id,
-    })) as { terminals: { terminalId: string; open: boolean }[] };
-    expect(
-      terminals.map(({ terminalId, open }) => ({ terminalId, open })),
-    ).toEqual([{ terminalId: id, open: true }]);
-    expect(gone(pid)).toBe(false);
-
-    next.subscribe(`projects.terminals.${id}`);
-    const replay = (await next.call("projects", "terminalAttach", {
-      terminalId: id,
-    })) as { text: string; end: number; open: boolean };
-    expect(replay.open).toBe(true);
-    expect(plain(replay.text)).toContain("before-leaving");
-    // The same shell, still there: what it prints now comes after what was kept.
-    await send(next, id, "printf 'after-%s\\n' back\n");
-    await until(() => output(next, id).includes("after-back"));
-    await next.call("projects", "terminalClose", { terminalId: id });
-    await until(() => gone(pid));
-    next.close();
-  });
+      next.subscribe(`projects.terminals.${id}`);
+      const replay = (await next.call("projects", "terminalAttach", {
+        terminalId: id,
+      })) as { text: string; end: number; open: boolean };
+      expect(replay.open).toBe(true);
+      expect(plain(replay.text)).toContain("before-leaving");
+      // The same shell, still there: what it prints now comes after what was kept.
+      await send(next, id, "printf 'after-%s\\n' back\n");
+      await until(() => output(next, id).includes("after-back"));
+      await next.call("projects", "terminalClose", { terminalId: id });
+      await until(() => gone(pid));
+      next.close();
+    },
+    process.platform === "win32" ? 120_000 : undefined,
+  );
 
   // On Windows the wait for the output below takes up to 120 s, past the 60 s the config gives a
   // test there: this one gets that wait and room for the exit after it.
