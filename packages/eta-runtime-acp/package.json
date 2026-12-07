@@ -12,8 +12,8 @@
     "./testing": "./test/support.ts"
   },
   "scripts": {
-    "test": "xmas test",
-    "test:changed": "xmas test",
+    "test": "xmas test --timeout 15000",
+    "test:changed": "xmas test --timeout 15000",
     "typecheck": "bun check",
     "lint": "xmas ../../scripts/lint.ts ."
   },

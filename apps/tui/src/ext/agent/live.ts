@@ -15,13 +15,21 @@ export async function readLive(
     ready: (sections: Record<string, unknown>) => boolean;
     failure: string;
     timeoutMs?: number;
+    signal?: AbortSignal;
   },
 ): Promise<Record<string, unknown>> {
+  if (options.signal?.aborted) throw new Error(options.failure);
   const release = wire.subscribe(target);
   try {
     return await new Promise((resolve, reject) => {
       let stopWatching = () => {};
+      const onAbort = () => {
+        clearTimeout(timer);
+        stopWatching();
+        reject(new Error(options.failure));
+      };
       const timer = setTimeout(() => {
+        options.signal?.removeEventListener("abort", onAbort);
         stopWatching();
         reject(new Error(options.failure));
       }, options.timeoutMs ?? DEFAULT_WAIT_MS);
@@ -32,10 +40,12 @@ export async function readLive(
         if (!missing && (held === undefined || held.version === 0)) return;
         if (!missing && !options.ready(held!.sections)) return;
         clearTimeout(timer);
+        options.signal?.removeEventListener("abort", onAbort);
         stopWatching();
         if (missing) reject(new Error(options.failure));
         else resolve(held!.sections);
       };
+      options.signal?.addEventListener("abort", onAbort, { once: true });
       stopWatching = wire.store.subscribe(check);
       check();
     });

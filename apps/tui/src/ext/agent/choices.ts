@@ -26,22 +26,27 @@ async function sectionsOf(
   ctx: ShellContext,
   target: string,
   section: string,
+  signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
   return readLive(ctx.wire, target, {
     ready: (sections) => sections[section] !== undefined,
     failure: translatorFor(agentMessages, ctx.locale)("noState", { target }),
+    ...(signal === undefined ? {} : { signal }),
   });
 }
 
-async function etaModels(ctx: ShellContext): Promise<string[]> {
+async function etaModels(
+  ctx: ShellContext,
+  signal?: AbortSignal,
+): Promise<string[]> {
   const gateway = ctx.wire.store
     .getState()
     .mounted.find((plugin) => plugin.name === LLM_PROVIDER_ID);
   const [providers, llm] = await Promise.all([
-    sectionsOf(ctx, "providers", "config"),
+    sectionsOf(ctx, "providers", "config", signal),
     gateway === undefined || gateway.error !== undefined
       ? undefined
-      : sectionsOf(ctx, LLM_PROVIDER_ID, "models"),
+      : sectionsOf(ctx, LLM_PROVIDER_ID, "models", signal),
   ]);
   const models = buildModels({
     providers: providers.config as ProvidersView,
@@ -94,8 +99,9 @@ function canRunAgents(machine: MachineView): boolean {
 
 async function machineChoices(
   ctx: ShellContext,
+  signal?: AbortSignal,
 ): Promise<AgentChoices["machines"]> {
-  const { list } = await sectionsOf(ctx, "machines", "list");
+  const { list } = await sectionsOf(ctx, "machines", "list", signal);
   return (list as MachineView[])
     .filter(canRunAgents)
     .map(({ id, name }) => ({ id, name }));
@@ -103,8 +109,9 @@ async function machineChoices(
 
 async function pluginChoices(
   ctx: ShellContext,
+  signal?: AbortSignal,
 ): Promise<AgentChoices["plugins"]> {
-  const { list } = await sectionsOf(ctx, "plugins", "list");
+  const { list } = await sectionsOf(ctx, "plugins", "list", signal);
   return (list as PluginView[]).map((plugin) => ({
     name: plugin.name,
     needsConfig: plugin.state === "needs_config" || plugin.problem !== null,
@@ -113,8 +120,9 @@ async function pluginChoices(
 
 async function personaChoices(
   ctx: ShellContext,
+  signal?: AbortSignal,
 ): Promise<AgentChoices["personas"]> {
-  const { cards } = await sectionsOf(ctx, "personas", "cards");
+  const { cards } = await sectionsOf(ctx, "personas", "cards", signal);
   return (cards as PersonaSummary[]).map(({ id, name }) => ({ id, name }));
 }
 
@@ -125,6 +133,7 @@ async function personaChoices(
 export async function readChoices(
   ctx: ShellContext,
   agent: AgentView,
+  signal?: AbortSignal,
 ): Promise<AgentChoices> {
   const unlisted: NonNullable<AgentChoices["unlisted"]> = {};
   const listed = async <T>(
@@ -139,11 +148,11 @@ export async function readChoices(
     }
   };
   const [models, runtimes, machines, plugins, personas] = await Promise.all([
-    listed("models", etaModels(ctx)),
+    listed("models", etaModels(ctx, signal)),
     runtimeModels(ctx, agent),
-    listed("machines", machineChoices(ctx)),
-    listed("plugins", pluginChoices(ctx)),
-    listed("personas", personaChoices(ctx)),
+    listed("machines", machineChoices(ctx, signal)),
+    listed("plugins", pluginChoices(ctx, signal)),
+    listed("personas", personaChoices(ctx, signal)),
   ]);
   return { models, ...runtimes, machines, plugins, personas, unlisted };
 }

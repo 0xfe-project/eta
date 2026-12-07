@@ -206,7 +206,7 @@ export async function editAgent(
     ctx.notify(t("gone", { id: agentId }), "error");
     return;
   }
-  const choices = await readChoices(ctx, agent);
+  const choices = await readChoices(ctx, agent, shell.signal);
   if (shell.ended()) {
     ctx.notify(t("shellGoneBefore", { name: agent.name }), "warning");
     return;
