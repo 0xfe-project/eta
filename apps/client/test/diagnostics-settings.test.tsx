@@ -532,6 +532,38 @@ test("the bundle is saved where the user picks, starting in Downloads, and shown
   );
 });
 
+test("a bundle holds what the user picked: nothing that was said unless they tick it", async () => {
+  const saved: unknown[][] = [];
+  const app = await open(FIXTURE, {
+    ...at("picks"),
+    modules: {
+      "nsh-file-dialogs": {
+        "FileDialogs.available": () => true,
+        "FileDialogs.save": (...args: unknown[]) => {
+          saved.push(args);
+          return "/Users/jo/Desktop/eta-diagnostics.json";
+        },
+      },
+    },
+  });
+  await app.press("label:Save…");
+  await app.waitFor("text:Export diagnostics bundle");
+  const size = () => app.texts().find((text) => text.startsWith("About "));
+  await app.waitUntil(() => size() !== undefined);
+  const before = size();
+  await app.press("label:Trajectories");
+  await app.press("label:Fix the login redirect");
+  // The bundle is made again for the new choice.
+  await app.waitUntil(() => size() !== undefined && size() !== before);
+  await app.press("label:Save… >> nth=1");
+  await app.waitFor("text:Diagnostics bundle saved");
+  expect(JSON.parse(String(saved[0]![1]))).toMatchObject({
+    parts: ["system", "log", "runs", "database", "crashReports", "sessionIds"],
+    sessions: ["eta-s1"],
+  });
+  expect(app.shows("text:Export diagnostics bundle")).toBe(false);
+});
+
 test("a save the user cancels says nothing", async () => {
   let asked = 0;
   const app = await open(FIXTURE, {

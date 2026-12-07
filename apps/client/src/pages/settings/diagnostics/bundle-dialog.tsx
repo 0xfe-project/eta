@@ -1,0 +1,304 @@
+import type { BundlePart, BundleSession } from "@eta/client-contracts";
+import { DEFAULT_BUNDLE_PARTS } from "@eta/client-contracts";
+import { signal, View } from "nsh";
+import { colors, grow, Label, row, SmoothScroll } from "../../../components";
+import { icon, opacity, space, weight } from "../../../components/tokens";
+import { uiText } from "../../../i18n";
+import { useHost } from "../../../services/host";
+import { problemText } from "../../../services/problem-text";
+import {
+  Button,
+  CheckControl,
+  dialogWidth,
+  Modal,
+  Segmented,
+} from "../../../ui";
+import { formatFileSize } from "../../chat/files/format";
+import { createReading } from "./feed";
+import { when } from "./format";
+
+type MessageKey = Parameters<typeof uiText>[0];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const RANGES = ["1", "3", "14"] as const;
+type Range = (typeof RANGES)[number];
+/** As much of a bundle as the preview draws; the rest is in the file. */
+const PREVIEW_CHARS = 200_000;
+const dialogMaxHeight = "85%";
+const phoneSheetHeight = "90%";
+
+export interface Bundle {
+  name: string;
+  text: string;
+}
+
+/** The parts that hold nothing that was said, in the order they are listed. */
+const PARTS: readonly {
+  part: BundlePart;
+  name: MessageKey;
+  detail: MessageKey;
+}[] = [
+  { part: "system", name: "bundleSystem", detail: "bundleSystemDetail" },
+  { part: "log", name: "bundleLog", detail: "bundleLogDetail" },
+  { part: "runs", name: "bundleRuns", detail: "bundleRunsDetail" },
+  { part: "database", name: "bundleDatabase", detail: "bundleDatabaseDetail" },
+  {
+    part: "crashReports",
+    name: "bundleCrashReports",
+    detail: "bundleCrashReportsDetail",
+  },
+  {
+    part: "sessionIds",
+    name: "bundleSessionIds",
+    detail: "bundleSessionIdsDetail",
+  },
+];
+
+/** One thing to put in the bundle, with what it holds under its name. */
+function BundleOption(props: {
+  label: string;
+  detail?: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <CheckControl
+      label={props.label}
+      checked={props.checked}
+      disabled={props.disabled}
+      onChange={props.onChange}
+      size={icon.md}
+      markSize={icon.sm}
+      style={{
+        ...row,
+        alignItems: "flex-start",
+        gap: space[8],
+        paddingVertical: space[8],
+        opacity: props.disabled ? opacity.muted : 1,
+        cursor: props.disabled ? "default" : "pointer",
+      }}
+    >
+      <View style={{ ...grow, gap: space[2] }}>
+        <Label>{props.label}</Label>
+        <If when={props.detail}>
+          <Label variant="small" tone="muted">
+            {props.detail}
+          </Label>
+        </If>
+      </View>
+    </CheckControl>
+  );
+}
+
+/** Picks what a diagnostics bundle holds, shows it, and hands it on to be saved. */
+export function BundleDialog(props: {
+  phone: boolean;
+  onSave: (bundle: Bundle) => void;
+  onClose: () => void;
+}) {
+  const host = useHost();
+  const c = colors();
+  const opened = Date.now();
+  const range = signal<Range>("3");
+  const parts = signal<ReadonlySet<BundlePart>>(new Set(DEFAULT_BUNDLE_PARTS));
+  const trajectories = signal(false);
+  const sessions = signal<ReadonlySet<string>>(new Set());
+  const previewing = signal(false);
+  const since = () => opened - Number(range()) * DAY_MS;
+  const choice = () => ({
+    parts: [...parts()],
+    since: since(),
+    sessions: trajectories() ? [...sessions()] : [],
+  });
+  const ran = createReading({
+    key: () => range(),
+    moved: () => undefined,
+    read: () =>
+      host.call<BundleSession[]>("diagnostics", "bundleSessions", {
+        since: since(),
+      }),
+  });
+  // The text that is shown is the text that is saved: one call makes both.
+  const bundle = createReading({
+    key: () => JSON.stringify(choice()),
+    moved: () => undefined,
+    read: () => host.call<Bundle>("diagnostics", "bundle", choice()),
+  });
+  const bytes = () => {
+    const text = bundle.value()?.text;
+    return text === undefined ? undefined : new Blob([text]).size;
+  };
+  const toggle = <T,>(set: ReadonlySet<T>, item: T, on: boolean) => {
+    const next = new Set(set);
+    if (on) next.add(item);
+    else next.delete(item);
+    return next;
+  };
+
+  const heading = (text: string) => (
+    <Label
+      variant="small"
+      tone="muted"
+      weight={weight.strong}
+      style={{ paddingTop: space[12], paddingBottom: space[2] }}
+    >
+      {text}
+    </Label>
+  );
+
+  const choosing = () => (
+    <>
+      <Segmented<Range>
+        options={RANGES.map((value) => ({
+          value,
+          label: uiText(value === "1" ? "bundleDay" : "bundleDays", {
+            count: value,
+          }),
+        }))}
+        value={range()}
+        onChange={(next) => range.set(next)}
+      />
+      {heading(uiText("bundleWithoutContent"))}
+      <Each of={PARTS} key={(item) => item.part}>
+        {(item) => (
+          <BundleOption
+            label={uiText(item().name)}
+            detail={uiText(item().detail)}
+            checked={parts().has(item().part)}
+            onChange={(on) =>
+              parts.update((set) => toggle(set, item().part, on))
+            }
+          />
+        )}
+      </Each>
+      {heading(uiText("bundleContent"))}
+      <BundleOption
+        label={uiText("bundleTitles")}
+        detail={uiText("bundleTitlesDetail")}
+        checked={parts().has("titles")}
+        onChange={(on) => parts.update((set) => toggle(set, "titles", on))}
+      />
+      <BundleOption
+        label={uiText("bundleTrajectories")}
+        detail={uiText("bundleTrajectoriesDetail")}
+        checked={trajectories()}
+        onChange={(on) => trajectories.set(on)}
+      />
+      <View style={{ paddingLeft: icon.md + space[8] }}>
+        <If
+          when={(ran.value()?.length ?? 0) > 0}
+          else={
+            <Label variant="small" tone="muted">
+              {ran.value() === undefined
+                ? uiText("loadingEllipsis")
+                : uiText("bundleNoSessions")}
+            </Label>
+          }
+        >
+          <Each of={ran.value() ?? []} key={(item) => item.sessionId}>
+            {(item) => (
+              <BundleOption
+                label={item().title ?? item().sessionId}
+                detail={`${when(item().lastRunAt)} · ${formatFileSize(item().bytes)}`}
+                checked={sessions().has(item().sessionId)}
+                disabled={!trajectories()}
+                onChange={(on) =>
+                  sessions.update((set) => toggle(set, item().sessionId, on))
+                }
+              />
+            )}
+          </Each>
+        </If>
+      </View>
+    </>
+  );
+
+  const preview = () => {
+    const text = bundle.value()?.text ?? "";
+    return (
+      <>
+        <Label variant="small" mono style={{ userSelect: "text" }}>
+          {text.slice(0, PREVIEW_CHARS)}
+        </Label>
+        <If when={text.length > PREVIEW_CHARS}>
+          <Label variant="small" tone="muted" style={{ paddingTop: space[8] }}>
+            {uiText("bundlePreviewCut", {
+              shown: formatFileSize(PREVIEW_CHARS),
+            })}
+          </Label>
+        </If>
+      </>
+    );
+  };
+
+  return (
+    <Modal
+      title={uiText("bundleTitle")}
+      phone={props.phone}
+      sheet={props.phone}
+      overPhoneNavigation
+      compact={!props.phone}
+      width={dialogWidth.lg}
+      height={props.phone ? phoneSheetHeight : undefined}
+      panelStyle={props.phone ? undefined : { maxHeight: dialogMaxHeight }}
+      onClose={props.onClose}
+    >
+      {/* The dialog fits its rows and scrolls once it reaches its height cap. */}
+      <SmoothScroll
+        style={props.phone ? grow : { flexShrink: 1, minHeight: 0 }}
+        scrollbar={false}
+      >
+        <View
+          style={{
+            paddingHorizontal: props.phone ? space[16] : 0,
+            paddingVertical: space[8],
+          }}
+        >
+          <If when={previewing()} else={choosing()}>
+            {preview()}
+          </If>
+        </View>
+      </SmoothScroll>
+      <View
+        style={{
+          ...row,
+          gap: space[8],
+          flexShrink: 0,
+          paddingTop: space[12],
+          paddingHorizontal: props.phone ? space[16] : 0,
+          paddingBottom: props.phone ? space[16] : 0,
+          borderTopWidth: 1,
+          borderColor: c().border,
+        }}
+      >
+        <Label
+          variant="small"
+          tone={bundle.problem() === undefined ? "muted" : "red"}
+          lines={2}
+          style={grow}
+        >
+          {bundle.problem() !== undefined
+            ? problemText(bundle.problem())
+            : bytes() === undefined
+              ? uiText("loadingEllipsis")
+              : uiText("bundleSize", { size: formatFileSize(bytes()!) })}
+        </Label>
+        <Button
+          label={uiText(previewing() ? "bundleBack" : "bundlePreview")}
+          disabled={bundle.value() === undefined}
+          onPress={() => previewing.update((on) => !on)}
+        />
+        <Button
+          label={uiText("bundleSave")}
+          tone="primary"
+          disabled={bundle.value() === undefined}
+          onPress={() => {
+            const ready = bundle.value();
+            if (ready !== undefined) props.onSave(ready);
+          }}
+        />
+      </View>
+    </Modal>
+  );
+}

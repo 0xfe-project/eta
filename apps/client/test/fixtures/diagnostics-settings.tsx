@@ -40,7 +40,8 @@ import { createHost, Host } from "../../src/services/host";
 // use. The address picks the host: `.../old` has no diagnostics, `.../many` more than one page of
 // entries, `.../clean` no problems, `.../held` answers a search for "slow" only when told to,
 // `.../ahead` a database another build wrote, `.../failing` a daily backup that failed and a
-// copy that went bad, `.../off` no problems, the daily backups off and the newest three days old.
+// copy that went bad, `.../off` no problems, the daily backups off and the newest three days old,
+// `.../picks` lets the user pick what a bundle holds, and makes it of the choice it was sent.
 // "Log one more" writes an entry.
 
 const page = UrlScheme.url()?.split("/").at(-1);
@@ -306,7 +307,12 @@ function Fixture() {
     ops:
       page === "old"
         ? ["agents.list"]
-        : ["diagnostics.logs", "diagnostics.bundle", "data.backupNow"],
+        : [
+            "diagnostics.logs",
+            "diagnostics.bundle",
+            "data.backupNow",
+            ...(page === "picks" ? ["diagnostics.bundleSessions"] : []),
+          ],
     targets: {
       agents: {
         version: 1,
@@ -343,10 +349,18 @@ function Fixture() {
       logs: logs.filter((item) => item.traceId === traceId),
     }),
     report: () => ({ text: "eta report" }),
-    bundle: () => ({
+    bundle: (args) => ({
       name: "eta-diagnostics-20261203T010000Z.json",
-      text: "{}",
+      text: page === "picks" ? JSON.stringify(args) : "{}",
     }),
+    bundleSessions: () => [
+      {
+        sessionId: "eta-s1",
+        title: "Fix the login redirect",
+        lastRunAt: Date.now(),
+        bytes: 2048,
+      },
+    ],
     backupNow() {
       const name = `manual-${backups.length}-1.0.0.sqlite`;
       backups = [
