@@ -157,6 +157,7 @@ export function usePlaceFlow() {
           ? { id, op: "repos" as const, words: current.words, wait: 160 }
           : undefined;
       case "machine":
+      case "new":
         return undefined;
     }
   });
@@ -357,6 +358,15 @@ export function usePlaceFlow() {
     flow.update((state) => setQuery(state, text));
     typed.update((count) => count + 1);
   }
+  function newFolder() {
+    const id = machineId();
+    if (id)
+      flow.update((state) => chooseMethod(setQuery(state, ""), id, "new"));
+  }
+  // `new ` in the box is the New folder row: its pages open, and the box is left empty behind them.
+  effect(() => {
+    if (mode()?.kind === "new") untracked(newFolder);
+  });
   const rows = () =>
     placeChoices({
       page,
@@ -377,10 +387,7 @@ export function usePlaceFlow() {
       takeLocation,
       recent,
       type,
-      newFolder: () => {
-        const id = machineId();
-        if (id) flow.update((state) => chooseMethod(state, id, "new"));
-      },
+      newFolder,
     });
   effect(() => {
     const path = highlight();

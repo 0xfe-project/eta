@@ -320,7 +320,7 @@ export function DirectoryOptions(props: {
               </Label>
             </If>
           </View>
-          <If when={entry().detail}>
+          <If when={entry().detail && !(phone() && entry().docked)}>
             <Label
               tone="muted"
               variant="small"
@@ -398,6 +398,35 @@ export function DirectoryOptions(props: {
         </Each>
         <If when={refreshingShown()}>
           <Spinner size={icon.sm} tone="muted" />
+        </If>
+        <If when={walking() ? listing()?.parent : undefined}>
+          {(up) => (
+            <Button
+              label={localizedText("Up one level", "上一级")}
+              icon="arrowUp"
+              iconOnly
+              tone="ghost"
+              size={phone() ? control.touch : control.sm}
+              tooltip={localizedText("Up one level (⇧Tab)", "上一级（⇧Tab）")}
+              onPress={() =>
+                props.picker.type(walkInto(up().display, flavor()))
+              }
+            />
+          )}
+        </If>
+        <If when={page().query}>
+          <Button
+            label={localizedText("Clear", "清空")}
+            icon="close"
+            iconOnly
+            tone="ghost"
+            size={phone() ? control.touch : control.sm}
+            tooltip={localizedText("Clear (Esc)", "清空（Esc）")}
+            onPress={() => {
+              error.set(undefined);
+              props.picker.type("");
+            }}
+          />
         </If>
         <If when={kind() === "search" && multiple()}>
           <Button

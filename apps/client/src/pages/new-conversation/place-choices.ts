@@ -174,6 +174,7 @@ export function placeChoices(context: {
         id: "dock:browse",
         label: browse,
         icon: "folder",
+        detail: walkInto("~", flavor()),
         docked: true,
         disabled: !host.can("places.list"),
         action: browse,
@@ -183,6 +184,7 @@ export function placeChoices(context: {
         id: "dock:github",
         label: clone,
         icon: "download",
+        detail: "gh",
         docked: true,
         disabled: caps !== undefined && !caps.git,
         action: clone,
@@ -192,6 +194,7 @@ export function placeChoices(context: {
         id: "dock:new",
         label: made,
         icon: "plus",
+        detail: "new",
         docked: true,
         disabled:
           (caps !== undefined && !caps.mkdir) || !host.can("places.mkdir"),
@@ -227,6 +230,8 @@ export function placeChoices(context: {
       const id = current.machineId;
       if (asked === undefined) return [];
       switch (asked.kind) {
+        case "new":
+          return [];
         case "machine":
           return machineOptions(flow().machines, asked.words).map(
             ({ machine: entry, closed }) => ({

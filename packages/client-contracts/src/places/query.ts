@@ -1,6 +1,6 @@
 /**
  * What the search page's box asks for, read from what was typed: nothing yet, a name, a path to
- * walk folder by folder, a repository to clone, or another machine.
+ * walk folder by folder, a repository to clone, a new folder, or another machine.
  */
 import type { PathFlavor } from "./types";
 import { isGitRemote } from "./github";
@@ -12,6 +12,7 @@ export type QueryMode =
   /** `folder` is what to list, as typed up to its last separator; `part` filters its folders. */
   | { kind: "path"; folder: string; part: string }
   | { kind: "github"; words: string }
+  | { kind: "new" }
   | { kind: "machine"; words: string };
 
 export function queryMode(query: string, flavor: PathFlavor): QueryMode {
@@ -21,6 +22,7 @@ export function queryMode(query: string, flavor: PathFlavor): QueryMode {
     return { kind: "machine", words: typed.slice(1).trim() };
   if (/^gh\s/i.test(query.trimStart()))
     return { kind: "github", words: typed.slice(2).trim() };
+  if (/^new\s/i.test(query.trimStart())) return { kind: "new" };
   if (isOpenablePath(typed, flavor)) {
     if (typed === "~") return { kind: "path", folder: "~", part: "" };
     const separators = flavor === "win32" ? /[\\/]/ : /\//;

@@ -474,6 +474,8 @@ describe("what the search box asks for", () => {
       kind: "github",
       words: "nsh",
     });
+    expect(queryMode("new ", "posix")).toEqual({ kind: "new" });
+    expect(queryMode("newt", "posix")).toEqual({ kind: "name", words: "newt" });
     expect(queryMode("ghost", "posix")).toEqual({
       kind: "name",
       words: "ghost",
