@@ -42,12 +42,27 @@ const SHAPES: readonly [RegExp, string][] = [
 ];
 
 export function scrub(text: string, secrets: readonly string[]): string {
-  let clean = text;
+  return scrubberOf(secrets)(text);
+}
+
+/** `scrub` for many texts with the same secrets, which are sorted once. */
+export function scrubberOf(
+  secrets: readonly string[],
+): (text: string) => string {
   // Longest first: one secret can be part of another.
-  for (const secret of secrets
+  const known = secrets
     .filter((value) => value.length >= MIN_SECRET)
-    .sort((a, b) => b.length - a.length))
-    clean = clean.replaceAll(secret, HIDDEN);
-  for (const [shape, put] of SHAPES) clean = clean.replace(shape, put);
-  return clean;
+    .sort((a, b) => b.length - a.length);
+  // One pass to see whether any of them is there, instead of one pass for each.
+  const anyKnown =
+    known.length === 0
+      ? undefined
+      : new RegExp(known.map((value) => RegExp.escape(value)).join("|"));
+  return (text) => {
+    let clean = text;
+    if (anyKnown?.test(text) === true)
+      for (const secret of known) clean = clean.replaceAll(secret, HIDDEN);
+    for (const [shape, put] of SHAPES) clean = clean.replace(shape, put);
+    return clean;
+  };
 }
