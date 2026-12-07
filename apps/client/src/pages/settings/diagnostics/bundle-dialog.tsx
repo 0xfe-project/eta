@@ -127,16 +127,30 @@ export function BundleDialog(props: {
         since: since(),
       }),
   });
-  // The text that is shown is the text that is saved: one call makes both.
-  const bundle = createReading({
+  // While the user picks, the host says only the size; the text is asked for to be shown or saved.
+  const size = createReading({
     key: () => JSON.stringify(choice()),
     moved: () => undefined,
-    read: () => host.call<Bundle>("diagnostics", "bundle", choice()),
+    read: () =>
+      host.call<{ bytes: number }>("diagnostics", "bundleSize", choice()),
   });
-  const bytes = () => {
-    const text = bundle.value()?.text;
-    return text === undefined ? undefined : new Blob([text]).size;
+  /** The text shown, which is the text saved while it is shown. */
+  const shown = signal<Bundle | undefined>(undefined);
+  const busy = signal(false);
+  const failed = signal<unknown>(undefined);
+  const made = async (): Promise<Bundle | undefined> => {
+    busy.set(true);
+    failed.set(undefined);
+    try {
+      return await host.call<Bundle>("diagnostics", "bundle", choice());
+    } catch (error) {
+      failed.set(error);
+      return undefined;
+    } finally {
+      busy.set(false);
+    }
   };
+  const problem = () => failed() ?? size.problem();
   const toggle = <T,>(set: ReadonlySet<T>, item: T, on: boolean) => {
     const next = new Set(set);
     if (on) next.add(item);
@@ -247,7 +261,7 @@ export function BundleDialog(props: {
   );
 
   const preview = () => {
-    const text = bundle.value()?.text ?? "";
+    const text = shown()?.text ?? "";
     return (
       <>
         <Label variant="small" mono style={{ userSelect: "text" }}>
@@ -306,28 +320,45 @@ export function BundleDialog(props: {
       >
         <Label
           variant="small"
-          tone={bundle.problem() === undefined ? "muted" : "red"}
+          tone={problem() === undefined ? "muted" : "red"}
           lines={2}
           style={grow}
         >
-          {bundle.problem() !== undefined
-            ? problemText(bundle.problem())
-            : bytes() === undefined
+          {problem() !== undefined
+            ? problemText(problem())
+            : size.value() === undefined
               ? uiText("loadingEllipsis")
-              : uiText("bundleSize", { size: formatFileSize(bytes()!) })}
+              : uiText("bundleSize", {
+                  size: formatFileSize(size.value()!.bytes),
+                })}
         </Label>
         <Button
           label={uiText(previewing() ? "bundleBack" : "bundlePreview")}
-          disabled={bundle.value() === undefined}
-          onPress={() => previewing.update((on) => !on)}
+          disabled={size.value() === undefined || busy()}
+          onPress={() => {
+            if (previewing()) {
+              previewing.set(false);
+              shown.set(undefined);
+              return;
+            }
+            void made().then((bundle) => {
+              if (bundle === undefined) return;
+              shown.set(bundle);
+              previewing.set(true);
+            });
+          }}
         />
         <Button
           label={uiText("bundleSave")}
           tone="primary"
-          disabled={bundle.value() === undefined}
+          disabled={size.value() === undefined || busy()}
           onPress={() => {
-            const ready = bundle.value();
+            const ready = shown();
             if (ready !== undefined) props.onSave(ready);
+            else
+              void made().then((bundle) => {
+                if (bundle !== undefined) props.onSave(bundle);
+              });
           }}
         />
       </View>

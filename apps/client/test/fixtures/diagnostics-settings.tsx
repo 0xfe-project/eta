@@ -311,7 +311,9 @@ function Fixture() {
             "diagnostics.logs",
             "diagnostics.bundle",
             "data.backupNow",
-            ...(page === "picks" ? ["diagnostics.bundleSessions"] : []),
+            ...(page === "picks"
+              ? ["diagnostics.bundleSessions", "diagnostics.bundleSize"]
+              : []),
           ],
     targets: {
       agents: {
@@ -353,6 +355,7 @@ function Fixture() {
       name: "eta-diagnostics-20261203T010000Z.json",
       text: page === "picks" ? JSON.stringify(args) : "{}",
     }),
+    bundleSize: (args) => ({ bytes: JSON.stringify(args).length }),
     bundleSessions: () => [
       {
         sessionId: "eta-s1",

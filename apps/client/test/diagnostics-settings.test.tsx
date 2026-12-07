@@ -569,6 +569,34 @@ test("a bundle holds what the user picked: nothing that was said unless they tic
   expect(app.shows("text:Export diagnostics bundle")).toBe(false);
 });
 
+test("a bundle's preview shows the text that is saved", async () => {
+  const saved: unknown[][] = [];
+  const app = await open(FIXTURE, {
+    ...at("picks"),
+    modules: {
+      "nsh-file-dialogs": {
+        "FileDialogs.available": () => true,
+        "FileDialogs.save": (...args: unknown[]) => {
+          saved.push(args);
+          return "/Users/jo/Desktop/eta-diagnostics.json";
+        },
+      },
+    },
+  });
+  await app.press("label:Save…");
+  await app.waitUntil(() =>
+    app.texts().some((text) => text.startsWith("About ")),
+  );
+  await app.press("label:Preview");
+  await app.waitUntil(() =>
+    app.texts().some((text) => text.includes('"redactions"')),
+  );
+  const shown = app.texts().find((text) => text.includes('"redactions"'));
+  await app.press("label:Save… >> nth=1");
+  await app.waitFor("text:Diagnostics bundle saved");
+  expect(saved[0]![1]).toBe(shown);
+});
+
 test("a save the user cancels says nothing", async () => {
   let asked = 0;
   const app = await open(FIXTURE, {

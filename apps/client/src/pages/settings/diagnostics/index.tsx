@@ -119,7 +119,11 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
   }
   /** A host that lets the user pick what goes in asks; an older one makes its one bundle. */
   function exportBundle() {
-    if (host.can("diagnostics.bundleSessions")) bundling.set(true);
+    if (
+      host.can("diagnostics.bundleSessions") &&
+      host.can("diagnostics.bundleSize")
+    )
+      bundling.set(true);
     else
       void host
         .call<Bundle>("diagnostics", "bundle", {})
