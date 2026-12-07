@@ -22,7 +22,7 @@ const powershell = (word: string): string => `'${word.replaceAll("'", "''")}'`;
  * `HOMEDRIVE` and `HOMEPATH`, which a changed `USERPROFILE` leaves alone. Undefined when nothing
  * says.
  */
-function accountHome(platform: NodeJS.Platform): string | undefined {
+export function accountHome(platform: NodeJS.Platform): string | undefined {
   if (platform === "win32") {
     const { HOMEDRIVE, HOMEPATH } = process.env;
     return HOMEDRIVE && HOMEPATH ? `${HOMEDRIVE}${HOMEPATH}` : undefined;
