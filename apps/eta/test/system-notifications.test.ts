@@ -9,11 +9,9 @@ import type {
   MessageView,
   NotificationView,
 } from "@eta/client-contracts";
-import type { ConversationStore } from "../src/conversations/store";
-import type { Timeline } from "../src/conversations/timeline";
 import { describe, expect, it } from "vitest";
 import {
-  CaptainNotifications,
+  captainNotificationsOf,
   excerptOf,
   notificationsOf,
 } from "../src/notifications/notifications";
@@ -115,282 +113,6 @@ describe("what a notification says", () => {
   });
 });
 
-describe("captain message notifications", () => {
-  it("baselines history, observes completed replies, filters hidden rows and bounds bursts", () => {
-    const rows: MessageView[] = [];
-    const conversation = { id: "c", lastSeq: 0 };
-    const conversations = {
-      list: () => [conversation],
-      get: () => conversation,
-    } as unknown as ConversationStore;
-    const timeline = {
-      page: (_id: string, beforeSeq: number | undefined, limit: number) => {
-        const visible = rows.filter(
-          (row) =>
-            row.data.held == null &&
-            (beforeSeq === undefined || row.seq < beforeSeq),
-        );
-        return {
-          messages: visible.slice(-limit),
-          hasMore: visible.length > limit,
-          held: rows.filter((row) => row.data.held != null),
-        };
-      },
-      get: (id: string) => rows.find((r) => r.id === id),
-    } as unknown as Timeline;
-    const add = (overrides: Partial<MessageView> = {}) => {
-      const seq = ++conversation.lastSeq;
-      const row: MessageView = {
-        id: `m${seq}`,
-        conversationId: "c",
-        seq,
-        kind: "message",
-        author: "agent",
-        agentId: "captain",
-        text: "Hello\nmore",
-        thinking: "",
-        status: "done",
-        revision: 1,
-        mentions: [],
-        rootMessageId: null,
-        replyToId: null,
-        data: {},
-        createdAt: seq,
-        updatedAt: seq,
-        ...overrides,
-      };
-      rows.push(row);
-      return row;
-    };
-    add();
-    const tracker = new CaptainNotifications(
-      conversations,
-      timeline,
-      () => "captain",
-    );
-    expect(tracker.changed(["c"])).toBe(false);
-    expect(tracker.current()).toEqual([]);
-    const reply = add({ status: "working", text: "" });
-    tracker.changed(["c"]);
-    reply.status = "done";
-    reply.text = "Finished\nmore";
-    expect(tracker.changed(["c"])).toBe(true);
-    expect(tracker.current()).toMatchObject([
-      { kind: "captain", id: reply.id, excerpt: "Finished", count: 1 },
-    ]);
-    expect(tracker.changed(["c"])).toBe(false);
-    const hidden = add({
-      author: "system",
-      agentId: null,
-      data: { captainOutcome: {} },
-    });
-    add({ replyToId: hidden.id });
-    add({ data: { held: true } });
-    add({ data: { internal: true } });
-    add({ kind: "system" });
-    add({ author: "user" });
-    add({ status: "working", text: "" });
-    expect(tracker.changed(["c"])).toBe(false);
-    expect(tracker.current()[0]!.id).toBe(reply.id);
-    for (let i = 0; i < 150; i++) add();
-    expect(tracker.changed(["c"])).toBe(true);
-    expect(tracker.current()).toHaveLength(1);
-    expect(tracker.current()[0]!.id).toBe(rows.at(-1)!.id);
-  });
-
-  it("finds Captain rows that fell behind the newest page", () => {
-    const rows: MessageView[] = [];
-    const conversation = { id: "c", lastSeq: 0 };
-    const conversations = {
-      list: () => [conversation],
-      get: () => conversation,
-    } as unknown as ConversationStore;
-    const timeline = {
-      page: (_id: string, beforeSeq: number | undefined, limit: number) => {
-        const visible = rows.filter(
-          (row) =>
-            row.data.held == null &&
-            (beforeSeq === undefined || row.seq < beforeSeq),
-        );
-        return {
-          messages: visible.slice(-limit),
-          hasMore: visible.length > limit,
-          held: rows.filter((row) => row.data.held != null),
-        };
-      },
-      get: (id: string) => rows.find((row) => row.id === id),
-    } as unknown as Timeline;
-    const add = (overrides: Partial<MessageView> = {}) => {
-      const seq = ++conversation.lastSeq;
-      const row: MessageView = {
-        id: `m${seq}`,
-        conversationId: "c",
-        seq,
-        kind: "message",
-        author: "user",
-        agentId: null,
-        text: "ordinary",
-        thinking: "",
-        status: "done",
-        revision: 1,
-        mentions: [],
-        rootMessageId: null,
-        replyToId: null,
-        data: {},
-        createdAt: seq,
-        updatedAt: seq,
-        ...overrides,
-      };
-      rows.push(row);
-      return row;
-    };
-    const tracker = new CaptainNotifications(
-      conversations,
-      timeline,
-      () => "captain",
-    );
-    const oldReply = add({
-      author: "captain",
-      agentId: "captain",
-      text: "Old reply",
-    });
-    for (let i = 0; i < 150; i++) add();
-    expect(tracker.changed(["c"])).toBe(true);
-    expect(tracker.current()[0]?.id).toBe(oldReply.id);
-
-    const pending = add({
-      author: "captain",
-      agentId: "captain",
-      status: "working",
-      text: "",
-    });
-    for (let i = 0; i < 150; i++) add();
-    expect(tracker.changed(["c"])).toBe(false);
-    pending.status = "done";
-    pending.text = "Late reply";
-    expect(tracker.changed(["c"])).toBe(true);
-    expect(tracker.current()[0]).toMatchObject({
-      id: pending.id,
-      excerpt: "Late reply",
-    });
-
-    const stopping = add({
-      author: "captain",
-      agentId: "captain",
-      status: "working",
-      text: "",
-    });
-    expect(tracker.changed(["c"])).toBe(false);
-    stopping.status = "stopping";
-    for (let i = 0; i < 150; i++) add();
-    expect(tracker.changed(["c"])).toBe(false);
-    stopping.status = "done";
-    stopping.text = "Stopped in time";
-    expect(tracker.changed(["c"])).toBe(true);
-    expect(tracker.current()[0]).toMatchObject({
-      id: stopping.id,
-      excerpt: "Stopped in time",
-    });
-  });
-
-  it("keeps a stable burst for each conversation and starts a new one for a new root", () => {
-    const first = { id: "c1", lastSeq: 0 };
-    const second = { id: "c2", lastSeq: 0 };
-    const rows: MessageView[] = [];
-    const conversations = {
-      list: () => [first, second],
-      get: (id: string) => [first, second].find((c) => c.id === id),
-    } as unknown as ConversationStore;
-    const timeline = {
-      page: (id: string, beforeSeq: number | undefined, limit: number) => {
-        const visible = rows.filter(
-          (row) =>
-            row.conversationId === id &&
-            row.data.held == null &&
-            (beforeSeq === undefined || row.seq < beforeSeq),
-        );
-        return {
-          messages: visible.slice(-limit),
-          hasMore: visible.length > limit,
-          held: rows.filter(
-            (row) => row.conversationId === id && row.data.held != null,
-          ),
-        };
-      },
-      get: (id: string) => rows.find((row) => row.id === id),
-    } as unknown as Timeline;
-    const tracker = new CaptainNotifications(
-      conversations,
-      timeline,
-      () => "captain",
-    );
-    const add = (
-      conversation: typeof first,
-      id: string,
-      rootMessageId: string,
-    ) => {
-      rows.push({
-        id,
-        conversationId: conversation.id,
-        seq: ++conversation.lastSeq,
-        kind: "message",
-        author: "captain",
-        agentId: "captain",
-        text: id,
-        thinking: "",
-        status: "done",
-        revision: 1,
-        mentions: [],
-        rootMessageId,
-        replyToId: null,
-        data: {},
-        createdAt: conversation.lastSeq,
-        updatedAt: conversation.lastSeq,
-      });
-      tracker.changed([conversation.id]);
-    };
-    add(first, "a", "root-a");
-    add(second, "b", "root-b");
-    expect(tracker.current().map((n) => n.id)).toEqual(["a", "b"]);
-    add(first, "a2", "root-a");
-    expect(
-      tracker.current().find((n) => n.conversationId === "c1"),
-    ).toMatchObject({ id: "a", count: 2, excerpt: "a2" });
-    add(first, "a3", "root-new");
-    expect(
-      tracker.current().find((n) => n.conversationId === "c1"),
-    ).toMatchObject({ id: "a3", count: 1 });
-    expect(tracker.current().find((n) => n.conversationId === "c2")?.id).toBe(
-      "b",
-    );
-  });
-
-  it("publishes a newly completed Captain reply on the notifications target", async () => {
-    const { models } = scriptedModels(() => say("Captain is ready."));
-    const w = await world({ captain: true, models, tasks: { runs: false } });
-    const { conversationId } = (await w.client.call(
-      "captain",
-      "direct",
-      {},
-    )) as { conversationId: string };
-    await w.watch(conversationId);
-    w.client.subscribe("notifications");
-    await until(
-      () => w.client.section("notifications", "pending") !== undefined,
-    );
-    expect(notifications(w)).toEqual([]);
-    const captainNotifications = () =>
-      w.client.section<NotificationView[]>("notifications", "captain") ?? [];
-    const sent = await w.send(conversationId, "Hello");
-    await w.settled(conversationId, sent.replies[0]!.id);
-    await until(() => captainNotifications().length > 0);
-    expect(captainNotifications()).toMatchObject([
-      { kind: "captain", conversationId, excerpt: "Captain is ready." },
-    ]);
-    expect(notifications(w)).toEqual([]);
-  });
-});
-
 describe("the notifications target", () => {
   it("is on the pipe, with nothing waiting", async () => {
     const w = await world();
@@ -432,5 +154,110 @@ describe("the notifications target", () => {
       response: { kind: "selection", selections: ["blue"] },
     });
     await until(() => notifications(w).length === 0);
+  });
+});
+
+/** A finished timeline row; Captain's reply unless overridden. */
+function row(id: string, overrides: Partial<MessageView> = {}): MessageView {
+  return {
+    id,
+    conversationId: "captain-chat",
+    seq: 1,
+    kind: "message",
+    author: "agent",
+    agentId: "captain",
+    text: `reply ${id}`,
+    thinking: "",
+    status: "done",
+    revision: 1,
+    mentions: [],
+    rootMessageId: null,
+    replyToId: null,
+    data: {},
+    createdAt: 1_000,
+    updatedAt: 1_000,
+    ...overrides,
+  };
+}
+
+/** Captain's latest reply, read from these rows. */
+function captainOf(rows: MessageView[]): NotificationView[] {
+  const timeline = {
+    page: (conversationId: string) => ({
+      messages: rows.filter((r) => r.conversationId === conversationId),
+      hasMore: false,
+      held: [],
+    }),
+    get: (id: string) => rows.find((r) => r.id === id),
+  };
+  return captainNotificationsOf(timeline, {
+    agentId: "captain",
+    conversationId: "captain-chat",
+  });
+}
+
+describe("the notification for Captain's replies", () => {
+  it("is its latest finished reply to the user, never a message it writes in a group", () => {
+    expect(
+      captainOf([
+        row("a"),
+        row("dispatch", { conversationId: "group-1", seq: 9 }),
+        row("b", { seq: 2, text: "Done.\nDetails follow" }),
+        row("c", { seq: 3, status: "working" }),
+      ]),
+    ).toEqual([
+      {
+        kind: "captain",
+        id: "b",
+        conversationId: "captain-chat",
+        agentId: "captain",
+        count: 1,
+        excerpt: "Done.",
+        askedAt: 1_000,
+      },
+    ]);
+    expect(captainOf([row("dispatch", { conversationId: "group-1" })])).toEqual(
+      [],
+    );
+  });
+
+  it("leaves out what Captain says about the board to itself", () => {
+    expect(
+      captainOf([
+        row("a"),
+        row("outcome", {
+          seq: 2,
+          author: "system",
+          agentId: null,
+          data: { captainOutcome: { kind: "accepted" } },
+        }),
+        row("b", { seq: 3, replyToId: "outcome" }),
+        row("c", { seq: 4, data: { internal: true } }),
+      ]).map((n) => n.id),
+    ).toEqual(["a"]);
+  });
+
+  it("is published when Captain finishes a reply", async () => {
+    const { models } = scriptedModels(() => say("Captain is ready."));
+    const w = await world({ captain: true, models, tasks: { runs: false } });
+    const { conversationId } = (await w.client.call(
+      "captain",
+      "direct",
+      {},
+    )) as { conversationId: string };
+    await w.watch(conversationId);
+    w.client.subscribe("notifications");
+    const captain = () =>
+      w.client.section<NotificationView[]>("notifications", "captain") ?? [];
+    await until(
+      () => w.client.section("notifications", "captain") !== undefined,
+    );
+    expect(captain()).toEqual([]);
+    const sent = await w.send(conversationId, "Hello");
+    await w.settled(conversationId, sent.replies[0]!.id);
+    await until(() => captain().length > 0);
+    expect(captain()).toMatchObject([
+      { kind: "captain", conversationId, excerpt: "Captain is ready." },
+    ]);
   });
 });

@@ -130,7 +130,7 @@ import { transportOn } from "./machines/shell";
 import { MachineStore } from "./machines/store";
 import { mcpPlugin } from "./mcp/plugin";
 import { McpService } from "./mcp/service";
-import { CaptainNotifications } from "./notifications/notifications";
+import { captainNotificationsOf } from "./notifications/notifications";
 import { notificationsPlugin } from "./notifications/plugin";
 import { MachinePlaces, wireFailure } from "./places/on-machine";
 import { placesPlugin } from "./places/plugin";
@@ -504,18 +504,13 @@ export function createProduct(options: {
   usage.prune();
 
   let captainChangeObserver: (() => void) | undefined;
-  let captainNotifications: CaptainNotifications | undefined;
+  /** Captain's conversation with the user, once Captain exists: its rows feed `notifications`. */
+  let captainConversation: () => string | null | undefined = () => undefined;
 
   /** Say that product state moved, to whoever is looking at it. */
   const changed = (touched?: readonly string[] | "all"): void => {
     captainChangeObserver?.();
     if (touched !== undefined) search.wake();
-    const notificationIds =
-      touched === "all"
-        ? conversations.list().map((c) => c.id)
-        : (touched ?? []);
-    if (captainNotifications?.changed(notificationIds) && wire !== undefined)
-      wire.pushNow("notifications");
     if (wire === undefined) return;
     // `mcp` lists each agent's servers, so it moves with the agents.
     for (const target of [
@@ -538,6 +533,9 @@ export function createProduct(options: {
         ? conversations.list().map((c) => c.id)
         : (touched ?? []);
     for (const id of ids) wire.pushNow(`conversations.${id}`);
+    const direct = captainConversation();
+    if (touched === "all" || (direct != null && ids.includes(direct)))
+      wire.pushNow("notifications");
   };
 
   // The routines: their rows, the runs that carry them out and the clock that starts the runs.
@@ -1427,11 +1425,7 @@ export function createProduct(options: {
   });
   made.captain = captain;
   made.engine = engine;
-  captainNotifications = new CaptainNotifications(
-    conversations,
-    timeline,
-    () => captain.identity()?.agentId,
-  );
+  captainConversation = () => captain.identity()?.conversationId;
   inbox.onOpened((interaction) => captain.inboxOpened(interaction));
   inbox.onSettled((interaction, sourceInteractionId) =>
     captain.inboxSettled(interaction, sourceInteractionId),
@@ -2383,7 +2377,11 @@ export function createProduct(options: {
       server.mount(
         "notifications",
         notificationsPlugin(
-          { inbox, captain: captainNotifications, visible: questionIsVisible },
+          {
+            inbox,
+            captain: () => captainNotificationsOf(timeline, captain.identity()),
+            visible: questionIsVisible,
+          },
           applied("notifications"),
         ),
       );

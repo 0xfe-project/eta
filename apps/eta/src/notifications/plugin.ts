@@ -1,18 +1,19 @@
 /**
  * The `notifications` plugin: what is worth saying outside the app.
  *
- * Separate sections: waiting questions, and the latest live Captain burst per conversation. A client
- * raises a banner for one it has not raised yet, and decides for itself when its window is in front.
+ * Two sections: `pending`, the waiting questions, one per conversation; and `captain`, Captain's
+ * latest reply to the user. A client raises a banner for one it has not raised yet, and decides for
+ * itself when the window is in front of the user.
  */
-import type { InteractionView } from "@eta/client-contracts";
+import type { InteractionView, NotificationView } from "@eta/client-contracts";
 import type { Inbox } from "../inbox/inbox";
-import type { CaptainNotifications } from "./notifications";
 import { productPlugin, publish } from "../wire";
 import { notificationsOf } from "./notifications";
 
 export interface NotificationsPluginDeps {
   inbox: Inbox;
-  captain: CaptainNotifications;
+  /** Captain's latest reply to the user (see `captainNotificationsOf`). */
+  captain: () => NotificationView[];
   /**
    * The questions the user may answer where they stand; the others are somebody else's to
    * answer, and a banner for them would only point at something that does not open.
@@ -38,7 +39,7 @@ export function notificationsPlugin(
                 .filter((interaction) => interaction.status === "pending")
                 .filter((interaction) => deps.visible?.(interaction) ?? true),
             ),
-          captain: () => deps.captain.current(),
+          captain: deps.captain,
         }),
       ];
       return () => {
