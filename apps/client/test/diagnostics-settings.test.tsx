@@ -532,7 +532,7 @@ test("the bundle is saved where the user picks, starting in Downloads, and shown
   );
 });
 
-test("a bundle holds what the user picked: nothing that was said unless they tick it", async () => {
+test("a bundle holds what the user picked: nothing that was said unless they tick it, redacted unless they say not", async () => {
   const saved: unknown[][] = [];
   const app = await open(FIXTURE, {
     ...at("picks"),
@@ -555,11 +555,16 @@ test("a bundle holds what the user picked: nothing that was said unless they tic
   await app.press("label:Fix the login redirect");
   // The bundle is made again for the new choice.
   await app.waitUntil(() => size() !== undefined && size() !== before);
+  await app.press("label:Redact credentials in trajectories");
+  await app.waitFor(
+    "text:Keys and tokens in the trajectories go into the file as they are.",
+  );
   await app.press("label:Save… >> nth=1");
   await app.waitFor("text:Diagnostics bundle saved");
   expect(JSON.parse(String(saved[0]![1]))).toMatchObject({
     parts: ["system", "log", "runs", "database", "crashReports", "sessionIds"],
     sessions: ["eta-s1"],
+    redactions: ["home"],
   });
   expect(app.shows("text:Export diagnostics bundle")).toBe(false);
 });

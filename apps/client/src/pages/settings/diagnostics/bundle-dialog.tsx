@@ -1,5 +1,9 @@
-import type { BundlePart, BundleSession } from "@eta/client-contracts";
-import { DEFAULT_BUNDLE_PARTS } from "@eta/client-contracts";
+import type {
+  BundlePart,
+  BundleRedaction,
+  BundleSession,
+} from "@eta/client-contracts";
+import { BUNDLE_REDACTIONS, DEFAULT_BUNDLE_PARTS } from "@eta/client-contracts";
 import { signal, View } from "nsh";
 import { colors, grow, Label, row, SmoothScroll } from "../../../components";
 import { icon, opacity, space, weight } from "../../../components/tokens";
@@ -104,12 +108,16 @@ export function BundleDialog(props: {
   const parts = signal<ReadonlySet<BundlePart>>(new Set(DEFAULT_BUNDLE_PARTS));
   const trajectories = signal(false);
   const sessions = signal<ReadonlySet<string>>(new Set());
+  const redactions = signal<ReadonlySet<BundleRedaction>>(
+    new Set(BUNDLE_REDACTIONS),
+  );
   const previewing = signal(false);
   const since = () => opened - Number(range()) * DAY_MS;
   const choice = () => ({
     parts: [...parts()],
     since: since(),
     sessions: trajectories() ? [...sessions()] : [],
+    redactions: [...redactions()],
   });
   const ran = createReading({
     key: () => range(),
@@ -211,6 +219,30 @@ export function BundleDialog(props: {
           </Each>
         </If>
       </View>
+      {heading(uiText("bundleRedactions"))}
+      <BundleOption
+        label={uiText("bundleRedactCredentials")}
+        detail={uiText("bundleRedactCredentialsDetail")}
+        checked={redactions().has("credentials")}
+        onChange={(on) =>
+          redactions.update((set) => toggle(set, "credentials", on))
+        }
+      />
+      <If when={trajectories() && !redactions().has("credentials")}>
+        <Label
+          variant="small"
+          tone="red"
+          style={{ paddingLeft: icon.md + space[8] }}
+        >
+          {uiText("bundleCredentialsKept")}
+        </Label>
+      </If>
+      <BundleOption
+        label={uiText("bundleRedactHome")}
+        detail={uiText("bundleRedactHomeDetail")}
+        checked={redactions().has("home")}
+        onChange={(on) => redactions.update((set) => toggle(set, "home", on))}
+      />
     </>
   );
 

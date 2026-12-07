@@ -277,8 +277,26 @@ export const diagnosticsMessages = {
   ],
   bundleTrajectories: ["Trajectories", "轨迹"],
   bundleTrajectoriesDetail: [
-    "The chosen sessions' messages, tool calls and results, credentials taken out",
-    "选中会话的消息、工具调用和结果，已去除凭据",
+    "The chosen sessions' messages, tool calls and results",
+    "选中会话的消息、工具调用和结果",
+  ],
+  bundleRedactions: ["Redaction", "导出时的处理"],
+  bundleRedactCredentials: [
+    "Redact credentials in trajectories",
+    "去除轨迹里的凭据",
+  ],
+  bundleRedactCredentialsDetail: [
+    "Keys and tokens are written [redacted]",
+    "key、token 写成 [redacted]",
+  ],
+  bundleCredentialsKept: [
+    "Keys and tokens in the trajectories go into the file as they are.",
+    "轨迹里的 key、token 会原样写进文件。",
+  ],
+  bundleRedactHome: ["Write the home directory as ~", "家目录写成 ~"],
+  bundleRedactHomeDetail: [
+    "Keeps your user name out of file paths",
+    "文件路径里不出现用户名",
   ],
   bundleNoSessions: ["No session ran in this time", "这段时间没有会话运行过"],
   bundleSize: ["About {{size}}", "约 {{size}}"],
@@ -513,8 +531,8 @@ export const diagnosticsMessages = {
   overviewShare: ["Send to the eta team", "发给 eta 团队"],
   overviewBundle: ["Diagnostics bundle", "诊断包"],
   overviewBundleHint: [
-    "Logs, run timings, versions and the database check, in one file. No conversation text or keys.",
-    "日志、运行耗时、版本和数据库检查结果，打包成一个文件。不含对话内容和密钥。",
+    "Logs, run timings, versions and the database check, in one file. What was said goes in only if you pick it.",
+    "日志、运行耗时、版本和数据库检查结果，打包成一个文件。对话内容只在你勾选时放入。",
   ],
   overviewBundleSave: ["Save…", "保存…"],
   overviewReport: ["Report", "报告"],
