@@ -26,23 +26,26 @@ export function failureText(failure: PlaceFailure) {
         "这台机器不支持此操作。",
       );
     case "not_found":
-      return localizedText("That directory does not exist.", "该目录不存在。");
+      return localizedText("That folder does not exist.", "这个文件夹不存在。");
     case "denied":
       return localizedText(
-        "The machine denied access to this directory.",
-        "机器拒绝访问该目录。",
+        "The machine denied access to this folder.",
+        "机器不允许访问这个文件夹。",
       );
     case "not_directory":
-      return localizedText("That path is not a directory.", "该路径不是目录。");
+      return localizedText(
+        "That path is not a folder.",
+        "这个路径不是文件夹。",
+      );
     case "exists":
       return localizedText(
-        "A directory with that name already exists.",
-        "同名目录已存在。",
+        "A folder with that name already exists.",
+        "已经有同名的文件夹。",
       );
     case "invalid":
       return localizedText(
-        "Enter a valid path, directory name, or repository URL.",
-        "请输入有效的路径、目录名称或仓库 URL。",
+        "Enter a valid path, folder name, or repository URL.",
+        "请输入有效的路径、文件夹名称或仓库网址。",
       );
     case "not_absolute":
       return localizedText(

@@ -3,7 +3,7 @@ import type {
   ProjectResults,
 } from "@eta/client-contracts";
 import type { Layout } from "../../components";
-import { back } from "@eta/client-contracts";
+import { atEntry, back, setQuery } from "@eta/client-contracts";
 import { signal, View, windowSize } from "nsh";
 import {
   Button,
@@ -25,13 +25,9 @@ import { DirectoryOptions } from "./directory-options";
 import { failureText, placeFailure } from "./place-errors";
 import { usePlaceFlow } from "./use-place-flow";
 
-/** The dialog's height off phones; on a phone the sheet takes part of the screen for each step. */
+/** The dialog's height off phones; on a phone the sheet keeps one height through both steps. */
 const dialogHeight = 560;
-const phoneSheetHeight = {
-  directory: "66%",
-  method: "61.5%",
-  members: "82.8%",
-} as const;
+const phoneSheetHeight = "82.8%";
 
 /** The footer bar with the step's buttons. */
 const footerHeight = { phone: 56, desktop: 52 } as const;
@@ -56,6 +52,7 @@ export function NewConversation(props: {
     kind,
     machineName,
     place,
+    typed,
   } = picker;
   const picked = signal<string[] | undefined>(undefined);
   const targetMachineId = () => directory()?.machineId;
@@ -103,6 +100,11 @@ export function NewConversation(props: {
     error.set(undefined);
     if (directory()) {
       directory.set(undefined);
+      return true;
+    }
+    if (atEntry(flow()) && flow().pages.at(-1)?.query) {
+      flow.update((state) => setQuery(state, ""));
+      typed.update((count) => count + 1);
       return true;
     }
     const earlier = back(flow());
@@ -159,22 +161,25 @@ export function NewConversation(props: {
   }
 
   const methodStage = () =>
-    !directory() && (kind() === "method" || kind() === "machine");
+    !directory() && (kind() === "machine" || atEntry(flow()));
+  const currentRepo = () => {
+    const page = flow().pages.at(-1);
+    return page?.kind === "clone-location"
+      ? page.repo.nameWithOwner
+      : undefined;
+  };
   const title = () => {
     if (methodStage() || directory()) return uiText("newConversation");
     switch (kind()) {
-      case "search":
-        return uiText("searchDirectories");
-      case "browse":
-        return uiText("browseDirectories");
-      case "github":
-        return localizedText("Clone from GitHub", "从 GitHub 克隆");
       case "clone-location":
-        return localizedText("Clone location", "克隆位置");
+        return localizedText(
+          `Clone ${currentRepo() ?? ""} to`,
+          `把 ${currentRepo() ?? ""} 克隆到`,
+        );
       case "new-parent":
-        return localizedText("New directory", "新建目录");
+        return localizedText("Where the new folder goes", "新文件夹放在哪里");
       default:
-        return localizedText("Directory name", "目录名称");
+        return localizedText("Name the new folder", "新文件夹的名称");
     }
   };
   const methodEntry = () => methodStage() && flow().pages.length === 1;
@@ -190,15 +195,7 @@ export function NewConversation(props: {
       onBeforeClose={() => !handleBack()}
       onClose={props.onClose}
       width={dialogWidth.lg}
-      height={
-        phone()
-          ? directory()
-            ? phoneSheetHeight.directory
-            : methodStage()
-              ? phoneSheetHeight.method
-              : phoneSheetHeight.members
-          : dialogHeight
-      }
+      height={phone() ? phoneSheetHeight : dialogHeight}
       panelStyle={
         props.layout === "tablet" && windowSize().width >= 960
           ? { position: "absolute", right: 24, bottom: 38 }
@@ -252,18 +249,18 @@ export function NewConversation(props: {
           </View>
         </View>
       </If>
-      <SmoothScroll style={grow} scrollbar={false}>
-        <If
-          when={directory()}
-          else={
-            <DirectoryOptions
-              picker={picker}
-              layout={props.layout}
-              title={title()}
-            />
-          }
-        >
-          {(target) => (
+      <If
+        when={directory()}
+        else={
+          <DirectoryOptions
+            picker={picker}
+            layout={props.layout}
+            title={title()}
+          />
+        }
+      >
+        {(target) => (
+          <SmoothScroll style={grow}>
             <ConversationMembers
               directory={target()}
               machineName={machineName()}
@@ -273,39 +270,22 @@ export function NewConversation(props: {
               onToggleAgent={toggleAgent}
               onSteward={steward.set}
             />
-          )}
-        </If>
-        <If when={error()}>
-          {(failure) => (
-            <Callout
-              tone="danger"
-              inline
-              title={failureText(failure())}
-              description={
-                failure().detail && failure().code !== "other"
-                  ? failure().detail
-                  : undefined
-              }
-            />
-          )}
-        </If>
-      </SmoothScroll>
-      <If when={!phone() && !directory()}>
-        <Label
-          variant="caption"
-          tone="muted"
-          style={{
-            paddingHorizontal: space[16],
-            paddingVertical: space[4],
-            borderTopWidth: 1,
-            borderColor: c().border,
-          }}
-        >
-          {localizedText(
-            "↑↓ to move · Enter to choose · Esc to go back",
-            "↑↓ 移动 · Enter 选择 · Esc 返回",
-          )}
-        </Label>
+            <If when={error()}>
+              {(failure) => (
+                <Callout
+                  tone="danger"
+                  inline
+                  title={failureText(failure())}
+                  description={
+                    failure().detail && failure().code !== "other"
+                      ? failure().detail
+                      : undefined
+                  }
+                />
+              )}
+            </If>
+          </SmoothScroll>
+        )}
       </If>
       <View
         style={{
