@@ -143,7 +143,8 @@ function offlineSecrets(dataDir: string): {
   const keyPath = join(dataDir, "secret.key");
   const db =
     existsSync(databasePath(dataDir)) && existsSync(keyPath)
-      ? new Database(databasePath(dataDir), { readonly: true })
+      ? // Not read-only: that cannot open a database whose -shm is gone, as after a copy.
+        new Database(databasePath(dataDir), { readwrite: true, create: false })
       : undefined;
   const stored =
     db === undefined

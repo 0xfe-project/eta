@@ -101,7 +101,11 @@ export function bundleChoiceOf(
 function databaseOf(dataDir: string): Record<string, unknown> {
   if (!existsSync(databasePath(dataDir))) return { exists: false };
   try {
-    const db = new Database(databasePath(dataDir), { readonly: true });
+    // Not read-only: that cannot open a database whose -shm is gone, as after a copy.
+    const db = new Database(databasePath(dataDir), {
+      readwrite: true,
+      create: false,
+    });
     try {
       db.run("PRAGMA busy_timeout = 2000");
       const migrations = db

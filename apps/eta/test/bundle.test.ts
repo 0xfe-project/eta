@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { backupDatabase } from "../src/backups";
+import { EncryptedCredentialTable } from "../src/credentials/table";
 import {
   applyMigrations,
   databasePath,
@@ -14,6 +15,7 @@ import {
 import { diagnoseCommand } from "../src/diagnose-command";
 import { bundleChoiceOf, diagnosticBundle } from "../src/diagnostics/bundle";
 import { DiagnosticsStore } from "../src/diagnostics/store";
+import { loadSecretKey } from "../src/secret";
 import { until } from "./support/client";
 import { tempDir } from "./support/host";
 import { world } from "./support/world";
@@ -287,6 +289,36 @@ describe("a bundle", () => {
     const text = readFileSync(join(out, "mine.json"), "utf8");
     expect(text).toContain("my key is [redacted]");
     expect(text).not.toContain("provider-value-1");
+  });
+
+  it("reads a database with nothing beside it, as one that was copied or restored is", async () => {
+    const { dataDir: stockedDir } = await stocked();
+    const dataDir = await tempDir("eta-copied-");
+    const source = openDatabase(databasePath(stockedDir));
+    new EncryptedCredentialTable(source, loadSecretKey(dataDir)).write(
+      "mcp",
+      "server-1",
+      "oauth",
+      { access_token: "sealed-value-77" },
+    );
+    writeFileSync(databasePath(dataDir), source.serialize());
+    source.close();
+    const store = new DiagnosticsStore(join(dataDir, "logs.sqlite"));
+    closers.push(() => store.close());
+    ranIn(dataDir, store, "eta-mine", "I pasted sealed-value-77");
+    const out = await tempDir("eta-out-");
+    expect(
+      await diagnoseCommand(
+        ["--bundle", "mine.json", "--session", "eta-mine"],
+        { dataDir, cwd: out },
+      ),
+    ).toBe(0);
+    const text = readFileSync(join(out, "mine.json"), "utf8");
+    expect(text).toContain("I pasted [redacted]");
+    expect(
+      (JSON.parse(text) as { database: { migrations: number } }).database
+        .migrations,
+    ).toBeGreaterThan(0);
   });
 
   it("says in one line why it could not be written, where the page shows it", async () => {
