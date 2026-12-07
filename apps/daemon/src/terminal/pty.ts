@@ -109,8 +109,22 @@ function openPosix(input: OpenPty): LivePty {
   };
 }
 
-function openWindows(input: OpenPty, spawn: NodePtySpawn): LivePty {
+/** How long `exit` waits for an exit status that has not come yet, before saying there is none. */
+export const EXIT_CODE_WAIT_MS = 2_000;
+
+/**
+ * The part of `node-pty`'s Windows terminal that hears the exit status. It is internal: `node-pty`
+ * fires `exit` when ConPTY's output pipe closes and reads the status from here, while a native
+ * thread posts that status back separately. When the pipe closes first, `exit` carries no status.
+ */
+interface ConptyAgent {
+  exitCode: number | undefined;
+  _$onProcessExit: (code: number) => void;
+}
+
+export function openWindows(input: OpenPty, spawn: NodePtySpawn): LivePty {
   let killed = false;
+  let exited = false;
   const pty = spawn(input.file, input.args, {
     name: "xterm-256color",
     cols: input.cols,
@@ -125,15 +139,40 @@ function openWindows(input: OpenPty, spawn: NodePtySpawn): LivePty {
   pty.onData((data) => {
     if (data !== "") input.onData(data);
   });
-  pty.onExit(({ exitCode }) => {
-    input.onExit(exitCode);
+  // The status as the agent hears it, for an `exit` that came before it.
+  const heard = new Promise<number>((resolve) => {
+    const agent = (pty as IPty & { _agent?: ConptyAgent })._agent;
+    if (agent === undefined) return;
+    const hear = agent._$onProcessExit.bind(agent);
+    agent._$onProcessExit = (code) => {
+      hear(code);
+      resolve(code);
+    };
   });
+  pty.onExit(({ exitCode }) => {
+    exited = true;
+    // `node-pty` types the status as a number; on Windows it can be undefined (see `ConptyAgent`).
+    const code = exitCode as number | undefined;
+    if (code !== undefined) {
+      input.onExit(code);
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const none = new Promise<null>((resolve) => {
+      timer = setTimeout(resolve, EXIT_CODE_WAIT_MS, null);
+    });
+    void Promise.race([heard, none]).then((status) => {
+      clearTimeout(timer);
+      input.onExit(status);
+    });
+  });
+  // After `exit` the pipes are closed, while the status may still be on its way.
   return {
     write(data) {
-      if (!killed) pty.write(data);
+      if (!killed && !exited) pty.write(data);
     },
     resize(cols, rows) {
-      if (!killed) pty.resize(cols, rows);
+      if (!killed && !exited) pty.resize(cols, rows);
     },
     kill() {
       if (killed) return;
