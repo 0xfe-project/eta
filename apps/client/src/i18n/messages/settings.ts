@@ -653,10 +653,10 @@ export const settingsMessages = {
     "Add servers here, or by editing ~/.eta/mcp.json and a project’s .mcp.json by hand.",
     "在这里添加服务器，也可以直接编辑 ~/.eta/mcp.json 或项目的 .mcp.json。",
   ],
-  notifyWhenWaiting: ["Tell me when something waits", "有东西等着我时告诉我"],
+  notifyWhenWaiting: ["System notifications", "系统通知"],
   notifyWhenWaitingHint: [
-    "Eta raises a system notification when a question waits and eta is not in front of you.",
-    "有提问在等你、且 eta 不在前台时，eta 会发一条系统通知。",
+    "Eta sends a system notification for waiting questions and Captain's messages when eta is not in front of you.",
+    "有提问在等你或 Captain 发来消息时，如果 eta 不在前台，eta 会发一条系统通知。",
   ],
   allowNotifications: ["Allow notifications", "允许通知"],
   allowNotificationsHint: [

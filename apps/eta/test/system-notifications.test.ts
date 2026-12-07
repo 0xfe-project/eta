@@ -4,9 +4,17 @@
  * The rule is the host's, so every client raises the same banner: a conversation's questions are
  * one notification with a count, and it keeps its id while that burst of questions waits.
  */
-import type { InteractionView, NotificationView } from "@eta/client-contracts";
+import type {
+  InteractionView,
+  MessageView,
+  NotificationView,
+} from "@eta/client-contracts";
 import { describe, expect, it } from "vitest";
-import { excerptOf, notificationsOf } from "../src/notifications/notifications";
+import {
+  captainNotificationsOf,
+  excerptOf,
+  notificationsOf,
+} from "../src/notifications/notifications";
 import { until } from "./support/client";
 import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
@@ -146,5 +154,110 @@ describe("the notifications target", () => {
       response: { kind: "selection", selections: ["blue"] },
     });
     await until(() => notifications(w).length === 0);
+  });
+});
+
+/** A finished timeline row; Captain's reply unless overridden. */
+function row(id: string, overrides: Partial<MessageView> = {}): MessageView {
+  return {
+    id,
+    conversationId: "captain-chat",
+    seq: 1,
+    kind: "message",
+    author: "agent",
+    agentId: "captain",
+    text: `reply ${id}`,
+    thinking: "",
+    status: "done",
+    revision: 1,
+    mentions: [],
+    rootMessageId: null,
+    replyToId: null,
+    data: {},
+    createdAt: 1_000,
+    updatedAt: 1_000,
+    ...overrides,
+  };
+}
+
+/** Captain's latest reply, read from these rows. */
+function captainOf(rows: MessageView[]): NotificationView[] {
+  const timeline = {
+    page: (conversationId: string) => ({
+      messages: rows.filter((r) => r.conversationId === conversationId),
+      hasMore: false,
+      held: [],
+    }),
+    get: (id: string) => rows.find((r) => r.id === id),
+  };
+  return captainNotificationsOf(timeline, {
+    agentId: "captain",
+    conversationId: "captain-chat",
+  });
+}
+
+describe("the notification for Captain's replies", () => {
+  it("is its latest finished reply to the user, never a message it writes in a group", () => {
+    expect(
+      captainOf([
+        row("a"),
+        row("dispatch", { conversationId: "group-1", seq: 9 }),
+        row("b", { seq: 2, text: "Done.\nDetails follow" }),
+        row("c", { seq: 3, status: "working" }),
+      ]),
+    ).toEqual([
+      {
+        kind: "captain",
+        id: "b",
+        conversationId: "captain-chat",
+        agentId: "captain",
+        count: 1,
+        excerpt: "Done.",
+        askedAt: 1_000,
+      },
+    ]);
+    expect(captainOf([row("dispatch", { conversationId: "group-1" })])).toEqual(
+      [],
+    );
+  });
+
+  it("leaves out what Captain says about the board to itself", () => {
+    expect(
+      captainOf([
+        row("a"),
+        row("outcome", {
+          seq: 2,
+          author: "system",
+          agentId: null,
+          data: { captainOutcome: { kind: "accepted" } },
+        }),
+        row("b", { seq: 3, replyToId: "outcome" }),
+        row("c", { seq: 4, data: { internal: true } }),
+      ]).map((n) => n.id),
+    ).toEqual(["a"]);
+  });
+
+  it("is published when Captain finishes a reply", async () => {
+    const { models } = scriptedModels(() => say("Captain is ready."));
+    const w = await world({ captain: true, models, tasks: { runs: false } });
+    const { conversationId } = (await w.client.call(
+      "captain",
+      "direct",
+      {},
+    )) as { conversationId: string };
+    await w.watch(conversationId);
+    w.client.subscribe("notifications");
+    const captain = () =>
+      w.client.section<NotificationView[]>("notifications", "captain") ?? [];
+    await until(
+      () => w.client.section("notifications", "captain") !== undefined,
+    );
+    expect(captain()).toEqual([]);
+    const sent = await w.send(conversationId, "Hello");
+    await w.settled(conversationId, sent.replies[0]!.id);
+    await until(() => captain().length > 0);
+    expect(captain()).toMatchObject([
+      { kind: "captain", conversationId, excerpt: "Captain is ready." },
+    ]);
   });
 });

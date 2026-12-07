@@ -1,5 +1,6 @@
 /**
- * The system banner for what is waiting: raised when eta is not in front of the user.
+ * The system banners for what is waiting and for Captain's replies: raised when eta is not in
+ * front of the user.
  *
  * The host says what is worth saying, one notification per conversation; this raises a system
  * banner for a notification it has not raised yet, and stays quiet when eta is in front of the
@@ -12,6 +13,7 @@ import { follow, useHost } from "../services/host";
 import { onPress, raise } from "../services/system-notifications";
 
 const targetPrefix = "eta:waiting:";
+const captainPrefix = "eta:captain:";
 
 export function SystemNotifications(props: {
   /** Captain's direct conversation id, which is not listed in `host.conversations()`. */
@@ -29,9 +31,12 @@ export function SystemNotifications(props: {
   const pressed = signal("");
   cleanup(
     onPress((id) => {
-      if (!id.startsWith(targetPrefix)) return;
+      const prefix = [targetPrefix, captainPrefix].find((p) =>
+        id.startsWith(p),
+      );
+      if (prefix === undefined) return;
       try {
-        pressed.set(decodeURIComponent(id.slice(targetPrefix.length)));
+        pressed.set(decodeURIComponent(id.slice(prefix.length)));
       } catch {
         // An old or malformed notification has nowhere useful to go.
       }
@@ -62,6 +67,40 @@ export function SystemNotifications(props: {
       banner(notification);
     }
   });
+  // Captain's latest reply. What the first snapshot from a host holds is history, not news: it is
+  // only marked as seen. A reconnect to the same host keeps what was seen, so a reply that came
+  // while the wire was down still gets its banner.
+  const seenCaptain = new Set<string>();
+  let captainOrigin: string | undefined;
+  let baselined = false;
+  effect(() => {
+    // Another host starts from an empty state, so its first snapshot is its history.
+    const origin = host.address()?.origin;
+    if (origin !== captainOrigin) {
+      captainOrigin = origin;
+      baselined = false;
+      seenCaptain.clear();
+    }
+    if (host.state().targets.notifications === undefined) return;
+    const foreground = lifecycle() === "active";
+    for (const notification of host.list<NotificationView>(
+      "notifications",
+      "captain",
+    )) {
+      if (seenCaptain.has(notification.id)) continue;
+      seenCaptain.add(notification.id);
+      if (!baselined || foreground || !props.enabled()) continue;
+      captainBanner(notification);
+    }
+    baselined = true;
+  });
+  function captainBanner(notification: NotificationView) {
+    if (notification.conversationId === null) return;
+    const id = `${captainPrefix}${encodeURIComponent(notification.conversationId)}`;
+    void raise(id, uiText("captainMessage"), notification.excerpt).catch(
+      () => {},
+    );
+  }
   function banner(notification: NotificationView) {
     if (notification.conversationId === null) return;
     const name = notification.agentId
