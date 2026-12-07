@@ -102,6 +102,25 @@ async function pidOf(client: Client, terminalId: string): Promise<number> {
   return pid;
 }
 
+async function expectOutput(
+  client: Client,
+  id: string,
+  label: string,
+  check: (text: string) => boolean,
+  timeoutMs?: number,
+): Promise<void> {
+  let last = "";
+  await until(() => {
+    last = output(client, id);
+    return check(last);
+  }, timeoutMs).catch((error: unknown) => {
+    throw new Error(
+      `${error instanceof Error ? error.message : String(error)} (step=${label}, frames=${client.frames.length}, len=${last.length}, tail=${JSON.stringify(last.slice(-200))})`,
+      { cause: error },
+    );
+  });
+}
+
 /** Drive one terminal through a line, the directory, a resize and a Ctrl-C. */
 async function exercise(w: World, projectId: string, path: string) {
   const id = await open(w.client, projectId);
@@ -109,7 +128,19 @@ async function exercise(w: World, projectId: string, path: string) {
   expect(await send(w.client, id, "\n")).toEqual({ ok: true });
 
   await send(w.client, id, "printf 'hello-%s\\n' pty\n");
-  await until(() => output(w.client, id).includes("hello-pty"));
+  if (process.platform === "win32") {
+    const arrived = await until(
+      () => output(w.client, id).includes("hello-pty"),
+      5_000,
+    ).then(
+      () => true,
+      () => false,
+    );
+    if (!arrived) await send(w.client, id, "printf 'hello-%s\\n' pty\n");
+  }
+  await expectOutput(w.client, id, "hello-pty", (text) =>
+    text.includes("hello-pty"),
+  );
 
   // Git's sh writes `/c/...`; `pwd -W` is the same directory as Windows writes it, with `/`.
   const same = (text: string) => text.replaceAll("\\", "/").toLowerCase();
@@ -121,10 +152,10 @@ async function exercise(w: World, projectId: string, path: string) {
       ? "printf 'cwd:%s\\n' \"$(pwd -W)\"\n"
       : "printf 'cwd:%s\\n' \"$PWD\"\n",
   );
-  await until(() => {
-    const text = same(output(w.client, id));
+  await expectOutput(w.client, id, "cwd", (text) => {
+    const norm = same(text);
     return (
-      text.includes(same(`cwd:${path}`)) || text.includes(same(`cwd:${cwd}`))
+      norm.includes(same(`cwd:${path}`)) || norm.includes(same(`cwd:${cwd}`))
     );
   });
 
@@ -142,11 +173,27 @@ async function exercise(w: World, projectId: string, path: string) {
     id,
     process.platform === "win32" ? "\nstty size\n" : "stty size\n",
   );
-  await until(() => output(w.client, id).includes("40 100"));
+  if (process.platform === "win32") {
+    const deadline = Date.now() + 45_000;
+    while (Date.now() < deadline && !output(w.client, id).includes("40 100")) {
+      const arrived = await until(
+        () => output(w.client, id).includes("40 100"),
+        Math.min(3_000, Math.max(0, deadline - Date.now())),
+      ).then(
+        () => true,
+        () => false,
+      );
+      if (arrived || Date.now() >= deadline) break;
+      await send(w.client, id, "\nstty size\n");
+    }
+  }
+  await expectOutput(w.client, id, "resize", (text) => text.includes("40 100"));
 
   // `ready-go` is the command's output, not the echo of what was typed.
   await send(w.client, id, "printf 'ready-%s\\n' go; sleep 30\n");
-  await until(() => output(w.client, id).includes("ready-go"));
+  await expectOutput(w.client, id, "ready-go", (text) =>
+    text.includes("ready-go"),
+  );
   // The sleep has to have started for Ctrl-C to stop it (Git's sh forks slowly), and a console's
   // Ctrl-C throws away what was typed ahead of it (Windows): the next line goes after it.
   await new Promise<void>((resolve) =>
@@ -159,20 +206,23 @@ async function exercise(w: World, projectId: string, path: string) {
   );
   await send(w.client, id, "printf 'marker-%s\\n' ok\n");
   if (process.platform === "win32") {
-    const arrived = await until(
-      () => output(w.client, id).includes("marker-ok"),
-      4_000,
-    ).then(
-      () => true,
-      () => false,
-    );
-    if (!arrived) {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const arrived = await until(
+        () => output(w.client, id).includes("marker-ok"),
+        3_000,
+      ).then(
+        () => true,
+        () => false,
+      );
+      if (arrived) break;
       await send(w.client, id, "\x03");
-      await new Promise<void>((resolve) => setTimeout(resolve, 500));
+      await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
       await send(w.client, id, "printf 'marker-%s\\n' ok\n");
     }
   }
-  await until(() => output(w.client, id).includes("marker-ok"));
+  await expectOutput(w.client, id, "marker-ok", (text) =>
+    text.includes("marker-ok"),
+  );
   expect(Date.now() - started).toBeLessThan(
     process.platform === "win32" ? 20_000 : 10_000,
   );

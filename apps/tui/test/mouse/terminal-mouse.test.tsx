@@ -125,10 +125,18 @@ const offBeforeLeaving = (stdout: TerminalStdout) => {
   };
 };
 
+async function waitUntil(
+  check: () => boolean,
+  timeoutMs = 2_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check() && Date.now() < deadline) await realDelay(10);
+}
+
 describe("the reporting as the screen is left", () => {
   it("is turned off before the alternate screen is left when a component throws", async () => {
     const { stdout, proc } = draw(() => <Bomb />);
-    await realDelay(300);
+    await waitUntil(() => proc.exits.length > 0);
     const { off, leave } = offBeforeLeaving(stdout);
     expect(leave).toBeGreaterThan(-1);
     expect(off).toBeGreaterThan(-1);
@@ -150,7 +158,7 @@ describe("the reporting as the screen is left", () => {
     expect(stdout.text()).toContain(MOUSE_REPORTING_OFF);
     expect(stdout.text()).not.toContain(LEAVE_ALTERNATE_SCREEN);
     stopped();
-    await realDelay(50);
+    await waitUntil(() => offBeforeLeaving(stdout).leave > -1);
     const { off, leave } = offBeforeLeaving(stdout);
     expect(off).toBeLessThan(leave);
   });

@@ -12,6 +12,7 @@ import {
   isCursorServer,
   jwtValidFor,
 } from "../src/plugins/cursor-login";
+import { until } from "./support/client";
 
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const jwt = (exp: number) =>
@@ -39,7 +40,7 @@ describe("cursor sign-in", () => {
     const got: string[] = [];
     const login = new CursorLogin({ fetchImpl: f.impl, pollEveryMs: 5 });
     const { id, url } = login.start((t) => got.push(t));
-    await wait(100);
+    await until(() => login.status(id).state !== "waiting");
     const status = login.status(id);
     expect(status.state).toBe("done");
     expect(status.validForSeconds).toBeGreaterThan(3000);
@@ -82,7 +83,7 @@ describe("cursor sign-in", () => {
       timeoutMs: 40,
     });
     const { id } = login.start(() => {});
-    await wait(150);
+    await until(() => login.status(id).state !== "waiting");
     expect(login.status(id).state).toBe("expired");
   });
 
@@ -91,7 +92,7 @@ describe("cursor sign-in", () => {
     const got: string[] = [];
     const login = new CursorLogin({ fetchImpl: f.impl, pollEveryMs: 5 });
     const { id } = login.start((t) => got.push(t));
-    await wait(30);
+    await until(() => f.seen.length >= 1);
     login.cancel(id);
     const asked = f.seen.length;
     await wait(60);
@@ -110,7 +111,7 @@ describe("cursor sign-in", () => {
         pollEveryMs: 5,
       });
       const { id } = login.start(onToken);
-      await wait(60);
+      await until(() => login.status(id).state !== "waiting");
       return login.status(id);
     };
     const redirect = await run(
@@ -146,7 +147,7 @@ describe("cursor sign-in", () => {
       pollEveryMs: 5,
     });
     const { id } = login.start(() => {});
-    await wait(40);
+    await until(() => login.status(id).state !== "waiting");
     const status = login.status(id);
     expect(status.state).toBe("failed");
     expect(status.reason).not.toContain("verifier");

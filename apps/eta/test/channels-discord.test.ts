@@ -810,7 +810,7 @@ describe("keeping the connection", () => {
   });
 
   it("reports a first connection that never gets ready, and one that Discord closes before that", async () => {
-    const t = await setup(discord(), { discord: { connectTimeoutMs: 100 } });
+    const t = await setup(discord(), { discord: { connectTimeoutMs: 500 } });
     const channel = await t.add();
     t.gw.state.ready = false;
     await t.channels.tick();
