@@ -139,6 +139,8 @@ Target `diagnostics`. Sections: `settings` (export settings, header names) and `
 
 ## Bundle
 
+What a bundle holds and takes out, for the people who send one: [Logs & debugging](../logs-and-debugging.md).
+
 `diagnostics.bundle`, and `eta-host diagnose --bundle [file]` with or without a host running (`bundle.ts`), make one JSON file for the user to send where they choose. The user picks what goes in, from the section's export dialog or with `--parts`, `--days` and `--session`, and which redactions to make; the choice is checked once, by `bundleChoiceOf`.
 
 | part           | holds                                                                                                   | picked unless the user says otherwise |

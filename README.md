@@ -236,6 +236,7 @@ eta-host upgrade
 
 - [Install Guide (Agent-Executable)](INSTALL.md) — automated install runbook for AI agents across macOS, Windows, Linux, Docker, and mobile
 - [Self-hosting](docs/self-hosting.md) — flags, token gate, reverse proxies, `eta-daemon`, upgrades
+- [Logs & debugging](docs/logs-and-debugging.md) — the log, run timelines, the diagnostics bundle and exactly what it takes out, OpenTelemetry export
 - [Architecture Overview](docs/architecture/overview.md) — processes, wire protocol, data model, plugins
 - [Development](docs/development.md) — repo layout, Bun/Node 24 setup, running from source, CI checks
 - [Release](docs/release.md) — release pipelines, checksums, OTA manifests, upgrade testing
