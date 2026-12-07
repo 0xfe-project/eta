@@ -6,6 +6,7 @@ import type {
   ConversationSummary,
   MachineView,
   PlaceCapabilities,
+  PlaceListing,
   ProjectView,
   ProvidersView,
   TaskRunView,
@@ -466,8 +467,41 @@ function Fixture() {
       return { path: raw, display: raw, exists: true, directory: true } as T;
     }
     if (target === "places" && action === "search") return { matches: [] } as T;
-    if (target === "places" && action === "list")
-      return { path: "/", entries: [], parent: null } as T;
+    if (target === "places" && action === "list") {
+      const home = { path: "/home/developer", display: "~" };
+      const code = { path: "/home/developer/code", display: "~/code" };
+      const inCode = /code[\\/]?$/.test(
+        (args as { path?: string } | undefined)?.path ?? "",
+      );
+      return (inCode
+        ? {
+            ...code,
+            parent: home,
+            crumbs: [
+              { name: "~", path: home.path },
+              { name: "code", path: code.path },
+            ],
+            entries: [],
+            truncated: false,
+            drives: [],
+          }
+        : {
+            ...home,
+            parent: { path: "/home", display: "/home" },
+            crumbs: [{ name: "~", path: home.path }],
+            entries: [
+              {
+                ...code,
+                name: "code",
+                hidden: false,
+                git: false,
+                projectId: null,
+              },
+            ],
+            truncated: false,
+            drives: [],
+          }) satisfies PlaceListing as T;
+    }
     log.push(`${target}.${action} ${JSON.stringify(args ?? {})}`);
     calls.set([...log]);
     if (target === "conversations" && action === "create")

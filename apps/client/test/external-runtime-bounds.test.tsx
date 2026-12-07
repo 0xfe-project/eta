@@ -208,6 +208,17 @@ test("NewConversation walks into a typed folder and chooses a folder inside it",
   expect(app.texts().some((text) => text.startsWith("⏎ Choose"))).toBe(true);
 });
 
+test("NewConversation goes up a level with the folder it left highlighted", async () => {
+  const app = await openPage("new-conv");
+  await app.waitFor("text:studio");
+  await app.press("text:studio");
+  await app.waitFor("text:Studio App");
+  await app.type("label:New conversation", "~/code/");
+  await app.waitFor("text:Choose this folder");
+  await app.press("label:Up one level");
+  await app.waitUntil(() => app.texts().includes("⏎ Open code"));
+});
+
 test("NewConversation opens the new-folder pages when the box starts with new", async () => {
   const app = await openPage("new-conv");
   await app.waitFor("text:studio");
