@@ -95,7 +95,7 @@ it("an unhandled rejection is logged, and still ends the process as a failure", 
   children.push(child);
   let stderr = "";
   child.stderr.on("data", (chunk: unknown) => (stderr += String(chunk)));
-  const [code] = (await once(child, "exit")) as [number | null];
+  const [code] = (await once(child, "close")) as [number | null];
   expect(code).toBe(1);
   expect(stderr).toContain("nobody waited");
   expect(stderr).toContain("the real reason");

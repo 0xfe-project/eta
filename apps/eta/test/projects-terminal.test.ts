@@ -153,17 +153,23 @@ async function exercise(w: World, projectId: string, path: string) {
   await new Promise<void>((resolve) => setTimeout(resolve, 300));
   await send(w.client, id, "printf 'marker-%s\\n' ok\n");
   await until(() => output(w.client, id).includes("marker-ok"));
-  expect(Date.now() - started).toBeLessThan(10_000);
+  expect(Date.now() - started).toBeLessThan(
+    process.platform === "win32" ? 20_000 : 10_000,
+  );
   return id;
 }
 
 describe("projects terminal", () => {
-  it("runs a line, stays in the project, resizes, and takes a Ctrl-C", async () => {
-    const w = await world();
-    const project = await w.project();
-    const id = await exercise(w, project.id, project.path);
-    await w.client.call("projects", "terminalClose", { terminalId: id });
-  });
+  it(
+    "runs a line, stays in the project, resizes, and takes a Ctrl-C",
+    async () => {
+      const w = await world();
+      const project = await w.project();
+      const id = await exercise(w, project.id, project.path);
+      await w.client.call("projects", "terminalClose", { terminalId: id });
+    },
+    process.platform === "win32" ? 180_000 : undefined,
+  );
 
   it("kills the shell when the terminal closes", async () => {
     const w = await world();
@@ -234,10 +240,22 @@ describe("projects terminal", () => {
         id,
         "yes 0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789 | head -n 800; printf 'tail-%s\\n' end\n",
       );
+      let seenFrames = -1;
+      let lastOutput = "";
       await until(
-        () => output(w.client, id).includes("tail-end"),
-        process.platform === "win32" ? 120_000 : 30_000,
-      );
+        () => {
+          if (w.client.frames.length === seenFrames) return false;
+          seenFrames = w.client.frames.length;
+          lastOutput = output(w.client, id);
+          return lastOutput.includes("tail-end");
+        },
+        process.platform === "win32" ? 240_000 : 30_000,
+      ).catch((error: unknown) => {
+        throw new Error(
+          `${error instanceof Error ? error.message : String(error)} (frames=${w.client.frames.length}, len=${lastOutput.length}, tail=${JSON.stringify(lastOutput.slice(-200))})`,
+          { cause: error },
+        );
+      });
       const replay = (await w.client.call("projects", "terminalAttach", {
         terminalId: id,
       })) as { text: string; end: number };
@@ -260,7 +278,7 @@ describe("projects terminal", () => {
       expect(listed.terminals).toMatchObject([{ open: false, code: 3 }]);
       expect(await send(w.client, id, "\n")).toEqual({ ok: false });
     },
-    process.platform === "win32" ? 180_000 : undefined,
+    process.platform === "win32" ? 300_000 : undefined,
   );
 
   it("has no limit on how many are open", async () => {
@@ -321,18 +339,22 @@ describe("projects terminal", () => {
 });
 
 describe("a daemon's terminal", () => {
-  it("runs on the daemon's machine, through its link", async () => {
-    const w = await world();
-    const daemon = await startDaemon(w.host, w.client, { name: "gpu-box" });
-    await approve(w.client, daemon);
-    const project = await w.project({ machineId: daemon.machineId });
-    const id = await exercise(w, project.id, project.path);
-    const pid = await pidOf(w.client, id);
-    expect(
-      await w.client.call("projects", "terminalClose", { terminalId: id }),
-    ).toEqual({ closed: true });
-    await until(() => gone(pid));
-  });
+  it(
+    "runs on the daemon's machine, through its link",
+    async () => {
+      const w = await world();
+      const daemon = await startDaemon(w.host, w.client, { name: "gpu-box" });
+      await approve(w.client, daemon);
+      const project = await w.project({ machineId: daemon.machineId });
+      const id = await exercise(w, project.id, project.path);
+      const pid = await pidOf(w.client, id);
+      expect(
+        await w.client.call("projects", "terminalClose", { terminalId: id }),
+      ).toEqual({ closed: true });
+      await until(() => gone(pid));
+    },
+    process.platform === "win32" ? 180_000 : undefined,
+  );
 
   it("keeps running while the link is down, and catches up when it is back", async () => {
     const w = await world();

@@ -300,7 +300,7 @@ async function mount(options: MountOptions = {}) {
       const before = stdout.frames.length;
       for (const data of reads) {
         terminal.write(data);
-        for (let i = 0; i < 5; i += 1) await Promise.resolve();
+        await Promise.resolve();
       }
       const framesBetween = stdout.frames.length - before;
       await flush();
@@ -671,7 +671,7 @@ describe("the wheel over the transcript", () => {
     const updatesAfterRead: number[] = [];
     for (const _read of [1, 2]) {
       wheel.emit("up");
-      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      await Promise.resolve();
       updatesAfterRead.push(updates.length);
     }
     expect(updatesAfterRead).toEqual([1, 2]);

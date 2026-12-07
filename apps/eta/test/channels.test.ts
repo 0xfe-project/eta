@@ -3010,6 +3010,11 @@ describe("markdown sent to Telegram", () => {
     expect(t.bot.sent()).toEqual([
       { chat_id: 42, text: html, parse_mode: "HTML" },
     ]);
+    await until(() =>
+      t.w
+        .rows(t.conversationId)
+        .some((row) => row.author === "agent" && row.status === "done"),
+    );
     const kept = t.w
       .rows(t.conversationId)
       .filter((row) => row.author === "agent")
