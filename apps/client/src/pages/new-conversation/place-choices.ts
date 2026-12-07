@@ -62,7 +62,7 @@ export interface ChoiceRow {
 }
 
 /** A folder's display without its last part: where it is. */
-export function parentDisplay(display: string): string {
+function parentDisplay(display: string): string {
   const cut = Math.max(display.lastIndexOf("/"), display.lastIndexOf("\\"));
   if (cut <= 0) return display.slice(0, cut + 1);
   return display.slice(0, cut);
