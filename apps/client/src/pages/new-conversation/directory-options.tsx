@@ -1,4 +1,4 @@
-import type { ViewRef } from "nsh";
+import type { InputRef, ViewRef } from "nsh";
 import type { Layout } from "../../components";
 import type { ChoiceRow } from "./place-choices";
 import type { usePlaceFlow } from "./use-place-flow";
@@ -9,7 +9,7 @@ import {
   setQuery,
   walkInto,
 } from "@eta/client-contracts";
-import { cleanup, effect, keymap, signal, View } from "nsh";
+import { cleanup, effect, keymap, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import {
   Button,
@@ -142,6 +142,24 @@ export function DirectoryOptions(props: {
   };
   const quiet = () => !!clone() || busy();
   const rowRefs = new Map<number, ViewRef>();
+  let box: InputRef | undefined;
+  let pointer: { x: number; y: number } | undefined;
+  // A new question starts the list over: its highlighted row (the top) comes into view.
+  effect(() => {
+    const asked = page().query;
+    queueMicrotask(() => {
+      if (untracked(() => page().query) !== asked) return;
+      rowRefs.get(selected())?.reveal({ vertical: "nearest", animated: false });
+    });
+  });
+  // Text set from a row, a crumb or a key: the box takes the keys back, the caret after the text.
+  effect(() => {
+    if (typed() === 0 || phone()) return;
+    queueMicrotask(() => {
+      box?.focus();
+      box?.setSelection(page().query.length);
+    });
+  });
   const move = (direction: "next" | "previous") => {
     if (quiet()) return;
     flow.update((state) =>
@@ -244,7 +262,11 @@ export function DirectoryOptions(props: {
           selected: active(),
         }}
         onPress={() => select(entry())}
-        onMouseEnter={() => {
+        onMouseMove={(event) => {
+          // A list that changes under a resting pointer keeps the keyboard's row.
+          const { x, y } = event.pagePosition;
+          if (pointer && pointer.x === x && pointer.y === y) return;
+          pointer = { x, y };
           if (!quiet() && !entry().disabled && !active())
             flow.update((state) => setActive(state, rowProps.index));
         }}
@@ -351,6 +373,9 @@ export function DirectoryOptions(props: {
         <Each of={[`${pageKey(page())}\0${typed()}`]}>
           {() => (
             <Input
+              ref={(node: InputRef) => {
+                box = node;
+              }}
               accessibilityLabel={props.title}
               value={page().query}
               placeholder={placeholder()}
