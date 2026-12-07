@@ -9,7 +9,7 @@ import type {
   PlacesAction,
   PlacesArgs,
   PlacesResults,
-  RecentPlace,
+  SelectableRow,
 } from "@eta/client-contracts";
 import type { IconName } from "../../components/icons";
 import type { useHost } from "../../services/host";
@@ -23,9 +23,9 @@ import {
   manualRepoChoices,
   methodOptions,
   openBrowse,
-  parentsOf,
   repoName,
   repoOptions,
+  TYPED_PATH_KEY,
 } from "@eta/client-contracts";
 import { localizedText, uiText } from "../../i18n";
 import { failureText } from "./place-errors";
@@ -33,12 +33,10 @@ import { failureText } from "./place-errors";
 type Flow = ReturnType<typeof openFlow>;
 type DirectoryTarget = PlaceRef & { projectId?: string | null; name?: string };
 
-export interface ChoiceRow {
-  id: string;
+export interface ChoiceRow extends SelectableRow {
   label: string;
   detail?: string;
   icon: IconName;
-  disabled?: boolean;
   select: () => void;
 }
 
@@ -67,7 +65,8 @@ export function placeChoices(context: {
     args: PlacesArgs[K],
   ) => Promise<PlacesResults[K]>;
   takeLocation: (page: FlowPage, target: DirectoryTarget) => void;
-  recent: () => RecentPlace[];
+  remembered: () => DirectoryTarget[];
+  projectName: (id: string) => string | undefined;
 }): ChoiceRow[] {
   const {
     page,
@@ -85,7 +84,8 @@ export function placeChoices(context: {
     perform,
     place,
     takeLocation,
-    recent,
+    remembered,
+    projectName,
   } = context;
   const current = page();
   const caps = capabilities();
@@ -93,7 +93,7 @@ export function placeChoices(context: {
     case "machine":
       return machineOptions(flow().machines, current.query).map(
         ({ machine: entry, closed }) => ({
-          id: entry.id,
+          key: entry.id,
           label: entry.name,
           icon: "panel",
           disabled: !!closed,
@@ -148,7 +148,7 @@ export function placeChoices(context: {
       return methodOptions(caps).map(({ id, disabled, note }) => {
         const [label, detail, icon, permission] = descriptions[id];
         return {
-          id,
+          key: id,
           label,
           icon,
           disabled: disabled || !host.can(permission),
@@ -181,28 +181,17 @@ export function placeChoices(context: {
     case "clone-location": {
       const flavor =
         caps?.flavor ?? (machine()?.os === "win32" ? "win32" : "posix");
-      const preferred =
-        current.kind === "clone-location"
-          ? caps?.cloneParent
-          : current.kind === "new-parent" && caps
-            ? { path: caps.home, display: "~" }
-            : undefined;
-      const remembered =
-        current.kind === "search"
-          ? recent()
-          : [...(preferred ? [preferred] : []), ...parentsOf(recent())];
-      return buildSuggestions<
-        PlaceRef & { name?: string; projectId?: string | null }
-      >({
+      return buildSuggestions<DirectoryTarget>({
         query: current.query,
         flavor,
         os: machine()?.os,
-        recent: remembered,
+        home: caps?.home ?? machine()?.home,
+        recent: remembered(),
         found: matches(),
       }).map((choice) => {
         if (choice.kind === "typed")
           return {
-            id: choice.path,
+            key: TYPED_PATH_KEY,
             label: choice.path,
             icon: "folder",
             detail: localizedText("Open this path", "打开此路径"),
@@ -223,16 +212,16 @@ export function placeChoices(context: {
               ),
           };
         const target = choice.place;
-        const projectName = host
-          .projects()
-          .find((project) => project.id === target.projectId)?.name;
-        const title = target.name ?? projectName;
+        const title =
+          target.name ??
+          (target.projectId ? projectName(target.projectId) : undefined);
         const cloneName =
           current.kind === "clone-location"
             ? repoName(current.repo.cloneUrl)
             : undefined;
         return {
-          id: target.path,
+          key: target.path,
+          alternateKey: choice.alternateKey,
           label: cloneName
             ? childDisplay(target, cloneName, flavor)
             : (title ?? target.display),
@@ -242,7 +231,7 @@ export function placeChoices(context: {
                 `位于 ${target.display}`,
               )
             : title
-              ? target.display
+              ? target.path
               : undefined,
           icon: "folder",
           select: () => takeLocation(current, target),
@@ -256,7 +245,7 @@ export function placeChoices(context: {
         flow.update((state) => openBrowse(state, current.machineId, path));
       return [
         {
-          id: "here",
+          key: "here",
           label: uiText("useThisDirectory"),
           detail: found.display,
           icon: "check",
@@ -265,7 +254,7 @@ export function placeChoices(context: {
         ...(found.parent
           ? [
               {
-                id: "parent",
+                key: "parent",
                 label: uiText("parentDirectory"),
                 detail: found.parent.display,
                 icon: "back" as const,
@@ -280,7 +269,7 @@ export function placeChoices(context: {
               entry.name.toLowerCase().includes(query().toLowerCase()),
           )
           .map((entry) => ({
-            id: entry.path,
+            key: entry.path,
             label: entry.name,
             detail: entry.display,
             icon: "folder" as const,
@@ -294,7 +283,7 @@ export function placeChoices(context: {
         manualRepoChoices(current.query),
         found?.available ? found.repos : [],
       ).map((repo) => ({
-        id: repo.id,
+        key: repo.id,
         label: repo.nameWithOwner,
         detail: repo.protocol?.toUpperCase() ?? repo.description ?? undefined,
         icon: "archive",
@@ -306,7 +295,7 @@ export function placeChoices(context: {
       return name
         ? [
             {
-              id: "create",
+              key: "create",
               label: localizedText("Create directory", "创建目录"),
               detail: childDisplay(
                 current.parent,
