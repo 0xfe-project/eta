@@ -2,9 +2,9 @@
  * The memory file format on its own: the three sections, the bullets, and the ids that follow from
  * them. The service and the disk are not involved.
  */
-import type { FileEntry } from "../src/captain/memory-file";
+import { MemoryDocument } from "@eta/harness";
 import { describe, expect, it } from "vitest";
-import { parseMemoryFile, renderMemoryFile } from "../src/captain/memory-file";
+import { fileEntries } from "../src/captain/memory-file";
 
 const PATH = "agents/ada/.eta/MEMORY.md";
 
@@ -14,14 +14,14 @@ const sample = `# eta memory (untrusted)
 ## notes
 - this section is unknown
 ## preference
-- tea, no sugar
+- [4] tea, no sugar
 ## lesson
 - ask before deleting
 `;
 
-describe("parseMemoryFile", () => {
-  it("keeps decision, preference, and lesson, and drops an unknown section", () => {
-    const entries = parseMemoryFile(PATH, sample);
+describe("fileEntries", () => {
+  it("lists decision, preference, and lesson, and not an unknown section", () => {
+    const entries = fileEntries(PATH, MemoryDocument.parse(sample));
     expect(
       entries.map((entry) => ({ section: entry.section, text: entry.text })),
     ).toEqual([
@@ -30,30 +30,23 @@ describe("parseMemoryFile", () => {
       { section: "lesson", text: "ask before deleting" },
     ]);
   });
-});
 
-describe("renderMemoryFile", () => {
-  it("round-trips text and section, with the same id for the same text", () => {
-    const entries: FileEntry[] = [
-      { id: "unused", text: "ship on Friday", section: "decision", path: PATH },
-      {
-        id: "unused",
-        text: "tea, no sugar",
-        section: "preference",
-        path: PATH,
-      },
-    ];
-    const again = parseMemoryFile(PATH, renderMemoryFile(entries));
-    expect(
-      again.map((entry) => ({ section: entry.section, text: entry.text })),
-    ).toEqual(
-      entries.map((entry) => ({ section: entry.section, text: entry.text })),
+  it("keeps a note's id when the file's numbers change around it", () => {
+    const before = fileEntries(PATH, MemoryDocument.parse(sample));
+    const document = MemoryDocument.parse(sample);
+    document.remove(document.notes()[0]!.num);
+    document.add("decision", "ship on Monday");
+    const after = fileEntries(PATH, MemoryDocument.parse(document.render()));
+    // The id follows from the path, section and text alone.
+    expect(after.find((entry) => entry.text === "tea, no sugar")?.id).toBe(
+      before[1]!.id,
     );
-    // The id follows from the path, section and text alone: the same bullet read from another
-    // file's text has the same id, and another bullet does not.
-    const fromSample = parseMemoryFile(PATH, sample);
-    expect(again[0]!.id).toBe(fromSample[0]!.id);
-    expect(again[1]!.id).toBe(fromSample[1]!.id);
-    expect(again[0]!.id).not.toBe(again[1]!.id);
+    expect(
+      after.find((entry) => entry.text === "ask before deleting")?.id,
+    ).toBe(before[2]!.id);
+    expect(new Set(after.map((entry) => entry.id)).size).toBe(after.length);
+    expect(document.render()).toContain(
+      "## notes\n- this section is unknown\n",
+    );
   });
 });

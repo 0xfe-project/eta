@@ -3,11 +3,11 @@ import type { AgentStore } from "../agents/store";
 import type { ConversationStore } from "../conversations/store";
 import type { ProjectStore } from "../projects/store";
 import type { MemorySection } from "./memory-file";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import process from "node:process";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { MemoryDocument, nodeMemoryFs, updateMemoryFile } from "@eta/harness";
 import { agentHome } from "../agents/store";
-import { parseMemoryFile, renderMemoryFile } from "./memory-file";
+import { fileEntries, fileEntry } from "./memory-file";
 
 export interface CaptainMemoryItem {
   id: string;
@@ -65,39 +65,42 @@ export class CaptainMemory {
     const item = all.find((entry) => entry.id === id);
     if (item === undefined) throw new Error("no such memory");
     if (item.path === null) throw new Error("memory service is not configured");
-    const entries = parseMemoryFile(
-      item.path,
-      await readFile(item.path, "utf8").catch(() => ""),
-    );
-    const kept = entries.filter((entry) => entry.id !== id);
-    if (kept.length === entries.length) throw new Error("no such memory");
-    const now = Date.now();
-    await this.#db.transaction(() => {
-      this.#db
-        .query(
-          `INSERT INTO captain_memory_archive
-             (id, agent_id, path, section, text, deleted_by, deleted_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET
-             agent_id = excluded.agent_id,
-             path = excluded.path,
-             section = excluded.section,
-             text = excluded.text,
-             deleted_by = excluded.deleted_by,
-             deleted_at = excluded.deleted_at,
-             restored_at = NULL`,
-        )
-        .run(
-          archiveId(agentId, id),
-          agentId,
-          item.path,
-          item.section ?? "lesson",
-          item.text,
-          actorAgentId,
-          now,
-        );
-    })();
-    await atomicWrite(item.path, renderMemoryFile(kept));
+    const path = item.path;
+    const removed = await updateMemoryFile(nodeMemoryFs(), path, (document) => {
+      const note = document
+        .notes()
+        .find((candidate) => fileEntry(path, candidate).id === id);
+      if (note === undefined) return false;
+      // Archived before the removal is written: if the write fails the note is
+      // in both places, never in neither.
+      this.#db.transaction(() => {
+        this.#db
+          .query(
+            `INSERT INTO captain_memory_archive
+               (id, agent_id, path, section, text, deleted_by, deleted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               agent_id = excluded.agent_id,
+               path = excluded.path,
+               section = excluded.section,
+               text = excluded.text,
+               deleted_by = excluded.deleted_by,
+               deleted_at = excluded.deleted_at,
+               restored_at = NULL`,
+          )
+          .run(
+            archiveId(agentId, id),
+            agentId,
+            path,
+            note.section,
+            note.text,
+            actorAgentId,
+            Date.now(),
+          );
+      })();
+      return document.remove(note.num);
+    });
+    if (!removed) throw new Error("no such memory");
   }
 
   async restore(agentId: string, id: string) {
@@ -111,28 +114,18 @@ export class CaptainMemory {
           text: string;
           restored_at: number | null;
         },
-        [string, string, string]
+        [string, string]
       >(
         `SELECT id, path, section, text, restored_at
            FROM captain_memory_archive
           WHERE id = ? AND agent_id = ?`,
       )
-      .get(archiveId(agentId, id), id, agentId);
+      .get(archiveId(agentId, id), agentId);
     if (row !== null) {
       if (row.restored_at !== null) return;
-      const entries = parseMemoryFile(
-        row.path,
-        await readFile(row.path, "utf8").catch(() => ""),
+      await updateMemoryFile(nodeMemoryFs(), row.path, (document) =>
+        document.add(row.section, row.text),
       );
-      entries.push({
-        id: row.id.includes(":")
-          ? row.id.slice(row.id.indexOf(":") + 1)
-          : row.id,
-        text: row.text,
-        section: row.section,
-        path: row.path,
-      });
-      await atomicWrite(row.path, renderMemoryFile(entries));
       this.#db
         .query(
           "UPDATE captain_memory_archive SET restored_at = ? WHERE id = ? AND agent_id = ?",
@@ -170,7 +163,7 @@ export class CaptainMemory {
     for (const [path, source] of paths) {
       const text = await readFile(path, "utf8").catch(() => undefined);
       if (text === undefined) continue;
-      for (const entry of parseMemoryFile(path, text))
+      for (const entry of fileEntries(path, MemoryDocument.parse(text)))
         items.push({
           id: entry.id,
           agentId,
@@ -216,16 +209,5 @@ export class CaptainMemory {
         section: row.section,
         deletedAt: row.deleted_at,
       }));
-  }
-}
-
-async function atomicWrite(path: string, content: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    await writeFile(temporary, content, "utf8");
-    await rename(temporary, path);
-  } finally {
-    await rm(temporary, { force: true });
   }
 }
