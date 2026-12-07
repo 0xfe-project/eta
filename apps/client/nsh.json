@@ -97,6 +97,7 @@
     "nsh-file-dialogs": {
       "github": "Fldicoahkiin/nsh-file-dialogs",
       "version": "^0.3.0"
-    }
+    },
+    "nsh-fonts": "0.2.0"
   }
 }
