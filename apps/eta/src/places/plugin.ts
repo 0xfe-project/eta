@@ -228,7 +228,7 @@ export function placesPlugin(deps: PlacesDeps, applied: () => void) {
           const limit = args.optionalInteger("limit");
           const found = await onMachine.ask(machine, {
             op: "search",
-            query: args.string("query"),
+            query: args.optionalString("query") ?? "",
             ...(limit === undefined ? {} : { limit }),
           });
           return { ...found, matches: withProjects(machine, found.matches) };
