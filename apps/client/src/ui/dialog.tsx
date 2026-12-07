@@ -143,6 +143,9 @@ export function Modal(props: {
   children?: JSX.Element;
   /** Return false to keep the modal open without starting its exit animation. */
   onBeforeClose?: () => boolean;
+  /** Escape and the system back go here first; return true when the modal stepped back instead
+   * of closing. The close button and the backdrop always close. */
+  onEscape?: () => boolean;
   onClose: () => void;
 }) {
   const color = colors();
@@ -170,7 +173,9 @@ export function Modal(props: {
     });
   };
   createDismissable({
-    onDismiss: close,
+    onDismiss: () => {
+      if (!props.onEscape?.()) close();
+    },
     enabled: () => props.dismissible !== false && !leaving(),
   });
   const insets = screenInsets();

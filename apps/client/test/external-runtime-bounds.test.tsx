@@ -181,7 +181,7 @@ test("NewConversation drops incompatible selections when switching directory mac
   expect(app.enabled("label:Start")).toBe(false);
 });
 
-test("NewConversation can go back and close via the header from folder creation", async () => {
+test("NewConversation goes back a page with Back and closes at once with the header's close", async () => {
   const app = await openPage("new-conv");
   await app.waitFor("text:studio");
   await app.press("text:studio");
@@ -190,10 +190,10 @@ test("NewConversation can go back and close via the header from folder creation"
   await app.waitFor("text:Where the new folder goes");
   expect(app.shows("text:Browse folders")).toBe(false);
 
-  await app.press("label:Close");
+  await app.press("label:Back");
   await app.waitFor("text:Browse folders");
-  await app.press("label:Close");
-  await app.waitFor("text:gpu-box");
+  await app.press("label:New folder");
+  await app.waitFor("text:Where the new folder goes");
   await app.press("label:Close");
   await app.waitUntil(() => !app.shows("label:Close"));
 });
@@ -206,6 +206,15 @@ test("NewConversation walks into a typed folder and chooses a folder inside it",
   await app.type("label:New conversation", "~/");
   await app.waitFor("text:Choose this folder");
   expect(app.texts().some((text) => text.startsWith("⏎ Choose"))).toBe(true);
+});
+
+test("NewConversation opens the new-folder pages when the box starts with new", async () => {
+  const app = await openPage("new-conv");
+  await app.waitFor("text:studio");
+  await app.press("text:studio");
+  await app.waitUntil(() => app.enabled("label:New folder"));
+  await app.type("label:New conversation", "new ");
+  await app.waitFor("text:Where the new folder goes");
 });
 
 test("InviteAgents disables cross-machine external agents with Only on <machine>", async () => {

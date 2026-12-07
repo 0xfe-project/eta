@@ -192,7 +192,12 @@ export function NewConversation(props: {
       modalFocus
       stepHeader
       blurBackdrop={props.layout === "desktop"}
-      onBeforeClose={() => !handleBack()}
+      onEscape={handleBack}
+      onBeforeClose={() => {
+        if (saving()) return false;
+        if (clone()) void cancelClone();
+        return true;
+      }}
       onClose={props.onClose}
       width={dialogWidth.lg}
       height={phone() ? phoneSheetHeight : dialogHeight}
@@ -287,37 +292,39 @@ export function NewConversation(props: {
           </SmoothScroll>
         )}
       </If>
-      <View
-        style={{
-          ...row,
-          height: phone() ? footerHeight.phone : footerHeight.desktop,
-          justifyContent: "flex-end",
-          gap: space[8],
-          paddingHorizontal: phone() ? space[16] : space[20],
-          borderTopWidth: 1,
-          borderColor: c().border,
-        }}
-      >
-        <Button
-          label={methodEntry() ? uiText("cancel") : uiText("back")}
-          tone="ghost"
-          size={control.sm}
-          disabled={busy() || saving() || cancelling()}
-          onPress={() => {
-            if (!handleBack()) props.onClose();
+      <If when={!methodEntry() || directory()}>
+        <View
+          style={{
+            ...row,
+            height: phone() ? footerHeight.phone : footerHeight.desktop,
+            justifyContent: "flex-end",
+            gap: space[8],
+            paddingHorizontal: phone() ? space[16] : space[20],
+            borderTopWidth: 1,
+            borderColor: c().border,
           }}
-        />
-        <If when={directory()}>
+        >
           <Button
-            label={localizedText("Start", "开始")}
-            tone="primary"
+            label={uiText("back")}
+            tone="ghost"
             size={control.sm}
-            disabled={!agents().length || !host.can("conversations.create")}
-            busy={saving()}
-            onPress={() => void start()}
+            disabled={busy() || saving() || cancelling()}
+            onPress={() => {
+              if (!handleBack()) props.onClose();
+            }}
           />
-        </If>
-      </View>
+          <If when={directory()}>
+            <Button
+              label={localizedText("Start", "开始")}
+              tone="primary"
+              size={control.sm}
+              disabled={!agents().length || !host.can("conversations.create")}
+              busy={saving()}
+              onPress={() => void start()}
+            />
+          </If>
+        </View>
+      </If>
     </Modal>
   );
 }
