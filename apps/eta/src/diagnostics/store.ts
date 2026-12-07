@@ -529,7 +529,12 @@ export class DiagnosticsStore {
           traceId: row.trace_id,
           agentId: typeof agentId === "string" ? agentId : null,
           title: typeof title === "string" && title !== "" ? title : null,
-          sessionId: String(attributes["gen_ai.conversation.id"] ?? ""),
+          // Runs written before the attribute was `session.id` have it under the older name.
+          sessionId: String(
+            attributes["session.id"] ??
+              attributes["gen_ai.conversation.id"] ??
+              "",
+          ),
           startedAt,
           endedAt,
           status:

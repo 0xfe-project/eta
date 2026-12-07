@@ -72,13 +72,16 @@ A disconnect or a refused call is ordinary, so neither is a problem; they are th
 `runTracer` is a session hook that listens to the session's own events, on eta's loop and on external runtimes alike. A run is one trace:
 
 ```text
-invoke_agent              gen_ai.agent.id, gen_ai.conversation.id, eta.runtime, eta.run.status, error.type
-├─ chat <model>           gen_ai.provider.name, gen_ai.usage.*, eta.stop_reason; one per attempt
+invoke_agent              gen_ai.agent.id, session.id, eta.runtime, eta.run.status, error.type
+├─ chat <model>           gen_ai.provider.name, gen_ai.usage.*, gen_ai.response.time_to_first_chunk,
+│                         eta.response.output_tokens_per_second, eta.stop_reason; one per attempt
 ├─ execute_tool <tool>    gen_ai.tool.name, gen_ai.tool.call.id, error.type, process.exit.code
 └─ compaction             eta.compaction.reason, eta.compaction.status
 ```
 
-Spans hold names, times, token counts and outcomes; not what was said, what a tool was given or what it answered. A failure is a kind (`unknown_tool`, `exit` with its status, `tool_error`, the model layer's code), never its words. A tool name that is not shaped like one is `unknown`, since the model writes it. A model call is timed from its request, so the wait for the first token counts; an attempt that was interrupted or retried is a failed span of its own.
+Spans hold names, times, token counts and outcomes; not what was said, what a tool was given or what it answered. A failure is a kind (`unknown_tool`, `exit` with its status, `tool_error`, the model layer's code), never its words. A tool name that is not shaped like one is `unknown`, since the model writes it. A model call is timed from its request, so the wait for the first token counts, and `gen_ai.response.time_to_first_chunk` is the seconds until the first frame of its answer (the first `message:update`, which is the first chunk on eta's loop and on external runtimes alike). The output rate is the output tokens over the time from that frame to the end. An attempt that was interrupted or retried is a failed span of its own.
+
+`session.id` is the session's id, which also names its directory under `sessions/`; it is on the run and on every entry about the run, with `gen_ai.agent.id`. Runs written under the attribute's older name, `gen_ai.conversation.id`, are read under either.
 
 A failed run is also an entry (`source: run`) with its trace id, which is how the panel and a collector go from a log line to the run.
 

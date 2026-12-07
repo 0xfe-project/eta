@@ -18,6 +18,9 @@ interface OpenSpan {
   name: string;
   startedAt: number;
   attributes: DiagnosticAttributes;
+  /** When a model call's answer began to arrive, and when its latest frame came. */
+  firstChunkAt?: number;
+  lastChunkAt?: number;
 }
 
 interface OpenRun {
@@ -58,7 +61,7 @@ const toolOf = (name: string): string =>
 
 const runAttributes = (meta: SessionMeta): DiagnosticAttributes => ({
   "gen_ai.operation.name": "invoke_agent",
-  "gen_ai.conversation.id": meta.id,
+  "session.id": meta.id,
   ...(meta.agentId === undefined ? {} : { "gen_ai.agent.id": meta.agentId }),
   ...(meta.runtime === undefined ? {} : { "eta.runtime": meta.runtime }),
   ...(meta.title === undefined ? {} : { "eta.session.title": meta.title }),
@@ -75,8 +78,10 @@ export function runTracer(
       const runs = new Map<string, OpenRun>();
       /** Whose run it is, on an entry about one. */
       const about: DiagnosticAttributes = {
-        session: meta.id,
-        ...(meta.agentId === undefined ? {} : { agent: meta.agentId }),
+        "session.id": meta.id,
+        ...(meta.agentId === undefined
+          ? {}
+          : { "gen_ai.agent.id": meta.agentId }),
       };
 
       const start = (runId: string, key: string, span: OpenSpan): void => {
@@ -120,6 +125,17 @@ export function runTracer(
           spanOf("model", "chat", now(), { "gen_ai.operation.name": "chat" }),
         );
       on("turn:start", ({ runId, turnId }) => ask(runId, turnId));
+      // The frames of an answer. Not `message:start` for the first: on eta's loop that is the
+      // stream opening, on an external runtime its first chunk.
+      on("message:update", ({ runId, turnId }) => {
+        const span = runs.get(runId)?.inside.get(`model:${turnId}`);
+        if (span === undefined) return;
+        span.lastChunkAt = now();
+        if (span.firstChunkAt !== undefined) return;
+        span.firstChunkAt = span.lastChunkAt;
+        span.attributes["gen_ai.response.time_to_first_chunk"] =
+          (span.firstChunkAt - span.startedAt) / 1000;
+      });
       // Each attempt is a span of its own; the wait between two is neither's.
       on("retry:scheduled", ({ runId, step }) =>
         end(runId, `model:${step}`, false),
@@ -133,6 +149,11 @@ export function runTracer(
         const key = `model:${turnId}`;
         const span = runs.get(runId)?.inside.get(key);
         if (span !== undefined) span.name = `chat ${message.model}`;
+        // From the first frame to the last: an external runtime ends the turn after its tools ran.
+        const streamed =
+          span?.firstChunkAt === undefined || span.lastChunkAt === undefined
+            ? 0
+            : (span.lastChunkAt - span.firstChunkAt) / 1000;
         const ok =
           message.stopReason !== "error" && message.stopReason !== "aborted";
         end(runId, key, ok, {
@@ -142,6 +163,12 @@ export function runTracer(
           "gen_ai.usage.output_tokens": usage.output,
           "gen_ai.usage.cache_read.input_tokens": usage.cacheRead,
           "gen_ai.usage.cache_creation.input_tokens": usage.cacheWrite,
+          ...(streamed > 0 && usage.output > 0
+            ? {
+                "eta.response.output_tokens_per_second":
+                  Math.round((usage.output / streamed) * 10) / 10,
+              }
+            : {}),
           "eta.stop_reason": message.stopReason,
           ...(ok ? {} : { "error.type": message.stopReason }),
         });
