@@ -172,8 +172,14 @@ export function DirectoryOptions(props: {
     );
     rowRefs.get(selected())?.reveal({ vertical: "nearest" });
   };
-  /** The highlighted row, once the list is the answer to what the box asks: a key acts on that. */
-  const settled = () => (stale() ? undefined : current());
+  /**
+   * The highlighted row a key acts on: any row once the list answers what the box asks, and
+   * before that only a row the client knows by itself.
+   */
+  const settled = () => {
+    const entry = current();
+    return stale() && !entry?.local ? undefined : entry;
+  };
   const run = (pick: (entry: ChoiceRow) => (() => void) | undefined) => {
     const entry = settled();
     if (quiet() || !entry || entry.disabled) return;

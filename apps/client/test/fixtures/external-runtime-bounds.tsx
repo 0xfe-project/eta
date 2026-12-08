@@ -466,7 +466,12 @@ function Fixture() {
       const raw = (args as { raw?: string } | undefined)?.raw ?? "";
       return { path: raw, display: raw, exists: true, directory: true } as T;
     }
-    if (target === "places" && action === "search") return { matches: [] } as T;
+    if (target === "places" && action === "search") {
+      // A search whose answer never comes: only what the client knows is there to choose.
+      if ((args as { query?: string } | undefined)?.query === "studio")
+        return new Promise<T>(() => {});
+      return { matches: [] } as T;
+    }
     if (target === "places" && action === "list") {
       const asked = (args as { path?: string } | undefined)?.path ?? "";
       // A folder whose list never comes: what a key does while the list is on its way.

@@ -48,6 +48,8 @@ export interface ChoiceRow {
   section?: string;
   /** Kept under the list, outside the part that scrolls: the ways that are always there. */
   docked?: boolean;
+  /** Known on the client from what is typed: it does not wait for the machine's answer. */
+  local?: boolean;
   /** What Enter does on this row, for the line under the list. */
   action: string;
   /** Enter, or a press on the row. */
@@ -478,6 +480,7 @@ export function placeChoices(context: {
               detail:
                 repo.protocol?.toUpperCase() ?? repo.description ?? undefined,
               icon: "download",
+              ...(repo.id.startsWith("manual:") ? { local: true } : {}),
               action: localizedText(
                 `Clone ${repo.nameWithOwner}`,
                 `克隆 ${repo.nameWithOwner}`,
@@ -527,7 +530,12 @@ export function placeChoices(context: {
           }).flatMap((choice) =>
             choice.kind === "typed"
               ? []
-              : [placeRow(id, choice.place, gitOf.get(choice.place.path))],
+              : [
+                  {
+                    ...placeRow(id, choice.place, gitOf.get(choice.place.path)),
+                    ...(choice.kind === "recent" ? { local: true } : {}),
+                  },
+                ],
           );
           const repo = isCloneable(asked.words)
             ? manualRepoChoices(asked.words)[0]
@@ -544,6 +552,7 @@ export function placeChoices(context: {
                     ),
                     detail: "GitHub",
                     icon: "download" as const,
+                    local: true,
                     action: localizedText(
                       `Clone ${repo.nameWithOwner}`,
                       `克隆 ${repo.nameWithOwner}`,
