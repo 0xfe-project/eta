@@ -1,15 +1,16 @@
-import type { FlowPage } from "@eta/client-contracts";
+import type { InputRef, ViewRef } from "nsh";
 import type { Layout } from "../../components";
+import type { ChoiceRow } from "./place-choices";
 import type { usePlaceFlow } from "./use-place-flow";
 import {
+  cloneStanding,
   moveActive,
-  openBrowse,
   pageKey,
   setActive,
   setQuery,
-  setShowHidden,
+  walkInto,
 } from "@eta/client-contracts";
-import { cleanup, effect, keymap, signal, View } from "nsh";
+import { cleanup, effect, keymap, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import {
   Button,
@@ -20,17 +21,29 @@ import {
   Label,
   ListSkeleton,
   row,
+  SmoothScroll,
   textFaces,
 } from "../../components";
+import { DownloadProgressBar } from "../../components/download-progress";
 import { EmptyState } from "../../components/empty-state";
 import { shownWhile } from "../../components/pending";
 import { Spinner } from "../../components/spinner";
-import { control, icon, opacity, space } from "../../components/tokens";
+import { border, control, icon, opacity, space } from "../../components/tokens";
 import { localizedText, uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { Callout } from "../../ui";
+import { failureText } from "./place-errors";
 
 /** A place to choose: a finger's row on phones, a list row elsewhere. */
 const optionRowHeight = { phone: 56, desktop: 28 } as const;
+/** How much of a row its name may take; the rest is for the folder it is in. */
+const nameShare = "70%";
+/** The longest "where it is" a row shows before it drops the start of it. */
+const detailLength = { phone: 40, desktop: 36 } as const;
+
+function shortened(text: string, most: number) {
+  return text.length > most ? `…${text.slice(text.length - most + 1)}` : text;
+}
 
 export function DirectoryOptions(props: {
   picker: ReturnType<typeof usePlaceFlow>;
@@ -50,19 +63,29 @@ export function DirectoryOptions(props: {
     select,
     rows,
     kind,
+    mode,
     page,
     error,
-    machineName,
+    flavor,
     listing,
-    machineId,
-    query,
+    machineName,
+    machines,
     loading,
+    partial,
     cloneProgress,
     cancelling,
     cancelClone,
+    typed,
+    stale,
+    capped,
   } = props.picker;
+  // While a clone runs, its progress takes the list's place.
+  const listed = () =>
+    cloneProgress() ? [] : rows().filter((entry) => !entry.docked);
+  const docked = () => rows().filter((entry) => entry.docked);
+  const current = () => rows()[selected()];
   const refreshingShown = shownWhile(
-    () => (loading() || busy()) && rows().length > 0,
+    () => (loading() || busy()) && listed().length > 0,
   );
   const cloneSlow = signal(false);
   effect(() => {
@@ -80,359 +103,627 @@ export function DirectoryOptions(props: {
     switch (kind()) {
       case "machine":
         return localizedText("Search machines", "搜索机器");
-      case "browse":
-        return localizedText("Filter directories", "筛选目录");
-      case "github":
-        return localizedText(
-          "Search repositories or paste a URL",
-          "搜索仓库或粘贴 URL",
-        );
       case "clone-location":
-      case "new-parent":
         return localizedText(
-          "Search for a parent directory or enter a path",
-          "搜索上级目录或输入路径",
+          "Type the path of the folder to clone into",
+          "输入要克隆到的文件夹路径",
         );
-      case "new-name":
-        return localizedText("Name the directory", "输入目录名称");
       default:
         return localizedText(
-          "Search directories or enter a path",
-          "搜索目录或输入路径",
+          "Search folders, type a path, or gh to clone",
+          "搜索文件夹、输入路径，或输入 gh 克隆",
         );
     }
   };
-
   const waiting = () =>
     localizedText("Waiting for the machine…", "正在等待机器响应…");
-  /** What an empty step says: what it lists, and the search that found none. */
+  /** What an empty list says: what it lists, and the search that found none. */
   const nothing = () => {
-    const words = query().trim();
-    if (kind() === "machine")
-      return words
-        ? localizedText(
-            `No machines match “${words}”`,
-            `没有匹配「${words}」的机器`,
-          )
-        : localizedText("No machines yet", "还没有机器");
-    if (kind() === "browse")
-      return words
-        ? localizedText(
-            `No folders match “${words}”`,
-            `没有匹配「${words}」的目录`,
-          )
-        : localizedText("No folders in here", "这个目录里没有子目录");
-    return words
-      ? localizedText(
-          `No directories match “${words}”`,
-          `没有匹配「${words}」的目录`,
-        )
-      : localizedText(
-          "No recent places yet. Search, or enter a path.",
-          "还没有最近用过的位置。搜索或输入路径。",
+    const asked = mode();
+    if (kind() === "machine") return localizedText("No machines", "没有机器");
+    switch (asked?.kind) {
+      case "name":
+        return localizedText(
+          `No folders match “${asked.words}”`,
+          `没有匹配「${asked.words}」的文件夹`,
         );
+      case "github":
+        return asked.words
+          ? localizedText(
+              `No repository matches “${asked.words}”. Paste its URL or type owner/repo.`,
+              `没有找到「${asked.words}」。可以粘贴仓库网址，或输入 owner/repo。`,
+            )
+          : localizedText(
+              "Paste a GitHub URL or type owner/repo.",
+              "粘贴 GitHub 网址，或输入 owner/repo。",
+            );
+      case "machine":
+        return localizedText("No machines match", "没有匹配的机器");
+      case "start":
+        return localizedText(
+          "Nothing used yet. Search, or type a path.",
+          "还没有用过的文件夹。搜索，或输入路径。",
+        );
+      default:
+        return localizedText("No folders here", "这里没有文件夹");
+    }
+  };
+  /** Why the list may not be all there is, when it may not. */
+  const notice = () => {
+    if (!partial() || cloneProgress()) return undefined;
+    switch (mode()?.kind) {
+      case "path":
+        return listed().length > 0
+          ? localizedText(
+              "Only the first folders are listed. Type to narrow them.",
+              "只列出了前面的文件夹，输入名字可以缩小范围。",
+            )
+          : undefined;
+      case "name":
+        return capped()
+          ? localizedText(
+              "Showing the best matches. Type more to narrow them.",
+              "只显示最接近的结果，多输入几个字可以缩小范围。",
+            )
+          : localizedText(
+              "This machine has more folders than were looked through. Type a path when one is missing.",
+              "这台机器的文件夹很多，没有全部找遍。找不到时可以输入路径。",
+            );
+      default:
+        return undefined;
+    }
+  };
+  const quiet = () => !!clone() || busy();
+  /** The three steps of a clone, as its progress names them. */
+  const cloneSteps = () => [
+    localizedText("Connect", "连接"),
+    localizedText("Download", "下载文件"),
+    localizedText("Unpack", "整理文件"),
+  ];
+  /** The repository being cloned, by the name its page has. */
+  const cloning = () => {
+    const current = page();
+    return current.kind === "clone-location"
+      ? current.repo.nameWithOwner
+      : undefined;
+  };
+  // By the row's id: a row keeps its view while the rows above it come and go.
+  const rowRefs = new Map<string, ViewRef>();
+  const revealed = () => rowRefs.get(current()?.id ?? "");
+  let box: InputRef | undefined;
+  let pointer: { x: number; y: number } | undefined;
+  // A new question starts the list over: its highlighted row (the top) comes into view.
+  effect(() => {
+    const asked = page().query;
+    queueMicrotask(() => {
+      if (untracked(() => page().query) !== asked) return;
+      revealed()?.reveal({ vertical: "nearest", animated: false });
+    });
+  });
+  // Text set from a row, a crumb or a key: the box takes the keys back, the caret after the text.
+  effect(() => {
+    if (typed() === 0 || phone()) return;
+    queueMicrotask(() => {
+      box?.focus();
+      box?.setSelection(page().query.length);
+    });
+  });
+  const move = (direction: "next" | "previous") => {
+    if (quiet()) return;
+    flow.update((state) =>
+      moveActive(setActive(state, selected()), options(), direction),
+    );
+    revealed()?.reveal({ vertical: "nearest" });
+  };
+  /**
+   * The highlighted row a key acts on: any row once the list answers what the box asks, and
+   * before that only a row the client knows by itself.
+   */
+  const settled = () => {
+    const entry = current();
+    return stale() && !entry?.local ? undefined : entry;
+  };
+  const run = (pick: (entry: ChoiceRow) => (() => void) | undefined) => {
+    const entry = settled();
+    if (quiet() || !entry || entry.disabled) return;
+    const act = pick(entry);
+    if (!act) return;
+    error.set(undefined);
+    act();
   };
   // The bindings leave with these rows, so Enter can edit the conversation name on the members step.
-  const move = (direction: "next" | "previous") => {
-    if (!busy() && !clone())
-      flow.update((state) =>
-        moveActive(setActive(state, selected()), options(), direction),
-      );
-  };
   keymap.bind(
     { down: () => move("next"), up: () => move("previous") },
     { when: "always", repeat: true },
   );
-  keymap.bind("enter", () => select(rows()[selected()]), { when: "always" });
-  return (
-    <>
-      <If when={kind() !== "method"}>
-        <View
-          style={{
-            ...row,
-            marginHorizontal: space[16],
-            marginTop: space[16],
-            marginBottom: space[8],
-            paddingLeft: space[12],
-            borderWidth: 1,
-            borderColor: c().ink,
-          }}
-        >
-          <Icon name="search" size={icon.md} />
-          <Each of={[pageKey(page())]}>
-            {() => (
-              <Input
-                accessibilityLabel={props.title}
-                value={page().query}
-                placeholder={placeholder()}
-                autoFocus={!phone()}
-                submitBehavior="submit"
-                onSubmit={() => select(rows()[selected()])}
-                onChange={({ value }) => {
-                  error.set(undefined);
-                  flow.update((state) => setQuery(state, value));
-                }}
-                style={{
-                  ...grow,
-                  height: phone() ? control.touch : control.lg,
-                  paddingHorizontal: space[8],
-                  color: c().ink,
-                  placeholderColor: c().muted,
-                  fontSize: type("body").size,
-                }}
-              />
-            )}
-          </Each>
-          <If when={refreshingShown()}>
-            <View style={{ paddingRight: space[8] }}>
-              <Spinner size={icon.sm} tone="muted" />
-            </View>
-          </If>
-        </View>
-      </If>
-      <If when={kind() === "method"}>
-        <View
-          style={{
-            ...row,
-            gap: space[8],
-            minHeight: phone() ? space[32] : space[24],
-            marginTop: phone() ? space[12] : 0,
-            paddingHorizontal: space[16],
-            borderBottomWidth: phone() ? 0 : 1,
-            borderColor: c().border,
-          }}
-        >
-          <If when={phone()}>
-            <Icon name="monitor" size={icon.md} />
-          </If>
-          <Label variant="small">{machineName()}</Label>
-        </View>
-        <If
-          when={!phone()}
-          else={
-            <Label
-              tone="muted"
-              style={{
-                paddingHorizontal: space[16],
-                paddingTop: space[4],
-                paddingBottom: space[8],
-              }}
-            >
-              {localizedText(
-                "How do you want to add it?",
-                "你想怎样添加目录？",
-              )}
-            </Label>
+  keymap.bind("enter", () => select(settled()), { when: "always" });
+  keymap.bind("mod+enter", () => run((entry) => entry.choose ?? entry.select), {
+    when: "always",
+  });
+  keymap.bind("tab", () => run((entry) => entry.walk), { when: "always" });
+  keymap.bind(
+    "shift+tab",
+    () => {
+      const asked = mode();
+      if (stale()) return;
+      if (asked?.kind === "path") {
+        const up = listing()?.parent;
+        if (up)
+          props.picker.type(walkInto(up.display, flavor()), listing()?.path);
+        return;
+      }
+      run((entry) => entry.reveal);
+    },
+    { when: "always" },
+  );
+  const walking = () => mode()?.kind === "path";
+  const multiple = () => machines().length > 1;
+  const strip = () => {
+    const entry = current();
+    if (cloneProgress() || !entry || entry.disabled) return "";
+    // A key does nothing until the list answers the box: the line says so instead.
+    if (!settled()) return waiting();
+    return `⏎ ${entry.action}`;
+  };
+  const hints = () => {
+    const entry = current();
+    if (phone() || !entry) return "";
+    const parts = [
+      entry.choose
+        ? localizedText(
+            `${keymap.label("mod+enter")} Choose`,
+            `${keymap.label("mod+enter")} 选择`,
+          )
+        : "",
+      entry.walk ? localizedText("Tab Open", "Tab 打开") : "",
+      walking()
+        ? localizedText("⇧Tab Up", "⇧Tab 上一级")
+        : entry.reveal
+          ? localizedText("⇧Tab Its folder", "⇧Tab 上级文件夹")
+          : "",
+    ];
+    return parts.filter(Boolean).join(" · ");
+  };
+  const crumbText = (index: number) => {
+    const crumbs = listing()?.crumbs ?? [];
+    const separator = flavor() === "win32" ? "\\" : "/";
+    const names = crumbs.slice(0, index + 1).map((crumb) => crumb.name);
+    const [first = "", ...rest] = names;
+    const head = /[\\/]$/.test(first) ? first : `${first}${separator}`;
+    return `${head}${rest.map((name) => `${name}${separator}`).join("")}`;
+  };
+
+  const Row = (rowProps: { entry: ChoiceRow; index: number }) => {
+    const entry = () => rowProps.entry;
+    const active = () => selected() === rowProps.index;
+    const trailing = () =>
+      entry().choose
+        ? {
+            label: localizedText("Choose", "选择"),
+            press: entry().choose!,
           }
+        : entry().reveal
+          ? {
+              label: localizedText(
+                "Show the folder it is in",
+                "显示上级文件夹",
+              ),
+              press: entry().reveal!,
+              icon: true,
+            }
+          : undefined;
+    return (
+      <View
+        ref={(node: ViewRef) => rowRefs.set(entry().id, node)}
+        role="button"
+        accessibilityLabel={entry().label}
+        accessibilityState={{
+          disabled: !!entry().disabled || quiet(),
+          selected: active(),
+        }}
+        onPress={() => select(entry())}
+        onMouseMove={(event) => {
+          // A list that changes under a resting pointer keeps the keyboard's row.
+          const { x, y } = event.pagePosition;
+          if (pointer && pointer.x === x && pointer.y === y) return;
+          pointer = { x, y };
+          if (!quiet() && !entry().disabled && !active())
+            flow.update((state) => setActive(state, rowProps.index));
+        }}
+        focusVisibleStyle={focusRing(c(), "inset")}
+        style={{
+          ...row,
+          minHeight: phone() ? optionRowHeight.phone : optionRowHeight.desktop,
+          paddingLeft: space[16],
+          // The row's own control stays clear of the list's scrollbar.
+          paddingRight: trailing() ? space[12] : space[16],
+          gap: space[8],
+          borderLeftWidth: border.thick,
+          borderColor: active() ? c().ink : "transparent",
+          backgroundColor: active() ? c().selected : undefined,
+          cursor: entry().disabled ? "default" : "pointer",
+          opacity: entry().disabled ? opacity.disabled : 1,
+        }}
+      >
+        <If when={phone() || entry().docked}>
+          <Icon name={entry().icon} size={icon.md} tone="muted" />
+        </If>
+        <View
+          style={{
+            ...grow,
+            flexDirection: phone() ? "column" : "row",
+            alignItems: phone() ? "stretch" : "center",
+            gap: phone() ? 0 : space[8],
+          }}
         >
           <View
             style={{
-              height: space[40],
-              justifyContent: "center",
-              paddingHorizontal: space[16],
-              borderBottomWidth: 1,
-              borderColor: c().border,
+              ...row,
+              gap: space[8],
+              flexShrink: 0,
+              maxWidth: nameShare,
             }}
           >
-            <Label tone="muted">
-              {localizedText(
-                "How do you want to add it?",
-                "你想怎样添加目录？",
+            <Label variant={entry().docked ? "small" : "body"} lines={1}>
+              {entry().label}
+            </Label>
+            <If when={entry().git}>
+              <Icon
+                name="branch"
+                size={icon.sm}
+                tone="faint"
+                accessibilityLabel={localizedText("Repository", "仓库")}
+              />
+            </If>
+            <If when={entry().project}>
+              <Label variant="caption" tone="blue" lines={1}>
+                {entry().project}
+              </Label>
+            </If>
+          </View>
+          <If when={entry().detail && !(phone() && entry().docked)}>
+            <Label
+              tone="muted"
+              variant="small"
+              lines={1}
+              style={{ flexShrink: 1, marginLeft: phone() ? 0 : "auto" }}
+            >
+              {shortened(
+                entry().detail ?? "",
+                phone() ? detailLength.phone : detailLength.desktop,
               )}
             </Label>
-          </View>
+          </If>
+        </View>
+        <If when={trailing()}>
+          {(action) => (
+            <Button
+              label={action().label}
+              iconOnly={!!action().icon}
+              icon={action().icon ? "right" : undefined}
+              tone="ghost"
+              size={phone() ? control.touch : control.sm}
+              labelVariant="small"
+              disabled={quiet()}
+              onPress={() => {
+                error.set(undefined);
+                action().press();
+              }}
+            />
+          )}
         </If>
-      </If>
-      <If when={kind() === "browse" && listing()}>
+      </View>
+    );
+  };
+
+  return (
+    <View style={{ ...grow }}>
+      <View
+        style={{
+          ...row,
+          height: phone() ? control.touch + space[4] : space[40],
+          flexShrink: 0,
+          paddingLeft: space[16],
+          paddingRight: space[8],
+          gap: space[8],
+          borderBottomWidth: 1,
+          borderColor: c().border,
+        }}
+      >
+        <Icon name="search" size={icon.md} tone="muted" />
+        <Each of={[`${pageKey(page())}\0${typed()}`]}>
+          {() => (
+            <Input
+              ref={(node: InputRef) => {
+                box = node;
+              }}
+              accessibilityLabel={props.title}
+              value={page().query}
+              placeholder={placeholder()}
+              autoFocus={!phone()}
+              autoCapitalize="none"
+              autoCorrect={false}
+              submitBehavior="submit"
+              onSubmit={() => select(settled())}
+              onChange={({ value }) => {
+                error.set(undefined);
+                flow.update((state) => setQuery(state, value));
+              }}
+              style={{
+                ...grow,
+                height: phone() ? control.touch : control.lg,
+                color: c().ink,
+                placeholderColor: c().muted,
+                fontSize: type("body").size,
+              }}
+            />
+          )}
+        </Each>
+        <If when={refreshingShown()}>
+          <Spinner size={icon.sm} tone="muted" />
+        </If>
+        <If when={walking() ? listing()?.parent : undefined}>
+          {(up) => (
+            <Button
+              label={localizedText("Up one level", "上一级")}
+              icon="arrowUp"
+              iconOnly
+              tone="ghost"
+              size={phone() ? control.touch : control.sm}
+              tooltip={localizedText("Up one level (⇧Tab)", "上一级（⇧Tab）")}
+              onPress={() =>
+                props.picker.type(
+                  walkInto(up().display, flavor()),
+                  listing()?.path,
+                )
+              }
+            />
+          )}
+        </If>
+        <If when={page().query}>
+          <Button
+            label={localizedText("Clear", "清空")}
+            icon="close"
+            iconOnly
+            tone="ghost"
+            size={phone() ? control.touch : control.sm}
+            tooltip={localizedText("Clear (Esc)", "清空（Esc）")}
+            onPress={() => {
+              error.set(undefined);
+              props.picker.type("");
+            }}
+          />
+        </If>
+        <If when={kind() === "search" && multiple()}>
+          <Button
+            label={machineName()}
+            tone="ghost"
+            size={control.sm}
+            labelVariant="small"
+            labelTone="muted"
+            tooltip={localizedText("Switch machine (@)", "换机器（@）")}
+            onPress={() => props.picker.type("@")}
+          />
+        </If>
+      </View>
+      <If when={walking() && listing() && !cloneProgress()}>
         <View
           style={{
             ...row,
-            paddingHorizontal: space[16],
-            gap: space[4],
+            flexShrink: 0,
             flexWrap: "wrap",
+            paddingHorizontal: space[12],
+            minHeight: phone() ? control.touch : control.md,
+            borderBottomWidth: 1,
+            borderColor: c().border,
           }}
         >
           <Each of={listing()?.crumbs ?? []} key={(crumb) => crumb.path}>
-            {(crumb) => (
-              <Button
-                label={crumb().name}
-                tone="ghost"
-                onPress={() =>
-                  flow.update((state) =>
-                    openBrowse(state, machineId()!, crumb().path),
-                  )
-                }
-              />
+            {(crumb, index) => (
+              <View style={row}>
+                <If
+                  when={
+                    index() > 0 &&
+                    !/[\\/]$/.test(listing()?.crumbs[index() - 1]?.name ?? "")
+                  }
+                >
+                  <Label variant="small" tone="faint">
+                    {flavor() === "win32" ? "\\" : "/"}
+                  </Label>
+                </If>
+                <Button
+                  label={crumb().name}
+                  tone="ghost"
+                  size={phone() ? control.touch : control.sm}
+                  labelVariant="small"
+                  labelTone={
+                    index() === (listing()?.crumbs.length ?? 0) - 1
+                      ? "ink"
+                      : "muted"
+                  }
+                  onPress={() => props.picker.type(crumbText(index()))}
+                />
+              </View>
             )}
           </Each>
-          <Button
-            label={localizedText("Hidden folders", "隐藏文件夹")}
-            selected={
-              (page() as Extract<FlowPage, { kind: "browse" }>).showHidden
-            }
-            onPress={() => {
-              const current = page();
-              if (current.kind === "browse")
-                flow.update((state) =>
-                  setShowHidden(state, !current.showHidden),
-                );
-            }}
-          />
         </View>
       </If>
-      <If
-        when={kind() === "search" && query() && !loading() && rows().length > 0}
-      >
-        <Label
-          tracking="caps"
-          variant="caption"
-          tone="muted"
+      <If when={error()}>
+        {(failure) => (
+          <Callout
+            tone="danger"
+            inline
+            title={failureText(failure())}
+            description={
+              failure().detail && failure().code !== "other"
+                ? failure().detail
+                : undefined
+            }
+            style={{
+              flexShrink: 0,
+              paddingHorizontal: space[16],
+              paddingTop: space[8],
+            }}
+          />
+        )}
+      </If>
+      <SmoothScroll style={grow}>
+        <Each of={listed()} key={(entry) => entry.id}>
+          {(entry, index) => (
+            <View>
+              <If when={entry().section}>
+                <Label
+                  variant="caption"
+                  tone="faint"
+                  style={{
+                    paddingHorizontal: space[16],
+                    paddingTop: index() === 0 ? space[8] : space[12],
+                    paddingBottom: space[4],
+                  }}
+                >
+                  {entry().section}
+                </Label>
+              </If>
+              <Row entry={entry()} index={index()} />
+            </View>
+          )}
+        </Each>
+        <If when={(loading() || busy()) && listed().length === 0}>
+          <ListSkeleton
+            label={waiting()}
+            style={{ paddingHorizontal: space[16] }}
+          />
+        </If>
+        <If
+          when={
+            listed().length === 0 &&
+            !loading() &&
+            !busy() &&
+            !error() &&
+            !cloneProgress()
+          }
+        >
+          <EmptyState
+            size="row"
+            status="empty"
+            loading={waiting()}
+            error={null}
+            empty={{ title: nothing() }}
+            announce={!!page().query}
+            style={{ paddingHorizontal: space[16], paddingVertical: space[12] }}
+          />
+        </If>
+        <If when={notice()}>
+          {(text) => (
+            <Label
+              variant="small"
+              tone="faint"
+              style={{
+                paddingHorizontal: space[16],
+                paddingVertical: space[8],
+              }}
+            >
+              {text()}
+            </Label>
+          )}
+        </If>
+        <If when={cloneProgress()}>
+          {(active) => (
+            <View style={{ padding: space[16], gap: space[8] }}>
+              <Label variant="small" tone="muted">
+                {localizedText(
+                  `Cloning ${cloning() ?? active().repo} to`,
+                  `正在把 ${cloning() ?? active().repo} 克隆到`,
+                )}
+              </Label>
+              <Label>{active().target.display}</Label>
+              <DownloadProgressBar
+                value={cloneStanding(active().progress).overall}
+                monochrome
+              />
+              <View style={{ ...row, gap: space[16] }}>
+                <Each of={cloneSteps()}>
+                  {(step, index) => {
+                    const standing = () => cloneStanding(active().progress);
+                    const running = () => standing().step === index();
+                    return (
+                      <Label
+                        variant="caption"
+                        tone={
+                          running()
+                            ? "ink"
+                            : standing().step > index()
+                              ? "green"
+                              : "faint"
+                        }
+                      >
+                        {running() && standing().percent !== null
+                          ? `${step()} ${standing().percent}%`
+                          : step()}
+                      </Label>
+                    );
+                  }}
+                </Each>
+              </View>
+              <If when={cloneSlow()}>
+                <Label variant="small" tone="warningInk">
+                  {uiText("takingLongerThanUsual")}
+                </Label>
+              </If>
+              <Button
+                label={localizedText("Cancel clone", "取消克隆")}
+                size={phone() ? control.touch : undefined}
+                disabled={cancelling() || !host.can("places.cancelClone")}
+                onPress={() => void cancelClone()}
+              />
+            </View>
+          )}
+        </If>
+      </SmoothScroll>
+      <If when={docked().length > 0}>
+        <View
           style={{
-            paddingHorizontal: space[16],
-            // 16pt below the field, whose own margin gives the first 8.
-            paddingTop: space[8],
-            paddingBottom: space[8],
-            borderBottomWidth: phone() ? 0 : 1,
+            flexShrink: 0,
+            flexDirection: phone() ? "row" : "column",
+            paddingVertical: phone() ? 0 : space[4],
+            borderTopWidth: 1,
             borderColor: c().border,
           }}
         >
-          {localizedText(
-            `${rows().length} ${rows().length === 1 ? "MATCH" : "MATCHES"} ON ${machineName().toUpperCase()}`,
-            `${machineName()} 上的 ${rows().length} 个匹配项`,
-          )}
-        </Label>
-      </If>
-      <Each of={rows()} key={(entry) => entry.id}>
-        {(entry, index) => (
-          <View
-            role="button"
-            accessibilityLabel={entry().label}
-            accessibilityState={{
-              disabled: !!entry().disabled || busy() || !!clone(),
-              selected: selected() === index(),
-            }}
-            onPress={() => select(entry())}
-            focusVisibleStyle={focusRing(c(), "inset")}
-            hoverStyle={{ backgroundColor: c().selected }}
-            style={{
-              ...row,
-              minHeight: phone()
-                ? optionRowHeight.phone
-                : optionRowHeight.desktop,
-              marginHorizontal: phone() ? space[16] : 0,
-              paddingHorizontal: phone() ? space[4] : space[16],
-              gap: phone() ? space[12] : space[8],
-              borderTopWidth: phone() && index() === 0 ? 1 : 0,
-              borderBottomWidth: phone() ? 1 : 0,
-              borderColor: c().border,
-              backgroundColor:
-                selected() === index() ? c().selected : c().canvas,
-              cursor: entry().disabled ? "default" : "pointer",
-              opacity: entry().disabled ? opacity.disabled : 1,
-            }}
-          >
-            <If when={phone()}>
-              <Icon name={entry().icon} size={icon.md} />
-            </If>
-            <View
-              style={{
-                ...grow,
-                flexDirection: phone() ? "column" : "row",
-                alignItems: phone() ? "stretch" : "center",
-                justifyContent: "space-between",
-                gap: phone() ? 0 : space[8],
-              }}
-            >
-              <Label
-                variant="small"
-                lines={1}
-                style={phone() ? undefined : { flexShrink: 1 }}
-              >
-                {entry().label}
-              </Label>
-              <If when={entry().detail}>
-                <Label
-                  tone="muted"
-                  variant="small"
-                  lines={1}
-                  style={phone() ? undefined : { flexShrink: 1 }}
-                >
-                  {entry().detail}
-                </Label>
-              </If>
-            </View>
-            <If when={phone()}>
-              <View style={{ opacity: opacity.disabled }}>
-                <Icon name="right" size={icon.md} />
+          <Each of={docked()} key={(entry) => entry.id}>
+            {(entry) => (
+              <View style={phone() ? grow : undefined}>
+                <Row
+                  entry={entry()}
+                  index={rows().findIndex((row) => row.id === entry().id)}
+                />
               </View>
-            </If>
-          </View>
-        )}
-      </Each>
-      <If when={(loading() || busy()) && rows().length === 0}>
-        <ListSkeleton
-          label={localizedText("Waiting for the machine…", "正在等待机器响应…")}
-          style={{ paddingHorizontal: space[8] }}
-        />
+            )}
+          </Each>
+        </View>
       </If>
-      <If when={rows().length > 0 && (loading() || busy())}>
-        <Label tone="muted" style={{ padding: space[16] }}>
-          {waiting()}
-        </Label>
-      </If>
-      <If
-        when={
-          rows().length === 0 &&
-          !error() &&
-          kind() !== "github" &&
-          kind() !== "new-name"
-        }
-      >
-        <EmptyState
-          size="row"
-          status={loading() || busy() ? "loading" : "empty"}
-          loading={waiting()}
-          error={null}
-          empty={{ title: nothing() }}
-          announce={!!query()}
-          style={{ padding: space[16] }}
-        />
-      </If>
-      <If when={kind() === "github" && rows().length === 0 && !loading()}>
-        <Label tone="muted" style={{ padding: space[16] }}>
-          {localizedText(
-            "Paste a Git URL or enter owner/repo.",
-            "粘贴 Git URL 或输入 owner/repo。",
-          )}
-        </Label>
-      </If>
-      <If when={cloneProgress()}>
-        {(active) => (
-          <View style={{ padding: space[16], gap: space[8] }}>
-            <Label>
-              {localizedText(
-                `Cloning ${active().repo}…`,
-                `正在克隆 ${active().repo}…`,
-              )}
+      <If when={strip()}>
+        <View
+          style={{
+            ...row,
+            flexShrink: 0,
+            minHeight: control.md,
+            paddingHorizontal: space[16],
+            gap: space[12],
+            borderTopWidth: 1,
+            borderColor: c().border,
+          }}
+        >
+          <Label variant="small" tone="muted" lines={2} style={grow}>
+            {strip()}
+          </Label>
+          <If when={hints()}>
+            <Label variant="caption" tone="faint" lines={1}>
+              {hints()}
             </Label>
-            <Label tone="muted">
-              {active().progress
-                ? `${active().progress?.phase}${active().progress?.percent == null ? "" : ` ${active().progress?.percent}%`}`
-                : active().target.display}
-            </Label>
-            <If when={cloneSlow()}>
-              <Label variant="small" tone="warningInk">
-                {uiText("takingLongerThanUsual")}
-              </Label>
-            </If>
-            <Button
-              label={localizedText("Cancel clone", "取消克隆")}
-              disabled={cancelling() || !host.can("places.cancelClone")}
-              onPress={() => void cancelClone()}
-            />
-          </View>
-        )}
+          </If>
+        </View>
       </If>
-    </>
+    </View>
   );
 }

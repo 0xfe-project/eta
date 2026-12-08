@@ -1,3 +1,4 @@
+import { WireError } from "@eta/client-contracts/wire";
 import type {
   AgentRuntimeInfo,
   AgentView,
@@ -6,6 +7,7 @@ import type {
   ConversationSummary,
   MachineView,
   PlaceCapabilities,
+  PlaceListing,
   ProjectView,
   ProvidersView,
   TaskRunView,
@@ -465,9 +467,51 @@ function Fixture() {
       const raw = (args as { raw?: string } | undefined)?.raw ?? "";
       return { path: raw, display: raw, exists: true, directory: true } as T;
     }
-    if (target === "places" && action === "search") return { matches: [] } as T;
-    if (target === "places" && action === "list")
-      return { path: "/", entries: [], parent: null } as T;
+    if (target === "places" && action === "search") {
+      // A search whose answer never comes: only what the client knows is there to choose.
+      if ((args as { query?: string } | undefined)?.query === "studio")
+        return new Promise<T>(() => {});
+      return { matches: [] } as T;
+    }
+    if (target === "places" && action === "list") {
+      const asked = (args as { path?: string } | undefined)?.path ?? "";
+      // A folder whose list never comes: what a key does while the list is on its way.
+      if (/hold[\\/]?$/.test(asked)) return new Promise<T>(() => {});
+      // A folder that is not there, under the one whose list never comes.
+      if (/gone[\\/]?$/.test(asked))
+        throw new WireError("server", "not found", { code: "not_found" });
+      const home = { path: "/home/developer", display: "~" };
+      const code = { path: "/home/developer/code", display: "~/code" };
+      const inCode = /code[\\/]?$/.test(asked);
+      return (inCode
+        ? {
+            ...code,
+            parent: home,
+            crumbs: [
+              { name: "~", path: home.path },
+              { name: "code", path: code.path },
+            ],
+            entries: [],
+            truncated: false,
+            drives: [],
+          }
+        : {
+            ...home,
+            parent: { path: "/home", display: "/home" },
+            crumbs: [{ name: "~", path: home.path }],
+            entries: [
+              {
+                ...code,
+                name: "code",
+                hidden: false,
+                git: false,
+                projectId: null,
+              },
+            ],
+            truncated: false,
+            drives: [],
+          }) satisfies PlaceListing as T;
+    }
     log.push(`${target}.${action} ${JSON.stringify(args ?? {})}`);
     calls.set([...log]);
     if (target === "conversations" && action === "create")

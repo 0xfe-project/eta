@@ -1,12 +1,15 @@
 import type { FlowMachine, PlaceRef } from "../src";
 import { describe, expect, it } from "vitest";
 import {
+  atEntry,
   back,
   buildSuggestions,
   chooseMachine,
   chooseMethod,
   chooseNewParent,
   chooseRepo,
+  cloneRepo,
+  cloneStanding,
   cloneUrlOf,
   compareMatchScores,
   currentPage,
@@ -19,6 +22,7 @@ import {
   moveSelection,
   openBrowse,
   openFlow,
+  queryMode,
   repoName,
   scorePathMatch,
   setActive,
@@ -27,6 +31,9 @@ import {
   setMachines,
   setQuery,
   setShowHidden,
+  switchMachine,
+  walkInto,
+  walkUp,
 } from "../src";
 
 const primary: FlowMachine = {
@@ -460,5 +467,131 @@ describe("the ways", () => {
         { nativeBrowse: true },
       ).map((o) => o.note),
     ).toEqual([undefined, "native", undefined, "update"]);
+  });
+});
+
+describe("a flow that opens on search", () => {
+  it("opens each machine on the search page, and switches machine from it", () => {
+    let state = openFlow({ machines: [primary, box], entry: "search" });
+    state = chooseMachine(state, "m1");
+    expect(currentPage(state)).toMatchObject({
+      kind: "search",
+      machineId: "m1",
+    });
+    expect(atEntry(state)).toBe(true);
+    state = setQuery(state, "eta");
+    state = switchMachine(state, "m2");
+    expect(state.pages.map((p) => p.kind)).toEqual(["machine", "search"]);
+    expect(currentPage(state)).toMatchObject({ machineId: "m2", query: "" });
+    const one = switchMachine(
+      openFlow({ machines: [primary, box], machineId: "m1", entry: "search" }),
+      "m2",
+    );
+    expect(one.pages.map((p) => p.kind)).toEqual(["search"]);
+  });
+
+  it("clones from the search page, and Escape comes back to it", () => {
+    const repo = manualRepoChoices("AkaraChen/eta")[0]!;
+    let state = openFlow({ machines: [primary], entry: "search" });
+    state = cloneRepo(state, "m1", repo);
+    expect(currentPage(state)).toMatchObject({ kind: "clone-location", repo });
+    expect(atEntry(state)).toBe(false);
+    expect(currentPage(back(state)!).kind).toBe("search");
+  });
+});
+
+describe("what the search box asks for", () => {
+  it("reads a name, a path, a repository and a machine", () => {
+    expect(queryMode("  ", "posix")).toEqual({ kind: "start" });
+    expect(queryMode("eta", "posix")).toEqual({ kind: "name", words: "eta" });
+    expect(queryMode("~/WorkSpace/ag", "posix")).toEqual({
+      kind: "path",
+      folder: "~/WorkSpace/",
+      part: "ag",
+    });
+    expect(queryMode("~", "posix")).toEqual({
+      kind: "path",
+      folder: "~",
+      part: "",
+    });
+    expect(queryMode("C:\\Users\\me", "win32")).toEqual({
+      kind: "path",
+      folder: "C:\\Users\\",
+      part: "me",
+    });
+    expect(queryMode("gh nsh", "posix")).toEqual({
+      kind: "github",
+      words: "nsh",
+    });
+    expect(queryMode("newt", "posix")).toEqual({ kind: "name", words: "newt" });
+    expect(queryMode("ghost", "posix")).toEqual({
+      kind: "name",
+      words: "ghost",
+    });
+    expect(
+      queryMode("https://github.com/AkaraChen/eta", "posix"),
+    ).toMatchObject({
+      kind: "github",
+    });
+    // owner/repo reads as a name; the client offers its clone beside the matches.
+    expect(queryMode("AkaraChen/eta", "posix")).toEqual({
+      kind: "name",
+      words: "AkaraChen/eta",
+    });
+    expect(queryMode("@gpu", "posix")).toEqual({
+      kind: "machine",
+      words: "gpu",
+    });
+  });
+
+  it("reads only an address as a repository: other text with a colon is a name", () => {
+    expect(
+      queryMode("git@github.com:AkaraChen/eta.git", "posix"),
+    ).toMatchObject({ kind: "github" });
+    expect(queryMode("a:b", "posix")).toEqual({ kind: "name", words: "a:b" });
+    expect(queryMode("C:\\Users", "posix")).toEqual({
+      kind: "name",
+      words: "C:\\Users",
+    });
+  });
+
+  it("searches a name that starts with new like any other", () => {
+    expect(queryMode("new demo", "posix")).toEqual({
+      kind: "name",
+      words: "new demo",
+    });
+  });
+
+  it("writes a folder to walk into, and one level up", () => {
+    expect(walkInto("~/WorkSpace", "posix")).toBe("~/WorkSpace/");
+    expect(walkInto("~/", "posix")).toBe("~/");
+    expect(walkInto("C:\\Users", "win32")).toBe("C:\\Users\\");
+    expect(walkUp("~/WorkSpace/agents/", "posix")).toBe("~/WorkSpace/");
+    expect(walkUp("~/", "posix")).toBeNull();
+    expect(walkUp("/Users/", "posix")).toBe("/");
+  });
+});
+
+describe("where a clone stands", () => {
+  it("reads git's phases as three steps and one bar across them", () => {
+    expect(cloneStanding(null)).toEqual({ step: 0, percent: null, overall: 0 });
+    expect(cloneStanding({ phase: "remote:", percent: 50 })).toEqual({
+      step: 0,
+      percent: 50,
+      overall: 5,
+    });
+    expect(cloneStanding({ phase: "receiving", percent: 40 })).toEqual({
+      step: 1,
+      percent: 40,
+      overall: 36,
+    });
+    expect(cloneStanding({ phase: "resolving", percent: null })).toEqual({
+      step: 2,
+      percent: null,
+      overall: 75,
+    });
+    expect(cloneStanding({ phase: "updating", percent: 100 }).overall).toBe(
+      100,
+    );
   });
 });
