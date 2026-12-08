@@ -15,13 +15,13 @@
 
 The section looks at the host the app is connected to. Its pages:
 
-- **Overview** — the host's version and how long it has run, and how the previous run ended (**Stopped normally** or **Did not stop normally**). **Needs a look** lists what wants attention: database checks and backups that are missing, old or failed, a failing export to the collector, and the warnings and errors of the log grouped by what they say. **Recent failed runs** lists runs that failed or had tool errors. **Send to the eta team** holds **Diagnostics bundle** and **Report**.
+- **Overview** — the host's version and how long it has run, and how the previous run ended (**Stopped normally** or **Did not stop normally**). **Needs a look** lists what wants attention: a database written by a newer version of the host, database checks and backups that are missing, old, failed or damaged, a failed copy of backups to the other folder, a failing export to the collector, and the warnings and errors of the log grouped by what they say. **Recent failed runs** lists the latest 3 runs that failed or had tool errors. **Send to the eta team** holds **Diagnostics bundle** and **Report**.
 - **Runs** — each agent reply and each task or routine run, listed when it ends, with its duration, model calls, tool calls and tool errors. A run opens as a timeline of its model calls, tools and context compaction, with token counts, and the log entries written about it. **Copy trace ID** copies the ID that identifies the run in a collector.
 - **Logs** — the host's log entries, newest first, filtered by **Level**, **Source** and **When**, and searched with **Search logs**. **Clear logs…** deletes every entry and run on the host.
 - **Data** — the database's **Integrity check**, **Backups**, **Space used**, **Locations** and **Reset**.
 - **OpenTelemetry** — the export to a collector; see [Send to an OpenTelemetry collector](#send-to-an-opentelemetry-collector).
 
-The **Log actions** menu at the top holds **Copy report** and **Export diagnostics bundle…**. The report is a short text to paste into a message: the build and system, the latest 30 entries of the `host` source (among them the host starting and stopping), the failed runs among the latest 50, and the latest 50 warnings and errors.
+The **Log actions** menu at the top holds **Copy report** and **Export diagnostics bundle…**. The report is a short text to paste into a message: the build and system, the latest 30 entries of the `host` source (among them the host starting and stopping), the failed runs among the latest 50, and the latest 50 warnings and errors other than those already among the `host` entries.
 
 <a id="where-the-log-is-kept"></a>
 
@@ -49,12 +49,12 @@ A diagnostics bundle is one JSON file named `eta-diagnostics-<time>.json`. Savin
 3. Pick the time range: **Last 24 hours**, **Last 3 days** (selected when the dialog opens) or **Last 14 days**.
 4. Tick the parts under **Nothing that was said** and **What was said**, and the options under **Redaction**.
 5. **Preview** shows the text that will be saved (its first 200,000 characters). The size is shown beside it.
-6. Click **Save…**. The desktop app asks where, starting in Downloads.
+6. Click **Save…**. The desktop app asks where, starting in Downloads; elsewhere the bundle goes to the system's share sheet or file saver.
 
 The dialog's groups:
 
 - **Nothing that was said** — **Version and system**, **Log**, **Run timelines**, **Database and backups**, **Crash reports**, **Session IDs**.
-- **What was said** — **Session titles**, and **Trajectories** with the list of sessions to pick from.
+- **What was said** — **Session titles** and **Trajectories**; see [Trajectories](#trajectories) for picking sessions.
 - **Redaction** — **Redact credentials in trajectories** and **Write the home directory as ~**; see [Export options](#export-options).
 
 ### From a terminal
@@ -75,24 +75,24 @@ eta-host diagnose --bundle [file] [options]
 | `--keep-home`        | Leaves the home directory in paths as it is                                                                  |
 | `-h`, `--help`       | Prints the usage                                                                                             |
 
-The file is written readable and writable by your user only (mode `0600`). The command prints `Wrote <path>.` and exits 0; a wrong option, part or session ID exits 2.
+A new file is created readable and writable by your user only (mode `0600`); a file that already exists keeps its mode. The command prints `Wrote <path>.` and exits 0. Without `--bundle`, or with a wrong option, part, `--days` value or session ID, it exits 2; a file it cannot write exits 1.
 
 ### What a bundle holds
 
 Every bundle starts with the time it was made, the start of its time range, and the parts in it.
 
-| Part (dialog / `--parts`)             | What it holds                                                                                                                                                                                                                    | Ticked when the dialog opens |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| **Version and system** / `system`     | The build, the operating system and its version, the architecture, Bun's version, the names of the model services in `config.json`; from the app also the plugins that failed to load, with their error                          | Yes                          |
-| **Log** / `log`                       | The report (as **Copy report** makes it, whatever the time range) and the newest 2,000 log entries of the time range                                                                                                             | Yes                          |
-| **Run timelines** / `runs`            | The newest 100 runs that started in the time range, each with its steps: times, status, token counts, cache use, time to the first chunk, output speed                                                                           | Yes                          |
-| **Database and backups** / `database` | The number of database migrations and the last one, when the database last passed its integrity check, the backups and reset archives (without their paths), the space the data directory takes; the error when it does not read | Yes                          |
-| **Crash reports** / `crashReports`    | On macOS, the host's crash reports (`eta-host*.ips` in `~/Library/Logs/DiagnosticReports`) modified in the time range, the newest 5, as text                                                                                     | Yes                          |
-| **Session IDs** / `sessionIds`        | The session IDs on runs and log entries; see [Session IDs and titles](#session-ids-and-titles)                                                                                                                                   | Yes                          |
-| **Session titles** / `titles`         | The sessions' titles, which can be a conversation's first words                                                                                                                                                                  | No                           |
-| **Trajectories** / `--session`        | The chosen sessions' messages, tool calls and results; see [Trajectories](#trajectories)                                                                                                                                         | No                           |
+| Part (dialog / `--parts`)             | What it holds                                                                                                                                                                                                                                     | Ticked when the dialog opens |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| **Version and system** / `system`     | The build, the platform and its kernel release, the architecture, Bun's version, the names of the model services in `config.json`; from the app also the host's components that failed to load, with their error                                  | Yes                          |
+| **Log** / `log`                       | The report (as **Copy report** makes it, whatever the time range) and the newest 2,000 log entries of the time range                                                                                                                              | Yes                          |
+| **Run timelines** / `runs`            | The newest 100 runs that started in the time range, each with its steps: times, status, token counts, cache use, time to the first chunk, output speed                                                                                            | Yes                          |
+| **Database and backups** / `database` | The number of database migrations and the last one, when the database last passed its integrity check, its write marks, the backups and reset archives (without their paths), the space the data directory takes; the error when it does not read | Yes                          |
+| **Crash reports** / `crashReports`    | On macOS, the host's crash reports (`eta-host*.ips` in `~/Library/Logs/DiagnosticReports`) modified in the time range, the newest 5, as text                                                                                                      | Yes                          |
+| **Session IDs** / `sessionIds`        | The session IDs on runs and log entries; see [Session IDs and titles](#session-ids-and-titles)                                                                                                                                                    | Yes                          |
+| **Session titles** / `titles`         | The sessions' titles, which can be a conversation's first words                                                                                                                                                                                   | No                           |
+| **Trajectories** / `--session`        | The chosen sessions' messages, tool calls and results; see [Trajectories](#trajectories)                                                                                                                                                          | No                           |
 
-A bundle never holds the database file, the values in `config.json` other than the model services' names, or files from the data directory. A trajectory holds the file contents and command output that its tools returned.
+A bundle never holds the database file, the values in `config.json` other than the model services' names, or files from the data directory other than the chosen sessions' `journal.jsonl`. A trajectory holds the file contents and command output that its tools returned.
 
 <a id="trajectories"></a>
 
@@ -100,9 +100,9 @@ A bundle never holds the database file, the values in `config.json` other than t
 
 A trajectory is a session's `journal.jsonl` in `~/.eta/sessions/<session id>/`: one JSON entry per line, holding the messages, the tool calls and what the tools returned.
 
-- **Picking in the app** — tick **Trajectories**, then the sessions. The list holds the sessions that ran in the time range and still have a trajectory, latest first, each with its title (or its ID), when it last ran, and the trajectory's size on disk.
+- **Picking in the app** — **Trajectories** ticks every session in the list when none is ticked, and clears them all when any is. The button beside it shows the count and size (`7 sessions · 1.2 MB`, or `2 of 7 · 300 KB` once some are ticked) and opens the list to tick sessions one by one. Changing the time range drops ticked sessions that leave the list; sessions that enter it come in unticked. The list holds the sessions that ran in the time range and still have a trajectory, latest first, each with its title (or its ID), when it last ran, and the trajectory's size on disk.
 - **Picking in a terminal** — `--session <id>` takes any session that has a trajectory, whatever the time range.
-- **Size limit** — all trajectories of one bundle take 8 MiB at most, counted in bytes as stored on disk. The sessions are read in the order you picked them, and each takes the newest whole lines that fit in what the sessions before it left; a session picked after the limit is reached has no entries. A line still being written is left out.
+- **Size limit** — all trajectories of one bundle take 8 MiB at most, counting the bytes of each kept line as stored on disk. The sessions are read in order: in the app, the list's order (latest first); in a terminal, the order of the `--session` options. Each takes the newest whole lines that fit in what the sessions before it left; a session picked after the limit is reached has no entries. A line still being written is left out.
 - **What a trajectory holds in the bundle** — `sessionId`, `entries` (the lines kept, oldest first) and `cut`, the number of older lines left out.
 
 <a id="what-is-taken-out"></a>
@@ -135,7 +135,7 @@ A known value is a credential the host holds, taken out wherever it appears as e
 
 A name looks like a secret when it contains `token`, `secret`, `password`, `key`, `verifier`, `authorization`, `cookie` or `credential`, in any case, and does not end in `_endpoint`, `_expires_at`, `_expires_in`, `_issued_at`, `_method`, `_supported`, `_type`, `_uri`, `_uris` or `_url`.
 
-`eta-host diagnose` reads the sealed credentials and the plugins' secrets only when `~/.eta/secret.key` and the database are there and the database reads. Otherwise it prints why on stderr and takes out the access token, the `config.json` values and the shapes.
+`eta-host diagnose` reads the sealed credentials and the plugins' secrets only when `~/.eta/secret.key` and the database exist. When either is missing, it takes out the access token, the `config.json` values and the shapes. When both exist but cannot be read, it does the same and prints why on stderr.
 
 <a id="shapes-of-credentials"></a>
 
@@ -143,18 +143,18 @@ A name looks like a secret when it contains `token`, `secret`, `password`, `key`
 
 A shape is a pattern that credentials come in. Matching is bounded: in a value longer than a shape's upper limit, the part past the limit stays.
 
-| Shape                                                                                                                                                                                                                                                    | Example (before → after)                                                        |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| A header named `Authorization`, `Proxy-Authorization`, `Cookie` or `Set-Cookie`, any case, then `:` or `=`: its value up to a quote or the end of the line, 4 to 4,000 characters                                                                        | `Cookie: sid=abc123; theme=dark` → `Cookie: [redacted]`                         |
-| `Bearer` or `Basic`, any case, then 1 to 4 spaces and 8 to 4,000 letters, digits or `. ~ + / = - _`                                                                                                                                                      | `Bearer abcd1234efgh` → `Bearer [redacted]`                                     |
-| The user name and password in an address: after `<scheme>://`, up to 500 characters before `@`                                                                                                                                                           | `https://alice:pa55word@git.example.com` → `https://[redacted]@git.example.com` |
-| A value after a name containing `api_key`, `access_key` or `private_key` (with `_`, `-` or nothing before `key`), `password`, `passwd`, `secret` or `token`, any case, then `:` or `=`: 4 to 4,000 characters up to a space, quote, `,`, `;`, `&` or `}` | `"client_secret": "s3cr3t-value"` → `"client_secret": "[redacted]"`             |
-| A query parameter `code`, `key`, `sig` or `signature`, any case, after `?` or `&`: its value up to a space, `&`, `#` or quote                                                                                                                            | `?id=7&sig=Zx9Qw` → `?id=7&sig=[redacted]`                                      |
-| A key that starts with `sk`, `pk`, `rk`, `ak`, `xoxa`, `xoxb`, `xoxp`, `xoxr`, `xoxs`, `gho`, `ghp`, `ghs`, `ghu` or `github_pat`, lower case, then `-` or `_` and 12 to 500 letters, digits, `_` or `-`                                                 | `sk-test-0000aaaa1111` → `[redacted]`                                           |
-| `AIza` (this case) followed by 30 to 60 letters, digits, `_` or `-`                                                                                                                                                                                      | `AIzaExampleExampleExampleExample12` → `[redacted]`                             |
-| A JSON Web Token: `eyJ` (this case) and three parts separated by `.`: at least 8 characters after `eyJ`, at least 8 in the second part, the third possibly empty                                                                                         | `eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0.c2ln` → `[redacted]`                       |
-| A path segment after `/share/` or `/hooks/` of at least 32 letters, digits, `_` or `-`; shorter segments such as `/usr/share/doc` and `.git/hooks/pre-commit` stay                                                                                       | `/share/0123456789abcdef0123456789abcdef` → `/share/[redacted]`                 |
-| A path segment after `/preview/` shaped `<name>.<digits>.<20 or more characters>`                                                                                                                                                                        | `/preview/app.1700000000.abcdefghij0123456789` → `/preview/[redacted]`          |
+| Shape                                                                                                                                                                                                                                                                                         | Example (before → after)                                                        |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| A name `Authorization`, `Proxy-Authorization`, `Cookie` or `Set-Cookie` (also at the end of a longer hyphenated name, or as a JSON key), any case, then `:` or `=`: its value up to a quote or the end of the line, 4 to 4,000 characters                                                     | `Cookie: sid=abc123; theme=dark` → `Cookie: [redacted]`                         |
+| `Bearer` or `Basic`, any case, then 1 to 4 spaces and 8 to 4,000 letters, digits or `. ~ + / = - _`                                                                                                                                                                                           | `Bearer abcd1234efgh` → `Bearer [redacted]`                                     |
+| The user name and password in an address: after `<scheme>://`, 1 to 500 characters before `@` with no space, `/`, `?`, `#` or quote                                                                                                                                                           | `https://alice:pa55word@git.example.com` → `https://[redacted]@git.example.com` |
+| A value after a name ending in `api_key`, `access_key` or `private_key` (with `_`, `-` or nothing before `key`), `password`, `passwd`, `secret` or `token`, any case, then an optional quote, up to 4 spaces and `:` or `=`: 4 to 4,000 characters up to a space, quote, `,`, `;`, `&` or `}` | `"client_secret": "s3cr3t-value"` → `"client_secret": "[redacted]"`             |
+| A query parameter `code`, `key`, `sig` or `signature`, any case, after `?` or `&`: its value up to a space, `&`, `#` or quote                                                                                                                                                                 | `?id=7&sig=Zx9Qw` → `?id=7&sig=[redacted]`                                      |
+| A key that starts with `sk`, `pk`, `rk`, `ak`, `xoxa`, `xoxb`, `xoxp`, `xoxr`, `xoxs`, `gho`, `ghp`, `ghs`, `ghu` or `github_pat`, lower case, then `-` or `_` and 12 to 500 letters, digits, `_` or `-`                                                                                      | `sk-test-0000aaaa1111` → `[redacted]`                                           |
+| `AIza` (this case) followed by 30 to 60 letters, digits, `_` or `-`                                                                                                                                                                                                                           | `AIzaExampleExampleExampleExample12` → `[redacted]`                             |
+| A JSON Web Token: `eyJ` (this case) and three parts separated by `.`: at least 8 characters after `eyJ`, at least 8 in the second part, the third possibly empty                                                                                                                              | `eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0.c2ln` → `[redacted]`                       |
+| A path segment after `/share/` or `/hooks/` of at least 32 letters, digits, `_` or `-`; shorter segments such as `/usr/share/doc` and `.git/hooks/pre-commit` stay                                                                                                                            | `/share/0123456789abcdef0123456789abcdef` → `/share/[redacted]`                 |
+| A path segment after `/preview/` shaped `<name>.<digits>.<20 or more characters>`                                                                                                                                                                                                             | `/preview/app.1700000000.abcdefghij0123456789` → `/preview/[redacted]`          |
 
 <a id="field-names-in-trajectories"></a>
 
@@ -171,7 +171,7 @@ When **Redact credentials in trajectories** is ticked, a string under a field wh
 | **Redact credentials in trajectories** | `--keep-credentials`            | Applies known values, shapes and field names to every string in the trajectories                                 |
 | **Write the home directory as ~**      | `--keep-home`                   | Writes the home directory's path as `~` in every string of the bundle except the time and part list at its start |
 
-Both are on by default. With **Trajectories** ticked and **Redact credentials in trajectories** unticked, the dialog warns that keys and tokens in the trajectories go into the file as they are. The log has no such option: it was scrubbed when it was written.
+Both are on by default. With any session picked and **Redact credentials in trajectories** unticked, the dialog warns that keys and tokens in the trajectories go into the file as they are. The log has no such option: it was scrubbed when it was written.
 
 <a id="session-ids-and-titles"></a>
 
@@ -196,7 +196,7 @@ With **Session titles** unticked (the default), runs have no title and run steps
 - **Field names** — a secret used as a field name in a trajectory, or as an attribute name in the log, stays.
 - **Crash reports** — included as macOS wrote them. Only the home directory and session IDs are rewritten, as chosen; credentials are not taken out.
 - **Images** — images in trajectories are included as base64 data. What an image shows is not examined.
-- **Text from others** — a trajectory holds what tools returned: file contents, command output, web pages, and messages written by other people and other agents in the conversation. Only credentials are taken out of it, and only with **Redact credentials in trajectories** ticked.
+- **Text from others** — a trajectory holds what tools returned: file contents, command output, web pages, and messages written by other people and other agents in the conversation. Only credentials are taken out of it, and only with **Redact credentials in trajectories** ticked; the home directory and session IDs are rewritten as chosen.
 - **What the terminal cannot read** — with `eta-host diagnose`, see the [known values](#known-values) table: plugin settings marked secret only in their manifest, sign-in tokens the running host gave to plugins' servers, and OpenTelemetry headers whose name does not look like a secret.
 
 <a id="send-to-an-opentelemetry-collector"></a>
