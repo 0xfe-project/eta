@@ -3,7 +3,6 @@ import type {
   MachineView,
   openFlow,
   PathFlavor,
-  PlaceFailure,
   PlaceListing,
   PlaceMatch,
   PlaceRef,
@@ -12,6 +11,7 @@ import type {
   PlacesResults,
   QueryMode,
   RecentPlace,
+  RepoChoice,
 } from "@eta/client-contracts";
 import type { IconName } from "../../components/icons";
 import type { useHost } from "../../services/host";
@@ -19,11 +19,11 @@ import {
   buildSuggestions,
   childDisplay,
   chooseMachine,
-  cloneRepo,
+  foldsCase,
   isCloneable,
+  isOpenablePath,
   machineOptions,
   manualRepoChoices,
-  parentsOf,
   repoName,
   repoOptions,
   switchMachine,
@@ -71,6 +71,17 @@ function parentDisplay(display: string): string {
 const chooseText = (display: string) =>
   localizedText(`Choose ${display}`, `选择 ${display}`);
 
+/** What a walked list is for: its first row chooses, clones or makes. */
+type WalkTask =
+  | { kind: "choose" }
+  | { kind: "clone"; repo: RepoChoice }
+  | { kind: "new" };
+
+/** A name a folder can have on any machine: the rule the machine applies when it makes one. */
+function validFolderName(name: string): boolean {
+  return name !== "." && name !== ".." && !/[<>:"/\\|?*\p{Cc}]/u.test(name);
+}
+
 export function placeChoices(context: {
   page: () => FlowPage;
   mode: () => QueryMode | undefined;
@@ -79,10 +90,6 @@ export function placeChoices(context: {
   flow: { (): Flow; update: (update: (state: Flow) => Flow) => unknown };
   machine: () => MachineView | undefined;
   host: ReturnType<typeof useHost>;
-  error: {
-    (): PlaceFailure | undefined;
-    set: (failure: PlaceFailure) => unknown;
-  };
   matches: () => PlaceMatch[];
   listing: () => PlaceListing | undefined;
   nearest: () =>
@@ -102,7 +109,10 @@ export function placeChoices(context: {
   recent: () => RecentPlace[];
   /** Put `text` in the box; `highlight` is the path to highlight once it is listed. */
   type: (text: string, highlight?: string) => void;
-  newFolder: () => void;
+  /** Open the page that asks where a new folder goes, at `at` when given. */
+  newFolder: (at?: string) => void;
+  /** Open the page that asks where `repo` is cloned to. */
+  cloneTo: (repo: RepoChoice) => void;
 }): ChoiceRow[] {
   const {
     page,
@@ -112,7 +122,6 @@ export function placeChoices(context: {
     flow,
     machine,
     host,
-    error,
     matches,
     listing,
     nearest,
@@ -124,6 +133,7 @@ export function placeChoices(context: {
     recent,
     type,
     newFolder,
+    cloneTo,
   } = context;
   const current = page();
   const caps = capabilities();
@@ -165,8 +175,9 @@ export function placeChoices(context: {
         : {}),
     };
   };
-  /** The rows under every list; `at` is the folder being browsed, where a new folder goes. */
-  const docked = (at?: PlaceRef): ChoiceRow[] => {
+  const canMake = () => !!caps?.mkdir && host.can("places.mkdir");
+  /** The rows under every list. */
+  const docked = (): ChoiceRow[] => {
     const browse = localizedText("Browse folders", "浏览文件夹");
     const clone = localizedText("Clone from GitHub", "从 GitHub 克隆");
     const made = localizedText("New folder", "新建文件夹");
@@ -195,14 +206,213 @@ export function placeChoices(context: {
         id: "dock:new",
         label: made,
         icon: "plus",
-        detail: at?.display ?? "new",
+        detail: "new",
         docked: true,
         disabled:
           (caps !== undefined && !caps.mkdir) || !host.can("places.mkdir"),
         action: made,
-        select: newFolder,
+        select: () => newFolder(),
       },
     ];
+  };
+
+  /** Leads back to a folder that is there; `section` says why the list has nothing else. */
+  const backRow = (
+    display: string,
+    text: string,
+    section?: string,
+  ): ChoiceRow => {
+    const label = localizedText(`Go to ${display}`, `回到 ${display}`);
+    return {
+      id: "nearest",
+      label,
+      icon: "back",
+      ...(section ? { section } : {}),
+      action: label,
+      select: () => type(walkInto(text, flavor())),
+    };
+  };
+  /**
+   * The folders of the one being walked. A press on a folder walks into it everywhere; what the
+   * list is for decides its first row: choose this folder, clone here, or make the new folder.
+   */
+  const walkRows = (
+    asked: Extract<QueryMode, { kind: "path" }>,
+    id: string,
+    task: WalkTask,
+  ): ChoiceRow[] => {
+    const ways = task.kind === "choose" ? docked() : [];
+    const found = listing();
+    if (!found) {
+      const near = nearest();
+      if (!near) return ways;
+      const missing = near.missing.toLowerCase();
+      const rest = asked.folder.slice(near.at.length + near.missing.length);
+      const alike = near.listing.entries
+        .filter((entry) => {
+          const name = entry.name.toLowerCase();
+          return (
+            !entry.hidden &&
+            missing.length > 0 &&
+            (name.includes(missing) ||
+              missing.includes(name) ||
+              name.slice(0, 3) === missing.slice(0, 3))
+          );
+        })
+        .slice(0, 5);
+      return [
+        backRow(near.listing.display, near.at),
+        ...alike.map(
+          (entry): ChoiceRow => ({
+            id: entry.path,
+            label: `${near.at}${entry.name}${rest}`,
+            icon: "folder",
+            ...(entry.git ? { git: true } : {}),
+            action: localizedText(
+              `Open ${near.at}${entry.name}${rest}`,
+              `打开 ${near.at}${entry.name}${rest}`,
+            ),
+            select: () => type(`${near.at}${entry.name}${rest}`),
+          }),
+        ),
+        ...ways,
+      ];
+    }
+    const part = asked.part.toLowerCase();
+    const hidden = asked.part.startsWith(".");
+    const children = found.entries
+      .filter(
+        (entry) =>
+          (hidden || !entry.hidden) && entry.name.toLowerCase().includes(part),
+      )
+      .sort(
+        (a, b) =>
+          Number(!a.name.toLowerCase().startsWith(part)) -
+          Number(!b.name.toLowerCase().startsWith(part)),
+      );
+    const fold = foldsCase(machine()?.os, flavor());
+    const named = (name: string) =>
+      found.entries.find((entry) =>
+        fold
+          ? entry.name.toLowerCase() === name.toLowerCase()
+          : entry.name === name,
+      );
+    const name = asked.part.trim();
+    const open = (entry: (typeof children)[number]) =>
+      type(walkInto(entry.display, flavor()));
+    const folders = children.map(
+      (entry): ChoiceRow => ({
+        id: entry.path,
+        label: entry.name,
+        icon: "folder",
+        ...(entry.git ? { git: true } : {}),
+        ...(projectMark(entry, entry.name)
+          ? { project: projectMark(entry, entry.name) }
+          : {}),
+        action: localizedText(`Open ${entry.name}`, `打开 ${entry.name}`),
+        select: () => open(entry),
+        walk: () => open(entry),
+        ...(task.kind === "choose" ? { choose: () => choose(id, entry) } : {}),
+      }),
+    );
+    const at = childDisplay(found, name, flavor());
+    const taken = localizedText("Already exists", "已有同名的文件夹");
+    const make = (): ChoiceRow => {
+      const why = !name
+        ? localizedText("Type its name", "输入名称")
+        : name === "." || name === ".."
+          ? localizedText("A name cannot be . or ..", "名称不能是 . 或 ..")
+          : !validFolderName(name)
+            ? localizedText(
+                'A name cannot hold / \\ : * ? " < > |',
+                '名称不能包含 / \\ : * ? " < > |',
+              )
+            : named(name)
+              ? taken
+              : undefined;
+      return {
+        id: "create",
+        label: name
+          ? localizedText(`New folder “${name}”`, `新建文件夹「${name}」`)
+          : localizedText("New folder", "新建文件夹"),
+        detail: why ?? at,
+        icon: "plus",
+        disabled: why !== undefined || !canMake(),
+        action: localizedText(`Create and choose ${at}`, `新建并选择 ${at}`),
+        select: () =>
+          void perform(
+            () => place("mkdir", { machineId: id, parent: found.path, name }),
+            (made) => choose(id, made),
+          ),
+      };
+    };
+    // A name that matches no folder: the first row leads back, so Enter never acts on a typo.
+    const none =
+      name && folders.length === 0
+        ? [
+            backRow(
+              found.display,
+              found.display,
+              localizedText(
+                `No folder here matches “${name}”`,
+                `这里没有名字包含「${name}」的文件夹`,
+              ),
+            ),
+          ]
+        : [];
+    switch (task.kind) {
+      case "choose":
+        return [
+          ...(name
+            ? none
+            : [
+                {
+                  id: "here",
+                  label: localizedText("Choose this folder", "选择这个文件夹"),
+                  detail: found.display,
+                  icon: "check" as const,
+                  action: chooseText(found.display),
+                  select: () => choose(id, found),
+                },
+              ]),
+          ...folders,
+          ...(name && !named(name) && validFolderName(name) && canMake()
+            ? [make()]
+            : []),
+          ...ways,
+        ];
+      case "clone": {
+        if (name) return [...none, ...folders];
+        const repo = repoName(task.repo.cloneUrl);
+        const there = named(repo);
+        const into = childDisplay(found, repo, flavor());
+        return [
+          there
+            ? {
+                id: "existing",
+                label: localizedText(
+                  `Use the ${there.name} that is here`,
+                  `用已有的 ${there.name}`,
+                ),
+                detail: taken,
+                icon: "check",
+                action: chooseText(there.display),
+                select: () => choose(id, there),
+              }
+            : {
+                id: "here",
+                label: localizedText("Clone here", "克隆到这里"),
+                detail: into,
+                icon: "download",
+                action: localizedText(`Clone to ${into}`, `克隆到 ${into}`),
+                select: () => takeLocation(current, found),
+              },
+          ...folders,
+        ];
+      }
+      case "new":
+        return [make(), ...folders];
+    }
   };
 
   switch (current.kind) {
@@ -231,8 +441,6 @@ export function placeChoices(context: {
       const id = current.machineId;
       if (asked === undefined) return [];
       switch (asked.kind) {
-        case "new":
-          return [];
         case "machine":
           return machineOptions(flow().machines, asked.words).map(
             ({ machine: entry, closed }) => ({
@@ -255,21 +463,25 @@ export function placeChoices(context: {
           );
         case "github": {
           const found = repositories();
-          return repoOptions(
+          const repos = repoOptions(
             manualRepoChoices(asked.words),
             found?.available ? found.repos : [],
-          ).map((repo) => ({
-            id: repo.id,
-            label: repo.nameWithOwner,
-            detail:
-              repo.protocol?.toUpperCase() ?? repo.description ?? undefined,
-            icon: "download",
-            action: localizedText(
-              `Clone ${repo.nameWithOwner}`,
-              `克隆 ${repo.nameWithOwner}`,
-            ),
-            select: () => flow.update((state) => cloneRepo(state, id, repo)),
-          }));
+          ).map(
+            (repo): ChoiceRow => ({
+              id: repo.id,
+              label: repo.nameWithOwner,
+              detail:
+                repo.protocol?.toUpperCase() ?? repo.description ?? undefined,
+              icon: "download",
+              action: localizedText(
+                `Clone ${repo.nameWithOwner}`,
+                `克隆 ${repo.nameWithOwner}`,
+              ),
+              select: () => cloneTo(repo),
+            }),
+          );
+          // Nothing found is not a dead end: the other ways stay under the list.
+          return repos.length === 0 && found !== undefined ? docked() : repos;
         }
         case "start": {
           const used = recent();
@@ -315,7 +527,33 @@ export function placeChoices(context: {
           const repo = isCloneable(asked.words)
             ? manualRepoChoices(asked.words)[0]
             : undefined;
+          const made =
+            asked.create === undefined || !canMake()
+              ? undefined
+              : isOpenablePath(asked.create, flavor())
+                ? asked.create
+                : `${walkInto("~", flavor())}${asked.create}`;
           return [
+            ...(made
+              ? [
+                  {
+                    id: "command:new",
+                    label: asked.create
+                      ? localizedText(
+                          `New folder “${asked.create}”`,
+                          `新建文件夹「${asked.create}」`,
+                        )
+                      : localizedText("New folder", "新建文件夹"),
+                    detail: "new",
+                    icon: "plus" as const,
+                    action: localizedText(
+                      `New folder at ${made}`,
+                      `新建文件夹 ${made}`,
+                    ),
+                    select: () => newFolder(made),
+                  },
+                ]
+              : []),
             ...rows,
             ...(repo
               ? [
@@ -331,218 +569,33 @@ export function placeChoices(context: {
                       `Clone ${repo.nameWithOwner}`,
                       `克隆 ${repo.nameWithOwner}`,
                     ),
-                    select: () =>
-                      flow.update((state) => cloneRepo(state, id, repo)),
+                    select: () => cloneTo(repo),
                   },
                 ]
               : []),
             ...docked(),
           ];
         }
-        case "path": {
-          const found = listing();
-          if (!found) {
-            const near = nearest();
-            if (!near) return docked();
-            const missing = near.missing.toLowerCase();
-            const rest = asked.folder.slice(
-              near.at.length + near.missing.length,
-            );
-            const alike = near.listing.entries
-              .filter((entry) => {
-                const name = entry.name.toLowerCase();
-                return (
-                  !entry.hidden &&
-                  missing.length > 0 &&
-                  (name.includes(missing) ||
-                    missing.includes(name) ||
-                    name.slice(0, 3) === missing.slice(0, 3))
-                );
-              })
-              .slice(0, 5);
-            return [
-              {
-                id: "nearest",
-                label: localizedText(
-                  `Go to ${near.listing.display}`,
-                  `回到 ${near.listing.display}`,
-                ),
-                icon: "back",
-                action: localizedText(
-                  `Go to ${near.listing.display}`,
-                  `回到 ${near.listing.display}`,
-                ),
-                select: () => type(walkInto(near.at, flavor())),
-              },
-              ...alike.map(
-                (entry): ChoiceRow => ({
-                  id: entry.path,
-                  label: `${near.at}${entry.name}${rest}`,
-                  icon: "folder",
-                  ...(entry.git ? { git: true } : {}),
-                  action: localizedText(
-                    `Open ${near.at}${entry.name}${rest}`,
-                    `打开 ${near.at}${entry.name}${rest}`,
-                  ),
-                  select: () => type(`${near.at}${entry.name}${rest}`),
-                }),
-              ),
-              ...docked(),
-            ];
-          }
-          const part = asked.part.toLowerCase();
-          const hidden = asked.part.startsWith(".");
-          const children = found.entries
-            .filter(
-              (entry) =>
-                (hidden || !entry.hidden) &&
-                entry.name.toLowerCase().includes(part),
-            )
-            .sort(
-              (a, b) =>
-                Number(!a.name.toLowerCase().startsWith(part)) -
-                Number(!b.name.toLowerCase().startsWith(part)),
-            );
-          const exact = found.entries.some(
-            (entry) => entry.name.toLowerCase() === part,
-          );
-          const name = asked.part.trim();
-          const open = (entry: (typeof children)[number]) =>
-            type(walkInto(entry.display, flavor()));
-          return [
-            {
-              id: "here",
-              label: localizedText("Choose this folder", "选择这个文件夹"),
-              detail: found.display,
-              icon: "check",
-              action: chooseText(found.display),
-              select: () => choose(id, found),
-            },
-            ...children.map(
-              (entry): ChoiceRow => ({
-                id: entry.path,
-                label: entry.name,
-                icon: "folder",
-                ...(entry.git ? { git: true } : {}),
-                ...(projectMark(entry, entry.name)
-                  ? { project: projectMark(entry, entry.name) }
-                  : {}),
-                action: localizedText(
-                  `Open ${entry.name}`,
-                  `打开 ${entry.name}`,
-                ),
-                select: () => open(entry),
-                walk: () => open(entry),
-                choose: () => choose(id, entry),
-              }),
-            ),
-            ...(name && !exact && caps?.mkdir && host.can("places.mkdir")
-              ? [
-                  {
-                    id: "create",
-                    label: localizedText(
-                      `New folder “${name}”`,
-                      `新建文件夹「${name}」`,
-                    ),
-                    detail: found.display,
-                    icon: "plus" as const,
-                    action: localizedText(
-                      `Create and choose ${childDisplay(found, name, flavor())}`,
-                      `新建并选择 ${childDisplay(found, name, flavor())}`,
-                    ),
-                    select: () =>
-                      void perform(
-                        () =>
-                          place("mkdir", {
-                            machineId: id,
-                            parent: found.path,
-                            name,
-                          }),
-                        (made) => choose(id, made),
-                      ),
-                  },
-                ]
-              : []),
-            ...docked(found),
-          ];
-        }
+        case "path":
+          return walkRows(asked, id, { kind: "choose" });
         default:
           return [];
       }
     }
     case "clone-location": {
-      const preferred = caps?.cloneParent;
-      const remembered = [
-        ...(preferred ? [preferred] : []),
-        ...parentsOf(recent()),
-      ];
-      const cloneName = repoName(current.repo.cloneUrl);
-      return buildSuggestions<DirectoryTarget>({
-        query: current.query,
-        flavor: flavor(),
-        os: machine()?.os,
-        recent: remembered,
-        found: matches(),
-      }).map((choice) => {
-        if (choice.kind === "typed")
-          return {
-            id: choice.path,
-            label: choice.path,
-            icon: "folder",
-            detail: localizedText("Open this path", "打开这个路径"),
-            action: choice.path,
-            select: () =>
-              void perform(
-                () =>
-                  place("resolve", {
-                    machineId: current.machineId,
-                    path: choice.path,
-                  }),
-                (checked) => {
-                  if (checked.directory) takeLocation(current, checked);
-                  else
-                    error.set({
-                      code: checked.exists ? "not_directory" : "not_found",
-                    });
-                },
-              ),
-          };
-        const target = choice.place;
-        const into = childDisplay(target, cloneName, flavor());
-        return {
-          id: target.path,
-          label: target.display,
-          icon: "folder",
-          action: localizedText(`Clone to ${into}`, `克隆到 ${into}`),
-          select: () => takeLocation(current, target),
-        };
-      });
+      const asked = mode();
+      return asked?.kind === "path"
+        ? walkRows(asked, current.machineId, {
+            kind: "clone",
+            repo: current.repo,
+          })
+        : [];
     }
-    case "new-name": {
-      const name = current.query.trim();
-      const at = childDisplay(current.parent, name, flavor());
-      return [
-        {
-          id: "create",
-          label: name
-            ? localizedText(`New folder “${name}”`, `新建文件夹「${name}」`)
-            : localizedText("New folder", "新建文件夹"),
-          detail: at,
-          icon: "plus",
-          disabled: !name,
-          action: localizedText(`Create and choose ${at}`, `新建并选择 ${at}`),
-          select: () =>
-            void perform(
-              () =>
-                place("mkdir", {
-                  machineId: current.machineId,
-                  parent: current.parent.path,
-                  name,
-                }),
-              (made) => choose(current.machineId, made),
-            ),
-        },
-      ];
+    case "new-parent": {
+      const asked = mode();
+      return asked?.kind === "path"
+        ? walkRows(asked, current.machineId, { kind: "new" })
+        : [];
     }
     default:
       return [];

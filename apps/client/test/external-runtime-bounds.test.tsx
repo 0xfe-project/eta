@@ -187,13 +187,13 @@ test("NewConversation goes back a page with Back and closes at once with the hea
   await app.press("text:studio");
   await app.waitUntil(() => app.enabled("label:New folder"));
   await app.press("label:New folder");
-  await app.waitFor("text:Name the folder");
+  await app.waitFor("text:Type its name");
   expect(app.shows("text:Browse folders")).toBe(false);
 
   await app.press("label:Back");
   await app.waitFor("text:Browse folders");
   await app.press("label:New folder");
-  await app.waitFor("text:Name the folder");
+  await app.waitFor("text:Type its name");
   await app.press("label:Close");
   await app.waitUntil(() => !app.shows("label:Close"));
 });
@@ -219,15 +219,18 @@ test("NewConversation goes up a level with the folder it left highlighted", asyn
   await app.waitUntil(() => app.texts().includes("⏎ Open code"));
 });
 
-test("NewConversation names a new folder in the home when the box starts with new", async () => {
+test("NewConversation keeps searching a name that starts with New, with the new folder one press away", async () => {
   const app = await openPage("new-conv");
   await app.waitFor("text:studio");
   await app.press("text:studio");
   await app.waitUntil(() => app.enabled("label:New folder"));
-  await app.type("label:New conversation", "new ");
-  await app.waitFor("text:Name the folder");
-  await app.type("label:New folder", "demo");
-  await app.waitFor("text:~/demo");
+  await app.type("label:New conversation", "New York");
+  await app.waitFor("text:⏎ New folder at ~/York");
+  expect(app.shows("text:Browse folders")).toBe(true);
+  expect(app.texts().some((text) => text.startsWith("⏎ Create"))).toBe(false);
+
+  await app.press("label:New folder “York”");
+  await app.waitFor("text:⏎ Create and choose ~/York");
 });
 
 test("NewConversation makes a new folder in the folder being browsed", async () => {
@@ -238,9 +241,47 @@ test("NewConversation makes a new folder in the folder being browsed", async () 
   await app.type("label:New conversation", "~/code/");
   await app.waitFor("text:Choose this folder");
   await app.press("label:New folder");
-  await app.waitFor("text:Name the folder");
-  await app.type("label:New folder", "demo");
-  await app.waitFor("text:~/code/demo");
+  await app.waitFor("text:Type its name");
+  await app.type("label:New folder", "~/code/demo");
+  await app.waitFor("text:⏎ Create and choose ~/code/demo");
+});
+
+test("NewConversation does not make a folder whose name is taken or cannot be used", async () => {
+  const app = await openPage("new-conv");
+  await app.waitFor("text:studio");
+  await app.press("text:studio");
+  await app.waitUntil(() => app.enabled("label:New folder"));
+  await app.press("label:New folder");
+  await app.waitFor("text:Type its name");
+  await app.type("label:New folder", "~/code");
+  await app.waitFor("text:Already exists");
+  expect(app.enabled("label:New folder “code”")).toBe(false);
+  await app.type("label:New folder", "~/a:b");
+  await app.waitUntil(() => app.shows("label:New folder “a:b”"));
+  expect(app.enabled("label:New folder “a:b”")).toBe(false);
+});
+
+test("NewConversation opens the folder a typed name matches, not the one above it", async () => {
+  const app = await openPage("new-conv");
+  await app.waitFor("text:studio");
+  await app.press("text:studio");
+  await app.waitFor("text:Studio App");
+  await app.type("label:New conversation", "~/co");
+  await app.waitFor("text:⏎ Open code");
+  expect(app.shows("text:Choose this folder")).toBe(false);
+});
+
+test("NewConversation walks to where a repository is cloned, with the clone on the first row", async () => {
+  const app = await openPage("new-conv");
+  await app.waitFor("text:studio");
+  await app.press("text:studio");
+  await app.waitFor("text:Studio App");
+  await app.type("label:New conversation", "AkaraChen/eta");
+  await app.waitFor("label:Clone AkaraChen/eta");
+  await app.press("label:Clone AkaraChen/eta");
+  await app.waitFor("text:⏎ Clone to ~/eta");
+  expect(app.shows("label:code")).toBe(true);
+  expect(app.shows("label:Choose")).toBe(false);
 });
 
 test("InviteAgents disables cross-machine external agents with Only on <machine>", async () => {

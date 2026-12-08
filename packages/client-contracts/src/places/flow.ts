@@ -413,21 +413,6 @@ export function chooseNewParent(state: FlowState, parent: PlaceRef): FlowState {
   });
 }
 
-/** Name a new folder made in `parent`: the folder being browsed, or the home. */
-export function nameNewFolder(
-  state: FlowState,
-  machineId: string,
-  parent: PlaceRef,
-): FlowState {
-  return push(state, {
-    kind: "new-name",
-    machineId,
-    parent,
-    query: "",
-    ...base,
-  });
-}
-
 /* ------------------------------------------------------------------ options */
 
 export interface MachineOption {

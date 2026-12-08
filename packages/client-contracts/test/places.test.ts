@@ -474,7 +474,6 @@ describe("what the search box asks for", () => {
       kind: "github",
       words: "nsh",
     });
-    expect(queryMode("new ", "posix")).toEqual({ kind: "new" });
     expect(queryMode("newt", "posix")).toEqual({ kind: "name", words: "newt" });
     expect(queryMode("ghost", "posix")).toEqual({
       kind: "name",
@@ -493,6 +492,24 @@ describe("what the search box asks for", () => {
     expect(queryMode("@gpu", "posix")).toEqual({
       kind: "machine",
       words: "gpu",
+    });
+  });
+
+  it("keeps searching a name that starts with new, and reads what a new folder would be called", () => {
+    expect(queryMode("New York", "posix")).toEqual({
+      kind: "name",
+      words: "New York",
+      create: "York",
+    });
+    expect(queryMode("new ~/code/demo", "posix")).toEqual({
+      kind: "name",
+      words: "new ~/code/demo",
+      create: "~/code/demo",
+    });
+    expect(queryMode("new ", "posix")).toEqual({
+      kind: "name",
+      words: "new",
+      create: "",
     });
   });
 

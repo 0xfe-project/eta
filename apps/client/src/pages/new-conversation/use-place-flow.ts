@@ -10,17 +10,21 @@ import type {
   PlacesArgs,
   PlacesResults,
   RecentPlace,
+  RepoChoice,
 } from "@eta/client-contracts";
 import type { ChoiceRow } from "./place-choices";
 import {
+  chooseMethod,
   clampActive,
+  cloneRepo,
   currentPage,
-  nameNewFolder,
+  isOpenablePath,
   openFlow,
   queryMode,
   setActive,
   setMachines,
   setQuery,
+  walkInto,
   walkUp,
 } from "@eta/client-contracts";
 import { cleanup, computed, effect, signal, untracked } from "nsh";
@@ -112,16 +116,28 @@ export function usePlaceFlow() {
   const partial = signal(false);
   const repositories = signal<PlacesResults["repos"] | undefined>(undefined);
   const loading = signal(false);
-  const query = computed(() => page().query.trim());
   const kind = computed(() => page().kind);
   const flavor = computed(
     () =>
       capabilities()?.flavor ?? (machine()?.os === "win32" ? "win32" : "posix"),
   );
-  /** What the search page's box asks for; the other pages search their own way. */
-  const mode = computed(() =>
-    page().kind === "search" ? queryMode(page().query, flavor()) : undefined,
-  );
+  /**
+   * What the box asks for. The search page reads all of it; the pages that ask where a clone or
+   * a new folder goes only walk folders, and what is typed there without a root is under the home.
+   */
+  const mode = computed(() => {
+    const current = page();
+    if (current.kind === "search") return queryMode(current.query, flavor());
+    if (current.kind !== "clone-location" && current.kind !== "new-parent")
+      return undefined;
+    const typed = current.query.trimStart();
+    return queryMode(
+      isOpenablePath(typed, flavor())
+        ? typed
+        : `${walkInto("~", flavor())}${typed}`,
+      flavor(),
+    );
+  });
   const canBrowse = computed(() => host.can("places.list"));
   const canSearch = computed(() => host.can("places.search"));
   const canSearchGitHub = computed(
@@ -130,14 +146,8 @@ export function usePlaceFlow() {
   /** One request per thing asked: the folder walked into, not each letter typed after it. */
   const request = computed(() => {
     const id = machineId();
-    if (!id || kind() === "new-name") return undefined;
     const current = mode();
-    if (current === undefined) {
-      const words = query();
-      return words && canSearch()
-        ? { id, op: "search" as const, words, wait: 160 }
-        : undefined;
-    }
+    if (!id || current === undefined) return undefined;
     switch (current.kind) {
       case "start":
         return canSearch()
@@ -156,7 +166,6 @@ export function usePlaceFlow() {
           ? { id, op: "repos" as const, words: current.words, wait: 160 }
           : undefined;
       case "machine":
-      case "new":
         return undefined;
     }
   });
@@ -355,26 +364,23 @@ export function usePlaceFlow() {
     flow.update((state) => setQuery(state, text));
     typed.update((count) => count + 1);
   }
-  /** Name a new folder in the folder being browsed, or in the home when none is. */
-  function newFolder() {
+  /** Ask where a new folder goes: at `at`, or in the folder being walked, or in the home. */
+  function newFolder(at?: string) {
     const id = machineId();
-    const home = capabilities()?.home;
-    const parent =
-      (mode()?.kind === "path" ? listing() : undefined) ??
-      (home ? { path: home, display: "~" } : undefined);
-    if (id && parent)
-      flow.update((state) =>
-        nameNewFolder(
-          mode()?.kind === "new" ? setQuery(state, "") : state,
-          id,
-          parent,
-        ),
-      );
+    if (!id) return;
+    const text =
+      at ?? (mode()?.kind === "path" ? page().query : walkInto("~", flavor()));
+    flow.update((state) => setQuery(chooseMethod(state, id, "new"), text));
+    typed.update((count) => count + 1);
   }
-  // `new ` in the box is the New folder row: its page opens, and the box is left empty behind it.
-  effect(() => {
-    if (mode()?.kind === "new") untracked(newFolder);
-  });
+  /** Ask where `repo` is cloned to, starting where the last clone went. */
+  function cloneTo(repo: RepoChoice) {
+    const id = machineId();
+    if (!id) return;
+    const text = walkInto(capabilities()?.cloneParent.display ?? "~", flavor());
+    flow.update((state) => setQuery(cloneRepo(state, id, repo), text));
+    typed.update((count) => count + 1);
+  }
   const rows = () =>
     placeChoices({
       page,
@@ -384,7 +390,6 @@ export function usePlaceFlow() {
       flow,
       machine,
       host,
-      error,
       matches,
       listing,
       nearest,
@@ -396,6 +401,7 @@ export function usePlaceFlow() {
       recent,
       type,
       newFolder,
+      cloneTo,
     });
   effect(() => {
     const path = highlight();
@@ -433,7 +439,6 @@ export function usePlaceFlow() {
     partial,
     page,
     place,
-    query,
     rows,
     select,
     selected,

@@ -99,11 +99,14 @@ export function DirectoryOptions(props: {
         return localizedText("Search machines", "搜索机器");
       case "clone-location":
         return localizedText(
-          "Search for a folder or type a path",
-          "搜索文件夹，或输入路径",
+          "Type the path of the folder to clone into",
+          "输入要克隆到的文件夹路径",
         );
-      case "new-name":
-        return localizedText("Name the folder", "输入文件夹名称");
+      case "new-parent":
+        return localizedText(
+          "Name the new folder, or type its path",
+          "输入新文件夹的名称，或它的路径",
+        );
       default:
         return localizedText(
           "Search folders, type a path, or gh to clone",
@@ -124,10 +127,15 @@ export function DirectoryOptions(props: {
           `没有匹配「${asked.words}」的文件夹`,
         );
       case "github":
-        return localizedText(
-          "Paste a GitHub URL or type owner/repo.",
-          "粘贴 GitHub 网址，或输入 owner/repo。",
-        );
+        return asked.words
+          ? localizedText(
+              `No repository matches “${asked.words}”. Paste its URL or type owner/repo.`,
+              `没有找到「${asked.words}」。可以粘贴仓库网址，或输入 owner/repo。`,
+            )
+          : localizedText(
+              "Paste a GitHub URL or type owner/repo.",
+              "粘贴 GitHub 网址，或输入 owner/repo。",
+            );
       case "machine":
         return localizedText("No machines match", "没有匹配的机器");
       case "start":
@@ -537,7 +545,6 @@ export function DirectoryOptions(props: {
             !loading() &&
             !busy() &&
             !error() &&
-            kind() !== "new-name" &&
             !cloneProgress()
           }
         >
