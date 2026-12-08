@@ -265,6 +265,22 @@ test("NewConversation does not make a folder whose name is taken or cannot be us
   expect(app.enabled("label:New folder “a:b”")).toBe(false);
 });
 
+test("NewConversation waits for a folder's list before a key acts on it", async () => {
+  const app = await openPage("new-conv");
+  await app.waitFor("text:studio");
+  await app.press("text:studio");
+  await app.waitFor("text:Studio App");
+  await app.type("label:New conversation", "~/hold/");
+  await app.submit("label:New conversation");
+  expect(app.value("label:New conversation")).toBe("~/hold/");
+
+  await app.clear("label:New conversation");
+  await app.type("label:New conversation", "~/code/");
+  await app.waitFor("text:⏎ Choose ~/code");
+  await app.submit("label:New conversation");
+  await app.waitFor("text:2/2");
+});
+
 test("NewConversation opens the folder a typed name matches, not the one above it", async () => {
   const app = await openPage("new-conv");
   await app.waitFor("text:studio");

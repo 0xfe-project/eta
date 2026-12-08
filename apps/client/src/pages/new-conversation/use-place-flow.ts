@@ -115,6 +115,11 @@ export function usePlaceFlow() {
   const partial = signal(false);
   const repositories = signal<PlacesResults["repos"] | undefined>(undefined);
   const loading = signal(false);
+  /**
+   * What the box asks is still on its way, so the list is not its answer yet. The list a box
+   * with nothing typed opens with is: what was used lately is known here.
+   */
+  const stale = signal(false);
   const kind = computed(() => page().kind);
   const flavor = computed(
     () =>
@@ -185,6 +190,7 @@ export function usePlaceFlow() {
       partial.set(false);
     }
     loading.set(false);
+    stale.set(false);
     nearest.set(undefined);
     if (asked === undefined) {
       listing.set(undefined);
@@ -195,6 +201,7 @@ export function usePlaceFlow() {
     }
     let current = true;
     loading.set(true);
+    stale.set(untracked(mode)?.kind !== "start");
     const timer = setTimeout(() => {
       const done =
         asked.op === "list"
@@ -236,7 +243,9 @@ export function usePlaceFlow() {
           if (current) error.set(placeFailure(failure));
         })
         .finally(() => {
-          if (current) loading.set(false);
+          if (!current) return;
+          loading.set(false);
+          stale.set(false);
         });
     }, asked.wait);
     cleanup(() => {
@@ -436,6 +445,7 @@ export function usePlaceFlow() {
     rows,
     select,
     selected,
+    stale,
     busy,
     type,
     typed,

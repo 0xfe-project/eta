@@ -74,6 +74,7 @@ export function DirectoryOptions(props: {
     cancelling,
     cancelClone,
     typed,
+    stale,
   } = props.picker;
   const listed = () => rows().filter((entry) => !entry.docked);
   const docked = () => rows().filter((entry) => entry.docked);
@@ -169,8 +170,10 @@ export function DirectoryOptions(props: {
     );
     rowRefs.get(selected())?.reveal({ vertical: "nearest" });
   };
+  /** The highlighted row, once the list is the answer to what the box asks: a key acts on that. */
+  const settled = () => (stale() ? undefined : current());
   const run = (pick: (entry: ChoiceRow) => (() => void) | undefined) => {
-    const entry = current();
+    const entry = settled();
     if (quiet() || !entry || entry.disabled) return;
     const act = pick(entry);
     if (!act) return;
@@ -182,7 +185,7 @@ export function DirectoryOptions(props: {
     { down: () => move("next"), up: () => move("previous") },
     { when: "always", repeat: true },
   );
-  keymap.bind("enter", () => select(current()), { when: "always" });
+  keymap.bind("enter", () => select(settled()), { when: "always" });
   keymap.bind("mod+enter", () => run((entry) => entry.choose ?? entry.select), {
     when: "always",
   });
@@ -191,6 +194,7 @@ export function DirectoryOptions(props: {
     "shift+tab",
     () => {
       const asked = mode();
+      if (stale()) return;
       if (asked?.kind === "path") {
         const up = listing()?.parent;
         if (up)
@@ -384,7 +388,7 @@ export function DirectoryOptions(props: {
               placeholder={placeholder()}
               autoFocus={!phone()}
               submitBehavior="submit"
-              onSubmit={() => select(current())}
+              onSubmit={() => select(settled())}
               onChange={({ value }) => {
                 error.set(undefined);
                 flow.update((state) => setQuery(state, value));
