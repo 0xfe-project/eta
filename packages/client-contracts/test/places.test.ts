@@ -57,7 +57,7 @@ const ref = (path: string, display = path): PlaceRef => ({ path, display });
 
 describe("the matcher", () => {
   it("ranks exact, whole word, prefix, word start, substring, then scattered", () => {
-    const tiers = ["eta", "my eta", "etalon", "x-etab", "beta", "e-t-a"].map(
+    const tiers = ["eta", "my eta", "etalon", "x-etab", "beta", "estate"].map(
       (text) => scorePathMatch("eta", text)?.tier,
     );
     expect(tiers).toEqual([0, 1, 2, 3, 4, 5]);
@@ -74,6 +74,35 @@ describe("the matcher", () => {
     const a = scorePathMatch("dev", "~/src/my-dev-box")!;
     const b = scorePathMatch("dev", "~/Developer")!;
     expect(compareMatchScores(a, b)).toBeLessThan(0);
+  });
+
+  it("matches every character as typed: a symbol is neither a pattern nor dropped", () => {
+    expect(scorePathMatch("c++", "~/src/c++-notes")).not.toBeNull();
+    expect(scorePathMatch("c++", "~/src/cplus")).toBeNull();
+    expect(scorePathMatch("^eta$", "~/Developer/eta")).toBeNull();
+    expect(scorePathMatch("e*a", "~/Developer/extra")).toBeNull();
+    expect(scorePathMatch("[abc]", "~/WorkSpace/bocloud")).toBeNull();
+  });
+
+  it("finds words in order whatever joins them, in any script", () => {
+    expect(scorePathMatch("node.js", "~/tools/nodejs")).toEqual({
+      tier: 4,
+      offset: 8,
+    });
+    expect(scorePathMatch("my project", "~/code/my-project")).not.toBeNull();
+    expect(scorePathMatch("工作 记录", "~/WorkSpace/工作记录")).not.toBeNull();
+    expect(scorePathMatch("web eta", "~/Developer/eta/apps/web")).toBeNull();
+  });
+
+  it("matches scattered characters within a folder's name, not across its path", () => {
+    expect(scorePathMatch("pasbab", "~/code/paseo-babysit")).toMatchObject({
+      tier: 5,
+      offset: 7,
+    });
+    expect(
+      scorePathMatch("node.js", "~/nuclei-templates/exposed-panels/jboss"),
+    ).toBeNull();
+    expect(scorePathMatch("eta", "/private/tmp/claude")).toBeNull();
   });
 });
 
@@ -118,6 +147,25 @@ describe("suggestions", () => {
     ).toEqual([
       { kind: "recent", place: recent[0] },
       { kind: "found", place: found[0] },
+    ]);
+  });
+
+  it("puts a recent place first for its own name, and after the machine's when it only sits under a match", () => {
+    const inside = ref("/h/eta/apps/web", "~/eta/apps/web");
+    const named = ref("/h/notes/eta", "~/notes/eta");
+    const far = ref("/private/tmp/claude", "/private/tmp/claude");
+    expect(
+      buildSuggestions({
+        query: "eta",
+        flavor: "posix",
+        recent: [inside, far, named],
+        found,
+      }),
+    ).toEqual([
+      { kind: "recent", place: named },
+      { kind: "found", place: found[0] },
+      { kind: "found", place: found[1] },
+      { kind: "recent", place: inside },
     ]);
   });
 

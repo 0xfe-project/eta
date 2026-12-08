@@ -119,6 +119,17 @@ describe("places on the primary", () => {
     expect(project.display).toBe(hostDisplay("Developer/eta"));
   });
 
+  it("answers a search with nothing typed with the home's repositories", async () => {
+    const { w, home } = await primaryWorld();
+    await mkdir(join(home, "Developer/eta/.git"), { recursive: true });
+    await mkdir(join(home, "Developer/notes"));
+    const project = await w.project({ path: join(home, "Developer/eta") });
+    const found = await call<PlaceSearchResult>(w, "search", { query: "" });
+    expect(found.matches.map((m) => [m.display, m.projectId])).toEqual([
+      [hostDisplay("Developer/eta"), project.id],
+    ]);
+  });
+
   it("makes a directory, and says why it cannot", async () => {
     const { w, home } = await primaryWorld();
     expect(await call(w, "mkdir", { parent: "~", name: "fresh" })).toEqual({

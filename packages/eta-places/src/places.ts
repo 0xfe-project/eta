@@ -90,10 +90,23 @@ const WINDOWS_HIDDEN = new Set([
   "perflogs",
 ]);
 
-/** A search's own skips on one system: the macOS `Library` is millions of entries of nobody's code. */
+/** What Finder shows as one file though it is a directory: an app, a framework, a library. */
+const MACOS_PACKAGE =
+  /\.(?:app|bundle|framework|plugin|kext|photoslibrary|musiclibrary|xcarchive)$/i;
+
+/** A search's own skips on one system: the macOS `Library` is millions of entries of nobody's
+ * code, and a package is a file to the person who sees it in Finder. */
 function skippedOn(os: string, name: string): boolean {
-  if (os === "darwin") return name === "Library";
+  if (os === "darwin") return name === "Library" || MACOS_PACKAGE.test(name);
   return false;
+}
+
+/** The home's directories as a search walked them. */
+interface Walk {
+  dirs: string[];
+  /** The directories that hold a `.git` directory. */
+  repos: Set<string>;
+  truncated: boolean;
 }
 
 export interface PlacesOptions {
@@ -120,7 +133,7 @@ export class Places {
   /** What each directory held, for a moment (`lru-cache`, bounded by count and age). */
   readonly #listings: LRUCache<string, FsEntry[]>;
   /** The home's directories as the last walk found them, for the next keystrokes' searches. */
-  readonly #walks: LRUCache<string, { dirs: string[]; truncated: boolean }>;
+  readonly #walks: LRUCache<string, Walk>;
   #capabilities:
     | { at: number; value: Promise<MachinePlaceResults["capabilities"]> }
     | undefined;
@@ -308,7 +321,7 @@ export class Places {
       SEARCH_LIMITS.maxResults,
     );
     const typed = query.trim();
-    if (typed === "") return { query, matches: [], truncated: false };
+    if (typed === "") return await this.#homeRepos(query, max);
     if (isOpenablePath(typed, this.flavor))
       return await this.#searchTyped(query, typed, max);
     return await this.#searchHome(query, typed, max);
@@ -380,37 +393,62 @@ export class Places {
 
   /** A name: a walk of the home, a level at a time, ranked like Paseo's: the name, then the path. */
   /**
-   * The home's directories. The walk is `fdir`'s: directories only, links not followed, no deeper
-   * than the limit, no more than the limit, stopped at the time budget; the names a search never
-   * goes into are left out before they are read. Kept for a moment: the next keystroke searches
-   * the same walk.
+   * The home's directories, and which of them hold a `.git` directory. The walk is `fdir`'s:
+   * directories only, links not followed, no deeper than the limit, no more than the limit,
+   * stopped at the time budget; the names a search never goes into are left out before they are
+   * read, and a `.git` met there marks its parent a repository. Kept for a moment: the next
+   * keystroke searches the same walk.
    */
-  async #walk(): Promise<{ dirs: string[]; truncated: boolean }> {
+  async #walk(): Promise<Walk> {
     const home = this.rules.home;
     const cached = this.#walks.get(home);
     if (cached !== undefined) return cached;
+    const p = pathModule(this.flavor);
+    const repos = new Set<string>();
     const budget = AbortSignal.timeout(SEARCH_LIMITS.budgetMs);
     const dirs = await new Fdir({ fs: this.#fs.walker })
-      .withPathSeparator(pathModule(this.flavor).sep as "/" | "\\")
+      .withPathSeparator(p.sep as "/" | "\\")
       .withBasePath()
       .onlyDirs()
       .withMaxDepth(SEARCH_LIMITS.maxDepth)
       .withMaxFiles(SEARCH_LIMITS.maxScanned)
       .withAbortSignal(budget)
-      .exclude(
-        (name) =>
+      .exclude((name, path) => {
+        if (name === ".git") repos.add(p.dirname(p.resolve(path)));
+        return (
           this.#hidden({ name, kind: "directory" }) ||
           SKIPPED_NAMES.has(name) ||
-          skippedOn(this.os, name),
-      )
+          skippedOn(this.os, name)
+        );
+      })
       .crawl(home)
       .withPromise();
     const walked = {
       dirs,
+      repos,
       truncated: budget.aborted || dirs.length >= SEARCH_LIMITS.maxScanned,
     };
     this.#walks.set(home, walked);
     return walked;
+  }
+
+  /** A search with no words: the repositories under the home, nearest to it first. */
+  async #homeRepos(query: string, max: number): Promise<PlaceSearchResult> {
+    const p = pathModule(this.flavor);
+    const home = this.rules.home;
+    const { repos, truncated } = await this.#walk();
+    const ranked = [...repos]
+      .map((path) => ({ path, relative: p.relative(home, path) }))
+      .filter(({ relative }) => relative !== "" && !relative.startsWith(".."))
+      .sort(
+        (a, b) =>
+          a.relative.split(p.sep).length - b.relative.split(p.sep).length ||
+          byName(a.relative, b.relative),
+      );
+    const matches = await Promise.all(
+      ranked.slice(0, max).map(async ({ path }) => await this.#match(path)),
+    );
+    return { query, matches, truncated: truncated || ranked.length > max };
   }
 
   async #searchHome(
@@ -421,10 +459,11 @@ export class Places {
     const p = pathModule(this.flavor);
     const home = this.rules.home;
     const q = typed.replace(/\\/g, "/");
-    const { dirs: found, truncated } = await this.#walk();
+    const { dirs: found, repos, truncated } = await this.#walk();
     const ranked: {
       path: string;
       tier: number;
+      repo: boolean;
       depth: number;
       offset: number;
       spread: number;
@@ -445,6 +484,7 @@ export class Places {
         path,
         // A match in the name beats one that runs across the path.
         tier: score === name ? score.tier : 10 + score.tier,
+        repo: repos.has(path),
         depth: segments.length,
         offset: score.offset,
         spread: score.spread ?? 0,
@@ -453,6 +493,7 @@ export class Places {
     ranked.sort(
       (a, b) =>
         a.tier - b.tier ||
+        Number(b.repo) - Number(a.repo) ||
         a.depth - b.depth ||
         a.offset - b.offset ||
         a.spread - b.spread ||

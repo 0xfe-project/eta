@@ -191,7 +191,24 @@ describe("search", () => {
     expect(
       (await places.search("eta web")).matches.map((m) => m.display),
     ).toContain(hostDisplay("Developer/eta/apps/web"));
-    expect((await places.search("")).matches).toEqual([]);
+  });
+
+  it("matches what was typed as it is: no scatter across a path, no symbol dropped", async () => {
+    const at = await home();
+    await dirs(at, [
+      "tools/nodejs",
+      "nuclei-templates/exposed-panels/jboss",
+      "src/c++-notes",
+      "src/cplus",
+      "Developer/extra",
+    ]);
+    const places = new Places({ home: at, os: hostOs, run: programs().run });
+    const names = async (query: string) =>
+      (await places.search(query)).matches.map((m) => m.name);
+    expect(await names("node.js")).toEqual(["nodejs"]);
+    expect(await names("c++")).toEqual(["c++-notes"]);
+    expect(await names("e*a")).toEqual([]);
+    expect(await names("^extra$")).toEqual([]);
   });
 
   it("skips node_modules, .git, hidden directories and links, and keeps to its depth", async () => {
@@ -207,6 +224,42 @@ describe("search", () => {
     const names = (await places.search("target")).matches.map((m) => m.name);
     expect(names).toEqual(["target-ok"]);
     expect(SEARCH_LIMITS.maxDepth).toBeLessThan(8);
+  });
+
+  it("puts repositories ahead of folders that match as well", async () => {
+    const at = await home();
+    await dirs(at, ["notes/eta", "code/work/eta/.git"]);
+    const places = new Places({ home: at, os: hostOs, run: programs().run });
+    expect((await places.search("eta")).matches.map((m) => m.display)).toEqual([
+      hostDisplay("code/work/eta"),
+      hostDisplay("notes/eta"),
+    ]);
+  });
+
+  it("lists the home's repositories, nearest first, when nothing is typed", async () => {
+    const at = await home();
+    await dirs(at, [
+      "work/deep/api/.git",
+      "site/.git",
+      "notes",
+      ".hidden/x/.git",
+    ]);
+    const places = new Places({ home: at, os: hostOs, run: programs().run });
+    const found = await places.search("");
+    expect(found.matches.map((m) => m.display)).toEqual([
+      hostDisplay("site"),
+      hostDisplay("work/deep/api"),
+    ]);
+    expect(found.matches.every((m) => m.git)).toBe(true);
+  });
+
+  it.skipIf(isWin)("leaves macOS packages out on a Mac", async () => {
+    const at = await home();
+    await dirs(at, ["Applications/Eta Permissions.app/Contents", "eta"]);
+    const places = new Places({ home: at, os: "darwin", run: programs().run });
+    expect((await places.search("eta")).matches.map((m) => m.name)).toEqual([
+      "eta",
+    ]);
   });
 
   it("returns at most what it is asked for, and says it stopped", async () => {
