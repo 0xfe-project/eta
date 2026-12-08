@@ -231,33 +231,26 @@ test("NewConversation names a new folder in the folder being browsed, and goes b
   await app.press("label:New folder");
   await app.waitFor("text:Type its name");
   expect(app.shows("text:Choose this folder")).toBe(false);
-  expect(app.value("label:New conversation")).toBe("new ~/code/");
+  expect(app.value("label:New conversation")).toBe("~/code/");
 
   await app.type("label:New conversation", "demo");
   await app.waitFor("text:⏎ Create and choose ~/code/demo");
-  await app.clear("label:New conversation");
-  await app.type("label:New conversation", "new ~/code/");
-  await app.waitFor("text:Type its name");
   await app.press("label:Browse folders");
-  await app.waitFor("text:Choose this folder");
-  expect(app.texts()).toContain("~/code");
+  await app.waitFor("text:⏎ Go to ~/code");
 });
 
-test("NewConversation makes a folder named after new in the home, and keeps new when it walks into a folder", async () => {
+test("NewConversation keeps naming a new folder while it walks into one", async () => {
   const app = await openPage("new-conv");
   await app.waitFor("text:studio");
   await app.press("text:studio");
   await app.waitUntil(() => app.enabled("label:New folder"));
-  await app.type("label:New conversation", "new demo");
-  await app.waitFor("text:⏎ Create and choose ~/demo");
+  await app.press("label:New folder");
+  await app.waitFor("text:Type its name");
+  expect(app.value("label:New conversation")).toBe("~/");
 
-  await app.clear("label:New conversation");
-  await app.type("label:New conversation", "new ");
-  await app.waitFor("label:code");
   await app.press("label:code");
-  await app.waitUntil(
-    () => app.value("label:New conversation") === "new ~/code/",
-  );
+  await app.waitUntil(() => app.value("label:New conversation") === "~/code/");
+  await app.waitFor("text:Type its name");
 });
 
 test("NewConversation does not make a folder whose name is taken or cannot be used", async () => {
@@ -265,13 +258,23 @@ test("NewConversation does not make a folder whose name is taken or cannot be us
   await app.waitFor("text:studio");
   await app.press("text:studio");
   await app.waitUntil(() => app.enabled("label:New folder"));
-  await app.type("label:New conversation", "new code");
+  await app.press("label:New folder");
+  await app.waitFor("text:Type its name");
+  await app.type("label:New conversation", "code");
   await app.waitFor("text:Already exists");
   expect(app.enabled("label:New folder “code”")).toBe(false);
-  await app.clear("label:New conversation");
-  await app.type("label:New conversation", "new a:b");
+  await app.type("label:New conversation", "/a:b");
   await app.waitUntil(() => app.shows("label:New folder “a:b”"));
   expect(app.enabled("label:New folder “a:b”")).toBe(false);
+});
+
+test("NewConversation searches a name that starts with new like any other", async () => {
+  const app = await openPage("new-conv");
+  await app.waitFor("text:studio");
+  await app.press("text:studio");
+  await app.waitFor("text:Studio App");
+  await app.type("label:New conversation", "new demo");
+  await app.waitFor("text:No folders match “new demo”");
 });
 
 test("NewConversation waits for a folder's list before a key acts on it", async () => {

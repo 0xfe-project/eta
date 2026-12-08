@@ -206,7 +206,7 @@ export function DirectoryOptions(props: {
       if (asked?.kind === "path") {
         const up = listing()?.parent;
         if (up)
-          props.picker.walkTo(walkInto(up.display, flavor()), listing()?.path);
+          props.picker.type(walkInto(up.display, flavor()), listing()?.path);
         return;
       }
       run((entry) => entry.reveal);
@@ -424,7 +424,7 @@ export function DirectoryOptions(props: {
               size={phone() ? control.touch : control.sm}
               tooltip={localizedText("Up one level (⇧Tab)", "上一级（⇧Tab）")}
               onPress={() =>
-                props.picker.walkTo(
+                props.picker.type(
                   walkInto(up().display, flavor()),
                   listing()?.path,
                 )
@@ -493,7 +493,7 @@ export function DirectoryOptions(props: {
                       ? "ink"
                       : "muted"
                   }
-                  onPress={() => props.picker.walkTo(crumbText(index()))}
+                  onPress={() => props.picker.type(crumbText(index()))}
                 />
               </View>
             )}

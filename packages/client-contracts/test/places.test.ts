@@ -495,30 +495,10 @@ describe("what the search box asks for", () => {
     });
   });
 
-  it("reads new and a space as a new folder on the path that follows, in the home when it is a bare name", () => {
-    expect(queryMode("new ", "posix")).toEqual({
-      kind: "path",
-      folder: "~/",
-      part: "",
-      make: true,
-    });
+  it("searches a name that starts with new like any other", () => {
     expect(queryMode("new demo", "posix")).toEqual({
-      kind: "path",
-      folder: "~/",
-      part: "demo",
-      make: true,
-    });
-    expect(queryMode("New ~/code/demo", "posix")).toEqual({
-      kind: "path",
-      folder: "~/code/",
-      part: "demo",
-      make: true,
-    });
-    expect(queryMode("new C:\\work\\", "win32")).toEqual({
-      kind: "path",
-      folder: "C:\\work\\",
-      part: "",
-      make: true,
+      kind: "name",
+      words: "new demo",
     });
   });
 

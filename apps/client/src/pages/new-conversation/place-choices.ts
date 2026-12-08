@@ -110,8 +110,10 @@ export function placeChoices(context: {
   recent: () => RecentPlace[];
   /** Put `text` in the box; `highlight` is the path to highlight once it is listed. */
   type: (text: string, highlight?: string) => void;
-  /** Walk to the folder written `text`, keeping a new folder being named. */
-  walkTo: (text: string, highlight?: string) => void;
+  /** Whether the folder being walked lists with its first row naming a new folder. */
+  naming: () => boolean;
+  /** Walk the folder the box is in, or the home: to name a new folder there, or to browse it. */
+  walk: (name: boolean) => void;
   /** Open the page that asks where `repo` is cloned to. */
   cloneTo: (repo: RepoChoice) => void;
 }): ChoiceRow[] {
@@ -133,7 +135,8 @@ export function placeChoices(context: {
     takeLocation,
     recent,
     type,
-    walkTo,
+    naming,
+    walk,
     cloneTo,
   } = context;
   const current = page();
@@ -182,12 +185,12 @@ export function placeChoices(context: {
     const browse = localizedText("Browse folders", "浏览文件夹");
     const clone = localizedText("Clone from GitHub", "从 GitHub 克隆");
     const made = localizedText("New folder", "新建文件夹");
-    // Browsing and making a new folder are one list: each row takes the folder the other was in.
+    // Where a new folder would go: the folder being walked, or the home.
     const asked = mode();
-    const home = walkInto("~", flavor());
-    const walked =
-      asked?.kind === "path" ? `${asked.folder}${asked.part}` : undefined;
-    const making = asked?.kind === "path" && asked.make === true;
+    const into =
+      asked?.kind === "path"
+        ? (listing()?.display ?? asked.folder.replace(/(?<=.)[\\/]+$/, ""))
+        : "~";
     return [
       {
         id: "dock:browse",
@@ -197,7 +200,7 @@ export function placeChoices(context: {
         docked: true,
         disabled: !host.can("places.list"),
         action: browse,
-        select: () => type(making && walked ? walked : home),
+        select: () => walk(false),
       },
       {
         id: "dock:github",
@@ -213,12 +216,12 @@ export function placeChoices(context: {
         id: "dock:new",
         label: made,
         icon: "plus",
-        detail: "new",
+        detail: into,
         docked: true,
         disabled:
           (caps !== undefined && !caps.mkdir) || !host.can("places.mkdir"),
         action: made,
-        select: () => type(`new ${walked ?? home}`),
+        select: () => walk(true),
       },
     ];
   };
@@ -236,7 +239,7 @@ export function placeChoices(context: {
       icon: "back",
       ...(section ? { section } : {}),
       action: label,
-      select: () => walkTo(walkInto(text, flavor())),
+      select: () => type(walkInto(text, flavor())),
     };
   };
   /**
@@ -279,7 +282,7 @@ export function placeChoices(context: {
               `Open ${near.at}${entry.name}${rest}`,
               `打开 ${near.at}${entry.name}${rest}`,
             ),
-            select: () => walkTo(`${near.at}${entry.name}${rest}`),
+            select: () => type(`${near.at}${entry.name}${rest}`),
           }),
         ),
         ...ways,
@@ -306,7 +309,7 @@ export function placeChoices(context: {
       );
     const name = asked.part.trim();
     const open = (entry: (typeof children)[number]) =>
-      walkTo(walkInto(entry.display, flavor()));
+      type(walkInto(entry.display, flavor()));
     const folders = children.map(
       (entry): ChoiceRow => ({
         id: entry.path,
@@ -565,7 +568,7 @@ export function placeChoices(context: {
           ];
         }
         case "path":
-          return walkRows(asked, id, { kind: asked.make ? "new" : "choose" });
+          return walkRows(asked, id, { kind: naming() ? "new" : "choose" });
         default:
           return [];
       }

@@ -71,6 +71,8 @@ export function usePlaceFlow() {
       : undefined;
   };
   const directory = signal<DirectoryChoice | undefined>(undefined);
+  /** New folder was pressed: the folder being walked lists with its first row naming one. */
+  const naming = signal(false);
   const busy = signal(false);
   const error = signal<PlaceFailure | undefined>(undefined);
   const clone = signal<CloneView | undefined>(undefined);
@@ -281,6 +283,7 @@ export function usePlaceFlow() {
     place: PlaceRef & { projectId?: string | null; name?: string },
   ) {
     directory.set({ ...place, machineId: id });
+    naming.set(false);
     error.set(undefined);
   }
 
@@ -372,11 +375,20 @@ export function usePlaceFlow() {
     flow.update((state) => setQuery(state, text));
     typed.update((count) => count + 1);
   }
-  /** Walk to a folder written `text`; a walk that names a new folder stays one. */
-  function walkTo(text: string, path?: string) {
+  /** Walk the folder the box is in, or the home: to browse it, or to name a new folder there. */
+  function walk(name: boolean) {
     const asked = mode();
-    type(`${asked?.kind === "path" && asked.make ? "new " : ""}${text}`, path);
+    type(
+      asked?.kind === "path" && (name || naming())
+        ? page().query
+        : walkInto("~", flavor()),
+    );
+    naming.set(name);
   }
+  // Naming a new folder is a way of walking: it ends when the box no longer holds a path.
+  effect(() => {
+    if (page().kind !== "search" || mode()?.kind !== "path") naming.set(false);
+  });
   /** Ask where `repo` is cloned to, starting where the last clone went. */
   function cloneTo(repo: RepoChoice) {
     const id = machineId();
@@ -404,7 +416,8 @@ export function usePlaceFlow() {
       takeLocation,
       recent,
       type,
-      walkTo,
+      naming,
+      walk,
       cloneTo,
     });
   effect(() => {
@@ -450,6 +463,5 @@ export function usePlaceFlow() {
     busy,
     type,
     typed,
-    walkTo,
   };
 }
