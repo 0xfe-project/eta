@@ -41,7 +41,8 @@ import { createHost, Host } from "../../src/services/host";
 // entries, `.../clean` no problems, `.../held` answers a search for "slow" only when told to,
 // `.../ahead` a database another build wrote, `.../failing` a daily backup that failed and a
 // copy that went bad, `.../off` no problems, the daily backups off and the newest three days old,
-// `.../picks` lets the user pick what a bundle holds, and makes it of the choice it was sent.
+// `.../picks` lets the user pick what a bundle holds, and makes it of the choice it was sent,
+// `.../crashed` a host whose run before this one did not stop normally.
 // "Log one more" writes an entry.
 
 const page = UrlScheme.url()?.split("/").at(-1);
@@ -221,6 +222,14 @@ function Fixture() {
   const asked = signal("");
   const reads = signal(0);
   const status = (): DiagnosticsStatus => ({
+    host: {
+      version: "0.9.3",
+      startedAt: now - 3 * 3_600_000,
+      previous: {
+        kind: page === "crashed" ? "unclean" : "stopped",
+        at: now - 4 * 3_600_000,
+      },
+    },
     lastLogId: Math.max(0, ...logs.map((item) => item.id)),
     lastSpanId: 2,
     errors: 1,

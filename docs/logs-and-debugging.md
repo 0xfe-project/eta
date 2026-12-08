@@ -15,13 +15,14 @@
 
 The section looks at the host the app is connected to. Its pages:
 
-- **Overview** — the host's version and how long it has run, and how the previous run ended (**Stopped normally** or **Did not stop normally**). **Needs a look** lists what wants attention: a database with migrations this version of the host does not have, a database never checked or last checked more than 7 days ago, a failed daily backup, no backups or none in 2 days (while daily backups are on), damaged backups, a failed copy of backups to the other folder, a failing export to the collector, and the warnings and errors of the log grouped by what they say. **Recent failed runs** lists the latest 3 runs that failed or had tool errors. **Send to the eta team** holds **Diagnostics bundle** and **Report**.
+- **Overview** — the host's address, its version, how long it has run and when the run before it stopped. **Needs a look** lists what wants attention: a run before this one that did not stop normally, a database with migrations this version of the host does not have, a database never checked or last checked more than 7 days ago, a failed daily backup, no backups or none in 2 days (while daily backups are on), damaged backups, a failed copy of backups to the other folder, a failing export to the collector, and the warnings and errors of the log grouped by what they say. **Recent failed runs** lists the latest 3 runs that failed or had tool errors.
 - **Runs** — each agent reply and each task or routine run, listed when it ends, with its duration, model calls, tool calls and tool errors. A run opens as a timeline of its model calls, tools and context compaction, with token counts, and the log entries written about it. **Copy trace ID** copies the ID that identifies the run in a collector.
-- **Logs** — the host's log entries, newest first, filtered by **Level**, **Source** and **When**, and searched with **Search logs**. **Clear logs…** deletes every entry and run on the host.
+- **Logs** — the host's log entries, newest first, filtered by **Level**, **Source** and **When**, and searched with **Search logs**.
 - **Data** — the database's **Integrity check**, **Backups**, **Space used**, **Locations** and **Reset**.
+- **Tools** — **Element picker**, which copies the component and source location of what the pointer is over, and **Clear logs and runs**, which deletes every entry and run on the host.
 - **OpenTelemetry** — the export to a collector; see [Send to an OpenTelemetry collector](#send-to-an-opentelemetry-collector).
 
-The **Log actions** menu at the top holds **Copy report** and **Export diagnostics bundle…**. The report is a short text to paste into a message: the build and system, the latest 30 entries of the `host` source (among them the host starting and stopping), the failed runs among the latest 50, and the latest 50 warnings and errors other than those already among the `host` entries.
+The **Export** menu at the top holds **Export diagnostics bundle…** and **Copy report**. The report is a short text to paste into a message: the build and system, the latest 30 entries of the `host` source (among them the host starting and stopping), the failed runs among the latest 50, and the latest 50 warnings and errors other than those already among the `host` entries.
 
 <a id="where-the-log-is-kept"></a>
 
@@ -45,7 +46,7 @@ A diagnostics bundle is one JSON file named `eta-diagnostics-<time>.json`. Savin
 ### From the app
 
 1. Open **Settings → Logs & debugging**.
-2. On **Overview**, under **Send to the eta team**, click **Save…** beside **Diagnostics bundle**. The **Log actions** menu → **Export diagnostics bundle…** opens the same dialog. On a host too old for the dialog, both make the default bundle (the parts ticked when the dialog opens, last 3 days) and go straight to saving.
+2. Open the **Export** menu at the top and choose **Export diagnostics bundle…**. On a host too old for the dialog, it makes the default bundle (the parts ticked when the dialog opens, last 3 days) and goes straight to saving.
 3. Pick the time range: **Last 24 hours**, **Last 3 days** (selected when the dialog opens) or **Last 14 days**, counted back from when the dialog opened. While you pick, the host reuses what it read for up to a minute, so entries written meanwhile can be missing; open the dialog again for the latest.
 4. Tick the parts under **Nothing that was said** and **What was said**, and the options under **Redaction**.
 5. **Preview** shows the text that will be saved (its first 200,000 characters). The size is shown beside it.
