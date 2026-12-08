@@ -239,13 +239,9 @@ export function BundleDialog(props: {
         checked={picked().length > 0 && picked().length === listed().length}
         indeterminate={picked().length > 0 && picked().length < listed().length}
         disabled={listed().length === 0}
-        // Any session ticked: a press clears them, so one press never adds
-        // conversations the user did not look at. None ticked: it ticks all.
-        onChange={() =>
+        onChange={(on) =>
           sessions.set(
-            new Set(
-              picked().length > 0 ? [] : listed().map((item) => item.sessionId),
-            ),
+            new Set(on ? listed().map((item) => item.sessionId) : []),
           )
         }
       />

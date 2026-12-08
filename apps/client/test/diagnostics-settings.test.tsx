@@ -569,7 +569,7 @@ test("a bundle holds what the user picked: nothing that was said unless they tic
   expect(app.shows("text:Export diagnostics bundle")).toBe(false);
 });
 
-test("the trajectories row ticks every session in the range, clears a partial pick in one press, and drops a session that leaves the range", async () => {
+test("the trajectories row ticks every session in the range from none or some, clears them from all, and drops a session that leaves the range", async () => {
   const app = await open(FIXTURE, at("picks"));
   await app.press("label:Save…");
   await app.waitFor("text:2 sessions · 6.0 KB");
@@ -581,6 +581,8 @@ test("the trajectories row ticks every session in the range, clears a partial pi
   await app.press("label:Rename the settings page");
   await app.waitFor("text:1 of 2 · 2.0 KB");
   expect(app.accessibility("label:Trajectories")?.checked).toBe("mixed");
+  await app.press("label:Trajectories");
+  await app.waitFor("text:2 of 2 · 6.0 KB");
   await app.press("label:Trajectories");
   await app.waitFor("text:2 sessions · 6.0 KB");
   expect(app.accessibility("label:Fix the login redirect")?.checked).toBe(
