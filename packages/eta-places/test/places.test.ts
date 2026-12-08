@@ -193,6 +193,24 @@ describe("search", () => {
     ).toContain(hostDisplay("Developer/eta/apps/web"));
   });
 
+  it("matches what was typed as it is: no scatter across a path, no symbol dropped", async () => {
+    const at = await home();
+    await dirs(at, [
+      "tools/nodejs",
+      "nuclei-templates/exposed-panels/jboss",
+      "src/c++-notes",
+      "src/cplus",
+      "Developer/extra",
+    ]);
+    const places = new Places({ home: at, os: hostOs, run: programs().run });
+    const names = async (query: string) =>
+      (await places.search(query)).matches.map((m) => m.name);
+    expect(await names("node.js")).toEqual(["nodejs"]);
+    expect(await names("c++")).toEqual(["c++-notes"]);
+    expect(await names("e*a")).toEqual([]);
+    expect(await names("^extra$")).toEqual([]);
+  });
+
   it("skips node_modules, .git, hidden directories and links, and keeps to its depth", async () => {
     const at = await home();
     await dirs(at, [
