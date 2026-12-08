@@ -416,6 +416,9 @@ export class Wire<Store extends WireStore = WireStore> {
         return;
       }
       this.users.delete(target);
+      // A closed wire's store may already belong to the wire that replaced it, which holds the
+      // same targets for its own users: leaving here must not take them away.
+      if (this.closed) return;
       this.send({ op: "unsubscribe", target });
       if (this.eager.has(target)) {
         this.store.setState((state) => {
