@@ -15,6 +15,7 @@
  * and the reasons a way is closed are codes for each client to word.
  */
 import type {
+  CloneProgress,
   PathFlavor,
   PlaceCapabilities,
   PlaceFailure,
@@ -502,6 +503,33 @@ export function repoOptions(
     out.push(repo);
   }
   return out;
+}
+
+/**
+ * Where a clone stands, read from what git last said: the step it is in (0 reaching the remote,
+ * 1 receiving, 2 writing it out), how far that step is when git says, and how far the whole
+ * clone is (0–100) for one bar across the three.
+ */
+export function cloneStanding(progress: CloneProgress | null): {
+  step: number;
+  percent: number | null;
+  overall: number;
+} {
+  const phase = progress?.phase.toLowerCase() ?? "";
+  const step = phase.startsWith("receiv")
+    ? 1
+    : /^(?:resolv|updat|check|writ)/.test(phase)
+      ? 2
+      : 0;
+  // Receiving is most of a clone; reaching the remote and writing files out are its ends.
+  const from = [0, 10, 75][step]!;
+  const to = [10, 75, 100][step]!;
+  const percent = progress?.percent ?? null;
+  return {
+    step,
+    percent,
+    overall: from + ((to - from) * (percent ?? 0)) / 100,
+  };
 }
 
 /** Where a new directory or a clone goes, written the machine's way: `parent` + `/` or `\`. */

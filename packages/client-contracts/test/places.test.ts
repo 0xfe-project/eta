@@ -9,6 +9,7 @@ import {
   chooseNewParent,
   chooseRepo,
   cloneRepo,
+  cloneStanding,
   cloneUrlOf,
   compareMatchScores,
   currentPage,
@@ -509,5 +510,29 @@ describe("what the search box asks for", () => {
     expect(walkUp("~/WorkSpace/agents/", "posix")).toBe("~/WorkSpace/");
     expect(walkUp("~/", "posix")).toBeNull();
     expect(walkUp("/Users/", "posix")).toBe("/");
+  });
+});
+
+describe("where a clone stands", () => {
+  it("reads git's phases as three steps and one bar across them", () => {
+    expect(cloneStanding(null)).toEqual({ step: 0, percent: null, overall: 0 });
+    expect(cloneStanding({ phase: "remote:", percent: 50 })).toEqual({
+      step: 0,
+      percent: 50,
+      overall: 5,
+    });
+    expect(cloneStanding({ phase: "receiving", percent: 40 })).toEqual({
+      step: 1,
+      percent: 40,
+      overall: 36,
+    });
+    expect(cloneStanding({ phase: "resolving", percent: null })).toEqual({
+      step: 2,
+      percent: null,
+      overall: 75,
+    });
+    expect(cloneStanding({ phase: "updating", percent: 100 }).overall).toBe(
+      100,
+    );
   });
 });

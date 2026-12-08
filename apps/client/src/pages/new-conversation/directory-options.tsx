@@ -3,6 +3,7 @@ import type { Layout } from "../../components";
 import type { ChoiceRow } from "./place-choices";
 import type { usePlaceFlow } from "./use-place-flow";
 import {
+  cloneStanding,
   moveActive,
   pageKey,
   setActive,
@@ -23,6 +24,7 @@ import {
   SmoothScroll,
   textFaces,
 } from "../../components";
+import { DownloadProgressBar } from "../../components/download-progress";
 import { EmptyState } from "../../components/empty-state";
 import { shownWhile } from "../../components/pending";
 import { Spinner } from "../../components/spinner";
@@ -146,6 +148,19 @@ export function DirectoryOptions(props: {
     }
   };
   const quiet = () => !!clone() || busy();
+  /** The three steps of a clone, as its progress names them. */
+  const cloneSteps = () => [
+    localizedText("Connect", "连接"),
+    localizedText("Download", "下载文件"),
+    localizedText("Unpack", "整理文件"),
+  ];
+  /** The repository being cloned, by the name its page has. */
+  const cloning = () => {
+    const current = page();
+    return current.kind === "clone-location"
+      ? current.repo.nameWithOwner
+      : undefined;
+  };
   const rowRefs = new Map<number, ViewRef>();
   let box: InputRef | undefined;
   let pointer: { x: number; y: number } | undefined;
@@ -585,17 +600,41 @@ export function DirectoryOptions(props: {
         <If when={cloneProgress()}>
           {(active) => (
             <View style={{ padding: space[16], gap: space[8] }}>
-              <Label>
+              <Label variant="small" tone="muted">
                 {localizedText(
-                  `Cloning ${active().repo}…`,
-                  `正在克隆 ${active().repo}…`,
+                  `Cloning ${cloning() ?? active().repo} to`,
+                  `正在把 ${cloning() ?? active().repo} 克隆到`,
                 )}
               </Label>
-              <Label tone="muted">
-                {active().progress
-                  ? `${active().progress?.phase}${active().progress?.percent == null ? "" : ` ${active().progress?.percent}%`}`
-                  : active().target.display}
-              </Label>
+              <Label>{active().target.display}</Label>
+              <DownloadProgressBar
+                value={cloneStanding(active().progress).overall}
+                monochrome
+              />
+              <View style={{ ...row, gap: space[16] }}>
+                <Each of={cloneSteps()}>
+                  {(step, index) => {
+                    const standing = () => cloneStanding(active().progress);
+                    const running = () => standing().step === index();
+                    return (
+                      <Label
+                        variant="caption"
+                        tone={
+                          running()
+                            ? "ink"
+                            : standing().step > index()
+                              ? "green"
+                              : "faint"
+                        }
+                      >
+                        {running() && standing().percent !== null
+                          ? `${step()} ${standing().percent}%`
+                          : step()}
+                      </Label>
+                    );
+                  }}
+                </Each>
+              </View>
               <If when={cloneSlow()}>
                 <Label variant="small" tone="warningInk">
                   {uiText("takingLongerThanUsual")}
