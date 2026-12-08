@@ -13,10 +13,9 @@ import type {
 } from "@eta/client-contracts";
 import type { ChoiceRow } from "./place-choices";
 import {
-  chooseMethod,
-  chooseNewParent,
   clampActive,
   currentPage,
+  nameNewFolder,
   openFlow,
   queryMode,
   setActive,
@@ -131,7 +130,7 @@ export function usePlaceFlow() {
   /** One request per thing asked: the folder walked into, not each letter typed after it. */
   const request = computed(() => {
     const id = machineId();
-    if (!id) return undefined;
+    if (!id || kind() === "new-name") return undefined;
     const current = mode();
     if (current === undefined) {
       const words = query();
@@ -326,9 +325,7 @@ export function usePlaceFlow() {
     target: PlaceRef & { projectId?: string | null; name?: string },
   ) {
     if (current.kind === "machine") return;
-    if (current.kind === "new-parent") {
-      flow.update((state) => chooseNewParent(state, target));
-    } else if (current.kind === "clone-location") {
+    if (current.kind === "clone-location") {
       void perform(
         () =>
           place("clone", {
@@ -358,12 +355,23 @@ export function usePlaceFlow() {
     flow.update((state) => setQuery(state, text));
     typed.update((count) => count + 1);
   }
+  /** Name a new folder in the folder being browsed, or in the home when none is. */
   function newFolder() {
     const id = machineId();
-    if (id)
-      flow.update((state) => chooseMethod(setQuery(state, ""), id, "new"));
+    const home = capabilities()?.home;
+    const parent =
+      (mode()?.kind === "path" ? listing() : undefined) ??
+      (home ? { path: home, display: "~" } : undefined);
+    if (id && parent)
+      flow.update((state) =>
+        nameNewFolder(
+          mode()?.kind === "new" ? setQuery(state, "") : state,
+          id,
+          parent,
+        ),
+      );
   }
-  // `new ` in the box is the New folder row: its pages open, and the box is left empty behind them.
+  // `new ` in the box is the New folder row: its page opens, and the box is left empty behind it.
   effect(() => {
     if (mode()?.kind === "new") untracked(newFolder);
   });

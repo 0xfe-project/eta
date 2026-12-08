@@ -98,7 +98,6 @@ export function DirectoryOptions(props: {
       case "machine":
         return localizedText("Search machines", "搜索机器");
       case "clone-location":
-      case "new-parent":
         return localizedText(
           "Search for a folder or type a path",
           "搜索文件夹，或输入路径",

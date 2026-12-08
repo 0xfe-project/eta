@@ -176,10 +176,8 @@ export function NewConversation(props: {
           `Clone ${currentRepo() ?? ""} to`,
           `把 ${currentRepo() ?? ""} 克隆到`,
         );
-      case "new-parent":
-        return localizedText("Where the new folder goes", "新文件夹放在哪里");
       default:
-        return localizedText("Name the new folder", "新文件夹的名称");
+        return localizedText("New folder", "新建文件夹");
     }
   };
   const methodEntry = () => methodStage() && flow().pages.length === 1;

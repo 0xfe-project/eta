@@ -187,13 +187,13 @@ test("NewConversation goes back a page with Back and closes at once with the hea
   await app.press("text:studio");
   await app.waitUntil(() => app.enabled("label:New folder"));
   await app.press("label:New folder");
-  await app.waitFor("text:Where the new folder goes");
+  await app.waitFor("text:Name the folder");
   expect(app.shows("text:Browse folders")).toBe(false);
 
   await app.press("label:Back");
   await app.waitFor("text:Browse folders");
   await app.press("label:New folder");
-  await app.waitFor("text:Where the new folder goes");
+  await app.waitFor("text:Name the folder");
   await app.press("label:Close");
   await app.waitUntil(() => !app.shows("label:Close"));
 });
@@ -219,13 +219,28 @@ test("NewConversation goes up a level with the folder it left highlighted", asyn
   await app.waitUntil(() => app.texts().includes("⏎ Open code"));
 });
 
-test("NewConversation opens the new-folder pages when the box starts with new", async () => {
+test("NewConversation names a new folder in the home when the box starts with new", async () => {
   const app = await openPage("new-conv");
   await app.waitFor("text:studio");
   await app.press("text:studio");
   await app.waitUntil(() => app.enabled("label:New folder"));
   await app.type("label:New conversation", "new ");
-  await app.waitFor("text:Where the new folder goes");
+  await app.waitFor("text:Name the folder");
+  await app.type("label:New folder", "demo");
+  await app.waitFor("text:~/demo");
+});
+
+test("NewConversation makes a new folder in the folder being browsed", async () => {
+  const app = await openPage("new-conv");
+  await app.waitFor("text:studio");
+  await app.press("text:studio");
+  await app.waitFor("text:Studio App");
+  await app.type("label:New conversation", "~/code/");
+  await app.waitFor("text:Choose this folder");
+  await app.press("label:New folder");
+  await app.waitFor("text:Name the folder");
+  await app.type("label:New folder", "demo");
+  await app.waitFor("text:~/code/demo");
 });
 
 test("InviteAgents disables cross-machine external agents with Only on <machine>", async () => {

@@ -165,7 +165,8 @@ export function placeChoices(context: {
         : {}),
     };
   };
-  const docked = (): ChoiceRow[] => {
+  /** The rows under every list; `at` is the folder being browsed, where a new folder goes. */
+  const docked = (at?: PlaceRef): ChoiceRow[] => {
     const browse = localizedText("Browse folders", "浏览文件夹");
     const clone = localizedText("Clone from GitHub", "从 GitHub 克隆");
     const made = localizedText("New folder", "新建文件夹");
@@ -194,7 +195,7 @@ export function placeChoices(context: {
         id: "dock:new",
         label: made,
         icon: "plus",
-        detail: "new",
+        detail: at?.display ?? "new",
         docked: true,
         disabled:
           (caps !== undefined && !caps.mkdir) || !host.can("places.mkdir"),
@@ -462,29 +463,20 @@ export function placeChoices(context: {
                   },
                 ]
               : []),
-            ...docked(),
+            ...docked(found),
           ];
         }
         default:
           return [];
       }
     }
-    case "new-parent":
     case "clone-location": {
-      const preferred =
-        current.kind === "clone-location"
-          ? caps?.cloneParent
-          : caps
-            ? { path: caps.home, display: "~" }
-            : undefined;
+      const preferred = caps?.cloneParent;
       const remembered = [
         ...(preferred ? [preferred] : []),
         ...parentsOf(recent()),
       ];
-      const cloneName =
-        current.kind === "clone-location"
-          ? repoName(current.repo.cloneUrl)
-          : undefined;
+      const cloneName = repoName(current.repo.cloneUrl);
       return buildSuggestions<DirectoryTarget>({
         query: current.query,
         flavor: flavor(),
@@ -516,19 +508,12 @@ export function placeChoices(context: {
               ),
           };
         const target = choice.place;
-        const into = cloneName
-          ? childDisplay(target, cloneName, flavor())
-          : target.display;
+        const into = childDisplay(target, cloneName, flavor());
         return {
           id: target.path,
           label: target.display,
           icon: "folder",
-          action: cloneName
-            ? localizedText(`Clone to ${into}`, `克隆到 ${into}`)
-            : localizedText(
-                `Make the new folder in ${target.display}`,
-                `新文件夹放到 ${target.display}`,
-              ),
+          action: localizedText(`Clone to ${into}`, `克隆到 ${into}`),
           select: () => takeLocation(current, target),
         };
       });
@@ -536,33 +521,28 @@ export function placeChoices(context: {
     case "new-name": {
       const name = current.query.trim();
       const at = childDisplay(current.parent, name, flavor());
-      return name
-        ? [
-            {
-              id: "create",
-              label: localizedText(
-                `New folder “${name}”`,
-                `新建文件夹「${name}」`,
-              ),
-              detail: at,
-              icon: "plus",
-              action: localizedText(
-                `Create and choose ${at}`,
-                `新建并选择 ${at}`,
-              ),
-              select: () =>
-                void perform(
-                  () =>
-                    place("mkdir", {
-                      machineId: current.machineId,
-                      parent: current.parent.path,
-                      name,
-                    }),
-                  (made) => choose(current.machineId, made),
-                ),
-            },
-          ]
-        : [];
+      return [
+        {
+          id: "create",
+          label: name
+            ? localizedText(`New folder “${name}”`, `新建文件夹「${name}」`)
+            : localizedText("New folder", "新建文件夹"),
+          detail: at,
+          icon: "plus",
+          disabled: !name,
+          action: localizedText(`Create and choose ${at}`, `新建并选择 ${at}`),
+          select: () =>
+            void perform(
+              () =>
+                place("mkdir", {
+                  machineId: current.machineId,
+                  parent: current.parent.path,
+                  name,
+                }),
+              (made) => choose(current.machineId, made),
+            ),
+        },
+      ];
     }
     default:
       return [];
