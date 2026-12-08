@@ -19,10 +19,10 @@
     },
     {
       "name": "nsh-platform-harmonyos",
-      "version": "0.8.0",
-      "source": "git+https://github.com/huacnlee/nsh-platform-harmonyos",
-      "commit": "146f9f1843b73aea6d96fcc7866f17f0f4f86937",
-      "dir": "github.com/huacnlee/nsh-platform-harmonyos/0.8.0",
+      "version": "0.8.1",
+      "source": "git+https://github.com/huacnlee/nsh-platform-harmonyos?tag=v0.8.1",
+      "commit": "fb3fb8b01d12e6aac1a699a073f85c4b8e28814d",
+      "dir": "github.com/huacnlee/nsh-platform-harmonyos/0.8.1",
       "platform": "harmonyos"
     }
   ]
