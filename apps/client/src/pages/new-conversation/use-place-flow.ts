@@ -213,13 +213,14 @@ export function usePlaceFlow() {
                 listing.set(value);
                 partial.set(value.truncated);
               },
-              (failure: unknown) => {
+              async (failure: unknown) => {
                 const home = thisMacHome();
                 if (home && placeFailure(failure).code === "denied")
                   notePlaceRead(asked.words, home, "denied");
                 if (current) listing.set(undefined);
+                // The answer to a folder that is not there is the nearest one that is.
                 if (placeFailure(failure).code === "not_found")
-                  void findNearest(asked.id, asked.words, () => current);
+                  await findNearest(asked.id, asked.words, () => current);
                 throw failure;
               },
             )

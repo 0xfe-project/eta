@@ -1,3 +1,4 @@
+import { WireError } from "@eta/client-contracts/wire";
 import type {
   AgentRuntimeInfo,
   AgentView,
@@ -476,6 +477,9 @@ function Fixture() {
       const asked = (args as { path?: string } | undefined)?.path ?? "";
       // A folder whose list never comes: what a key does while the list is on its way.
       if (/hold[\\/]?$/.test(asked)) return new Promise<T>(() => {});
+      // A folder that is not there, under the one whose list never comes.
+      if (/gone[\\/]?$/.test(asked))
+        throw new WireError("server", "not found", { code: "not_found" });
       const home = { path: "/home/developer", display: "~" };
       const code = { path: "/home/developer/code", display: "~/code" };
       const inCode = /code[\\/]?$/.test(asked);

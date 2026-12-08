@@ -231,6 +231,7 @@ test("NewConversation names a new folder in the folder being browsed, and goes b
   await app.press("label:New folder");
   await app.waitFor("text:Type its name");
   expect(app.shows("text:Choose this folder")).toBe(false);
+  expect(app.value("label:New conversation")).toBe("new ~/code/");
 
   await app.type("label:New conversation", "demo");
   await app.waitFor("text:⏎ Create and choose ~/code/demo");
@@ -242,13 +243,21 @@ test("NewConversation names a new folder in the folder being browsed, and goes b
   expect(app.texts()).toContain("~/code");
 });
 
-test("NewConversation makes a folder named after new in the home", async () => {
+test("NewConversation makes a folder named after new in the home, and keeps new when it walks into a folder", async () => {
   const app = await openPage("new-conv");
   await app.waitFor("text:studio");
   await app.press("text:studio");
   await app.waitUntil(() => app.enabled("label:New folder"));
   await app.type("label:New conversation", "new demo");
   await app.waitFor("text:⏎ Create and choose ~/demo");
+
+  await app.clear("label:New conversation");
+  await app.type("label:New conversation", "new ");
+  await app.waitFor("label:code");
+  await app.press("label:code");
+  await app.waitUntil(
+    () => app.value("label:New conversation") === "new ~/code/",
+  );
 });
 
 test("NewConversation does not make a folder whose name is taken or cannot be used", async () => {
@@ -273,6 +282,11 @@ test("NewConversation waits for a folder's list before a key acts on it", async 
   await app.type("label:New conversation", "~/hold/");
   await app.submit("label:New conversation");
   expect(app.value("label:New conversation")).toBe("~/hold/");
+
+  // A folder that is not there waits too, for the nearest folder that is.
+  await app.type("label:New conversation", "gone/");
+  await app.submit("label:New conversation");
+  expect(app.value("label:New conversation")).toBe("~/hold/gone/");
 
   await app.clear("label:New conversation");
   await app.type("label:New conversation", "~/code/");
