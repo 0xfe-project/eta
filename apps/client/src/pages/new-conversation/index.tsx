@@ -170,15 +170,10 @@ export function NewConversation(props: {
   };
   const title = () => {
     if (methodStage() || directory()) return uiText("newConversation");
-    switch (kind()) {
-      case "clone-location":
-        return localizedText(
-          `Clone ${currentRepo() ?? ""} to`,
-          `把 ${currentRepo() ?? ""} 克隆到`,
-        );
-      default:
-        return localizedText("New folder", "新建文件夹");
-    }
+    return localizedText(
+      `Clone ${currentRepo() ?? ""} to`,
+      `把 ${currentRepo() ?? ""} 克隆到`,
+    );
   };
   const methodEntry = () => methodStage() && flow().pages.length === 1;
   return (

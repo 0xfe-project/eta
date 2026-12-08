@@ -14,7 +14,6 @@ import type {
 } from "@eta/client-contracts";
 import type { ChoiceRow } from "./place-choices";
 import {
-  chooseMethod,
   clampActive,
   cloneRepo,
   currentPage,
@@ -122,14 +121,13 @@ export function usePlaceFlow() {
       capabilities()?.flavor ?? (machine()?.os === "win32" ? "win32" : "posix"),
   );
   /**
-   * What the box asks for. The search page reads all of it; the pages that ask where a clone or
-   * a new folder goes only walk folders, and what is typed there without a root is under the home.
+   * What the box asks for. The search page reads all of it; the page that asks where a clone
+   * goes only walks folders, and what is typed there without a root is under the home.
    */
   const mode = computed(() => {
     const current = page();
     if (current.kind === "search") return queryMode(current.query, flavor());
-    if (current.kind !== "clone-location" && current.kind !== "new-parent")
-      return undefined;
+    if (current.kind !== "clone-location") return undefined;
     const typed = current.query.trimStart();
     return queryMode(
       isOpenablePath(typed, flavor())
@@ -364,14 +362,10 @@ export function usePlaceFlow() {
     flow.update((state) => setQuery(state, text));
     typed.update((count) => count + 1);
   }
-  /** Ask where a new folder goes: at `at`, or in the folder being walked, or in the home. */
-  function newFolder(at?: string) {
-    const id = machineId();
-    if (!id) return;
-    const text =
-      at ?? (mode()?.kind === "path" ? page().query : walkInto("~", flavor()));
-    flow.update((state) => setQuery(chooseMethod(state, id, "new"), text));
-    typed.update((count) => count + 1);
+  /** Walk to a folder written `text`; a walk that names a new folder stays one. */
+  function walkTo(text: string, path?: string) {
+    const asked = mode();
+    type(`${asked?.kind === "path" && asked.make ? "new " : ""}${text}`, path);
   }
   /** Ask where `repo` is cloned to, starting where the last clone went. */
   function cloneTo(repo: RepoChoice) {
@@ -400,7 +394,7 @@ export function usePlaceFlow() {
       takeLocation,
       recent,
       type,
-      newFolder,
+      walkTo,
       cloneTo,
     });
   effect(() => {
@@ -445,5 +439,6 @@ export function usePlaceFlow() {
     busy,
     type,
     typed,
+    walkTo,
   };
 }

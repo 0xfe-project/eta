@@ -102,11 +102,6 @@ export function DirectoryOptions(props: {
           "Type the path of the folder to clone into",
           "输入要克隆到的文件夹路径",
         );
-      case "new-parent":
-        return localizedText(
-          "Name the new folder, or type its path",
-          "输入新文件夹的名称，或它的路径",
-        );
       default:
         return localizedText(
           "Search folders, type a path, or gh to clone",
@@ -199,7 +194,7 @@ export function DirectoryOptions(props: {
       if (asked?.kind === "path") {
         const up = listing()?.parent;
         if (up)
-          props.picker.type(walkInto(up.display, flavor()), listing()?.path);
+          props.picker.walkTo(walkInto(up.display, flavor()), listing()?.path);
         return;
       }
       run((entry) => entry.reveal);
@@ -417,7 +412,7 @@ export function DirectoryOptions(props: {
               size={phone() ? control.touch : control.sm}
               tooltip={localizedText("Up one level (⇧Tab)", "上一级（⇧Tab）")}
               onPress={() =>
-                props.picker.type(
+                props.picker.walkTo(
                   walkInto(up().display, flavor()),
                   listing()?.path,
                 )
@@ -486,7 +481,7 @@ export function DirectoryOptions(props: {
                       ? "ink"
                       : "muted"
                   }
-                  onPress={() => props.picker.type(crumbText(index()))}
+                  onPress={() => props.picker.walkTo(crumbText(index()))}
                 />
               </View>
             )}

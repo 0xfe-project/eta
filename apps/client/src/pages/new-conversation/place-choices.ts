@@ -21,7 +21,6 @@ import {
   chooseMachine,
   foldsCase,
   isCloneable,
-  isOpenablePath,
   machineOptions,
   manualRepoChoices,
   repoName,
@@ -109,8 +108,8 @@ export function placeChoices(context: {
   recent: () => RecentPlace[];
   /** Put `text` in the box; `highlight` is the path to highlight once it is listed. */
   type: (text: string, highlight?: string) => void;
-  /** Open the page that asks where a new folder goes, at `at` when given. */
-  newFolder: (at?: string) => void;
+  /** Walk to the folder written `text`, keeping a new folder being named. */
+  walkTo: (text: string, highlight?: string) => void;
   /** Open the page that asks where `repo` is cloned to. */
   cloneTo: (repo: RepoChoice) => void;
 }): ChoiceRow[] {
@@ -132,7 +131,7 @@ export function placeChoices(context: {
     takeLocation,
     recent,
     type,
-    newFolder,
+    walkTo,
     cloneTo,
   } = context;
   const current = page();
@@ -181,6 +180,12 @@ export function placeChoices(context: {
     const browse = localizedText("Browse folders", "浏览文件夹");
     const clone = localizedText("Clone from GitHub", "从 GitHub 克隆");
     const made = localizedText("New folder", "新建文件夹");
+    // Browsing and making a new folder are one list: each row takes the folder the other was in.
+    const asked = mode();
+    const home = walkInto("~", flavor());
+    const walked =
+      asked?.kind === "path" ? `${asked.folder}${asked.part}` : undefined;
+    const making = asked?.kind === "path" && asked.make === true;
     return [
       {
         id: "dock:browse",
@@ -190,7 +195,7 @@ export function placeChoices(context: {
         docked: true,
         disabled: !host.can("places.list"),
         action: browse,
-        select: () => type(walkInto("~", flavor())),
+        select: () => type(making && walked ? walked : home),
       },
       {
         id: "dock:github",
@@ -211,7 +216,7 @@ export function placeChoices(context: {
         disabled:
           (caps !== undefined && !caps.mkdir) || !host.can("places.mkdir"),
         action: made,
-        select: () => newFolder(),
+        select: () => type(`new ${walked ?? home}`),
       },
     ];
   };
@@ -229,7 +234,7 @@ export function placeChoices(context: {
       icon: "back",
       ...(section ? { section } : {}),
       action: label,
-      select: () => type(walkInto(text, flavor())),
+      select: () => walkTo(walkInto(text, flavor())),
     };
   };
   /**
@@ -241,7 +246,7 @@ export function placeChoices(context: {
     id: string,
     task: WalkTask,
   ): ChoiceRow[] => {
-    const ways = task.kind === "choose" ? docked() : [];
+    const ways = task.kind === "clone" ? [] : docked();
     const found = listing();
     if (!found) {
       const near = nearest();
@@ -272,7 +277,7 @@ export function placeChoices(context: {
               `Open ${near.at}${entry.name}${rest}`,
               `打开 ${near.at}${entry.name}${rest}`,
             ),
-            select: () => type(`${near.at}${entry.name}${rest}`),
+            select: () => walkTo(`${near.at}${entry.name}${rest}`),
           }),
         ),
         ...ways,
@@ -299,7 +304,7 @@ export function placeChoices(context: {
       );
     const name = asked.part.trim();
     const open = (entry: (typeof children)[number]) =>
-      type(walkInto(entry.display, flavor()));
+      walkTo(walkInto(entry.display, flavor()));
     const folders = children.map(
       (entry): ChoiceRow => ({
         id: entry.path,
@@ -312,7 +317,7 @@ export function placeChoices(context: {
         action: localizedText(`Open ${entry.name}`, `打开 ${entry.name}`),
         select: () => open(entry),
         walk: () => open(entry),
-        ...(task.kind === "choose" ? { choose: () => choose(id, entry) } : {}),
+        ...(task.kind === "clone" ? {} : { choose: () => choose(id, entry) }),
       }),
     );
     const at = childDisplay(found, name, flavor());
@@ -411,7 +416,7 @@ export function placeChoices(context: {
         ];
       }
       case "new":
-        return [make(), ...folders];
+        return [make(), ...folders, ...ways];
     }
   };
 
@@ -527,33 +532,7 @@ export function placeChoices(context: {
           const repo = isCloneable(asked.words)
             ? manualRepoChoices(asked.words)[0]
             : undefined;
-          const made =
-            asked.create === undefined || !canMake()
-              ? undefined
-              : isOpenablePath(asked.create, flavor())
-                ? asked.create
-                : `${walkInto("~", flavor())}${asked.create}`;
           return [
-            ...(made
-              ? [
-                  {
-                    id: "command:new",
-                    label: asked.create
-                      ? localizedText(
-                          `New folder “${asked.create}”`,
-                          `新建文件夹「${asked.create}」`,
-                        )
-                      : localizedText("New folder", "新建文件夹"),
-                    detail: "new",
-                    icon: "plus" as const,
-                    action: localizedText(
-                      `New folder at ${made}`,
-                      `新建文件夹 ${made}`,
-                    ),
-                    select: () => newFolder(made),
-                  },
-                ]
-              : []),
             ...rows,
             ...(repo
               ? [
@@ -577,7 +556,7 @@ export function placeChoices(context: {
           ];
         }
         case "path":
-          return walkRows(asked, id, { kind: "choose" });
+          return walkRows(asked, id, { kind: asked.make ? "new" : "choose" });
         default:
           return [];
       }
@@ -589,12 +568,6 @@ export function placeChoices(context: {
             kind: "clone",
             repo: current.repo,
           })
-        : [];
-    }
-    case "new-parent": {
-      const asked = mode();
-      return asked?.kind === "path"
-        ? walkRows(asked, current.machineId, { kind: "new" })
         : [];
     }
     default:

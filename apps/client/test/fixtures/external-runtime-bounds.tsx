@@ -468,11 +468,10 @@ function Fixture() {
     }
     if (target === "places" && action === "search") return { matches: [] } as T;
     if (target === "places" && action === "list") {
+      const asked = (args as { path?: string } | undefined)?.path ?? "";
       const home = { path: "/home/developer", display: "~" };
       const code = { path: "/home/developer/code", display: "~/code" };
-      const inCode = /code[\\/]?$/.test(
-        (args as { path?: string } | undefined)?.path ?? "",
-      );
+      const inCode = /code[\\/]?$/.test(asked);
       return (inCode
         ? {
             ...code,
