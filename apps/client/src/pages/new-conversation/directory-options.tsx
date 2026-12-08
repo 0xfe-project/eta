@@ -76,7 +76,9 @@ export function DirectoryOptions(props: {
     typed,
     stale,
   } = props.picker;
-  const listed = () => rows().filter((entry) => !entry.docked);
+  // While a clone runs, its progress takes the list's place.
+  const listed = () =>
+    cloneProgress() ? [] : rows().filter((entry) => !entry.docked);
   const docked = () => rows().filter((entry) => entry.docked);
   const current = () => rows()[selected()];
   const refreshingShown = shownWhile(
@@ -209,7 +211,7 @@ export function DirectoryOptions(props: {
   const multiple = () => machines().length > 1;
   const strip = () => {
     const entry = current();
-    if (!entry || entry.disabled) return "";
+    if (cloneProgress() || !entry || entry.disabled) return "";
     return `⏎ ${entry.action}`;
   };
   const hints = () => {
@@ -450,7 +452,7 @@ export function DirectoryOptions(props: {
           />
         </If>
       </View>
-      <If when={walking() && listing()}>
+      <If when={walking() && listing() && !cloneProgress()}>
         <View
           style={{
             ...row,
