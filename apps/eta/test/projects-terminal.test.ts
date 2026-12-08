@@ -81,7 +81,7 @@ async function drain(client: Client, terminalId: string): Promise<void> {
   const deadline = Date.now() + (process.platform === "win32" ? 10_000 : 5_000);
   let seen = output(client, terminalId).length;
   while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise<void>((resolve) => setTimeout(resolve, 200));
     const now = output(client, terminalId).length;
     if (now === seen) return;
     seen = now;
@@ -89,11 +89,14 @@ async function drain(client: Client, terminalId: string): Promise<void> {
 }
 
 /** Types one line the way a person does: small chunks, each waited for in the terminal's own echo
- * before the next goes in, and the Enter key last. A console that throws typed-ahead input away
- * at a Ctrl-C, or a ConPTY lagging a burst on a loaded machine, cannot silently eat the head of a
- * line: the missing echo stops the typing there, and the line's caller can retype the whole line
- * from a settled prompt. Echoes match with newlines dropped, because a console answers the Enter
- * key with `\r\n` and breaks a wrapped line the same way. */
+ * before the next goes in, and the Enter key last. A missing echo only ends the gating: the rest
+ * of the line goes in ungated, the single write the test made before this, and nothing already
+ * sent goes again — so a console too loaded to answer (or one that ate the line at a Ctrl-C)
+ * cannot turn a slow echo into a lost line, and the marker's retype below stays the recovery for
+ * a line whose output never came. The gate is Windows' 20 s; elsewhere it is short, and one
+ * stalled echo at most per line, so a slow console cannot crowd the marker step's answer budget.
+ * Echoes match with newlines dropped, because a console answers the Enter key with `\r\n` and
+ * breaks a wrapped line the same way. */
 async function typeLine(
   client: Client,
   terminalId: string,
@@ -103,18 +106,24 @@ async function typeLine(
   const flat = (text: string): string =>
     text.replaceAll("\r", "").replaceAll("\n", "");
   let consumed = flat(output(client, terminalId)).length;
+  let gated = true;
   for (const chunk of body.match(/.{1,12}/gs) ?? []) {
     await send(client, terminalId, chunk);
-    await until(
-      () => {
-        const shown = flat(output(client, terminalId));
-        const at = shown.indexOf(chunk, consumed);
-        if (at < 0) return false;
-        consumed = at + chunk.length;
-        return true;
-      },
-      process.platform === "win32" ? 20_000 : 10_000,
-    );
+    if (gated) {
+      gated = await until(
+        () => {
+          const shown = flat(output(client, terminalId));
+          const at = shown.indexOf(chunk, consumed);
+          if (at < 0) return false;
+          consumed = at + chunk.length;
+          return true;
+        },
+        process.platform === "win32" ? 20_000 : 5_000,
+      ).then(
+        () => true,
+        () => false,
+      );
+    }
   }
   await send(client, terminalId, "\n");
 }
@@ -286,7 +295,8 @@ async function exercise(w: World, projectId: string, path: string) {
       () => false,
     );
   } catch {
-    // A chunk's echo never came: the line was eaten. The retype below is the recovery.
+    // A missing echo no longer throws — the gating degrades — but the net stays up, and the
+    // retype below is the recovery either way.
   }
   if (!arrived) {
     await interrupt();
