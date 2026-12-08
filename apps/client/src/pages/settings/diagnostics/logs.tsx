@@ -33,8 +33,9 @@ const SEARCH_MS = 250;
 const MAX_SEARCH = 200;
 const PAGE = 100;
 
-const levelMenuWidth = 164;
-const sourceMenuWidth = 120;
+/** The search field keeps this much; the menus beside it take what their words need, and wrap
+ * under it when the row is too narrow for both. */
+const searchMinWidth = 200;
 const chipWidth = 200;
 
 const levels = [
@@ -214,15 +215,14 @@ export function LogsPage(props: {
           label={uiText("diagnosticsSearch")}
           value={logs.typed()}
           compact
-          style={{ flex: 1 }}
+          style={{ flexGrow: 1, flexBasis: searchMinWidth }}
           inputStyle={{ height: height() }}
           onChange={logs.setSearch}
         />
         <ActionMenu
           label={uiText("diagnosticsLevel")}
           value={levelText(logs.level())}
-          truncateValue
-          triggerStyle={{ width: levelMenuWidth, height: height() }}
+          triggerStyle={{ height: height() }}
         >
           <Each of={levels}>
             {(choice) => (
@@ -237,8 +237,7 @@ export function LogsPage(props: {
         <ActionMenu
           label={uiText("diagnosticsSource")}
           value={logs.source() ?? uiText("diagnosticsAnySource")}
-          truncateValue
-          triggerStyle={{ width: sourceMenuWidth, height: height() }}
+          triggerStyle={{ height: height() }}
         >
           <ActionItem
             label={uiText("diagnosticsAnySource")}
@@ -258,8 +257,7 @@ export function LogsPage(props: {
         <ActionMenu
           label={uiText("diagnosticsWhen")}
           value={uiText(RECENT.find(([value]) => value === logs.recent())![1])}
-          truncateValue
-          triggerStyle={{ width: levelMenuWidth, height: height() }}
+          triggerStyle={{ height: height() }}
         >
           <Each of={RECENT}>
             {(choice) => (
