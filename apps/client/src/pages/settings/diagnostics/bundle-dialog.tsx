@@ -4,7 +4,7 @@ import type {
   BundleSession,
 } from "@eta/client-contracts";
 import { BUNDLE_REDACTIONS, DEFAULT_BUNDLE_PARTS } from "@eta/client-contracts";
-import { signal, View } from "nsh";
+import { effect, signal, View } from "nsh";
 import { colors, grow, Label, row, SmoothScroll } from "../../../components";
 import { icon, opacity, space, weight } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
@@ -63,6 +63,7 @@ function BundleOption(props: {
   label: string;
   detail?: string;
   checked: boolean;
+  indeterminate?: boolean;
   disabled?: boolean;
   onChange: (on: boolean) => void;
 }) {
@@ -70,6 +71,7 @@ function BundleOption(props: {
     <CheckControl
       label={props.label}
       checked={props.checked}
+      indeterminate={props.indeterminate}
       disabled={props.disabled}
       onChange={props.onChange}
       size={icon.md}
@@ -106,19 +108,13 @@ export function BundleDialog(props: {
   const opened = Date.now();
   const range = signal<Range>("3");
   const parts = signal<ReadonlySet<BundlePart>>(new Set(DEFAULT_BUNDLE_PARTS));
-  const trajectories = signal(false);
   const sessions = signal<ReadonlySet<string>>(new Set());
+  const listOpen = signal(false);
   const redactions = signal<ReadonlySet<BundleRedaction>>(
     new Set(BUNDLE_REDACTIONS),
   );
   const previewing = signal(false);
   const since = () => opened - Number(range()) * DAY_MS;
-  const choice = () => ({
-    parts: [...parts()],
-    since: since(),
-    sessions: trajectories() ? [...sessions()] : [],
-    redactions: [...redactions()],
-  });
   const ran = createReading({
     key: () => range(),
     moved: () => undefined,
@@ -126,6 +122,42 @@ export function BundleDialog(props: {
       host.call<BundleSession[]>("diagnostics", "bundleSessions", {
         since: since(),
       }),
+  });
+  const listed = () => ran.value() ?? [];
+  // A session that leaves the time range loses its tick, so widening the range again adds none.
+  effect(() => {
+    const value = ran.value();
+    if (value === undefined) return;
+    const ids = new Set(value.map((item) => item.sessionId));
+    sessions.update((set) =>
+      [...set].every((id) => ids.has(id))
+        ? set
+        : new Set([...set].filter((id) => ids.has(id))),
+    );
+  });
+  /** The ticked sessions, in the list's order. */
+  const picked = () =>
+    listed().filter((item) => sessions().has(item.sessionId));
+  const bytesOf = (items: readonly BundleSession[]) =>
+    formatFileSize(items.reduce((total, item) => total + item.bytes, 0));
+  const tally = () => {
+    const count = listed().length;
+    if (picked().length > 0)
+      return uiText("bundleSessionsPicked", {
+        picked: picked().length,
+        count,
+        size: bytesOf(picked()),
+      });
+    return uiText(count === 1 ? "bundleOneSession" : "bundleSessionCount", {
+      count,
+      size: bytesOf(listed()),
+    });
+  };
+  const choice = () => ({
+    parts: [...parts()],
+    since: since(),
+    sessions: picked().map((item) => item.sessionId),
+    redactions: [...redactions()],
   });
   // While the user picks, the host says only the size; the text is asked for to be shown or saved.
   const size = createReading({
@@ -201,38 +233,74 @@ export function BundleDialog(props: {
         checked={parts().has("titles")}
         onChange={(on) => parts.update((set) => toggle(set, "titles", on))}
       />
-      <BundleOption
-        label={uiText("bundleTrajectories")}
-        detail={uiText("bundleTrajectoriesDetail")}
-        checked={trajectories()}
-        onChange={(on) => trajectories.set(on)}
-      />
-      <View style={{ paddingLeft: icon.md + space[8] }}>
+      <View style={{ ...row, alignItems: "flex-start", gap: space[8] }}>
+        <View style={grow}>
+          <BundleOption
+            label={uiText("bundleTrajectories")}
+            detail={uiText("bundleTrajectoriesDetail")}
+            checked={picked().length > 0 && picked().length === listed().length}
+            indeterminate={
+              picked().length > 0 && picked().length < listed().length
+            }
+            disabled={listed().length === 0}
+            // Any session ticked: a press clears them, so one press never adds
+            // conversations the user did not look at. None ticked: it ticks all.
+            onChange={() =>
+              sessions.set(
+                new Set(
+                  picked().length > 0
+                    ? []
+                    : listed().map((item) => item.sessionId),
+                ),
+              )
+            }
+          />
+        </View>
         <If
-          when={(ran.value()?.length ?? 0) > 0}
+          when={listed().length > 0}
           else={
-            <Label variant="small" tone="muted">
+            <Label
+              variant="small"
+              tone="muted"
+              style={{ paddingTop: space[8] }}
+            >
               {ran.value() === undefined
                 ? uiText("loadingEllipsis")
                 : uiText("bundleNoSessions")}
             </Label>
           }
         >
-          <Each of={ran.value() ?? []} key={(item) => item.sessionId}>
+          <Button
+            label={tally()}
+            accessibilityLabel={uiText(
+              listOpen() ? "bundleHideSessions" : "bundleShowSessions",
+            )}
+            end={listOpen() ? "down" : "right"}
+            tone="ghost"
+            labelTone="muted"
+            hoverTone="ink"
+            expanded={listOpen()}
+            style={{ marginTop: space[4] }}
+            onPress={() => listOpen.update((open) => !open)}
+          />
+        </If>
+      </View>
+      <If when={listOpen() && listed().length > 0}>
+        <View style={{ paddingLeft: icon.md + space[8] }}>
+          <Each of={listed()} key={(item) => item.sessionId}>
             {(item) => (
               <BundleOption
                 label={item().title ?? item().sessionId}
                 detail={`${when(item().lastRunAt)} · ${formatFileSize(item().bytes)}`}
                 checked={sessions().has(item().sessionId)}
-                disabled={!trajectories()}
                 onChange={(on) =>
                   sessions.update((set) => toggle(set, item().sessionId, on))
                 }
               />
             )}
           </Each>
-        </If>
-      </View>
+        </View>
+      </If>
       {heading(uiText("bundleRedactions"))}
       <BundleOption
         label={uiText("bundleRedactCredentials")}
@@ -242,7 +310,7 @@ export function BundleDialog(props: {
           redactions.update((set) => toggle(set, "credentials", on))
         }
       />
-      <If when={trajectories() && !redactions().has("credentials")}>
+      <If when={picked().length > 0 && !redactions().has("credentials")}>
         <Label
           variant="small"
           tone="red"

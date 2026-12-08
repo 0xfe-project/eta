@@ -551,7 +551,7 @@ test("a bundle holds what the user picked: nothing that was said unless they tic
   const size = () => app.texts().find((text) => text.startsWith("About "));
   await app.waitUntil(() => size() !== undefined);
   const before = size();
-  await app.press("label:Trajectories");
+  await app.press("label:Show sessions");
   await app.press("label:Fix the login redirect");
   // The bundle is made again for the new choice.
   await app.waitUntil(() => size() !== undefined && size() !== before);
@@ -567,6 +567,31 @@ test("a bundle holds what the user picked: nothing that was said unless they tic
     redactions: ["home"],
   });
   expect(app.shows("text:Export diagnostics bundle")).toBe(false);
+});
+
+test("the trajectories row ticks every session in the range, clears a partial pick in one press, and drops a session that leaves the range", async () => {
+  const app = await open(FIXTURE, at("picks"));
+  await app.press("label:Save…");
+  await app.waitFor("text:2 sessions · 6.0 KB");
+  expect(app.shows("label:Fix the login redirect")).toBe(false);
+  await app.press("label:Trajectories");
+  await app.waitFor("text:2 of 2 · 6.0 KB");
+  expect(app.accessibility("label:Trajectories")?.checked).toBe("true");
+  await app.press("label:Show sessions");
+  await app.press("label:Rename the settings page");
+  await app.waitFor("text:1 of 2 · 2.0 KB");
+  expect(app.accessibility("label:Trajectories")?.checked).toBe("mixed");
+  await app.press("label:Trajectories");
+  await app.waitFor("text:2 sessions · 6.0 KB");
+  expect(app.accessibility("label:Fix the login redirect")?.checked).toBe(
+    "false",
+  );
+  await app.press("label:Trajectories");
+  await app.waitFor("text:2 of 2 · 6.0 KB");
+  await app.press("label:Last 24 hours");
+  await app.waitFor("text:1 of 1 · 2.0 KB");
+  await app.press("label:Last 3 days");
+  await app.waitFor("text:1 of 2 · 2.0 KB");
 });
 
 test("a bundle's preview shows the text that is saved", async () => {

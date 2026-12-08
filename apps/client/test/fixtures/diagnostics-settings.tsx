@@ -356,14 +356,21 @@ function Fixture() {
       text: page === "picks" ? JSON.stringify(args) : "{}",
     }),
     bundleSize: (args) => ({ bytes: JSON.stringify(args).length }),
-    bundleSessions: () => [
-      {
-        sessionId: "eta-s1",
-        title: "Fix the login redirect",
-        lastRunAt: Date.now(),
-        bytes: 2048,
-      },
-    ],
+    bundleSessions: (args) =>
+      [
+        {
+          sessionId: "eta-s1",
+          title: "Fix the login redirect",
+          lastRunAt: Date.now(),
+          bytes: 2048,
+        },
+        {
+          sessionId: "eta-s2",
+          title: "Rename the settings page",
+          lastRunAt: Date.now() - 2 * 24 * 60 * 60 * 1000,
+          bytes: 4096,
+        },
+      ].filter((session) => session.lastRunAt >= Number(args.since)),
     backupNow() {
       const name = `manual-${backups.length}-1.0.0.sqlite`;
       backups = [

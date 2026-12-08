@@ -298,6 +298,17 @@ export const diagnosticsMessages = {
     "Keeps your user name out of file paths",
     "文件路径里不出现用户名",
   ],
+  bundleOneSession: ["1 session · {{size}}", "1 个会话 · {{size}}"],
+  bundleSessionCount: [
+    "{{count}} sessions · {{size}}",
+    "{{count}} 个会话 · {{size}}",
+  ],
+  bundleSessionsPicked: [
+    "{{picked}} of {{count}} · {{size}}",
+    "已选 {{picked}} / {{count}} · {{size}}",
+  ],
+  bundleShowSessions: ["Show sessions", "展开会话"],
+  bundleHideSessions: ["Hide sessions", "收起会话"],
   bundleNoSessions: ["No session ran in this time", "这段时间没有会话运行过"],
   bundleSize: ["About {{size}}", "约 {{size}}"],
   bundlePreview: ["Preview", "预览"],
