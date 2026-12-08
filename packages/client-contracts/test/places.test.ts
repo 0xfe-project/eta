@@ -544,6 +544,17 @@ describe("what the search box asks for", () => {
     });
   });
 
+  it("reads only an address as a repository: other text with a colon is a name", () => {
+    expect(
+      queryMode("git@github.com:AkaraChen/eta.git", "posix"),
+    ).toMatchObject({ kind: "github" });
+    expect(queryMode("a:b", "posix")).toEqual({ kind: "name", words: "a:b" });
+    expect(queryMode("C:\\Users", "posix")).toEqual({
+      kind: "name",
+      words: "C:\\Users",
+    });
+  });
+
   it("searches a name that starts with new like any other", () => {
     expect(queryMode("new demo", "posix")).toEqual({
       kind: "name",

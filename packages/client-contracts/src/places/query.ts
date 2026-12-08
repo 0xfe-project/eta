@@ -14,6 +14,9 @@ export type QueryMode =
   | { kind: "github"; words: string }
   | { kind: "machine"; words: string };
 
+/** A repository's address as git takes it: a URL with a scheme, or `user@host:path`. */
+const ADDRESS = /^(?:[a-z][a-z0-9+.-]*:\/\/|[\w.-]+@[\w.-]+:)/i;
+
 export function queryMode(query: string, flavor: PathFlavor): QueryMode {
   const typed = query.trim();
   if (typed === "") return { kind: "start" };
@@ -32,7 +35,9 @@ export function queryMode(query: string, flavor: PathFlavor): QueryMode {
       part: typed.slice(cut + 1),
     };
   }
-  if (isGitRemote(typed)) return { kind: "github", words: typed };
+  // Other text with a colon in it (`a:b`, a Windows path on another system) is a name.
+  if (ADDRESS.test(typed) && isGitRemote(typed))
+    return { kind: "github", words: typed };
   return { kind: "name", words: typed };
 }
 

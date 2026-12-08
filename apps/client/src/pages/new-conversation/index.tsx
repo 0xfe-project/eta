@@ -300,7 +300,7 @@ export function NewConversation(props: {
           <Button
             label={uiText("back")}
             tone="ghost"
-            size={control.sm}
+            size={phone() ? control.touch : control.sm}
             disabled={busy() || saving() || cancelling()}
             onPress={() => {
               if (!handleBack()) props.onClose();
@@ -310,7 +310,7 @@ export function NewConversation(props: {
             <Button
               label={localizedText("Start", "开始")}
               tone="primary"
-              size={control.sm}
+              size={phone() ? control.touch : control.sm}
               disabled={!agents().length || !host.can("conversations.create")}
               busy={saving()}
               onPress={() => void start()}

@@ -21,6 +21,7 @@ import {
   chooseMachine,
   foldsCase,
   isCloneable,
+  isGitRemote,
   machineOptions,
   manualRepoChoices,
   repoName,
@@ -116,6 +117,8 @@ export function placeChoices(context: {
   walk: (name: boolean) => void;
   /** Open the page that asks where `repo` is cloned to. */
   cloneTo: (repo: RepoChoice) => void;
+  /** What the box asks is still on its way. */
+  loading: () => boolean;
 }): ChoiceRow[] {
   const {
     page,
@@ -138,6 +141,7 @@ export function placeChoices(context: {
     naming,
     walk,
     cloneTo,
+    loading,
   } = context;
   const current = page();
   const caps = capabilities();
@@ -334,8 +338,8 @@ export function placeChoices(context: {
           ? localizedText("A name cannot be . or ..", "名称不能是 . 或 ..")
           : !validFolderName(name)
             ? localizedText(
-                'A name cannot hold / \\ : * ? " < > |',
-                '名称不能包含 / \\ : * ? " < > |',
+                'A name cannot hold \\ : * ? " < > |',
+                '名称不能包含 \\ : * ? " < > |',
               )
             : named(name)
               ? taken
@@ -467,8 +471,11 @@ export function placeChoices(context: {
                 `Switch to ${entry.name}`,
                 `换到 ${entry.name}`,
               ),
+              // The machine in use is where the box already is: it goes back to its list.
               select: () =>
-                flow.update((state) => switchMachine(state, entry.id)),
+                entry.id === id
+                  ? type("")
+                  : flow.update((state) => switchMachine(state, entry.id)),
             }),
           );
         case "github": {
@@ -491,19 +498,23 @@ export function placeChoices(context: {
               select: () => cloneTo(repo),
             }),
           );
-          // Nothing found is not a dead end: the other ways stay under the list.
-          return repos.length === 0 && found !== undefined ? docked() : repos;
+          // Nothing found, or no answer, is not a dead end: the other ways stay under the list.
+          return repos.length === 0 && !loading() ? docked() : repos;
         }
         case "start": {
           const used = recent();
           const seen = new Set(used.map((entry) => entry.path));
           const repos = matches().filter((entry) => !seen.has(entry.path));
+          // The repositories the machine lists tell which of the recent ones are repositories.
+          const gitOf = new Map(
+            matches().map((entry) => [entry.path, entry.git] as const),
+          );
           return [
             ...used.map((entry, index) =>
               placeRow(
                 id,
                 entry,
-                undefined,
+                gitOf.get(entry.path),
                 index === 0 ? localizedText("Recent", "最近使用") : undefined,
               ),
             ),
@@ -540,9 +551,11 @@ export function placeChoices(context: {
                   },
                 ],
           );
-          const repo = isCloneable(asked.words)
-            ? manualRepoChoices(asked.words)[0]
-            : undefined;
+          // `owner/repo` is a name that may also be a repository on GitHub.
+          const repo =
+            isCloneable(asked.words) && !isGitRemote(asked.words)
+              ? manualRepoChoices(asked.words)[0]
+              : undefined;
           return [
             ...rows,
             ...(repo

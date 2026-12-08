@@ -77,6 +77,7 @@ export function DirectoryOptions(props: {
     cancelClone,
     typed,
     stale,
+    capped,
   } = props.picker;
   // While a clone runs, its progress takes the list's place.
   const listed = () =>
@@ -147,6 +148,31 @@ export function DirectoryOptions(props: {
         return localizedText("No folders here", "这里没有文件夹");
     }
   };
+  /** Why the list may not be all there is, when it may not. */
+  const notice = () => {
+    if (!partial() || cloneProgress()) return undefined;
+    switch (mode()?.kind) {
+      case "path":
+        return listed().length > 0
+          ? localizedText(
+              "Only the first folders are listed. Type to narrow them.",
+              "只列出了前面的文件夹，输入名字可以缩小范围。",
+            )
+          : undefined;
+      case "name":
+        return capped()
+          ? localizedText(
+              "Showing the best matches. Type more to narrow them.",
+              "只显示最接近的结果，多输入几个字可以缩小范围。",
+            )
+          : localizedText(
+              "This machine has more folders than were looked through. Type a path when one is missing.",
+              "这台机器的文件夹很多，没有全部找遍。找不到时可以输入路径。",
+            );
+      default:
+        return undefined;
+    }
+  };
   const quiet = () => !!clone() || busy();
   /** The three steps of a clone, as its progress names them. */
   const cloneSteps = () => [
@@ -161,7 +187,9 @@ export function DirectoryOptions(props: {
       ? current.repo.nameWithOwner
       : undefined;
   };
-  const rowRefs = new Map<number, ViewRef>();
+  // By the row's id: a row keeps its view while the rows above it come and go.
+  const rowRefs = new Map<string, ViewRef>();
+  const revealed = () => rowRefs.get(current()?.id ?? "");
   let box: InputRef | undefined;
   let pointer: { x: number; y: number } | undefined;
   // A new question starts the list over: its highlighted row (the top) comes into view.
@@ -169,7 +197,7 @@ export function DirectoryOptions(props: {
     const asked = page().query;
     queueMicrotask(() => {
       if (untracked(() => page().query) !== asked) return;
-      rowRefs.get(selected())?.reveal({ vertical: "nearest", animated: false });
+      revealed()?.reveal({ vertical: "nearest", animated: false });
     });
   });
   // Text set from a row, a crumb or a key: the box takes the keys back, the caret after the text.
@@ -185,7 +213,7 @@ export function DirectoryOptions(props: {
     flow.update((state) =>
       moveActive(setActive(state, selected()), options(), direction),
     );
-    rowRefs.get(selected())?.reveal({ vertical: "nearest" });
+    revealed()?.reveal({ vertical: "nearest" });
   };
   /**
    * The highlighted row a key acts on: any row once the list answers what the box asks, and
@@ -233,6 +261,8 @@ export function DirectoryOptions(props: {
   const strip = () => {
     const entry = current();
     if (cloneProgress() || !entry || entry.disabled) return "";
+    // A key does nothing until the list answers the box: the line says so instead.
+    if (!settled()) return waiting();
     return `⏎ ${entry.action}`;
   };
   const hints = () => {
@@ -284,7 +314,7 @@ export function DirectoryOptions(props: {
           : undefined;
     return (
       <View
-        ref={(node: ViewRef) => rowRefs.set(rowProps.index, node)}
+        ref={(node: ViewRef) => rowRefs.set(entry().id, node)}
         role="button"
         accessibilityLabel={entry().label}
         accessibilityState={{
@@ -305,7 +335,8 @@ export function DirectoryOptions(props: {
           ...row,
           minHeight: phone() ? optionRowHeight.phone : optionRowHeight.desktop,
           paddingLeft: space[16],
-          paddingRight: trailing() ? 0 : space[16],
+          // The row's own control stays clear of the list's scrollbar.
+          paddingRight: trailing() ? space[12] : space[16],
           gap: space[8],
           borderLeftWidth: border.thick,
           borderColor: active() ? c().ink : "transparent",
@@ -410,6 +441,8 @@ export function DirectoryOptions(props: {
               value={page().query}
               placeholder={placeholder()}
               autoFocus={!phone()}
+              autoCapitalize="none"
+              autoCorrect={false}
               submitBehavior="submit"
               onSubmit={() => select(settled())}
               onChange={({ value }) => {
@@ -580,22 +613,19 @@ export function DirectoryOptions(props: {
             style={{ paddingHorizontal: space[16], paddingVertical: space[12] }}
           />
         </If>
-        <If when={partial() && listed().length > 0}>
-          <Label
-            variant="small"
-            tone="faint"
-            style={{ paddingHorizontal: space[16], paddingVertical: space[8] }}
-          >
-            {walking()
-              ? localizedText(
-                  "Only the first folders are listed. Type to narrow them.",
-                  "只列出了前面的文件夹，输入名字可以缩小范围。",
-                )
-              : localizedText(
-                  "Showing the best matches. Type more to narrow them.",
-                  "只显示最接近的结果，多输入几个字可以缩小范围。",
-                )}
-          </Label>
+        <If when={notice()}>
+          {(text) => (
+            <Label
+              variant="small"
+              tone="faint"
+              style={{
+                paddingHorizontal: space[16],
+                paddingVertical: space[8],
+              }}
+            >
+              {text()}
+            </Label>
+          )}
         </If>
         <If when={cloneProgress()}>
           {(active) => (
@@ -642,6 +672,7 @@ export function DirectoryOptions(props: {
               </If>
               <Button
                 label={localizedText("Cancel clone", "取消克隆")}
+                size={phone() ? control.touch : undefined}
                 disabled={cancelling() || !host.can("places.cancelClone")}
                 onPress={() => void cancelClone()}
               />
@@ -662,7 +693,10 @@ export function DirectoryOptions(props: {
           <Each of={docked()} key={(entry) => entry.id}>
             {(entry) => (
               <View style={phone() ? grow : undefined}>
-                <Row entry={entry()} index={rows().indexOf(entry())} />
+                <Row
+                  entry={entry()}
+                  index={rows().findIndex((row) => row.id === entry().id)}
+                />
               </View>
             )}
           </Each>
@@ -680,7 +714,7 @@ export function DirectoryOptions(props: {
             borderColor: c().border,
           }}
         >
-          <Label variant="small" tone="muted" lines={1} style={grow}>
+          <Label variant="small" tone="muted" lines={2} style={grow}>
             {strip()}
           </Label>
           <If when={hints()}>

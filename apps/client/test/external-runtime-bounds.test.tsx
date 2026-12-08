@@ -309,6 +309,28 @@ test("NewConversation chooses a folder used lately while the machine is still se
   await app.waitFor("text:2/2");
 });
 
+test("NewConversation goes back to its list when the machine in use is chosen again", async () => {
+  const app = await openPage("new-conv");
+  await app.waitFor("text:studio");
+  await app.press("text:studio");
+  await app.waitFor("text:Studio App");
+  await app.type("label:New conversation", "@");
+  await app.waitFor("text:⏎ Switch to studio");
+  await app.submit("label:New conversation");
+  await app.waitFor("text:Studio App");
+  expect(app.value("label:New conversation")).toBe("");
+});
+
+test("NewConversation moves the highlight onto the ways under the list", async () => {
+  const app = await openPage("new-conv");
+  await app.waitFor("text:studio");
+  await app.press("text:studio");
+  await app.waitFor("text:Studio App");
+  await app.type("label:New conversation", "zzzq");
+  await app.waitFor("text:⏎ Browse folders");
+  expect(app.accessibility("label:Browse folders")?.selected).toBe(true);
+});
+
 test("NewConversation opens the folder a typed name matches, not the one above it", async () => {
   const app = await openPage("new-conv");
   await app.waitFor("text:studio");

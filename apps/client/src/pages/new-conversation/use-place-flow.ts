@@ -17,6 +17,7 @@ import {
   clampActive,
   cloneRepo,
   currentPage,
+  isGitRemote,
   isOpenablePath,
   openFlow,
   queryMode,
@@ -39,6 +40,9 @@ export interface DirectoryChoice extends PlaceRef {
   name?: string;
   projectId?: string | null;
 }
+
+/** The most folders a search lists. */
+const SEARCH_LIMIT = 40;
 
 export function usePlaceFlow() {
   const host = useHost();
@@ -115,6 +119,8 @@ export function usePlaceFlow() {
   const matches = signal<PlaceMatch[]>([]);
   /** The machine stopped looking before it saw every folder: what is listed is not all. */
   const partial = signal(false);
+  /** A name search found as many folders as it lists at most: there may be more that match. */
+  const capped = signal(false);
   const repositories = signal<PlacesResults["repos"] | undefined>(undefined);
   const loading = signal(false);
   /**
@@ -167,7 +173,8 @@ export function usePlaceFlow() {
           ? { id, op: "list" as const, words: current.folder, wait: 0 }
           : undefined;
       case "github":
-        return canSearchGitHub()
+        // An address names its repository: there is nothing to search for.
+        return canSearchGitHub() && !isGitRemote(current.words)
           ? { id, op: "repos" as const, words: current.words, wait: 160 }
           : undefined;
       case "machine":
@@ -235,11 +242,12 @@ export function usePlaceFlow() {
             : place("search", {
                 machineId: asked.id,
                 query: asked.words,
-                limit: 40,
+                limit: SEARCH_LIMIT,
               }).then((value) => {
                 if (!current) return;
                 matches.set(value.matches);
                 partial.set(value.truncated);
+                capped.set(value.matches.length >= SEARCH_LIMIT);
               });
       void done
         .catch((failure: unknown) => {
@@ -419,6 +427,7 @@ export function usePlaceFlow() {
       naming,
       walk,
       cloneTo,
+      loading,
     });
   effect(() => {
     const path = highlight();
@@ -461,6 +470,7 @@ export function usePlaceFlow() {
     selected,
     stale,
     busy,
+    capped,
     type,
     typed,
   };
