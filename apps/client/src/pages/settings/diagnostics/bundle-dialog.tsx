@@ -233,37 +233,27 @@ export function BundleDialog(props: {
         checked={parts().has("titles")}
         onChange={(on) => parts.update((set) => toggle(set, "titles", on))}
       />
-      <View style={{ ...row, alignItems: "flex-start", gap: space[8] }}>
-        <View style={grow}>
-          <BundleOption
-            label={uiText("bundleTrajectories")}
-            detail={uiText("bundleTrajectoriesDetail")}
-            checked={picked().length > 0 && picked().length === listed().length}
-            indeterminate={
-              picked().length > 0 && picked().length < listed().length
-            }
-            disabled={listed().length === 0}
-            // Any session ticked: a press clears them, so one press never adds
-            // conversations the user did not look at. None ticked: it ticks all.
-            onChange={() =>
-              sessions.set(
-                new Set(
-                  picked().length > 0
-                    ? []
-                    : listed().map((item) => item.sessionId),
-                ),
-              )
-            }
-          />
-        </View>
+      <BundleOption
+        label={uiText("bundleTrajectories")}
+        detail={uiText("bundleTrajectoriesDetail")}
+        checked={picked().length > 0 && picked().length === listed().length}
+        indeterminate={picked().length > 0 && picked().length < listed().length}
+        disabled={listed().length === 0}
+        // Any session ticked: a press clears them, so one press never adds
+        // conversations the user did not look at. None ticked: it ticks all.
+        onChange={() =>
+          sessions.set(
+            new Set(
+              picked().length > 0 ? [] : listed().map((item) => item.sessionId),
+            ),
+          )
+        }
+      />
+      <View style={{ paddingLeft: icon.md + space[8] }}>
         <If
           when={listed().length > 0}
           else={
-            <Label
-              variant="small"
-              tone="muted"
-              style={{ paddingTop: space[8] }}
-            >
+            <Label variant="small" tone="muted">
               {ran.value() === undefined
                 ? uiText("loadingEllipsis")
                 : uiText("bundleNoSessions")}
@@ -280,7 +270,7 @@ export function BundleDialog(props: {
             labelTone="muted"
             hoverTone="ink"
             expanded={listOpen()}
-            style={{ marginTop: space[4] }}
+            style={{ alignSelf: "flex-start" }}
             onPress={() => listOpen.update((open) => !open)}
           />
         </If>
