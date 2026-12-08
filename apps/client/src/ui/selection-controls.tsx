@@ -1,8 +1,9 @@
 import type { JSX, ViewStyle } from "nsh";
+import { View } from "nsh";
 import { Checkbox as BaseCheckbox, Switch as BaseSwitch } from "nsh/base";
 import { pickerTarget } from "../components/element-picker";
 import { colors, focusRing, row } from "../components/theme";
-import { icon, opacity, space } from "../components/tokens";
+import { border, icon, opacity, space } from "../components/tokens";
 import { Icon } from "./text";
 
 const trackWidth = { compact: 28, regular: 36 } as const;
@@ -10,6 +11,8 @@ const trackWidth = { compact: 28, regular: 36 } as const;
 export function CheckControl(props: {
   label: string;
   checked: boolean;
+  /** Some of what it stands for is checked: drawn as a dash, said as mixed. */
+  indeterminate?: boolean;
   role?: "radio";
   disabled?: boolean;
   size: number;
@@ -26,6 +29,7 @@ export function CheckControl(props: {
     <BaseCheckbox
       accessibilityLabel={props.label}
       checked={props.checked}
+      indeterminate={props.indeterminate}
       role={props.role ?? "checkbox"}
       disabled={props.disabled}
       onChange={({ checked }) => props.onChange(checked)}
@@ -40,7 +44,7 @@ export function CheckControl(props: {
         borderColor: c().strong,
         backgroundColor: props.outlineOnly
           ? "transparent"
-          : props.checked
+          : props.checked || props.indeterminate
             ? c().button
             : c().canvas,
         alignItems: "center",
@@ -48,11 +52,25 @@ export function CheckControl(props: {
         ...props.indicatorStyle,
       }}
       indicator={
-        <If when={props.checked}>
-          <Icon
-            name="check"
-            size={props.markSize ?? icon.sm}
-            tone={props.outlineOnly ? "ink" : "buttonInk"}
+        <If
+          when={props.indeterminate}
+          else={
+            <If when={props.checked}>
+              <Icon
+                name="check"
+                size={props.markSize ?? icon.sm}
+                tone={props.outlineOnly ? "ink" : "buttonInk"}
+              />
+            </If>
+          }
+        >
+          <View
+            style={{
+              width: (props.markSize ?? icon.sm) * 0.6,
+              height: border.thick,
+              borderRadius: border.hair,
+              backgroundColor: props.outlineOnly ? c().ink : c().buttonInk,
+            }}
           />
         </If>
       }
