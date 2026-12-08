@@ -213,24 +213,34 @@ export function createHost(options: HostOptions = {}) {
   });
 
   /**
-   * Opens the wire to `next`, or closes it. `keepWorkspace` is for the app waking up and
-   * reconnecting by itself: the user did not ask for anything, so what they had open stays on
-   * screen. Every other call starts over at the connection page.
+   * Opens the wire to `next`, or closes it. `keepWorkspace` is for the app reconnecting to the
+   * host it already shows (waking up, or Retry after the retries gave up): the user did not ask
+   * for anything new, so what they had open stays on screen — the conversations, the agents,
+   * Captain — with the reconnecting state over it until the host's own snapshot replaces it.
+   * Every other call, and any call for another host, starts over at the connection page.
    */
   function start(
     next: HostAddress | null,
     options: { keepWorkspace?: boolean } = {},
   ) {
+    const current = untracked(address);
+    const resuming =
+      options.keepWorkspace === true &&
+      !!next &&
+      !!current &&
+      next.origin === current.origin;
     wire?.close();
     wire = undefined;
     if (!options.keepWorkspace) everConnected.set(false);
     address.set(next);
-    state.set(initialWireState());
+    if (resuming) state.update((held) => ({ ...held, status: "reconnecting" }));
+    else state.set(initialWireState());
     error.set("");
     errorDetail.set("");
     failures.set(0);
     paused.set(false);
-    disconnected.set(false);
+    // Resuming keeps saying the connection is down, if it said so, until the host answers.
+    if (!resuming) disconnected.set(false);
     hasConnected.set(false);
     upgradeCheck.set(undefined);
     upgrades.start(next);
@@ -265,6 +275,14 @@ export function createHost(options: HostOptions = {}) {
           if (count === 1 && untracked(hasConnected))
             lastOnline.set(Date.now());
           failures.set(count);
+          // Long enough to be more than a blip: what is on screen is no longer followed, and the
+          // app says so over it.
+          if (
+            count >= 5 &&
+            untracked(everConnected) &&
+            untracked(lifecycle) === "active"
+          )
+            noteBlocked();
           if (
             count >= 5 &&
             untracked(hasConnected) &&
@@ -447,7 +465,8 @@ export function createHost(options: HostOptions = {}) {
     watchUpgrade: upgrades.start,
     refreshUpgrade: upgrades.refresh,
     retry: () => {
-      if (address()) start(address());
+      const at = untracked(address);
+      if (at) start(at, { keepWorkspace: true });
     },
     reconnect: () => wire?.retryNow(),
     /** Reconnect now if the connection is down, else check the one that looks open. */
