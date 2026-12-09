@@ -67,6 +67,66 @@ export async function removeWorktree(
   return said === "removed" || said === "kept" ? said : "absent";
 }
 
+/** What of a task's worktree the user cannot see yet: see `undelivered`. */
+export interface Undelivered {
+  /** The branch checked out, or null on a detached HEAD. */
+  branch: string | null;
+  /** How many paths `git status` lists, and the first few of them. */
+  changes: number;
+  changed: string[];
+  /** Commits on HEAD that no remote has; with no remote, that no other local branch has. */
+  unpushed: number;
+  /** Whether the repository has a remote at all. */
+  hasRemote: boolean;
+}
+
+/**
+ * Whether a task's worktree holds work the user cannot see from outside it: uncommitted changes,
+ * or commits no remote has. One cheap script through the machine's transport. Anything that goes
+ * wrong (the machine is away, the path is gone, it is not a git work tree) is null: this only
+ * informs, so it never fails anything.
+ */
+export async function undelivered(
+  transport: SshTransport,
+  path: string,
+): Promise<Undelivered | null> {
+  const script = [
+    `cd ${shellQuote(path)} 2>/dev/null || exit 3`,
+    `git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 3`,
+    `branch=$(git symbolic-ref --short -q HEAD)`,
+    `if [ -n "$(git remote)" ]; then`,
+    `  remote=1`,
+    `  unpushed=$(git rev-list --count HEAD --not --remotes) || exit 4`,
+    `else`,
+    `  remote=0`,
+    // Without a remote, what only this branch has: the commits made on it.
+    `  unpushed=$(git rev-list --count HEAD --not $(git for-each-ref --format='%(refname)' refs/heads | grep -vxF "refs/heads/$branch")) || exit 4`,
+    `fi`,
+    `status=$(git status --porcelain) || exit 4`,
+    `printf '%s\\n%s\\n%s\\n%s\\n' "$branch" "$remote" "$unpushed" "$status"`,
+  ].join("\n");
+  try {
+    const result = await transport.run(script, { timeoutMs: 15_000 });
+    if (result.code !== 0 || result.timedOut === true) return null;
+    const [branch = "", remote = "", unpushed = "", ...status] =
+      result.stdout.split("\n");
+    const count = Number(unpushed.trim());
+    if (!Number.isInteger(count)) return null;
+    const changed = status
+      .filter((line) => line.trim() !== "")
+      .map((line) => line.slice(3));
+    return {
+      branch: branch.trim() === "" ? null : branch.trim(),
+      changes: changed.length,
+      changed: changed.slice(0, 5),
+      unpushed: count,
+      hasRemote: remote.trim() === "1",
+    };
+  } catch {
+    return null;
+  }
+}
+
 export interface Worktree {
   /** The worktree's root: the path the task shows and the next run finds. */
   path: string;

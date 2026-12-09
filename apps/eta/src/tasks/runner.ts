@@ -69,6 +69,7 @@ import type { TaskBoard, TaskRuns } from "./board";
 import type { RunRecord, TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
 import type { TaskUsageStore } from "./usage";
+import type { Undelivered } from "./workspace";
 import { homedir } from "node:os";
 import { isExternalRuntime } from "@eta/client-contracts";
 import { LinkError } from "@eta/daemon";
@@ -78,7 +79,7 @@ import { explainRunError } from "../agents/model";
 import { mentionKey, sessionKeyOf, taskKey } from "../session-owner";
 import { workable } from "./status";
 import { executorOf } from "./store";
-import { prepareWorktree, removeWorktree } from "./workspace";
+import { prepareWorktree, removeWorktree, undelivered } from "./workspace";
 
 /**
  * What a run says when the agent that is to execute the task is not in the registry. It names the
@@ -328,6 +329,62 @@ const workingIn = (
     : branch === null
       ? `You work in the project's directory, ${cwd}, itself: your changes are made in place.`
       : `You work in ${cwd}, a git worktree of the project on the branch ${branch}. Commit your work there; the worktree stays after you finish, for the user to review.`;
+
+/**
+ * Where the executor puts its result before it reports the task done, by the kind of work and,
+ * for code, by where it works: a worktree's branch goes up as a pull request, the user's own
+ * checkout keeps its changes. The platform block's artifact paragraph says how an artifact and
+ * its reply share the report; this says that the result has to be out of the session at all.
+ */
+const delivering = (
+  branch: string | null,
+  elsewhere: boolean,
+  again: boolean,
+): string => {
+  const code = elsewhere
+    ? "- Code: in a git repository with a GitHub remote, commit on a branch of its own, push it and open a pull request, and put its link in the summary. Do not merge unless the task says to. Without a GitHub remote, or when the push fails, push what you can and say exactly where the commits are."
+    : branch !== null
+      ? `- Code: commit it on ${branch}, push the branch and open a pull request, and put its link in the summary.${again ? " A pull request already open for it follows the branch: push again, and say so in the summary." : ""} Do not merge unless the task says to. Without a GitHub remote, or when the push fails, push what you can and say exactly where the commits are.`
+      : "- Code: this is the user's own checkout. Commit, or leave the changes uncommitted, as the task says, and list the changed files and any commits in the summary. Do not push or open a pull request unless the task asks.";
+  return [
+    "## Delivering the result",
+    "",
+    "Before finish_task with in_review, put the work where the user can see it without opening this session or its files. Uncommitted changes, a branch only on this machine and files only in your workspace are not delivered.",
+    code,
+    "- Anything else (research, an investigation, a design, a document, a review): publish it as an artifact on the task with publish_artifact. Files the user needs go into the artifact, or to the user with send_file when you have it.",
+    "- A short answer or a decision: the summary itself is the delivery.",
+    "- The summary links the delivery (the pull request or the artifact), says what to check, and states inline any decision the user has to make.",
+    "- finish_task with blocked needs none of this: say what you need from the user.",
+  ].join("\n");
+};
+
+/**
+ * What `finish_task` adds to its result when the worktree still holds work the user cannot see.
+ * The task is already in review by then; this says what to fix before the turn ends.
+ */
+export function undeliveredNote(
+  found: Undelivered,
+  path: string,
+): string | undefined {
+  const branch = found.branch ?? "the detached HEAD";
+  const lines: string[] = [];
+  if (found.changes > 0)
+    lines.push(
+      `- ${path} has ${found.changes === 1 ? "1 uncommitted change" : `${found.changes} uncommitted changes`} (${found.changed.join(", ")}${found.changes > found.changed.length ? ", …" : ""}): commit what belongs to the result.`,
+    );
+  if (found.unpushed > 0)
+    lines.push(
+      found.hasRemote
+        ? `- ${branch} has ${found.unpushed === 1 ? "1 commit" : `${found.unpushed} commits`} that no remote has: push it, and open the pull request if there is none.`
+        : `- The repository has no remote, so ${found.unpushed === 1 ? "the commit" : `the ${found.unpushed} commits`} on ${branch} ${found.unpushed === 1 ? "is" : "are"} only on this machine: say exactly where they are.`,
+    );
+  if (lines.length === 0) return undefined;
+  return [
+    "Not delivered yet: the user cannot see this without opening your worktree.",
+    ...lines,
+    "Do it before you end this turn, then post the link (or where the work is) with comment_task.",
+  ].join("\n");
+}
 
 export interface TaskRunFinishedNotice {
   run: RunRecord;
@@ -865,6 +922,39 @@ export class TaskRunner implements TaskRuns {
     return split
       ? `Your summary is posted. Task #${task.number} has subtasks, so its status comes from them: it is [${this.#task(task.id).status}].`
       : `Task #${task.number} is now [${submission.status}] and your summary is posted.`;
+  }
+
+  /**
+   * What the executor of a task in a worktree has not delivered yet when it reports the task done:
+   * uncommitted changes, or commits no remote has. Only a note for `finish_task` to add to what it
+   * says (it never refuses), so a task in local mode, a run on another machine than the
+   * project's, a worktree that is not a git one, and any failure to ask all give nothing.
+   */
+  async undelivered(runId: string): Promise<string | undefined> {
+    try {
+      const run = this.#deps.runs.get(runId);
+      if (run === undefined) return undefined;
+      const task = this.#task(run.taskId);
+      if (
+        task.workspaceMode !== "worktree" ||
+        task.worktreePath === null ||
+        task.projectId === null
+      )
+        return undefined;
+      const project = this.#deps.projects.get(task.projectId);
+      if (project === undefined || run.machineId !== project.machineId)
+        return undefined;
+      const machine = this.#deps.machines.get(project.machineId);
+      if (machine === undefined) return undefined;
+      const found = await undelivered(
+        this.#deps.transport(machine),
+        task.worktreePath,
+      );
+      if (found === null) return undefined;
+      return undeliveredNote(found, task.worktreePath);
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -1666,7 +1756,8 @@ export class TaskRunner implements TaskRuns {
         : `It came from the conversation "${conversation.name}" (id ${conversation.id}); your result is posted there.`,
       `## Where you work\n\n${workingIn(cwd, branch, elsewhere)}`,
       REVIEW_EVIDENCE,
-      `## Reporting\n\n- comment_task posts a progress note or a question on the task.\n- When the work is done, or you cannot go on without the user, call finish_task with a summary: what you did, the result, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n- The user may comment on the task while you work; their comments reach you as messages, and a comment left once this run has ended wakes another one, in this session. Other agents the user mentions on the task answer in its thread; their answers reach you while you work.\n- Merging (opening a pull request) is decided after review: do not merge into the main branch unless the task says to.\n- get_task shows the whole task with its timeline.`,
+      delivering(branch, elsewhere, false),
+      `## Reporting\n\n- comment_task posts a progress note or a question on the task.\n- When the work is done and delivered, or you cannot go on without the user, call finish_task with a summary: what you did, where the result is, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n- The user may comment on the task while you work; their comments reach you as messages, and a comment left once this run has ended wakes another one, in this session. Other agents the user mentions on the task answer in its thread; their answers reach you while you work.\n- get_task shows the whole task with its timeline.`,
     ]
       .filter((part) => part !== undefined)
       .join("\n\n");
@@ -1702,7 +1793,8 @@ export class TaskRunner implements TaskRuns {
       }\n\nRead what is above before you read the project again, and do not redo what you already did. get_task shows the whole task with its timeline, including anything changed since you were first briefed.`,
       `## Where you work\n\n${workingIn(cwd, branch, elsewhere)}`,
       REVIEW_EVIDENCE,
-      `## Reporting\n\n- comment_task posts a progress note or a question on the task.\n- When this round is done, or you cannot go on without the user, call finish_task with a summary: what you did, the result, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n- Merging (opening a pull request) is decided after review: do not merge into the main branch unless the task says to.`,
+      delivering(branch, elsewhere, true),
+      `## Reporting\n\n- comment_task posts a progress note or a question on the task.\n- When this round is done and delivered, or you cannot go on without the user, call finish_task with a summary: what you did, where the result is, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.`,
       hasWords
         ? "What was said on the task is below."
         : "Nothing was left for you to read below it: open get_task, and answer what its timeline last asked of the task.",
