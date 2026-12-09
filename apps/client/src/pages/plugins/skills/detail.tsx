@@ -461,7 +461,7 @@ export function SkillDetail(props: {
         <Header title={props.skill.name} layout="phone" onBack={previousFile} />
       </If>
       <If when={tablet()}>
-        <Header title={props.skill.name} layout="tablet" inset={space[16]}>
+        <Header title={props.skill.name} layout="tablet" spacer={false}>
           <Label
             variant="small"
             tone="muted"

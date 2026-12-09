@@ -805,10 +805,8 @@ export function Market(props: {
       <Header
         title={uiText("plugins")}
         layout={props.layout}
-        inset={phone() ? undefined : space[12]}
         onBack={phone() ? props.onBack : undefined}
       >
-        <View style={{ flex: 1 }} />
         <View style={{ ...row, gap: space[12] }}>
           {/* Like the refresh button beside it, small and ghost on every layout. */}
           <PluginSettingsButton layout="desktop" onPress={props.onSettings} />
