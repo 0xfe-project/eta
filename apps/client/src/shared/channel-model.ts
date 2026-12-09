@@ -26,14 +26,15 @@ const builtinLabel = {
   telegram: "channelPlatformTelegram",
   weixin: "channelPlatformWeixin",
   discord: "channelPlatformDiscord",
+  feishu: "channelPlatformFeishu",
 } as const satisfies Record<Builtin, MessageKey>;
 
-/** Hosts predating the catalog support only the three original platforms. */
+/** Hosts predating the catalog support the built-in platforms. */
 const legacyPlatforms: ChannelPlatformDescriptor[] = CHANNEL_PLATFORMS.map(
   (id) => ({
     id,
     label: clientMessages[builtinLabel[id]][0],
-    guilds: id === "discord",
+    guilds: id === "discord" || id === "feishu",
   }),
 );
 
@@ -63,24 +64,28 @@ const words = {
     telegram: "channelNamePlaceholder",
     weixin: "channelNamePlaceholderWeixin",
     discord: "channelNamePlaceholderDiscord",
+    feishu: "channelNamePlaceholderFeishu",
     plugin: "channelNamePlaceholderPlugin",
   },
   tokenHint: {
     telegram: "channelTokenHint",
     weixin: "channelTokenHintWeixin",
     discord: "channelTokenHintDiscord",
+    feishu: "channelTokenHintFeishu",
     plugin: "channelConfigHint",
   },
   sendersHint: {
     telegram: "channelSendersHint",
     weixin: "channelSendersHintWeixin",
     discord: "channelSendersHintDiscord",
+    feishu: "channelSendersHintFeishu",
     plugin: "channelSendersHintPlugin",
   },
   senderPlaceholder: {
     telegram: "channelSenderPlaceholder",
     weixin: "channelSenderPlaceholderWeixin",
     discord: "channelSenderPlaceholderDiscord",
+    feishu: "channelSenderPlaceholderFeishu",
     plugin: "channelSenderPlaceholderPlugin",
   },
 } as const satisfies Record<string, Record<Builtin | "plugin", MessageKey>>;
@@ -93,7 +98,31 @@ export function platformText(
 }
 
 /** The gateway a WeChat channel starts with: where the QR login hands out tokens. */
-export const DEFAULT_WEIXIN_BASE_URL = "https://ilinkai.weixin.qq.com";
+const DEFAULT_WEIXIN_BASE_URL = "https://ilinkai.weixin.qq.com";
+/** The Open Platform origin a Feishu channel starts with (Lark Global uses https://open.larksuite.com). */
+const DEFAULT_FEISHU_BASE_URL = "https://open.feishu.cn";
+
+/** Platforms that take a configurable gateway address, with their default URL and hint. */
+export const baseUrlConfig: Partial<
+  Record<ChannelPlatform, { placeholder: string; hint: MessageKey }>
+> = {
+  weixin: {
+    placeholder: DEFAULT_WEIXIN_BASE_URL,
+    hint: "channelBaseUrlHint",
+  },
+  feishu: {
+    placeholder: DEFAULT_FEISHU_BASE_URL,
+    hint: "channelBaseUrlHintFeishu",
+  },
+};
+
+/** Platforms that can answer @-mentions in group or server chats, with their toggle wording. */
+export const guildsConfig: Partial<
+  Record<ChannelPlatform, { label: MessageKey; hint: MessageKey }>
+> = {
+  discord: { label: "channelGuilds", hint: "channelGuildsHint" },
+  feishu: { label: "channelGuildsFeishu", hint: "channelGuildsHintFeishu" },
+};
 
 /** The label of each status the host can report. */
 export const statusLabel = {
@@ -251,6 +280,10 @@ const senderFormat = {
     problem: "channelSenderInvalidWeixin",
   },
   discord: { format: /^\d{17,20}$/, problem: "channelSenderInvalidDiscord" },
+  feishu: {
+    format: /^ou_[a-zA-Z0-9]+$/,
+    problem: "channelSenderInvalidFeishu",
+  },
 } as const satisfies Record<Builtin, { format: RegExp; problem: MessageKey }>;
 
 /**
@@ -345,7 +378,8 @@ export function addReady(form: AddForm): boolean {
 export function addArgs(form: AddForm): ChannelArgs["add"] {
   const target = targetInput(form.target);
   const { platform } = form;
-  const baseUrl = platform.id === "weixin" ? form.baseUrl?.trim() : undefined;
+  const baseUrl =
+    baseUrlConfig[platform.id] !== undefined ? form.baseUrl?.trim() : undefined;
   const senderNames = namesOf(form.senders, form.senderNames ?? {});
   return {
     platform: platform.id,
@@ -417,7 +451,9 @@ export function updateArgs(
   const token = fields ? "" : form.token.trim();
   const target = targetInput(form.target);
   const baseUrl =
-    channel.platform === "weixin" ? form.baseUrl?.trim() : undefined;
+    baseUrlConfig[channel.platform] !== undefined
+      ? form.baseUrl?.trim()
+      : undefined;
   const names =
     form.senderNames === undefined
       ? undefined

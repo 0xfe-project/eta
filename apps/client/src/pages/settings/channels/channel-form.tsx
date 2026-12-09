@@ -30,13 +30,14 @@ import {
   addProblem,
   addReady,
   addSenders,
+  baseUrlConfig,
   canEnable,
   channelProblem,
   choiceOf,
   configValue,
-  DEFAULT_WEIXIN_BASE_URL,
   editProblem,
   groupOptions,
+  guildsConfig,
   languageLabel,
   platformName,
   platformText,
@@ -334,14 +335,14 @@ export function ChannelForm(props: {
               </FormField>
             )}
           </Each>
-          <If when={platform() === "weixin"}>
+          <If when={baseUrlConfig[platform()] !== undefined}>
             <FormField
               label={uiText("channelBaseUrl")}
-              hint={uiText("channelBaseUrlHint")}
+              hint={uiText(baseUrlConfig[platform()]!.hint)}
             >
               <Field
                 label={uiText("channelBaseUrl")}
-                placeholder={DEFAULT_WEIXIN_BASE_URL}
+                placeholder={baseUrlConfig[platform()]!.placeholder}
                 value={baseUrl()}
                 compact
                 style={fieldStyle()}
@@ -432,18 +433,24 @@ export function ChannelForm(props: {
           <If when={descriptor()?.guilds}>
             <View style={{ gap: space[4] }}>
               <View style={{ ...row, gap: space[16] }}>
-                <Label style={{ flex: 1, minWidth: 0 }}>{guildsLabel()}</Label>
+                <Label style={{ flex: 1, minWidth: 0 }}>
+                  {guildsConfig[platform()] !== undefined
+                    ? uiText(guildsConfig[platform()]!.label)
+                    : guildsLabel()}
+                </Label>
                 <ToggleSwitch
-                  label={guildsLabel()}
+                  label={
+                    guildsConfig[platform()] !== undefined
+                      ? uiText(guildsConfig[platform()]!.label)
+                      : guildsLabel()
+                  }
                   checked={guilds()}
                   onChange={guilds.set}
                 />
               </View>
               <Label variant="small" tone="muted">
                 {uiText(
-                  platform() === "discord"
-                    ? "channelGuildsHint"
-                    : "channelGuildsHintPlugin",
+                  guildsConfig[platform()]?.hint ?? "channelGuildsHintPlugin",
                 )}
               </Label>
             </View>

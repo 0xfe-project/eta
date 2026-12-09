@@ -168,7 +168,7 @@ interface ChannelHttpResponse {
 export type ChannelHttp = (
   url: string,
   init?: {
-    method?: "GET" | "POST" | "PUT";
+    method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
     headers?: Record<string, string>;
     /** Text, or the bytes of a file upload (the caller's `content-type` says what they are). */
     body?: string | Uint8Array;

@@ -188,6 +188,33 @@ export const channelsMessages = {
     "A Discord user id is a number of 17 to 20 digits.",
     "Discord 用户 id 是 17 到 20 位数字。",
   ],
+  channelPlatformFeishu: ["Feishu / Lark", "飞书 / Lark"],
+  channelNamePlaceholderFeishu: ["For example: My Feishu", "例如：我的飞书"],
+  channelTokenHintFeishu: [
+    "Enter App ID and App Secret separated by a colon (cli_xxx:secret) from the Feishu / Lark Open Platform. Enable WebSocket long-connection and subscribe to im.message.receive_v1 (and card.action.trigger for buttons). It is sealed on the host and never shown again.",
+    "填写飞书 / Lark 开放平台自建应用的 App ID 与 App Secret，用冒号连接（cli_xxx:secret）。需在事件与回调中启用长连接并订阅 im.message.receive_v1（如需按钮交互则加 card.action.trigger）。凭据在 host 上加密保存，之后不再显示。",
+  ],
+  channelSendersHintFeishu: [
+    "Only messages from these Feishu open_id values (starting with ou_) are read.",
+    "只读取这些飞书 open_id（以 ou_ 开头）发来的消息。",
+  ],
+  channelSenderPlaceholderFeishu: [
+    "Feishu open_id, for example ou_1234567890abcdef",
+    "飞书 open_id，例如 ou_1234567890abcdef",
+  ],
+  channelSenderInvalidFeishu: [
+    "A Feishu user id is an open_id starting with ou_.",
+    "飞书用户 id 是以 ou_ 开头的 open_id。",
+  ],
+  channelBaseUrlHintFeishu: [
+    "Keep https://open.feishu.cn for Feishu (CN), or enter https://open.larksuite.com for Lark (Global). It must be https and under feishu.cn or larksuite.com.",
+    "飞书国内版保持默认 https://open.feishu.cn，Lark 国际版填写 https://open.larksuite.com。必须是 https，且在 feishu.cn 或 larksuite.com 下。",
+  ],
+  channelGuildsFeishu: ["Answer in group chats", "在群聊里回答"],
+  channelGuildsHintFeishu: [
+    "Also answers when an allowed sender @-mentions the bot in a Feishu group chat. The reply goes to that group and everyone there sees it.",
+    "开启后，白名单里的人在飞书群里 @ 机器人时也会回复。回复会发到群里，群内所有人可见。",
+  ],
   channelBaseUrl: ["Gateway address", "网关地址"],
   channelBaseUrlHint: [
     "The WeChat gateway the token was issued for. Keep the default unless your token came with another address. It must be https and under weixin.qq.com.",

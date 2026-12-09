@@ -41,6 +41,7 @@ import { officeChat } from "./fixtures/sample-channel-platform";
 const telegram = { id: "telegram", label: "Telegram", guilds: false };
 const discord = { id: "discord", label: "Discord", guilds: true };
 const wechat = { id: "weixin", label: "WeChat", guilds: false };
+const feishu = { id: "feishu", label: "Feishu / Lark", guilds: true };
 
 const statuses: ChannelStatus[] = [
   "connecting",
@@ -382,7 +383,7 @@ const weixin = (patch: Partial<ChannelView> = {}) =>
   });
 
 test("built-in and plugin prompts have words in both languages", () => {
-  for (const { id } of [telegram, discord, wechat, officeChat]) {
+  for (const { id } of [telegram, discord, wechat, feishu, officeChat]) {
     for (const prompt of [
       "namePlaceholder",
       "tokenHint",
@@ -394,6 +395,7 @@ test("built-in and plugin prompts have words in both languages", () => {
       expect(zh).not.toBe("");
     }
   }
+  expect(platformName(feishu.id)).toBe("Feishu / Lark");
   expect(platformName(officeChat.id, officeChat)).toBe("Office Chat");
   expect(platformName(officeChat.id)).toBe("sample.office");
 });
@@ -663,4 +665,51 @@ test("names that more than one account has are numbered in order, the others lef
     "Ann",
     "WeChat account 2",
   ]);
+});
+
+test("feishu validates open_id senders and forwards baseUrl and guilds", () => {
+  expect(addSenders([], "ou_1234abcd", "feishu")).toEqual({
+    senders: ["ou_1234abcd"],
+  });
+  expect(addSenders([], "12345", "feishu").problem).toBe(
+    "channelSenderInvalidFeishu",
+  );
+  const added = addArgs({
+    platform: feishu,
+    name: "Lark",
+    token: "cli_abc:secret12345",
+    baseUrl: "https://open.larksuite.com",
+    senders: ["ou_1234abcd"],
+    target: { kind: "captain" },
+    language: "zh",
+    guilds: true,
+    enabled: true,
+  });
+  expect(added).toMatchObject({
+    platform: "feishu",
+    baseUrl: "https://open.larksuite.com",
+    guilds: true,
+  });
+  const saved = channel({
+    platform: "feishu",
+    baseUrl: "https://open.feishu.cn",
+    guilds: false,
+    allowedSenders: ["ou_1234abcd"],
+  });
+  expect(
+    updateArgs(saved, {
+      platform: feishu,
+      name: saved.name,
+      token: "",
+      baseUrl: "https://open.larksuite.com",
+      senders: ["ou_1234abcd"],
+      target: choiceOf(saved.target),
+      language: saved.language,
+      guilds: true,
+    }),
+  ).toEqual({
+    channelId: "c1",
+    baseUrl: "https://open.larksuite.com",
+    guilds: true,
+  });
 });

@@ -20,7 +20,12 @@ import type { CallFrame } from "@eta/client-wire-proto";
 
 /* ------------------------------------------------------------------ views */
 
-export const CHANNEL_PLATFORMS = ["telegram", "weixin", "discord"] as const;
+export const CHANNEL_PLATFORMS = [
+  "telegram",
+  "weixin",
+  "discord",
+  "feishu",
+] as const;
 /** Built-in IDs remain stable; a plugin platform's ID is its effective manifest name. */
 export type ChannelPlatform = string;
 

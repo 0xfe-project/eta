@@ -39,6 +39,7 @@ export interface ChannelAdapter extends Omit<ChannelPluginAdapter, "open"> {
   readonly avatar?:
     | ((input: {
         token: string;
+        baseUrl?: string | undefined;
         http: ChannelHttp;
         senderId: string;
         maxBytes: number;
@@ -52,6 +53,7 @@ export interface ChannelAdapter extends Omit<ChannelPluginAdapter, "open"> {
   readonly displayName?:
     | ((input: {
         token: string;
+        baseUrl?: string | undefined;
         http: ChannelHttp;
         senderId: string;
       }) => Promise<string | undefined>)

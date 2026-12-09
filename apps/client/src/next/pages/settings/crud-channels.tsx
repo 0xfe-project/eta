@@ -15,13 +15,14 @@ import {
   addProblem,
   addReady,
   addSenders,
+  baseUrlConfig,
   canEnable,
   channelProblem,
   choiceOf,
   configValue,
-  DEFAULT_WEIXIN_BASE_URL,
   editProblem,
   groupOptions,
+  guildsConfig,
   isBuiltinPlatform,
   languageLabel,
   platformName,
@@ -591,17 +592,19 @@ export function ChannelsSection() {
               />
             </SetFormField>
 
-            <If when={platform() === "weixin"}>
-              <SetFormField label="Base URL">
-                <SetInput
-                  testID="next-channel-baseurl-input"
-                  label="Base URL"
-                  value={baseUrl()}
-                  placeholder={DEFAULT_WEIXIN_BASE_URL}
-                  mono
-                  onChange={baseUrl.set}
-                />
-              </SetFormField>
+            <If when={baseUrlConfig[platform()]}>
+              {(cfg) => (
+                <SetFormField label="Base URL">
+                  <SetInput
+                    testID="next-channel-baseurl-input"
+                    label="Base URL"
+                    value={baseUrl()}
+                    placeholder={cfg().placeholder}
+                    mono
+                    onChange={baseUrl.set}
+                  />
+                </SetFormField>
+              )}
             </If>
 
             <View style={{ ...row, gap: space[16], alignItems: "center" }}>
@@ -619,17 +622,14 @@ export function ChannelsSection() {
               <If when={descriptor()?.guilds === true}>
                 <SetFormField
                   label={uiText(
-                    platform() === "discord"
-                      ? "channelGuilds"
-                      : "channelGuildsPlugin",
+                    guildsConfig[platform()]?.label ?? "channelGuildsPlugin",
                   )}
                   style={{ flex: 1 }}
                   trailing={
                     <SetToggle
                       label={uiText(
-                        platform() === "discord"
-                          ? "channelGuilds"
-                          : "channelGuildsPlugin",
+                        guildsConfig[platform()]?.label ??
+                          "channelGuildsPlugin",
                       )}
                       checked={guilds()}
                       onChange={guilds.set}
