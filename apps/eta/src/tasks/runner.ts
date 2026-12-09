@@ -80,6 +80,7 @@ import type { TaskBoard, TaskRuns, TaskRunState } from "./board";
 import type { RunRecord, TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
 import type { TaskUsageStore } from "./usage";
+import type { EventCheck, EventWatch, EventWatchReader } from "./watch-event";
 import type { WatchEnding, WatchSchedulerProbe } from "./watch-scheduler";
 import type { TaskWatchRecord, TaskWatchStore } from "./watch-store";
 import type { WatchDryRun } from "./watch-tree";
@@ -99,6 +100,19 @@ import {
 } from "./group-wake";
 import { workable } from "./status";
 import { executorOf } from "./store";
+import {
+  checkEventWatch,
+  EVENT_WAITING,
+  eventSummaryOf,
+  eventWatchOf,
+  isEventWatchInput,
+  metPatch,
+  onTimeoutOf,
+  repliesSeen,
+  replyMatches,
+  replyOfComment,
+  validateEventWatch,
+} from "./watch-event";
 import { machineOfWatch } from "./watch-scheduler";
 import { TaskWatchError } from "./watch-store";
 import { dryRunWatch } from "./watch-tree";
@@ -228,6 +242,8 @@ export interface TaskRunnerDeps {
         probe: WatchSchedulerProbe;
         /** A watch was made: the scheduler looks at when the next one is due. */
         poke: () => void;
+        /** What an event watch (`mode: "event"`) reads of the board. Absent: none are kept. */
+        events?: EventWatchReader | undefined;
         now?: () => number;
       }
     | undefined;
@@ -247,13 +263,18 @@ export type ParkOutcome =
   | { kind: "invalid"; dryRun: Extract<WatchDryRun, { ok: false }> }
   /** The first probe already reached a state that wakes: nothing to wait for. */
   | { kind: "ready"; dryRun: Extract<WatchDryRun, { ok: true }> }
+  /** An event watch that does not check: nothing was kept. */
+  | { kind: "event_invalid"; errors: { path: string; message: string }[] }
+  /** An event watch whose condition is already met: nothing to wait for. */
+  | { kind: "event_ready"; check: Extract<EventCheck, { kind: "checked" }> }
   /** Waits that only timed out, with nothing seen or committed between, ran out: the task is blocked. */
   | { kind: "blocked"; timeouts: number }
   /** The watch is kept, and the run ends with this turn. */
   | {
       kind: "parked";
       watch: TaskWatchRecord;
-      dryRun: Extract<WatchDryRun, { ok: true }>;
+      /** What the static check let through but finds odd. */
+      warnings: string[];
     };
 
 /**
@@ -297,16 +318,21 @@ function wakeMessageOf(
   task: { number: number },
   watch: TaskWatchRecord,
   end: TaskWatchRecord["status"],
+  /** Comments the wait held back (a reply wait's, from others than it waited for). */
+  held: readonly string[] = [],
 ): string {
   let initial = watch.currentState;
   try {
-    initial = machineOfWatch(watch).initial;
+    initial =
+      watch.mode === "event" ? EVENT_WAITING : machineOfWatch(watch).initial;
   } catch {
     // A machine that no longer reads still has its row to tell from.
   }
   const why =
     end === "woken"
-      ? `it reached "${watch.currentState}"${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}, a state you said to wake on`
+      ? watch.mode === "event"
+        ? `what you waited for happened${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}`
+        : `it reached "${watch.currentState}"${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}, a state you said to wake on`
       : end === "timed_out"
         ? `it ran out of time (${clock(watch.expiresAt)}) while still in "${watch.currentState}"`
         : end === "failed"
@@ -317,6 +343,9 @@ function wakeMessageOf(
     `## What you waited on\n\n${watch.summary}`,
     `## State trail\n\n${trailOf(watch, initial)}`,
     `## What the last check saw\n\n${seenOf(watch)}`,
+    held.length === 0
+      ? undefined
+      : `## Also said on the task while you waited\n\n${held.join("\n\n")}`,
     watch.handoff.trim() === ""
       ? undefined
       : `## Your handoff\n\n${watch.handoff.trim()}`,
@@ -692,8 +721,42 @@ export class TaskRunner implements TaskRuns {
   /** The task is done or cancelled: its runs stop, and so does anything waiting to wake one. */
   stop(taskId: string, why: string): void {
     this.#forget(taskId);
-    this.#cancelWatch(taskId, why);
     for (const run of this.#deps.runs.openOf(taskId)) this.#stop(run, why);
+    // A parent made done by its subtasks while its executor waits for exactly that: the wait is
+    // met, and wakes it, rather than ending with the task.
+    if (this.#subtasksMet(taskId)) return;
+    this.#cancelWatch(taskId, why);
+  }
+
+  /**
+   * The task's active watch is a `subtasks_done` one whose condition holds now: it ends `woken`, and
+   * the executor is woken (`wakeFromWatch`). Returns whether it did.
+   */
+  #subtasksMet(taskId: string): boolean {
+    const watches = this.#deps.watches;
+    const events = watches?.events;
+    if (watches === undefined || events === undefined) return false;
+    const watch = watches.store.activeOf(taskId);
+    if (watch === undefined || watch.mode !== "event") return false;
+    if (this.#deps.tasks.get(taskId)?.status === "cancelled") return false;
+    let spec: EventWatch;
+    try {
+      spec = eventWatchOf(watch.spec);
+    } catch {
+      return false;
+    }
+    if (spec.condition.kind !== "subtasks_done") return false;
+    const check = checkEventWatch(spec, watch, events);
+    if (check.kind !== "checked" || !check.holds) return false;
+    const done = watches.store.finish(
+      watch.id,
+      "woken",
+      metPatch(watch, check, watches.now?.() ?? Date.now()),
+    );
+    if (done === undefined) return false;
+    watches.poke();
+    this.wakeFromWatch({ watch: done, end: "woken" });
+    return true;
   }
 
   /**
@@ -852,9 +915,21 @@ export class TaskRunner implements TaskRuns {
       this.#hand({ taskId, agentId }, said, true);
     }
     if (executor !== null && executor === author) return;
+    // A wait for a reply (#1285 H): a comment it waits for wakes the executor with it, whoever the
+    // comment was meant for (a mentioned agent's answer too); one from another agent is left for the
+    // executor to read when it wakes, and the wait goes on. The user's words always end a wait.
+    const reply = this.#replyTo(task, activity);
+    if (reply.kind === "woken") {
+      const text = `${said.text}\n\n${wakeMessageOf(task, reply.watch, "woken", this.#heldBy(task, reply.watch, activity.id))}`;
+      if (this.#deps.board.isParent(task.id))
+        this.#wakeParent(task, { ...said, text });
+      else this.#hand({ taskId, agentId: null }, { ...said, text }, true);
+      return;
+    }
+    const wakesExecutor = toExecutor && reply.kind !== "held";
     // A comment for the executor while it waits on something outside: the wait is over, and the
     // comment wakes it with what the wait had seen, for it to decide what comes next.
-    const cancelled = toExecutor
+    const cancelled = wakesExecutor
       ? this.#cancelWatch(task.id, "A comment ended the wait.")
       : undefined;
     this.#hand(
@@ -865,11 +940,58 @@ export class TaskRunner implements TaskRuns {
             ...said,
             text: `${said.text}\n\n${wakeMessageOf(task, cancelled, "cancelled")}`,
           },
-      toExecutor,
+      wakesExecutor,
     );
   }
 
   /* ---------------------------------------------------------------- external waits */
+
+  /**
+   * A comment on a task that waits for a reply: `woken` when it is the reply (the watch ended
+   * `woken` here, and the board says so), `held` when the wait is for someone else's and this is
+   * not the user's, `none` when the task waits for no reply on itself or lost the race to end it.
+   */
+  #replyTo(
+    task: TaskRecord,
+    activity: TaskActivityView,
+  ):
+    | { kind: "none" }
+    | { kind: "held" }
+    | { kind: "woken"; watch: TaskWatchRecord } {
+    const none = { kind: "none" } as const;
+    const watches = this.#deps.watches;
+    if (watches === undefined) return none;
+    const watch = watches.store.activeOf(task.id);
+    if (watch === undefined || watch.mode !== "event") return none;
+    let condition: EventWatch["condition"];
+    try {
+      condition = eventWatchOf(watch.spec).condition;
+    } catch {
+      return none;
+    }
+    if (condition.kind !== "reply" || condition.group !== null) return none;
+    const reply = replyOfComment(
+      activity,
+      (id) => this.#deps.agents.get(id)?.name,
+    );
+    if (reply === undefined) return none;
+    if (!replyMatches(condition, reply, this.#executorOf(task)))
+      return reply.author.kind === "user" ? none : { kind: "held" };
+    const done = watches.store.finish(
+      watch.id,
+      "woken",
+      metPatch(
+        watch,
+        { label: `${reply.name} replied`, seen: repliesSeen([reply]) },
+        watches.now?.() ?? Date.now(),
+      ),
+    );
+    if (done === undefined) return none;
+    this.#unwatch(done.id);
+    watches.poke();
+    this.#announceWake(task, done, "woken");
+    return { kind: "woken", watch: done };
+  }
 
   /** Whether this host keeps external waits (`wait_external` is offered). */
   waits(): boolean {
@@ -936,17 +1058,93 @@ export class TaskRunner implements TaskRuns {
     const pending = live.handle?.pendingBackground?.() ?? 0;
     if (pending > 0) return { kind: "background", pending };
     const machine = live.machine;
-    const dryRun = await dryRunWatch(
-      request.watch,
-      (spec, options) =>
-        watches.probe(spec, machine?.id ?? run.machineId, {
-          signal: options.signal ?? new AbortController().signal,
-        }),
-      { signal },
-    );
-    if (!dryRun.ok) return { kind: "invalid", dryRun };
-    if (dryRun.decision.wake) return { kind: "ready", dryRun };
     const task = this.#task(run.taskId);
+    const now = () => watches.now?.() ?? Date.now();
+    // What the watch is kept as: checked, and found not met yet, while the run can still fix it.
+    let kept: Omit<
+      Parameters<TaskWatchStore["create"]>[0],
+      | "taskId"
+      | "runId"
+      | "machineId"
+      | "summary"
+      | "consecutiveTimeouts"
+      | "headCommit"
+    >;
+    let warnings: string[];
+    if (isEventWatchInput(request.watch)) {
+      const events = watches.events;
+      if (events === undefined)
+        throw new Error("this host does not keep waits on eta's own events");
+      const checked = validateEventWatch(request.watch, {
+        taskId: task.id,
+        agent: (name) => {
+          const agent =
+            this.#deps.agents.get(name) ??
+            this.#deps.agents
+              .list()
+              .find(
+                (candidate) =>
+                  candidate.name.toLowerCase() === name.toLowerCase(),
+              );
+          return agent === undefined
+            ? undefined
+            : { id: agent.id, name: agent.name };
+        },
+        task: (ref) => this.#deps.board.find(ref),
+        subtasks: (id) => events.subtasks(id).length,
+      });
+      if (!checked.ok) return { kind: "event_invalid", errors: checked.errors };
+      const spec = checked.watch;
+      const at = now();
+      const check = checkEventWatch(
+        spec,
+        { taskId: task.id, createdAt: at },
+        events,
+      );
+      if (check.kind === "gone")
+        return {
+          kind: "event_invalid",
+          errors: [{ path: "condition", message: check.error }],
+        };
+      if (check.holds) return { kind: "event_ready", check };
+      kept = {
+        mode: "event",
+        handoff: spec.handoff,
+        spec,
+        initialState: EVENT_WAITING,
+        phaseLabel: check.label,
+        lastResult: { data: check.seen },
+        // Nothing polls an event watch: an event brings it due, else its expiry does.
+        nextCheckAt: at + spec.timeoutMs,
+        expiresAt: at + spec.timeoutMs,
+      };
+      warnings = [];
+    } else {
+      const dryRun = await dryRunWatch(
+        request.watch,
+        (spec, options) =>
+          watches.probe(spec, machine?.id ?? run.machineId, {
+            signal: options.signal ?? new AbortController().signal,
+          }),
+        { signal },
+      );
+      if (!dryRun.ok) return { kind: "invalid", dryRun };
+      if (dryRun.decision.wake) return { kind: "ready", dryRun };
+      const at = now();
+      const { machine: spec, decision, result } = dryRun;
+      kept = {
+        mode: "declarative",
+        handoff: spec.handoff,
+        spec,
+        initialState: decision.state,
+        phaseLabel: decision.phaseLabel,
+        history: decision.moves.map((move) => ({ ...move, at })),
+        lastResult: result as unknown as Record<string, unknown>,
+        nextCheckAt: at + decision.intervalMs,
+        expiresAt: at + spec.timeoutMs,
+      };
+      warnings = dryRun.warnings;
+    }
     // Re-read: the dry run took time, and the run may have been stopped or reported meanwhile.
     if (this.#live.get(runId) !== live || live.reported || live.stopped)
       throw new Error("this run ended while the watch was being checked");
@@ -967,31 +1165,22 @@ export class TaskRunner implements TaskRuns {
       };
       const said = `Blocked: ${timeouts} waits in a row on "${previous!.summary}" ran out of time with nothing seen and nothing committed in between. The host stopped waiting again; the task needs the user.`;
       this.#deps.board.comment(task.id, said, executor, { deliver: false });
-      this.#deps.board.update(task.id, { status: "blocked" }, executor);
+      if (!this.#deps.board.isParent(task.id))
+        this.#deps.board.update(task.id, { status: "blocked" }, executor);
       live.reported = true;
-      this.#post(task, executor, said);
+      this.#post(task, executor, said, [], []);
       return { kind: "blocked", timeouts };
     }
-    const now = watches.now?.() ?? Date.now();
-    const { machine: spec, decision, result } = dryRun;
     let watch: TaskWatchRecord;
     try {
       watch = watches.store.create({
+        ...kept,
         taskId: task.id,
         runId: run.id,
         machineId: machine?.id ?? run.machineId,
-        mode: "declarative",
         summary,
-        handoff: spec.handoff,
-        spec,
-        initialState: decision.state,
-        phaseLabel: decision.phaseLabel,
-        history: decision.moves.map((move) => ({ ...move, at: now })),
-        lastResult: result as unknown as Record<string, unknown>,
         consecutiveTimeouts: timeouts,
         headCommit: head,
-        nextCheckAt: now + decision.intervalMs,
-        expiresAt: now + spec.timeoutMs,
       });
     } catch (error) {
       if (error instanceof TaskWatchError && error.code === "active_exists")
@@ -1001,12 +1190,14 @@ export class TaskRunner implements TaskRuns {
     live.watch = watch.id;
     this.#deps.board.comment(
       task.id,
-      `Waiting on: ${summary} (now "${watch.currentState}"${watch.phaseLabel === null ? "" : `, ${watch.phaseLabel}`}; until ${clock(watch.expiresAt)} at the latest).`,
+      watch.mode === "event"
+        ? `Waiting for ${eventSummaryOf(eventWatchOf(watch.spec))}: ${summary} (until ${clock(watch.expiresAt)} at the latest).`
+        : `Waiting on: ${summary} (now "${watch.currentState}"${watch.phaseLabel === null ? "" : `, ${watch.phaseLabel}`}; until ${clock(watch.expiresAt)} at the latest).`,
       { kind: "system", agentId: null },
       { deliver: false },
     );
     watches.poke();
-    return { kind: "parked", watch, dryRun };
+    return { kind: "parked", watch, warnings };
   }
 
   /**
@@ -1019,12 +1210,8 @@ export class TaskRunner implements TaskRuns {
     this.#unwatch(watch.id);
     const task = this.#deps.tasks.get(watch.taskId);
     if (task === undefined) return;
-    let onTimeout: "wake" | "block" = "wake";
-    try {
-      onTimeout = machineOfWatch(watch).onTimeout;
-    } catch {
-      // A machine that no longer reads wakes the task, which is the safe way to end.
-    }
+    // A spec that no longer reads wakes the task, which is the safe way to end.
+    const onTimeout = onTimeoutOf(watch.spec);
     const system: TaskActor = { kind: "system", agentId: null };
     const executor: TaskActor = {
       kind: "agent",
@@ -1033,24 +1220,119 @@ export class TaskRunner implements TaskRuns {
     if (end === "timed_out" && onTimeout === "block") {
       const said = `The wait on "${watch.summary}" ran out of time in "${watch.currentState}", and it was set to block the task: it needs the user.`;
       this.#deps.board.comment(task.id, said, system, { deliver: false });
-      if (workable(task.status))
+      if (workable(task.status) && !this.#deps.board.isParent(task.id))
         this.#deps.board.update(task.id, { status: "blocked" }, system);
-      this.#post(task, executor, said);
+      this.#post(task, executor, said, [], []);
       return;
     }
-    const text = wakeMessageOf(task, watch, end);
+    this.#announceWake(task, watch, end);
+    const text = wakeMessageOf(task, watch, end, this.#heldBy(task, watch));
+    if (this.#deps.board.isParent(task.id)) {
+      this.#wakeParent(task, { text });
+      return;
+    }
+    if (!workable(task.status)) return;
+    this.#hand({ taskId: task.id, agentId: null }, { text }, true);
+  }
+
+  /**
+   * The comments a reply wait held back: other agents' words on the task while it waited for
+   * someone else's, which woke nobody then and are read now, from the timeline (so a restart loses
+   * none). `except` is the comment that ended the wait, which the wake carries already.
+   */
+  #heldBy(task: TaskRecord, watch: TaskWatchRecord, except?: string): string[] {
+    if (watch.mode !== "event") return [];
+    let condition: EventWatch["condition"];
+    try {
+      condition = eventWatchOf(watch.spec).condition;
+    } catch {
+      return [];
+    }
+    if (condition.kind !== "reply" || condition.group !== null) return [];
+    const since = condition.since ?? watch.createdAt;
+    const executor = this.#executorOf(task);
+    const until = watch.finishedAt ?? Number.POSITIVE_INFINITY;
+    const held: string[] = [];
+    for (const entry of this.#deps.board.activity(task.id)) {
+      if (
+        entry.id === except ||
+        entry.createdAt < since ||
+        entry.createdAt > until
+      )
+        continue;
+      const reply = replyOfComment(
+        entry,
+        (id) => this.#deps.agents.get(id)?.name,
+      );
+      if (reply === undefined || reply.author.kind === "user") continue;
+      if (reply.author.kind === "agent" && reply.author.agentId === executor)
+        continue;
+      if (replyMatches(condition, reply, executor)) continue;
+      held.push(`${reply.name} (${clock(reply.at)}):\n\n${reply.text}`);
+    }
+    return held;
+  }
+
+  /** What the board says when a wait ends and its executor is woken. */
+  #announceWake(
+    task: TaskRecord,
+    watch: TaskWatchRecord,
+    end: WatchEnding["end"],
+  ): void {
+    const system: TaskActor = { kind: "system", agentId: null };
     this.#deps.board.comment(
       task.id,
       end === "woken"
-        ? `The wait on "${watch.summary}" ended in "${watch.currentState}"; the executor is woken.`
+        ? watch.mode === "event"
+          ? `The wait on "${watch.summary}" is over${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}; the executor is woken.`
+          : `The wait on "${watch.summary}" ended in "${watch.currentState}"; the executor is woken.`
         : end === "timed_out"
           ? `The wait on "${watch.summary}" ran out of time; the executor is woken.`
           : `The wait on "${watch.summary}" stopped: its checks failed ${watch.consecutiveFailures} times in a row (${watch.lastError ?? "no answer"}). The executor is woken.`,
       system,
       { deliver: false },
     );
-    if (!workable(task.status) || this.#deps.board.isParent(task.id)) return;
-    this.#hand({ taskId: task.id, agentId: null }, { text }, true);
+  }
+
+  /**
+   * A task that split itself into subtasks does not run itself, and its status is theirs (done once
+   * they all are). But its executor parked on a wait (most often `subtasks_done`) and asked to be
+   * woken when it ended, so it is, once, whatever that status: a run that continues its session,
+   * which `#pass` lets start (`#mayRunParent`). A cancelled task is not woken.
+   */
+  #wakeParent(task: TaskRecord, said: Said): void {
+    const lane: Lane = { taskId: task.id, agentId: null };
+    if (task.status === "cancelled") return;
+    if (this.#openIn(lane).length > 0) {
+      this.#hand(lane, said, true);
+      return;
+    }
+    this.#park(lane, said);
+    try {
+      this.#queue(task.id, { continues: true, parent: true });
+    } catch (error) {
+      this.#waiting.delete(laneKey(lane));
+      this.#deps.warn(
+        `[eta] task ${task.id} was not woken by its subtasks: ${messageOf(error)}`,
+      );
+    }
+  }
+
+  /**
+   * Whether a queued run of a task with subtasks may start: only the executor's continuation, woken
+   * by the end of its wait (the task's newest watch ended, not cancelled, before the run was
+   * queued). Read from the rows, so it holds across a restart.
+   */
+  #mayRunParent(run: RunRecord): boolean {
+    if (run.agentId !== null || run.waitsForDeps) return false;
+    const last = this.#deps.watches?.store.lastOf(run.taskId);
+    return (
+      last !== undefined &&
+      last.status !== "active" &&
+      last.status !== "cancelled" &&
+      last.finishedAt !== null &&
+      last.finishedAt <= run.createdAt
+    );
   }
 
   /** The commit a workspace is at, or null when it is not a repository or cannot be asked. */
@@ -1582,7 +1864,12 @@ export class TaskRunner implements TaskRuns {
    */
   #queue(
     taskId: string,
-    options: { continues?: boolean; agentId?: string | null } = {},
+    options: {
+      continues?: boolean;
+      agentId?: string | null;
+      /** A task with subtasks, woken by its wait on them (`#wakeParent`). */
+      parent?: boolean;
+    } = {},
   ): RunRecord {
     const { runs, board, projects, agents } = this.#deps;
     const task = this.#task(taskId);
@@ -1597,7 +1884,7 @@ export class TaskRunner implements TaskRuns {
       // A task the user made runs too, once it names its executor (`TaskBoard.make`).
       if (executor === null)
         throw new Error("this task has no executor: only an agent's task runs");
-      if (board.isParent(task.id))
+      if (board.isParent(task.id) && options.parent !== true)
         throw new Error(
           `#${task.number} has subtasks: it does not run itself, and its status comes from them. Run or comment on a subtask instead`,
         );
@@ -1678,7 +1965,11 @@ export class TaskRunner implements TaskRuns {
     for (const run of runs.queued()) {
       const machine =
         run.machineId === null ? undefined : machines.get(run.machineId);
-      if (run.agentId === null && graph.hasChildren(run.taskId)) {
+      if (
+        run.agentId === null &&
+        graph.hasChildren(run.taskId) &&
+        !this.#mayRunParent(run)
+      ) {
         // A task with subtasks does not run itself; this run should have been withdrawn with it
         // (its `subtask` entries say why).
         this.withdraw(run.taskId, "executor");

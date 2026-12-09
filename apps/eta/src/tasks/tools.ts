@@ -1216,7 +1216,7 @@ function runTools(
       }),
       watch: Type.Record(Type.String(), Type.Unknown(), {
         description:
-          'The watch: { mode: "declarative", probe, initial, states, handoff, timeoutMs, onTimeout, maxProbeFailures }',
+          'The watch: { mode: "declarative", probe, initial, states, handoff, timeoutMs, onTimeout, maxProbeFailures }, or { mode: "event", condition, handoff, timeoutMs, onTimeout }',
       }),
     }),
     prepareArguments: (args) => {
@@ -1289,6 +1289,13 @@ function waitExternalDescription(): string {
     '{ "when": { "eq": [{ "path": "data.summary.pending" }, 0] }, "to": "green" } ] }, ' +
     '"red": { "label": "CI failed", "wake": true }, "green": { "label": "CI passed", "wake": true } }, ' +
     '"handoff": "Fix what failed, or report for review.", "timeoutMs": 7200000, "onTimeout": "wake" }\n\n' +
+    "To wait on eta itself, nothing to probe, use an event watch: " +
+    '{ "mode": "event", "condition": …, "handoff", "timeoutMs", "onTimeout" } with condition one of ' +
+    '`{ "kind": "reply", "from"?: "user" | "<agent name>" }` (a new comment on this task; from anyone ' +
+    'but you when `from` is left out), `{ "kind": "task_status", "task": 12, "status": "done" | ' +
+    '"in_review" | "blocked" | "ended" }` (another task gets there; a cancelled one always wakes you) ' +
+    'or `{ "kind": "subtasks_done" }` (every subtask of this task is done or cancelled). These wake ' +
+    "the moment it happens.\n\n" +
     "The watch is checked and probed once now: a mistake comes back for you to fix, and a first " +
     "answer that already wakes comes back as the result. Otherwise the wait is kept: end your turn " +
     "right after (no finish_task). The task stays in progress. A comment on the task ends the wait " +
@@ -1331,20 +1338,41 @@ function waitResult(outcome: ParkOutcome): ToolResult {
         { waiting: false, state: decision.state },
       );
     }
+    case "event_invalid":
+      return toolError(
+        [
+          "The watch was not kept. Fix it and call wait_external again:",
+          ...outcome.errors.map(
+            (issue) => `- ${issue.path || "(the watch)"}: ${issue.message}`,
+          ),
+        ].join("\n"),
+      );
+    case "event_ready":
+      return text(
+        [
+          `Nothing to wait for: it already happened (${outcome.check.label}). Carry on with it.`,
+          `What it saw:\n${JSON.stringify(outcome.check.seen, null, 2)}`,
+        ].join("\n\n"),
+        { waiting: false, met: true },
+      );
     case "blocked":
       return text(
         `Not waiting again: ${outcome.timeouts} waits in a row ran out of time with nothing seen and nothing committed in between. The task is now [blocked] for the user, and that is posted. End your turn now.`,
         { waiting: false, blocked: true },
       );
     case "parked": {
-      const { watch, dryRun } = outcome;
+      const { watch, warnings } = outcome;
+      const where =
+        watch.mode === "event"
+          ? `${watch.phaseLabel ?? "waiting"}; you are woken the moment it happens, at the latest at ${new Date(watch.expiresAt).toISOString()}.`
+          : `now in "${watch.currentState}"${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}; next check ${new Date(watch.nextCheckAt).toISOString()}, at the latest until ${new Date(watch.expiresAt).toISOString()}.`;
       return text(
         [
-          `Waiting on "${watch.summary}": now in "${watch.currentState}"${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}; next check ${new Date(watch.nextCheckAt).toISOString()}, at the latest until ${new Date(watch.expiresAt).toISOString()}.`,
+          `Waiting on "${watch.summary}": ${where}`,
           "End your turn now, with no more tool calls and without finish_task. This run ends with it and frees its slot; the task stays in progress. You are woken in this session when the wait ends.",
-          dryRun.warnings.length === 0
+          warnings.length === 0
             ? undefined
-            : `Warnings: ${dryRun.warnings.join("; ")}`,
+            : `Warnings: ${warnings.join("; ")}`,
         ]
           .filter((part) => part !== undefined)
           .join("\n\n"),
