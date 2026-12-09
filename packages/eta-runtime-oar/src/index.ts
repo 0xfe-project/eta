@@ -81,6 +81,7 @@ export function createOarRuntimes(
         residency: () => delegate.residency(),
         background: () => delegate.background(),
         backgroundTasks: () => delegate.backgroundTasks(),
+        stopTask: async (taskId) => await delegate.stopTask(taskId),
         release: async () => await delegate.release(),
         dispose: async () => await delegate.dispose(),
       };

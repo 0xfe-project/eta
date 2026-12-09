@@ -10,6 +10,7 @@ import type { CallFrame } from "@eta/client-wire-proto";
 import type {
   GoalState,
   ImageContent,
+  RuntimeTaskStop,
   StoredTask,
   Task,
   TaskStatus,
@@ -290,6 +291,20 @@ export class SessionsService extends Service implements SessionsApi {
 
   async abort(id: string): Promise<void> {
     (await this.open(id)).managed.session.runner.abort();
+  }
+
+  /**
+   * Stop one task the session's runtime runs in the background (`ManagedSession.stopTask`), not
+   * the turn nor its other tasks. A session whose runtime cannot is told so, not failed.
+   */
+  async stopTask(id: string, taskId: string): Promise<RuntimeTaskStop> {
+    const { managed } = await this.open(id);
+    if (managed.stopTask === undefined)
+      return {
+        stopped: false,
+        reason: "this session's runtime runs no background tasks",
+      };
+    return await managed.stopTask(taskId);
   }
 
   /**
@@ -910,6 +925,16 @@ export function sessionsPlugin(options: SessionsPluginOptions) {
               throw new Error("sessions.abort needs a session");
             await service.abort(session);
             return {};
+          }),
+        );
+        registrations.push(
+          routed("stopTask", async (call) => {
+            const { session, taskId } = (call.args ?? {}) as Partial<
+              SessionArgs["stopTask"]
+            >;
+            if (session === undefined || typeof taskId !== "string")
+              throw new Error("sessions.stopTask needs a session and a taskId");
+            return { result: await service.stopTask(session, taskId) };
           }),
         );
         registrations.push(

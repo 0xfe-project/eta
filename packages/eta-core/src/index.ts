@@ -137,6 +137,7 @@ export {
   type PersonaEvents,
   type PromptEvents,
   type RuntimeBackgroundTask,
+  type RuntimeTaskStop,
   type StateEvents,
   type StorageEvents,
   type SubagentEvents,

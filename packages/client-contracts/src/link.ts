@@ -243,6 +243,15 @@ export interface DaemonServiceParams {
     /** Stream low-frequency liveness events back while the run is in flight. */
     activity?: boolean;
   };
+  /**
+   * After a `run`: wait while the session's runtime still runs work in the background for the
+   * agent, until the runtime opens its own turn on that work's end and that turn ends, the work
+   * ends with no turn, or `limitMs` passes. Cancelling the call ends the wait (`called`) and leaves
+   * a turn already going to run on. Events say when the runtime's turn began
+   * (`{ kind: "following" }`) and, with `activity`, its liveness (`DaemonRunEvent`). A daemon older
+   * than this call answers `unknown method`: its sessions report no background work.
+   */
+  backgrounded: { session: string; limitMs: number; activity?: boolean };
   /** Run a script on the machine, the way the SSH transport does. */
   exec: { script: string; inputBase64?: string; timeoutMs?: number };
   /**
@@ -321,9 +330,26 @@ export interface DaemonRunEvent {
   kind: "tool-start" | "tool-update" | "tool-end" | "message";
 }
 
+/** What `backgrounded` streams: the runtime's own turn began, then that turn's liveness. */
+export type DaemonBackgroundEvent = { kind: "following" } | DaemonRunEvent;
+
+/**
+ * What came of waiting on a session's background work after its run (`backgrounded`).
+ * - `none`: nothing runs in the background; the session is as done as its run.
+ * - `turn`: the runtime opened a turn of its own (the work ended) and this is how it went.
+ * - `quiet`: the work ended with no turn after it, or the wait reached its limit.
+ * - `called`: the waiter ended the wait.
+ */
+export type Backgrounded =
+  | { kind: "none" }
+  | { kind: "turn"; outcome: RunOutcome }
+  | { kind: "quiet" }
+  | { kind: "called" };
+
 export interface DaemonServiceResults {
   skillFiles: import("./skill-files").SkillFileResult;
   run: RunOutcome;
+  backgrounded: Backgrounded;
   upgrade: { ok: true } | { ok: false; reason: string };
   runtimes: { runtimes: AgentRuntimeInfo[] };
   runtimeAccount: AgentRuntimeAccount;
