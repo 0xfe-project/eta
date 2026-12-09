@@ -8,6 +8,7 @@ import type {
   TaskActor,
   TaskArchivedFilter,
   TaskArtifactRef,
+  TaskCommentRoute,
   TaskDependencyView,
   TaskDraftTimeoutAction,
   TaskMoveAnswer,
@@ -37,7 +38,7 @@ import type { DraftInput, TaskCards } from "./cards";
 import type { GraphEdge, GraphTask } from "./graph";
 import type { TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
-import { TASK_STATUSES } from "@eta/client-contracts";
+import { TASK_AGENT_WAKES, TASK_STATUSES } from "@eta/client-contracts";
 import { checkExternalAgentProject } from "../agents/bounds";
 import { viewOf as attachmentView } from "../conversations/attachments";
 import {
@@ -149,13 +150,14 @@ export interface TaskRuns {
   /** Something that decides whether a queued run may start has changed: look at the queue again. */
   pump: () => void;
   /**
-   * A comment on the task, for whoever should read it: the executor's run, and the agents it
-   * mentions. `wake: false` only hands it to a run that is going (a mentioned agent's answer).
+   * A comment on the task, for whoever should read it: the agents `route` names are woken by it
+   * (or read it in their run that is going); a run of the executor that is going reads it too,
+   * unless the executor wrote it. Nobody else is woken.
    */
   deliver: (
     taskId: string,
     activity: TaskActivityView,
-    options?: { wake?: boolean },
+    route: TaskCommentRoute,
   ) => void;
 }
 
@@ -970,10 +972,77 @@ export class TaskBoard {
   }
 
   /**
-   * Comment on a task. A comment that is not the executor's own words (a run's tools say so with
-   * `deliver: false`) is also handed to the run that is going, which carries on with it, and to the
-   * agents it `mentions` (ids, kept in its data). `wake: false` hands it only to a run that is
-   * going. A retry with the same client id is the same comment and is delivered once.
+   * Who a comment would wake, and why: the same rule whoever writes it (`TaskCommentRoute`).
+   *
+   * - It mentions nobody: it goes to the executor, when the task is one an executor works on.
+   * - It mentions agents: it goes to each of them, and to the executor only if it is one of them.
+   * - Its author is never among the agents it wakes.
+   * - `wake: false` wakes nobody.
+   * - Agents' comments wake agents at most `TASK_AGENT_WAKES` times between two of the user's
+   *   comments, so two agents cannot keep waking each other.
+   *
+   * A mentioned agent is woken whatever the task's status, as it only answers; the executor is
+   * woken only on a task it works (`workable`) that has no subtasks.
+   */
+  routeComment(
+    id: string,
+    actor: TaskActor,
+    options: { mentions?: readonly string[]; wake?: boolean } = {},
+  ): TaskCommentRoute {
+    const task = this.#existing(id);
+    const author = actor.kind === "agent" ? actor.agentId : null;
+    const named = [...new Set(options.mentions ?? [])];
+    const mentions = named.filter((agentId) => agentId !== author);
+    const quiet = (why: NonNullable<TaskCommentRoute["quiet"]>) =>
+      ({ reason: "none", recipients: [], quiet: why }) as TaskCommentRoute;
+    if (options.wake === false) return quiet("wake_off");
+    if (named.length > 0 && mentions.length === 0) return quiet("own_comment");
+    const executor = executorOf(task);
+    const worked = workable(task.status) && !this.isParent(task.id);
+    let recipients: TaskCommentRoute["recipients"];
+    if (mentions.length > 0) {
+      recipients = mentions
+        .filter((agentId) => agentId !== executor || worked)
+        .map((agentId) => ({ agentId, reason: "mention" as const }));
+      if (recipients.length === 0) return quiet("not_worked");
+    } else {
+      if (executor === null) return quiet("no_executor");
+      if (executor === author) return quiet("own_comment");
+      if (!worked) return quiet("not_worked");
+      recipients = [{ agentId: executor, reason: "executor" }];
+    }
+    if (actor.kind === "agent" && this.#agentWakes(id) >= TASK_AGENT_WAKES)
+      return quiet("budget");
+    return {
+      reason: mentions.length > 0 ? "mention" : "executor",
+      recipients,
+    };
+  }
+
+  /** How many of the agents' comments woke someone since the user last commented on the task. */
+  #agentWakes(id: string): number {
+    let count = 0;
+    const entries = this.#deps.tasks.activity(id);
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const entry = entries[i]!;
+      if (entry.kind !== "comment") continue;
+      if (entry.actor.kind === "user") break;
+      if (
+        entry.actor.kind === "agent" &&
+        Array.isArray(entry.data.wakes) &&
+        entry.data.wakes.length > 0
+      )
+        count++;
+    }
+    return count;
+  }
+
+  /**
+   * Comment on a task. It goes where `routeComment` says (the agents it `mentions`, ids kept in its
+   * data, or else the executor), and a run of the executor that is going reads it too. `wake:
+   * false` wakes nobody. `deliver: false` hands it to nobody at all (words a run writes for the
+   * record, such as its own summary). The agents it woke are kept in its `data.wakes`. A retry with
+   * the same client id is the same comment and is delivered once.
    */
   comment(
     id: string,
@@ -987,7 +1056,11 @@ export class TaskBoard {
       /** Files uploaded for this task (`tasks.attach`), by id: the comment claims them. */
       attachments?: readonly string[];
     } = {},
-  ): { task: BoardTaskDetail; activity: TaskActivityView } {
+  ): {
+    task: BoardTaskDetail;
+    activity: TaskActivityView;
+    route?: TaskCommentRoute;
+  } {
     const { clientId } = options;
     const mentions = [...new Set(options.mentions ?? [])];
     const task = this.#existing(id);
@@ -1002,6 +1075,11 @@ export class TaskBoard {
         : this.#deps.tasks.commentByClientId(id, clientId);
     if (earlier !== undefined)
       return { task: this.#detailOf(this.#existing(id)), activity: earlier };
+    const route =
+      options.deliver === false
+        ? undefined
+        : this.routeComment(id, actor, { mentions, wake: options.wake });
+    const wakes = route?.recipients.map((recipient) => recipient.agentId) ?? [];
     let activity!: TaskActivityView;
     this.#commit(id, "changed", () => {
       const store = this.#deps.attachments;
@@ -1012,6 +1090,7 @@ export class TaskBoard {
       const data = {
         ...(clientId === undefined ? {} : { clientId }),
         ...(mentions.length === 0 ? {} : { mentions }),
+        ...(wakes.length === 0 ? {} : { wakes }),
         ...(files.length === 0
           ? {}
           : { attachments: files.map(attachmentView) }),
@@ -1026,9 +1105,12 @@ export class TaskBoard {
           activity.id,
         );
     });
-    if (options.deliver !== false)
-      this.#runs?.deliver(id, activity, { wake: options.wake !== false });
-    return { task: this.#detailOf(this.#existing(id)), activity };
+    if (route !== undefined) this.#runs?.deliver(id, activity, route);
+    return {
+      task: this.#detailOf(this.#existing(id)),
+      activity,
+      ...(route === undefined ? {} : { route }),
+    };
   }
 
   /** Link the task to a conversation, or (null) take the link away. */
@@ -1834,6 +1916,20 @@ export class TaskBoard {
       children: graph.childrenOf(task.id).map(refOf),
       ancestors: graph.ancestorsOf(task.id).reverse().map(refOf),
     };
+  }
+
+  /**
+   * The agents a comment on the task can mention, by id: the members of the group it came from, or
+   * (undefined) any agent.
+   */
+  mentionable(id: string): string[] | undefined {
+    const task = this.#existing(id);
+    if (task.originConversationId === null) return undefined;
+    const origin = this.#deps.conversations.get(task.originConversationId);
+    if (origin?.kind !== "group") return undefined;
+    return this.#deps.conversations
+      .participants(origin.id)
+      .map((member) => member.agentId);
   }
 
   /**
