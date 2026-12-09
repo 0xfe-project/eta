@@ -348,6 +348,7 @@ describe("the question a move asks", () => {
     await until(() => statuses(r.w, going.id)[0] === "running");
     expect((await answer(r.w, going.id, "cancelled")).answer).toEqual({
       ...plain,
+      causes: ["run_going"],
       stopsRuns: true,
     });
     await expect(answer(r.w, going.id, "sideways")).rejects.toThrow();

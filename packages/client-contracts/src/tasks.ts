@@ -854,7 +854,8 @@ export type TaskMoveCause =
  * The host's answer to "what does moving this task to that status do to its runs". A client asks
  * before it moves a task and asks the user only when `ambiguous`, offering `choices`; the rule is
  * the host's, so every client asks the same thing at the same moment. `stopsRuns` is a move that
- * stops what is going by itself (`done`, `cancelled`), which is not a question.
+ * stops what is going by itself (`done`, `cancelled`), which is not a question: its `causes` name
+ * what it stops, for the client to say before it moves.
  */
 export interface TaskMoveAnswer {
   ambiguous: boolean;
@@ -939,12 +940,17 @@ export interface TaskArgs {
      * it woke in `data.wakes`.
      */
     mentions?: string[];
+    /**
+     * `false`: a note. It is recorded and wakes nobody (`quiet: "wake_off"`); a run of the
+     * executor that is going still reads it.
+     */
+    wake?: boolean;
   };
   /**
    * Who a draft comment would wake, and why (`TaskCommentRoute`), as `comment` with the same
-   * `mentions` would route it now, for the user. Nothing is recorded.
+   * `mentions` and `wake` would route it now, for the user. Nothing is recorded.
    */
-  commentRoute: { taskId: string; mentions?: string[] };
+  commentRoute: { taskId: string; mentions?: string[]; wake?: boolean };
   /**
    * The task goes, and its activity with it; its cards stay in the timelines, marked deleted. A
    * task with a run going cannot be deleted.
