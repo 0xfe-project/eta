@@ -12,7 +12,7 @@ import process from "node:process";
 import { createRuntimeRegistry } from "@botiverse/oar";
 import { scriptedRuntime } from "@botiverse/oar/testing";
 import { createOarRuntimes } from "@eta/runtime-oar";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { until } from "./support/client";
 import { machineView } from "./support/daemon";
 import { tempDir } from "./support/host";
@@ -157,12 +157,26 @@ describe("a run that does not stop when told to", () => {
     await stop(w, group.id, first.replies[0]!.id);
     await w.settled(group.id, first.replies[0]!.id);
 
-    // The old run ends a moment later, as a slow one does; the next message is answered.
-    const second = await w.send(group.id, "are you there?");
-    setTimeout(() => late.open(), 100);
-    const answered = await w.settled(group.id, second.replies[0]!.id);
-    expect(answered).toMatchObject({ status: "done", text: "answer 1" });
-    expect(w.row(group.id, first.replies[0]!.id)?.status).toBe("stopped");
+    // Model a slow run that finishes on the session's next abort. Releasing it
+    // from a timer *after* the wire response raced the host's grace deadline.
+    const runner = w.host.server.sessions
+      .openSessions()
+      .find((session) => session.meta.conversationId === group.id)!
+      .session.runner;
+    const abort = runner.abort.bind(runner);
+    const retry = vi.spyOn(runner, "abort").mockImplementationOnce(() => {
+      abort();
+      late.open();
+    });
+    try {
+      const second = await w.send(group.id, "are you there?");
+      const answered = await w.settled(group.id, second.replies[0]!.id);
+      expect(answered).toMatchObject({ status: "done", text: "answer 1" });
+      expect(w.row(group.id, first.replies[0]!.id)?.status).toBe("stopped");
+    } finally {
+      retry.mockRestore();
+      late.open();
+    }
   });
 
   it("a next message to an agent whose stopped run never ends fails and says why, instead of waiting forever", async () => {

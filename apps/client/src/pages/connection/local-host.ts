@@ -1,7 +1,6 @@
 import type { DesktopHostCommand } from "@eta/client-contracts/host-launcher";
 import type { ChildProcess } from "process";
 import type { HostAddress } from "../../services/host";
-import { resolve } from "path";
 import process, { run, spawn } from "process";
 import {
   bootstrapExitKind,
@@ -108,11 +107,15 @@ function installedHostSelector(): string[] {
   const selected = process.env.ETA_DATA_DIR;
   if (selected === undefined) return [];
   if (!selected.trim()) throw new Error("ETA_DATA_DIR must not be empty.");
-  // NSH starts both the bootstrap and direct children in the app data directory, not
-  // in the UI's cwd. In particular its path.resolve treats UNC names as drive-relative.
+  // Children start in the app data directory. Resolve in the selected platform's
+  // path syntax; the host CLI normalizes dot segments in the absolute argument.
   const cwd = process.dataDir;
-  if (platform.os !== "windows")
-    return ["--data-dir", resolve(cwd ?? "", selected)];
+  if (platform.os !== "windows") {
+    if (selected.startsWith("/")) return ["--data-dir", selected];
+    if (!cwd?.startsWith("/"))
+      throw new Error("Set ETA_DATA_DIR to an absolute path.");
+    return ["--data-dir", `${cwd.replace(/\/$/, "")}/${selected}`];
+  }
   if (/^(?:[a-z]:[\\/]|[\\/]{2})/i.test(selected))
     return ["--data-dir", selected];
   const volume = cwd?.match(/^(?:[a-z]:|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i)?.[0];
