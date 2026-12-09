@@ -10,6 +10,7 @@ import { signal, View } from "nsh";
 import {
   Caption,
   colors,
+  focusRing,
   grow,
   Header,
   Icon,
@@ -24,13 +25,22 @@ import { EmptyState } from "../../components/empty-state";
 import { ListSkeleton } from "../../components/loading-skeleton";
 import { CloseButton } from "../../components/navigation-buttons";
 import { StatusDot } from "../../components/status-dot";
-import { avatar, control, icon, space, weight } from "../../components/tokens";
+import {
+  avatar,
+  border,
+  control,
+  icon,
+  space,
+  weight,
+} from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { CaptainFace } from "../../navigation/captain";
 import { follow, relativeTime, useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
 import { TaskGlyph, taskNeedsAttention } from "../tasks/status";
 import { Proposal, Question } from "./approvals";
+import { PendingBoard } from "./pending-board";
+import { PendingRow, PendingSection } from "./pending-row";
 import { SectionHeading } from "./section-heading";
 
 /** The dialog a question is answered in, wherever the question was opened from. */
@@ -38,9 +48,7 @@ import { SectionHeading } from "./section-heading";
 const questionDialogHeight = 476;
 const proposalSheetHeight = 620;
 
-/** What waits for you: a phone's row and section heading, a row elsewhere, its action's column. */
-const phoneRowHeight = 56;
-const phoneSectionHeight = 32;
+/** What waits for you: a row in the conversation panel, its action's column. */
 const rowHeight = 52;
 const actionWidth = 56;
 
@@ -97,6 +105,8 @@ export function QuestionDialog(props: {
 export function Pending(props: {
   conversationId?: string;
   layout: Layout;
+  /** The item to select on arrival on a desktop or tablet (`pendingKey`). */
+  focus?: string;
   onTask?: (id: string) => void;
   onRoutines?: (id?: string) => void;
   onConversation?: (id: string) => void;
@@ -162,101 +172,6 @@ export function Pending(props: {
   const routines = () => host.list<RoutineSummary>("routines");
   const reports = () =>
     routines().filter((item) => item.unseenReports || item.unseenFailures);
-  function PendingRow(props: {
-    title: string;
-    detail: string;
-    agent?: string | null;
-    task?: BoardTaskStatus;
-    routines?: boolean;
-    strong?: boolean;
-    when?: number;
-    attention?: boolean;
-    first?: boolean;
-    onPress: () => void;
-  }) {
-    return (
-      <View
-        role="button"
-        accessibilityLabel={props.title}
-        onPress={props.onPress}
-        hoverStyle={{ backgroundColor: c().selected }}
-        style={{
-          ...row,
-          minHeight: phoneRowHeight,
-          paddingLeft: space[16],
-          paddingRight: space[12],
-          gap: space[12],
-          borderTopWidth: props.first ? 1 : 0,
-          borderBottomWidth: 1,
-          borderColor: c().border,
-          cursor: "pointer",
-        }}
-      >
-        <View
-          style={{ width: control.md, alignItems: "center", flexShrink: 0 }}
-        >
-          <If when={props.agent}>
-            <AgentFace id={props.agent} size={avatar.md} />
-          </If>
-          <If when={props.task}>
-            <TaskGlyph status={props.task!} size={icon.md} />
-          </If>
-          <If when={props.routines}>
-            <Icon name="routines" size={icon.lg} />
-          </If>
-        </View>
-        <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-          <Label
-            weight={props.strong ? weight.strong : weight.regular}
-            lines={1}
-          >
-            {props.title}
-          </Label>
-          <Label variant="caption" tone="muted" lines={1}>
-            {props.detail}
-          </Label>
-        </View>
-        <If when={props.attention}>
-          <StatusDot color={props.routines ? c().red : c().blue} />
-        </If>
-        <If when={props.when}>
-          <Label
-            variant="caption"
-            tone="muted"
-            lines={1}
-            style={{ textAlign: "right", flexShrink: 0 }}
-          >
-            {relativeTime(props.when!)}
-          </Label>
-        </If>
-        <RowChevron />
-      </View>
-    );
-  }
-  /** A phone section's 30pt caption: the label, then its count. */
-  function PhoneSection(props: {
-    label: string;
-    count: number;
-    gap?: boolean;
-  }) {
-    return (
-      <View
-        style={{
-          ...row,
-          height: phoneSectionHeight,
-          gap: space[4],
-          paddingHorizontal: space[16],
-          marginTop: props.gap ? space[8] : 0,
-          flexShrink: 0,
-        }}
-      >
-        <Caption text={props.label} />
-        <Label variant="caption" tone="muted">
-          {props.count}
-        </Label>
-      </View>
-    );
-  }
   function PanelRow(props: {
     title: string;
     detail: string;
@@ -474,7 +389,7 @@ export function Pending(props: {
         ...(props.conversationId ? {} : { backgroundColor: c().canvas }),
       }}
     >
-      <If when={!props.conversationId}>
+      <If when={!props.conversationId && phone()}>
         <Header title={uiText("pending")} layout={props.layout}>
           <Label variant="caption" tone="muted">
             {uiText("waitingForYou", {
@@ -490,78 +405,24 @@ export function Pending(props: {
         when={!props.conversationId && phone()}
         else={
           <If when={!props.conversationId}>
-            <If
-              when={
-                items().length +
-                  proposals().length +
-                  reviews().length +
-                  (props.onRoutines ? reports().length : 0) >
-                0
-              }
-              else={<Nothing />}
-            >
-              <SmoothScroll style={grow}>
-                <View style={{ gap: space[8], padding: space[12] }}>
-                  <Each of={items()} key={(entry) => entry.id}>
-                    {(entry) => <Question item={entry()} />}
-                  </Each>
-                  <Each of={proposals()} key={(op) => op.id}>
-                    {(op) => <Proposal operation={op()} />}
-                  </Each>
-                  <If when={reviews().length}>
-                    <Caption
-                      text={uiText("tasksToCheck", {
-                        length: reviews().length,
-                      })}
-                    />
-                    <Each of={reviews()} key={(item) => item.id}>
-                      {(item) => (
-                        <PendingRow
-                          title={`#${item().number} ${item().title}`}
-                          detail={
-                            item().status === "blocked"
-                              ? uiText("prerequisiteCancelledDecide")
-                              : uiText("inReviewReview")
-                          }
-                          task={item().status}
-                          onPress={() => props.onTask?.(item().id)}
-                        />
-                      )}
-                    </Each>
-                  </If>
-                  <If when={props.onRoutines && reports().length}>
-                    <Caption
-                      text={uiText("routines", { length: reports().length })}
-                    />
-                    <Each of={reports()} key={(routine) => routine.id}>
-                      {(routine) => (
-                        <PendingRow
-                          title={routine().name}
-                          detail={
-                            routine().unseenFailures
-                              ? uiText("failedWithCount", {
-                                  unseenFailures: routine().unseenFailures,
-                                })
-                              : uiText("newReport", {
-                                  unseenReports: routine().unseenReports,
-                                })
-                          }
-                          routines
-                          attention={routine().unseenFailures > 0}
-                          onPress={() => props.onRoutines?.(routine().id)}
-                        />
-                      )}
-                    </Each>
-                  </If>
-                </View>
-              </SmoothScroll>
-            </If>
+            <PendingBoard
+              layout={props.layout}
+              focus={props.focus}
+              questions={items()}
+              proposals={proposals()}
+              reviews={reviews()}
+              reports={props.onRoutines ? reports() : undefined}
+              load={load}
+              onTask={props.onTask}
+              onRoutines={props.onRoutines}
+              onConversation={props.onConversation}
+            />
           </If>
         }
       >
         <SmoothScroll style={grow} scrollbar={false}>
           <If when={items().length + proposals().length}>
-            <PhoneSection
+            <PendingSection
               label={uiText("confirmationRequestCaption")}
               count={items().length + proposals().length}
             />
@@ -605,7 +466,7 @@ export function Pending(props: {
             )}
           </Each>
           <If when={reviews().length}>
-            <PhoneSection
+            <PendingSection
               label={uiText("tasks2")}
               count={reviews().length}
               gap={items().length + proposals().length > 0}

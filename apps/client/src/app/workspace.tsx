@@ -469,6 +469,12 @@ export function Workspace(props: {
     mobileOpen.set(false);
     link(next);
   }
+  /** The item Pending selects on arrival (`pendingKey`), from a link to it. */
+  const pendingFocus = signal("");
+  function openPending(focus?: string) {
+    pendingFocus.set(focus ?? "");
+    navigate("pending");
+  }
   function showRoutine(id?: string) {
     routineId.set(id ?? "");
     navigate("routines");
@@ -614,7 +620,7 @@ export function Workspace(props: {
             captain
             onExpandList={listHidden() ? toggleList : undefined}
             attachExpandList={attachListToggle}
-            onPending={() => navigate("pending")}
+            onPending={openPending}
             onTask={openTask}
             onAccessLost={leaveUnavailableChat}
             onRelatedTask={openRelatedTask}
@@ -638,7 +644,7 @@ export function Workspace(props: {
             layout={props.layout}
             onExpandList={listHidden() ? toggleList : undefined}
             attachExpandList={attachListToggle}
-            onPending={() => navigate("pending")}
+            onPending={openPending}
             onTask={openTask}
             onAccessLost={leaveUnavailableChat}
             onRelatedTask={openRelatedTask}
@@ -828,6 +834,7 @@ export function Workspace(props: {
           <If when={page() === "pending"}>
             <Pending
               layout={props.layout}
+              focus={pendingFocus()}
               onTask={openTask}
               onRoutines={showRoutine}
               onConversation={open}

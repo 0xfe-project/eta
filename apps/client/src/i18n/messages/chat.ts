@@ -598,4 +598,40 @@ export const chatMessages = {
     "定时任务「{{name}}」发来汇报",
   ],
   captainDispatchedTo: ["assigned to {{name}}", "指派给 {{name}}"],
+  pendingFilterAll: ["All", "全部"],
+  pendingFilterQuestions: ["Questions", "提问"],
+  pendingFilterProposals: ["Proposals", "提议"],
+  pendingFilterReviews: ["Tasks to review", "待验收"],
+  pendingFilterReports: ["Routine reports", "定时任务"],
+  pendingFilterLabel: ["{{label}} {{count}}", "{{label}} {{count}}"],
+  pendingAllDone: ["All caught up", "都处理完了"],
+  pendingAllDoneDescription: [
+    "New questions, proposals, tasks to review and routine reports show up here.",
+    "新的提问、提议、待验收任务和定时任务报告会出现在这里。",
+  ],
+  pendingNoneOfKind: [
+    "Nothing of this kind is waiting",
+    "这一类没有待处理的事",
+  ],
+  pendingKeysQuestion: [
+    "↑↓ move · 1–9 pick · {{send}} send",
+    "↑↓ 切换 · 数字键选择 · {{send}} 提交",
+  ],
+  pendingKeysProposal: [
+    "↑↓ move · {{send}} approve",
+    "↑↓ 切换 · {{send}} 批准",
+  ],
+  pendingKeysTask: ["↑↓ move · {{send}} accept", "↑↓ 切换 · {{send}} 验收通过"],
+  pendingKeysOpen: ["↑↓ move · {{send}} open", "↑↓ 切换 · {{send}} 打开"],
+  pendingOpenTask: ["Open task", "打开任务"],
+  pendingMarkSeen: ["Mark as seen", "知道了"],
+  pendingTaskWaiting: [
+    "{{executor}} finished; it waits for you to check it.",
+    "{{executor}} 已完成，等你验收。",
+  ],
+  pendingTaskBlocked: [
+    "A task it waits for was cancelled: decide whether it still runs.",
+    "它等待的前置任务被取消了：决定它是否还要继续。",
+  ],
+  pendingRoutineReports: ["Latest runs", "最近的运行"],
 } as const;

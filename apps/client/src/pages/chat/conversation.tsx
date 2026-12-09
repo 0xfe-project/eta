@@ -106,7 +106,8 @@ export function Conversation(props: {
   onAccessLost: () => void;
   onRoutines: (id?: string) => void;
   /** Opens the Pending tab, from Captain's approvals strip on a phone. */
-  onPending?: () => void;
+  /** Opens Pending, at the item `focus` names (`pendingKey`) when given. */
+  onPending?: (focus?: string) => void;
   contentWidth?: number;
   alignComposer?: boolean;
   rail?: boolean;

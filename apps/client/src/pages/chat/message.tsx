@@ -258,7 +258,8 @@ export function Message(props: {
   /** A mention's press: the member it names, by agent id. */
   onMember?: (agentId: string) => void;
   onTask: (id: string) => void;
-  onPending?: () => void;
+  /** Opens Pending, at the item `focus` names (`pendingKey`) when given. */
+  onPending?: (focus?: string) => void;
   /** Re-send the prompt that triggered a completed or failed reply. */
   onRetry?: () => void;
   onReadDraft: (item: MessageView) => void;

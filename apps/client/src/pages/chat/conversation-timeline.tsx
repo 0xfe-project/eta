@@ -85,7 +85,8 @@ export function ConversationTimeline(props: {
   onInsertClose: () => void;
   insertPanel: () => JSX.Element;
   onTask: (id: string) => void;
-  onPending?: () => void;
+  /** Opens Pending, at the item `focus` names (`pendingKey`) when given. */
+  onPending?: (focus?: string) => void;
   onArtifact: (artifact: ArtifactView, version?: number) => void;
   onWidgetDraft: (conversationId: string, text: string) => void;
   /** Hands out the function that scrolls to the row of a question's reply. */
