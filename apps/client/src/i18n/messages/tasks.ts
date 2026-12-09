@@ -5,6 +5,11 @@ export const tasksMessages = {
   taskHourAgo: ["1 hour ago", "1 小时前"],
   taskHoursAgo: ["{{count}} hours ago", "{{count}} 小时前"],
   taskRunningFor: ["Running {{time}}", "运行中 {{time}}"],
+  taskBackgroundCount: ["{{count}} in background", "后台 {{count}}"],
+  taskRunBackground: [
+    "{{name}} working · {{count}} in background",
+    "{{name}} 在工作 · 后台 {{count}}",
+  ],
   taskMinutes: ["{{count}} min", "{{count}} 分钟"],
   taskHours: ["{{count}} h", "{{count}} 小时"],
   taskUnlocks: ["Unlocks {{count}} task", "解锁 {{count}} 个任务"],

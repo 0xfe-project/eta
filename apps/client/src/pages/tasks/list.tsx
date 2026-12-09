@@ -235,6 +235,15 @@ export function PhoneTaskList(props: {
                             >
                               {state()}
                             </Label>
+                            <If when={entry().pending}>
+                              {(pending) => (
+                                <Label variant="caption" tone="blue">
+                                  {` · ${uiText("taskBackgroundCount", {
+                                    count: pending().background,
+                                  })}`}
+                                </Label>
+                              )}
+                            </If>
                           </Label>
                         </View>
                         <PhoneRowEnd

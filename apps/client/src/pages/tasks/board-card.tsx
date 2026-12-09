@@ -17,6 +17,7 @@ import {
   taskDay,
   taskTime,
 } from "./facts";
+import { RunBackground } from "./run-background";
 import { progressColor, SubtreeGlyph, TaskGlyph, tones } from "./status";
 import { UsageLine } from "./usage";
 
@@ -276,6 +277,9 @@ export function BoardCard(props: {
             </If>
           </View>
           <Label lines={4}>{props.task.title}</Label>
+          <If when={props.task.pending}>
+            <RunBackground task={props.task} />
+          </If>
           <If when={isParent()}>
             <View style={{ ...row, gap: space[2], height: space[4] }}>
               <Each of={children()} key={(task) => task.id}>

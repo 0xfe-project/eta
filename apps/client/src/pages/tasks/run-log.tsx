@@ -1,6 +1,7 @@
 import type {
   BoardTaskDetail,
   MachineView,
+  RunPendingView,
   TaskRunView,
 } from "@eta/client-contracts";
 import type { Layout } from "../../components";
@@ -99,8 +100,25 @@ export function liveRuns(
   return lines;
 }
 
-/** "Ada is working", "Bob is answering (mentioned)", "Ada is queued". */
-export function runDoingText(doing: RunDoing, name: string): string {
+/**
+ * "Ada is working", "Bob is answering (mentioned)", "Ada is queued"; with " · 2 in background" when
+ * the run's runtime runs work in the background (`task.pending`). That is the run's state; the
+ * task's status says nothing of it.
+ */
+export function runDoingText(
+  doing: RunDoing,
+  name: string,
+  task?: { pending?: RunPendingView },
+  run?: { id: string },
+): string {
+  const doingText = doingWords(doing, name);
+  const pending = task?.pending;
+  return pending !== undefined && run !== undefined && pending.runId === run.id
+    ? `${doingText} · ${uiText("taskBackgroundCount", { count: pending.background })}`
+    : doingText;
+}
+
+function doingWords(doing: RunDoing, name: string): string {
   return uiText(
     doing === "answering"
       ? "taskIsAnswering"

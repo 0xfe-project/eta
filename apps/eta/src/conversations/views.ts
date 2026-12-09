@@ -7,13 +7,41 @@ import type {
   ConversationKind,
   ConversationSummary,
   MemberView,
+  PendingView,
 } from "@eta/client-contracts";
+import type { SessionsService } from "@eta/server";
 import type { ConversationRecord, ConversationStore } from "./store";
 import type { Timeline } from "./timeline";
 
 export interface ViewDeps {
   conversations: ConversationStore;
   timeline: Timeline;
+  /** What members' sessions run in the background; without it, members show none. */
+  pending?: MemberPending;
+}
+
+/**
+ * The background work of this process's sessions, for the member list: read from the session host
+ * once the conversations plugin has it (`attach`). A daemon's session says none, for now.
+ */
+export class MemberPending {
+  #sessions: SessionsService | undefined;
+
+  attach(sessions: SessionsService): void {
+    this.#sessions = sessions;
+  }
+
+  detach(): void {
+    this.#sessions = undefined;
+  }
+
+  of(sessionId: string | null): PendingView | undefined {
+    if (sessionId === null) return undefined;
+    const tasks = this.#sessions?.pending(sessionId) ?? [];
+    return tasks.length === 0
+      ? undefined
+      : { background: tasks.length, tasks: tasks.map((task) => ({ ...task })) };
+  }
 }
 
 /**
@@ -34,12 +62,17 @@ export function membersOf(
   conversationId: string,
 ): MemberView[] {
   const activity = deps.timeline.memberActivity(conversationId);
-  return deps.conversations.participants(conversationId).map((member) => ({
-    agentId: member.agentId,
-    sessionId: member.sessionId,
-    lastSeq: member.lastSeq,
-    ...(activity.get(member.agentId) ?? { status: "idle" }),
-  }));
+  return deps.conversations.participants(conversationId).map((member) => {
+    // Background work does not make a member busy: it is free, with a badge.
+    const pending = deps.pending?.of(member.sessionId);
+    return {
+      agentId: member.agentId,
+      sessionId: member.sessionId,
+      lastSeq: member.lastSeq,
+      ...(activity.get(member.agentId) ?? { status: "idle" }),
+      ...(pending === undefined ? {} : { pending }),
+    };
+  });
 }
 
 export function summaryOf(

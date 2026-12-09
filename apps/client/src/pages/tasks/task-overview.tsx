@@ -121,7 +121,12 @@ function RunSummary(props: { item: BoardTaskDetail; state: TaskDetailState }) {
                 >
                   <View style={{ flex: 1, gap: space[2] }}>
                     <Label variant="small" weight={weight.strong}>
-                      {runDoingText(line().doing, name(line().run))}
+                      {runDoingText(
+                        line().doing,
+                        name(line().run),
+                        props.item,
+                        line().run,
+                      )}
                     </Label>
                     <Label variant="caption" tone="muted">
                       {uiText("executionLogWithCount", {
@@ -270,7 +275,12 @@ export function RunLine(props: {
                     <StatusDot color={c().warning} />
                   </If>
                   <Label variant="caption" weight={weight.strong} lines={1}>
-                    {runDoingText(line().doing, name(line().run))}
+                    {runDoingText(
+                      line().doing,
+                      name(line().run),
+                      props.item,
+                      line().run,
+                    )}
                   </Label>
                   <If when={activeTaskRun(line().run)}>
                     <Label variant="caption" tone="muted">

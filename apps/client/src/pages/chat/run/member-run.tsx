@@ -35,6 +35,7 @@ import { formatLocale, uiText } from "../../../i18n";
 import { clock, followSession, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { activeReply } from "../member-status";
+import { BackgroundTasks } from "./background-tasks";
 import {
   replyRun,
   runDuration,
@@ -502,6 +503,15 @@ export function MemberRun(props: {
           )}
         </If>
       </View>
+      <If when={props.session}>
+        {(session) => (
+          <BackgroundTasks
+            session={session()}
+            phone={props.phone}
+            inset={inset}
+          />
+        )}
+      </If>
       <If when={!online()}>
         <View
           style={{

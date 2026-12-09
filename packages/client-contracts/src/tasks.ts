@@ -25,6 +25,7 @@
  * `TaskStatus` already mean the session's todo items.
  */
 import type { CallFrame } from "@eta/client-wire-proto";
+import type { RunPendingView } from "./background";
 import type { AttachmentView, MessageView } from "./product";
 
 /* ------------------------------------------------------------------ views */
@@ -154,6 +155,11 @@ export interface BoardTaskView {
    * host.
    */
   runStartedAt?: number | null;
+  /**
+   * The work its live run has the runtime run in the background, with or without a turn going.
+   * Run state, beside the status and not instead of it. Absent with none, and from older hosts.
+   */
+  pending?: RunPendingView;
   /**
    * The tasks it waits for: its first run (and a rerun) starts only once every one is resolved.
    * Absent from a host older than dependencies, which is none.

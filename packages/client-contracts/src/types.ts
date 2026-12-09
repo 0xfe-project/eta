@@ -1,3 +1,4 @@
+import type { BackgroundTaskView } from "./background";
 import type {
   ContextReading,
   GenerationRate,
@@ -155,6 +156,8 @@ export interface SessionViewSections {
   tasks: StoredTask[];
   sideThread: SessionViewBtwThread[];
   subagents: SessionViewSubagent[];
+  /** What the session's runtime runs in the background for the agent; absent off an external runtime. */
+  background: BackgroundTaskView[] | undefined;
   personas: string[];
   model: {
     id: string;
