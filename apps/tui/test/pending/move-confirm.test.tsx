@@ -1,0 +1,104 @@
+/**
+ * A task opened from `/tasks` moves to another status, asking what the move does to its runs only
+ * when the host says it is not plain (`tasks.moveAnswer`), and says under the comment line whom a
+ * comment wakes (`tasks.commentRoute`); a note wakes nobody (#790).
+ */
+import { describe, expect, it } from "vitest";
+import { until } from "../support/temp";
+import { KEYS, plain } from "../ui-support/render";
+import { askedFor, screenShows, twoRooms } from "./world";
+
+async function openPlanned() {
+  const w = await twoRooms();
+  const task = await w.reviewTask(
+    "Ada",
+    w.ada.group.id,
+    "Plan it",
+    "Plan the work",
+    "Here is the plan.",
+  );
+  await w.moveTask(task.id, "backlog");
+  const r = await w.show();
+  await r.type("/tasks");
+  await r.press(KEYS.enter);
+  await screenShows(r, "#1 Plan it");
+  await r.press(KEYS.enter);
+  await screenShows(r, "#1 Plan it · backlog");
+  return { w, r, task };
+}
+
+describe("a task's status moved from the TUI", () => {
+  it("asks whether to start the executor's run, and sends what was picked", async () => {
+    const { w, r, task } = await openPlanned();
+    expect(plain(r)).toContain("Move to…");
+    await r.press(KEYS.down);
+    await r.press(KEYS.down);
+    await r.press(KEYS.enter);
+    await screenShows(r, "Move #1 to:");
+    // backlog is where it is: the list starts at to do.
+    await r.press(KEYS.enter);
+    await screenShows(r, "Move #1 to to do?");
+    expect(plain(r)).toContain("Ada hasn't started on this task yet.");
+    expect(plain(r)).toContain("Start Ada's run");
+    expect(plain(r)).toContain("Only change the status");
+    expect(askedFor(w.wire, "tasks.update")).toEqual([]);
+    await r.press(KEYS.down);
+    await r.press(KEYS.enter);
+    await screenShows(r, (s) => !s.includes("Move #1 to to do?"));
+    await until(() => w.taskView(task.id)?.status === "todo");
+    expect(askedFor(w.wire, "tasks.update")).toEqual([
+      { taskId: task.id, status: "todo" },
+    ]);
+  }, 90_000);
+
+  it("Esc leaves the question without moving the task", async () => {
+    const { w, r } = await openPlanned();
+    await r.press(KEYS.down);
+    await r.press(KEYS.down);
+    await r.press(KEYS.enter);
+    await r.press(KEYS.enter);
+    await screenShows(r, "Move #1 to to do?");
+    await r.press(KEYS.escape);
+    await screenShows(r, "Move to…");
+    expect(askedFor(w.wire, "tasks.update")).toEqual([]);
+  }, 90_000);
+
+  it("moves at once where nothing is to choose", async () => {
+    const { w, r, task } = await openPlanned();
+    await r.press(KEYS.down);
+    await r.press(KEYS.down);
+    await r.press(KEYS.enter);
+    await screenShows(r, "Move #1 to:");
+    // to do, in progress, in review: a move to review with nothing going asks nothing.
+    await r.press(KEYS.down);
+    await r.press(KEYS.down);
+    await r.press(KEYS.enter);
+    await until(() => w.taskView(task.id)?.status === "in_review");
+    expect(plain(r)).not.toContain("Move #1 to in review?");
+    expect(askedFor(w.wire, "tasks.update")).toEqual([
+      { taskId: task.id, status: "in_review" },
+    ]);
+  }, 90_000);
+});
+
+describe("the comment line", () => {
+  it("says whom a comment wakes, and sends a note that wakes nobody", async () => {
+    const { w, r, task } = await openPlanned();
+    // A backlog task is not worked on: its executor is not woken.
+    await screenShows(r, "Wakes nobody: the task isn't being worked on");
+    await r.press(KEYS.down);
+    await screenShows(r, "Note: wakes nobody");
+    await r.type("for the record");
+    await r.press(KEYS.enter);
+    await until(() => askedFor(w.wire, "tasks.comment").length === 1);
+    expect(askedFor(w.wire, "tasks.comment")).toEqual([
+      { taskId: task.id, body: "for the record", wake: false },
+    ]);
+  }, 90_000);
+
+  it("names the executor a comment wakes on a task it works", async () => {
+    const { w, r, task } = await openPlanned();
+    await w.moveTask(task.id, "todo");
+    await screenShows(r, "Wakes Ada (executor) when sent");
+  }, 90_000);
+});

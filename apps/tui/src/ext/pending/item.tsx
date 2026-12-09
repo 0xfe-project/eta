@@ -4,10 +4,15 @@
  */
 import type {
   BoardTaskDetail,
+  BoardTaskStatus,
   BoardTaskView,
   InboxResponse,
   InteractionView,
   TaskActivityView,
+  TaskCommentRoute,
+  TaskMoveAnswer,
+  TaskMoveCause,
+  TaskRunChoices,
 } from "@eta/client-contracts";
 import type { WireState } from "../../connection/types";
 import type { PendingMessageKey } from "./messages";
@@ -59,9 +64,75 @@ export type ItemMode = "pending" | "read";
 
 type Row =
   | { kind: "option"; index: number; label: string }
-  | { kind: "text"; label: string | undefined; send: "freeform" | "comment" }
+  | {
+      kind: "text";
+      label: string | undefined;
+      send: "freeform" | "comment" | "note";
+    }
   | { kind: "accept" }
-  | { kind: "decline" };
+  | { kind: "decline" }
+  /** Opens the statuses to move the task to. */
+  | { kind: "move" }
+  | { kind: "status"; status: BoardTaskStatus }
+  /** One answer to the host's question about a move (`tasks.moveAnswer`). */
+  | { kind: "choice"; label: string; choices: TaskRunChoices }
+  | { kind: "back" };
+
+/**
+ * A move on its way to the user's answer: picking the status, then — when the host says the move
+ * is not plain — what it does to the task's runs (#790).
+ */
+type Asking =
+  | { kind: "status" }
+  | { kind: "confirm"; status: BoardTaskStatus; answer: TaskMoveAnswer };
+
+const STATUSES: readonly BoardTaskStatus[] = [
+  "backlog",
+  "todo",
+  "in_progress",
+  "in_review",
+  "blocked",
+  "done",
+  "cancelled",
+];
+
+const CAUSE_TEXT: Record<TaskMoveCause, PendingMessageKey> = {
+  run_going: "causeRunGoing",
+  run_queued: "causeRunQueued",
+  background: "causeBackground",
+  waiting: "causeWaiting",
+  run_would_start: "wouldStart",
+  run_would_continue: "wouldContinue",
+};
+
+/** The answers a move offers, from the host's question; empty for one that is only said. */
+function choiceRows(answer: TaskMoveAnswer, agent: string, t: Texts): Row[] {
+  if (answer.choices.includes("start"))
+    return [
+      {
+        kind: "choice",
+        label: t(
+          answer.causes.includes("run_would_continue")
+            ? "continueRun"
+            : "startRun",
+          { agent },
+        ),
+        choices: { start: true },
+      },
+      { kind: "choice", label: t("onlyStatus"), choices: {} },
+      { kind: "back" },
+    ];
+  if (answer.choices.includes("stopRun"))
+    return [
+      { kind: "choice", label: t("keepRun"), choices: {} },
+      { kind: "choice", label: t("stopRun"), choices: { stopRun: true } },
+      { kind: "back" },
+    ];
+  return [
+    { kind: "choice", label: t("moveAndStop"), choices: {} },
+    { kind: "back" },
+  ];
+}
 
 /** What is known of the item now, or what was last known of it once it went. */
 type Facts = ItemFacts;
@@ -81,14 +152,20 @@ function questionRows(interaction: InteractionView): Row[] {
 }
 
 function taskRows(task: BoardTaskView, mode: ItemMode): Row[] {
+  const note: Row = { kind: "text", label: "note", send: "note" };
   if (mode === "pending" && task.status === "in_review")
     return [
       { kind: "accept" },
       { kind: "text", label: "comment", send: "comment" },
+      note,
     ];
   if (mode === "pending" && task.status === "blocked")
-    return [{ kind: "text", label: "reply", send: "comment" }];
-  return [{ kind: "text", label: "comment", send: "comment" }];
+    return [{ kind: "text", label: "reply", send: "comment" }, note];
+  return [
+    { kind: "text", label: "comment", send: "comment" },
+    note,
+    ...(task.subtasks == null ? [{ kind: "move" } as const] : []),
+  ];
 }
 
 /** The item as the lists have it now; undefined once it no longer counts for `mode`. */
@@ -172,6 +249,7 @@ export function ItemContent({
   const gate = useActionGate();
   const [checked, setChecked] = useState<ReadonlySet<number>>(() => new Set());
   const [text, setText] = useState("");
+  const [asking, setAsking] = useState<Asking | undefined>(undefined);
   const finishedRef = useRef(false);
 
   useEffect(() => showItem(calls, key), [calls, key]);
@@ -196,12 +274,24 @@ export function ItemContent({
     finish();
   });
 
-  const rows =
+  const task = facts?.kind === "task" ? facts.task : undefined;
+  const executorId = task?.assigneeAgentId ?? task?.createdBy.agentId ?? null;
+  const executor = agentName(state, executorId) ?? t("theExecutor");
+  const rows: Row[] =
     facts === undefined
       ? []
       : facts.kind === "question"
         ? questionRows(facts.interaction)
-        : taskRows(facts.task, mode);
+        : asking?.kind === "status"
+          ? [
+              ...STATUSES.filter((s) => s !== facts.task.status).map(
+                (status): Row => ({ kind: "status", status }),
+              ),
+              { kind: "back" },
+            ]
+          : asking?.kind === "confirm"
+            ? choiceRows(asking.answer, executor, t)
+            : taskRows(facts.task, mode);
   const row = rows[Math.min(cursor, rows.length - 1)];
   const multi = facts?.kind === "question" && facts.interaction.multi;
 
@@ -274,9 +364,106 @@ export function ItemContent({
       );
     });
 
+  const ask = (next: Asking | undefined) => {
+    setAsking(next);
+    setCursor(0);
+  };
+
+  // Whom a comment on the line would wake, from the host's answer (`tasks.commentRoute`).
+  const commenting =
+    row?.kind === "text" && row.send !== "freeform" ? row.send : undefined;
+  const [route, setRoute] = useState<
+    { note: boolean; route: TaskCommentRoute } | undefined
+  >(undefined);
+  const routeKey =
+    task === undefined || commenting === undefined
+      ? ""
+      : JSON.stringify([task.id, task.status, executorId, commenting]);
+  useEffect(() => {
+    if (routeKey === "" || task === undefined) return undefined;
+    if (!wire.can("tasks.commentRoute")) return undefined;
+    let live = true;
+    const note = commenting === "note";
+    wire
+      .call<{ route: TaskCommentRoute }>("tasks", "commentRoute", {
+        taskId: task.id,
+        ...(note ? { wake: false } : {}),
+      })
+      .then(
+        (answer) => {
+          if (live) setRoute({ note, route: answer.route });
+        },
+        () => {},
+      );
+    return () => {
+      live = false;
+    };
+    // The key says everything the answer depends on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeKey]);
+  const executorRunning =
+    detail?.task.runs.some(
+      (run) =>
+        run.agentId === null &&
+        (run.status === "starting" || run.status === "running"),
+    ) ?? false;
+  const routeLine =
+    commenting === undefined ||
+    route === undefined ||
+    route.note !== (commenting === "note")
+      ? undefined
+      : commentRouteText(
+          route.route,
+          executorRunning,
+          executor,
+          (id) => agentName(state, id),
+          t,
+        );
+
+  /** Moves the task, with what the user chose for its runs. */
+  const moveTo = (status: BoardTaskStatus, choices: TaskRunChoices) => {
+    ask(undefined);
+    send(
+      "tasks.update",
+      { taskId: item.id, status, ...choices },
+      mode === "pending",
+    );
+  };
+  /** Asks the host whether the move needs the user to choose, and asks the user only then. */
+  const tryMove = (status: BoardTaskStatus) => {
+    if (!wire.can("tasks.moveAnswer")) {
+      moveTo(status, {});
+      return;
+    }
+    wire
+      .call<{ answer: TaskMoveAnswer }>("tasks", "moveAnswer", {
+        taskId: item.id,
+        status,
+      })
+      .then(
+        ({ answer }) => {
+          if (!answer.ambiguous && !answer.stopsRuns) moveTo(status, {});
+          else ask({ kind: "confirm", status, answer });
+        },
+        () => moveTo(status, {}),
+      );
+  };
+
   const act = () => {
     if (row === undefined || facts === undefined) return;
     switch (row.kind) {
+      case "move":
+        ask({ kind: "status" });
+        return;
+      case "status":
+        tryMove(row.status);
+        return;
+      case "choice":
+        if (asking?.kind === "confirm") moveTo(asking.status, row.choices);
+        return;
+      case "back":
+        ask(undefined);
+        return;
       case "option": {
         if (facts.kind !== "question") return;
         const options = facts.interaction.options;
@@ -292,21 +479,32 @@ export function ItemContent({
         answer({ kind: "none" });
         return;
       case "accept":
-        send("tasks.update", { taskId: item.id, status: "done" }, true);
+        tryMove("done");
         return;
       case "text": {
         const typed = text.trim();
         if (typed === "") return;
         if (row.send === "freeform") answer({ kind: "freeform", text: typed });
-        else send("tasks.comment", { taskId: item.id, body: typed }, false);
+        else
+          send(
+            "tasks.comment",
+            {
+              taskId: item.id,
+              body: typed,
+              ...(row.send === "note" ? { wake: false } : {}),
+            },
+            false,
+          );
       }
     }
   };
 
   useInput(
     (input, inputKey) => {
-      if (inputKey.escape) onLeave();
-      else if (inputKey.upArrow) setCursor((c) => Math.max(0, c - 1));
+      if (inputKey.escape) {
+        if (asking !== undefined) ask(undefined);
+        else onLeave();
+      } else if (inputKey.upArrow) setCursor((c) => Math.max(0, c - 1));
       else if (inputKey.downArrow)
         setCursor((c) => Math.min(rows.length - 1, c + 1));
       else if (inputKey.return) {
@@ -353,6 +551,27 @@ export function ItemContent({
       ) : (
         <TaskBody facts={facts} mode={mode} detail={detail} />
       )}
+      {asking !== undefined && task !== undefined && (
+        <Box flexDirection="column" marginTop={1}>
+          <Text bold>
+            {asking.kind === "status"
+              ? t("moveTo", { number: task.number })
+              : t("moveAsk", {
+                  number: task.number,
+                  status: t(statusText(asking.status)),
+                })}
+          </Text>
+          {asking.kind === "confirm" && asking.answer.stopsRuns && (
+            <Text>{t("stops")}</Text>
+          )}
+          {asking.kind === "confirm" &&
+            asking.answer.causes.map((cause) => (
+              <Text key={cause} color={inkColor(theme.muted)} wrap="wrap">
+                {`${asking.answer.stopsRuns ? "· " : ""}${t(CAUSE_TEXT[cause], { agent: executor })}`}
+              </Text>
+            ))}
+        </Box>
+      )}
       <LayerCursorBox
         cursor={Math.min(cursor, rows.length - 1)}
         offset={Math.min(cursor, rows.length - 1)}
@@ -380,6 +599,11 @@ export function ItemContent({
           );
         })}
       </LayerCursorBox>
+      {routeLine !== undefined && !sending && (
+        <Text color={inkColor(theme.muted)} wrap="wrap">
+          {routeLine}
+        </Text>
+      )}
       {sending && <Text color={inkColor(theme.muted)}>{t("sending")}</Text>}
       {error !== undefined && !sending && (
         <Text color={inkColor(theme.error)} wrap="truncate-end">
@@ -398,7 +622,46 @@ function splitOp(op: string): [string, string] {
 }
 
 function rowKey(row: Row): string {
-  return row.kind === "option" ? `option:${row.index}` : row.kind;
+  if (row.kind === "option") return `option:${row.index}`;
+  if (row.kind === "status") return `status:${row.status}`;
+  if (row.kind === "choice") return `choice:${row.label}`;
+  if (row.kind === "text") return `text:${row.send}`;
+  return row.kind;
+}
+
+/** The line under a comment: whom it wakes, and that a running executor reads it in its turn. */
+function commentRouteText(
+  route: TaskCommentRoute,
+  running: boolean,
+  executor: string,
+  name: (agentId: string) => string | undefined,
+  t: Texts,
+): string {
+  const into = running ? t("intoTurn", { agent: executor }) : "";
+  let wakes: string;
+  if (route.reason === "executor")
+    wakes = into
+      ? ""
+      : t("wakesExecutor", {
+          agent: name(route.recipients[0]!.agentId) ?? executor,
+        });
+  else if (route.reason === "mention")
+    wakes = t("wakesMentioned", {
+      agents: route.recipients
+        .map((recipient) => name(recipient.agentId) ?? "?")
+        .join(", "),
+    });
+  else
+    wakes = t(
+      route.quiet === "wake_off"
+        ? "quietNote"
+        : route.quiet === "not_worked"
+          ? "quietNotWorked"
+          : route.quiet === "no_executor"
+            ? "quietNoExecutor"
+            : "wakesNobody",
+    );
+  return [wakes, into].filter(Boolean).join(" · ");
 }
 
 function rowLabel(
@@ -416,10 +679,18 @@ function rowLabel(
       return t("decline");
     case "accept":
       return t("accept");
+    case "move":
+      return t("move");
+    case "status":
+      return t(statusText(row.status));
+    case "choice":
+      return row.label;
+    case "back":
+      return t("back");
     case "text":
       return row.label === undefined
         ? ""
-        : `${t(row.label === "reply" ? "reply" : "comment")} `;
+        : `${t(row.label === "reply" ? "reply" : row.label === "note" ? "note" : "comment")} `;
   }
 }
 

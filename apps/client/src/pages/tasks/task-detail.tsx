@@ -24,6 +24,7 @@ import { TaskDetailSkeleton } from "./skeleton";
 import { TaskDetailDialogs } from "./task-detail-dialogs";
 import { TaskDetailMissing } from "./task-detail-missing";
 import { createTaskDetailState } from "./task-detail-state";
+import { confirmRerun } from "./run-confirm";
 import { TaskCommentBox, TaskReviewActions } from "./task-fields";
 import { TaskOverview } from "./task-overview";
 import { TaskTopBar } from "./top-bar";
@@ -91,8 +92,12 @@ export function TaskDetail(props: {
       list.push({
         label: uiText("rerun"),
         run: () =>
-          void host.action(() =>
-            host.call("tasks", "rerun", { taskId: props.id }),
+          void confirmRerun(host, props.id).then(
+            (yes) =>
+              yes &&
+              host.action(() =>
+                host.call("tasks", "rerun", { taskId: props.id }),
+              ),
           ),
       });
     list.push(

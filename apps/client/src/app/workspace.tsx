@@ -37,6 +37,7 @@ import { colors, fill, grow, keyboardShown, row, sizes } from "../components";
 import { useModels } from "../components/model-select";
 import { fadeIn, motion, passing, pushed } from "../components/motion";
 import { SystemNotifications } from "../components/system-notifications";
+import { TaskRunConfirm } from "../pages/tasks/run-confirm";
 import { ChatList } from "../navigation/chat-list";
 import { link, workspaceLocation } from "../navigation/location";
 import { PhoneNavigation } from "../navigation/phone-tabs";
@@ -680,6 +681,7 @@ export function Workspace(props: {
         onOpen={openNotification}
         enabled={() => props.notifications?.enabled() ?? false}
       />
+      <TaskRunConfirm layout={props.layout} />
       <If
         when={
           host.disconnected() &&

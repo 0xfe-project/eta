@@ -15,6 +15,7 @@ import { follow, useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
 import { problemText } from "../../services/problem-text";
 import { isActiveRunStatus } from "./run-log";
+import { confirmMove } from "./run-confirm";
 
 export type TaskDetailState = ReturnType<typeof createTaskDetailState>;
 
@@ -154,12 +155,18 @@ export function createTaskDetailState(props: {
     mentions: string[] = [],
     attachments: readonly AttachmentView[] = [],
     hooks: CommentHooks = {},
+    /** `false`: a note, which wakes nobody (#790). */
+    wake?: false,
   ): Promise<boolean> {
     const body = text.trim();
     if ((!body && !attachments.length) || posting()) return false;
     posting.set(true);
     // The same words with the same files: a retry of the same comment.
-    const key = JSON.stringify([body, attachments.map((file) => file.id)]);
+    const key = JSON.stringify([
+      body,
+      attachments.map((file) => file.id),
+      wake ?? null,
+    ]);
     if (attempt?.key !== key) attempt = { key, id: crypto.randomUUID() };
     const clientId = attempt.id;
     // Drawn as the host will draw it, so nothing moves when the host's row takes its place.
@@ -190,6 +197,7 @@ export function createTaskDetailState(props: {
         attachments: attachments.length
           ? attachments.map((file) => file.id)
           : undefined,
+        wake,
       });
       attempt = undefined;
       hooks.done?.();
@@ -202,7 +210,7 @@ export function createTaskDetailState(props: {
         tone: "red",
         action: {
           label: uiText("retry"),
-          onPress: () => void post(text, mentions, attachments, hooks),
+          onPress: () => void post(text, mentions, attachments, hooks, wake),
         },
       });
       return false;
@@ -273,7 +281,7 @@ export function createTaskDetailState(props: {
     applyDescription(text);
   }
   function retryStatus() {
-    if (lastStatusTarget) change(lastStatusTarget);
+    if (lastStatusTarget) void change(lastStatusTarget);
   }
   /**
    * Changes the status ahead of the host (#380): every place that shows the task shows the new
@@ -281,22 +289,29 @@ export function createTaskDetailState(props: {
    * it, the old status comes back and why is said under the status, where it was changed (not in
    * the app's error strip too).
    */
-  function change(next: BoardTaskStatus) {
+  async function change(next: BoardTaskStatus) {
     if (submitting()) return;
     // The current status again changes nothing: no call, as on the web.
     if (next === task()?.status) {
       status.set(false);
       return;
     }
-    lastStatusTarget = next;
-    statusError.set("");
-    changing.set(next);
     status.set(false);
     cancelling.set(false);
     review.set(undefined);
+    // What the move does to the task's runs, asked when the host says it is not plain (#790).
+    const choices = await confirmMove(host, props.id, next);
+    if (choices === undefined) return;
+    lastStatusTarget = next;
+    statusError.set("");
+    changing.set(next);
     void host
       .optimistic(props.id, { status: next }, () =>
-        host.call("tasks", "update", { taskId: props.id, status: next }),
+        host.call("tasks", "update", {
+          taskId: props.id,
+          status: next,
+          ...choices,
+        }),
       )
       .catch((problem: unknown) => {
         statusError.set(
@@ -311,7 +326,7 @@ export function createTaskDetailState(props: {
   }
   function submitReview(next: "done" | "todo") {
     if (next === "done") {
-      change("done");
+      void change("done");
       return;
     }
     const body = feedback().trim();

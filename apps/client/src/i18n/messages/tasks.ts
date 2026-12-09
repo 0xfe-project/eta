@@ -592,4 +592,87 @@ export const tasksMessages = {
   ],
   taskArchivedToast: ["Task archived", "任务已归档"],
   taskArchiveFailed: ["Could not archive the task", "没能归档这个任务"],
+  // What a status move does to the task's runs, asked when the host says it is not plain (#790).
+  moveTaskTitle: [
+    "Move #{{number}} to {{status}}?",
+    "把 #{{number}} 移到{{status}}？",
+  ],
+  moveTaskConfirm: ["Move", "移动"],
+  moveWouldStart: [
+    "{{agent}} hasn't started on this task yet.",
+    "{{agent}} 还没开始做这个任务。",
+  ],
+  moveWouldContinue: [
+    "{{agent}} worked on this task before.",
+    "{{agent}} 之前做过这个任务。",
+  ],
+  moveStartRun: ["Start {{agent}}'s run", "让 {{agent}} 开始执行"],
+  moveStartRunDetail: [
+    "{{agent}} starts working on it now",
+    "{{agent}} 现在就开始做",
+  ],
+  moveContinueRun: ["Continue {{agent}}'s run", "让 {{agent}} 接着做"],
+  moveContinueRunDetail: [
+    "Carries on in the same session, with what it already did",
+    "在原来的会话里接着做，记得之前做过的",
+  ],
+  moveOnlyStatus: ["Only change the status", "只改状态"],
+  moveOnlyStatusDetail: [
+    "Nothing starts; {{agent}} isn't woken",
+    "不开始执行，也不叫醒 {{agent}}",
+  ],
+  moveKeepRun: ["Let it finish", "让它做完"],
+  moveKeepRunDetail: [
+    "Only the status changes; the work goes on",
+    "只改状态，正在做的继续做",
+  ],
+  moveStopRun: ["Stop it", "停下来"],
+  moveStopRunDetail: [
+    "Stops what is going or queued, then changes the status",
+    "停掉正在做和排队的，再改状态",
+  ],
+  moveCauseRunGoing: ["{{agent}} is working on it", "{{agent}} 正在做"],
+  moveCauseRunQueued: ["{{agent}}'s run is queued", "{{agent}} 的执行在排队"],
+  moveCauseBackground: [
+    "{{agent}}'s run waits on work in the background",
+    "{{agent}} 的执行在等后台的工作",
+  ],
+  moveCauseWaiting: [
+    "Comments are waiting to wake {{agent}}",
+    "有评论在等着叫醒 {{agent}}",
+  ],
+  moveStops: ["Moving it stops:", "移过去会停掉："],
+  moveAndStop: ["Move and stop", "移动并停止"],
+  // Starting over (`tasks.rerun`) forgets the session: asked first.
+  rerunTitle: ["Start #{{number}} over?", "从头重跑 #{{number}}？"],
+  rerunBody: [
+    "{{agent}} starts a fresh session and forgets the old one: what it said and did there is not carried over. To carry on instead, comment on the task.",
+    "{{agent}} 会开一个新会话，旧会话就忘了：之前说过、做过的都不会带过去。想让它接着做，就在任务上评论。",
+  ],
+  theExecutor: ["the executor", "执行者"],
+  // Under the comment box: whom the comment wakes, from the host's answer (#790).
+  commentWakesExecutor: [
+    "Wakes {{agent}} (executor) when sent",
+    "发送后会叫醒 {{agent}}（执行者）",
+  ],
+  commentWakesMentioned: ["Wakes {{agents}} (@)", "叫醒 {{agents}}（@）"],
+  commentWakesNobody: ["Wakes nobody", "不会叫醒任何人"],
+  commentQuietNote: ["Note: wakes nobody", "仅记录：不会叫醒任何人"],
+  commentQuietNotWorked: [
+    "Wakes nobody: the task isn't being worked on",
+    "不会叫醒任何人：这个任务现在没人在做",
+  ],
+  commentQuietNoExecutor: [
+    "Wakes nobody: no agent works this task",
+    "不会叫醒任何人：没有智能体做这个任务",
+  ],
+  commentIntoTurn: [
+    "{{agent}} is running: it goes into the current turn",
+    "{{agent}} 正在运行：会插进当前这一轮",
+  ],
+  commentNoteOnly: ["Note only", "仅记录"],
+  commentNoteOnlyHint: [
+    "Send as a note that wakes nobody",
+    "作为记录发送，不叫醒任何人",
+  ],
 } as const;

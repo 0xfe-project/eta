@@ -2,7 +2,7 @@ import type { BoardTaskDetail } from "@eta/client-contracts";
 import type { JSX, TextStyle } from "nsh";
 import type { TaskDetailState } from "./task-detail-state";
 import { MAX_ATTACHMENTS } from "@eta/client-contracts";
-import { isBlankDoc } from "@eta/client-contracts/composer-doc";
+import { docToDraft, isBlankDoc } from "@eta/client-contracts/composer-doc";
 import { mentionLabel } from "@eta/client-contracts/composer-target";
 import { cleanup, effect, signal, View } from "nsh";
 import {
@@ -43,9 +43,11 @@ import { uiText } from "../../i18n";
 import { agentAllowedInProject } from "../../services/agent-machine";
 import { relativeTime, useHost } from "../../services/host";
 import { openCommentFiles } from "./comment-files";
+import { useCommentRoute } from "./comment-route";
 import { ActorName } from "./creator";
 import { taskMoment } from "./facts";
 import { activeTaskRun, latestExecutorRun } from "./run-log";
+import { confirmRerun } from "./run-confirm";
 import { statusName, TaskGlyph } from "./status";
 import { StatusSelect } from "./status-select";
 import { TaskStepsBlock } from "./steps-block";
@@ -72,7 +74,12 @@ const filesKey = (origin: string | undefined, taskId: string) =>
  * the Comment button posts, ⇧⏎ is a new line (in a list or a code block ⏎ is theirs, as in the
  * chat). No files: a task's comment carries text only.
  */
-function useCommentEditor(state: TaskDetailState, origin: string | undefined) {
+function useCommentEditor(
+  state: TaskDetailState,
+  origin: string | undefined,
+  /** Sent as a note: it wakes nobody (#790). */
+  note: () => boolean,
+) {
   const host = useHost();
   const { post, posting, task } = state;
   const store = openDocDraft(draftKey(origin, state.id));
@@ -156,53 +163,67 @@ function useCommentEditor(state: TaskDetailState, origin: string | undefined) {
     // retry takes them out again only if the box is as it came back (else they are being edited).
     let inBox = true;
     let returned: string | undefined;
-    await post(sent.text, sent.mentions, sent.attachments, {
-      sent() {
-        if (!inBox) return;
-        if (!alive) {
-          // The box is gone, and its draft still holds the comment that came back: it goes.
-          if (JSON.stringify(store.doc()) === JSON.stringify(doc)) {
-            store.save({ type: "doc", content: [{ type: "paragraph" }] });
-            inBox = false;
+    await post(
+      sent.text,
+      sent.mentions,
+      sent.attachments,
+      {
+        sent() {
+          if (!inBox) return;
+          if (!alive) {
+            // The box is gone, and its draft still holds the comment that came back: it goes.
+            if (JSON.stringify(store.doc()) === JSON.stringify(doc)) {
+              store.save({ type: "doc", content: [{ type: "paragraph" }] });
+              inBox = false;
+            }
+            return;
           }
-          return;
-        }
-        if (returned !== undefined && JSON.stringify(editor.doc()) !== returned)
-          return;
-        editor.clear();
-        inBox = false;
+          if (
+            returned !== undefined &&
+            JSON.stringify(editor.doc()) !== returned
+          )
+            return;
+          editor.clear();
+          inBox = false;
+        },
+        failed() {
+          if (inBox) return;
+          inBox = true;
+          if (!alive) {
+            // The box is gone: its draft takes the comment back, for when it opens again.
+            const saved = store.doc();
+            if (!saved || isBlankDoc(saved)) store.save(doc);
+            return;
+          }
+          if (isBlankDoc(editor.doc())) editor.setDoc(doc);
+          else editor.insert(doc.content ?? [], 0);
+          returned = JSON.stringify(editor.doc());
+        },
+        done() {
+          if (!alive) return;
+          // The uploads it carried are its own now; ones added to the box since stay there (and
+          // while one of those is still uploading the queue is left as it is).
+          const now = out.state();
+          if (now.uploading > 0 || now.failed > 0) return;
+          files.sent(
+            host,
+            state.id,
+            sent.attachments.map((file) => file.id),
+            out.read().attachments,
+          );
+        },
       },
-      failed() {
-        if (inBox) return;
-        inBox = true;
-        if (!alive) {
-          // The box is gone: its draft takes the comment back, for when it opens again.
-          const saved = store.doc();
-          if (!saved || isBlankDoc(saved)) store.save(doc);
-          return;
-        }
-        if (isBlankDoc(editor.doc())) editor.setDoc(doc);
-        else editor.insert(doc.content ?? [], 0);
-        returned = JSON.stringify(editor.doc());
-      },
-      done() {
-        if (!alive) return;
-        // The uploads it carried are its own now; ones added to the box since stay there (and
-        // while one of those is still uploading the queue is left as it is).
-        const now = out.state();
-        if (now.uploading > 0 || now.failed > 0) return;
-        files.sent(
-          host,
-          state.id,
-          sent.attachments.map((file) => file.id),
-          out.read().attachments,
-        );
-      },
-    });
+      note() ? false : undefined,
+    );
   }
   /** ＋: pick files from the device. */
   const pick = () => void host.action(() => files$.pick(editor));
-  return { editor, submit, disabled, limits, pick, takesFiles };
+  /** The agents the draft @mentions now, read again as it changes. */
+  const mentions = () => {
+    out.state();
+    return docToDraft(editor.doc()).mentions;
+  };
+  return { editor, submit, disabled, limits, pick, takesFiles, mentions };
 }
 
 export function TaskCommentBox(props: {
@@ -263,8 +284,11 @@ function CommentBox(props: {
 }) {
   const c = colors();
   const type = textFaces();
-  const { editor, submit, disabled, limits, pick, takesFiles } =
-    useCommentEditor(props.state, props.origin);
+  const host = useHost();
+  const note = signal(false);
+  const { editor, submit, disabled, limits, pick, takesFiles, mentions } =
+    useCommentEditor(props.state, props.origin, note);
+  const preview = useCommentRoute(props.state, mentions, note);
   const { posting } = props.state;
   // In the conversation panel (compact): small text and a 28px foot; on a task's page the regular
   // body text and a 32px foot, the chat composer's. The button is 24 in both, 32 on a phone.
@@ -332,6 +356,27 @@ function CommentBox(props: {
               <Icon name="plus" size={icon.md} tone="muted" />
             </View>
           </If>
+          <If when={host.can("tasks.commentRoute")}>
+            <CheckControl
+              label={uiText("commentNoteOnly")}
+              checked={note()}
+              onChange={note.set}
+              size={icon.md}
+              markSize={icon.sm}
+              hoverStyle={{ opacity: opacity.muted }}
+              style={{
+                ...row,
+                gap: space[4],
+                height: props.phone ? control.lg : icon.md,
+                flexShrink: 0,
+                cursor: "pointer",
+              }}
+            >
+              <Label variant="caption" tone={note() ? "ink" : "muted"}>
+                {uiText("commentNoteOnly")}
+              </Label>
+            </CheckControl>
+          </If>
           <View style={{ flex: 1 }} />
           <If when={!props.phone && !touchScreen}>
             <Label variant="caption" tone="faint">
@@ -352,6 +397,11 @@ function CommentBox(props: {
           />
         </View>
       </View>
+      <If when={preview.line()}>
+        <Label variant="caption" tone={note() ? "ink" : "muted"}>
+          {preview.line()}
+        </Label>
+      </If>
     </>
   );
 }
@@ -601,8 +651,10 @@ export function TaskRail(detail: {
               busy={rerunning()}
               disabled={submitting() && !rerunning()}
               style={{ paddingHorizontal: space[4], gap: space[4] }}
-              onPress={() => {
+              onPress={async () => {
                 if (rerunning()) return;
+                // It forgets the old session: asked first (#790).
+                if (!(await confirmRerun(host, item().id))) return;
                 rerunning.set(true);
                 void detail.state
                   .mutate(async () => {
