@@ -7,6 +7,7 @@ import type { Layout } from "../../components";
 import { LLM_PROVIDER_ID } from "@eta/client-contracts";
 import { cleanup, signal, View } from "nsh";
 import { Button, colors, focusRing, Label, row } from "../../components";
+import { touchScreen } from "../../components/menu";
 import {
   border,
   control,
@@ -16,6 +17,7 @@ import {
 } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { hint, Tooltip } from "../../ui";
 import {
   chunkRows,
   elapsedTickPercent,
@@ -344,10 +346,8 @@ function QuotaWindowRow(props: { row: QuotaRow }) {
           gap: space[8],
         }}
       >
-        <Label variant="small" tone="mutedInk" lines={1}>
-          {props.row.label}
-        </Label>
-        <View style={{ ...row, gap: space[8] }}>
+        <WindowName label={props.row.label} />
+        <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
           <If when={props.row.reset}>
             <Label variant="caption" tone="muted" mono>
               {props.row.reset}
@@ -392,6 +392,55 @@ function QuotaWindowRow(props: { row: QuotaRow }) {
           />
         </If>
       </View>
+    </View>
+  );
+}
+
+/** How long a long-press shows a window's whole name on a touch screen. */
+const heldNameMs = 2500;
+
+/**
+ * A window's name gives way to its numbers: it takes what is left of the row and ends in an
+ * ellipsis, whole on hover, or for a moment after a long-press on a touch screen.
+ */
+function WindowName(props: { label: string }) {
+  const c = colors();
+  const held = signal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => clearTimeout(timer));
+  const hold = () => {
+    held.set(true);
+    clearTimeout(timer);
+    timer = setTimeout(() => held.set(false), heldNameMs);
+  };
+  return (
+    <View
+      tooltip={
+        touchScreen ? (
+          <Tooltip
+            open={held()}
+            onOpenChange={(open) => held.set(open)}
+            style={{
+              paddingHorizontal: space[8],
+              paddingVertical: space[4],
+              borderWidth: 0,
+              backgroundColor: c().ink,
+            }}
+          >
+            <Label variant="small" tone="canvas">
+              {props.label}
+            </Label>
+          </Tooltip>
+        ) : (
+          hint(props.label, c)
+        )
+      }
+      onLongPress={touchScreen ? hold : undefined}
+      style={{ flex: 1, minWidth: 0 }}
+    >
+      <Label variant="small" tone="mutedInk" lines={1}>
+        {props.label}
+      </Label>
     </View>
   );
 }
