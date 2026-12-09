@@ -7,6 +7,7 @@ import type {
   RunFailureView,
   TaskActivityView,
   TaskActor,
+  TaskArtifactRef,
   TaskQueueReason,
 } from "@eta/client-contracts";
 import type { SshTransport } from "@eta/ssh";
@@ -147,6 +148,10 @@ export interface TaskRunnerDeps {
   };
   /** The files people attach to comments, which a comment's `data.attachments` names. */
   attachments?: Pick<AttachmentStore, "carried"> | undefined;
+  reviewEvidence: (
+    taskId: string,
+    artifactId: string,
+  ) => TaskArtifactRef | undefined;
   /** A way to run a script on a machine: this process's shell, or the daemon over the link. */
   transport: (machine: MachineRecord) => SshTransport;
   dataDir: string;
@@ -166,6 +171,7 @@ export interface TaskRunnerDeps {
 /** What `finish_task` is told. */
 export interface Submission {
   summary: string;
+  evidenceArtifactId?: string | undefined;
   /** Where the task goes: to review (the work is done) or `blocked` (the user must act). */
   status: Extract<BoardTaskStatus, "in_review" | "blocked">;
 }
@@ -223,7 +229,7 @@ export function streamActivityCoversPoll(
   );
 }
 
-const REVIEW_EVIDENCE = `## Evidence for review
+const reviewEvidence = (task: TaskRecord): string => `## Evidence for review
 
 For each acceptance criterion, name the behavior and its verdict (passed, failed, or needs evidence). Give the expected behavior, version and conditions tested, and the observation that supports the verdict. For new behavior, compare expected with observed; no before image is needed.
 
@@ -233,7 +239,11 @@ Keep a simple result in the finish_task summary. When an artifact helps, organiz
 - For a visual fix, lead with the affected region before and after, matched in scale, viewport, data and interaction state. Show labeled callouts or measurement guides by default so the change is visible without hunting; never draw in the behavior being tested. Fit both crops side by side, or switch them in the same space on narrow screens. Make unmarked captures and supporting detail available separately.
 - For an interaction, show the action and resulting state; use key frames, or a short clip if timing matters. For an API, permission or background task, show the relevant input and observed response or side effect instead of a screenshot. Redact private data from all evidence, including originals.
 
-Evidence guides the user's review; publishing an artifact is not a prerequisite for finish_task.`;
+Deliver existing reports with publish_artifact; do not rerun tests to attach evidence. A card is review material, not a passing verdict. ${
+  task.requiredArtifactTitle === null
+    ? "This task does not require an artifact for finish_task."
+    : `To submit for review, attach the task artifact titled "${task.requiredArtifactTitle}". Publish it in this run, or pass its existing ID as evidenceArtifactId to finish_task.`
+}`;
 
 const NUDGE =
   "You stopped without calling finish_task. If the task is done, or you cannot go on without " +
@@ -825,19 +835,52 @@ export class TaskRunner implements TaskRuns {
     };
     const summary = submission.summary.trim();
     if (summary === "") throw new Error("finish_task needs a summary");
-    // The comment is the executor's own words: the run that wrote it does not read it back.
-    this.#deps.board.comment(task.id, summary, executor, { deliver: false });
-    // A task the executor split into subtasks takes its status from them, not from this run.
+    // A split parent reports its plan, but does not submit itself for review.
     const split = this.#deps.board.isParent(task.id);
+    const artifacts = this.#runArtifacts(task.id, run, executor);
+    const evidenceId = submission.evidenceArtifactId;
+    const required =
+      !split && submission.status === "in_review"
+        ? task.requiredArtifactTitle
+        : null;
+    if (required !== null || evidenceId !== undefined) {
+      // Read committed versions, not workspace paths or possibly deleted activity entries.
+      const evidence =
+        evidenceId === undefined
+          ? this.#deps.board
+              .artifactsOf(task.id)
+              .find(
+                (item) =>
+                  item.title === required &&
+                  artifacts.some(
+                    (ref) =>
+                      ref.artifactId === item.artifactId &&
+                      ref.version === item.version,
+                  ),
+              )
+          : this.#deps.reviewEvidence(task.id, evidenceId);
+      if (!evidence || (required !== null && evidence.title !== required))
+        throw new Error(
+          `Missing review evidence${required === null ? "" : ` titled "${required}"`} for this task. ` +
+            "Publish the existing material with publish_artifact or attach its task artifact ID " +
+            "with evidenceArtifactId, then retry finish_task. No test rerun is needed.",
+        );
+      const previous = artifacts.findIndex(
+        (ref) => ref.artifactId === evidence.artifactId,
+      );
+      if (previous === -1)
+        artifacts.push({ id: evidence.artifactId, ...evidence });
+      else artifacts[previous] = { id: artifacts[previous]!.id, ...evidence };
+    }
+    // The comment is the executor's own words: the run that wrote it does not read it back.
+    this.#deps.board.comment(task.id, summary, executor, {
+      deliver: false,
+      artifacts,
+    });
     if (!split)
       this.#deps.board.update(task.id, { status: submission.status }, executor);
     live.reported = true;
-    this.#post(
-      task,
-      executor,
-      summary,
-      this.#runArtifacts(task.id, run, executor),
-    );
+    this.#post(task, executor, summary, artifacts);
     // A mentioned agent's run answers in the thread; only the executor's run reports a result.
     if (run.agentId === null && !split)
       this.#wakeMaker(task, submission.status, summary);
@@ -914,7 +957,9 @@ export class TaskRunner implements TaskRuns {
         data: {
           event: "task_result",
           taskId: task.id,
-          ...(artifacts.length > 0 ? { artifacts } : {}),
+          ...(artifacts.length > 0 && task.conversationId === conversationId
+            ? { artifacts }
+            : {}),
         },
       });
       this.#deps.changed([row.conversationId]);
@@ -1585,7 +1630,7 @@ export class TaskRunner implements TaskRuns {
         ? undefined
         : `It came from the conversation "${conversation.name}" (id ${conversation.id}); your result is posted there.`,
       `## Where you work\n\n${workingIn(cwd, branch, elsewhere)}`,
-      REVIEW_EVIDENCE,
+      reviewEvidence(task),
       `## Reporting\n\n- comment_task posts a progress note or a question on the task.\n- When the work is done, or you cannot go on without the user, call finish_task with a summary: what you did, the result, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n- The user may comment on the task while you work; their comments reach you as messages, and a comment left once this run has ended wakes another one, in this session. Other agents the user mentions on the task answer in its thread; their answers reach you while you work.\n- Merging (opening a pull request) is decided after review: do not merge into the main branch unless the task says to.\n- get_task shows the whole task with its timeline.`,
     ]
       .filter((part) => part !== undefined)
@@ -1621,7 +1666,7 @@ export class TaskRunner implements TaskRuns {
         `It is [${task.status}] and being worked on: what follows is what people on the task want of it now.`
       }\n\nRead what is above before you read the project again, and do not redo what you already did. get_task shows the whole task with its timeline, including anything changed since you were first briefed.`,
       `## Where you work\n\n${workingIn(cwd, branch, elsewhere)}`,
-      REVIEW_EVIDENCE,
+      reviewEvidence(task),
       `## Reporting\n\n- comment_task posts a progress note or a question on the task.\n- When this round is done, or you cannot go on without the user, call finish_task with a summary: what you did, the result, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n- Merging (opening a pull request) is decided after review: do not merge into the main branch unless the task says to.`,
       hasWords
         ? "What was said on the task is below."

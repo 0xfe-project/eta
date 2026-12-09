@@ -1,9 +1,9 @@
 /**
- * Artifacts: what an agent publishes, as versioned and shareable pages. Each version has a kind;
- * today that is `site`, a static site.
+ * Artifacts: versioned deliverables. A `document` opens at the selected file, a `site` at its
+ * index. Publishing either kind does not create a public share.
  *
  * The `artifacts` target publishes the `list` of them (not eager). Publishing is not an action:
- * an agent does it with the `publish_artifact` tool of its session, which packs a directory
+ * an agent does it with the `publish_artifact` tool of its session, which packs a file or bundle
  * through the session's own execution environment. What a client can do is share a version
  * publicly, take the share back, delete an artifact, and ask for an address to preview a version.
  *
@@ -24,7 +24,7 @@
  */
 import type { CallFrame } from "@eta/client-wire-proto";
 
-/** How the app opens a version: in the sandboxed frame, or only as its ZIP. */
+/** The default viewer: a sandboxed HTML page, or the ZIP. */
 export type ArtifactViewer = "iframe" | "download";
 
 export interface ArtifactVersionView {
@@ -34,6 +34,8 @@ export interface ArtifactVersionView {
   kind: string;
   /** How to open it. `download` too for a kind this host no longer has. */
   viewer: ArtifactViewer;
+  /** A browser can preview the raw entry, without HTML rendering or PDF export. Other clients use the ZIP. */
+  inline?: true;
   files: number;
   /** The files' total size. */
   bytes: number;

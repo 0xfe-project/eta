@@ -30,7 +30,9 @@ interface ArtifactRow {
  * Ada in a project; every message to her publishes the next title in `titles` from `dist/`
  * (a new artifact each time, or a new version when the title was published before).
  */
-async function publishing() {
+async function publishing(
+  selection: { path: string } | { file: string } = { path: "dist" },
+) {
   const published = new Map<string, string>();
   const plan: { title: string }[] = [];
   let next: { title: string } | undefined;
@@ -42,7 +44,7 @@ async function publishing() {
     if (next === undefined) return say("nothing to publish");
     const artifactId = published.get(next.title);
     return call("publish_artifact", {
-      path: "dist",
+      ...selection,
       title: next.title,
       ...(artifactId === undefined ? {} : { artifactId }),
     });
@@ -150,6 +152,19 @@ describe("/artifacts", () => {
     const base64 = Buffer.from(address!, "utf8").toString("base64");
     expect(written).toContain(`\u001B]52;c;${base64}\u0007`);
     await screenShows(r, "Address copied");
+  }, 90_000);
+
+  it("offers the browser address for a raw Markdown report instead of the ZIP-only notice", async () => {
+    const p = await publishing({ file: "report.md" });
+    await writeFile(join(p.project.path, "report.md"), "# Acceptance report");
+    await p.publish("Report");
+    p.followed();
+    const r = await p.w.showHome({ columns: 240, rows: 30 });
+    await enter(r, "/artifacts");
+    await screenShows(r, "Report");
+    await r.press(KEYS.enter);
+    await screenShows(r, "/files/report.md");
+    expect(plain(r)).toContain("Valid for an hour. Open it in a browser");
   }, 90_000);
 
   it("adds the public address of a shared version", async () => {

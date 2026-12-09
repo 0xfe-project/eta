@@ -8,7 +8,15 @@
  * refused whole, with a message that says what to fix: an artifact that is half there looks like a
  * working site, and that is worse than none.
  */
-import { listTree, mib, readTreeFile, TreeError } from "@eta/places";
+import type { TreeLimits } from "@eta/places";
+import {
+  listTree,
+  mib,
+  portableTreeName,
+  privateTreeName,
+  readTreeFile,
+  TreeError,
+} from "@eta/places";
 import { zipSync } from "fflate";
 
 /** What a site may hold. */
@@ -44,24 +52,21 @@ export const SITE_TREE = {
   hint: "publish a directory that has index.html at its root",
 } as const;
 
+export const DOCUMENT_FILE = { label: "a document", singleFile: true } as const;
+
 /**
  * Read a directory on this machine as a site (`listTree` in `@eta/places` holds the rules: no
  * links, `.git` and `node_modules` left out, limits checked before a byte is read). A relative
  * `path` is taken against `cwd`.
  */
-export async function collectSite(
+export async function collectFiles(
   cwd: string,
   path: string,
-  limits: SiteLimits,
+  limits: TreeLimits,
   signal?: AbortSignal,
 ): Promise<SiteFile[]> {
   try {
-    const entries = await listTree(
-      cwd,
-      path,
-      { ...limits, ...SITE_TREE },
-      signal,
-    );
+    const entries = await listTree(cwd, path, limits, signal);
     const files: SiteFile[] = [];
     for (const entry of entries)
       files.push({
@@ -89,6 +94,10 @@ function checkName(name: string): void {
       throw new ArtifactError(
         `a path must be a clean path under the root: ${JSON.stringify(name)}`,
       );
+    if (privateTreeName(part))
+      throw new ArtifactError(`private files cannot be published: ${name}`);
+    if (!portableTreeName(part))
+      throw new ArtifactError(`not a portable file name: ${part}`);
   }
 }
 
@@ -106,9 +115,11 @@ export function checkFiles(
   let total = 0;
   for (const file of files) {
     checkName(file.name);
-    if (seen.has(file.name))
+    // The daemon, host and machine extracting the ZIP may disagree on case or Unicode normalization.
+    const key = file.name.normalize("NFC").toLowerCase();
+    if (seen.has(key))
       throw new ArtifactError(`the same file twice: ${file.name}`);
-    seen.add(file.name);
+    seen.add(key);
     total += file.bytes.byteLength;
   }
   if (total > limits.bytes)

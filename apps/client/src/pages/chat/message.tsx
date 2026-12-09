@@ -400,7 +400,14 @@ export function Message(props: {
       const artifact = host
         .artifacts()
         .find((entry) => entry.id === ref.artifactId);
-      return artifact ? [{ ref, artifact }] : [];
+      if (!artifact || artifact.conversationId !== item().conversationId)
+        return [];
+      // Review evidence pins the submitted version; a design handoff opens its newest revision.
+      const version =
+        item().data.event === "task_result"
+          ? ref.version
+          : (artifact.versions[0]?.number ?? ref.version);
+      return [{ artifact, version }];
     });
   /** Artifacts the reply published that the host's list no longer has: deleted. */
   const goneArtifacts = () =>
@@ -1172,16 +1179,13 @@ export function Message(props: {
             <Widget value={widget()} onDraft={props.onWidgetDraft} />
           )}
         </Each>
-        <Each
-          of={artifacts()}
-          key={(entry) => `${entry.ref.artifactId}:${entry.ref.version}`}
-        >
+        <Each of={artifacts()} key={(entry) => entry.artifact.id}>
           {(entry) => (
             <ArtifactRow
               artifact={entry().artifact}
-              version={entry().ref.version}
+              version={entry().version}
               onPress={() =>
-                props.onArtifact(entry().artifact, entry().ref.version)
+                props.onArtifact(entry().artifact, entry().version)
               }
             />
           )}

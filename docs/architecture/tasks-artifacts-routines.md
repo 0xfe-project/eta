@@ -1,6 +1,6 @@
 # Tasks, artifacts, and routines
 
-Three product plugins, all built on conversations and sessions: tasks are a board, artifacts are static pages published by agents, and routines are short sessions that run on a schedule.
+Three product plugins, all built on conversations and sessions: tasks are a board, artifacts are deliverables published by agents, and routines are short sessions that run on a schedule.
 
 ## Tasks
 
@@ -8,13 +8,14 @@ Board (`tasks` / `tasks.<id>`, `apps/eta/src/tasks`): an agent proposes a task, 
 
 ## Artifacts
 
-An agent publishes a static site with `publish_artifact` (a directory with an `index.html` at its root, may contain CSS, scripts, images); users can preview, share, and download it. With `spa: true` it is a single-page app: navigating to a path with no file returns `index.html`, while missing `.js`, `.css`, and images are still 404.
+When a design, prototype or report is ready to review, the agent hands it off with `publish_artifact`; no task or board transition is needed. `file` selects one document (for example `report.md` or `mockup.html`) without its siblings. For a bundle, stage only the intended resources in a dedicated directory and select it with `path`. A document bundle names its opening file with `entry`; a site opens at `index.html`. With `spa: true`, site navigation can fall back to `index.html` while missing assets still return 404. A text reply or a conversational `send_file` attachment does not make an artifact.
 
 - **A site is validated before it is stored** (`files.ts`, `kinds/site.ts`): there must be an `index.html` at the root, paths must be clean relative paths, symlinks are not allowed (`.git` and `node_modules` are skipped), and file count and total bytes have limits (default 5000 files, 100 MiB). If it fails, the whole thing is rejected with a note on what to fix — half a site that looks like it works is worse than none.
-- Files are read through **the session's own execution environment**, so a session on another machine publishes the directory on that machine.
-- **Versions**: publishing again with an `artifactId` makes a new version of the same artifact, not a new artifact. Each version is a ZIP plus the unpacked site, under `<data directory>/artifacts/<artifact>/<version>/`; files are written first and the row second, so a row always means the files exist, and a directory with no row is debris left by a crash, replaced the next time the same number is published. A version can be linked to a task (listed on the card).
+- Files are read on the **executing machine**. A daemon must advertise support for safe file-or-bundle selection before it receives an upload descriptor. If it cannot, upgrade it; Eta will not read a same-named host path.
+- **Versions**: reuse the same title within the same publisher and task (or conversation without a task), or supply its `artifactId` to revise or rename it. The card opens the latest version; older versions remain available. Publishing by itself creates no public share.
+- **Review evidence**: `requiredArtifactTitle` requires a named deliverable before submission. Deliver the report on the task, or pass `finish_task.evidenceArtifactId` for an existing task artifact or unassigned report in the task's current group. The submission records the exact version, without republishing or rerunning tests. Reporting a blocker or splitting a task needs no dummy artifact. Once its subtasks are ready, a split parent waits for its required report. Evidence is not a passing verdict.
 - **Preview** uses a signed URL valid for one hour; **share** is a public token bound to a specific version, at most one share per version at a time, and revoking it invalidates it permanently. See [Access control](access.md).
-- **Kinds**: each version has a `kind` and a `manifest` (JSON), fixed after publishing. The kinds in `apps/eta/src/artifacts/kinds/` decide how to validate (`prepare`), where to open (`entry`), how to answer a request (`respond`), and how the frontend opens it (`viewer`); currently only `site`. Authorization, path and size limits, and sandbox response headers live in the core, and kinds and manifests cannot loosen them. A kind the host machine doesn't recognize is offered only as a ZIP.
+- **Kinds**: each version has a `kind` and a `manifest` (JSON), fixed after publishing. The kinds in `apps/eta/src/artifacts/kinds/` (`site` and `document`) decide how to validate, where to open, how to answer a request and how the frontend opens it. Authorization, path and size limits, and sandbox response headers apply to both. A kind the host machine doesn't recognize is offered only as a ZIP.
 - target: `artifacts` (list), actions `share`, `unshare`, `delete`, `preview`.
 
 ## Routines

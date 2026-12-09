@@ -114,9 +114,13 @@ export function ArtifactPreview(props: {
   const downloadProblem = signal("");
   let downloadRequest: AbortController | undefined;
   let downloadProgress: ProgressHandle | undefined;
-  const viewer = computed(() => item()?.viewer);
+  const canExport = computed(() => item()?.viewer === "iframe");
+  // The Harmony renderer consumes HTML; browser and direct WebViews can also open raw media.
+  const canPreview = computed(
+    () => canExport() || (mode !== "render" && item()?.inline === true),
+  );
   const previewSettled = settled(
-    () => Boolean(url()) || Boolean(problem()) || viewer() === "download",
+    () => Boolean(url()) || Boolean(problem()) || !canPreview(),
   );
   const pdfCapture = signal<CaptureArtifactPdf>();
   const exportingPdf = signal(false);
@@ -189,7 +193,7 @@ export function ArtifactPreview(props: {
   effect(() => {
     retry();
     const number = version();
-    const kind = viewer();
+    const previewable = canPreview();
     const address = host.address();
     let active = true;
     cleanup(() => {
@@ -205,11 +209,11 @@ export function ArtifactPreview(props: {
     files.savedPath.set("");
     exportController?.abort();
     exportProgress?.dismiss();
-    if (kind !== "iframe") return;
     if (number === undefined) {
       problem.set("noVersion");
       return;
     }
+    if (!previewable) return;
     if (!address) {
       problem.set(new Error("not connected"));
       return;
@@ -268,7 +272,7 @@ export function ArtifactPreview(props: {
   }
 
   async function exportPdf() {
-    if (downloading()) return;
+    if (downloading() || !canExport()) return;
     if (mode === "frame") {
       frame?.postMessage("eta:print");
       return;
@@ -494,7 +498,8 @@ export function ArtifactPreview(props: {
         version={version()}
         versions={artifact().versions}
         item={Boolean(item())}
-        hasViewer={item()?.viewer === "iframe"}
+        hasViewer={canPreview()}
+        canExport={canExport()}
         previewReady={Boolean(url())}
         shared={Boolean(item()?.shareUrl)}
         sharing={busy()}
@@ -578,7 +583,7 @@ export function ArtifactPreview(props: {
             else={
               <EmptyState
                 size="page"
-                status={item()?.viewer === "download" ? "empty" : "loading"}
+                status={canPreview() ? "loading" : "empty"}
                 loading={
                   <DetailSkeleton
                     label={uiText("openingPreview")}
@@ -589,6 +594,16 @@ export function ArtifactPreview(props: {
                 empty={{
                   art: "artifacts",
                   title: uiText("availableAsAZipDownload"),
+                  actions:
+                    phone() && !downloading()
+                      ? [
+                          {
+                            label: uiText("download"),
+                            icon: "download",
+                            onPress: () => void download(),
+                          },
+                        ]
+                      : undefined,
                 }}
               />
             }

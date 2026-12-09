@@ -39,6 +39,7 @@ import type { WebSocketEndpoint } from "@eta/server";
 import type { DaemonBuilds } from "./builds";
 import type { MachineRecord, MachineStore } from "./store";
 import {
+  ARTIFACT_SELECTION_VERSION,
   DAEMON_DOWNLOAD_PATH,
   ENROLL_PATH,
   INSTALL_DOWNLOAD_PATH,
@@ -59,6 +60,7 @@ export interface MachineLink {
   readonly epoch: number;
   readonly peer: Peer;
   readonly pipe: PipeClient;
+  artifactSelection?: typeof ARTIFACT_SELECTION_VERSION;
   /** `machine.<action>` on the daemon. */
   machine: <A extends keyof MachineActionArgs>(
     action: A,
@@ -346,6 +348,8 @@ export class MachineHub {
       ]).finally(() => clearTimeout(timer));
       const facts = await connection.machine("info", {});
       if (connection.gone) return;
+      if (facts.artifactSelection === ARTIFACT_SELECTION_VERSION)
+        connection.artifactSelection = facts.artifactSelection;
       if (facts.chunked === true) {
         connection.peer.enableChunking({
           maxMessageBytes: facts.maxMessageBytes,

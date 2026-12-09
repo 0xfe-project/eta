@@ -21,7 +21,6 @@
  * Everything under `/preview/` and `/share/` answers here, found or not (a missing share must not
  * fall through to the web's page), and says nothing about *why* a capability or token is no good.
  */
-import type { ArtifactViewer } from "@eta/client-contracts";
 import type { ArtifactService } from "./service";
 import type { VersionRecord } from "./store";
 import { withPrintListener } from "./print";
@@ -75,11 +74,10 @@ function zipResponse(path: string, title: string, version: number): Response {
 function shell(
   title: string,
   version: number,
-  viewer: ArtifactViewer,
+  framed: boolean,
   entry: string,
 ): string {
   const safe = escapeHtml(title);
-  const framed = viewer === "iframe";
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -187,7 +185,7 @@ export function createArtifactRoutes(
           shell(
             opened.artifact.title,
             opened.version.number,
-            artifacts.kindOf(opened.version)?.viewer ?? "download",
+            artifacts.viewerOf(opened.version) !== "download",
             artifacts.shareEntry(key, opened.version),
           ),
           {

@@ -515,6 +515,7 @@ function DesktopOverview(props: {
           <TaskActivity
             heading="desktop"
             entries={activity()}
+            artifacts={item().artifacts}
             runs={item().runs}
             createdBy={item().createdBy}
             onLog={(run) => props.state.log.set(run)}
@@ -893,6 +894,7 @@ export function TaskOverview(props: {
               <TaskActivity
                 heading={phone() ? "phone" : "desktop"}
                 entries={activity()}
+                artifacts={item().artifacts}
                 runs={item().runs}
                 createdBy={item().createdBy}
                 onLog={(run) => log.set(run)}

@@ -121,6 +121,7 @@ function newTasksOf(call: CallFrame): NewTaskInput[] {
     return {
       title: args.string("title"),
       description: args.optionalString("description"),
+      requiredArtifactTitle: args.optionalString("requiredArtifactTitle"),
       assignee: args.string("assignee"),
       dependsOn: dependsOn.map((edge, j): DependencyInput => {
         if (!isObject(edge) || typeof edge.task !== "string")

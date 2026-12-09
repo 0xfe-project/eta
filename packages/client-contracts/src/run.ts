@@ -487,18 +487,16 @@ export function savedArtifacts(data: Record<string, unknown>): ArtifactRef[] {
 }
 
 /**
- * Merge artifact refs in order, keeping one entry per distinct `(artifactId, version)` pair.
+ * One card per deliverable in this message: keep its latest submitted version, in first-seen order.
  */
 export function uniqueArtifactRefs(
   refs: readonly ArtifactRef[],
 ): ArtifactRef[] {
-  const seen = new Set<string>();
-  const out: ArtifactRef[] = [];
+  const byId = new Map<string, ArtifactRef>();
   for (const ref of refs) {
-    const key = `${ref.artifactId}\0${ref.version}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(ref);
+    const previous = byId.get(ref.artifactId);
+    if (!previous || previous.version < ref.version)
+      byId.set(ref.artifactId, ref);
   }
-  return out;
+  return [...byId.values()];
 }

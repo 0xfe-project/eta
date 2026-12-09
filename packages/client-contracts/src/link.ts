@@ -76,6 +76,9 @@ export const AUTH_SESSION_PATH = "/auth/session";
  */
 export const LINK_PROTOCOL = 1;
 
+/** Select one safe source and capture its audience on the host before the daemon reads it. */
+export const ARTIFACT_SELECTION_VERSION = 2;
+
 /** A daemon's platform, as `<os>-<arch>` in Node's spelling: `linux-x64`, `darwin-arm64`. */
 export type DaemonPlatform = `${string}-${string}`;
 
@@ -173,6 +176,7 @@ export interface MachineFacts {
   platform?: DaemonPlatform;
   install?: DaemonInstall;
   chunked?: boolean;
+  artifactSelection?: typeof ARTIFACT_SELECTION_VERSION;
   maxMessageBytes?: number;
 }
 
@@ -368,12 +372,19 @@ export interface ToolSpec {
    * and the tool says it cannot read it.
    */
   directories?: DirectoryParameter[];
+  /** Unlike legacy directories, exactly one source must be chosen before any bytes are read. */
+  artifactSelection?: {
+    version: typeof ARTIFACT_SELECTION_VERSION;
+    oneOf: DirectoryParameter[];
+  };
 }
 
 /** A parameter of a tool that names a directory to hand over, and what that directory may hold. */
 export interface DirectoryParameter {
   /** The parameter's name in the tool's arguments. */
   name: string;
+  /** Select only this file; do not enumerate its parent. Defaults to a directory bundle. */
+  singleFile?: boolean;
   /** At most this many files. */
   files: number;
   /** At most this many bytes in all, counted as stored, not as encoded for the link. */
@@ -579,6 +590,8 @@ export interface ServiceMethodParams {
     parameter: string;
     upload: string;
     pieces: UploadPiece[];
+    /** Reserve an upload with its audience on the primary before file collection. */
+    begin?: boolean;
     drop?: boolean;
   };
   /** Does the user want to be asked before this tool runs? */

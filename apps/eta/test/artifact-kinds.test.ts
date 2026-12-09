@@ -7,6 +7,7 @@ import type { ArtifactKinds } from "../src/artifacts/kinds";
 import type { ArtifactKind } from "../src/artifacts/kinds/kind";
 import { Buffer } from "node:buffer";
 import { join } from "node:path";
+import { unzipSync } from "fflate";
 import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_LIMITS } from "../src/artifacts/files";
 import { artifactKinds, KINDS } from "../src/artifacts/kinds";
@@ -22,6 +23,7 @@ import {
   openDatabase,
 } from "../src/db";
 import { tempDir } from "./support/host";
+import { world } from "./support/world";
 
 const open: Database[] = [];
 
@@ -81,6 +83,107 @@ async function bench(kinds: ArtifactKinds, db?: Database) {
     ) as Promise<Response>;
   return { db: database_, artifacts, service, get };
 }
+
+describe("task artifact ownership", () => {
+  it("retains the task's current group on a revision without an explicit group, but not after unlinking", async () => {
+    const w = await world({ tasks: { runs: false } });
+    const agent = await w.agent("Publisher");
+    const project = await w.project();
+    const group = await w.group(project.id, [agent.id]);
+    const actor = { kind: "agent" as const, agentId: agent.id };
+    const board = w.host.product.board;
+    const task = board.create(
+      {
+        title: "Review",
+        status: "backlog",
+        workspace: "local",
+        conversationId: group.id,
+      },
+      actor,
+    );
+    const { artifacts } = await bench(KINDS, w.host.db);
+    const input = {
+      files,
+      taskId: task.id,
+      title: "Report",
+      publisherAgentId: agent.id,
+    };
+    const first = await artifacts.publish({
+      ...input,
+      conversationId: group.id,
+    });
+    const revise = { ...input, artifactId: first.artifact.id };
+    expect((await artifacts.publish(revise)).artifact).toMatchObject({
+      id: first.artifact.id,
+      taskId: task.id,
+      conversationId: group.id,
+    });
+    board.link(task.id, null, actor);
+    await expect(
+      artifacts.publish({ ...revise, conversationId: group.id }),
+    ).rejects.toThrow("task's group changed");
+    expect(
+      artifacts.view(first.artifact.id)?.versions.map((v) => v.number),
+    ).toEqual([2, 1]);
+    expect((await artifacts.publish(revise)).artifact).toMatchObject({
+      id: first.artifact.id,
+      taskId: task.id,
+      conversationId: null,
+    });
+    // Enqueue a delivery to a known private task, then attach it to a group before the queue runs.
+    const privateDelivery = artifacts.publish({
+      ...revise,
+      conversationId: null,
+    });
+    board.link(task.id, group.id, actor);
+    await expect(privateDelivery).rejects.toThrow("task's group changed");
+    expect(
+      artifacts.view(first.artifact.id)?.versions.map((v) => v.number),
+    ).toEqual([3, 2, 1]);
+  });
+});
+
+describe("document previews", () => {
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  it.each([
+    ["notes/Report.MD", "# Report\n<tag>", "text/plain", "inline"],
+    ["shots/art.PNG", png, "image/png", "inline"],
+    ["pages/demo.html", "<h1>Prototype</h1>", "text/html", "iframe"],
+    ["fig.svg", "<svg/>", "image/svg+xml", "download"],
+    ["report.pdf", "%PDF-1.7\n", "application/pdf", "download"],
+  ] as const)(
+    "offers the supported operations for %s",
+    async (entry, data, mime, mode) => {
+      const { artifacts, get } = await bench(KINDS);
+      const bytes = Buffer.from(data);
+      const { artifact } = await artifacts.publish({
+        title: "Design review",
+        kind: "document",
+        options: entry,
+        files: [...files, { name: entry, bytes }],
+        publisherAgentId: "ada",
+      });
+      const version = artifacts.share(artifact.id, 1).versions[0]!;
+      expect(version.viewer).toBe(mode === "iframe" ? "iframe" : "download");
+      expect(Boolean(version.inline)).toBe(mode === "inline");
+      const preview = await get(artifacts.preview(artifact.id, 1).url);
+      expect(preview.headers.get("content-type")?.split(";")[0]).toBe(mime);
+      if (mode === "iframe")
+        expect(await preview.text()).toContain("eta:print");
+      else expect(Buffer.from(await preview.arrayBuffer())).toEqual(bytes);
+      const shared = await (await get(version.shareUrl!)).text();
+      expect(shared.includes("<iframe")).toBe(mode !== "download");
+      expect(shared).toContain('href="archive.zip"');
+      const zip = unzipSync(
+        new Uint8Array(await (await get(version.archiveUrl)).arrayBuffer()),
+      );
+      expect(Buffer.from(zip[entry]!)).toEqual(bytes);
+    },
+  );
+});
 
 describe("a kind the core has never heard of", () => {
   it("publishes and answers without the routes or the service knowing it", async () => {
@@ -180,6 +283,34 @@ describe("a kind the core has never heard of", () => {
       }),
     ).rejects.toThrow(/clean path/);
     expect(asked).toBe(false);
+  });
+
+  it("rejects nonportable or private upload members before a document is stored", async () => {
+    const { artifacts } = await bench(KINDS);
+    for (const names of [
+      ["C:\\Users\\Ada\\report.md"],
+      ["\\\\server\\share\\report.md"],
+      ["shots\\one.png"],
+      ["secret.env"],
+      [".env"],
+      ["icons/CON.png"],
+      ["report.md "],
+      ["Report.md", "report.md"],
+    ]) {
+      await expect(
+        artifacts.publish({
+          title: "Received",
+          kind: "document",
+          options: names[0],
+          publisherAgentId: "ada",
+          files: names.map((name) => ({
+            name,
+            bytes: Buffer.from("material"),
+          })),
+        }),
+      ).rejects.toThrow();
+    }
+    expect(artifacts.list()).toEqual([]);
   });
 
   it("leaves a version whose kind this host lost as its ZIP, and nothing else", async () => {

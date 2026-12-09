@@ -16,12 +16,14 @@ test("renders artifact cards and widgets for esmrun/esmrunandkeep without inflat
   });
 
   // esmrun and esmrunandkeep replies render their ArtifactRow cards and open on press.
-  expect(app.shows("label:Report · Version 1")).toBe(true);
+  expect(app.shows("label:Report · Version 2")).toBe(true);
   expect(app.shows("label:Module Output · Version 2")).toBe(true);
-  await app.press("label:Report · Version 1");
-  expect(app.shows("text:opened:a1@1")).toBe(true);
+  await app.press("label:Report · Version 2");
+  expect(app.shows("text:opened:a1@2")).toBe(true);
   await app.press("label:Module Output · Version 2");
   expect(app.shows("text:opened:a2@2")).toBe(true);
+  await app.press("label:Move a2");
+  expect(app.shows("label:Module Output · Version 2")).toBe(false);
 
   // Nested realm calls inside esmrun must not inflate the process step count (1 step each for the 3 esmrun replies).
   expect(stepCounts(app, "1 step")).toBe(3);
@@ -35,7 +37,7 @@ test("renders artifact cards and widgets for esmrun/esmrunandkeep without inflat
 
   // Deleting an artifact from host.artifacts() flips its card to the deleted placeholder.
   await app.press("label:Delete a1");
-  expect(app.shows("label:Report · Version 1")).toBe(false);
+  expect(app.shows("label:Report · Version 2")).toBe(false);
   expect(app.shows("text:This artifact was deleted")).toBe(true);
 });
 
@@ -50,6 +52,9 @@ test("renders artifact cards below task_result summaries and deduplicates merged
   expect(app.shows("label:Task Spec · Version 2")).toBe(true);
   await app.press("label:Task Spec · Version 2");
   expect(app.shows("text:opened:a3@2")).toBe(true);
+  // A task submission is a receipt for the exact version, even if its artifact has since advanced.
+  await app.press("label:Open artifact “Task Spec · Version 1”");
+  expect(app.shows("text:opened:a3@1")).toBe(true);
 
   // A message with matching refs in both esmrun details.calls and data.artifacts renders once.
   expect(app.count("label:Merged Report · Version 1")).toBe(1);

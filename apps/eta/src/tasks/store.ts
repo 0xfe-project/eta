@@ -20,6 +20,7 @@ import type { Database } from "bun:sqlite";
 /** A task as stored: the view, and the description only its own page shows. */
 export interface TaskRecord extends BoardTaskView {
   description: string;
+  requiredArtifactTitle: string | null;
   projectId: string | null;
   workspaceMode: TaskWorkspaceMode;
   /** The branch or commit the worktree starts at, as the proposer named it; null is the checkout's HEAD. */
@@ -50,6 +51,7 @@ export function executorOf(task: {
 export interface NewTask {
   title: string;
   description?: string | undefined;
+  requiredArtifactTitle?: string | undefined;
   status?: BoardTaskStatus | undefined;
   /** The agent that makes it, and executes it unless someone else is assigned; absent is the user (a task that cannot run). */
   createdByAgent?: string | undefined;
@@ -109,6 +111,7 @@ interface TaskRow {
   id: string;
   title: string;
   description: string;
+  required_artifact_title: string | null;
   status: string;
   created_by_agent: string | null;
   conversation_id: string | null;
@@ -148,6 +151,7 @@ const recordOf = (row: TaskRow): TaskRecord => ({
   number: row.number,
   title: row.title,
   description: row.description,
+  requiredArtifactTitle: row.required_artifact_title,
   status: row.status as BoardTaskStatus,
   projectId: row.project_id,
   workspaceMode: row.workspace_mode as TaskWorkspaceMode,
@@ -234,14 +238,17 @@ export class TaskStore {
     const id = crypto.randomUUID();
     const now = Date.now();
     const status = input.status ?? "todo";
+    const requiredTitle = input.requiredArtifactTitle?.trim();
+    if (requiredTitle === "")
+      throw new Error("requiredArtifactTitle needs a title");
     this.#db.transaction(() => {
       this.#db
         .query(
           `INSERT INTO task
              (id, title, description, status, created_by_agent, assignee_agent, conversation_id, origin_conversation_id,
               project_id, workspace_mode, base_branch, captain_assignment_id, captain_message_id,
-              parent_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              parent_id, required_artifact_title, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -258,6 +265,7 @@ export class TaskStore {
           input.captainAssignmentId ?? null,
           input.captainMessageId ?? null,
           input.parentId ?? null,
+          requiredTitle ?? null,
           now,
           now,
         );
@@ -336,6 +344,9 @@ export class TaskStore {
           ...(changes.statusReason === undefined
             ? {}
             : { reason: changes.statusReason }),
+          ...(changes.statusReason === "missing_review_artifact"
+            ? { requiredArtifactTitle: before.requiredArtifactTitle }
+            : {}),
         },
       ]);
     if (next.conversationId !== before.conversationId) {
@@ -575,7 +586,18 @@ export class TaskStore {
 
   /** Remove a task and, with it, its timeline. */
   remove(id: string): boolean {
-    return this.#db.query("DELETE FROM task WHERE id = ?").run(id).changes > 0;
+    return this.#db.transaction(() => {
+      // When the task goes away, keep its deliveries in its *last* group. An unlinked
+      // task has no group to retain. The foreign key then clears task_id.
+      this.#db
+        .query(
+          "UPDATE artifact SET conversation_id = (SELECT conversation_id FROM task WHERE id = ?) WHERE task_id = ?",
+        )
+        .run(id, id);
+      return (
+        this.#db.query("DELETE FROM task WHERE id = ?").run(id).changes > 0
+      );
+    })();
   }
 
   /** Everything that happened to a task, oldest first. */

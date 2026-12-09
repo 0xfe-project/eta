@@ -116,7 +116,7 @@ export function conversationTools(
       "shows the file, as a picture or as a file, depends on the platform, the type and the size. " +
       "It reads files on the machine eta " +
       "runs on, so a session on another machine cannot use it. The caption is a short text shown " +
-      "with the file.",
+      "with the file. For a design, prototype or report the group should keep and review in Artifacts, use publish_artifact instead.",
     parameters: Type.Object({
       path: Type.String({ description: "The file to send" }),
       caption: Type.Optional(

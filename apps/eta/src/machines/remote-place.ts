@@ -33,7 +33,7 @@ import type { MachineHub, MachineLink } from "./hub";
 import type { SessionMirrors } from "./mirror";
 import type { MachineRecord } from "./store";
 import type { DirectoryTool } from "./uploads";
-import { LINK_LIMITS } from "@eta/client-contracts";
+import { ARTIFACT_SELECTION_VERSION, LINK_LIMITS } from "@eta/client-contracts";
 import { LinkError, modelSpecOf } from "@eta/daemon";
 import { builtinPersonas } from "@eta/harness";
 import { discoverPersonas, parseModelId } from "@eta/server";
@@ -276,7 +276,9 @@ export class RemotePlace implements SessionPlace {
       ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
       ...(!external && agent.persona !== "" ? { persona: agent.persona } : {}),
       agentPrompt: input.prompt,
-      stamp: input.stamp,
+      // A retained daemon session caches its tool wrappers by stamp. Never reuse an old
+      // directory reader after the host or the negotiated selection policy changes.
+      stamp: `artifact-selection:${link.artifactSelection ?? 0}:${input.stamp}`,
       ...(external ? {} : { personaCards: await this.#cards() }),
       ...(known === undefined
         ? {}
@@ -286,7 +288,12 @@ export class RemotePlace implements SessionPlace {
               id: identity.modelId,
             }),
           }),
-      tools: this.#tools(conversation.id, agent.id, input.cwd),
+      tools: this.#tools(
+        conversation.id,
+        agent.id,
+        input.cwd,
+        link.artifactSelection,
+      ),
       plugins: await this.#deps.plugins.openOn(link, agent.id),
       ...(toolkits.length === 0 ? {} : { mcpServers: toolkits }),
       redactions: this.#deps.plugins.redactionsFor(agent.id),
@@ -333,7 +340,12 @@ export class RemotePlace implements SessionPlace {
   }
 
   /** What the product adds to this agent's sessions, as the daemon needs to know it. */
-  #tools(conversationId: string, agentId: string, cwd: string): ToolSpec[] {
+  #tools(
+    conversationId: string,
+    agentId: string,
+    cwd: string,
+    selection: MachineLink["artifactSelection"],
+  ): ToolSpec[] {
     const hooks = this.#deps.hooks();
     if (hooks === undefined) return [];
     const made = hooks.sessionTools({
@@ -349,10 +361,17 @@ export class RemotePlace implements SessionPlace {
         type: "object",
         properties: {},
       },
-      // A directory it takes is read on the daemon's machine and sent (`uploads.ts`).
-      ...(tool.directories === undefined
-        ? {}
-        : { directories: [...tool.directories] }),
+      // Never send legacy directory descriptors for a deliverable. An old peer must not
+      // enumerate anything; its path-only call gets the tool's actionable upgrade message.
+      ...(selection === ARTIFACT_SELECTION_VERSION &&
+      tool.directories !== undefined
+        ? {
+            artifactSelection: {
+              version: selection,
+              oneOf: [...tool.directories],
+            },
+          }
+        : {}),
     }));
   }
 

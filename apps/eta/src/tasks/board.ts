@@ -1,4 +1,5 @@
 import type {
+  ArtifactRef,
   BoardTaskDetail,
   BoardTaskStatus,
   BoardTaskView,
@@ -55,6 +56,7 @@ export interface DependencyInput {
 export interface NewTaskInput {
   title: string;
   description?: string | undefined;
+  requiredArtifactTitle?: string | undefined;
   /** Who executes it: an agent's name or id. */
   assignee: string;
   dependsOn?: readonly DependencyInput[] | undefined;
@@ -158,6 +160,8 @@ export interface TaskBoardDeps {
   agents: Pick<AgentStore, "get" | "list">;
   /** The newest version of each artifact published for a task. */
   artifactsOf: (taskId: string) => TaskArtifactRef[];
+  artifactScopeChanged: () => void;
+  tasksRegainingEvidence: (owner: string, conversation: string) => string[];
   /** These conversations' timelines moved. */
   changed: (conversationIds: readonly string[]) => void;
   /** The files people attach to comments (the conversations' store: a file is a task's or a chat's). */
@@ -380,6 +384,7 @@ export class TaskBoard {
       title: string;
       conversationId: string;
       workspace: TaskWorkspaceMode;
+      requiredArtifactTitle?: string | undefined;
       /** The branch (or `#number` of another task) the worktree starts at. */
       base?: string | undefined;
       /** The agent the work is for, when that is not the maker: its name or id. */
@@ -438,6 +443,7 @@ export class TaskBoard {
       const made = this.#deps.tasks.create({
         ...fields,
         title,
+        requiredArtifactTitle: input.requiredArtifactTitle,
         conversationId,
         createdByAgent: maker,
         assigneeAgent,
@@ -545,6 +551,7 @@ export class TaskBoard {
       return {
         title,
         description,
+        requiredArtifactTitle: entry.requiredArtifactTitle,
         assigneeAgent,
         dependsOn: this.#dependenciesOf(entry.dependsOn),
         after: [...new Set(entry.after ?? [])],
@@ -563,6 +570,7 @@ export class TaskBoard {
         this.#deps.tasks.create({
           title: entry.title,
           description: entry.description,
+          requiredArtifactTitle: entry.requiredArtifactTitle,
           status,
           assigneeAgent: entry.assigneeAgent,
           conversationId,
@@ -829,6 +837,8 @@ export class TaskBoard {
       deliver?: boolean;
       wake?: boolean;
       mentions?: readonly string[];
+      /** Immutable versions submitted for review with this result, independent of any group message. */
+      artifacts?: readonly ArtifactRef[];
       /** Files uploaded for this task (`tasks.attach`), by id: the comment claims them. */
       attachments?: readonly string[];
     } = {},
@@ -848,29 +858,37 @@ export class TaskBoard {
     if (earlier !== undefined)
       return { task: this.#detailOf(this.#existing(id)), activity: earlier };
     let activity!: TaskActivityView;
-    this.#commit(id, "changed", () => {
-      const store = this.#deps.attachments;
-      if (fileIds.length > 0 && store === undefined)
-        throw new Error("this host takes no files with a comment");
-      const files =
-        fileIds.length === 0 ? [] : store!.check({ taskId: id }, fileIds);
-      const data = {
-        ...(clientId === undefined ? {} : { clientId }),
-        ...(mentions.length === 0 ? {} : { mentions }),
-        ...(files.length === 0
-          ? {}
-          : { attachments: files.map(attachmentView) }),
-      };
-      activity = this.#deps.tasks.record(id, "comment", actor, {
-        body,
-        data: Object.keys(data).length === 0 ? undefined : data,
-      })!;
-      if (files.length > 0)
-        store!.claim(
-          files.map((file) => file.id),
-          activity.id,
-        );
-    });
+    this.#commit(
+      id,
+      "changed",
+      () => {
+        const store = this.#deps.attachments;
+        if (fileIds.length > 0 && store === undefined)
+          throw new Error("this host takes no files with a comment");
+        const files =
+          fileIds.length === 0 ? [] : store!.check({ taskId: id }, fileIds);
+        const data = {
+          ...(options.artifacts?.length
+            ? { artifacts: options.artifacts }
+            : {}),
+          ...(clientId === undefined ? {} : { clientId }),
+          ...(mentions.length === 0 ? {} : { mentions }),
+          ...(files.length === 0
+            ? {}
+            : { attachments: files.map(attachmentView) }),
+        };
+        activity = this.#deps.tasks.record(id, "comment", actor, {
+          body,
+          data: Object.keys(data).length === 0 ? undefined : data,
+        })!;
+        if (files.length > 0)
+          store!.claim(
+            files.map((file) => file.id),
+            activity.id,
+          );
+      },
+      task.requiredArtifactTitle && options.artifacts?.length ? [id] : [],
+    );
     if (options.deliver !== false)
       this.#runs?.deliver(id, activity, { wake: options.wake !== false });
     return { task: this.#detailOf(this.#existing(id)), activity };
@@ -882,11 +900,17 @@ export class TaskBoard {
     conversationId: string | null,
     actor: TaskActor,
   ): BoardTaskDetail {
-    this.#existing(id);
+    const task = this.#existing(id);
     const target = this.#conversation(conversationId ?? undefined) ?? null;
-    this.#commit(id, "changed", () => {
-      this.#deps.tasks.update(id, { conversationId: target }, actor);
-    });
+    this.#commit(
+      id,
+      "changed",
+      () => {
+        this.#deps.tasks.update(id, { conversationId: target }, actor);
+      },
+      task.requiredArtifactTitle ? [id] : [],
+    );
+    if (task.conversationId !== target) this.#deps.artifactScopeChanged();
     return this.#detailOf(this.#existing(id));
   }
 
@@ -902,7 +926,11 @@ export class TaskBoard {
     const waiting = graph.dependentsOf(id).map((edge) => edge.taskId);
     const awaited = graph.dependenciesOf(id).map((edge) => edge.dependsOnId);
     const children = graph.childrenOf(id);
-    this.#deps.db.transaction(() => {
+    const regaining = this.#deps.db.transaction(() => {
+      const citations =
+        task.conversationId === null
+          ? []
+          : this.#deps.tasksRegainingEvidence(id, task.conversationId);
       // Its subtasks stay, with no parent: they say so, and so does the parent it was under.
       for (const child of children)
         this.#commit(child.id, "changed", () => {
@@ -933,7 +961,10 @@ export class TaskBoard {
         },
         [task.parentId],
       );
+      return citations;
     })();
+    for (const citingTask of regaining) this.artifactsChanged(citingTask);
+    this.#deps.artifactScopeChanged();
     for (const other of awaited) this.#announce(other, "changed", []);
     this.#graphChanged();
     void this.#deps.attachments?.dropTask(id).catch(() => undefined);
@@ -960,6 +991,10 @@ export class TaskBoard {
     });
   }
 
+  artifactsOf(taskId: string): TaskArtifactRef[] {
+    return this.#deps.artifactsOf(taskId);
+  }
+
   /** An artifact was published for the task: it goes on the task's timeline and into its cards. */
   artifactPublished(
     taskId: string,
@@ -967,21 +1002,32 @@ export class TaskBoard {
     actor: TaskActor,
     options?: { runId?: string | undefined },
   ): void {
-    this.#existing(taskId);
-    this.#commit(taskId, "changed", () => {
-      this.#deps.tasks.record(taskId, "artifact", actor, {
-        data: {
-          ...artifact,
-          ...(options?.runId === undefined ? {} : { runId: options.runId }),
-        },
-      });
-    });
+    const task = this.#existing(taskId);
+    this.#commit(
+      taskId,
+      "changed",
+      () => {
+        this.#deps.tasks.record(taskId, "artifact", actor, {
+          data: {
+            ...artifact,
+            ...(options?.runId === undefined ? {} : { runId: options.runId }),
+          },
+        });
+      },
+      task.requiredArtifactTitle ? [taskId] : [],
+    );
   }
 
   /** The task's artifacts changed in a way that has no entry of its own (one was deleted). */
   artifactsChanged(taskId: string): void {
-    if (this.#deps.tasks.get(taskId) === undefined) return;
-    this.#commit(taskId, "changed", () => undefined);
+    const task = this.#deps.tasks.get(taskId);
+    if (!task) return;
+    this.#commit(
+      taskId,
+      "changed",
+      () => undefined,
+      task.requiredArtifactTitle ? [taskId] : [],
+    );
   }
 
   /* ---------------------------------------------------------------- archiving */
@@ -1453,6 +1499,19 @@ export class TaskBoard {
     this.#derived(moved);
   }
 
+  #parentStatus(graph: TaskGraph, task: TaskRecord) {
+    const next = graph.derive(task.id);
+    if (
+      (next?.status === "in_review" || next?.status === "done") &&
+      task.requiredArtifactTitle &&
+      !this.artifactsOf(task.id).some(
+        (ref) => ref.title === task.requiredArtifactTitle,
+      )
+    )
+      return { status: "blocked", reason: "missing_review_artifact" } as const;
+    return next;
+  }
+
   /**
    * A parent takes the status its subtasks make (`TaskGraph.derive`), and its parent then does the
    * same, up the tree while anything changes. A cancelled parent is left alone: that was the
@@ -1469,7 +1528,7 @@ export class TaskBoard {
     while (at !== null) {
       const task = this.#deps.tasks.get(at);
       if (task === undefined || task.status === "cancelled") break;
-      const derived = this.graph().derive(at);
+      const derived = this.#parentStatus(this.graph(), task);
       if (derived === undefined || derived.status === task.status) break;
       if (derived.reason === "all_cancelled")
         this.#deps.tasks.record(task.id, "subtask", SYSTEM, {
@@ -1511,6 +1570,7 @@ export class TaskBoard {
       for (const edge of this.graph().dependentsOf(id))
         this.#announce(edge.taskId, "changed", []);
     }
+    if (moved.length > 0) this.#runs?.pump();
   }
 
   /**
@@ -1534,7 +1594,7 @@ export class TaskBoard {
       for (const id of parents) {
         const task = this.#deps.tasks.get(id);
         if (task === undefined || task.status === "cancelled") continue;
-        const derived = graph.derive(id);
+        const derived = this.#parentStatus(graph, task);
         if (derived === undefined || derived.status === task.status) continue;
         this.#deps.tasks.update(
           id,
@@ -1663,6 +1723,9 @@ export class TaskBoard {
     return {
       ...viewOf(task, graph),
       description,
+      ...(task.requiredArtifactTitle === null
+        ? {}
+        : { requiredArtifactTitle: task.requiredArtifactTitle }),
       projectId,
       originConversationId,
       workspace: {
@@ -1671,7 +1734,7 @@ export class TaskBoard {
         path: worktreePath,
         branch: worktreeBranch,
       },
-      artifacts: this.#deps.artifactsOf(task.id),
+      artifacts: this.artifactsOf(task.id),
       runs: this.#deps.runs.ofTask(task.id).map(({ taskId: _, ...run }) => run),
       dependents: graph
         .dependentsOf(task.id)

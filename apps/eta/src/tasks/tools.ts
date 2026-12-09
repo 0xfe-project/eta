@@ -37,6 +37,7 @@ import {
   archivedEntry,
   dependencyEntry,
   parentEntry,
+  savedArtifacts,
   subtaskEntry,
   TASK_DRAFT_STATUSES,
   TASK_WORKSPACE_MODES,
@@ -57,6 +58,15 @@ function normalizeAssignee(assignee: string | undefined): string | undefined {
   const trimmed = assignee?.trim() ?? "";
   return trimmed === "" ? undefined : trimmed;
 }
+
+const requiredArtifactTitle = Type.Optional(
+  Type.String({
+    description:
+      "Only when review requires a separate deliverable: its exact artifact title. Otherwise omit; summaries and ordinary chat attachments need no artifact.",
+    minLength: 1,
+    pattern: "\\S",
+  }),
+);
 
 /** What the tools need to know about the places tasks run in. */
 export interface WorkspaceChoice {
@@ -300,11 +310,20 @@ function reading(deps: TaskToolDeps) {
       (activity.kind === "status" || activity.kind === "title"
         ? `${String(data.from)} -> ${String(data.to)}`
         : activity.kind === "artifact"
-          ? `"${String(data.title)}" version ${String(data.version)}`
+          ? `"${String(data.title)}" (${String(data.artifactId)}) version ${String(data.version)}`
           : "");
+    const receipt =
+      activity.kind === "comment" && data.artifacts !== undefined
+        ? savedArtifacts(data)
+            .map(
+              (ref) =>
+                `\n  Review material: "${ref.title}" (${ref.artifactId}) version ${ref.version}`,
+            )
+            .join("")
+        : "";
     return (
       `${new Date(activity.createdAt).toISOString()} [${activity.kind}] ` +
-      `${whoIs(activity.actor)}${said === "" ? "" : `: ${said}`}`
+      `${whoIs(activity.actor)}${said === "" ? "" : `: ${said}`}${receipt}`
     );
   };
 
@@ -386,7 +405,7 @@ function reading(deps: TaskToolDeps) {
             ? ""
             : `\nArchived: ${away}. Changing or commenting on it brings it back onto the board.`;
         return text(
-          `${line(task)}${archivedPart}\nWorks in ${where}.\n\n${task.description}\n\n${graph.length === 0 ? "" : `${graph.join("\n\n")}\n\n`}Runs:\n${runs === "" ? "(none)" : runs}\n\nTimeline:\n${timeline}`,
+          `${line(task)}${archivedPart}\nWorks in ${where}.${task.requiredArtifactTitle ? `\nRequired review artifact: ${task.requiredArtifactTitle}` : ""}\n\n${task.description}\n\n${graph.length === 0 ? "" : `${graph.join("\n\n")}\n\n`}Runs:\n${runs === "" ? "(none)" : runs}\n\nTimeline:\n${timeline}`,
           { id: task.id, number: task.number },
         );
       } catch (error) {
@@ -440,6 +459,7 @@ function conversationTools(
         }),
       ),
       acceptance: Type.String({ description: "How it will be judged done" }),
+      requiredArtifactTitle,
       source: Type.Optional(
         Type.String({
           description:
@@ -528,6 +548,7 @@ function conversationTools(
             "What it is: the goal, what is decided and how it will be judged done, for a reader who knows nothing else",
         }),
       ),
+      requiredArtifactTitle,
       status: Type.Optional(
         Type.String({
           description:
@@ -909,6 +930,7 @@ function runTools(
           "What it is: the goal, what is decided and how it will be judged done, for a reader who knows nothing else",
       }),
       dependsOn: dependsOnParameter,
+      requiredArtifactTitle,
       assignee: Type.Optional(
         Type.String({
           description:
@@ -938,6 +960,7 @@ function runTools(
           {
             title: args.title,
             description: args.description,
+            requiredArtifactTitle: args.requiredArtifactTitle,
             status: "todo",
             conversationId,
             workspace: parent.workspaceMode,
@@ -1013,6 +1036,12 @@ function runTools(
       summary: Type.String({
         description: "What you did, the result, and what to check",
       }),
+      evidenceArtifactId: Type.Optional(
+        Type.String({
+          description:
+            "Attach an existing report by ID: one published for this task, or an unassigned artifact already delivered in its current group. Only publish if the file is not already delivered. Do not rerun tests to attach evidence.",
+        }),
+      ),
       status: Type.Optional(
         Type.Union([Type.Literal("in_review"), Type.Literal("blocked")], {
           description:
@@ -1025,6 +1054,7 @@ function runTools(
         return text(
           runner.submit(workingRun().id, {
             summary: args.summary,
+            evidenceArtifactId: args.evidenceArtifactId,
             status: args.status ?? "in_review",
           }),
         );

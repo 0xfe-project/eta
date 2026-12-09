@@ -47,6 +47,8 @@ export function renderAgentsReference(agentsFile: string): string {
 
 const BOARD_TASK =
   "A task lives on the board. It outlives the conversation, the user can see it and confirm it, and it runs in a session of its own.";
+const DELIVERABLES =
+  "When a design, prototype or report is ready for someone to use or review, hand it off now with `publish_artifact`, even in a group without a task. Deliver the selected file or a dedicated bundle with only necessary resources. Reuse its title or ID for revisions. A text reply or ordinary chat attachment is not a deliverable.";
 
 /** The rule that sends work to the board. `steps` is whether this session has a step list too. */
 const draftRule = (steps: boolean): string =>
@@ -113,6 +115,7 @@ export function renderPlatformBlock(info: PlatformPromptInfo): string {
     `- ${BOARD_TASK} \`create_task\` puts one there; \`update_task\`, \`comment_task\` and \`finish_task\` act on it.`,
   );
   lines.push(`- ${draftRule(true)}`);
+  lines.push(`- ${DELIVERABLES}`);
   lines.push(
     "- A task runs in a fresh session that cannot see this conversation. Write its goal and acceptance for a reader who knows nothing else, put what is already settled in `decided`, and always give `base`: the branch, commit or `#N` its worktree starts from. Give `assignee` when the work is for another member of this group (never Captain); then that agent runs it, not you.",
   );
@@ -170,6 +173,7 @@ export function renderRuntimePlatformBlock(
           `- ${BOARD_TASK} This session is one of those: do what it was given here, and report on the task. It needs no draft.`,
         ]
       : [];
+  if (info.tools.includes("publish_artifact")) board.push(`- ${DELIVERABLES}`);
   if (paths.length === 0 && board.length === 0) return "";
   return [
     "<platform>",

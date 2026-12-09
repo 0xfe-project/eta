@@ -21,8 +21,11 @@ export {
   type RunResult,
 } from "./system";
 export {
+  artifactSelectionProblem,
   listTree,
   mib,
+  portableTreeName,
+  privateTreeName,
   readTreeFile,
   type TreeEntry,
   TreeError,

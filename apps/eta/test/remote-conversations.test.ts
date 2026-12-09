@@ -2,7 +2,6 @@ import type {
   AttachmentView,
   InboxResponse,
   InteractionView,
-  OpenSessionArgs,
   SidebarSession,
   ViewMessageRow,
 } from "@eta/client-contracts";
@@ -355,11 +354,14 @@ describe("the primary's tools on a remote session", () => {
     expect(done.text).toMatch(
       /^result: Published "Remote site" as artifact \S+, version 1 \(3 files\)/,
     );
-    // The daemon read the directory and sent it: the big file in two pieces, so two calls.
+    // The audience is captured before the two frames that carry file data.
     const uploads = r.traffic.out.filter((text) =>
       text.includes('"method":"tool.upload"'),
     );
-    expect(uploads.length).toBe(2);
+    expect(uploads[0]).toContain('"begin":true');
+    expect(
+      uploads.filter((frame) => !frame.includes('"begin":true')),
+    ).toHaveLength(2);
     const [artifact] = r.host.db
       .query<{ id: string }, []>("SELECT id FROM artifact")
       .all();
@@ -374,54 +376,63 @@ describe("the primary's tools on a remote session", () => {
     expect(existsSync(join(files, "node_modules"))).toBe(false);
   });
 
-  it("publish_artifact publishes the bytes the daemon sent, not what eta's disk has at that path", async () => {
-    const { models } = scriptedModels((request) =>
-      request.lastRole === "toolResult"
-        ? say(`result: ${request.last}`)
-        : call("publish_artifact", { path: "site", title: "Sent" }),
-    );
-    // The test's two machines share one disk, so the project's path names the same directory on
-    // both. Once the daemon has sent the files and calls the tool, what is on disk there becomes
-    // eta's own copy: a primary that read its disk instead of the bytes it got would publish it.
-    let dir = "";
-    const r = await remoteWorld(
-      { models },
-      {
-        tap: (direction, text) => {
-          if (
-            direction === "out" &&
-            text.includes('"method":"tool.call"') &&
-            text.includes('"name":"publish_artifact"')
-          ) {
-            writeFileSync(
-              join(dir, "site", "index.html"),
-              "<h1>eta's copy</h1>",
-            );
-            writeFileSync(join(dir, "site", "only-on-eta.txt"), "eta's");
-          }
+  it.each([{ path: "site" }, { file: "site/index.html" }])(
+    "publish_artifact stores bytes from the daemon, not the host: %o",
+    async (selection) => {
+      const { models } = scriptedModels((request) =>
+        request.lastRole === "toolResult"
+          ? say(`result: ${request.last}`)
+          : call("publish_artifact", { ...selection, title: "Sent" }),
+      );
+      // The test's two machines share one disk, so the project's path names the same directory on
+      // both. Once the daemon has sent the files and calls the tool, what is on disk there becomes
+      // eta's own copy: a primary that read its disk instead of the bytes it got would publish it.
+      let dir = "";
+      const r = await remoteWorld(
+        { models },
+        {
+          tap: (direction, text) => {
+            if (
+              direction === "out" &&
+              text.includes('"method":"tool.call"') &&
+              text.includes('"name":"publish_artifact"')
+            ) {
+              writeFileSync(
+                join(dir, "site", "index.html"),
+                "<h1>eta's copy</h1>",
+              );
+              writeFileSync(join(dir, "site", "only-on-eta.txt"), "eta's");
+            }
+          },
         },
-      },
-    );
-    dir = r.dir;
-    await mkdir(join(r.dir, "site"));
-    await writeFile(join(r.dir, "site", "index.html"), "<h1>sent</h1>");
-    const { group } = await r.agents("Ada");
-    const sent = await r.send(group.id, "publish it");
-    const done = await r.settled(group.id, sent.replies[0]!.id);
-    expect(done.text).toMatch(/version 1 \(1 files\)/);
-    // The swap did happen before the tool ran: the disk has eta's copy now.
-    expect(await readFile(join(r.dir, "site", "index.html"), "utf8")).toBe(
-      "<h1>eta's copy</h1>",
-    );
-    const [artifact] = r.host.db
-      .query<{ id: string }, []>("SELECT id FROM artifact")
-      .all();
-    const files = join(r.host.dataDir, "artifacts", artifact!.id, "1", "files");
-    expect(await readFile(join(files, "index.html"), "utf8")).toBe(
-      "<h1>sent</h1>",
-    );
-    expect(existsSync(join(files, "only-on-eta.txt"))).toBe(false);
-  });
+      );
+      dir = r.dir;
+      await mkdir(join(r.dir, "site"));
+      await writeFile(join(r.dir, "site", "index.html"), "<h1>sent</h1>");
+      const { group } = await r.agents("Ada");
+      const sent = await r.send(group.id, "publish it");
+      const done = await r.settled(group.id, sent.replies[0]!.id);
+      expect(done.text).toMatch(/version 1 \(1 files\)/);
+      // The swap did happen before the tool ran: the disk has eta's copy now.
+      expect(await readFile(join(r.dir, "site", "index.html"), "utf8")).toBe(
+        "<h1>eta's copy</h1>",
+      );
+      const [artifact] = r.host.db
+        .query<{ id: string }, []>("SELECT id FROM artifact")
+        .all();
+      const files = join(
+        r.host.dataDir,
+        "artifacts",
+        artifact!.id,
+        "1",
+        "files",
+      );
+      expect(await readFile(join(files, "index.html"), "utf8")).toBe(
+        "<h1>sent</h1>",
+      );
+      expect(existsSync(join(files, "only-on-eta.txt"))).toBe(false);
+    },
+  );
 
   it("publish_artifact from the daemon is held to the limits by what the files hold", async () => {
     const { models } = scriptedModels((request) =>
@@ -447,51 +458,99 @@ describe("the primary's tools on a remote session", () => {
     ).toBe(0);
   });
 
-  it("publish_artifact refuses a session whose daemon does not send the directory, rather than read eta's disk", async () => {
+  it("publish_artifact refuses conflicting remote selections before either upload", async () => {
     const { models } = scriptedModels((request) =>
       request.lastRole === "toolResult"
-        ? say(`result: ${request.last}`)
-        : call("publish_artifact", { path: "site", title: "Remote site" }),
+        ? say(request.last)
+        : call("publish_artifact", {
+            file: "r.txt",
+            path: "site",
+            title: "Bad",
+          }),
     );
     const r = await remoteWorld({ models });
-    // A daemon of an older build does not know `directories`: it sends the path alone.
-    const link = r.host.product.hub.link(r.daemon.machineId)!;
-    const asked = link.machine.bind(link);
-    link.machine = ((action: "open", args: OpenSessionArgs) =>
-      asked(
-        action,
-        action === "open"
-          ? {
-              ...args,
-              tools: args.tools.map(({ directories: _, ...spec }) => spec),
-            }
-          : args,
-      )) as typeof link.machine;
-    // The project's path names a directory on eta's machine as well (the test's two machines share
-    // one disk), the way two machines can both have ~/Developer/eta: what is there is not the
-    // session's, and must not be published as if it were.
     await mkdir(join(r.dir, "site"));
-    await writeFile(join(r.dir, "site", "index.html"), "<h1>eta's copy</h1>");
+    await writeFile(join(r.dir, "site/index.html"), "site");
+    await writeFile(join(r.dir, "r.txt"), "report");
     const { group } = await r.agents("Ada");
-    const sent = await r.send(group.id, "publish it");
-    const done = await r.settled(group.id, sent.replies[0]!.id);
-    const name = (id: string) => machineView(r.client, id)!.name;
-    const primary = (
-      r.client.section<{ id: string; kind: string }[]>("machines", "list") ?? []
-    ).find((machine) => machine.kind === "primary")!;
-    const there = name(r.daemon.machineId);
-    const here = name(primary.id);
-    expect(done.text).toBe(
-      `result: You run on ${there}, another machine than the one eta runs on (${here}), and ` +
-        `eta there did not send the directory: it is older than eta on ${here}. Upgrade eta on ` +
-        `${there} to publish from there.`,
+    const sent = await r.send(group.id, "deliver");
+    expect((await r.settled(group.id, sent.replies[0]!.id)).text).toContain(
+      "choose exactly one",
     );
     expect(
-      r.host.db
-        .query<{ n: number }, []>("SELECT COUNT(*) AS n FROM artifact")
-        .get()!.n,
-    ).toBe(0);
+      r.traffic.out.some((frame) => frame.includes('"method":"tool.upload"')),
+    ).toBe(false);
   });
+
+  it("publish_artifact drops cached file readers when a resumed session no longer negotiates selection", async () => {
+    const { models } = scriptedModels((request) =>
+      request.lastRole === "toolResult"
+        ? say(request.last)
+        : call("publish_artifact", { file: "review.md", title: "Review" }),
+    );
+    const r = await remoteWorld({ models });
+    await writeFile(join(r.dir, "review.md"), "ready");
+    const { group } = await r.agents("Ada");
+    const deliver = async () => {
+      const sent = await r.send(group.id, "deliver");
+      return (await r.settled(group.id, sent.replies[0]!.id)).text;
+    };
+    expect(await deliver()).toContain("version 1");
+    const uploads = () =>
+      r.traffic.out.filter((frame) => frame.includes('"method":"tool.upload"'))
+        .length;
+    const before = uploads();
+    expect(before).toBeGreaterThan(0);
+    delete r.host.product.hub.link(r.daemon.machineId)!.artifactSelection;
+    expect(await deliver()).toContain("Upgrade eta");
+    expect(uploads()).toBe(before);
+  });
+
+  it.each([
+    { path: "site" },
+    { file: "site/index.html" },
+    { file: "C:\\Project Files\\reports\\draft.md" },
+  ])(
+    "publish_artifact refuses a missing remote upload rather than reading the host: %o",
+    async (selection) => {
+      const { models } = scriptedModels((request) =>
+        request.lastRole === "toolResult"
+          ? say(`result: ${request.last}`)
+          : call("publish_artifact", { ...selection, title: "Remote site" }),
+      );
+      const r = await remoteWorld({ models });
+      // This peer knows the old directory transport but did not negotiate safe selection.
+      delete r.host.product.hub.link(r.daemon.machineId)!.artifactSelection;
+      // The project's path names a directory on eta's machine as well (the test's two machines share
+      // one disk), the way two machines can both have ~/Developer/eta: what is there is not the
+      // session's, and must not be published as if it were.
+      await mkdir(join(r.dir, "site"));
+      await writeFile(join(r.dir, "site", "index.html"), "<h1>eta's copy</h1>");
+      const { group } = await r.agents("Ada");
+      const sent = await r.send(group.id, "publish it");
+      const done = await r.settled(group.id, sent.replies[0]!.id);
+      const name = (id: string) => machineView(r.client, id)!.name;
+      const primary = (
+        r.client.section<{ id: string; kind: string }[]>("machines", "list") ??
+        []
+      ).find((machine) => machine.kind === "primary")!;
+      const there = name(r.daemon.machineId);
+      const here = name(primary.id);
+      expect(done.text).toBe(
+        `result: You run on ${there}, another machine than the one eta runs on (${here}), and ` +
+          `eta there did not send the directory: it is older than eta on ${here}. Upgrade eta on ` +
+          `${there} to publish from there.`,
+      );
+      expect(
+        r.traffic.out.some((frame) => frame.includes('"method":"tool.upload"')),
+      ).toBe(false);
+      expect(
+        r.host.db
+          .query<{ n: number }, []>("SELECT COUNT(*) AS n FROM artifact")
+          .get()!.n,
+      ).toBe(0);
+    },
+  );
 });
 
 describe("watching and driving a remote session from the browser", () => {

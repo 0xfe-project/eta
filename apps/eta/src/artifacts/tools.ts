@@ -16,13 +16,14 @@ import type { DirectoryTool } from "../machines/uploads";
  */
 import type { SessionHooks } from "../session-hooks";
 import type { TaskBoard } from "../tasks/board";
-import type { SiteFile, SiteLimits } from "./files";
+import type { SiteLimits } from "./files";
 import type { ArtifactService } from "./service";
 import { defineTool, text, toKernelTool, toolError } from "@eta/harness";
+import { artifactSelectionProblem } from "@eta/places";
 import { Type } from "typebox";
 import { ReceivedDirectories } from "../machines/uploads";
-import { heldIn, taskOf } from "../session-owner";
-import { ArtifactError, collectSite, SITE_TREE } from "./files";
+import { ownerOf } from "../session-owner";
+import { ArtifactError, collectFiles, DOCUMENT_FILE, SITE_TREE } from "./files";
 import {
   conversationOfTask,
   readArtifact,
@@ -40,21 +41,33 @@ import {
  * directory is read here, from the session's own directory.
  */
 interface Context {
-  received?: SiteFile[] | undefined;
+  received?: ReceivedDirectories;
 }
 
 const contextOf = (toolContext: unknown): Context =>
-  toolContext instanceof ReceivedDirectories
-    ? { received: toolContext.get("path") }
-    : {};
+  toolContext instanceof ReceivedDirectories ? { received: toolContext } : {};
 
 const parameters = () =>
   Type.Object({
-    path: Type.String({
-      description:
-        "The directory to publish, on the machine you run on, relative to the working directory. Its root must have index.html.",
-    }),
-    title: Type.String({ description: "What this site is called" }),
+    file: Type.Optional(
+      Type.String({
+        description:
+          "One ready-to-view file below your working directory (e.g. report.md, mockup.html, or a screenshot). No siblings are included. Use file OR path.",
+      }),
+    ),
+    path: Type.Optional(
+      Type.String({
+        description:
+          "A dedicated delivery directory below your working directory containing only the chosen bundle and its necessary resources. Defaults to a site with index.html.",
+      }),
+    ),
+    entry: Type.Optional(
+      Type.String({
+        description:
+          "For a document bundle, the document's relative path within path (e.g. report.md). Leave out for a site or a single file.",
+      }),
+    ),
+    title: Type.String({ description: "Stable title of this deliverable" }),
     spa: Type.Optional(
       Type.Boolean({
         description:
@@ -157,17 +170,26 @@ export function artifactSessionTools(deps: {
     const { agentId, conversationId } = meta;
     if (agentId === undefined || conversationId === undefined) return [];
     const actor: TaskActor = { kind: "agent", agentId };
+    const owner = ownerOf(conversationId, deps.taskOfRun)!;
+    const ownId = owner.kind === "task" ? owner.taskId : undefined;
+    const audience = (): string | null => {
+      if (owner.kind === "conversation") return owner.conversationId;
+      if (owner.kind === "routine") return null;
+      const own = ownId === undefined ? undefined : deps.board.find(ownId);
+      if (own === undefined)
+        throw new ArtifactError("the task no longer exists");
+      return own.conversationId;
+    };
 
     const publish = defineTool<Context, ReturnType<typeof parameters>>({
       name: "publish_artifact",
       label: "publish_artifact",
       description:
-        "Publish a static site as an artifact the user can preview, share and download: a " +
-        "directory with index.html at its root, plus any CSS, scripts and images. The result " +
-        "names the artifact's id. To revise an artifact, publish again with that id as " +
-        "`artifactId`: it adds a version to the same artifact instead of making a second one. " +
-        "If the id is lost, `artifactId` also takes the exact title of an artifact you published " +
-        "in this conversation or for this task. Symbolic links are refused; .git and node_modules are left out. The page " +
+        "Hand off a ready-to-view design, prototype or report as a private artifact now, even " +
+        "when there is no task. Choose file for one document or path for a staged bundle. " +
+        "Do not include credentials, private data, caches, or unrelated files. A stable title " +
+        "from the same publisher for the same task (or group without a task) adds a version, " +
+        "not another card. To rename it, use its returned artifactId. The preview " +
         "runs in a sandbox: it can use scripts, but it cannot reach the host's API, cookies or " +
         "anything else of the user's. localStorage, cookies, IndexedDB and Service Workers are " +
         "not available, and there is no backend: only GET requests for the published files.\n\n" +
@@ -182,13 +204,15 @@ export function artifactSessionTools(deps: {
       parameters: parameters(),
       async execute(args, run) {
         try {
+          const problem = artifactSelectionProblem(args);
+          if (problem !== undefined) return toolError(problem);
+          const parameter = args.file === undefined ? "path" : "file";
+          const received = run.context.received?.get(parameter);
           // A session on another machine has its directory sent by the daemon there. One that
           // was not sent is not read here instead: a path of another machine's names nothing
           // here, or, worse, a directory of the same name here that is not the session's.
           const away =
-            run.context.received === undefined
-              ? deps.placeOf?.(meta.id)
-              : undefined;
+            received === undefined ? deps.placeOf?.(meta.id) : undefined;
           if (away !== undefined)
             throw new ArtifactError(
               `You run on ${away.machine}, another machine than the one eta runs on ` +
@@ -201,49 +225,53 @@ export function artifactSessionTools(deps: {
               : deps.board.find(args.taskId);
           if (args.taskId !== undefined && task === undefined)
             throw new ArtifactError(`no such task: ${args.taskId}`);
-          // Read now, not when the session opened: a task can move to another conversation.
-          const ownId = taskOf(conversationId, deps.taskOfRun);
-          const own = ownId === undefined ? undefined : deps.board.find(ownId);
-          const held = heldIn(conversationId);
-          // A routine run is held in no conversation, and has none to file it under.
           const where =
-            held === "task"
-              ? own === undefined
-                ? undefined
-                : conversationOfTask(own)
-              : held === "routine"
-                ? undefined
-                : conversationId;
-          const artifactId =
-            args.artifactId === undefined
-              ? undefined
-              : resolveArtifact(deps.artifacts, args.artifactId, {
-                  agentId,
-                  conversationId: where,
-                  taskId: own?.id,
-                });
+            received === undefined ? audience() : received.conversationId;
+          if (
+            task !== undefined &&
+            task.id !== ownId &&
+            (where === null || conversationOfTask(task) !== where)
+          )
+            throw new ArtifactError(`no such task: ${args.taskId}`);
           const files =
-            run.context.received ??
-            (await collectSite(
+            received?.files ??
+            (await collectFiles(
               meta.cwd,
-              args.path,
-              deps.limits,
+              args.file ?? args.path!,
+              {
+                ...deps.limits,
+                ...(parameter === "file" ? DOCUMENT_FILE : SITE_TREE),
+              },
               run.call.signal,
             ));
+          if (
+            args.file !== undefined &&
+            (files.length !== 1 ||
+              files[0]?.name !== args.file.split(/[\\/]/).pop())
+          )
+            throw new ArtifactError(
+              "the selected file did not arrive from your machine",
+            );
+          // `entry` names an archive member, not a second disk read. Accept Windows separators.
+          const entry =
+            args.file === undefined
+              ? args.entry?.replaceAll("\\", "/")
+              : files[0]!.name;
           const { artifact, version } = await deps.artifacts.publish({
             title: args.title,
             files,
-            options: args.spa === true ? { fallback: "index.html" } : {},
-            artifactId,
-            taskId: task?.id,
-            sessionTaskId: own?.id,
+            kind: entry === undefined ? "site" : "document",
+            options: entry ?? (args.spa ? { fallback: "index.html" } : {}),
+            artifactId: args.artifactId,
+            taskId: task?.id ?? ownId,
             conversationId: where,
+            routineRun: owner.kind === "routine" ? owner.runId : undefined,
             publisherAgentId: agentId,
           });
           if (artifact.taskId !== null) {
             const publishRunId =
-              own !== undefined && artifact.taskId === own.id
-                ? deps.workingRunOf?.(own.id, agentId, meta.id)
+              ownId !== undefined && artifact.taskId === ownId
+                ? deps.workingRunOf?.(ownId, agentId, meta.id)
                 : undefined;
             deps.board.artifactPublished(
               artifact.taskId,
@@ -358,51 +386,14 @@ export function artifactSessionTools(deps: {
       {
         ...toKernelTool(publish, contextOf),
         // Read where the session runs: a daemon reads it and sends the files (`uploads.ts`).
-        directories: [{ name: "path", ...deps.limits, ...SITE_TREE }],
+        uploadAudience: audience,
+        directories: [
+          { name: "path", ...deps.limits, ...SITE_TREE },
+          { name: "file", ...deps.limits, ...DOCUMENT_FILE, files: 1 },
+        ],
       } satisfies DirectoryTool,
       toKernelTool(search, contextOf),
       toKernelTool(read, contextOf),
     ] as KernelTool[];
   };
-}
-
-/**
- * What `artifactId` names. An id is taken as it is: whether it may be added to is the service's
- * judgement. Anything else is read as the exact title of an artifact this agent published in this
- * conversation or for this task, so a model that lost the id, to a compaction or a fresh session,
- * can still revise what it made. When nothing matches, the refusal lists what it could have named.
- */
-function resolveArtifact(
-  artifacts: ArtifactService,
-  ref: string,
-  scope: {
-    agentId: string;
-    conversationId: string | undefined;
-    taskId: string | undefined;
-  },
-): string {
-  if (artifacts.view(ref) !== undefined) return ref;
-  const own = artifacts
-    .list()
-    .filter(
-      (artifact) =>
-        artifact.publisherAgentId === scope.agentId &&
-        ((scope.conversationId !== undefined &&
-          artifact.conversationId === scope.conversationId) ||
-          (scope.taskId !== undefined && artifact.taskId === scope.taskId)),
-    );
-  const title = ref.trim();
-  const named = own.filter((artifact) => artifact.title === title);
-  if (named.length === 1) return named[0]!.id;
-  const listed = (list: typeof own) =>
-    list.map((artifact) => `"${artifact.title}" ${artifact.id}`).join("; ");
-  if (named.length > 1)
-    throw new ArtifactError(
-      `several artifacts you published here are titled "${title}"; name one by id: ${listed(named)}`,
-    );
-  throw new ArtifactError(
-    own.length === 0
-      ? `no such artifact: ${ref}`
-      : `no such artifact: ${ref}. You published here: ${listed(own)}`,
-  );
 }

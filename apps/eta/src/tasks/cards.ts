@@ -44,6 +44,7 @@ export interface DraftInput {
   goal: string;
   decided?: string | undefined;
   acceptance: string;
+  requiredArtifactTitle?: string | undefined;
   /** Where in the conversation this came from, as plain text; the board works it out when absent. */
   source?: string | undefined;
   /** Where the executor works: a worktree of its own, or the project's directory. */
@@ -204,9 +205,15 @@ export class TaskCards {
         `## Goal\n\n${input.draft.goal.trim()}`,
         `## Decided\n\n${(input.draft.decided ?? "").trim()}`,
         `## Acceptance criteria\n\n${input.draft.acceptance.trim()}`,
+        ...(input.draft.requiredArtifactTitle === undefined
+          ? []
+          : [`Required review artifact: ${input.draft.requiredArtifactTitle}`]),
         `Source: conversation “${conversation.name}”, ${source}.`,
       ].join("\n\n"),
       workspace: input.draft.workspace,
+      ...(input.draft.requiredArtifactTitle === undefined
+        ? {}
+        : { requiredArtifactTitle: input.draft.requiredArtifactTitle }),
       status: draftStatus(input.draft),
       ...(input.draft.base === undefined ? {} : { base: input.draft.base }),
       ...(assignee === undefined ? {} : { assignee }),
@@ -301,6 +308,7 @@ export class TaskCards {
       const task = tasks.create({
         title,
         description: input.fields.description ?? draft.description,
+        requiredArtifactTitle: draft.requiredArtifactTitle,
         // What the user chose on the way, else what the draft proposed; a draft from before drafts
         // said so is `todo`, as every draft was then.
         status: input.fields.status ?? draftStatus(draft),
@@ -448,7 +456,9 @@ export class TaskCards {
           : taskCardData(
               task,
               tasks.lastComment(taskId),
-              this.#deps.artifactsOf(taskId),
+              card.conversationId === task.conversationId
+                ? this.#deps.artifactsOf(taskId)
+                : [],
               preservedExtra(card.data),
             );
       // A deleted task: the card stays as the record of what was proposed, and says so rather

@@ -29,7 +29,8 @@ import type { ProjectStore } from "../projects/store";
 import type { SessionHooks } from "../session-hooks";
 import type { MachineLink } from "./hub";
 import type { MachineStore } from "./store";
-import type { DirectoryTool } from "./uploads";
+import type { DirectoryTool, ReceivedDirectory } from "./uploads";
+import { ARTIFACT_SELECTION_VERSION } from "@eta/client-contracts";
 import { forwardedOptions } from "@eta/daemon";
 import { withSessionHeader } from "@eta/server";
 import { ReceivedDirectories, UploadRefused, Uploads } from "./uploads";
@@ -183,22 +184,32 @@ export function serveLink(link: MachineLink, deps: LinkServiceDeps): void {
       parameter: string;
       upload: string;
       pieces: [];
+      begin?: boolean;
       drop?: boolean;
     };
     if (params.drop === true) {
       uploads.drop(params.session, params.upload);
       return null;
     }
+    if (link.artifactSelection !== ARTIFACT_SELECTION_VERSION)
+      throw new Error("upgrade this machine before uploading artifact files");
     const tool = toolOf(params.session, params.name);
     // The limits are the tool's own here, whatever the daemon read by.
     const limits = tool.directories?.find(
       (parameter) => parameter.name === params.parameter,
     );
-    if (limits === undefined)
+    if (limits === undefined || tool.uploadAudience === undefined)
       throw new Error(
         `${params.name} takes no directory as ${params.parameter}`,
       );
-    uploads.add(params.session, params.upload, limits, params.pieces ?? []);
+    if (params.begin)
+      uploads.begin(
+        params.session,
+        params.upload,
+        limits,
+        tool.uploadAudience(),
+      );
+    else uploads.add(params.session, params.upload, params.pieces ?? []);
     return null;
   });
 
@@ -213,17 +224,17 @@ export function serveLink(link: MachineLink, deps: LinkServiceDeps): void {
     const tool = toolOf(params.session, params.name);
     let received: ReceivedDirectories | undefined;
     if (params.directories !== undefined) {
-      const byParameter = new Map<
-        string,
-        { name: string; bytes: Uint8Array }[]
-      >();
+      const byParameter = new Map<string, ReceivedDirectory>();
       try {
         for (const [parameter, upload] of Object.entries(params.directories)) {
           if (!tool.directories?.some((known) => known.name === parameter))
             throw new UploadRefused(
               `${params.name} takes no directory as ${parameter}`,
             );
-          byParameter.set(parameter, uploads.take(params.session, upload));
+          byParameter.set(
+            parameter,
+            uploads.take(params.session, upload, parameter),
+          );
         }
       } catch (error) {
         for (const upload of Object.values(params.directories))

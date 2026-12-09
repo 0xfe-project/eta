@@ -12,6 +12,7 @@
  * are new problems this model does not try to answer in advance.
  */
 import type { ArtifactKind } from "./kind";
+import { document } from "./document";
 import { site } from "./site";
 
 /** The kinds a service serves, by id. */
@@ -20,7 +21,7 @@ export type ArtifactKinds = ReadonlyMap<string, ArtifactKind>;
 export const artifactKinds = (kinds: readonly ArtifactKind[]): ArtifactKinds =>
   new Map(kinds.map((kind) => [kind.id, kind]));
 
-export const KINDS = artifactKinds([site]);
+export const KINDS = artifactKinds([site, document]);
 
 /** The kind of a version published without saying. */
 export const DEFAULT_KIND = site.id;

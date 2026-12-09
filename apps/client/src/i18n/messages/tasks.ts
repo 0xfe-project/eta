@@ -192,6 +192,10 @@ export const tasksMessages = {
     "changed status from “{{from}}” to “{{to}}”",
     "把状态从「{{from}}」改为「{{to}}」",
   ],
+  activityMissingReviewArtifact: [
+    "is waiting for the review artifact “{{title}}”; attach the existing report to continue",
+    "正在等待验收产物「{{title}}」；可补交已有报告继续评审",
+  ],
   activityPrerequisiteAdded: [
     "added prerequisite “{{title}}”",
     "添加了前置任务「{{title}}」",

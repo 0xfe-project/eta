@@ -249,6 +249,7 @@ export function PanelTask(props: {
               >
                 <TaskActivity
                   entries={activity()}
+                  artifacts={item().artifacts}
                   runs={item().runs}
                   createdBy={item().createdBy}
                   gap={space[16]}

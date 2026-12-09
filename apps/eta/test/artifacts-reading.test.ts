@@ -354,6 +354,7 @@ describe("search_artifacts", () => {
     await b.artifacts.publish({
       title: "A",
       artifactId: a.id,
+      conversationId: GROUP,
       files: [{ name: "index.html", bytes: Buffer.from("<p>new words</p>") }],
       publisherAgentId: "ada",
     });
@@ -493,6 +494,8 @@ describe("read_artifact", () => {
     await s.artifacts.publish({
       title: "Design",
       artifactId: s.a.id,
+      taskId: s.a.taskId!,
+      conversationId: GROUP,
       files: [{ name: "index.html", bytes: Buffer.from("<p>v2</p>") }],
       publisherAgentId: "ada",
     });

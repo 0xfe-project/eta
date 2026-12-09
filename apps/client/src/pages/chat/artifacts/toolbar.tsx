@@ -26,6 +26,7 @@ export function ArtifactToolbar(props: {
   versions: ArtifactView["versions"];
   item: boolean;
   hasViewer: boolean;
+  canExport: boolean;
   previewReady: boolean;
   shared: boolean;
   sharing: boolean;
@@ -91,7 +92,7 @@ export function ArtifactToolbar(props: {
 
   function exportButton() {
     return (
-      <If when={props.hasViewer}>
+      <If when={props.canExport}>
         <Button
           label={uiText("exportPdf")}
           icon={phone() ? undefined : "printer"}

@@ -33,8 +33,8 @@ export interface ArtifactKind<Manifest = unknown> {
     version: VersionRecord,
     manifest: Manifest,
   ) => Promise<Response>;
-  /** How the app opens it. */
-  viewer: ArtifactViewer;
+  /** How the app opens it; a document's viewer depends on its selected entry. */
+  viewer: ArtifactViewer | ((manifest: Manifest) => ArtifactViewer | "inline");
 }
 
 /**

@@ -12,6 +12,8 @@ import type {
 import type { GraphEdge, GraphTask } from "../src/tasks/graph";
 import type { Request } from "./support/models";
 import type { World } from "./support/world";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { TaskGraph } from "../src/tasks/graph";
 import { until } from "./support/client";
@@ -143,7 +145,7 @@ async function room(
   const held = new Map<number, ReturnType<typeof gate>>();
   const briefed: number[] = [];
   const { models } = scriptedModels(async (request) => {
-    if (!isRun(request)) return say("ok");
+    if (!isRun(request)) return split?.(request) ?? say("ok");
     const number = numberOf(request);
     if (!briefed.includes(number)) briefed.push(number);
     const step = split?.(request);
@@ -161,6 +163,7 @@ async function room(
     title: string,
     extra: {
       status?: BoardTaskStatus;
+      requiredArtifactTitle?: string;
       parent?: string;
       dependsOn?: { task: string; requireDone?: boolean }[];
     } = {},
@@ -174,6 +177,7 @@ async function room(
         workspace: "local",
         dependsOn: extra.dependsOn,
         parent: extra.parent,
+        requiredArtifactTitle: extra.requiredArtifactTitle,
       },
       { kind: "agent", agentId: ada.id },
     );
@@ -182,7 +186,7 @@ async function room(
     held.set(number, g);
     return g;
   };
-  return { w, make, hold, briefed, bo, models };
+  return { w, make, hold, briefed, bo, models, group, project, ada };
 }
 
 const taskOf = (w: World, id: string): BoardTaskDetail =>
@@ -506,9 +510,17 @@ describe("a parent's stored status", () => {
 });
 
 describe("an executor splitting its task", () => {
-  it("makes subtasks, ends its run, and the task follows them", async () => {
+  it("reports a split without dummy review evidence, then follows its subtasks", async () => {
     let made = 0;
     const r = await room((request) => {
+      if (!isRun(request))
+        return request.lastRole === "toolResult"
+          ? say(request.last)
+          : call("publish_artifact", {
+              file: "report.md",
+              taskId: "#1",
+              title: "Acceptance report",
+            });
       if (numberOf(request) !== 1) return undefined;
       if (request.lastRole !== "toolResult")
         return call("create_subtask", {
@@ -526,15 +538,42 @@ describe("an executor splitting its task", () => {
         return call("finish_task", { summary: "Split into #2 and #3." });
       return say("split");
     });
-    const big = r.make("Big");
+    const holdPart = r.hold(2);
+    const big = r.make("Big", { requiredArtifactTitle: "Acceptance report" });
     await until(() => {
       const t = taskOf(r.w, big.id);
       return (t.children ?? []).length === 2 && settled(r.w, big.id);
     });
+    expect(taskOf(r.w, big.id).artifacts).toEqual([]);
+    expect(statusOf(r.w, big.id)).not.toBe("in_review");
+    expect(runsOf(r.w, big.id).map((run) => run.status)).toEqual(["completed"]);
+    holdPart.open();
     const [a, b] = taskOf(r.w, big.id).children!;
     await until(() => statusOf(r.w, b!.taskId) === "in_review");
     expect(statusOf(r.w, a!.taskId)).toBe("in_review");
-    // It ended with finish_task, but the status is its subtasks'.
+    expect(statusOf(r.w, big.id)).toBe("blocked");
+    expect(
+      r.w.host.product.board
+        .activity(big.id)
+        .filter((e) => e.kind === "status")
+        .at(-1)?.data,
+    ).toMatchObject({
+      to: "blocked",
+      reason: "missing_review_artifact",
+      requiredArtifactTitle: "Acceptance report",
+    });
+    expect(r.w.host.product.board.reconcile()).not.toContain(big.id);
+    await writeFile(
+      join(r.project.path, "report.md"),
+      "# Existing observations",
+    );
+    await r.w.watch(r.group.id);
+    const sent = await r.w.send(r.group.id, "Deliver the report", {
+      mentions: [r.ada.id],
+    });
+    expect((await r.w.settled(r.group.id, sent.replies[0]!.id)).text).toContain(
+      "version 1",
+    );
     expect(statusOf(r.w, big.id)).toBe("in_review");
     expect(runsOf(r.w, big.id).map((run) => run.status)).toEqual(["completed"]);
     expect(taskOf(r.w, b!.taskId).dependsOn![0]!.number).toBe(a!.number);

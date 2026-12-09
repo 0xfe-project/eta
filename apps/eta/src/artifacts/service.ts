@@ -32,8 +32,8 @@ export interface ArtifactServiceDeps {
   kinds: ArtifactKinds;
   /** The key capabilities are signed with. */
   key: Buffer;
-  /** The list of artifacts moved. */
-  changed: () => void;
+  /** Refresh the list and any task projections whose previously submitted references changed. */
+  changed: (tasks?: readonly string[]) => void;
 }
 
 export interface PublishInput {
@@ -43,12 +43,12 @@ export interface PublishInput {
   kind?: string | undefined;
   /** What the kind is asked for, which it judges and turns into the manifest. */
   options?: unknown;
-  /** The artifact to add a version to; absent makes a new one. */
+  /** The id or scoped title to revise. Without a reference, reuse a matching scoped title. */
   artifactId?: string | undefined;
   taskId?: string | undefined;
-  /** The task the publishing session works on: what `taskId` falls to on an unlinked artifact. */
-  sessionTaskId?: string | undefined;
-  conversationId?: string | undefined;
+  /** Omitted: resolve from the task. Explicit null: collected while that task had no group. */
+  conversationId?: string | null | undefined;
+  routineRun?: string | undefined;
   /** Who publishes. Only the agent that made an artifact may add to it. */
   publisherAgentId: string;
 }
@@ -125,6 +125,13 @@ export class ArtifactService {
   /** The code that answers for a version. A host that lacks it can only offer the ZIP. */
   kindOf(version: VersionRecord): ArtifactKind | undefined {
     return this.#deps.kinds.get(version.kind);
+  }
+
+  viewerOf(version: VersionRecord) {
+    const viewer = this.kindOf(version)?.viewer;
+    return typeof viewer === "function"
+      ? viewer(JSON.parse(version.manifest))
+      : (viewer ?? "download");
   }
 
   /** How a version's public page starts. */
@@ -232,16 +239,17 @@ export class ArtifactService {
     return this.view(artifactId)!;
   }
 
-  /** Delete an artifact and its files. Returns the task it was for, whose cards list it. */
-  async remove(id: string): Promise<string | null> {
+  /** Delete an artifact and notify the tasks that owned or cited it. */
+  async remove(id: string): Promise<void> {
     const { store, root } = this.#deps;
     const artifact = store.get(id);
     if (artifact === undefined)
       throw new ArtifactError(`no such artifact: ${id}`);
+    const tasks = new Set(store.citingTasks(id));
+    if (artifact.taskId !== null) tasks.add(artifact.taskId);
     store.remove(id);
+    this.#deps.changed([...tasks]);
     await rm(join(root, id), { recursive: true, force: true });
-    this.#deps.changed();
-    return artifact.taskId;
   }
 
   /* ---------------------------------------------------------------- inside */
@@ -258,10 +266,47 @@ export class ArtifactService {
       throw new ArtifactError(`no such kind of artifact: ${kindId}`);
     const total = checkFiles(input.files, this.#deps.limits);
     const manifest = kind.prepare(input.files, input.options);
-    const existing =
-      input.artifactId === undefined ? undefined : store.get(input.artifactId);
-    if (input.artifactId !== undefined && existing === undefined)
-      throw new ArtifactError(`no such artifact: ${input.artifactId}`);
+    // Resolve within the publication queue: concurrent first deliveries must not both create a card.
+    let taskId = input.taskId ?? null;
+    const conversationId =
+      input.conversationId === undefined && taskId !== null
+        ? store.conversationOfTask(taskId)
+        : (input.conversationId ?? null);
+    const ref = input.artifactId;
+    let existing = ref === undefined ? undefined : store.get(ref);
+    if (existing === undefined) {
+      const named = store.named(
+        ref?.trim() ?? title,
+        input.publisherAgentId,
+        taskId,
+        conversationId,
+        ref !== undefined,
+      );
+      if (named.length > 1)
+        throw new ArtifactError(
+          `several artifacts here have that title; use an artifactId: ${named.map((a) => a.id).join(", ")}`,
+        );
+      existing = named[0];
+      if (ref !== undefined && existing === undefined)
+        throw new ArtifactError(`no such artifact: ${ref}`);
+    }
+    if (existing !== undefined) {
+      if (
+        taskId === null &&
+        conversationId !== null &&
+        existing.conversationId === conversationId
+      )
+        taskId = existing.taskId;
+      const sameScope =
+        existing.taskId !== null
+          ? existing.taskId === taskId
+          : (conversationId !== null &&
+              existing.conversationId === conversationId) ||
+            (input.routineRun !== undefined &&
+              existing.routineRun === input.routineRun);
+      if (!sameScope)
+        throw new ArtifactError(`no such artifact: ${ref ?? title}`);
+    }
     if (
       existing !== undefined &&
       existing.publisherAgentId !== input.publisherAgentId
@@ -270,6 +315,16 @@ export class ArtifactService {
         "only the agent that published this artifact can add a version to it",
       );
     }
+    if (
+      existing &&
+      (existing.title !== title || existing.taskId !== taskId) &&
+      store
+        .named(title, input.publisherAgentId, taskId, conversationId)
+        .some((other) => other.id !== existing.id)
+    )
+      throw new ArtifactError(
+        `another artifact here already has the title "${title}"`,
+      );
 
     const archive = packSite(input.files);
     const id = existing?.id ?? crypto.randomUUID();
@@ -298,12 +353,9 @@ export class ArtifactService {
           id,
           title,
           publisherAgentId: input.publisherAgentId,
-          // A version published for a task links the artifact to it; one without keeps the link,
-          // and only with no link to keep does it go to the task of the session that published it.
-          taskId:
-            input.taskId ?? existing?.taskId ?? input.sessionTaskId ?? null,
-          conversationId:
-            existing?.conversationId ?? input.conversationId ?? null,
+          taskId,
+          conversationId,
+          routineRun: input.routineRun ?? null,
         },
         isNew: existing === undefined,
         version,
@@ -315,7 +367,11 @@ export class ArtifactService {
       }).catch(() => undefined);
       throw error;
     }
-    this.#deps.changed();
+    this.#deps.changed(
+      existing?.taskId === null && taskId !== null
+        ? store.citingTasks(id)
+        : undefined,
+    );
     return {
       artifact: store.get(id)!,
       version: store.version(id, version.number)!,
@@ -329,7 +385,10 @@ export class ArtifactService {
   /** Where a version opens, under its capability or share: said here and nowhere else. */
   #entry(version: VersionRecord): string {
     const entry = this.kindOf(version)?.entry(JSON.parse(version.manifest));
-    return `${FILES}${entry ?? "index.html"}`;
+    return (
+      FILES +
+      (entry ?? "index.html").split("/").map(encodeURIComponent).join("/")
+    );
   }
 
   #version(artifactId: string, number: number): VersionRecord {
@@ -365,10 +424,12 @@ export class ArtifactService {
       conversationId: artifact.conversationId,
       versions: versions.map((version): ArtifactVersionView => {
         const share = shares.get(version.id);
+        const viewer = this.viewerOf(version);
         return {
           number: version.number,
           kind: version.kind,
-          viewer: this.kindOf(version)?.viewer ?? "download",
+          viewer: viewer === "inline" ? "download" : viewer,
+          ...(viewer === "inline" && { inline: true }),
           files: version.files,
           bytes: version.bytes,
           size: version.size,

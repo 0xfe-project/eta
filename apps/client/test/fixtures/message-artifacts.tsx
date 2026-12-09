@@ -7,6 +7,7 @@ import { colorScheme, mount, signal, View } from "nsh";
 import { Button, Label, palette, Palette, row } from "../../src/components";
 import { space } from "../../src/components/tokens";
 import { Message } from "../../src/pages/chat/message";
+import { TaskActivity } from "../../src/pages/tasks/activity";
 import { createHost, Host } from "../../src/services/host";
 
 const at = Date.UTC(2026, 10, 21, 9, 30);
@@ -44,9 +45,9 @@ function artifact(
 }
 
 const initialArtifacts: ArtifactView[] = [
-  artifact("a1", "Report", 1),
+  artifact("a1", "Report", 2),
   artifact("a2", "Module Output", 2),
-  artifact("a3", "Task Spec", 2, "t1"),
+  artifact("a3", "Task Spec", 3, "t1"),
   artifact("a4", "Merged Report", 1),
 ];
 
@@ -265,7 +266,49 @@ function Fixture() {
             <Label>{opened()}</Label>
             <Button label="Delete a1" onPress={() => removeArtifact("a1")} />
             <Button label="Delete a3" onPress={() => removeArtifact("a3")} />
+            <Button
+              label="Move a2"
+              onPress={() =>
+                setArtifacts(
+                  host
+                    .artifacts()
+                    .map((entry) =>
+                      entry.id === "a2"
+                        ? { ...entry, conversationId: "other" }
+                        : entry,
+                    ),
+                )
+              }
+            />
           </View>
+          <TaskActivity
+            entries={[
+              {
+                id: "submitted",
+                kind: "comment",
+                actor: { kind: "agent", agentId: "ada" },
+                body: "Review this version",
+                createdAt: at,
+                runId: null,
+                data: {
+                  artifacts: [
+                    {
+                      id: "receipt",
+                      artifactId: "a3",
+                      title: "Task Spec",
+                      version: 1,
+                    },
+                  ],
+                },
+              },
+            ]}
+            runs={[]}
+            artifacts={[{ artifactId: "a3", title: "Task Spec", version: 3 }]}
+            createdBy={{ kind: "agent", agentId: "ada" }}
+            onArtifact={(entry, number) =>
+              opened.set(`opened:${entry.id}@${number}`)
+            }
+          />
           <Each of={messages} key={(item) => item.id}>
             {(item) => (
               <Message

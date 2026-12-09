@@ -87,6 +87,7 @@ describe("send_file in a conversation", () => {
     })) as { contentType: string; data: string };
     expect(served.contentType).toBe("image/png");
     expect(Buffer.from(served.data, "base64")).toEqual(PNG);
+    expect(t.w.host.db.query("SELECT id FROM artifact").all()).toEqual([]);
   });
 
   it("sends a file that is not a picture, with no caption, as an agent message with empty text", async () => {

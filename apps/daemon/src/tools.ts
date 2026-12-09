@@ -23,9 +23,17 @@ import type {
 import type { KernelTool, ToolCallInfo } from "@eta/core";
 import type { Peer } from "./link/peer";
 import { Buffer } from "node:buffer";
-import { UPLOAD_PIECE_BYTES } from "@eta/client-contracts";
+import {
+  ARTIFACT_SELECTION_VERSION,
+  UPLOAD_PIECE_BYTES,
+} from "@eta/client-contracts";
 import { toolError } from "@eta/harness";
-import { listTree, readTreeFile, TreeError } from "@eta/places";
+import {
+  artifactSelectionProblem,
+  listTree,
+  readTreeFile,
+  TreeError,
+} from "@eta/places";
 import { LinkError } from "./link/peer";
 
 /** A product tool's call may include its own work on this machine (reading files to publish). */
@@ -57,15 +65,33 @@ export function proxyTools(options: {
           ...(call.signal === undefined ? {} : { signal: call.signal }),
         };
         const directories: Record<string, string> = {};
-        for (const parameter of spec.directories ?? []) {
-          const path =
-            typeof args === "object" && args !== null
-              ? (args as Record<string, unknown>)[parameter.name]
-              : undefined;
+        const values = (args ?? {}) as Record<string, unknown>;
+        const selection = spec.artifactSelection;
+        if (selection) {
+          if (selection.version !== ARTIFACT_SELECTION_VERSION)
+            return toolError("upgrade this daemon to deliver artifacts");
+          const problem = artifactSelectionProblem(values);
+          if (problem !== undefined) return toolError(problem);
+        }
+        for (const parameter of selection?.oneOf ?? spec.directories ?? []) {
+          const path = values[parameter.name];
           // Not given, or not a string: the primary's own check of the arguments says so.
           if (typeof path !== "string") continue;
           const upload = `${call.toolCallId}:${parameter.name}`;
           try {
+            if (selection)
+              await peer.call(
+                "tool.upload",
+                {
+                  session: options.session,
+                  name: spec.name,
+                  parameter: parameter.name,
+                  upload,
+                  pieces: [],
+                  begin: true,
+                },
+                timing,
+              );
             await sendDirectory({
               peer,
               session: options.session,
@@ -141,12 +167,7 @@ async function sendDirectory(input: {
   const entries = await listTree(
     input.cwd,
     input.path,
-    {
-      files: parameter.files,
-      bytes: parameter.bytes,
-      label: parameter.label,
-      hint: parameter.hint,
-    },
+    parameter,
     input.signal,
   );
   let pieces: UploadPiece[] = [];

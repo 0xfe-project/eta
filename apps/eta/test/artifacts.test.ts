@@ -13,9 +13,11 @@ import { Buffer } from "node:buffer";
 import { createHmac } from "node:crypto";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { publishedRefs, savedSteps } from "@eta/client-contracts";
 import { unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { PRINT_LISTENER } from "../src/artifacts/print";
+import { ReceivedDirectories } from "../src/machines/uploads";
 import { until } from "./support/client";
 import { call, gate, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
@@ -149,7 +151,7 @@ describe("publish_artifact", () => {
       publish({ path: "site", title: "Twin" }),
       publish({ path: "site", title: "Twin" }),
     ]);
-    await until(() => list(r.w).length === 3);
+    await until(() => list(r.w).length === 2);
     const plan = list(r.w).find((a) => a.title === "Plan")!;
     const results = await r.play("Ada", [
       publish({ path: "site", title: "Plan", artifactId: "Plan" }),
@@ -157,20 +159,298 @@ describe("publish_artifact", () => {
       publish({ path: "site", title: "x", artifactId: "Nothing" }),
     ]);
     expect(results[0]).toContain(`as artifact ${plan.id}, version 2`);
-    expect(results[1]).toMatch(
-      /^several artifacts you published here are titled "Twin"; name one by id: "Twin" \S+; "Twin" \S+$/,
-    );
-    expect(results[2]).toContain(
-      "no such artifact: Nothing. You published here: ",
-    );
-    expect(results[2]).toContain(`"Plan" ${plan.id}`);
+    expect(results[1]).toMatch(/as artifact \S+, version 3/);
+    expect(results[2]).toBe("no such artifact: Nothing");
     // Another agent's title is not its own.
     const [bobs] = await r.play("Bob", [
       publish({ path: "site", title: "Plan", artifactId: "Plan" }),
     ]);
     expect(bobs).toBe("no such artifact: Plan");
-    await until(() => list(r.w).length === 3);
+    expect(list(r.w)).toHaveLength(2);
     expect(list(r.w).find((a) => a.id === plan.id)!.versions).toHaveLength(2);
+  });
+
+  it("delivers one selected document to the group without a task and preserves its revisions, not its siblings", async () => {
+    const r = await room();
+    const file = "draft/review #1.md";
+    await r.write({
+      [file]: "# First",
+      "draft/unrelated.txt": "private",
+      "draft/.env": "private",
+    });
+    await r.play("Ada", [publish({ file: `./${file}`, title: "Comparison" })]);
+    await until(() => list(r.w).length === 1);
+    const artifact = list(r.w)[0]!;
+    expect(artifact).toMatchObject({
+      conversationId: r.group.id,
+      taskId: null,
+      publisherAgentId: r.ada.id,
+      versions: [{ number: 1, kind: "document", shareUrl: null }],
+    });
+    expect(
+      r.w
+        .rows(r.group.id)
+        .flatMap((message) => publishedRefs(savedSteps(message))),
+    ).toMatchObject([{ artifactId: artifact.id, version: 1 }]);
+    await r.write({ [file]: "# Second" });
+    await r.play("Ada", [
+      publish({ file: join(r.project.path, file), title: "Comparison" }),
+    ]);
+    await until(() => list(r.w)[0]?.versions.length === 2);
+    expect(list(r.w)).toHaveLength(1);
+    for (const [version, expected] of [
+      [1, "# First"],
+      [2, "# Second"],
+    ] as const) {
+      const archive = unzipSync(
+        await readFile(
+          join(
+            r.w.host.dataDir,
+            "artifacts",
+            artifact.id,
+            `${version}`,
+            "archive.zip",
+          ),
+        ),
+      );
+      expect(Object.keys(archive)).toEqual(["review #1.md"]);
+      const { url } = (await r.w.client.call("artifacts", "preview", {
+        artifactId: artifact.id,
+        version,
+      })) as { url: string };
+      const page = await fetch(`http://127.0.0.1:${r.w.host.port}${url}`);
+      expect(page.headers.get("content-type")).toMatch(/text\/plain/);
+      expect(await page.text()).toBe(expected);
+    }
+  });
+
+  it("requires a staged bundle, with an explicit opening document, and refuses private or linked selections", async () => {
+    const r = await room();
+    await r.write({
+      "bundle/pages/mockup.html": "<img src='../assets/shot.png'>",
+      "bundle/assets/shot.png": "pixels",
+      "bundle/tokens.css": "--surface: blue",
+      "unsafe/.env.local": "private",
+      "unsafe/server.key": "private",
+    });
+    await symlink(
+      join(r.project.path, "bundle"),
+      join(r.project.path, "link"),
+      "junction",
+    );
+    const results = await r.play("Ada", [
+      publish({ path: ".", title: "Workspace" }),
+      publish({ file: "link/pages/mockup.html", title: "Link" }),
+      publish({ file: "unsafe/server.key", title: "Key" }),
+      publish({ path: "unsafe", title: "Unsafe" }),
+      publish({ path: "bundle", entry: "missing.md", title: "Broken" }),
+      publish({
+        path: "bundle",
+        entry: "pages\\mockup.html",
+        title: "Prototype",
+      }),
+    ]);
+    expect(results.slice(0, 5)).toEqual([
+      expect.stringContaining("select a deliverable"),
+      expect.stringContaining("symbolic links"),
+      expect.stringContaining("private path"),
+      expect.stringContaining(
+        "remove private file from the delivery bundle: .env.local",
+      ),
+      expect.stringContaining("missing"),
+    ]);
+    await until(() => list(r.w).length === 1);
+    const artifact = list(r.w)[0]!;
+    const archive = unzipSync(
+      await readFile(
+        join(r.w.host.dataDir, "artifacts", artifact.id, "1/archive.zip"),
+      ),
+    );
+    expect(Object.keys(archive).sort()).toEqual([
+      "assets/shot.png",
+      "pages/mockup.html",
+      "tokens.css",
+    ]);
+    const { url } = (await r.w.client.call("artifacts", "preview", {
+      artifactId: artifact.id,
+      version: 1,
+    })) as { url: string };
+    expect(url).toMatch(/\/pages\/mockup\.html$/);
+    expect(
+      await (
+        await fetch(
+          new URL(
+            "../assets/shot.png",
+            `http://127.0.0.1:${r.w.host.port}${url}`,
+          ),
+        )
+      ).text(),
+    ).toBe("pixels");
+  });
+
+  it("does not let a group publish to an unrelated task by number", async () => {
+    const r = await room();
+    await r.write({ "report.md": "private" });
+    const elsewhere = await r.w.group(r.project.id, [r.ada.id], "elsewhere");
+    const task = r.w.host.product.board.create(
+      {
+        title: "Other",
+        workspace: "local",
+        status: "backlog",
+        conversationId: elsewhere.id,
+      },
+      { kind: "agent", agentId: r.ada.id },
+    );
+    const [result] = await r.play("Ada", [
+      publish({
+        file: "report.md",
+        title: "Report",
+        taskId: `#${task.number}`,
+      }),
+    ]);
+    expect(result).toBe(`no such task: #${task.number}`);
+    expect(r.w.host.product.board.detail(task.id)!.artifacts).toEqual([]);
+  });
+
+  it("keeps the review requirement when a conversation creates a task directly", async () => {
+    const r = await room();
+    await r.play("Ada", [
+      call("create_task", {
+        title: "Acceptance",
+        status: "backlog",
+        requiredArtifactTitle: "Comparison",
+      }),
+    ]);
+    expect(r.w.host.product.board.find("#1")).toMatchObject({
+      title: "Acceptance",
+      requiredArtifactTitle: "Comparison",
+    });
+  });
+
+  it("asks for an ID for ambiguous explicit group titles without merging independent task deliveries", async () => {
+    const r = await room();
+    await r.write({ "report.md": "# Review" });
+    const tasks = ["One", "Two"].map((title) =>
+      r.w.host.product.board.create(
+        {
+          title,
+          status: "backlog",
+          workspace: "local",
+          conversationId: r.group.id,
+        },
+        { kind: "agent", agentId: r.ada.id },
+      ),
+    );
+    const input = { title: "Review", file: "report.md" };
+    const results = await r.play("Ada", [
+      ...tasks.map((t) => publish({ ...input, taskId: t.id })),
+      publish({ ...input, artifactId: "Review" }),
+      publish(input),
+    ]);
+    expect(results[2]).toContain(
+      "several artifacts here have that title; use an artifactId",
+    );
+    expect(list(r.w).map((a) => a.taskId)).toEqual(
+      expect.arrayContaining([null, tasks[0]!.id, tasks[1]!.id]),
+    );
+    expect(list(r.w).map((a) => a.versions.length)).toEqual([1, 1, 1]);
+  });
+
+  it("keeps the original group card when linking it to a task, and only its current group can revise by ID", async () => {
+    const r = await room();
+    await r.write({ "report.md": "# Report" });
+    await r.play("Ada", [publish({ file: "report.md", title: "Report" })]);
+    await until(() => list(r.w).length === 1);
+    const artifactId = list(r.w)[0]!.id;
+    const actor = { kind: "agent", agentId: r.ada.id } as const;
+    const { board } = r.w.host.product;
+    const task = board.create(
+      {
+        title: "Review",
+        conversationId: r.group.id,
+        status: "backlog",
+        workspace: "local",
+      },
+      actor,
+    );
+    const revision = { artifactId, title: "Report", file: "report.md" };
+    const results = await r.play("Ada", [
+      publish({ ...revision, taskId: task.id }),
+      publish(revision),
+      publish({ ...revision, artifactId: "Report" }),
+    ]);
+    expect(results).toEqual([
+      expect.stringContaining("version 2"),
+      expect.stringContaining("version 3"),
+      expect.stringContaining("version 4"),
+    ]);
+    expect(board.detail(task.id)!.artifacts).toEqual([
+      { artifactId, title: "Report", version: 4 },
+    ]);
+    const next = await r.w.group(r.project.id, [r.bob.id], "another group");
+    board.link(task.id, next.id, actor);
+    await until(() => list(r.w)[0]?.conversationId === next.id);
+    expect(
+      await r.play("Ada", [publish({ ...revision, artifactId: "Report" })]),
+    ).toEqual(["no such artifact: Report"]);
+    board.link(task.id, null, actor);
+    await until(() => list(r.w)[0]?.conversationId === null);
+    expect(await r.play("Ada", [publish(revision)])).toEqual([
+      `no such artifact: ${artifactId}`,
+    ]);
+    board.link(task.id, next.id, actor);
+    board.remove(task.id);
+    await until(() => list(r.w)[0]?.taskId === null);
+    expect(list(r.w)[0]?.conversationId).toBe(next.id);
+    expect(list(r.w)).toHaveLength(1);
+  });
+
+  it("allows a routine run to revise only its own stored ID", async () => {
+    const r = await room();
+    const publishFrom = (key: string, ref?: string) => {
+      const tools = r.w.host.product.sessionHooks.sessionTools({
+        meta: {
+          id: key,
+          createdAt: 0,
+          agentId: r.ada.id,
+          conversationId: key,
+          cwd: r.project.path,
+        },
+        session: undefined as never,
+      });
+      return tools
+        .find((tool) => tool.name === "publish_artifact")!
+        .execute(
+          { title: "Routine report", file: "report.md", artifactId: ref },
+          {
+            turn: 0,
+            toolCallId: "publish",
+            toolContext: new ReceivedDirectories(
+              new Map([
+                [
+                  "file",
+                  {
+                    files: [
+                      { name: "report.md", bytes: Buffer.from("# Ready") },
+                    ],
+                    conversationId: key === r.group.id ? key : null,
+                  },
+                ],
+              ]),
+            ),
+          },
+        );
+    };
+    await publishFrom("routine:first");
+    await until(() => list(r.w).length === 1);
+    const { id } = list(r.w)[0]!;
+    await publishFrom("routine:first", id);
+    await until(() => list(r.w)[0]?.versions.length === 2);
+    expect(await publishFrom("routine:other", id)).toMatchObject({
+      isError: true,
+    });
+    expect(await publishFrom(r.group.id, id)).toMatchObject({ isError: true });
+    expect(list(r.w)).toHaveLength(1);
   });
 
   it("lets only the agent that published an artifact add a version", async () => {
@@ -205,7 +485,11 @@ describe("publish_artifact", () => {
       "ok/index.html": "x",
       "file.txt": "x",
     });
-    await symlink("/etc/hostname", join(r.project.path, "linked", "link"));
+    await symlink(
+      join(r.project.path, "ok"),
+      join(r.project.path, "linked", "link"),
+      "junction",
+    );
     const results = await r.play("Ada", [
       publish({ path: "linked", title: "a" }),
       publish({ path: "empty", title: "b" }),
@@ -245,7 +529,12 @@ describe("publish_artifact", () => {
     );
     // A card needs a confirmed draft.
     const [drafted] = await r.play("Ada", [
-      call("draft_task", { title: "Docs 2", goal: "g", acceptance: "a" }),
+      call("draft_task", {
+        title: "Docs 2",
+        goal: "g",
+        acceptance: "a",
+        requiredArtifactTitle: "Docs site",
+      }),
     ]);
     expect(drafted).toContain("Drafted");
     const draft = r.w.rows(r.group.id).find((m) => m.kind === "task_draft")!;
@@ -253,6 +542,7 @@ describe("publish_artifact", () => {
       conversationId: r.group.id,
       messageId: draft.id,
     })) as { task: BoardTaskDetail };
+    expect(confirmed.task.requiredArtifactTitle).toBe("Docs site");
     const number = confirmed.task.number;
 
     await r.play("Ada", [
@@ -277,6 +567,23 @@ describe("publish_artifact", () => {
       title: "Docs site",
       version: 1,
     });
+    const other = await r.w.group(r.project.id, [r.bob.id], "new room");
+    const actor = { kind: "agent", agentId: r.ada.id } as const;
+    r.w.host.product.board.link(confirmed.task.id, other.id, actor);
+    await until(
+      () =>
+        (r.w.row(r.group.id, draft.id)?.data as unknown as TaskCardData)
+          .artifacts.length === 0,
+    );
+    expect(
+      r.w.host.product.board.detail(confirmed.task.id)!.artifacts[0]?.title,
+    ).toBe("Docs site");
+    r.w.host.product.board.link(confirmed.task.id, r.group.id, actor);
+    await until(
+      () =>
+        (r.w.row(r.group.id, draft.id)?.data as unknown as TaskCardData)
+          .artifacts.length === 1,
+    );
     // Deleting the artifact takes it off the card again.
     await r.w.client.call("artifacts", "delete", {
       artifactId: list(r.w)[0]!.id,
@@ -296,11 +603,16 @@ describe("publish_artifact from a task's session", () => {
    * (`prepare` gets it first, while it waits in the backlog), has Ada make the calls `plan` gives
    * for it in its session and report, and returns what each call came back with.
    */
-  async function tasks() {
+  async function tasks(groupDelivery?: Call | (() => Call)) {
     const plans: Record<string, Call[]> = {};
     const seen: Record<string, string[]> = {};
     const { models } = scriptedModels((request) => {
-      if (!request.system.includes("In this task you are")) return say("ok");
+      if (!request.system.includes("In this task you are"))
+        return request.lastRole === "toolResult"
+          ? say(request.last)
+          : typeof groupDelivery === "function"
+            ? groupDelivery()
+            : (groupDelivery ?? say("ok"));
       const who = request.agent ?? "";
       const results = (seen[who] ??= []);
       if (request.lastRole === "toolResult") results.push(request.last);
@@ -322,11 +634,12 @@ describe("publish_artifact from a task's session", () => {
 
     const { board } = w.host.product;
     const by = { kind: "agent", agentId: ada.id } as const;
-    const backlog = (title: string) =>
+    const backlog = (title: string, requiredArtifactTitle?: string) =>
       board.create(
         {
           title,
           description: `Do ${title}`,
+          requiredArtifactTitle,
           status: "backlog",
           conversationId: group.id,
           workspace: "local",
@@ -343,14 +656,20 @@ describe("publish_artifact from a task's session", () => {
     const run = async (
       plan: Call[] | ((task: BoardTaskDetail) => Call[]),
       prepare?: (task: BoardTaskDetail) => void,
+      options: {
+        requiredArtifactTitle?: string;
+        status?: "in_review" | "blocked";
+      } = {},
     ) => {
-      const task = backlog("Report");
+      const task = backlog("Report", options.requiredArtifactTitle);
       prepare?.(task);
       plans.Ada = typeof plan === "function" ? plan(task) : plan;
       seen.Ada = [];
       board.update(task.id, { status: "todo" }, by);
       await until(
-        () => idle(task.id) && board.detail(task.id)!.status === "in_review",
+        () =>
+          idle(task.id) &&
+          board.detail(task.id)!.status === (options.status ?? "in_review"),
       );
       return { task, results: seen.Ada };
     };
@@ -424,6 +743,206 @@ describe("publish_artifact from a task's session", () => {
   }
 
   const site = publish({ path: "site", title: "Report" });
+
+  it("does not deliver a private task's file to a group attached during local file collection", async () => {
+    const r = await tasks();
+    const task = r.backlog("Private design");
+    r.board.link(task.id, null, r.by);
+    const tools = r.w.host.product.sessionHooks.sessionTools({
+      meta: {
+        id: "local",
+        createdAt: 0,
+        cwd: r.project.path,
+        agentId: r.ada.id,
+        conversationId: `task:${task.id}`,
+      },
+      session: undefined as never,
+    });
+    const publish = tools.find((tool) => tool.name === "publish_artifact")!;
+    const pending = publish.execute(
+      { file: "site/index.html", title: "Design" },
+      { turn: 0, toolCallId: "local-delivery" },
+    );
+    r.board.link(task.id, r.group.id, r.by);
+    expect(await pending).toMatchObject({
+      isError: true,
+      content: [{ text: expect.stringContaining("task's group changed") }],
+    });
+    expect(r.board.artifactsOf(task.id)).toEqual([]);
+  });
+
+  it("pins an existing group report on the review comment without adopting it or reading the workspace again", async () => {
+    let delivery = site;
+    const r = await tasks(() => delivery);
+    const deliver = async () => {
+      const sent = await r.w.send(r.group.id, "Deliver", {
+        mentions: [r.bea.id],
+      });
+      await r.w.settled(r.group.id, sent.replies[0]!.id);
+    };
+    await deliver();
+    await until(() => list(r.w).length === 1);
+    const id = list(r.w)[0]!.id;
+    const { task, results } = await r.run(
+      [
+        call("finish_task", {
+          summary: "Use Bea's observations.",
+          evidenceArtifactId: id,
+        }),
+      ],
+      undefined,
+      { requiredArtifactTitle: "Report" },
+    );
+    expect(results[0]).toContain("in_review");
+    const pin = { artifactId: id, title: "Report", version: 1 };
+    expect(r.board.detail(task.id)!.artifacts).toEqual([pin]);
+    await deliver();
+    expect(r.board.detail(task.id)!.artifacts).toEqual([pin]);
+    expect(list(r.w)[0]).toMatchObject({
+      id,
+      taskId: null,
+      versions: [{ number: 2 }, { number: 1 }],
+    });
+    const { task: child } = await r.run([]);
+    const completedRuns = r.board.detail(child.id)!.runs;
+    r.board.setParent(child.id, task.id, r.by);
+    const adopter = r.backlog("Other task adopting the report");
+    delivery = publish({
+      title: "Report",
+      path: "site",
+      taskId: adopter.id,
+      artifactId: id,
+    });
+    await deliver();
+    expect(r.board.detail(task.id)).toMatchObject({
+      status: "blocked",
+      artifacts: [],
+    });
+    r.board.remove(adopter.id);
+    expect(r.board.detail(task.id)).toMatchObject({
+      status: "in_review",
+      artifacts: [pin],
+    });
+    expect(r.board.detail(child.id)!.runs).toEqual(completedRuns);
+    const next = await r.w.group(r.project.id, [r.ada.id], "different group");
+    r.board.link(task.id, next.id, r.by);
+    expect(r.board.detail(task.id)!.artifacts).toEqual([]);
+    const comment = r.board
+      .activity(task.id)
+      .find((e) => e.body === "Use Bea's observations.");
+    expect(comment?.data.artifacts).toMatchObject([pin]);
+  });
+
+  it("retains the review version on a task that has no group to post to", async () => {
+    const r = await tasks();
+    const { task } = await r.run([site], (task) =>
+      r.board.link(task.id, null, r.by),
+    );
+    const pin = r.board.detail(task.id)!.artifacts[0]!;
+    expect(
+      r.board.activity(task.id).find((e) => e.body === "Done.")?.data.artifacts,
+    ).toMatchObject([pin]);
+    expect(
+      r.w.rows(r.group.id).find((m) => m.data.event === "task_result")?.data
+        .artifacts,
+    ).toBeUndefined();
+  });
+
+  it("keeps a missing or failed evidence submission open and accepts the existing report in the same run", async () => {
+    const r = await tasks();
+    await writeFile(
+      join(r.project.path, "comparison.md"),
+      "# Observed differences",
+    );
+    const { task, results } = await r.run(
+      [
+        call("finish_task", { summary: "Missing." }),
+        publish({ file: "missing.md", title: "Comparison" }),
+        call("finish_task", { summary: "Still missing." }),
+        publish({ file: "comparison.md", title: "Comparison" }),
+      ],
+      undefined,
+      { requiredArtifactTitle: "Comparison" },
+    );
+    expect(results.slice(0, 4)).toEqual([
+      expect.stringMatching(/Missing review evidence.*Comparison/),
+      expect.stringContaining("cannot read missing.md"),
+      expect.stringContaining("retry finish_task"),
+      expect.stringMatching(/version 1/),
+    ]);
+    expect(
+      r.board
+        .activity(task.id)
+        .filter((a) => a.kind === "comment")
+        .map((a) => a.body),
+    ).toEqual(["Done."]);
+    const detail = r.board.detail(task.id)!;
+    expect(detail.runs).toHaveLength(1);
+    expect(detail.status).toBe("in_review");
+    const evidence = detail.artifacts[0]!;
+    expect(list(r.w)[0]).toMatchObject({
+      id: evidence.artifactId,
+      taskId: task.id,
+      conversationId: r.group.id,
+    });
+    const summaries = () =>
+      r.w
+        .rows(r.group.id)
+        .filter(
+          (row) =>
+            row.data.event === "task_result" && row.data.taskId === task.id,
+        );
+    expect(summaries()[0]!.data.artifacts).toMatchObject([evidence]);
+    // A later review explicitly attaches the same committed version. No file or tests are needed.
+    const attached = await r.wake(task, "Attach the earlier comparison", [
+      call("finish_task", {
+        summary: "Same observations.",
+        evidenceArtifactId: evidence.artifactId,
+      }),
+    ]);
+    expect(attached.results[0]).toContain("[in_review]");
+    expect(summaries()[1]!.data.artifacts).toMatchObject([evidence]);
+    expect(list(r.w)[0]!.versions).toHaveLength(1);
+  });
+
+  it("rejects another task's evidence and allows a blocker without manufacturing a card", async () => {
+    const r = await tasks();
+    const other = await r.run([site]);
+    const otherId = r.board.detail(other.task.id)!.artifacts[0]!.artifactId;
+    const blocked = await r.run(
+      [
+        call("finish_task", {
+          summary: "Wrong evidence.",
+          evidenceArtifactId: otherId,
+        }),
+        call("finish_task", { summary: "Need input.", status: "blocked" }),
+      ],
+      undefined,
+      { requiredArtifactTitle: "Report", status: "blocked" },
+    );
+    expect(blocked.results[0]).toContain("Missing review evidence");
+    expect(blocked.results[1]).toContain("[blocked]");
+    expect(r.board.detail(blocked.task.id)!.artifacts).toEqual([]);
+    expect(
+      r.board
+        .activity(blocked.task.id)
+        .filter((a) => a.kind === "comment")
+        .map((a) => a.body),
+    ).toEqual(["Need input."]);
+  });
+
+  it("does not let a task's publisher file a deliverable on another group's task", async () => {
+    const r = await tasks();
+    const other = r.backlog("Other group's task");
+    const elsewhere = await r.w.group(r.project.id, [r.bea.id], "elsewhere");
+    r.board.link(other.id, elsewhere.id, r.by);
+    const { task, results } = await r.run([
+      publish({ taskId: other.id, path: "site", title: "Private report" }),
+    ]);
+    expect(results[0]).toBe(`no such task: ${other.id}`);
+    expect(r.timeline(task.id)).toEqual([]);
+    expect(r.board.detail(other.id)!.artifacts).toEqual([]);
+  });
 
   it("goes on its own task's timeline without being told, from the conversation the task is in", async () => {
     const r = await tasks();
@@ -573,7 +1092,7 @@ describe("publish_artifact from a task's session", () => {
     });
   });
 
-  it("adds a version without taking an artifact from the task it is for", async () => {
+  it("cannot revise another task's artifact by guessing its id", async () => {
     const r = await tasks();
     const first = await r.run([site]);
     await until(() => list(r.w).length === 1);
@@ -581,12 +1100,10 @@ describe("publish_artifact from a task's session", () => {
     const second = await r.run([
       publish({ path: "site", title: "Report", artifactId }),
     ]);
-    expect(second.results[0]).toMatch(
-      /Published "Report" as artifact \S+, version 2/,
-    );
-    await until(() => list(r.w)[0]!.versions.length === 2);
+    expect(second.results[0]).toBe(`no such artifact: ${artifactId}`);
+    expect(list(r.w)[0]!.versions).toHaveLength(1);
     expect(list(r.w)[0]).toMatchObject({ taskId: first.task.id });
-    expect(r.timeline(first.task.id)).toHaveLength(2);
+    expect(r.timeline(first.task.id)).toHaveLength(1);
     expect(r.timeline(second.task.id)).toEqual([]);
   });
 

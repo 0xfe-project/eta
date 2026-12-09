@@ -5,11 +5,13 @@ import type {
   BoardTaskView,
   TaskActivityView,
   TaskActor,
+  TaskArtifactRef,
   TaskRunView,
 } from "@eta/client-contracts";
 import {
   dependencyEntry,
   parentEntry,
+  savedArtifacts,
   subtaskEntry,
 } from "@eta/client-contracts";
 import { signal, Text, View } from "nsh";
@@ -138,6 +140,13 @@ function taskActivitySentence(entry: TaskActivityView, name?: string): string {
     });
   }
   if (entry.kind === "status") {
+    if (
+      entry.data.reason === "missing_review_artifact" &&
+      typeof entry.data.requiredArtifactTitle === "string"
+    )
+      return uiText("activityMissingReviewArtifact", {
+        title: entry.data.requiredArtifactTitle,
+      });
     const from = entry.data.from as BoardTaskStatus;
     const to = entry.data.to as BoardTaskStatus;
     if (Object.hasOwn(statusKeys, from) && Object.hasOwn(statusKeys, to))
@@ -309,6 +318,8 @@ export function TaskActivity(props: {
   heading?: "desktop" | "tablet" | "phone";
   /** The space between a face and its text; a line's text starts at 20 + this. */
   gap?: number;
+  /** Currently accessible task deliveries. Submitted versions stay in the historical receipt. */
+  artifacts?: readonly TaskArtifactRef[];
   onLog?: (run: TaskRunView) => void;
   /** Go to another task the timeline names, the way its task links go there. */
   onTask?: (id: string) => void;
@@ -627,6 +638,35 @@ export function TaskActivity(props: {
               variant="small"
             />
           </If>
+          <Each
+            of={savedArtifacts(message.entry.data)}
+            key={(ref) => ref.artifactId}
+          >
+            {(ref) => {
+              const label = () =>
+                uiText("version", {
+                  title: ref().title,
+                  value2: ref().version,
+                });
+              return (
+                <If
+                  when={props.artifacts?.some(
+                    (a) => a.artifactId === ref().artifactId,
+                  )}
+                  else={
+                    <Label variant="caption" tone="muted">
+                      {label()}
+                    </Label>
+                  }
+                >
+                  <TargetSentence
+                    target={{ kind: "artifact", ...ref() }}
+                    parts={["", label(), ""]}
+                  />
+                </If>
+              );
+            }}
+          </Each>
           <If when={files().length > 0}>
             <chatText.View
               text={{ text: "", files: files() }}

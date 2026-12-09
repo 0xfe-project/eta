@@ -1079,6 +1079,9 @@ export function createProduct(options: {
     machines,
     agents,
     artifactsOf,
+    artifactScopeChanged: () => wire?.pushNow("artifacts"),
+    tasksRegainingEvidence: (owner, group) =>
+      artifactRows.tasksRegainingEvidence(owner, group),
     changed,
     warn,
   });
@@ -1358,6 +1361,8 @@ export function createProduct(options: {
     timeline,
     engine,
     attachments,
+    reviewEvidence: (taskId, artifactId) =>
+      artifactRows.reviewEvidence(taskId, artifactId),
     transport,
     dataDir,
     hooks: runHooks,
@@ -1689,7 +1694,10 @@ export function createProduct(options: {
     limits,
     kinds: KINDS,
     key: loadKey(join(artifactsRoot, ".preview-key")),
-    changed: () => wire?.pushNow("artifacts"),
+    changed: (tasks) => {
+      for (const task of tasks ?? []) board.artifactsChanged(task);
+      wire?.pushNow("artifacts");
+    },
   });
   const artifactRoutes = createArtifactRoutes(artifacts);
   const attachmentRoutes = createAttachmentRoutes(attachments);
@@ -2356,7 +2364,7 @@ export function createProduct(options: {
       );
       server.mount(
         "artifacts",
-        artifactsPlugin({ artifacts, board }, applied("artifacts")),
+        artifactsPlugin({ artifacts }, applied("artifacts")),
       );
       // The questions the user may answer where they stand; the others are somebody else's to
       // answer, and a banner for them would point at something that does not open.

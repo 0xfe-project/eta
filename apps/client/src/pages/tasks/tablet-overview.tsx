@@ -188,6 +188,7 @@ export function TabletOverview(props: {
           <TaskActivity
             heading="tablet"
             entries={activity()}
+            artifacts={item().artifacts}
             runs={item().runs}
             createdBy={item().createdBy}
             onLog={(run) => props.state.log.set(run)}

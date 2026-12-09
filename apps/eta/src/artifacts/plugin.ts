@@ -1,4 +1,3 @@
-import type { TaskBoard } from "../tasks/board";
 /**
  * The `artifacts` plugin: the list of artifacts, and what a client can do with one.
  *
@@ -11,11 +10,10 @@ import { Args, productPlugin, publish } from "../wire";
 
 export interface ArtifactsDeps {
   artifacts: ArtifactService;
-  board: TaskBoard;
 }
 
 export function artifactsPlugin(deps: ArtifactsDeps, applied: () => void) {
-  const { artifacts, board } = deps;
+  const { artifacts } = deps;
 
   return productPlugin(
     "artifacts",
@@ -44,9 +42,7 @@ export function artifactsPlugin(deps: ArtifactsDeps, applied: () => void) {
 
         wire.handle("artifacts", "delete", async (call) => {
           const artifactId = new Args(call).string("artifactId");
-          const taskId = await artifacts.remove(artifactId);
-          // The task's cards listed it.
-          if (taskId !== null) board.artifactsChanged(taskId);
+          await artifacts.remove(artifactId);
           return { result: { artifactId } };
         }),
 

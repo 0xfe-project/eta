@@ -1258,6 +1258,71 @@ describe("a task run on a daemon's machine", () => {
     expect(result.text).toContain("Done over there.");
   });
 
+  it("captures a private task's audience before daemon collection and permits a fresh handoff after a move", async () => {
+    const answers: string[] = [];
+    const { models } = scriptedModels((request) => {
+      if (!isRun(request)) return say("ok");
+      if (request.lastRole === "toolResult") answers.push(request.last);
+      if (answers.length < 2)
+        return call("publish_artifact", { file: "review.md", title: "Report" });
+      return answers.length === 2
+        ? call("finish_task", { summary: "Submitted." })
+        : say("finished");
+    });
+    let attach: (() => void) | undefined;
+    const r = await remoteWorld(
+      { models },
+      {
+        tap(direction, frame) {
+          // Boundary between selection begin on the primary and receiving the daemon's file.
+          if (
+            direction === "out" &&
+            frame.includes('"method":"tool.upload"') &&
+            !frame.includes('"begin":true') &&
+            !frame.includes('"drop":true')
+          ) {
+            attach?.();
+            attach = undefined;
+          }
+        },
+      },
+    );
+    const { agents, group } = await r.agents("Ada");
+    const other = await r.group(
+      r.remoteProject.id,
+      [agents[0]!.id],
+      "Reviewers",
+    );
+    await writeFile(join(r.dir, "review.md"), "Observed.");
+    const actor = { kind: "agent" as const, agentId: agents[0]!.id };
+    const board = r.host.product.board;
+    const task = board.create(
+      {
+        title: "Private report",
+        status: "backlog",
+        conversationId: group.id,
+        workspace: "local",
+      },
+      actor,
+    );
+    board.link(task.id, null, actor);
+    attach = () => {
+      board.link(task.id, other.id, actor);
+    };
+    board.update(task.id, { status: "todo" }, actor);
+    await until(() => reviewed(r, task.id));
+    expect(answers[0]).toContain("task's group changed");
+    expect(answers[1]).toContain("version 1");
+    expect(board.artifactsOf(task.id)).toMatchObject([
+      { title: "Report", version: 1 },
+    ]);
+    expect(
+      r.host.db
+        .query("SELECT conversation_id FROM scoped_artifact WHERE task_id = ?")
+        .get(task.id),
+    ).toEqual({ conversation_id: other.id });
+  });
+
   it("publishes a directory of the daemon's machine, which the daemon sends", async () => {
     let answer = "";
     const { r, ada, group } = await remote((request) => {

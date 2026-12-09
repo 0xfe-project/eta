@@ -4,6 +4,7 @@
  */
 import type { TaskArtifactRef } from "@eta/client-contracts";
 import type { Database } from "bun:sqlite";
+import { ArtifactError } from "./files";
 
 export interface ArtifactRecord {
   id: string;
@@ -11,6 +12,7 @@ export interface ArtifactRecord {
   publisherAgentId: string | null;
   taskId: string | null;
   conversationId: string | null;
+  routineRun: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -41,6 +43,7 @@ interface ArtifactRow {
   publisher_agent: string | null;
   task_id: string | null;
   conversation_id: string | null;
+  routine_run: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -69,6 +72,7 @@ const artifactOf = (row: ArtifactRow): ArtifactRecord => ({
   publisherAgentId: row.publisher_agent,
   taskId: row.task_id,
   conversationId: row.conversation_id,
+  routineRun: row.routine_run,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 });
@@ -102,7 +106,7 @@ export class ArtifactStore {
   list(): ArtifactRecord[] {
     return this.#db
       .query<ArtifactRow, []>(
-        "SELECT * FROM artifact ORDER BY updated_at DESC, created_at DESC, id",
+        "SELECT * FROM scoped_artifact ORDER BY updated_at DESC, created_at DESC, id",
       )
       .all()
       .map(artifactOf);
@@ -110,9 +114,52 @@ export class ArtifactStore {
 
   get(id: string): ArtifactRecord | undefined {
     const row = this.#db
-      .query<ArtifactRow, [string]>("SELECT * FROM artifact WHERE id = ?")
+      .query<ArtifactRow, [string]>(
+        "SELECT * FROM scoped_artifact WHERE id = ?",
+      )
       .get(id);
     return row === null ? undefined : artifactOf(row);
+  }
+
+  /** Use the task's current group, not the group recorded when a version was published. */
+  conversationOfTask(taskId: string): string | null {
+    return (
+      this.#db
+        .query<{ conversation_id: string | null }, [string]>(
+          "SELECT conversation_id FROM task WHERE id = ?",
+        )
+        .get(taskId)?.conversation_id ?? null
+    );
+  }
+
+  /** Scope title matching to one publisher's task, or conversation if not on a task. */
+  named(
+    title: string,
+    agent: string,
+    task: string | null,
+    conversation: string | null,
+    explicit = false,
+  ): ArtifactRecord[] {
+    if (task === null && conversation === null) return [];
+    return this.#db
+      .query<
+        ArtifactRow,
+        [
+          string,
+          string,
+          string | null,
+          string | null,
+          boolean,
+          string | null,
+          string | null,
+        ]
+      >(
+        `SELECT * FROM scoped_artifact WHERE title = ? AND publisher_agent = ? AND
+          ((task_id IS ? AND (task_id IS NOT NULL OR conversation_id IS ?)) OR
+           (? AND conversation_id = ? AND (task_id IS NULL OR ? IS NULL)))`,
+      )
+      .all(title, agent, task, conversation, explicit, conversation, task)
+      .map(artifactOf);
   }
 
   /** Every version of every artifact, newest first within an artifact. */
@@ -173,6 +220,7 @@ export class ArtifactStore {
       publisherAgentId: string | null;
       taskId: string | null;
       conversationId: string | null;
+      routineRun: string | null;
     };
     isNew: boolean;
     version: Omit<VersionRecord, "createdAt">;
@@ -180,27 +228,45 @@ export class ArtifactStore {
     const now = Date.now();
     const { artifact, version } = input;
     this.#db.transaction(() => {
+      // Files were collected asynchronously. A move during that handoff must not silently
+      // deliver them to a different audience. A deleted task is rejected by the foreign key.
+      if (
+        artifact.taskId !== null &&
+        this.#db
+          .query("SELECT 1 FROM task WHERE id = ? AND conversation_id IS NOT ?")
+          .get(artifact.taskId, artifact.conversationId)
+      )
+        throw new ArtifactError(
+          "the task's group changed; check the destination and retry publishing",
+        );
       if (input.isNew) {
         this.#db
           .query(
-            `INSERT INTO artifact (id, title, publisher_agent, task_id, conversation_id, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO artifact (id, title, publisher_agent, task_id, conversation_id, routine_run, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             artifact.id,
             artifact.title,
             artifact.publisherAgentId,
             artifact.taskId,
-            artifact.conversationId,
+            artifact.taskId === null ? artifact.conversationId : null,
+            artifact.routineRun,
             now,
             now,
           );
       } else {
         this.#db
           .query(
-            "UPDATE artifact SET title = ?, task_id = ?, updated_at = ? WHERE id = ?",
+            "UPDATE artifact SET title = ?, task_id = ?, conversation_id = ?, updated_at = ? WHERE id = ?",
           )
-          .run(artifact.title, artifact.taskId, now, artifact.id);
+          .run(
+            artifact.title,
+            artifact.taskId,
+            artifact.taskId === null ? artifact.conversationId : null,
+            now,
+            artifact.id,
+          );
       }
       this.#db
         .query(
@@ -228,17 +294,61 @@ export class ArtifactStore {
     );
   }
 
-  /** The newest version of each artifact published for a task, oldest artifact first. */
+  /** Explicit existing evidence may be a task's own, or an unassigned artifact of its current group. */
+  reviewEvidence(
+    taskId: string,
+    artifactId: string,
+  ): TaskArtifactRef | undefined {
+    return (
+      this.#db
+        .query<TaskArtifactRef, [string, string]>(
+          `SELECT a.id AS artifactId, a.title, v.number AS version
+         FROM task t JOIN artifact a JOIN artifact_version v ON v.artifact_id = a.id
+        WHERE t.id = ? AND a.id = ? AND
+          (a.task_id = t.id OR (a.task_id IS NULL AND a.conversation_id = t.conversation_id))
+        ORDER BY v.number DESC LIMIT 1`,
+        )
+        .get(taskId, artifactId) ?? undefined
+    );
+  }
+
+  citingTasks(artifactId: string): string[] {
+    return this.#db
+      .query<{ task_id: string }, [string]>(
+        "SELECT DISTINCT task_id FROM submitted_artifact WHERE artifact_id = ?",
+      )
+      .all(artifactId)
+      .map((row) => row.task_id);
+  }
+
+  /** Only receipts in the returning group can regain a report when its owning task is deleted. */
+  tasksRegainingEvidence(owner: string, conversation: string): string[] {
+    return this.#db
+      .query<{ task_id: string }, [string, string, string]>(
+        `SELECT DISTINCT e.task_id FROM artifact a
+         JOIN submitted_artifact e ON e.artifact_id = a.id
+         JOIN task t ON t.id = e.task_id
+        WHERE a.task_id = ? AND e.task_id <> ? AND t.conversation_id = ?`,
+      )
+      .all(owner, owner, conversation)
+      .map((row) => row.task_id);
+  }
+
   latestOfTask(taskId: string): TaskArtifactRef[] {
     return this.#db
-      .query<{ id: string; title: string; version: number }, [string]>(
-        `SELECT a.id, a.title, MAX(v.number) AS version
-           FROM artifact a JOIN artifact_version v ON v.artifact_id = a.id
-          WHERE a.task_id = ?
-          GROUP BY a.id
-          ORDER BY a.created_at, a.id`,
+      .query<{ id: string; title: string; version: number }, [string, string]>(
+        `WITH refs AS (
+           SELECT a.id, a.title, v.number, a.created_at FROM artifact a
+             JOIN artifact_version v ON v.artifact_id = a.id WHERE a.task_id = ?
+           UNION ALL
+           SELECT a.id, e.title, v.number, a.created_at FROM submitted_artifact e
+             JOIN task t ON t.id = e.task_id JOIN artifact a ON a.id = e.artifact_id
+               AND a.task_id IS NULL AND a.conversation_id = t.conversation_id
+             JOIN artifact_version v ON v.artifact_id = a.id AND v.number = e.number
+            WHERE e.task_id = ?)
+         SELECT id, title, MAX(number) AS version FROM refs GROUP BY id ORDER BY created_at, id`,
       )
-      .all(taskId)
+      .all(taskId, taskId)
       .map((row) => ({
         artifactId: row.id,
         title: row.title,

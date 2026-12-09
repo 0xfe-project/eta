@@ -15,6 +15,7 @@ import { mib } from "@eta/places";
 /** A tool that takes a directory: the daemon reads it on its machine and sends the files. */
 export type DirectoryTool = KernelTool & {
   directories?: readonly DirectoryParameter[];
+  uploadAudience?: () => string | null;
 };
 
 /** A file handed over, whole. */
@@ -23,18 +24,24 @@ export interface ReceivedFile {
   bytes: Uint8Array;
 }
 
+export interface ReceivedDirectory {
+  files: ReceivedFile[];
+  /** The caller's current group before the daemon read any files; null is a known private task. */
+  conversationId: string | null;
+}
+
 /**
  * What a call's directory parameters held, by parameter name: the `toolContext` of a call from a
  * daemon that sent them. A tool that finds it reads no disk.
  */
 export class ReceivedDirectories {
-  readonly #byParameter: ReadonlyMap<string, ReceivedFile[]>;
+  readonly #byParameter: ReadonlyMap<string, ReceivedDirectory>;
 
-  constructor(byParameter: ReadonlyMap<string, ReceivedFile[]>) {
+  constructor(byParameter: ReadonlyMap<string, ReceivedDirectory>) {
     this.#byParameter = byParameter;
   }
 
-  get(parameter: string): ReceivedFile[] | undefined {
+  get(parameter: string): ReceivedDirectory | undefined {
     return this.#byParameter.get(parameter);
   }
 }
@@ -49,6 +56,7 @@ export class UploadRefused extends Error {
 
 interface Upload {
   limits: DirectoryParameter;
+  conversationId: string | null;
   files: Map<string, { bytes: Uint8Array; received: number }>;
   total: number;
   touched: number;
@@ -69,20 +77,31 @@ export class Uploads {
     this.#now = now;
   }
 
-  /** Take pieces of an upload. Throws `UploadRefused` once it is over its limits. */
-  add(
+  begin(
     session: string,
     upload: string,
     limits: DirectoryParameter,
-    pieces: readonly UploadPiece[],
+    conversationId: string | null,
   ): void {
     this.#sweep();
     const key = keyOf(session, upload);
-    let open = this.#uploads.get(key);
-    if (open === undefined) {
-      open = { limits, files: new Map(), total: 0, touched: this.#now() };
-      this.#uploads.set(key, open);
-    }
+    if (this.#uploads.has(key))
+      throw new UploadRefused("upload already started");
+    this.#uploads.set(key, {
+      limits,
+      conversationId,
+      files: new Map(),
+      total: 0,
+      touched: this.#now(),
+    });
+  }
+
+  /** Take pieces of an upload. Throws `UploadRefused` once it is over its limits. */
+  add(session: string, upload: string, pieces: readonly UploadPiece[]): void {
+    this.#sweep();
+    const open = this.#uploads.get(keyOf(session, upload));
+    if (open === undefined)
+      throw new UploadRefused("start the upload before sending files");
     open.touched = this.#now();
     if (open.refused !== undefined) throw new UploadRefused(open.refused);
     try {
@@ -101,7 +120,7 @@ export class Uploads {
   }
 
   /** The files of a finished upload, once: it is forgotten here. */
-  take(session: string, upload: string): ReceivedFile[] {
+  take(session: string, upload: string, parameter: string): ReceivedDirectory {
     const key = keyOf(session, upload);
     const open = this.#uploads.get(key);
     this.#uploads.delete(key);
@@ -109,6 +128,8 @@ export class Uploads {
       throw new UploadRefused(
         "the directory did not arrive from your machine; try again",
       );
+    if (open.limits.name !== parameter)
+      throw new UploadRefused("the upload is for a different parameter");
     if (open.refused !== undefined) throw new UploadRefused(open.refused);
     const files: ReceivedFile[] = [];
     for (const [name, file] of open.files) {
@@ -118,7 +139,7 @@ export class Uploads {
         );
       files.push({ name, bytes: file.bytes });
     }
-    return files;
+    return { files, conversationId: open.conversationId };
   }
 
   #sweep(): void {

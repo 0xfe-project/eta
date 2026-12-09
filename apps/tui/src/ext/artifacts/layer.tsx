@@ -76,7 +76,7 @@ export function ArtifactsLayer({ handle }: { handle: LayerHandle }) {
   const open = (artifact: ArtifactView) => {
     const version = artifact.versions[0];
     if (version === undefined) return;
-    if (version.viewer !== "iframe") {
+    if (version.viewer !== "iframe" && !version.inline) {
       setOpened({ artifact, view: { kind: "download" } });
       return;
     }

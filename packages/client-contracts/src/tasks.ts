@@ -311,6 +311,8 @@ export interface TaskRunView {
 /** A task with what only its own page needs. */
 export interface BoardTaskDetail extends BoardTaskView {
   description: string;
+  /** If set, the executor must attach a task artifact with this title to submit for review. */
+  requiredArtifactTitle?: string;
   artifacts: TaskArtifactRef[];
   /** The project the executor works in; null when the project is gone (or for a note). */
   projectId: string | null;
@@ -554,6 +556,7 @@ export interface TaskDraftData {
   title: string;
   /** Markdown: goal, what was decided, acceptance, and where it came from. */
   description: string;
+  requiredArtifactTitle?: string;
   /** Where the executor will work, as the agent chose it. */
   workspace: TaskWorkspaceMode;
   /**
@@ -782,6 +785,7 @@ export type TaskAction = (typeof TASK_ACTIONS)[number];
 export interface NewTaskArgs {
   title: string;
   description?: string;
+  requiredArtifactTitle?: string;
   /** The agent that executes it: a name or an id. */
   assignee: string;
   dependsOn?: { task: string; requireDone?: boolean }[];

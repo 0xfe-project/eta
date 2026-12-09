@@ -711,7 +711,7 @@ describe("realm calls and saved artifacts", () => {
     ).toEqual([{ id: "act-1", artifactId: "a1", title: "Valid", version: 2 }]);
   });
 
-  it("deduplicates artifact refs by artifactId and version while preserving order and distinct versions", () => {
+  it("keeps the newest revision of each deliverable in first-delivery order", () => {
     expect(
       uniqueArtifactRefs([
         { id: "c1.0", artifactId: "a1", title: "Report", version: 1 },
@@ -721,7 +721,6 @@ describe("realm calls and saved artifacts", () => {
         { id: "dup-2", artifactId: "a2", title: "Spec", version: 1 },
       ]),
     ).toEqual([
-      { id: "c1.0", artifactId: "a1", title: "Report", version: 1 },
       { id: "c1.1", artifactId: "a1", title: "Report", version: 2 },
       { id: "saved-2", artifactId: "a2", title: "Spec", version: 1 },
     ]);
