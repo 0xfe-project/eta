@@ -78,9 +78,8 @@ function withMcpEndpoint(
 
 async function setUp(options: { publicUrl?: string } = {}) {
   const dataDir = await tempDir();
-  await mkdir(join(dataDir, ".eta"), { recursive: true });
   await writeFile(
-    join(dataDir, ".eta", "mcp.json"),
+    join(dataDir, "mcp.json"),
     JSON.stringify({
       // `approveTools` is still read, and no longer asks anything.
       mcpServers: {
@@ -289,9 +288,8 @@ describe("a plugin's remote server", () => {
       }),
     );
     if (options.userServers !== undefined) {
-      await mkdir(join(dataDir, ".eta"), { recursive: true });
       await writeFile(
-        join(dataDir, ".eta", "mcp.json"),
+        join(dataDir, "mcp.json"),
         JSON.stringify({ mcpServers: options.userServers }),
       );
     }

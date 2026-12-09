@@ -107,3 +107,4 @@ export {
   type TerminalShell,
 } from "./terminal/shell";
 export { daemonPlatform } from "./upgrade";
+export { windowsAccountProfile } from "./windows-api";

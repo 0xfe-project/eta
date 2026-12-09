@@ -41,25 +41,17 @@ export interface AgentProposalInput {
 type AgentProposal = Omit<CaptainAgentProposal, keyof ProposalOrigin>;
 
 export interface AgentProposalDeps extends AgentCreateDeps {
-  /**
-   * The user's home, where the persona cards they wrote live. A new agent's own workspace is an
-   * empty directory, so this is the only place a card can come from besides the built-in ones.
-   */
-  home: string;
   warn: (message: string) => void;
 }
 
 /**
- * The cards a new agent could wear. Its workspace is an empty directory, so the cards are the
- * built-in ones and the user's own: `cwd` is the home for the same reason, and the two identical
- * directories cost one read because the result is keyed by id.
+ * A new agent has no project cards yet. Only the built-ins and this instance's cards apply.
  */
 async function personaCards(
   deps: AgentProposalDeps,
 ): Promise<Map<string, PersonaCard>> {
   return await discoverPersonas({
-    cwd: deps.home,
-    home: deps.home,
+    dataDir: deps.dataDir,
     warn: deps.warn,
   });
 }

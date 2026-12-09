@@ -288,6 +288,10 @@ export function startServiceServer(
   options: ServiceServerOptions,
 ): ServiceServer {
   const { host, program } = options;
+  // The launcher has already resolved this against its own cwd. Bind even a worker (which
+  // outlives the host) to that same selection, never to a path supplied by its requester.
+  const dataDir = options.env.ETA_DATA_DIR;
+  const selector = dataDir === undefined ? [] : ["--data-dir", dataDir];
   const token = randomBytes(24).toString("base64url");
   const expected = Buffer.from(token);
   let job: Job | undefined;
@@ -333,7 +337,7 @@ export function startServiceServer(
       await copyFile(file, run);
     }
     const pipe = stopPipe();
-    const child = Bun.spawn([run, subcommand, ...rest], {
+    const child = Bun.spawn([run, ...selector, subcommand, ...rest], {
       env: {
         ...options.env,
         ...env,

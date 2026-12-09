@@ -30,6 +30,7 @@ const node = (
   status,
   projectId: "p",
   workspaceMode: "worktree",
+  worktreeBranch: null,
   parentId: parent === null ? null : `t${parent}`,
 });
 const edge = (from: number, to: number, requireDone = false): GraphEdge => ({

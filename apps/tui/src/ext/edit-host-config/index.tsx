@@ -1,3 +1,4 @@
+import type { DataPlace } from "@eta/client-contracts";
 import type { ConnectionPhase } from "../../connection/types";
 import type {
   Extension,
@@ -5,10 +6,13 @@ import type {
   SlashCommand,
 } from "../../extensions/types";
 import type { HostFile } from "./host-file";
+import { Buffer } from "node:buffer";
+import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { posix, win32 } from "node:path";
 import process from "node:process";
 import { translatorFor } from "../../i18n/messages";
+import { readLive } from "../agent/live";
 import { callErrorText } from "../kit/errors";
 import { isHostFile } from "./host-file";
 import { HostFilePicker, RemoteFileLayer } from "./layers";
@@ -16,7 +20,7 @@ import { homeOf, isLocalHost } from "./locality";
 import { editHostConfigMessages } from "./messages";
 
 export interface EditHostConfigOptions {
-  /** The TUI's environment: its home is where a host on this computer keeps `.eta`. */
+  /** The root the user trusts this TUI to edit on the local machine. */
   env: NodeJS.ProcessEnv;
   platform: NodeJS.Platform;
   /** Whether the connection's host runs on this computer; `isLocalHost` unless given. */
@@ -30,16 +34,49 @@ interface Opened {
   path: string;
 }
 
+async function sameDirectory(
+  paths: typeof posix,
+  local: string,
+  reported: string,
+): Promise<boolean> {
+  if (!paths.isAbsolute(reported)) return false;
+  if (paths.relative(local, reported) === "") return true;
+  // Don't look up a network share or device named by a forwarded Windows host.
+  if (paths === win32 && /^[\\/]{2}/.test(reported)) {
+    if (
+      paths.relative(paths.parse(local).root, paths.parse(reported).root) !== ""
+    )
+      return false;
+  }
+  try {
+    return (
+      paths.relative(await realpath(local), await realpath(reported)) === ""
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function openLocally(
   ctx: ShellContext,
   file: HostFile,
   options: EditHostConfigOptions,
-): Promise<Opened> {
+  directory: string,
+): Promise<Opened | undefined> {
   const t = translatorFor(editHostConfigMessages, ctx.locale);
   const home = homeOf(options.env, options.platform, homedir);
-  const path = join(home, ".eta", file);
+  const paths = options.platform === "win32" ? win32 : posix;
+  const local = options.env.ETA_DATA_DIR ?? paths.join(home, ".eta");
+  // Loopback may be a forwarded connection. The host must not choose a local editor path.
+  if (
+    !local.trim() ||
+    !(await sameDirectory(paths, paths.resolve(local), directory))
+  ) {
+    ctx.notify(t("differentRoot", { directory }), "error");
+    return undefined;
+  }
+  const path = paths.resolve(local, file);
   const { phase } = ctx.connection.getState();
-  // A resident host's own home cannot be asked; the TUI's stands in for it.
   const temporary = "temporary" in phase && phase.temporary;
   ctx.notify(t(temporary ? "opening" : "openingResident", { path }));
   const { exitCode } = await ctx.editFile(path);
@@ -48,19 +85,28 @@ async function openLocally(
 
 async function openOverSsh(
   ctx: ShellContext,
-  file: HostFile,
+  path: string,
   target: string,
 ): Promise<Opened> {
-  const path = `~/.eta/${file}`;
-  // Handed to ssh as they are: it joins what follows `--` into one line for the remote shell,
-  // which expands `${EDITOR:-vi}` and `~` there.
+  // SSH joins the words for the remote login shell. Use one quoted POSIX word, or a
+  // PowerShell command whose encoded argument survives both cmd.exe and PowerShell.
+  const editor = posix.isAbsolute(path)
+    ? // eslint-disable-next-line no-template-curly-in-string -- expanded by the remote shell
+      ["${EDITOR:-vi}", `'${path.replaceAll("'", `'\\''`)}'`]
+    : [
+        "powershell.exe",
+        "-NoProfile",
+        "-EncodedCommand",
+        Buffer.from(
+          `$editor = if ($env:EDITOR) { $env:EDITOR } else { 'vi' }; & $editor '${path.replaceAll("'", "''")}'; exit $LASTEXITCODE`,
+          "utf16le",
+        ).toString("base64"),
+      ];
   const { exitCode } = await ctx.runInteractive("ssh", [
     "-t",
     target,
     "--",
-    // eslint-disable-next-line no-template-curly-in-string -- shell syntax for the remote shell
-    "${EDITOR:-vi}",
-    path,
+    ...editor,
   ]);
   return { exitCode, program: "ssh", path };
 }
@@ -105,14 +151,30 @@ async function editHostFile(
   file: HostFile,
   options: EditHostConfigOptions,
 ): Promise<void> {
+  const t = translatorFor(editHostConfigMessages, ctx.locale);
+  const state = await readLive(ctx.wire, "data", {
+    ready: (sections) => Array.isArray(sections.places),
+    failure: t("unknownRoot"),
+  });
+  const directory = (state.places as DataPlace[]).find(
+    (place) => place.key === "data",
+  )?.path;
+  if (!directory) throw new Error(t("unknownRoot"));
   const isLocal = options.isLocal ?? isLocalHost;
   if (isLocal(ctx.connection.getState().phase)) {
-    await afterEditing(ctx, file, await openLocally(ctx, file, options));
+    const opened = await openLocally(ctx, file, options, directory);
+    if (opened) await afterEditing(ctx, file, opened);
     return;
   }
   const target = ctx.config.ssh.target;
+  const path = (posix.isAbsolute(directory) ? posix : win32).join(
+    directory,
+    file,
+  );
   if (target === undefined || target === "") {
-    ctx.openLayer((handle) => <RemoteFileLayer file={file} handle={handle} />);
+    ctx.openLayer((handle) => (
+      <RemoteFileLayer file={file} path={path} handle={handle} />
+    ));
     return;
   }
   // ssh reads an argument that starts with `-` as an option (`-oProxyCommand=…` runs a command).
@@ -125,7 +187,7 @@ async function editHostFile(
     );
     return;
   }
-  await afterEditing(ctx, file, await openOverSsh(ctx, file, target));
+  await afterEditing(ctx, file, await openOverSsh(ctx, path, target));
 }
 
 /** The feature, with the TUI's environment and the locality check it uses given. */

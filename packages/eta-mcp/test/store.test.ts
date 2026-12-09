@@ -331,10 +331,10 @@ describe("mcpServersFile", () => {
 });
 
 describe("paths", () => {
-  it("puts the global file under ~/.eta and the project's beside the project", () => {
+  it("puts the global file under the selected root and the project's beside the project", () => {
     const home = join("/home", "user");
     const project = join(home, "dev", "eta");
-    expect(globalMcpPath(home)).toBe(join(home, ".eta", "mcp.json"));
+    expect(globalMcpPath(home)).toBe(join(home, "mcp.json"));
     expect(projectMcpPath(project)).toBe(join(project, ".mcp.json"));
   });
 });

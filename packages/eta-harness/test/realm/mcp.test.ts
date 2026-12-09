@@ -126,7 +126,8 @@ describe("eta.mcp", () => {
 describe("the MCP prompt section", () => {
   const info = {
     cwd: "/w",
-    home: "/h",
+    configDir: "/h/.eta",
+    personaDirs: ["/w/.eta/persona", "/h/.eta/persona"] as const,
     configPath: "/h/.eta/config.json",
     memoryTarget: "/w/.eta/MEMORY.md",
     memoryExists: true,

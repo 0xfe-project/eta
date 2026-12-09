@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   bootstrapExitKind,
+  canRunRepairArgs,
   desktopHostLauncherCommand,
   desktopHostLauncherName,
   desktopHostLauncherPath,
@@ -11,6 +12,18 @@ import {
 } from "../src/host-launcher";
 
 describe("desktop host launcher", () => {
+  it("keeps literal profile paths out of CMD expansion without restricting Unix argv", () => {
+    expect(
+      canRunRepairArgs("windows", ["--data-dir", "D:\\Eta Profiles\\Team"]),
+    ).toBe(true);
+    expect(
+      canRunRepairArgs("windows", ["--data-dir", "\\\\nas\\share\\%TEMP%"]),
+    ).toBe(false);
+    expect(
+      canRunRepairArgs("macos", ["--data-dir", "/Users/Jo/Library/A&B"]),
+    ).toBe(true);
+  });
+
   it("names the launcher for each desktop package", () => {
     expect(desktopHostLauncherName("macos")).toBe("eta-bootstrap");
     expect(desktopHostLauncherName("linux")).toBe("eta-bootstrap");

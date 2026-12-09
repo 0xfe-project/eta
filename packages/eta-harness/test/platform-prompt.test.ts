@@ -15,7 +15,8 @@ import {
 
 const base = {
   cwd: "/work/0xts",
-  home: "/home/lemon",
+  configDir: "/home/lemon/.eta",
+  personaDirs: ["/work/0xts/.eta/persona", "/home/lemon/.eta/persona"] as const,
   configPath: "/home/lemon/.eta/config.json",
   memoryTarget: "/work/0xts/.eta/MEMORY.md",
 };
@@ -59,6 +60,18 @@ describe("the platform briefing", () => {
     expect(text).toContain("/home/lemon/.eta/persona");
     expect(text).toContain("/work/0xts/.eta/persona");
     expect(text).toContain("without a restart");
+  });
+
+  it("does not direct a session in HOME to another instance's persona files", () => {
+    const prompt = renderPlatformBlock({
+      ...base,
+      cwd: "/home/lemon",
+      configDir: "/teams/B",
+      personaDirs: ["/teams/B/persona"],
+      memoryExists: false,
+    });
+    expect(prompt).toContain("/teams/B/persona (every session)");
+    expect(prompt).not.toContain("/home/lemon/.eta/persona");
   });
 
   it("points at the memory file when the project already has one", () => {
@@ -176,15 +189,16 @@ describe("host-supplied platform facts", () => {
   it("uses the supplied remote home verbatim without substituting the process home", () => {
     const text = renderPlatformBlock({
       ...base,
-      home: "/remote/home",
+      configDir: "/remote/eta-data",
+      personaDirs: ["/remote/work/.eta/persona", "/remote/eta-data/persona"],
       cwd: "/remote/work",
       memoryTarget: "/remote/work/.eta/MEMORY.md",
       memoryExists: false,
     });
-    expect(text).toContain("/remote/home/.eta/persona");
+    expect(text).toContain("/remote/eta-data/persona");
     expect(text).toContain("/remote/work/.eta/persona");
     expect(text).toContain("/remote/work/.eta/MEMORY.md");
-    expect(text).not.toContain(`${base.home}/.eta/persona`);
+    expect(text).not.toContain(`${base.configDir}/persona`);
     expect(text).toContain(base.configPath);
   });
 });

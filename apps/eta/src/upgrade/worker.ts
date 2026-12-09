@@ -22,6 +22,7 @@ const FOLLOW_MS = 300;
 /** What the worker needs from the environment of whoever started it. A service starts bare. */
 const PASSED_ENV = [
   "PATH",
+  "ETA_DATA_DIR",
   "GH_TOKEN",
   "GITHUB_TOKEN",
   "GH_ENTERPRISE_TOKEN",
@@ -77,7 +78,7 @@ export async function startWorker(request: WorkerRequest): Promise<string> {
   const id = randomUUID();
   announceUpgrade(dataDir, id, from);
   try {
-    await (request.runner ?? hostRunner()).start({
+    await (request.runner ?? hostRunner(dataDir)).start({
       name: WORKER_NAME,
       argv: [
         program,
@@ -106,12 +107,12 @@ export async function startWorker(request: WorkerRequest): Promise<string> {
 /** Stop a worker that has not touched the service yet; false when it is too late, or nothing runs. */
 export async function cancelWorker(
   dataDir: string,
-  runner: DetachedRunner = hostRunner(),
+  runner?: DetachedRunner,
 ): Promise<boolean> {
   const status = readStatus(dataDir);
   if (status?.state !== "running" || !CANCELLABLE.has(status.phase))
     return false;
-  await runner.stop(WORKER_NAME);
+  await (runner ?? hostRunner(dataDir)).stop(WORKER_NAME);
   return true;
 }
 

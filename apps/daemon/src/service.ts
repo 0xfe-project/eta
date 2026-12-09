@@ -101,7 +101,8 @@ export function serviceArgv(content: string): string[] | undefined {
   return words.map((word) =>
     (word.startsWith('"') ? word.slice(1, -1) : word)
       .replace(/\\(.)/g, "$1")
-      .replace(/%%/g, "%"),
+      .replace(/%%/g, "%")
+      .replaceAll("$$", "$"),
   );
 }
 
@@ -214,7 +215,7 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=${argv.map(quote).join(" ")}
+ExecStart=${argv.map((word) => quote(word.replaceAll("$", () => "$$"))).join(" ")}
 ${env.map(([key, value]) => `Environment=${quote(`${key}=${value}`)}\n`).join("")}Restart=on-failure
 RestartSec=10
 UMask=0077

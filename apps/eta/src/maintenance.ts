@@ -40,12 +40,14 @@ import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { keyFingerprint, listBackups } from "./backups";
+import { claimHostProfile } from "./host-profile";
 import { hostArgv } from "./program";
 import { listResets } from "./reset";
 import { resetCommand } from "./reset-command";
 import { COMPILED } from "./resources";
 import { restoreCommand } from "./restore-command";
 import { findRunningHost } from "./running";
+import { desktopOwnsHost } from "./upgrade/desktop";
 import {
   findHostService,
   hostRunner,
@@ -182,17 +184,24 @@ export async function startMaintenance(
   options: MaintenanceStart,
 ): Promise<string> {
   const { dataDir, action } = options;
+  // The desktop worker only accepts upgrades. Never orphan its host or leave a
+  // half-started maintenance job.
+  if (desktopOwnsHost())
+    throw new Error(
+      "Quit the desktop app first, then use this host's restore or reset command.",
+    );
   const refused = refusal(dataDir, action);
   if (refused !== undefined) throw new Error(`data.maintain: ${refused}`);
   if (readUpgradeStatus(dataDir)?.state === "running")
     throw new Error("data.maintain: an upgrade is running");
   if (readMaintenance(dataDir)?.state === "running")
     throw new Error("data.maintain: one is running already");
+  claimHostProfile(dataDir);
 
   const execPath = options.execPath ?? process.execPath;
   const service =
     (options.compiled ?? COMPILED)
-      ? await (options.findService ?? findHostService)()
+      ? await (options.findService ?? findHostService)(dataDir)
       : undefined;
   const serviced =
     service !== undefined &&
@@ -224,10 +233,10 @@ export async function startMaintenance(
   const worker = ["maintain", "--worker", id];
   if (serviced) {
     // The upgrade's slot: a service manager runs one job of a name, and the lock keeps the two apart.
-    await (options.runner ?? hostRunner()).start({
+    await (options.runner ?? hostRunner(dataDir)).start({
       name: WORKER_NAME,
       argv: [service.program, ...worker],
-      passEnv: ["PATH"],
+      passEnv: ["PATH", "ETA_DATA_DIR"],
     });
     return id;
   }
@@ -237,7 +246,7 @@ export async function startMaintenance(
       detached: true,
       windowsHide: true,
       stdio: ["ignore", log, log],
-      env: { ...process.env, ...startEnv },
+      env: { ...process.env, ...startEnv, ETA_DATA_DIR: dataDir },
     });
     child.unref();
   } finally {
@@ -315,6 +324,7 @@ export async function maintainCommand(
     console.error("eta-host maintain: no such work");
     return 1;
   }
+  claimHostProfile(dataDir);
   let status: Stored = { ...stored, pid: process.pid };
   const say = (change: Partial<Stored>): void => {
     status = { ...status, ...change };
@@ -336,7 +346,7 @@ export async function maintainCommand(
   try {
     const { restart } = status;
     const service =
-      restart.kind === "service" ? await findHostService() : undefined;
+      restart.kind === "service" ? await findHostService(dataDir) : undefined;
     if (restart.kind === "service" && service === undefined)
       throw new Error("the service that runs the host is gone");
 

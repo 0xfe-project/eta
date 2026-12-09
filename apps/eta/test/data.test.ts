@@ -12,6 +12,7 @@ import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { databasePath, openDatabase } from "../src/db";
+import { claimHostProfile } from "../src/host-profile";
 import { revealCommand } from "../src/places";
 import { resetData } from "../src/reset";
 import { until } from "./support/client";
@@ -94,6 +95,7 @@ describe("over the wire", () => {
     const { w, section, dataDir } = await data();
     // As \`eta-host reset\` leaves one, while no host ran.
     const elsewhere = await tempDir("eta-reset-");
+    claimHostProfile(elsewhere);
     writeFileSync(join(elsewhere, "config.json"), "{}");
     const moved = resetData(elsewhere, { factory: false });
     const here = { name: moved.name };

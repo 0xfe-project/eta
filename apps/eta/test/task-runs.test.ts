@@ -17,9 +17,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import process from "node:process";
 import { DaemonLink, DaemonNode } from "@eta/daemon";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { loadMigrations, statementsOf } from "../src/db";
+import { claimHostProfile } from "../src/host-profile";
 import { streamActivityCoversPoll } from "../src/tasks/runner";
 import { connect, until } from "./support/client";
 import { machineView } from "./support/daemon";
@@ -61,6 +63,15 @@ async function repo(): Promise<string> {
   return dir;
 }
 
+async function profileRepo(): Promise<string> {
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  vi.stubEnv("GIT_CONFIG_GLOBAL", join(await tempDir(), "empty.gitconfig"));
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  return repo();
+}
+
 async function room(
   respond: (
     request: Request,
@@ -68,10 +79,10 @@ async function room(
     | ReturnType<typeof say>
     | typeof HANG
     | Promise<ReturnType<typeof say> | typeof HANG>,
-  options: { dir?: string; instructions?: string } = {},
+  options: { dir?: string; instructions?: string; profileId?: string } = {},
 ) {
   const { models, requests } = scriptedModels(respond);
-  const w = await world({ models });
+  const w = await world({ models, profileId: options.profileId });
   const ada = await w.agent("Ada", {
     ...(options.instructions === undefined
       ? {}
@@ -91,7 +102,11 @@ const make = (
   r: Pick<Room, "w" | "ada" | "group">,
   title: string,
   workspace: "local" | "worktree" = "local",
-  extra: { base?: string; assignee?: string } = {},
+  extra: {
+    base?: string;
+    assignee?: string;
+    dependsOn?: { task: string }[];
+  } = {},
 ): BoardTaskDetail =>
   r.w.host.product.board.create(
     {
@@ -620,6 +635,135 @@ describe("a task run", () => {
     expect(git(where, "merge-base", `eta/task-${first.number}`, "HEAD")).toBe(
       git(where, `rev-parse`, `eta/task-${first.number}`),
     );
+  });
+
+  it(
+    "keeps equal task numbers and their dependent branches apart across profiles sharing a repository",
+    async () => {
+      const dir = await profileRepo();
+      git(dir, "switch", "-qc", "side");
+      git(dir, "commit", "-q", "--allow-empty", "-m", "side");
+      git(dir, "switch", "-q", "main");
+
+      const firstTask = async (profileId: string, base: string) => {
+        const finish = finishes();
+        const r = await room(
+          (request) =>
+            isRun(request)
+              ? finish(request)
+              : request.lastRole === "toolResult"
+                ? say("read")
+                : call("get_task", { task: "#1" }),
+          { dir, profileId },
+        );
+        const task = make(r, "First", "worktree", { base });
+        expect(task.number).toBe(1);
+        await until(() => reviewed(r.w, task.id));
+        const path = taskOf(r.w, task.id).workspace.path!;
+        const branch = git(path, "branch", "--show-current");
+        expect(taskOf(r.w, task.id).workspace.branch).toBe(branch);
+        expect(git(path, "rev-parse", "HEAD")).toBe(
+          git(dir, "rev-parse", base),
+        );
+        const sent = await r.w.send(r.group.id, "Read task #1");
+        await r.w.settled(r.group.id, sent.replies[0]!.id);
+        expect(
+          r.requests.some((req) => req.last.includes(`on branch ${branch}`)),
+        ).toBe(true);
+        git(path, "commit", "-q", "--allow-empty", "-m", `work on ${base}`);
+        return { r, branch, tip: git(path, "rev-parse", "HEAD") };
+      };
+      const a = await firstTask("0f51a575-daa3-47bf-95b7-a159027cafd1", "main");
+      // A's #1 is still checked out when B creates its own #1.
+      const b = await firstTask("44d98d3f-702d-4725-a98c-fb95fff1a80b", "side");
+      expect(a.branch).not.toBe(b.branch);
+      expect(a.tip).not.toBe(b.tip);
+
+      const dependent = make(a.r, "Dependent", "worktree", {
+        dependsOn: [{ task: "#1" }],
+      });
+      await until(() => reviewed(a.r.w, dependent.id));
+      const left = taskOf(a.r.w, dependent.id).workspace;
+      expect(left.base).toBe(a.branch);
+      expect(git(left.path!, "rev-parse", "HEAD")).toBe(a.tip);
+      await a.r.w.client.call("tasks", "update", {
+        taskId: dependent.id,
+        status: "done",
+      });
+      await until(() => !existsSync(left.path!));
+
+      // Git retained A's #2. B's #2 must still start at B's own explicit #1.
+      const explicit = make(b.r, "Explicit", "worktree", { base: "#1" });
+      expect(explicit.number).toBe(dependent.number);
+      await until(() => reviewed(b.r.w, explicit.id));
+      const right = taskOf(b.r.w, explicit.id).workspace;
+      expect(right.base).toBe(b.branch);
+      expect(right.branch).not.toBe(left.branch);
+      expect(git(right.path!, "merge-base", "HEAD", b.branch)).toBe(b.tip);
+      expect(git(dir, "rev-parse", left.branch!)).toBe(a.tip);
+    },
+    process.platform === "win32" ? 60_000 : undefined,
+  );
+
+  it("keeps the recorded branch when adopting a pre-profile task board", async () => {
+    const dir = await profileRepo();
+    const old = await room(finishes(), { dir });
+    const first = make(old, "Before adoption", "worktree");
+    await until(() => reviewed(old.w, first.id));
+    const path = taskOf(old.w, first.id).workspace.path!;
+    const branch = git(path, "branch", "--show-current");
+    expect(branch).toBe("eta/task-1");
+    git(path, "commit", "-q", "--allow-empty", "-m", "unmerged task work");
+    const tip = git(path, "rev-parse", "HEAD");
+    const { dataDir } = old.w.host;
+    old.w.client.close();
+    await old.w.host.close();
+
+    // Adopt the existing database and leave a *valid but wrong* scoped ref at main.
+    const profileId = claimHostProfile(dataDir);
+    expect(profileId).toBeDefined();
+    git(dir, "branch", `eta/${profileId}/task-1`, "main");
+    const { models, requests } = scriptedModels(finishes());
+    const w = await world({ dataDir, profileId, models });
+    const board = { w, group: old.group, ada: old.ada };
+    const rerun = () => w.client.call("tasks", "rerun", { taskId: first.id });
+    await rerun();
+    await until(
+      () => runStatuses(w, first.id).join() === "completed,completed",
+    );
+    expect(requests.find(isRun)?.last).toContain(`on the branch ${branch}.`);
+    const child = make(board, "From dependency", "worktree", {
+      dependsOn: [{ task: "#1" }],
+    });
+    await until(() => reviewed(w, child.id));
+    const derived = taskOf(w, child.id).workspace;
+    expect(derived.base).toBe(branch);
+    expect(derived.branch).toBe(`eta/${profileId}/task-${child.number}`);
+    expect(git(derived.path!, "rev-parse", "HEAD")).toBe(tip);
+
+    await w.client.call("tasks", "update", {
+      taskId: first.id,
+      status: "done",
+    });
+    await until(() => !existsSync(path));
+    const explicit = make(board, "From released #1", "worktree", {
+      base: "#1",
+    });
+    await until(() => reviewed(w, explicit.id));
+    const referenced = taskOf(w, explicit.id).workspace;
+    expect(referenced.base).toBe(branch);
+    expect(git(referenced.path!, "rev-parse", "HEAD")).toBe(tip);
+
+    await w.client.call("tasks", "update", {
+      taskId: first.id,
+      status: "todo",
+    });
+    await rerun();
+    await until(
+      () => runStatuses(w, first.id).join() === "completed,completed,completed",
+    );
+    expect(git(path, "branch", "--show-current")).toBe(branch);
+    expect(git(path, "rev-parse", "HEAD")).toBe(tip);
   });
 
   it("is told, when the agent proposes the task, that a worktree needs a repository; and picks the workspace by default", async () => {

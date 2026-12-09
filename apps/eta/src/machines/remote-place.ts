@@ -57,8 +57,8 @@ export interface RemotePlaceDeps {
   hooks: () => Required<SessionHooks> | undefined;
   /** What an agent's sessions load; the files and values go along with the session. */
   plugins: Plugins;
-  /** The primary's home: where the user's own persona cards are. */
-  home: string;
+  /** Where the primary keeps its instance-wide persona cards. */
+  dataDir: string;
   /** A `sessions.*` action on a session of a daemon, the way the browser's are sent. */
   forward: (
     action: string,
@@ -358,9 +358,9 @@ export class RemotePlace implements SessionPlace {
 
   /** The persona cards the user keeps here; the built-in ones are on every machine already. */
   async #cards() {
-    const { home, warn } = this.#deps;
+    const { dataDir, warn } = this.#deps;
     const builtin = builtinPersonas();
-    const found = await discoverPersonas({ cwd: home, home, warn });
+    const found = await discoverPersonas({ dataDir, warn });
     return [...found.values()]
       .filter((card) => builtin[card.id] !== card.content)
       .map((card) => ({ id: card.id, name: card.name, content: card.content }));

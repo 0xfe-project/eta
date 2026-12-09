@@ -16,8 +16,8 @@ import process from "node:process";
 import { parseMcpServers } from "./config";
 
 /** The user's file: one per machine, every project's sessions see it. */
-export function globalMcpPath(home: string): string {
-  return join(home, ".eta", "mcp.json");
+export function globalMcpPath(configDir: string): string {
+  return join(configDir, "mcp.json");
 }
 
 /** A project's file, beside its sessions. */

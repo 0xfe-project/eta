@@ -44,9 +44,8 @@ export type BoardTaskStatus = (typeof TASK_STATUSES)[number];
 export const TASK_WORKSPACE_MODES = ["worktree", "local"] as const;
 
 /**
- * Where a worktree starts: a branch name or commit, as the agent that proposed the task wrote it
- * (a `#number` naming another task is resolved to that task's `eta/task-<number>` branch before
- * it is stored). Null is the old default: the project checkout's HEAD.
+ * Where a worktree starts: a branch name or commit. The board resolves `#number` to that task's
+ * branch in the current profile. Null means no base branch.
  */
 export type TaskBaseBranch = string | null;
 export type TaskWorkspaceMode = (typeof TASK_WORKSPACE_MODES)[number];
@@ -273,7 +272,7 @@ export interface TaskWorkspace {
   base: TaskBaseBranch;
   /** The worktree's directory, once a run has made it; kept after the run. */
   path: string | null;
-  /** The worktree's branch (`eta/task-<number>`); null in `local`. */
+  /** The actual branch name, including the custom profile's namespace if any; null until a worktree is made. */
   branch: string | null;
 }
 
@@ -563,9 +562,8 @@ export interface TaskDraftData {
    */
   status?: TaskDraftStatus | undefined;
   /**
-   * The branch (or `#number` of another task) the worktree starts at; the board resolves a
-   * `#number` to `eta/task-<number>` when it makes the task. Absent is the project checkout's
-   * HEAD, the old behavior.
+   * The branch or commit the worktree starts at. A `#number` names another task's branch on
+   * this board. Without an explicit base the host derives one when the run starts.
    */
   base?: string | undefined;
   /**
@@ -788,8 +786,8 @@ export interface NewTaskArgs {
   after?: number[];
   under?: number;
   /**
-   * Where its worktree starts, as `create_task`'s `base`: a branch, a commit, or `#N` (that task's
-   * `eta/task-<N>` branch). An empty string is the project checkout's HEAD, whatever it waits for.
+   * Where its worktree starts, as `create_task`'s `base`: a branch, a commit, or `#N` (the branch
+   * of task N on this board). An empty string is the project checkout's HEAD, whatever it waits for.
    * Absent is what the host derives when the run starts: the branch of the one unfinished task it
    * waits for in the same project, else HEAD. Only a worktree reads it.
    */

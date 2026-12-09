@@ -356,7 +356,7 @@ function reading(deps: TaskToolDeps) {
         const timeline = board.activity(task.id).map(entry).join("\n");
         const where =
           task.workspace.mode === "worktree"
-            ? `a git worktree${task.workspace.path === null ? "" : ` at ${task.workspace.path}`} on branch eta/task-${task.number}`
+            ? `a git worktree${task.workspace.path === null ? "" : ` at ${task.workspace.path}`} on branch ${board.branchFor(record)}`
             : "the project directory";
         const runs = task.runs
           .map(

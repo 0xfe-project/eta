@@ -165,7 +165,7 @@ describe("a database that lost its last writes", () => {
       kind: "rolledback",
       backup,
     });
-    expect(lines.at(-2)).toContain("eta-host restore --keep-current --yes");
+    expect(lines.at(-2)).toContain("restore --keep-current --yes");
     expect(await start(home)).toMatchObject({ code: DATABASE_EXIT });
     expect(logsKept(dataDir)).toHaveLength(1);
 

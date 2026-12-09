@@ -25,19 +25,17 @@
  *
  * A compiled host serves the page it carries (`resources.ts`) unless told another `--web-dir`.
  *
- * The data directory is `~/.eta` and is not a flag. A second one was a second half: personas went
- * on being read from the real home while the config came from somewhere else, so a process pointed
- * at another directory looked like a config that had gone missing. One root, `$HOME` decides it.
+ * Eta-owned files share one root. Selecting another root never changes the home of Git or agents.
  */
 import type { HostTunnelOption } from "./host";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
 import { installedEnv } from "@eta/daemon";
 import { runMcpBridge } from "@eta/runtime-oar";
 import { parseFailure, RUN_OPTIONS, USAGE } from "./cli";
+import { resolveDataDir } from "./data-dir";
 import {
   DATABASE_EXIT,
   databaseFailure,
@@ -51,6 +49,7 @@ import { crashReportOf } from "./diagnostics/crash-report";
 import { startPulse } from "./diagnostics/pulse";
 import { openDiagnostics } from "./diagnostics/store";
 import { startHost } from "./host";
+import { claimHostProfile } from "./host-profile";
 import { Tailscale } from "./machines/tailscale";
 import { keepForRestart, maintainCommand } from "./maintenance";
 import { hostArgv, hostProgram } from "./program";
@@ -62,8 +61,10 @@ import { listenForStop } from "./stop";
 import { upgradeCommand } from "./upgrade/command";
 import { takeDesktopShell } from "./upgrade/desktop";
 import {
+  checkAmbientServiceRoot,
   HOST_UNIT,
   hostManager,
+  ownsHostUnit,
   runByInstalledService,
 } from "./upgrade/service";
 import { VERSION, VERSION_JSON, VERSION_LINE } from "./version";
@@ -75,8 +76,29 @@ delete process.env.ETA_TUNNEL_TOKEN;
 // A start the page asks for (`maintenance.ts`) has it again.
 keepForRestart("ETA_TUNNEL_TOKEN", envTunnelToken);
 
-// A subcommand comes first; every other argument is a flag of the run.
-const [command, ...rest] = process.argv.slice(2);
+// Keep the selector absolute in argv (for a restart) and the environment (for children
+// with another cwd). It precedes all run flags and subcommands.
+const args = process.argv.slice(2);
+const hasSelector = args[0] === "--data-dir";
+if (hasSelector && (args[1] === undefined || args[1].startsWith("--"))) {
+  console.error("eta-host: --data-dir needs a directory");
+  process.exit(2);
+}
+let dataDir: string;
+try {
+  dataDir = resolveDataDir(hasSelector ? args[1] : process.env.ETA_DATA_DIR);
+} catch (error) {
+  console.error(`eta-host: ${parseFailure(error)}`);
+  process.exit(2);
+}
+if (hasSelector) {
+  process.argv[3] = dataDir;
+  args.splice(0, 2);
+}
+// Detached managers may themselves inherit ETA_DATA_DIR. Always hand on the root
+// selected here, even when this invocation selected the default implicitly.
+process.env.ETA_DATA_DIR = dataDir;
+const [command, ...rest] = args;
 if (command === "mcp-bridge") {
   const controller = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const)
@@ -88,11 +110,9 @@ if (command === "mcp-bridge") {
 if (command === "web-fetch") process.exit(await webFetchCommand(rest));
 
 // Before anything can start a process that would inherit it.
-takeDesktopShell();
+takeDesktopShell(process.env, args.includes("--desktop-owned"));
 
-const dataDir = join(homedir(), ".eta");
-
-if (command === "upgrade") process.exit(await upgradeCommand(rest));
+if (command === "upgrade") process.exit(await upgradeCommand(rest, dataDir));
 if (command === "restore")
   process.exit(await restoreCommand(rest, { dataDir }));
 if (command === "reset") process.exit(await resetCommand(rest, { dataDir }));
@@ -102,6 +122,10 @@ if (command === "diagnose")
 if (command === "maintain")
   process.exit(await maintainCommand(rest, { dataDir }));
 if (command === "running") {
+  if (rest.length > 1 || (rest.length === 1 && rest[0] !== "--connection")) {
+    console.error("Usage: eta-host [--data-dir <dir>] running [--connection]");
+    process.exit(2);
+  }
   const running = await findRunningHost({ dataDir });
   if (running && rest[0] === "--connection") {
     const token = running.tokenFile
@@ -125,7 +149,7 @@ const serviceCommand =
   command === "install-service" || command === "uninstall-service"
     ? command
     : undefined;
-const flags = serviceCommand === undefined ? process.argv.slice(2) : rest;
+const flags = serviceCommand === undefined ? args : rest;
 
 function parseFlags() {
   try {
@@ -181,11 +205,18 @@ if (values["tailscale-serve-port"] !== undefined) {
 }
 
 if (serviceCommand !== undefined) {
+  if (!ownsHostUnit(dataDir)) {
+    console.error(
+      `eta-host ${serviceCommand}: the account service is only for its default data directory`,
+    );
+    process.exit(1);
+  }
   // How this process was started, for a service that has to start it again: a compiled host is
   // its own program; from source it is bun and this file. The flags were checked above.
+  const runFlags = ["--data-dir", dataDir, ...flags];
   const self = COMPILED
-    ? { program: process.execPath, args: flags }
-    : { program: process.execPath, args: [Bun.main, ...flags] };
+    ? { program: process.execPath, args: runFlags }
+    : { program: process.execPath, args: [Bun.main, ...runFlags] };
   if (process.platform === "win32" && !COMPILED) {
     console.error(
       `eta-host ${serviceCommand}: a Windows service runs a compiled host, and this one runs from source`,
@@ -206,7 +237,7 @@ if (serviceCommand !== undefined) {
       const tokenPath =
         values["token-file"] !== undefined
           ? resolve(values["token-file"])
-          : join(homedir(), ".eta", "access-token");
+          : join(dataDir, "access-token");
       console.log(`Installed ${definition.name} (${definition.path}).`);
       console.log(
         !tailscaleServe &&
@@ -258,6 +289,16 @@ const tunnel: HostTunnelOption | undefined =
       : undefined;
 
 // Before anything of the host runs: a start that fails is in the log as well.
+let profileId: string | undefined;
+try {
+  if (!hasSelector) await checkAmbientServiceRoot(dataDir);
+  profileId = claimHostProfile(dataDir);
+} catch (error) {
+  console.error(
+    `eta-host: ${error instanceof Error ? error.message : String(error)}`,
+  );
+  process.exit(1);
+}
 const diagnostics = openDiagnostics(dataDir);
 captureConsole(diagnostics);
 /** The launcher reads `{"phase":"migrating"}` before the ready line: `ETA_HOST_PHASES=1`. */
@@ -289,6 +330,7 @@ let updateRunningToken: ((tokenFile: string | undefined) => void) | undefined;
 
 const host = await startHost({
   dataDir,
+  profileId,
   diagnostics,
   checkDatabase: unclean,
   // The first line on stdout while migrations run, for a launcher that asked for it: an older one
@@ -327,9 +369,12 @@ const host = await startHost({
 }).catch(async (error: unknown) => {
   const failure = databaseFailure(error);
   if (failure === undefined) throw error;
-  console.error(`eta-host: ${failureHint(failure)}`);
+  const program = hostProgram({ dataDir });
+  console.error(`eta-host: ${failureHint(failure, program)}`);
   // The last line, for whoever started the host.
-  console.error(failure.statusLine(hostProgram(), hostArgv()));
+  console.error(
+    failure.statusLine(program, [...hostArgv(), "--data-dir", dataDir]),
+  );
   /** It stopped on purpose: the next start does not take it for a crash. */
   const leave = (code: number): never => {
     diagnostics.end();
@@ -338,7 +383,11 @@ const host = await startHost({
   };
   // Nobody reads that line from a host its service runs, and the service would only start it
   // again: it stays on its port and says why to whoever connects (`database-stopped.ts`).
-  if (port === 0 || stopAsked !== undefined || !(await runByInstalledService()))
+  if (
+    port === 0 ||
+    stopAsked !== undefined ||
+    !(await runByInstalledService(dataDir))
+  )
     return leave(DATABASE_EXIT);
   try {
     serveDatabaseFailure({
@@ -352,7 +401,7 @@ const host = await startHost({
       exposed: tailscaleServe || tunnel !== undefined,
       allowOrigins: values["allow-origin"] ?? [],
       failure,
-      program: hostProgram(),
+      program,
       // Non-zero, so the service starts the host again, on the database as it is now.
       onChanged: () => leave(RESTART_EXIT),
     });

@@ -85,7 +85,6 @@ export interface McpServiceOptions {
   db: Database;
   key: Buffer;
   dataDir: string;
-  home: string;
   agents: () => { id: string; name: string }[];
   /** The MCP servers of an agent's plugins (`Plugins.mcpSourcesFor`). */
   pluginSources?: McpHostOptions["pluginSources"];
@@ -135,7 +134,7 @@ export class McpService {
       });
     this.host = new McpHost({
       dataDir: options.dataDir,
-      home: options.home,
+      configDir: options.dataDir,
       warn: options.warn,
       authProviderFor,
       pluginSources: options.pluginSources,
@@ -234,13 +233,13 @@ export class McpService {
   }
 
   /**
-   * The file a write scope names. The global one is under the home; a project's is beside that
+   * The file a write scope names. The global one is in the instance; a project's is beside that
    * project, on this machine only: `projectDirectory` answers, and a project of another machine
    * (or an unknown one) is refused rather than written at a lookalike path here.
    */
   #fileOf(scope: McpFileScope): McpServersFile {
     if (scope.kind === "global")
-      return new McpServersFile(globalMcpPath(this.#options.home));
+      return new McpServersFile(globalMcpPath(this.#options.dataDir));
     if (scope.kind !== "project" || scope.projectId.trim() === "")
       throw new Error(
         'the scope is { kind: "global" } or { kind: "project", projectId }',

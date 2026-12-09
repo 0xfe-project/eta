@@ -5,7 +5,8 @@
  */
 import type { ConnectionPhase } from "../../src/connection/types";
 import type { HostRendered } from "../ext-support/render-with-host";
-import { mkdir, writeFile } from "node:fs/promises";
+import { Buffer } from "node:buffer";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
 import { describe, expect, it, vi } from "vitest";
@@ -41,13 +42,24 @@ async function start(
     exitCode?: number | null;
     remote?: boolean;
     sshTarget?: string;
+    profile?: string;
+    selectProfile?: boolean;
+    alias?: "host" | "tui";
     write?: (file: string) => Promise<void>;
   } = {},
 ): Promise<Started> {
   const home = await tempDir("eta-tui-host-config-");
-  const dataDir = join(home, ".eta");
+  const dataDir = join(home, options.profile ?? ".eta");
   await mkdir(dataDir, { recursive: true });
-  const env = { HOME: home, USERPROFILE: home };
+  const alias = join(home, "profile alias");
+  if (options.alias) await symlink(dataDir, alias, "junction");
+  const env = {
+    HOME: home,
+    USERPROFILE: home,
+    ...(options.selectProfile
+      ? { ETA_DATA_DIR: options.alias === "tui" ? alias : dataDir }
+      : {}),
+  };
   const extension = editHostConfigExtension({
     env,
     platform: process.platform,
@@ -55,7 +67,7 @@ async function start(
   });
   const r = await renderWithHost({
     extensions: [extension],
-    host: { dataDir },
+    host: { dataDir: options.alias === "host" ? alias : dataDir },
     columns: 220,
     settings:
       options.sshTarget === undefined
@@ -167,33 +179,87 @@ describe("/edit-host-config on this computer", () => {
   });
 });
 
+it("edits only the isolated directory the user selected locally", async () => {
+  const { r, home } = await start({ profile: "profile", selectProfile: true });
+  await r.runCommand("/edit-host-config config.json");
+  await r.waitUntil(() => r.launches.length === 1, "the editor to open");
+  expect(r.launches[0]?.args.at(-1)).toBe(join(home, "profile", "config.json"));
+});
+
+it.each(["host", "tui"] as const)(
+  "uses the TUI's own editor path when the %s uses an alias",
+  async (alias) => {
+    const { r, home } = await start({
+      profile: "profile",
+      selectProfile: true,
+      alias,
+    });
+    await r.runCommand("/edit-host-config mcp.json");
+    await r.waitUntil(() => r.launches.length === 1, "the editor to open");
+    expect(r.launches[0]?.args.at(-1)).toBe(
+      join(home, alias === "tui" ? "profile alias" : "profile", "mcp.json"),
+    );
+  },
+);
+
+it("does not let a loopback host choose a different local editor path", async () => {
+  const { r, home } = await start({ profile: "elsewhere" });
+  await mkdir(join(home, ".eta"), { recursive: true });
+  await r.runCommand("/edit-host-config config.json");
+  await r.waitFor("ETA_DATA_DIR");
+  expect(r.launches).toEqual([]);
+});
+
 describe("/edit-host-config on a remote host", () => {
-  it("edits the file over ssh -t, leaving the editor and ~ to the remote shell", async () => {
-    const { r } = await start({ remote: true, sshTarget: "me@box" });
+  it("edits the reported instance over SSH, quoting its path for the remote shell", async () => {
+    const { r, home } = await start({
+      remote: true,
+      sshTarget: "me@box",
+      profile: "Jo's data",
+    });
     await r.runCommand("/edit-host-config mcp.json");
     await r.waitUntil(() => r.launches.length === 1, "ssh to run");
     expect(r.launches[0]?.command).toBe("ssh");
-    expect(r.launches[0]?.args).toEqual([
-      "-t",
-      "me@box",
-      "--",
-      // eslint-disable-next-line no-template-curly-in-string -- shell syntax, left to the remote shell
-      "${EDITOR:-vi}",
-      "~/.eta/mcp.json",
-    ]);
+    const args = r.launches[0]!.args;
+    expect(args.slice(0, 3)).toEqual(["-t", "me@box", "--"]);
+    const file = join(home, "Jo's data", "mcp.json");
+    if (process.platform === "win32") {
+      expect(args.slice(3, 6)).toEqual([
+        "powershell.exe",
+        "-NoProfile",
+        "-EncodedCommand",
+      ]);
+      expect(Buffer.from(args[6]!, "base64").toString("utf16le")).toContain(
+        `'${file.replaceAll("'", "''")}'`,
+      );
+    } else {
+      expect(args.slice(3)).toEqual([
+        // eslint-disable-next-line no-template-curly-in-string -- expanded by the remote shell
+        "${EDITOR:-vi}",
+        `'${file.replaceAll("'", `'\\''`)}'`,
+      ]);
+    }
   });
 
   it("has the host read config.json again after ssh exits cleanly", async () => {
-    const { r, reloads } = await start({ remote: true, sshTarget: "me@box" });
+    const { r, home, reloads } = await start({
+      remote: true,
+      sshTarget: "me@box",
+    });
     await r.runCommand("/edit-host-config config.json");
     await r.waitUntil(() => reloads() === 1, "providers.reload");
-    expect(r.launches[0]?.args.at(-1)).toBe("~/.eta/config.json");
+    const last = r.launches[0]!.args.at(-1)!;
+    const script =
+      process.platform === "win32"
+        ? Buffer.from(last, "base64").toString("utf16le")
+        : last;
+    expect(script).toContain(`'${join(home, ".eta", "config.json")}'`);
   });
 
   it("starts nothing without ssh.target, and says where the file is and how to reach it", async () => {
-    const { r, reloads } = await start({ remote: true });
+    const { r, home, reloads } = await start({ remote: true });
     await r.runCommand("/edit-host-config config.json");
-    await r.waitFor("~/.eta/config.json");
+    await r.waitFor(join(home, ".eta", "config.json"));
     expect(r.screen()).toContain("ssh.target");
     expect(r.screen()).toContain("/config");
     await r.settle(300);

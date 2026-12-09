@@ -85,11 +85,6 @@ export interface CaptainServiceDeps {
   dataDir: string;
   /** For what is written together: an agent Captain proposed, and its home project. */
   db: Database;
-  /**
-   * The user's home, where the persona cards they wrote live. A new agent's own workspace is an
-   * empty directory, so this is the only place a card can come from besides the built-in ones.
-   */
-  home: string;
   store: CaptainStore;
   audit: CaptainAudit;
   agents: AgentStore;

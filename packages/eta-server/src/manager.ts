@@ -578,7 +578,7 @@ export class SessionManager {
             esm: {
               root: platform.sessionDir,
               project: join(meta.cwd, ".eta"),
-              global: join(platform.home, ".eta", "global"),
+              global: join(platform.configDir, "global"),
               ...(mcp === undefined ? {} : { mcp: mcp.sink }),
             },
           }),

@@ -6,7 +6,6 @@ import { once } from "node:events";
 import {
   closeSync,
   existsSync,
-  mkdirSync,
   openSync,
   statSync,
   writeFileSync,
@@ -18,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { DATABASE_EXIT } from "../src/database-failure";
 import { databasePath, openDatabase } from "../src/db";
+import { claimHostProfile } from "../src/host-profile";
 import { SettingStore } from "../src/settings/store";
 import { tempDir, testHost } from "./support/host";
 
@@ -113,13 +113,14 @@ afterEach(() => {
   for (const child of children.splice(0)) child.kill("SIGKILL");
 });
 
-// The host finds its data under the home directory, which Windows does not take from HOME.
+// A copied recovery command must find this instance without its launch environment.
 it.skipIf(process.platform === "win32")(
   "the host process ends with its status and the line for the app",
   async () => {
     const home = await tempDir("eta-db-home-");
-    mkdirSync(join(home, ".eta"));
-    writeFileSync(join(home, ".eta", "eta.sqlite"), "not a database at all, x");
+    const profile = join(home, "profile");
+    claimHostProfile(profile);
+    writeFileSync(join(profile, "eta.sqlite"), "not a database at all, x");
     const child = spawn(
       process.execPath,
       [
@@ -131,7 +132,12 @@ it.skipIf(process.platform === "win32")(
       ],
       {
         stdio: ["ignore", "ignore", "pipe"],
-        env: { ...process.env, HOME: home, ETA_TOKEN: "" },
+        env: {
+          ...process.env,
+          HOME: home,
+          ETA_DATA_DIR: profile,
+          ETA_TOKEN: "",
+        },
       },
     );
     children.push(child);
@@ -143,7 +149,7 @@ it.skipIf(process.platform === "win32")(
     const lines = stderr.trim().split("\n");
     const said = JSON.parse(lines.at(-1)!) as { argv: string[] };
     expect(said).toMatchObject({ failure: "database", kind: "notadb" });
-    expect(lines.at(-2)).toContain("eta-host restore");
+    expect(lines.at(-2)).toContain(`--data-dir ${profile}`);
     // The words it gave run its own restore, as the desktop app does with them.
     const [program, ...words] = said.argv;
     const listed = spawnSync(program!, [...words, "restore", "--json"], {
@@ -152,6 +158,7 @@ it.skipIf(process.platform === "win32")(
     });
     expect(listed.status).toBe(0);
     expect(JSON.parse(listed.stdout)).toEqual({ backups: [], resets: [] });
+    expect(words.slice(-2)).toEqual(["--data-dir", profile]);
   },
   60_000,
 );

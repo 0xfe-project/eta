@@ -58,6 +58,7 @@ import {
   discoverPersonas,
   FileSessionStore,
   formatModelId,
+  personaDirs,
   redactionMiddleware,
   renderSkillsBlock,
   SessionManager,
@@ -208,6 +209,8 @@ export class DaemonNode {
       warn,
     });
     const home = options.home ?? homedir();
+    // The standalone daemon's state is under ~/.eta/daemon; its machine config stays in ~/.eta.
+    const configDir = join(home, ".eta");
     this.#plugins = new PluginStore(join(options.dataDir, "plugins", "store"));
     this.#places = options.places ?? new Places({ home, os: platform() });
     // Use the same home this node advertises to the primary.
@@ -216,7 +219,7 @@ export class DaemonNode {
       options.acp ??
       (options.runtimes === undefined
         ? createAcpRuntimes({
-            configPath: join(home, ".eta", "acp.json"),
+            configPath: join(configDir, "acp.json"),
             warn,
           })
         : undefined);
@@ -226,7 +229,7 @@ export class DaemonNode {
       composeRuntimes([createOarRuntimes({ warn }), ...(acp ? [acp] : [])]);
     this.#mcp = new McpHost({
       dataDir: options.dataDir,
-      home,
+      configDir,
       warn,
       // Credentials are the primary's: a token this machine refreshes is saved there.
       authProviderFor: relayAuthProviderFor(() => this.#peer),
@@ -262,7 +265,8 @@ export class DaemonNode {
         const target = join(meta.cwd, ".eta", "MEMORY.md");
         return {
           cwd: meta.cwd,
-          home,
+          configDir,
+          personaDirs: personaDirs(meta.cwd, configDir),
           sessionDir: join(options.dataDir, "sessions", meta.id),
           memoryTarget: target,
           memoryExists: existsSync(target),
@@ -271,7 +275,11 @@ export class DaemonNode {
       // The project's memory is read here, where the project is; nothing extracts to it yet.
       memoryFor: () => ({ home }),
       personasFor: async (meta) => {
-        const found = await discoverPersonas({ cwd: meta.cwd, home, warn });
+        const found = await discoverPersonas({
+          cwd: meta.cwd,
+          dataDir: configDir,
+          warn,
+        });
         // The user's cards live on the primary; the ones it sent win a clash like a project's do.
         for (const card of this.#openingOf(meta)?.cards ?? [])
           found.set(card.id, card);

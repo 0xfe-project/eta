@@ -113,7 +113,8 @@ describe("a session on an external runtime", () => {
         modelsFor: () => fakeModels([]) as never,
         runtimes: hosted,
         platformFor: (meta) => ({
-          home: root,
+          configDir: join(root, ".eta"),
+          personaDirs: [join(root, ".eta", "persona")],
           cwd: meta.cwd,
           configPath,
           sessionDir: join(root, "sessions", meta.id),

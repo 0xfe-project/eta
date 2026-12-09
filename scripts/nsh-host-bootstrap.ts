@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
+import { resolveDataDir } from "../apps/eta/src/data-dir";
 import { DownloadError, downloadHost } from "../packages/releases/src/install";
 import { hostEnvironment } from "./host-launcher/host-env";
 import { hostHome, recordedHost } from "./host-launcher/installed";
@@ -22,11 +23,15 @@ const installed = join(dir, executable);
 // One environment for the whole launch: the control calls and the host itself see the same values,
 // names included. Built once, at load — the names cannot change while this process runs.
 const env = hostEnvironment();
+const dataDir = resolveDataDir(env.ETA_DATA_DIR);
+if (env.ETA_DATA_DIR !== undefined) env.ETA_DATA_DIR = dataDir;
+// An older host ignores the environment selector, but refuses an unknown flag.
+const selector = env.ETA_DATA_DIR === undefined ? [] : ["--data-dir", dataDir];
 
 const output = (frame: object) => console.log(JSON.stringify(frame));
 
 async function control(program: string, ...args: string[]): Promise<string> {
-  const child = Bun.spawn([program, ...args], {
+  const child = Bun.spawn([program, ...selector, ...args], {
     env,
     stdin: "ignore",
     stderr: "ignore",
@@ -34,7 +39,14 @@ async function control(program: string, ...args: string[]): Promise<string> {
     timeout: 12_000,
   });
   const result = await new Response(child.stdout).text();
-  if (await child.exited) throw new Error(`${executable} ${args[0]} failed.`);
+  if (await child.exited)
+    throw new Error(
+      `${executable} ${args[0]} failed.${
+        selector.length
+          ? " Make sure eta-host is up to date and supports --data-dir."
+          : ""
+      }`,
+    );
   return result;
 }
 
@@ -58,7 +70,7 @@ async function main() {
     [serviceFile, installed].find(existsSync) ??
     Bun.which(executable, { PATH: env.PATH });
   if (!program) {
-    const existing = await recordedHost(join(home, ".eta"));
+    const existing = await recordedHost(dataDir);
     if (existing) {
       output(existing);
       return;
@@ -78,7 +90,7 @@ async function main() {
   output({ phase: "start" });
   const runtime = await mkdtemp(join(tmpdir(), "eta-nsh-host-"));
   const host = new LocalHost({
-    command: [program, "--host", "127.0.0.1"],
+    command: [program, ...selector, "--host", "127.0.0.1"],
     cwd: home,
     env,
     summary: join(runtime, "host.json"),

@@ -33,9 +33,10 @@ async function startHost(
 ): Promise<{ child: ChildProcess; port: number }> {
   const child = spawn(
     process.execPath,
-    [MAIN, "--port", "0", "--no-llm", "--no-web"],
+    [MAIN, "--data-dir", "profile", "--port", "0", "--no-llm", "--no-web"],
     {
       stdio: ["ignore", "pipe", "inherit"],
+      cwd: home,
       env: { ...process.env, HOME: home, USERPROFILE: home, ETA_TOKEN: "" },
     },
   );
@@ -50,7 +51,7 @@ async function startHost(
 const record = (home: string): RunningRecord | undefined => {
   try {
     return JSON.parse(
-      readFileSync(join(home, ".eta", "running-host.json"), "utf8"),
+      readFileSync(join(home, "profile", "running-host.json"), "utf8"),
     ) as RunningRecord;
   } catch {
     return undefined;

@@ -159,7 +159,7 @@ describe("propose_agent is Captain's", () => {
 describe("the cards a proposal may wear", () => {
   it("are the built-in ones and the user's own, and one is worn by its id, not written", async () => {
     const { w, captain, propose } = await setup();
-    const dir = join(w.host.dataDir, ".eta", "persona");
+    const dir = join(w.host.dataDir, "persona");
     await mkdir(dir, { recursive: true });
     const body = "# Reviewer\n\nReads a change and says what it breaks.\n";
     await writeFile(join(dir, "reviewer.persona.md"), body);
@@ -441,7 +441,7 @@ describe("the persona of an agent Captain proposed", () => {
       say(`${request.agent} here`),
     );
     const { w, propose } = await setup(models);
-    const dir = join(w.host.dataDir, ".eta", "persona");
+    const dir = join(w.host.dataDir, "persona");
     await mkdir(dir, { recursive: true });
     await writeFile(
       join(dir, "reviewer.persona.md"),

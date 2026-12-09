@@ -70,7 +70,7 @@ export async function testHost(
     models: fakeModels([
       assistantMessage({ content: [{ type: "text", text: "fake answer" }] }),
     ]) as never,
-    // Personas are read from the agent's home; the real one is not this test's business.
+    // User-level skills and discovery should not consult the test runner's real home.
     home: dataDir,
     network: false,
     // The machine's Claude Code or Codex are not this test's business: a test that is about

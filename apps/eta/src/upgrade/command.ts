@@ -1,8 +1,6 @@
 /* eslint-disable no-console -- a command line */
 /** `eta-host upgrade`: its flags, what `--help` says, and an exit code. */
 import type { UpgradeOptions } from "./upgrade";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
 import {
@@ -14,11 +12,12 @@ import {
 } from "@eta/releases";
 import { BACKUPS_KEPT } from "../backups";
 import { parseFailure } from "../cli";
+import { hostProgram } from "../program";
 import { COMPILED } from "../resources";
 import { listenForStop } from "../stop";
 import { VERSION } from "../version";
 import { savedPrerelease, savedToken, savedUpstream } from "./database";
-import { findHostService, sameFile } from "./service";
+import { canManageProgram, findHostService, sameFile } from "./service";
 import { readStatus, StatusWriter } from "./status";
 import { isReleaseVersion, UpgradeFailure, upgradeHost } from "./upgrade";
 import { cancelWorker, followWorker, startWorker } from "./worker";
@@ -51,7 +50,7 @@ Otherwise only the file is replaced and restarting is up to you.
   --status            say how the last upgrade went, or where the running one is
   --cancel            stop a running upgrade, if it has not stopped the service yet
 
-Database backups: ~/.eta/backups/upgrade-<time>-<old version>.sqlite, the newest ${BACKUPS_KEPT.upgrade} are kept.
+Database backups: backups/upgrade-<time>-<old version>.sqlite in the data directory, the newest ${BACKUPS_KEPT.upgrade} are kept.
 The old build stays beside this file as <file>.prev.
 
 Where a release comes from decides whose code this host runs. The first of these that is given:
@@ -146,7 +145,7 @@ async function handOver(
   process.on("SIGINT", () => {
     progress.clear();
     console.log(
-      "\nThe upgrade goes on without this. `eta-host upgrade --status` shows it, `--cancel` stops it if it has not stopped the service yet.",
+      `\nThe upgrade goes on without this. \`${hostProgram({ dataDir })} upgrade --status\` shows it; use --cancel instead of --status to stop it before it stops the service.`,
     );
     process.exit(0);
   });
@@ -242,7 +241,10 @@ export function releaseSource(
   };
 }
 
-export async function upgradeCommand(args: string[]): Promise<number> {
+export async function upgradeCommand(
+  args: string[],
+  dataDir: string,
+): Promise<number> {
   let parsed;
   try {
     parsed = parseArgs({
@@ -285,8 +287,18 @@ export async function upgradeCommand(args: string[]): Promise<number> {
       return fail(`--repo: ${errorText(error)}`);
     }
   }
-  const dataDir = join(homedir(), ".eta");
   if (values.status === true) return showStatus(dataDir);
+  // Even without a running service, upgrading replaces the executable, which may be
+  // shared with the default host. A separate data directory does not isolate that file.
+  if (
+    (!values.check || values.worker !== undefined || values.cancel) &&
+    !canManageProgram(dataDir)
+  ) {
+    console.error(
+      "eta-host upgrade: an isolated host cannot upgrade the shared host program",
+    );
+    return 1;
+  }
   if (values.cancel === true) {
     const cancelled = await cancelWorker(dataDir);
     console.log(
@@ -316,13 +328,13 @@ export async function upgradeCommand(args: string[]): Promise<number> {
       version: VERSION,
       execPath: values.target ?? process.execPath,
       dataDir,
-      findService: findHostService,
+      findService: () => findHostService(dataDir, "upgrade"),
       log: (line: string) => console.log(line),
     };
 
     if (values.worker !== undefined) return await work(options, values.worker);
     if (!options.check) {
-      const service = await findHostService();
+      const service = await options.findService();
       const status = await service?.status();
       if (
         service !== undefined &&

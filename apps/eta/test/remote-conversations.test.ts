@@ -719,9 +719,9 @@ describe("what the primary sends with a session", () => {
     const { models, requests } = scriptedModels(() => say("ok"));
     const r = await remoteWorld({ models });
     // The user's own card lives in the primary's home (the test host's home is its data dir).
-    await mkdir(join(r.host.dataDir, ".eta", "persona"), { recursive: true });
+    await mkdir(join(r.host.dataDir, "persona"), { recursive: true });
     await writeFile(
-      join(r.host.dataDir, ".eta", "persona", "Zed.persona.md"),
+      join(r.host.dataDir, "persona", "Zed.persona.md"),
       "You are Zed, who answers only in haiku about the sea.",
     );
     const zed = await r.agent("Zed", { persona: "Zed" });

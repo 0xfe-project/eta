@@ -114,6 +114,7 @@ export const localShellProbe: ShellProbe = {
  */
 const POSIX_KEEP = new Set([
   "HOME",
+  "ETA_DATA_DIR",
   "USER",
   "LOGNAME",
   "PATH",
@@ -205,8 +206,12 @@ function posixShell(probe: ShellProbe): TerminalShell {
 function windowsTerminalShell(probe: ShellProbe): TerminalShell {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(probe.env)) {
-    // The host's and the daemon's own settings are not the person's.
-    if (typeof value === "string" && !/^ETA_/i.test(key)) env[key] = value;
+    // Keep the instance selector for eta-host commands, but no other Eta settings or tokens.
+    if (
+      typeof value === "string" &&
+      (!/^ETA_/i.test(key) || key.toUpperCase() === "ETA_DATA_DIR")
+    )
+      env[key] = value;
   }
   env.TERM = "xterm-256color";
   const root = probe.env.SystemRoot ?? probe.env.windir ?? "C:\\Windows";

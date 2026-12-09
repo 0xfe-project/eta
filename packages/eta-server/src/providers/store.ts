@@ -45,8 +45,8 @@ export class ProviderConfigError extends Error {
 }
 
 /** The default location: the same `~/.eta/config.json` the desktop app reads. */
-export function defaultConfigPath(home: string): string {
-  return join(home, ".eta", "config.json");
+export function defaultConfigPath(dataDir: string): string {
+  return join(dataDir, "config.json");
 }
 
 export interface ProviderConfigStoreOptions {

@@ -119,6 +119,9 @@ describe("what a unit runs", () => {
   it("reads back the command it was written with", () => {
     const argv = [
       "/home/a b/eta-host",
+      "--data-dir",
+      // eslint-disable-next-line no-template-curly-in-string -- a literal systemd variable in a directory name
+      "/home/${TEAM}/Eta data",
       "--port",
       "8790",
       "--token-file",
@@ -130,6 +133,8 @@ describe("what a unit runs", () => {
       "/home/u",
       { name: "io.eta.host", description: "eta host", args: [] },
     );
+    // eslint-disable-next-line no-template-curly-in-string -- doubled dollars prevent expansion in ExecStart
+    expect(definition.content).toContain('"/home/$${TEAM}/Eta data"');
     expect(serviceArgv(definition.content)).toEqual(argv);
   });
 

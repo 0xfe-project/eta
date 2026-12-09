@@ -113,7 +113,7 @@ docker compose -f deploy/compose.yaml exec eta cat /data/.eta/access-token
 
 1. **接入模型或本地 Agent：** 打开 **Settings → Model services**，使用设备码登录 ChatGPT/Codex 或 Grok 订阅，或填写 OpenAI / Anthropic / Gemini / 任意自定义端点 API Key；本机已安装的 **Claude Code**、**Codex**、**Antigravity**、**OpenCode**、**Pi** 和 **ACP** Agent 会自动识别。
 2. **组建多 Agent 项目群：** 把不同专长的编码 Agent（例如 `Claude Code`、`Codex`、`Antigravity`、`OpenCode` 或内置 Eta Agent）拉进同一个项目群组，各自配置指令、模型与技能。
-3. **派发 Worktree 隔离任务：** 在作战室 `@` 点名协同，或将工作送上任务看板 —— 每个任务都会签出独立的 `git worktree`（`eta/task-<N>`），实时上报进度并在完成后交付验收。
+3. **派发 Worktree 隔离任务：** 在作战室 `@` 点名协同，或将工作送上任务看板 —— 每个任务都会签出独立的 `git worktree`，实时上报进度并在完成后交付验收。
 
 ---
 
@@ -158,7 +158,7 @@ docker compose -f deploy/compose.yaml exec eta cat /data/.eta/access-token
   />
 </p>
 
-- **每个任务自带独立 `git worktree`：** 并行开发多个任务时各自拥有独立分支与工作目录（`eta/task-<N>`），绝不踩踏主工作区，也不会互相冲突。
+- **每个任务自带独立 `git worktree`：** 并行任务不会改动主工作区。默认实例为新任务创建 `eta/task-<N>` 分支；自定义数据目录的实例则创建 `eta/<profile-id>/task-<N>`，所以两个看板上的任务 #1 可以在同一仓库各用各的分支。已有任务分支不改名。
 - **可视化依赖编排：** 将复杂需求拆成子任务并连线设定前置依赖；上游任务进入验收或完成后自动放行下游 —— **Plan**（DAG 依赖图）、**Board**（看板）与 **List** 视图随时切换。
 - **带着完整上下文继续返工：** 验收任务时直接在任务下留言提出修改意见，Agent 会沿着同一份记忆无缝接着改，无需从头再来。
 - **执行全程透明可见：** 在任务卡片里直接查看工具执行记录、文件 Diff、终端输出与 Token 用量统计。

@@ -113,7 +113,7 @@ docker compose -f deploy/compose.yaml exec eta cat /data/.eta/access-token
 
 1. **Connect models or local agents:** Open **Settings → Model services** to sign in with ChatGPT/Codex or Grok via device code, or paste OpenAI / Anthropic / Gemini / custom API keys. Any locally installed **Claude Code**, **Codex**, **Antigravity**, **OpenCode**, **Pi**, or **ACP** agent is discovered automatically.
 2. **Assemble a specialist group:** Add distinct coding agents (`Claude Code`, `Codex`, `Antigravity`, `OpenCode`, or built-in Eta agents) with tailored instructions, models, and skills into a shared project group.
-3. **Dispatch worktree-isolated tasks:** `@mention` teammates in the war room or promote work onto the Task Board — each task checks out its own `git worktree` (`eta/task-<N>`), tracks live progress, and reports back for your review.
+3. **Dispatch worktree-isolated tasks:** `@mention` teammates in the war room or promote work onto the Task Board — each task checks out its own `git worktree`, tracks live progress, and reports back for your review.
 
 ---
 
@@ -158,7 +158,7 @@ Keep chat for alignment and move execution onto the **Task Board**, where every 
   />
 </p>
 
-- **Isolated `git worktree` per task:** Spin up parallel coding tasks in automatic worktrees (`eta/task-<N>`) without branch conflicts or dirtying your main checkout.
+- **Isolated `git worktree` per task:** Parallel tasks leave your main checkout untouched. New task branches are `eta/task-<N>` in the default instance and `eta/<profile-id>/task-<N>` in a custom data directory, so task #1 on two boards can work in the same repository. Existing task branches keep their names.
 - **Visual dependency plans:** Split big features into subtasks and chain dependencies so downstream steps start automatically when prerequisites hit review or finish — across **Plan** (DAG), **Board** (Kanban), and **List** views.
 - **Review with full memory intact:** Comment directly on a task in review to request tweaks; the agent continues in the same session without losing context.
 - **Full visibility on every run:** Follow live tool activity, file diffs, terminal output, and token rollups right on the task card.

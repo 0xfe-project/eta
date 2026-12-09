@@ -43,7 +43,8 @@ describe("the platform briefing", () => {
     const root = await scratch();
     const sessions = manager({
       platformFor: (meta) => ({
-        home: root,
+        configDir: join(root, ".eta"),
+        personaDirs: [join(root, ".eta", "persona")],
         cwd: meta.cwd,
         configPath: join(root, "config.json"),
         sessionDir: join(root, "sessions", meta.id),
@@ -74,7 +75,8 @@ describe("the platform briefing", () => {
 
     const sessions = manager({
       platformFor: (meta) => ({
-        home: root,
+        configDir: join(root, ".eta"),
+        personaDirs: [join(root, ".eta", "persona")],
         cwd: meta.cwd,
         sessionDir: join(root, "sessions", meta.id),
         memoryTarget: join(meta.cwd, ".eta", "MEMORY.md"),

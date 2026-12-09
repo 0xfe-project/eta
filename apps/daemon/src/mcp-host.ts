@@ -26,7 +26,12 @@ import type {
 import type { SessionMcpWiring, SessionMeta } from "@eta/server";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createMcpRealmAdapter, McpManager, parseMcpServers } from "@eta/mcp";
+import {
+  createMcpRealmAdapter,
+  globalMcpPath,
+  McpManager,
+  parseMcpServers,
+} from "@eta/mcp";
 
 /** Whose plugins a session gets. */
 export interface PluginOwner {
@@ -40,8 +45,8 @@ const BARE = "session";
 export interface McpHostOptions {
   /** The host's state directory; the library's files go under `mcp/`. */
   dataDir: string;
-  /** The user's home: `~/.eta/mcp.json` is under it. */
-  home: string;
+  /** Machine-wide configuration root (distinct from a standalone daemon's state directory). */
+  configDir: string;
   warn: (message: string) => void;
   /** OAuth for `auth: "oauth"` servers; without it such a server reports it needs sign-in. */
   authProviderFor?: AuthProviderFor | undefined;
@@ -86,12 +91,13 @@ function readSource(
 
 /** A session's sources, in the order that decides a clash: the user's file, then the project's. */
 function mcpSources(
-  home: string,
+  configDir: string,
   cwd: string | undefined,
   warn: (message: string) => void,
 ): McpConfigSource[] {
   const files: [string, string][] = [
-    ["~/.eta/mcp.json", join(home, ".eta", "mcp.json")],
+    // Keep the source ID stable: persisted OAuth grants refer to it.
+    ["~/.eta/mcp.json", globalMcpPath(configDir)],
     ...(cwd === undefined
       ? []
       : [[".mcp.json", join(cwd, ".mcp.json")] as [string, string]]),
@@ -148,7 +154,7 @@ export class McpHost {
       }
     return [
       ...plugins,
-      ...mcpSources(this.#options.home, cwd, this.#options.warn),
+      ...mcpSources(this.#options.configDir, cwd, this.#options.warn),
     ];
   }
 

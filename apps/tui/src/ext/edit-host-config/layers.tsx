@@ -44,9 +44,11 @@ export function HostFilePicker({
 /** Where a remote host's file is, and how to edit it from here; any key closes it. */
 export function RemoteFileLayer({
   file,
+  path,
   handle,
 }: {
   file: HostFile;
+  path: string;
   handle: LayerHandle;
 }) {
   const t = useMessages(editHostConfigMessages);
@@ -54,7 +56,7 @@ export function RemoteFileLayer({
   useInput(() => handle.close(), { isActive: active });
   return (
     <LayerFrame title={t("remoteTitle", { file })} footer={t("remoteFooter")}>
-      <Text>{t("remoteWhere", { file })}</Text>
+      <Text>{t("remoteWhere", { path })}</Text>
       <Text>{t("remoteHow")}</Text>
     </LayerFrame>
   );

@@ -31,19 +31,21 @@ Collapsing uses the repository's existing syntax (native `<details>` + `.thinkin
 
 Chosen by the agent when creating a task (`workspace`):
 
-| Mode       | Meaning                                                                                                                                                                      |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `worktree` | Default for git projects. Creates a git worktree for the task on the machine where the project lives, branch `eta/task-<number>`, starting from the project's current commit |
-| `local`    | Work directly in the project directory. Projects that are not git repositories can only use this                                                                             |
+| Mode       | Meaning                                                                                                          |
+| ---------- | ---------------------------------------------------------------------------------------------------------------- |
+| `worktree` | Default for Git projects. Creates a task worktree on the project's machine, at the named base or a derived base. |
+| `local`    | Work directly in the project directory. Projects that are not Git repositories can only use this mode.           |
 
 Checked at proposal time: requesting `worktree` for a project that is not a repository is rejected by the tool, so the agent hears about it on the spot rather than waiting for a run to fail.
+
+**New task branches** are `eta/task-<number>` for the default instance and `eta/<profile-id>/task-<number>` for an instance started with a custom data directory. The profile ID persists across restarts. Task numbers belong to a board, so two profiles can both run task #1 against the same repository. When you open an existing data directory as a custom profile, tasks that already had worktrees keep their recorded branches, even if the worktree was released. A base such as `#1` means that task's branch on the current board. With no explicit base, an eligible unfinished dependency supplies its branch; otherwise the worktree starts at the project checkout's HEAD.
 
 **The worktree location** is a stable path under that machine's own eta data directory, not inside the project directory:
 
 - primary: `<data directory>/worktrees/<project id>/task-<number>`
-- daemon machine: `~/.eta/worktrees/<project id>/task-<number>` (the daemon runs as the same user that reads and writes files for sessions)
+- daemon machine: `~/.eta/worktrees/<project id>/task-<number>` by default, or `~/.eta/worktrees/<profile-id>/<project id>/task-<number>` for a custom profile sharing that daemon
 
-It is placed outside the project directory to keep the project's `git status` clean; the path is determined only by the task, so a rerun returns to the same files; nothing deletes it, because it holds work that is being accepted. If the branch already exists (created by a previous run), it is reused directly. Creating a worktree is a shell snippet executed through the machine's transport: primary in its own shell, daemon over the link, with identical text (`workspace.ts`). The worktree path and branch are written back to the task after the first run creates them, and are shown on the task page.
+The worktree stays outside the project directory to keep the project's `git status` clean. Its path is stable so a rerun returns to the same files. A task in review keeps its worktree. Marking the task done or cancelled, archiving it, or deleting it releases a clean worktree but keeps the branch; a dirty worktree stays. A later run reuses the existing branch instead of starting again from the base. The host runs the same shell script on the primary or through the daemon's transport (`workspace.ts`). The task page shows the worktree path and branch recorded by the first run that creates them.
 
 ## Run
 

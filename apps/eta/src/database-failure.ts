@@ -127,18 +127,18 @@ export function noteChecked(
 }
 
 /** What a person reads on stderr before the line. */
-export function failureHint(failure: DatabaseFailure): string {
+export function failureHint(failure: DatabaseFailure, program: string): string {
   switch (failure.kind) {
     case "notadb":
     case "corrupt":
-      return `the database is damaged (${failure.message}). \`eta-host restore\` lists the backups to go back to.`;
+      return `the database is damaged (${failure.message}). \`${program} restore\` lists the backups to go back to.`;
     case "migration":
       return failure.backup === undefined
         ? `${failure.message}.`
-        : `${failure.message}. The database as it was before is ${failure.backup}; \`eta-host restore\` puts it back.`;
+        : `${failure.message}. The database as it was before is ${failure.backup}; \`${program} restore\` puts it back.`;
     case "disk":
       return `the database could not be written (${failure.message}): look at the free space and the permissions of the data directory.`;
     case "rolledback":
-      return `${failure.message}. The backup ${failure.backup} holds more: \`eta-host restore\` lists the backups and puts one back, and \`eta-host restore --keep-current --yes\` starts from the database as it is.`;
+      return `${failure.message}. The backup ${failure.backup} holds more: \`${program} restore\` lists the backups and puts one back, and \`${program} restore --keep-current --yes\` starts from the database as it is.`;
   }
 }

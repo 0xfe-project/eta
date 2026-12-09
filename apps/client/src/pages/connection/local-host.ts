@@ -1,7 +1,8 @@
 import type { DesktopHostCommand } from "@eta/client-contracts/host-launcher";
 import type { ChildProcess } from "process";
 import type { HostAddress } from "../../services/host";
-import { run, spawn } from "process";
+import { resolve } from "path";
+import process, { run, spawn } from "process";
 import {
   bootstrapExitKind,
   desktopHostLauncherCommand,
@@ -103,6 +104,31 @@ function bootstrap(): DesktopHostCommand[] {
   return command ? [command] : [];
 }
 
+function installedHostSelector(): string[] {
+  const selected = process.env.ETA_DATA_DIR;
+  if (selected === undefined) return [];
+  if (!selected.trim()) throw new Error("ETA_DATA_DIR must not be empty.");
+  // NSH starts both the bootstrap and direct children in the app data directory, not
+  // in the UI's cwd. In particular its path.resolve treats UNC names as drive-relative.
+  const cwd = process.dataDir;
+  if (platform.os !== "windows")
+    return ["--data-dir", resolve(cwd ?? "", selected)];
+  if (/^(?:[a-z]:[\\/]|[\\/]{2})/i.test(selected))
+    return ["--data-dir", selected];
+  const volume = cwd?.match(/^(?:[a-z]:|[\\/]{2}[^\\/]+[\\/][^\\/]+)/i)?.[0];
+  if (!volume || !cwd)
+    throw new Error("Set ETA_DATA_DIR to an absolute Windows path.");
+  if (/^[\\/]/.test(selected)) return ["--data-dir", volume + selected];
+  const drive = selected.match(/^[a-z]:/i)?.[0];
+  const base =
+    drive && drive.toLowerCase() !== volume.toLowerCase() ? drive : cwd;
+  // The CLI normalizes any `.` / `..` after receiving the fully qualified argument.
+  return [
+    "--data-dir",
+    `${base.replace(/[\\/]$/, "")}\\${selected.slice(drive ? 2 : 0)}`,
+  ];
+}
+
 async function prepare(): Promise<HostAddress> {
   if (isFlatpak) {
     throw new LocalHostError(
@@ -126,9 +152,10 @@ async function prepare(): Promise<HostAddress> {
     if (result) return result;
   }
   const name = platform.os === "windows" ? "eta-host.exe" : "eta-host";
+  const selector = installedHostSelector();
   let result;
   try {
-    result = await run(name, ["running", "--connection"], {
+    result = await run(name, [...selector, "running", "--connection"], {
       timeoutMs: 12_000,
     });
   } catch (error) {
@@ -136,7 +163,11 @@ async function prepare(): Promise<HostAddress> {
   }
   if (result) {
     if (result.code !== 0)
-      throw new Error("Couldn't check the installed Eta host.");
+      throw new Error(
+        selector.length
+          ? "Couldn't check the selected Eta host. Make sure eta-host is up to date and supports --data-dir."
+          : "Couldn't check the installed Eta host.",
+      );
     const running = JSON.parse(result.stdout) as {
       address: string;
       token?: string;
@@ -152,7 +183,14 @@ async function prepare(): Promise<HostAddress> {
     return spawnHost(
       {
         command: name,
-        args: ["--host", "127.0.0.1", "--port", "0"],
+        args: [
+          ...selector,
+          ...(selector.length ? ["--desktop-owned"] : []),
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "0",
+        ],
       },
       false,
     );

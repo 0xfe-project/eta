@@ -1,13 +1,15 @@
 /* eslint-disable no-console -- a command line */
 import type { DatabaseMark } from "./database-mark";
 /** `eta-host restore`: list the database's backups and the reset archives, and put one back. */
-import { parseArgs } from "node:util";
 import { Database } from "bun:sqlite";
+import { parseArgs } from "node:util";
 import { listBackups, restoreBackup } from "./backups";
 import { parseFailure } from "./cli";
 import { holdsMore, markOf, stampPutBack } from "./database-mark";
 import { databasePath, loadMigrations } from "./db";
 import { openDiagnostics } from "./diagnostics/store";
+import { claimHostProfile } from "./host-profile";
+import { hostProgram } from "./program";
 import { listResets, restoreReset } from "./reset";
 import { findRunningHost } from "./running";
 import { VERSION } from "./version";
@@ -16,13 +18,13 @@ const USAGE = `Usage: eta-host restore [--json]
        eta-host restore <backup> --yes
        eta-host restore --keep-current --yes
 
-Without a backup, list the backups in ~/.eta/backups, newest first: when, why, which version made
+Without a backup, list the backups in the data directory, newest first: when, why, which version made
 it, how big, whether it passed its check, what the database had been written up to, and whether it
 holds more than the database now; then what \`eta-host reset\` moved aside.
 
-With one, put it back as the database. No host may be running on ~/.eta: stop the service or
+With one, put it back as the database. No host may be running on this directory: stop the host or
 quit the desktop app first. The database as it is now is kept as a backup of its own (restore-…),
-or, when it cannot be read, moved to ~/.eta/backups/broken-<time>.sqlite. What was written after
+or, when it cannot be read, moved to backups/broken-<time>.sqlite. What was written after
 the backup was made is not in it. Session files are not in the database: sessions newer than the
 backup stay on disk but are not listed.
 
@@ -140,7 +142,7 @@ export async function restoreCommand(
     const archive = listResets(dataDir).find((one) => one.name === name);
     if (archive === undefined) {
       console.error(
-        `eta-host restore: there is no reset ${name}; \`eta-host restore\` lists them`,
+        `eta-host restore: there is no reset ${name}; \`${hostProgram({ dataDir })} restore\` lists them`,
       );
       return 1;
     }
@@ -168,7 +170,7 @@ export async function restoreCommand(
   const backup = listBackups(dataDir).find((one) => one.name === name);
   if (backup === undefined) {
     console.error(
-      `eta-host restore: there is no backup ${name}; \`eta-host restore\` lists them`,
+      `eta-host restore: there is no backup ${name}; \`${hostProgram({ dataDir })} restore\` lists them`,
     );
     return 1;
   }
@@ -187,6 +189,7 @@ export async function restoreCommand(
 
   let done;
   try {
+    claimHostProfile(dataDir);
     done = restoreBackup(dataDir, name, {
       version: VERSION,
       migrations: loadMigrations(),
@@ -241,6 +244,7 @@ async function keepCurrent(
     );
     return 1;
   }
+  claimHostProfile(dataDir);
   stampPutBack(dataDir, listBackups(dataDir), Date.now());
   console.log("The database stays as it is; the host starts from it.");
   logged(dataDir, "the database was kept as it is after it went back", {});

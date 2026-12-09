@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { LocalTransport } from "@eta/ssh";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prepareWorktree, removeWorktree } from "../src/tasks/workspace";
 
 let dir: string;
@@ -17,11 +17,14 @@ const sh = async (cmd: string) => {
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "eta-worktree-"));
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  vi.stubEnv("GIT_CONFIG_GLOBAL", join(dir, "empty.gitconfig"));
   await sh(
     `cd '${dir}' && mkdir repo && cd repo && git init -q && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init`,
   );
 });
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -30,16 +33,73 @@ const make = () =>
     projectPath: join(dir, "repo"),
     projectId: "p",
     number: 7,
-    root: `'${join(dir, "data")}'`,
+    branch: "eta/task-7",
+    previousPath: null,
+    dataDir: join(dir, "Jo's profile"),
+    windows: process.platform === "win32",
   });
 
 describe("removeWorktree", () => {
+  it("reopens an adopted daemon worktree at its recorded location", async () => {
+    vi.stubEnv("HOME", dir);
+    const projectPath = join(dir, "repo");
+    const windows = process.platform === "win32";
+    const task = {
+      projectPath,
+      windows,
+      branch: "eta/task-7",
+      projectId: "p",
+      number: 7,
+    };
+    const old = await prepareWorktree(transport, {
+      ...task,
+      previousPath: null,
+    });
+    const adopted = {
+      ...task,
+      profileId: "0f51a575-daa3-47bf-95b7-a159027cafd1",
+      previousPath: old.path,
+    };
+    expect((await prepareWorktree(transport, adopted)).path).toBe(old.path);
+    await removeWorktree(transport, { projectPath, windows, path: old.path });
+    await prepareWorktree(transport, adopted);
+    expect(existsSync(old.path)).toBe(true);
+  });
+
+  it(
+    "releases only its own checkout on a shared daemon",
+    async () => {
+      vi.stubEnv("HOME", dir);
+      const projectPath = join(dir, "repo");
+      const windows = process.platform === "win32";
+      const checkout = (profileId: string) =>
+        prepareWorktree(transport, {
+          projectPath,
+          windows,
+          profileId,
+          projectId: "shared",
+          number: 7,
+          branch: `eta/${profileId}/task-7`,
+          previousPath: null,
+        });
+      const a = await checkout("0f51a575-daa3-47bf-95b7-a159027cafd1");
+      const b = await checkout("44d98d3f-702d-4725-a98c-fb95fff1a80b");
+      expect(
+        await removeWorktree(transport, { projectPath, path: a.path, windows }),
+      ).toBe("removed");
+      expect(existsSync(a.path)).toBe(false);
+      expect(existsSync(b.path)).toBe(true);
+    },
+    process.platform === "win32" ? 60_000 : undefined,
+  );
+
   it(
     "removes a clean worktree and keeps its branch",
     async () => {
       const made = await make();
       expect(existsSync(made.path)).toBe(true);
       const said = await removeWorktree(transport, {
+        windows: process.platform === "win32",
         projectPath: join(dir, "repo"),
         path: made.path,
       });
@@ -60,6 +120,7 @@ describe("removeWorktree", () => {
       const made = await make();
       await writeFile(join(made.path, "wip.txt"), "unsaved");
       const said = await removeWorktree(transport, {
+        windows: process.platform === "win32",
         projectPath: join(dir, "repo"),
         path: made.path,
       });
@@ -72,6 +133,7 @@ describe("removeWorktree", () => {
   it("says absent when there is nothing to remove", async () => {
     expect(
       await removeWorktree(transport, {
+        windows: process.platform === "win32",
         projectPath: join(dir, "repo"),
         path: join(dir, "nowhere"),
       }),

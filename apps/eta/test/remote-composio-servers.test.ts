@@ -47,7 +47,7 @@ async function opened(runtime: "eta" | "codex", servers: SessionMcpServer[]) {
       redactionsFor: () => [{ value: KEY, label: "[secret composio api key]" }],
       toolkitServersFor: () => servers,
     } as unknown as Plugins,
-    home: await tempDir("eta-place-home-"),
+    dataDir: await tempDir("eta-place-data-"),
     forward: async () => undefined,
     warn: () => undefined,
   });

@@ -170,7 +170,8 @@ describe("the reminder reaching a request", () => {
       models: models as never,
       reminderInterval: 1,
       platform: {
-        home: "/home/u",
+        configDir: "/home/u/.eta",
+        personaDirs: ["/home/u/.eta/persona"],
         cwd: "/work",
         configPath: "/cfg",
         memoryTarget: "/work/.eta/MEMORY.md",

@@ -8,11 +8,6 @@
  * 64-bit one: there is no other Windows build.
  */
 import type { FFIFunction, Library, Pointer } from "bun:ffi";
-import { Buffer } from "node:buffer";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import process from "node:process";
 import {
   ptr as addressOf,
   cc,
@@ -21,6 +16,11 @@ import {
   read,
   toArrayBuffer,
 } from "bun:ffi";
+import { Buffer } from "node:buffer";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import process from "node:process";
 
 const { i32, ptr, u32 } = FFIType;
 
@@ -95,6 +95,17 @@ const kernel32 = load(() =>
 const secur32 = load(() =>
   dlopen("secur32.dll", {
     GetUserNameExW: { args: [u32, ptr, ptr], returns: i32 },
+  }),
+);
+
+const shell32 = load(() =>
+  dlopen("shell32.dll", {
+    SHGetKnownFolderPath: { args: [ptr, u32, ptr, ptr], returns: i32 },
+  }),
+);
+const ole32 = load(() =>
+  dlopen("ole32.dll", {
+    CoTaskMemFree: { args: [ptr], returns: FFIType.void },
   }),
 );
 
@@ -206,6 +217,21 @@ function wideAt(address: number): string {
 /** One pointer-sized out parameter. */
 const out = (): BigUint64Array => new BigUint64Array(1);
 const handleIn = (slot: BigUint64Array): number => Number(slot[0]);
+
+/** FOLDERID_Profile for the calling token, independent of USERPROFILE and a domain network home. */
+export function windowsAccountProfile(): string | undefined {
+  // {5E6C858F-0E22-4760-9AFE-EA3317B67173}, with the GUID's first three fields little-endian.
+  const guid = Buffer.from("8f856c5e220e60479afeea3317b67173", "hex");
+  const result = out();
+  const code = shell32().symbols.SHGetKnownFolderPath(guid, 0, null, result);
+  const address = handleIn(result);
+  if (!address) return undefined;
+  try {
+    return code === 0 ? wideAt(address) : undefined;
+  } finally {
+    ole32().symbols.CoTaskMemFree(address as never);
+  }
+}
 
 /**
  * Calls a Win32 function and reads its `GetLastError` in native code, at once. Read with a second
