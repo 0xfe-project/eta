@@ -91,10 +91,43 @@ describe("what only a real directory tree gives", () => {
       META_FILE,
     ]);
     const reopened = fileStore({ root });
-    const opened = await reopened.open("eta-abc");
+    const [opened, other] = await Promise.all([
+      reopened.open("eta-abc"),
+      reopened.open("eta-abc"),
+    ]);
     expect((await opened!.storage.getStats()).messageCount).toBe(1);
-    // Opening the same session twice is the same journal, not a second handle.
-    expect((await reopened.open("eta-abc"))!.storage).toBe(opened!.storage);
+    // Two concurrent cold opens must not fork the journal into independent replays.
+    expect(other!.storage).toBe(opened!.storage);
+  });
+
+  it("does not acquire a new journal if shutdown overtakes the metadata read", async () => {
+    const store = fileStore({ root: await tempRoot() });
+    await store.create({ id: "s", createdAt: 0, cwd: "/work" });
+    const opening = expect(store.open("s")).rejects.toThrow(/closed/);
+    await store.close();
+    await opening;
+  });
+
+  it("closes a journal already being replayed when shutdown starts", async () => {
+    const root = await tempRoot();
+    await fileStore({ root }).create({ id: "s", createdAt: 0, cwd: "/work" });
+    await writeFile(join(root, "s", JOURNAL_FILE), "bad line\n");
+    // A damaged line is reported from inside the real replay, before open() returns.
+    let closing: Promise<void> | undefined;
+    const reader = fileStore({
+      root,
+      warn: () => {
+        closing ??= reader.close();
+      },
+    });
+    const opened = await reader.open("s");
+    expect(closing).toBeDefined();
+    await closing;
+    await expect(
+      opened!.storage.commit([
+        { kind: "value", op: "set", namespace: "late", key: "", value: true },
+      ]),
+    ).rejects.toThrow(/closed/);
   });
 
   it("survives a restart: a new store over the same root finds the same sessions", async () => {

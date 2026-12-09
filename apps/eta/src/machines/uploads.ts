@@ -19,7 +19,7 @@ export type DirectoryTool = KernelTool & {
 };
 
 /** A file handed over, whole. */
-export interface ReceivedFile {
+interface ReceivedFile {
   name: string;
   bytes: Uint8Array;
 }
