@@ -115,6 +115,7 @@ describe("the generated table", () => {
     expect(workers.map((path) => path.split(/[\\/]/).at(-1))).toEqual([
       "extract-worker.ts",
       "search-worker.ts",
+      "pulse-worker.ts",
     ]);
     expect(text).toContain(
       '"extract": new URL("./extract-worker.ts", import.meta.url).href',

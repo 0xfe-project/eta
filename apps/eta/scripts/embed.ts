@@ -115,6 +115,17 @@ const WORKERS: Readonly<
     resolve: () =>
       resolve(import.meta.dirname, "..", "src", "search", "worker.ts"),
   },
+  pulse: {
+    file: "pulse-worker.ts",
+    resolve: () =>
+      resolve(
+        import.meta.dirname,
+        "..",
+        "src",
+        "diagnostics",
+        "pulse-worker.ts",
+      ),
+  },
 };
 
 /**
