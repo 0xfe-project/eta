@@ -1787,6 +1787,152 @@ describe("letting an idle runtime's process go", () => {
     await manager.closeAll();
   });
 
+  it("never closes a session pending on background work; deleting it is the one way", async () => {
+    let task: { end: () => void } | undefined;
+    const { manager } = setup((turn) => {
+      task = turn.task({ taskType: "shell", background: true });
+      turn.say("started");
+    });
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(managed, "start it");
+    expect(manager.isPending(managed.meta.id)).toBe(true);
+    expect(await manager.close(managed.meta.id)).toBe(false);
+    expect(manager.openSessions()).toContain(managed);
+    task!.end();
+    await tick();
+    expect(manager.isPending(managed.meta.id)).toBe(false);
+    expect(await manager.close(managed.meta.id)).toBe(true);
+
+    const other = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(other, "start another");
+    expect(await manager.remove(other.meta.id)).toBe(true);
+    expect(manager.openSessions()).toEqual([]);
+  });
+
+  it("says what it is pending on, as it changes, on the session's bus", async () => {
+    let task:
+      | {
+          update: (patch: { status?: "paused"; description?: string }) => void;
+          end: () => void;
+        }
+      | undefined;
+    const { manager } = setup((turn) => {
+      task = turn.task({
+        taskType: "agent",
+        description: "review the diff",
+        background: true,
+      });
+      // A task that holds the turn's call is not pending work.
+      turn.task({ taskType: "shell", description: "ls" });
+      turn.say("started");
+    });
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    const told: number[] = [];
+    kernelOn(managed.session.kernel.ctx)("runtime:background", ({ tasks }) =>
+      told.push(tasks.length),
+    );
+    await run(managed, "start it");
+    expect(managed.pending!()).toEqual({
+      background: 1,
+      tasks: [
+        {
+          id: expect.any(String),
+          name: "review the diff",
+          startedAt: expect.any(Number),
+          status: "running",
+        },
+      ],
+    });
+    task!.update({ status: "paused", description: "waiting for CI" });
+    await tick();
+    expect(managed.pending!().tasks[0]).toMatchObject({
+      status: "paused",
+      detail: "waiting for CI",
+    });
+    task!.end();
+    await tick();
+    expect(managed.pending!()).toEqual({ background: 0, tasks: [] });
+    expect(told.at(0)).toBe(1);
+    expect(told.at(-1)).toBe(0);
+    await manager.closeAll();
+  });
+
+  it("tells the next prompt after a restart that the background work was lost, once", async () => {
+    const { manager, store, turns } = setup((turn) => {
+      if (turn.input === "start it")
+        turn.task({
+          taskType: "shell",
+          description: "bun run build",
+          background: true,
+        });
+      turn.say("ok");
+    });
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(managed, "start it");
+    await tick();
+    // The host goes down with the build running.
+    await manager.closeAll();
+
+    const again = new SessionManager({
+      store,
+      modelsFor: () => {
+        throw new Error("an eta model was asked for");
+      },
+      runtimes: createOarRuntimes({
+        registry: createRuntimeRegistry([
+          scriptedRuntime({
+            id: "claude",
+            turn: (turn) => {
+              turns.push(turn);
+              turn.say("ok");
+            },
+          }),
+        ]),
+      }),
+      agentPromptFor: () => "In this conversation you are Probe.",
+    });
+    const reopened = (await again.session(managed.meta.id))!;
+    await run(reopened, "where is the build?");
+    const told = turns.at(-1)!.input;
+    expect(told).toContain(
+      "The host restarted while you had work running in the background, and that work was lost with the restart",
+    );
+    expect(told).toContain("- bun run build");
+    expect(told).toContain(
+      "If you still need what it was doing, run it again.",
+    );
+    expect(told.endsWith("where is the build?")).toBe(true);
+    await run(reopened, "and now?");
+    expect(turns.at(-1)!.input).toBe("and now?");
+    await tick();
+    const row = (await store.open(managed.meta.id))!.meta;
+    expect(row.backgroundLost).toBeUndefined();
+    expect(row.background).toBeUndefined();
+    await again.closeAll();
+  });
+
+  it("tells the next prompt when the runtime's process ended under background work", async () => {
+    const { manager, turns, opened } = setup((turn) => {
+      if (turn.input === "start it")
+        turn.task({
+          taskType: "shell",
+          description: "bun run build",
+          background: true,
+        });
+      turn.say("ok");
+    });
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(managed, "start it");
+    await opened.at(-1)!.session.dispose();
+    await tick();
+    expect(managed.pending!().background).toBe(0);
+    await run(managed, "go on");
+    expect(turns.at(-1)!.input).toContain(
+      "Your runtime's process ended while you had work running in the background",
+    );
+    await manager.closeAll();
+  });
+
   it("keeps no more than the cap, letting the least recently active go first", async () => {
     const { manager } = setup((turn) => turn.say("ok"), {
       runtimeIdle: { idleMs: 0, maxResident: 1, everyMs: 3_600_000 },

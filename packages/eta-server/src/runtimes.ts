@@ -15,7 +15,12 @@ import type {
   RuntimeCompaction,
   SessionMcpServer,
 } from "@eta/client-contracts";
-import type { KernelConfig, KernelModels, RunDelegate } from "@eta/core";
+import type {
+  KernelConfig,
+  KernelModels,
+  RunDelegate,
+  RuntimeBackgroundTask,
+} from "@eta/core";
 
 export type { RuntimeCompaction };
 
@@ -53,6 +58,16 @@ export interface SessionRuntimeInput {
    * the turn already.
    */
   wake?: ((wanted: () => boolean) => void) | undefined;
+  /**
+   * Background work the session's runtime was running when its last process went with the host
+   * (a restart): it is lost. The next prompt tells the agent so; `lostTold` says that happened.
+   */
+  lost?: readonly RuntimeBackgroundTask[] | undefined;
+  lostTold?: (() => void) | undefined;
+  /** The runtime's background work changed (`SessionRuntime.backgroundTasks`): all of it now. */
+  backgroundChanged?:
+    | ((tasks: readonly RuntimeBackgroundTask[]) => void)
+    | undefined;
 }
 
 /** What a session on an external runtime gets from the host beyond its tools. */
@@ -94,6 +109,8 @@ export interface SessionRuntime {
    * ends (`wake`), so a session with any is not done yet even though its turn ended.
    */
   background?: () => number;
+  /** Those tasks, each with its name, start and latest state: what a pending session waits on. */
+  backgroundTasks?: () => RuntimeBackgroundTask[];
   /**
    * Let the runtime's process go while the session is idle, keeping the conversation: the next run
    * resumes it, as after a restart. Answers `false`, and keeps the process, while anything is under

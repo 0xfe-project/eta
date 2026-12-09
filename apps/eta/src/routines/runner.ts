@@ -20,6 +20,11 @@
  *   and nowhere else: the user is told of a report in Captain's chat, by its title and a link.
  * - **A run does not run forever.** Fifteen minutes, then it is a failure that says so; a run that
  *   hangs would hold its routine's one slot for good.
+ * - **Background work is waited for, as a task run's is.** A turn that ends with work left running
+ *   in the background (a long build) and nothing said waits for the turn the runtime opens when
+ *   that work ends, at most an hour, before the nudge. The fifteen minutes count turns, not that
+ *   wait. A restart during the wait ends the run with a note in its handoff, so the next run knows
+ *   the work was lost and runs it again if it still needs it.
  * - **One run at a time per routine**, which the schema enforces (`store.startRun`).
  * - **Feedback revises the brief, in the background**, on Captain's model. One pass at a time per
  *   routine; a revision reads the brief it will replace, and if that moved while the model was
@@ -35,7 +40,7 @@ import type {
 } from "@eta/client-contracts";
 import type { AgentMessage, KernelTool } from "@eta/core";
 import type { ManagedSession, SessionMeta, SessionsService } from "@eta/server";
-import type { SessionHandle } from "../conversations/places";
+import type { Backgrounded, SessionHandle } from "../conversations/places";
 import type { PromptTriggerBatch } from "./prompts";
 import type {
   FeedbackRecord,
@@ -54,6 +59,18 @@ import { routineTools } from "./tools";
 
 /** What a run says when the process died under it. */
 export const INTERRUPTED = "The server restarted before this run finished.";
+
+/** What a run says when the host stopped while it waited on work in the background. */
+const INTERRUPTED_BACKGROUND =
+  "The server restarted while this run waited on work running in the background; that work was lost.";
+
+/** What the next run is told, in the handoff, of the background work a restart took. */
+const LOST_BACKGROUND_HANDOFF =
+  "The server restarted while the last run waited on work it left running in the background, " +
+  "so that work was lost before it finished. Run it again if it is still needed.";
+
+/** The longest a run waits for the runtime's own turn after its background work. */
+const BACKGROUND_LIMIT_MS = 60 * 60_000;
 
 /** Why a time that came while Captain was off made no run. */
 function skippedBecause(status: RoutinesStatus): string {
@@ -120,6 +137,8 @@ export interface RunnerOptions {
 interface Active {
   said?: Said;
   handoff?: string;
+  /** The host stopped while the run waited on background work. */
+  parkedAtClose?: boolean;
 }
 
 /** Why a session was stopped from outside, if it was. */
@@ -327,7 +346,12 @@ export class RoutineRunner {
     let sessionId: string | undefined;
     let timedOut = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    /** What is left of the run's time; it does not run while the run waits on background work. */
+    let left = this.#timeoutMs;
+    let armedAt = 0;
     let abort: (() => void) | undefined;
+    /** The wait on background work, while there is one. */
+    let parked: AbortController | undefined;
     const stopped = (): Stopped =>
       this.#closing ? "closing" : timedOut ? "timeout" : undefined;
     try {
@@ -349,13 +373,66 @@ export class RoutineRunner {
       sessionId = handle.id;
       this.#store.setRunSession(run.id, handle.id);
       this.#changed(routine.id);
-      abort = () => handle.abort();
-      this.#aborts.add(abort);
-      timer = setTimeout(() => {
-        timedOut = true;
+      abort = () => {
+        if (parked !== undefined && this.#closing) active.parkedAtClose = true;
         handle.abort();
-      }, this.#timeoutMs);
+        parked?.abort();
+      };
+      this.#aborts.add(abort);
+      const arm = () => {
+        armedAt = Date.now();
+        timer = setTimeout(() => {
+          timedOut = true;
+          handle.abort();
+          parked?.abort();
+        }, left);
+      };
+      const pause = () => {
+        clearTimeout(timer);
+        left = Math.max(0, left - (Date.now() - armedAt));
+      };
+      arm();
       const keepGoing = (): boolean => stopped() === undefined;
+      /**
+       * A turn that ended with nothing said and work in the background: wait for the runtime's
+       * own turn when that work ends, which is the run's next result. The run's clock stops
+       * meanwhile and runs again for that turn.
+       */
+      const afterBackground = async (
+        result: SessionOutcome,
+      ): Promise<{ result: SessionOutcome; waited: Backgrounded["kind"] }> => {
+        let waited: Backgrounded["kind"] = "none";
+        while (
+          active.said === undefined &&
+          stopped() === undefined &&
+          result.status === "completed" &&
+          handle.backgrounded !== undefined
+        ) {
+          const wait = new AbortController();
+          parked = wait;
+          pause();
+          let following = false;
+          let came: Backgrounded;
+          try {
+            came = await handle.backgrounded({
+              limitMs: BACKGROUND_LIMIT_MS,
+              signal: wait.signal,
+              following: () => {
+                following = true;
+                parked = undefined;
+                arm();
+              },
+            });
+          } finally {
+            if (parked === wait) parked = undefined;
+            if (!following) arm();
+          }
+          waited = came.kind;
+          if (came.kind !== "turn") break;
+          result = came.outcome;
+        }
+        return { result, waited };
+      };
       let result = await handle.run(
         runPrompt({
           name: routine.name,
@@ -370,13 +447,17 @@ export class RoutineRunner {
         }),
         keepGoing,
       );
+      const after = await afterBackground(result);
+      result = after.result;
       // Stopped without telling the user anything: asked once more, then it has failed.
       if (
         active.said === undefined &&
         stopped() === undefined &&
         result.status === "completed"
-      )
-        result = await handle.run(nudgePrompt(), keepGoing);
+      ) {
+        result = await handle.run(nudgePrompt(after.waited), keepGoing);
+        result = (await afterBackground(result)).result;
+      }
       outcome = this.#outcomeOf(active, stopped(), result);
     } catch (error) {
       // The session could not be made or run at all. What was already recorded still says how the
@@ -427,6 +508,15 @@ export class RoutineRunner {
     if (active.said !== undefined) return saidOutcome(active);
     const handoff =
       active.handoff === undefined ? {} : { handoff: active.handoff };
+    if (stopped === "closing" && active.parkedAtClose === true)
+      return {
+        status: "failed",
+        error: INTERRUPTED_BACKGROUND,
+        handoff:
+          active.handoff === undefined
+            ? LOST_BACKGROUND_HANDOFF
+            : `${active.handoff}\n\n${LOST_BACKGROUND_HANDOFF}`,
+      };
     if (stopped === "closing")
       return { status: "failed", error: INTERRUPTED, ...handoff };
     if (stopped === "timeout")

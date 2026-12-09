@@ -12,6 +12,7 @@
  * `list()` answers with rows that are either a session or a reason, and never
  * silently omits one.
  */
+import type { RuntimeBackgroundTask } from "@eta/core";
 import type { StorageService } from "@eta/core/storage";
 
 /** What a sidebar needs about a session without opening it. */
@@ -44,6 +45,13 @@ export interface SessionMeta {
   pinned?: boolean | undefined;
   /** Put out of the way without being deleted. */
   archived?: boolean | undefined;
+  /**
+   * The background work the session's runtime runs for the agent, as last told (id, name, start,
+   * state). It lives in the runtime's process: a host that opens the session again finds it lost.
+   */
+  background?: RuntimeBackgroundTask[] | undefined;
+  /** Background work lost with an earlier process, which the agent has not been told of yet. */
+  backgroundLost?: RuntimeBackgroundTask[] | undefined;
 }
 
 /** A session the store can open: its metadata and the journal it writes to. */
