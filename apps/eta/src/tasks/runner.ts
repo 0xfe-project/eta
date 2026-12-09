@@ -5,6 +5,7 @@ import type {
   MessageView,
   PromptImage,
   RunFailureView,
+  RunOutcome,
   TaskActivityView,
   TaskActor,
   TaskQueueReason,
@@ -59,7 +60,7 @@ import type {
   AttachmentStore,
 } from "../conversations/attachments";
 import type { RunHooks, RunInfo } from "../conversations/engine";
-import type { SessionHandle } from "../conversations/places";
+import type { Backgrounded, SessionHandle } from "../conversations/places";
 import type { ConversationStore } from "../conversations/store";
 import type { Timeline } from "../conversations/timeline";
 import type { MachineRecord, MachineStore } from "../machines/store";
@@ -189,6 +190,11 @@ interface Live {
   agentId?: string | undefined;
   /** Whether a turn of the session is in flight, which a comment can join. */
   inFlight: boolean;
+  /**
+   * The run is waiting on work its runtime runs in the background, no turn in flight: what is
+   * said to it, or a stop, ends the wait.
+   */
+  parked?: AbortController | undefined;
   /** Comments that arrived when no turn was in flight; they go in with the next. */
   pending: Said[];
   /** The steers handed to the turn in flight, one after another, so they arrive in order. */
@@ -238,6 +244,19 @@ Evidence guides the user's review; publishing an artifact is not a prerequisite 
 const NUDGE =
   "You stopped without calling finish_task. If the task is done, or you cannot go on without " +
   "the user, call finish_task now with a summary of where it stands; otherwise carry on.";
+
+/** The nudge after waiting on work the runtime ran in the background, and no turn came of it. */
+const NUDGE_BACKGROUND =
+  "You stopped without calling finish_task, and the work you left running in the background " +
+  "has not brought you back. Check on it: if the task is done, or you cannot go on without the " +
+  "user, call finish_task now with a summary of where it stands; otherwise carry on.";
+
+/**
+ * How long a run whose turn ended with work in the background waits for the runtime's own turn
+ * when that work ends. Generous, for a long build; a bound all the same, so a notification that
+ * never comes cannot hold the task's slot for ever.
+ */
+const BACKGROUND_LIMIT_MS = 60 * 60_000;
 
 /**
  * How many comments wait for a run that has not started. A comment is a turn of the task, not a
@@ -358,6 +377,7 @@ export class TaskRunner implements TaskRuns {
     for (const live of this.#live.values()) {
       live.stopped = "closing";
       live.handle?.abort();
+      live.parked?.abort();
     }
     await Promise.allSettled([...this.#work]);
   }
@@ -623,6 +643,7 @@ export class TaskRunner implements TaskRuns {
         });
       } else {
         live.pending.push(said);
+        live.parked?.abort();
       }
       return;
     }
@@ -1199,6 +1220,7 @@ export class TaskRunner implements TaskRuns {
     }
     live.stopped ??= "interrupt";
     if (live.inFlight) live.handle?.abort();
+    live.parked?.abort();
   }
 
   /**
@@ -1489,17 +1511,24 @@ export class TaskRunner implements TaskRuns {
       images = said.images;
     }
 
+    /** A turn the runtime opened itself while the run waited on its background work. */
+    let woken: RunOutcome | undefined;
     for (;;) {
       if (live.stopped !== undefined)
         return { ended: { status: "interrupted" }, info };
-      live.inFlight = true;
-      const stopActivity = this.#watchActivity(run.id, handle);
-      let result;
-      try {
-        result = await handle.run(prompt, () => !this.#closing, images);
-      } finally {
-        stopActivity();
-        live.inFlight = false;
+      let result: RunOutcome;
+      if (woken !== undefined) {
+        result = woken;
+        woken = undefined;
+      } else {
+        live.inFlight = true;
+        const stopActivity = this.#watchActivity(run.id, handle);
+        try {
+          result = await handle.run(prompt, () => !this.#closing, images);
+        } finally {
+          stopActivity();
+          live.inFlight = false;
+        }
       }
       // A steer still being put together lands in `pending` now, for the next turn.
       await live.steering;
@@ -1549,11 +1578,28 @@ export class TaskRunner implements TaskRuns {
         return { ended: { status: "completed" }, info };
       }
       if (live.reported) return { ended: { status: "completed" }, info };
+      // The turn ended with work left running in the background (a long build): the run is not
+      // over. The runtime opens a turn of its own when that work ends, and that turn is this run's.
+      const waited = await this.#background(run.id, handle, live);
+      if (waited.kind === "turn") {
+        woken = waited.outcome;
+        continue;
+      }
+      if (live.stopped !== undefined)
+        return { ended: { status: "interrupted" }, info };
+      if (live.pending.length > 0) {
+        ({ text: prompt, images } = await this.#told(
+          task.id,
+          live.pending.splice(0),
+          live,
+        ));
+        continue;
+      }
       const current = runs.get(run.id);
       if (current?.nudged !== true) {
         runs.nudged(run.id);
         board.runEvent(task.id, { kind: "run_nudged", runId: run.id });
-        prompt = NUDGE;
+        prompt = waited.kind === "quiet" ? NUDGE_BACKGROUND : NUDGE;
         images = undefined;
         continue;
       }
@@ -1564,6 +1610,40 @@ export class TaskRunner implements TaskRuns {
         },
         info,
       };
+    }
+  }
+
+  /**
+   * Wait while the run's runtime still runs work in the background: until it opens its own turn
+   * on that work's end, the work ends without one, the limit passes, or somebody says something
+   * to the run or stops it. The runtime's turn is in flight like one of the run's own meanwhile:
+   * a comment steers it and a stop aborts it.
+   */
+  async #background(
+    runId: string,
+    handle: SessionHandle,
+    live: Live,
+  ): Promise<Backgrounded> {
+    if (handle.backgrounded === undefined) return { kind: "none" };
+    const parked = new AbortController();
+    live.parked = parked;
+    let stopActivity: (() => void) | undefined;
+    try {
+      return await handle.backgrounded({
+        limitMs: BACKGROUND_LIMIT_MS,
+        signal: parked.signal,
+        following: () => {
+          live.parked = undefined;
+          live.inFlight = true;
+          stopActivity = this.#watchActivity(runId, handle);
+        },
+      });
+    } finally {
+      stopActivity?.();
+      live.inFlight = false;
+      if (live.parked === parked) live.parked = undefined;
+      // A steer still being put together lands in `pending` now, for the next turn.
+      await live.steering;
     }
   }
 

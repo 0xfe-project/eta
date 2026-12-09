@@ -88,6 +88,11 @@ export function registerSessionTools(
 export interface ManagedSession {
   meta: SessionMeta;
   session: OpenSession;
+  /**
+   * How many tasks the session's runtime still runs in the background for the agent; absent on a
+   * session whose runtime cannot say (eta's own loop among them). `SessionRuntime.background`.
+   */
+  background?: () => number;
 }
 
 export interface SessionManagerOptions {
@@ -775,7 +780,12 @@ export class SessionManager {
       session.pump.start();
       tools.names = hostTools.map((tool) => tool.name);
       wake = (wanted) => wakeRun(session, wanted);
-      const managed: ManagedSession = { meta, session };
+      const background = runtime.background;
+      const managed: ManagedSession = {
+        meta,
+        session,
+        ...(background === undefined ? {} : { background }),
+      };
       this.open.set(meta.id, managed);
       this.runtimeOf.set(meta.id, runtime);
       this.startSweep();

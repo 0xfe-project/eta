@@ -149,22 +149,30 @@ export async function runAndWait(
       keepGoing()
     )
       result = await runner.run();
-    const said = heard.said();
-    return {
-      status: result.status,
-      ...(result.status === "failed"
-        ? {
-            error: result.error ?? "The run failed.",
-            ...(said.failure === undefined ? {} : { failure: said.failure }),
-          }
-        : {}),
-      text: said.text,
-      thinking: said.thinking,
-      ...(said.activity.length === 0 ? {} : { activity: said.activity }),
-      ...(said.process.length === 0 ? {} : { process: said.process }),
-      ...(said.usage === undefined ? {} : { usage: said.usage }),
-    };
+    return outcomeOf(result.status, result.error, heard.said());
   } finally {
     heard.stop();
   }
+}
+
+/** A run's outcome: how it ended, and what the session said in it (`listen`). */
+export function outcomeOf(
+  status: RunOutcome["status"],
+  error: string | undefined,
+  said: ReturnType<ReturnType<typeof listen>["said"]>,
+): RunOutcome {
+  return {
+    status,
+    ...(status === "failed"
+      ? {
+          error: error ?? "The run failed.",
+          ...(said.failure === undefined ? {} : { failure: said.failure }),
+        }
+      : {}),
+    text: said.text,
+    thinking: said.thinking,
+    ...(said.activity.length === 0 ? {} : { activity: said.activity }),
+    ...(said.process.length === 0 ? {} : { process: said.process }),
+    ...(said.usage === undefined ? {} : { usage: said.usage }),
+  };
 }

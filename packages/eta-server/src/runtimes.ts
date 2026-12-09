@@ -89,6 +89,12 @@ export interface SessionRuntime {
    */
   residency?: () => RuntimeResidency;
   /**
+   * How many tasks the runtime still runs in the background for the agent (a backgrounded build, a
+   * subagent), leaving out its own housekeeping. The runtime opens a turn of its own when one
+   * ends (`wake`), so a session with any is not done yet even though its turn ended.
+   */
+  background?: () => number;
+  /**
    * Let the runtime's process go while the session is idle, keeping the conversation: the next run
    * resumes it, as after a restart. Answers `false`, and keeps the process, while anything is under
    * way (a run, a compaction, a background task) or where the runtime could not pick the
