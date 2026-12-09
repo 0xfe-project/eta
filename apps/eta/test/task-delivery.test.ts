@@ -62,6 +62,15 @@ describe("what a worktree has not delivered", () => {
     expect(note).not.toContain("no remote has");
   });
 
+  it("leaves eta's own project memory out", async () => {
+    const repo = await clone();
+    await sh(`mkdir -p ${shellQuote(join(repo, ".eta"))}`);
+    await writeFile(join(repo, ".eta", "MEMORY.md"), "# eta memory");
+    const found = await undelivered(transport, repo);
+    expect(found).toMatchObject({ changes: 0, unpushed: 0 });
+    expect(undeliveredNote(found!, repo)).toBeUndefined();
+  });
+
   it("notes commits that no remote has", async () => {
     const repo = await clone();
     await sh(`cd ${shellQuote(repo)} && ${GIT} commit -q --allow-empty -m one`);

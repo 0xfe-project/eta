@@ -112,9 +112,12 @@ export async function undelivered(
       result.stdout.split("\n");
     const count = Number(unpushed.trim());
     if (!Number.isInteger(count)) return null;
+    // eta's own project memory (`.eta/MEMORY.md`, which the harness writes where the session
+    // works) is not the work.
     const changed = status
       .filter((line) => line.trim() !== "")
-      .map((line) => line.slice(3));
+      .map((line) => line.slice(3))
+      .filter((file) => !file.replace(/"/g, "").split("/").includes(".eta"));
     return {
       branch: branch.trim() === "" ? null : branch.trim(),
       changes: changed.length,
