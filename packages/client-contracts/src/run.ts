@@ -201,6 +201,22 @@ export function runBlocks(
 }
 
 /**
+ * The blocks a reply that is still going draws from its member's session. A queued reply has no
+ * run yet: the host names where its run starts (`data.runFrom`) only once it goes to work, and
+ * until then the session's newest messages, the last user message among them, are the last run's,
+ * so it draws nothing. Once it works, its blocks are the ones after `runFrom` (`runBlocks`).
+ */
+export function replyRunBlocks(
+  reply: { status: string; data: Record<string, unknown> },
+  rows: readonly ViewMessageRow[],
+  streaming: AgentMessage | undefined,
+): RunBlock[] {
+  const runFrom = runFromOf(reply.data);
+  if (reply.status === "queued" && runFrom === undefined) return [];
+  return runBlocks(rows, streaming, runFrom);
+}
+
+/**
  * Where the run in flight starts among its session's rows: after `runFrom`, or, when the row names
  * no place, after the last user message.
  */
