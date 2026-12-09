@@ -8,6 +8,11 @@
  * 64-bit one: there is no other Windows build.
  */
 import type { FFIFunction, Library, Pointer } from "bun:ffi";
+import { Buffer } from "node:buffer";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import process from "node:process";
 import {
   ptr as addressOf,
   cc,
@@ -16,11 +21,6 @@ import {
   read,
   toArrayBuffer,
 } from "bun:ffi";
-import { Buffer } from "node:buffer";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import process from "node:process";
 
 const { i32, ptr, u32 } = FFIType;
 

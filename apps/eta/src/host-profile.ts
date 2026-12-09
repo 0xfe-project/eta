@@ -1,4 +1,3 @@
-import { constants, Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
@@ -22,6 +21,7 @@ import {
 } from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
+import { constants, Database } from "bun:sqlite";
 import { defaultDataDir } from "./data-dir";
 import { databasePath } from "./db";
 

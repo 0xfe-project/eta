@@ -151,7 +151,11 @@ const hostTool = (name: string): KernelTool =>
 
 const platformFor = (meta: { id: string; cwd: string }) => ({
   cwd: meta.cwd,
-  home: "/home/lemon",
+  configDir: "/home/lemon/.eta",
+  personaDirs: [
+    `${meta.cwd}/.eta/persona`,
+    "/home/lemon/.eta/persona",
+  ] as const,
   configPath: "/home/lemon/.eta/config.json",
   sessionDir: `/home/lemon/.eta/sessions/${meta.id}`,
   memoryTarget: `${meta.cwd}/.eta/MEMORY.md`,

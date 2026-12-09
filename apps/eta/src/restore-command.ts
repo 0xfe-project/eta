@@ -1,8 +1,8 @@
 /* eslint-disable no-console -- a command line */
 import type { DatabaseMark } from "./database-mark";
 /** `eta-host restore`: list the database's backups and the reset archives, and put one back. */
-import { Database } from "bun:sqlite";
 import { parseArgs } from "node:util";
+import { Database } from "bun:sqlite";
 import { listBackups, restoreBackup } from "./backups";
 import { parseFailure } from "./cli";
 import { holdsMore, markOf, stampPutBack } from "./database-mark";

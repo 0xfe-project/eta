@@ -4,12 +4,12 @@
  * a temp home; the project's path is whatever the test's `projectDirectory` resolves.
  */
 import type { McpFileScope } from "@eta/client-contracts";
-import { Database } from "bun:sqlite";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpHost } from "@eta/daemon";
 import { McpFileError } from "@eta/mcp";
+import { Database } from "bun:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { McpService } from "../src/mcp/service";
 import { loadSecretKey } from "../src/secret";
