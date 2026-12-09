@@ -291,8 +291,14 @@ export class OarDelegate implements RunDelegate {
   /** Stops waiting for the compaction in flight. */
   #compactWait: AbortController | undefined;
   #disposed = false;
-  /** The runtime's tasks still running (a background shell, a subagent): they live in its process. */
-  readonly #tasks = new Set<string>();
+  /**
+   * The runtime's tasks still running (a background shell, a subagent): they live in its process.
+   * Each says whether it runs in the background, and whether it is the runtime's own housekeeping.
+   */
+  readonly #tasks = new Map<
+    string,
+    { background: boolean; ambient: boolean }
+  >();
   /** The release in flight: an open waits for the old process to be gone. */
   #releasing: Promise<void> | undefined;
   /** When this session last did something: a run, a compaction, a runtime event. */
@@ -487,16 +493,37 @@ export class OarDelegate implements RunDelegate {
 
   /** Which of the runtime's tasks are running: a release would end them. */
   #track(event: Event): void {
-    if (event.kind === "task_started") this.#tasks.add(event.taskId);
+    if (event.kind === "task_started")
+      this.#tasks.set(event.taskId, {
+        background: event.background === true,
+        ambient: event.ambient === true,
+      });
     else if (event.kind === "task_ended") this.#tasks.delete(event.taskId);
-    else if (
-      event.kind === "task_updated" &&
-      event.status !== undefined &&
-      event.status !== "running" &&
-      event.status !== "pending" &&
-      event.status !== "paused"
-    )
-      this.#tasks.delete(event.taskId);
+    else if (event.kind === "task_updated") {
+      if (
+        event.status !== undefined &&
+        event.status !== "running" &&
+        event.status !== "pending" &&
+        event.status !== "paused"
+      )
+        this.#tasks.delete(event.taskId);
+      else if (event.background !== undefined) {
+        // A command moved to the background while it ran (Claude Code's ctrl+b).
+        const task = this.#tasks.get(event.taskId);
+        if (task !== undefined) task.background = event.background;
+      }
+    }
+  }
+
+  /**
+   * How many tasks the runtime runs in the background for the agent, not for itself: work that
+   * outlives the turn that started it, and whose end the runtime answers with a turn of its own.
+   */
+  background(): number {
+    let count = 0;
+    for (const task of this.#tasks.values())
+      if (task.background && !task.ambient) count += 1;
+    return count;
   }
 
   /** Whether a runtime process is up for this session, and when the session last did anything. */

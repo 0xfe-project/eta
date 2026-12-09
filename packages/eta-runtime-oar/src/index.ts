@@ -76,6 +76,7 @@ export function createOarRuntimes(
         compact: async (config) => await delegate.compact(config),
         manualCompaction: () => delegate.manualCompaction(),
         residency: () => delegate.residency(),
+        background: () => delegate.background(),
         release: async () => await delegate.release(),
         dispose: async () => await delegate.dispose(),
       };
