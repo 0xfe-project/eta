@@ -71,9 +71,12 @@ const statusShapes: Record<BoardTaskStatus, string> = {
 export function taskNeedsAttention(task: BoardTaskView): boolean {
   return (
     !task.archivedAt &&
+    // Blocked waits on the user either way: a task it waited for was cancelled, or its executor
+    // said it cannot go on without them. A parent's status is its subtasks'.
     ((task.status === "in_review" && !task.subtasks?.total) ||
       (task.status === "blocked" &&
-        !!task.waitingOn?.some((edge) => edge.state === "cancelled")))
+        (!task.subtasks?.total ||
+          !!task.waitingOn?.some((edge) => edge.state === "cancelled"))))
   );
 }
 

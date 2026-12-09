@@ -5,6 +5,7 @@ import type {
   RoutineSchedule,
   RoutineTrigger,
 } from "@eta/client-contracts";
+import type { JSX } from "nsh";
 import { keymap, signal, View } from "nsh";
 import {
   Button,
@@ -111,6 +112,8 @@ function SheetQuestion(props: {
   wide?: boolean;
   /** Number keys pick an option and mod+enter sends, while it is shown. */
   keys?: boolean;
+  /** Where it was asked, under the agent's own reason: the Pending page's detail column. */
+  source?: JSX.Element;
 }) {
   const host = useHost();
   const c = colors();
@@ -215,6 +218,7 @@ function SheetQuestion(props: {
               </Label>
             )}
           </If>
+          {props.source}
           <View
             style={
               props.sheet
@@ -662,6 +666,7 @@ export function Question(props: {
   sheet?: boolean;
   wide?: boolean;
   keys?: boolean;
+  source?: JSX.Element;
 }) {
   return (
     <If when={props.sheet} else={<QuestionCard item={props.item} />}>

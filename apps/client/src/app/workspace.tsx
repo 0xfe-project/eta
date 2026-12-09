@@ -146,6 +146,8 @@ export function Workspace(props: {
             : 1040
           : undefined;
   const routineId = signal("");
+  /** The run Routines opens its report at, from a link to it (Pending's "Open run"). */
+  const routineRun = signal("");
   const task = signal("");
   const phone = () => props.layout === "phone";
   // On a phone a page pushed in (a conversation over the chat list, a task, Settings) comes in
@@ -475,8 +477,9 @@ export function Workspace(props: {
     pendingFocus.set(focus ?? "");
     navigate("pending");
   }
-  function showRoutine(id?: string) {
+  function showRoutine(id?: string, run?: string) {
     routineId.set(id ?? "");
+    routineRun.set(run ?? "");
     navigate("routines");
     step("end");
   }
@@ -789,6 +792,7 @@ export function Workspace(props: {
               onPlugins={() => navigate("plugins")}
               onPluginSettings={() => showSettings("Plugins")}
               initialId={routineId()}
+              initialRun={routineRun()}
               layout={props.layout}
               onBack={
                 phone()
@@ -838,6 +842,7 @@ export function Workspace(props: {
               onTask={openTask}
               onRoutines={showRoutine}
               onConversation={open}
+              onMessage={openMessage}
             />
           </If>
           <If when={page() === "more"}>

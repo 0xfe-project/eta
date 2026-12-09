@@ -614,16 +614,52 @@ export const chatMessages = {
     "这一类没有待处理的事",
   ],
   pendingKeysQuestion: [
-    "↑↓ move · 1–9 pick · {{send}} send",
-    "↑↓ 切换 · 数字键选择 · {{send}} 提交",
+    "↑↓ move · ⏎ open · 1–9 pick · {{send}} send",
+    "↑↓ 切换 · ⏎ 打开 · 数字键选择 · {{send}} 提交",
   ],
   pendingKeysProposal: [
-    "↑↓ move · {{send}} approve",
-    "↑↓ 切换 · {{send}} 批准",
+    "↑↓ move · ⏎ open · {{send}} approve",
+    "↑↓ 切换 · ⏎ 打开 · {{send}} 批准",
   ],
-  pendingKeysTask: ["↑↓ move · {{send}} accept", "↑↓ 切换 · {{send}} 验收通过"],
-  pendingKeysOpen: ["↑↓ move · {{send}} open", "↑↓ 切换 · {{send}} 打开"],
+  pendingKeysTask: [
+    "↑↓ move · ⏎ open · {{send}} accept, or send back what you typed",
+    "↑↓ 切换 · ⏎ 打开 · {{send}} 验收通过，写了反馈则退回",
+  ],
+  pendingKeysReply: [
+    "↑↓ move · ⏎ open · {{send}} reply",
+    "↑↓ 切换 · ⏎ 打开 · {{send}} 回复",
+  ],
+  pendingKeysBlocked: ["↑↓ move · ⏎ open", "↑↓ 切换 · ⏎ 打开"],
+  pendingKeysRoutine: [
+    "↑↓ move · ⏎ open · {{send}} mark as seen",
+    "↑↓ 切换 · ⏎ 打开 · {{send}} 知道了",
+  ],
   pendingOpenTask: ["Open task", "打开任务"],
+  pendingOpenRun: ["Open run", "打开这次运行"],
+  pendingOpenInConversation: ["Open in conversation", "在对话中打开"],
+  pendingFromConversation: ["In the conversation", "对话中的上下文"],
+  pendingSummaryFrom: [
+    "{{executor}}'s summary · {{when}}",
+    "{{executor}} 的总结 · {{when}}",
+  ],
+  pendingRecentComments: ["Recent comments", "最近的评论"],
+  pendingPullRequest: ["Pull request #{{number}}", "Pull request #{{number}}"],
+  pendingSendBackPlaceholder: [
+    "What should {{executor}} change? Sending it back, it carries on where it stopped.",
+    "需要 {{executor}} 改什么？退回后它会从停下的地方继续。",
+  ],
+  pendingReplyTo: ["Reply to {{executor}}", "回复 {{executor}}"],
+  pendingReplyPlaceholder: [
+    "Answer {{executor}}; your reply wakes the task.",
+    "回答 {{executor}}，回复后任务会继续。",
+  ],
+  pendingReply: ["Reply", "回复"],
+  pendingDecideOnTask: ["Decide on the task page", "到任务页决定"],
+  pendingRunFailed: ["The run failed", "运行失败"],
+  pendingTaskStuck: [
+    "{{executor}} cannot go on without you.",
+    "{{executor}} 需要你才能继续。",
+  ],
   pendingMarkSeen: ["Mark as seen", "知道了"],
   pendingTaskWaiting: [
     "{{executor}} finished; it waits for you to check it.",
