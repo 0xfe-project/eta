@@ -13,13 +13,13 @@ export class ProviderSearchError extends Error {
   }
 }
 
-export interface ProviderSearchRequest {
+interface ProviderSearchRequest {
   query: string;
   limit: number;
   signal?: AbortSignal | undefined;
 }
 
-export interface ProviderSearchResult {
+interface ProviderSearchResult {
   title: string | undefined;
   url: string;
   description: string | undefined;
