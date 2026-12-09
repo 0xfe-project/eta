@@ -1101,6 +1101,61 @@ export class Engine {
   }
 
   /**
+   * A message the host writes in an agent's name from outside the conversation (a task's result),
+   * naming `mentions` and waking `wake` of them: each woken member answers it in the conversation,
+   * in its own session there, told everything it has not seen yet. It is its own root, so what the
+   * woken members mention among themselves has a wake budget of its own. Members who left are not
+   * woken. Returns the row and whom it woke.
+   */
+  postFrom(input: {
+    conversationId: string;
+    agentId: string;
+    text: string;
+    mentions: readonly string[];
+    wake: readonly string[];
+    data: Record<string, unknown>;
+    /** Merged into `data` only when the row woke someone (what a wake budget counts). */
+    wokeData?: Record<string, unknown> | undefined;
+  }): { message: MessageView; woke: string[] } {
+    const members = new Set(
+      this.#conversations
+        .participants(input.conversationId)
+        .map((participant) => participant.agentId),
+    );
+    const woke = [...new Set(input.wake)].filter(
+      (id) => id !== input.agentId && members.has(id),
+    );
+    const replies: MessageView[] = [];
+    let message!: MessageView;
+    this.#db.transaction(() => {
+      const id = crypto.randomUUID();
+      message = this.#timeline.append({
+        id,
+        conversationId: input.conversationId,
+        kind: "message",
+        author: "agent",
+        agentId: input.agentId,
+        text: input.text,
+        mentions: input.mentions,
+        rootMessageId: id,
+        data: {
+          ...input.data,
+          ...(woke.length > 0 ? input.wokeData : {}),
+          woke,
+        },
+      });
+      for (const agentId of woke)
+        replies.push(
+          this.#timeline.queueReply(input.conversationId, agentId, message),
+        );
+    })();
+    for (const reply of replies)
+      this.#schedule(input.conversationId, reply.agentId!, reply.id);
+    this.#changed([input.conversationId]);
+    return { message, woke };
+  }
+
+  /**
    * A file an agent hands to the user (`send_file`): written into the conversation as a message of
    * the agent's, with the file as its attachment, and passed on to the chat the turn came from when
    * there is one. Throws a sentence for the agent when the file cannot be sent. Only files on this

@@ -1,12 +1,20 @@
 /**
- * With "react to results" on, a task's result wakes the agent that made it, once, to review it.
- * Off (the default), or for a task the user made or one its maker executes itself, the
- * result is only posted. Every test is a real host with
- * scripted models: Bea executes and finishes, Ada made the task.
+ * A finished task comes back to its group (#1079). The result the executor posts in the linked
+ * group @-mentions the agent that made the task (with "react to results" on) and whoever
+ * `finish_task`'s `notify` names; each wakes in the group's conversation, with the group's history,
+ * and not in a session of its own on the task. A task wakes its group at most three times until the
+ * user writes again, in the group or on the task; past that the result is posted, wakes nobody,
+ * and a notice says so.
+ *
+ * Every test is a real host with scripted models: Bea executes and finishes, Ada made the task,
+ * Cy is another member, Dee is an agent outside the group.
  */
-import type { BoardTaskDetail, TaskBoardSettings } from "@eta/client-contracts";
+import type {
+  BoardTaskDetail,
+  MessageView,
+  TaskBoardSettings,
+} from "@eta/client-contracts";
 import type { Request } from "./support/models";
-import type { World } from "./support/world";
 import { describe, expect, it } from "vitest";
 import { until } from "./support/client";
 import { call, say, scriptedModels } from "./support/models";
@@ -22,25 +30,42 @@ async function room(
     react?: boolean;
     by?: "maker" | "self" | "user";
     status?: "in_review" | "blocked";
+    notify?: string[];
+    /** Done in the group before the task is made. */
+    before?: (
+      w: Awaited<ReturnType<typeof world>>,
+      ids: { cy: string },
+      groupId: string,
+    ) => Promise<void>;
   } = {},
 ) {
+  const finish: { notify?: string[] } = { notify: options.notify };
   const { models, requests } = scriptedModels((request) => {
-    if (!onTask(request)) return say("ok");
-    if (request.agent === "Ada") return say("looks fine");
-    if (request.lastRole === "toolResult") return say("ok");
+    if (!onTask(request)) return say(`${request.agent ?? "someone"}: noted`);
+    if (request.agent !== "Bea") return say("looks fine");
+    if (request.lastRole === "toolResult") {
+      // A refused notify is tried again without it, as an agent would.
+      if (/not a member/.test(request.last))
+        return call("finish_task", { summary: "Painted it teal." });
+      return say("ok");
+    }
     return call("finish_task", {
       summary: "Painted it teal.",
       status: options.status ?? "in_review",
+      ...(finish.notify === undefined ? {} : { notify: finish.notify }),
     });
   });
   const w = await world({ models });
   const ada = await w.agent("Ada");
   const bea = await w.agent("Bea");
+  const cy = await w.agent("Cy");
+  const dee = await w.agent("Dee");
   const project = await w.project();
-  const group = await w.group(project.id, [ada.id, bea.id], "ui");
+  const group = await w.group(project.id, [ada.id, bea.id, cy.id], "ui");
   await w.watch(group.id);
   if (options.react === true)
     await w.client.call("tasks", "setSettings", { reactToResults: true });
+  await options.before?.(w, { cy: cy.id }, group.id);
   const add = (by: "maker" | "self" | "user"): BoardTaskDetail => {
     const base = {
       title: "Paint it",
@@ -70,90 +95,273 @@ async function room(
           { kind: "agent", agentId: by === "self" ? bea.id : ada.id },
         );
   };
-  return { w, task: add(options.by ?? "maker"), requests, add };
+  return {
+    w,
+    ids: { ada: ada.id, bea: bea.id, cy: cy.id, dee: dee.id },
+    group,
+    finish,
+    task: add(options.by ?? "maker"),
+    requests,
+    add,
+  };
 }
 
-const finished = async (r: { w: World; task: BoardTaskDetail }) => {
-  await until(
-    () => r.w.host.product.board.detail(r.task.id)?.status !== "todo",
-  );
+type Room = Awaited<ReturnType<typeof room>>;
+
+/** Every run of the task has ended, and so has every reply in the group. */
+const settled = async (r: Room, task: BoardTaskDetail = r.task) => {
+  await until(() => {
+    const detail = r.w.host.product.board.detail(task.id);
+    return (
+      detail !== undefined &&
+      detail.status !== "todo" &&
+      detail.status !== "in_progress" &&
+      detail.runs.every(
+        (run) => run.status !== "queued" && run.status !== "running",
+      )
+    );
+  });
   await quiet();
+  await until(() =>
+    r.w
+      .rows(r.group.id)
+      .every((row) => !["queued", "working"].includes(row.status)),
+  );
 };
 
-const adaRuns = (r: { requests: Request[] }) =>
-  r.requests.filter((request) => request.agent === "Ada" && onTask(request));
+/** The requests an agent made in the group's conversation, and on the task. */
+const inGroup = (r: Room, agent: string) =>
+  r.requests.filter((request) => request.agent === agent && !onTask(request));
+const onTheTask = (r: Room, agent: string) =>
+  r.requests.filter((request) => request.agent === agent && onTask(request));
 
-/** Every comment the system left on the task's timeline, whatever it says. */
-const wakeComments = (r: { w: World; task: BoardTaskDetail }): string[] =>
-  r.w.host.product.board
-    .activity(r.task.id)
-    .filter(
-      (entry) => entry.kind === "comment" && entry.actor.kind === "system",
-    )
-    .map((entry) => entry.body ?? "");
+const results = (r: Room): MessageView[] =>
+  r.w.rows(r.group.id).filter((row) => row.data.event === "task_result");
 
-const runsOn = (r: { requests: Request[] }, agent: string) =>
-  r.requests.filter((request) => request.agent === agent && onTask(request))
-    .length;
+const repliesTo = (r: Room, row: MessageView): MessageView[] =>
+  r.w.rows(r.group.id).filter((reply) => reply.replyToId === row.id);
+
+const notices = (r: Room): MessageView[] =>
+  r.w.rows(r.group.id).filter((row) => row.data.event === "task_wake_budget");
 
 describe("a finished task and the agent that made it", () => {
-  it("wakes the maker once, who reads the result, and its reply wakes nobody", async () => {
-    const r = await room({ react: true });
-    await until(() => adaRuns(r).length > 0);
-    await finished(r);
-    expect(adaRuns(r)).toHaveLength(1);
-    expect(adaRuns(r)[0]).toMatchObject({ agent: "Ada" });
-    expect(JSON.stringify(adaRuns(r)[0])).toContain("Painted it teal.");
-    // The wake is Ada's one run; it leaves no system comment on the timeline.
-    expect(wakeComments(r)).toEqual([]);
+  it("wakes the maker in the group, with the group's history, and not on the task", async () => {
+    const r = await room({
+      react: true,
+      // Said in the group to Cy before the task was made: Ada has not been told it yet.
+      before: async (w, ids, groupId) => {
+        const sent = await w.send(groupId, "We agreed on teal, not blue.", {
+          mentions: [ids.cy],
+        });
+        await w.settled(groupId, sent.replies[0]!.id);
+      },
+    });
+    await until(() => inGroup(r, "Ada").length > 0);
+    await settled(r);
+
+    const [result] = results(r);
+    expect(results(r)).toHaveLength(1);
+    expect(result).toMatchObject({
+      author: "agent",
+      agentId: r.ids.bea,
+      mentions: [r.ids.ada],
+      data: { taskId: r.task.id, woke: [r.ids.ada], taskWake: r.task.id },
+    });
+    expect(result!.text).toContain("Painted it teal.");
+    expect(result!.text).toMatch(/@Ada$/);
+
+    // Ada answered the result in the group, in her group session, told what she had missed there.
+    expect(inGroup(r, "Ada")).toHaveLength(1);
+    const told = inGroup(r, "Ada")[0]!.last;
+    expect(told).toContain("[conversation: ui]");
+    expect(told).toContain("We agreed on teal, not blue.");
+    expect(told).toContain("Painted it teal.");
+    expect(told).toContain("get_task");
+    expect(repliesTo(r, result!).map((reply) => reply.agentId)).toEqual([
+      r.ids.ada,
+    ]);
+    // No session of her own on the task, and no system comment there.
+    expect(onTheTask(r, "Ada")).toHaveLength(0);
+    expect(
+      r.w.host.product.board
+        .activity(r.task.id)
+        .filter(
+          (entry) => entry.kind === "comment" && entry.actor.kind === "system",
+        ),
+    ).toEqual([]);
     expect(r.w.host.product.board.detail(r.task.id)?.status).toBe("in_review");
-    // Ada's reply wakes nobody: not Bea, not Ada again.
-    const bea = runsOn(r, "Bea");
-    await quiet();
-    expect(runsOn(r, "Bea")).toBe(bea);
-    expect(runsOn(r, "Ada")).toBe(1);
+    // Ada's reply wakes nobody: not Bea, not Cy, not Ada again.
+    expect(
+      onTheTask(r, "Bea").filter((q) => q.lastRole !== "toolResult"),
+    ).toHaveLength(1);
+    expect(inGroup(r, "Cy")).toHaveLength(1);
   });
 
   it("wakes the maker for a blocked result too", async () => {
     const r = await room({ react: true, status: "blocked" });
-    await until(() => adaRuns(r).length > 0);
-    await finished(r);
-    expect(adaRuns(r)).toHaveLength(1);
-    expect(JSON.stringify(adaRuns(r)[0])).toContain("blocked");
+    await settled(r);
+    expect(inGroup(r, "Ada")).toHaveLength(1);
+    expect(r.w.host.product.board.detail(r.task.id)?.status).toBe("blocked");
   });
 
-  it("does nothing while the setting is off, which is the default", async () => {
+  it("posts the result mentioning nobody while the setting is off, which is the default", async () => {
     const r = await room();
-    await finished(r);
-    expect(adaRuns(r)).toHaveLength(0);
-    expect(wakeComments(r)).toEqual([]);
+    await settled(r);
+    expect(results(r)).toHaveLength(1);
+    expect(results(r)[0]).toMatchObject({ mentions: [], data: { woke: [] } });
+    expect(results(r)[0]!.data.taskWake).toBeUndefined();
+    expect(inGroup(r, "Ada")).toHaveLength(0);
   });
 
   it("leaves a task its executor made itself, and the user's task, alone", async () => {
     for (const by of ["self", "user"] as const) {
       const r = await room({ react: true, by });
-      await finished(r);
-      expect(adaRuns(r)).toHaveLength(0);
-      expect(wakeComments(r)).toEqual([]);
+      await settled(r);
+      expect(results(r)[0]?.mentions).toEqual([]);
+      expect(inGroup(r, "Ada")).toHaveLength(0);
+      expect(onTheTask(r, "Ada")).toHaveLength(0);
     }
   });
 
   it("takes the setting at the next finish_task, without a restart", async () => {
     const off = await room();
-    await finished(off);
-    expect(adaRuns(off)).toHaveLength(0);
+    await settled(off);
+    expect(inGroup(off, "Ada")).toHaveLength(0);
     const saved = (await off.w.client.call("tasks", "setSettings", {
       reactToResults: true,
     })) as { settings: TaskBoardSettings };
     expect(saved.settings.reactToResults).toBe(true);
     // The next task to finish wakes its maker; nothing was restarted.
     const again = off.add("maker");
-    await until(() => adaRuns(off).length > 0);
-    await until(
-      () => off.w.host.product.board.detail(again.id)?.status !== "todo",
-    );
+    await settled(off, again);
+    expect(inGroup(off, "Ada")).toHaveLength(1);
     await expect(
       off.w.client.call("tasks", "setSettings", { reactToResults: "yes" }),
     ).rejects.toThrow(/reactToResults/);
+  });
+});
+
+describe("finish_task's notify", () => {
+  it("@-mentions and wakes the members it names, in the one result message", async () => {
+    const r = await room({ react: true, notify: ["Cy", "@ada"] });
+    await settled(r);
+    expect(results(r)).toHaveLength(1);
+    const [result] = results(r);
+    expect(result!.mentions).toEqual([r.ids.ada, r.ids.cy]);
+    expect(result!.data.woke).toEqual([r.ids.ada, r.ids.cy]);
+    expect(result!.text).toMatch(/@Ada @Cy$/);
+    expect(inGroup(r, "Ada")).toHaveLength(1);
+    expect(inGroup(r, "Cy")).toHaveLength(1);
+    expect(inGroup(r, "Cy")[0]!.last).toContain("Painted it teal.");
+    // The executor hears whom it woke.
+    const answer = onTheTask(r, "Bea").find((q) => q.lastRole === "toolResult");
+    expect(answer?.last).toContain("It woke Ada, Cy in the group");
+  });
+
+  it("works with the maker's wake off", async () => {
+    const r = await room({ notify: ["Cy"] });
+    await settled(r);
+    expect(results(r)[0]!.mentions).toEqual([r.ids.cy]);
+    expect(inGroup(r, "Cy")).toHaveLength(1);
+    expect(inGroup(r, "Ada")).toHaveLength(0);
+  });
+
+  it("refuses an agent that is not a member of the group, before anything is posted", async () => {
+    const r = await room({ notify: ["Dee"] });
+    await settled(r);
+    const refusal = onTheTask(r, "Bea").find((q) =>
+      /not a member/.test(q.last),
+    );
+    expect(refusal?.last).toContain(
+      'Dee is not a member of the group "ui"; you can notify: Ada, Cy',
+    );
+    // The retry without notify is the one result; Dee is not woken anywhere.
+    expect(results(r)).toHaveLength(1);
+    expect(results(r)[0]!.mentions).toEqual([]);
+    expect(r.requests.filter((q) => q.agent === "Dee")).toHaveLength(0);
+    // Only the second call's summary is on the task.
+    expect(
+      r.w.host.product.board
+        .activity(r.task.id)
+        .filter((entry) => entry.body === "Painted it teal."),
+    ).toHaveLength(1);
+  });
+});
+
+describe("the task's wake budget in its group", () => {
+  const finishAgain = async (r: Room) => {
+    const before = results(r).length;
+    await r.w.client.call("tasks", "rerun", { taskId: r.task.id });
+    await until(() => results(r).length === before + 1);
+    await settled(r);
+    return results(r).at(-1)!;
+  };
+
+  it("wakes three times, then posts with a notice and wakes nobody; a user message starts it again", async () => {
+    const r = await room({ react: true });
+    await settled(r);
+    await finishAgain(r);
+    await finishAgain(r);
+    expect(inGroup(r, "Ada")).toHaveLength(3);
+    expect(notices(r)).toHaveLength(0);
+
+    const fourth = await finishAgain(r);
+    expect(fourth.mentions).toEqual([r.ids.ada]);
+    expect(fourth.data.woke).toEqual([]);
+    expect(fourth.data.taskWake).toBeUndefined();
+    expect(repliesTo(r, fourth)).toEqual([]);
+    expect(inGroup(r, "Ada")).toHaveLength(3);
+    expect(notices(r)).toHaveLength(1);
+    expect(notices(r)[0]).toMatchObject({
+      kind: "system",
+      data: { taskId: r.task.id, budget: 3 },
+    });
+    expect(notices(r)[0]!.text).toContain("woke nobody (Ada)");
+    const told = onTheTask(r, "Bea")
+      .filter((q) => q.lastRole === "toolResult")
+      .at(-1)!.last;
+    expect(told).toContain("woke nobody");
+
+    // The user writes in the group (to Cy): the budget starts again.
+    await r.w.send(r.group.id, "Carry on.", { mentions: [r.ids.cy] });
+    await until(() => inGroup(r, "Cy").length > 0);
+    await settled(r);
+    const fifth = await finishAgain(r);
+    expect(fifth.data.woke).toEqual([r.ids.ada]);
+    expect(inGroup(r, "Ada")).toHaveLength(4);
+    expect(notices(r)).toHaveLength(1);
+  });
+
+  it("starts again when the user comments on the task", async () => {
+    const r = await room({ react: true, notify: ["Cy"] });
+    await settled(r);
+    await finishAgain(r);
+    await finishAgain(r);
+    expect((await finishAgain(r)).data.woke).toEqual([]);
+    expect(inGroup(r, "Cy")).toHaveLength(3);
+    expect(notices(r)).toHaveLength(1);
+
+    r.w.host.product.board.comment(
+      r.task.id,
+      "One more pass, please.",
+      { kind: "user", agentId: null },
+      { wake: false },
+    );
+    const after = await finishAgain(r);
+    expect(after.data.woke).toEqual([r.ids.ada, r.ids.cy]);
+    expect(inGroup(r, "Cy")).toHaveLength(4);
+  });
+
+  it("counts per task: another task of the group has its own", async () => {
+    const r = await room({ react: true });
+    await settled(r);
+    await finishAgain(r);
+    await finishAgain(r);
+    expect((await finishAgain(r)).data.woke).toEqual([]);
+    const other = r.add("maker");
+    await settled(r, other);
+    const last = results(r).at(-1)!;
+    expect(last.data.taskId).toBe(other.id);
+    expect(last.data.woke).toEqual([r.ids.ada]);
   });
 });

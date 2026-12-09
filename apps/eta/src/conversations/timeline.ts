@@ -587,6 +587,26 @@ export class Timeline {
       .get(conversationId, rootMessageId)!.n;
   }
 
+  /**
+   * How many rows a task posted in a conversation woke someone (`data.taskWake` is the task's id),
+   * since the user last wrote there and after `since` (ms; the user's last word on the task).
+   */
+  countTaskWakes(
+    conversationId: string,
+    taskId: string,
+    since: number,
+  ): number {
+    return this.#db
+      .query<{ n: number }, [string, string, string, number]>(
+        `SELECT COUNT(*) AS n FROM message
+          WHERE conversation_id = ? AND json_extract(data, '$.taskWake') = ?
+            AND seq > COALESCE(
+              (SELECT MAX(seq) FROM message WHERE conversation_id = ? AND author = 'user'), 0)
+            AND created_at > ?`,
+      )
+      .get(conversationId, taskId, conversationId, since)!.n;
+  }
+
   /** What a conversation list shows about a timeline. */
   digest(
     conversationId: string,

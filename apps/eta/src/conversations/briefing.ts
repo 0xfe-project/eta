@@ -28,6 +28,10 @@ const IN_FLIGHT = new Set([
 const BACKGROUND =
   "(The above is background: handled already, or not for you. Answer only the message below, unless it asks you to take up something above.)";
 
+/** What a member named in a task's result is told to do with it. */
+const TASK_RESULT =
+  "(This is a task's result, posted here by its executor, and you are named in it. The user is often away: follow it up yourself. Read the work (get_task shows the task and its timeline) and check it against what the task asked and what was agreed here. If it is good, say so here. If it is not, comment on the task what is missing: that carries the executor on. Tell the user only what needs their decision.)";
+
 export interface Briefing {
   text: string;
   /** How far the agent has now been shown: the member's new `lastSeq`. */
@@ -113,6 +117,7 @@ export function briefing(input: {
     `${input.nameOf(input.trigger)} says:`,
     input.trigger.text,
     ...filesOf(input.trigger),
+    ...(input.trigger.data.event === "task_result" ? ["", TASK_RESULT] : []),
   );
   return { text: parts.join("\n"), seen };
 }
