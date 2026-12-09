@@ -95,16 +95,13 @@ test("a permission turned down says Denied, with its page of System Settings and
   ).toBe(false);
 });
 
-test("the local network, which macOS never reports, has no state, and the way to its switch", async () => {
+test("the local network, which macOS does not report, says only what needs it", async () => {
   const { app } = await permissionsPage("granted");
-  await app.waitFor(
-    "text:In System Settings: Privacy & Security › Local Network › turn on Eta",
-  );
-  expect(app.shows("text:Unknown")).toBe(false);
-  await app.press("label:Open Local network in System Settings");
-  expect(app.openedUrls()).toEqual([
-    "x-apple.systempreferences:com.apple.preference.security",
-  ]);
+  await app.waitFor("text:Connects to hosts on your local network.");
+  expect(app.shows("label:Open Local network in System Settings")).toBe(false);
+  expect(
+    app.texts().some((text) => text.includes("Local Network › turn on Eta")),
+  ).toBe(false);
 });
 
 test("a build macOS reports nothing to says so in one row, with Privacy & Security", async () => {
@@ -149,6 +146,24 @@ test("the page has the notification switch above the permissions, and no second 
   expect(app.shows("label:System notifications")).toBe(true);
   expect(app.shows("label:Permissions")).toBe(true);
   expect(app.shows("label:Allow notifications")).toBe(false);
+});
+
+test("turning on the notification switch asks macOS once, and the Notifications row shows its answer", async () => {
+  const { app, mac } = await permissionsPage("default");
+  await app.waitFor("label:Allow Notifications");
+  mac.notifications = "granted";
+  await app.press("label:System notifications");
+  await app.waitUntil(() => !app.shows("label:Allow Notifications"));
+  expect(mac.prompts).toBe(1);
+});
+
+test("a no to Allow on the Notifications row shows under the notification switch", async () => {
+  const { app, mac } = await permissionsPage("default");
+  mac.notifications = "denied";
+  await app.press("label:Allow Notifications");
+  await app.waitFor(
+    "text:The system will not show notifications. Allow them in the system's settings.",
+  );
 });
 
 test("Settings on another platform has Notifications without the permissions", async () => {

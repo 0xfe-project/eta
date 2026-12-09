@@ -1,24 +1,64 @@
 import type { NotificationPermission } from "nsh";
 import { cleanup, effect, signal, View } from "nsh";
-import { Button, colors, Label, row } from "../../components";
+import {
+  Button,
+  colors,
+  grow,
+  Label,
+  row,
+  SmoothScroll,
+} from "../../components";
 import { ToggleSwitch } from "../../components/toggle-switch";
 import { space } from "../../components/tokens";
 import { uiText } from "../../i18n";
-import { onMac } from "../../services/mac-permissions";
+import { createPermissionReading, onMac } from "../../services/mac-permissions";
 import { askPermission, permission } from "../../services/system-notifications";
+import { MacPermissionList } from "./permissions";
 import { SectionHeader } from "./section";
 
-export function NotificationSettings(props: {
+type PermissionReading = ReturnType<typeof createPermissionReading>;
+
+/** Settings › Notifications: the switch, and on the macOS app what macOS lets Eta do. The two read
+ * macOS's answer for notifications from the same reading, so an answer given to one shows in the
+ * other. */
+export function NotificationsPage(props: {
+  phone: boolean;
+  enabled: () => boolean;
+  changeEnabled: (on: boolean) => void;
+}) {
+  const permissions = onMac ? createPermissionReading() : undefined;
+  return (
+    <SmoothScroll style={grow} scrollbar={false}>
+      <NotificationSettings
+        phone={props.phone}
+        enabled={props.enabled}
+        changeEnabled={props.changeEnabled}
+        permissions={permissions}
+      />
+      <If when={permissions}>
+        {(reading) => (
+          <MacPermissionList phone={props.phone} permissions={reading()} />
+        )}
+      </If>
+    </SmoothScroll>
+  );
+}
+
+function NotificationSettings(props: {
   phone?: boolean;
   /** Whether the user wants to be told what waits. */
   enabled: () => boolean;
   /** Turns it on or off. */
   changeEnabled: (on: boolean) => void;
+  /** The macOS permissions listed under it. */
+  permissions?: PermissionReading;
 }) {
   const c = colors();
-  /** What the system says now: it answers when it is asked, so read it after each request. */
+  /** What the system says now: it answers when it is asked, so read it after each request, and
+   * after each check of the permissions below. */
   const allowed = signal<NotificationPermission>("unavailable");
   effect(() => {
+    void props.permissions?.reading("notifications");
     let current = true;
     void permission()
       .then((value) => {
@@ -44,6 +84,7 @@ export function NotificationSettings(props: {
     } catch {
       allowed.set("unavailable");
     }
+    await props.permissions?.check();
   }
   const hint = () => {
     const state = allowed();

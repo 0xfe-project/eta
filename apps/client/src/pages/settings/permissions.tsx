@@ -1,4 +1,5 @@
 import type {
+  createPermissionReading,
   MacPermission,
   PermissionReading,
   PermissionState,
@@ -9,7 +10,6 @@ import { StatusDot } from "../../components/status-dot";
 import { icon, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import {
-  createPermissionReading,
   macPermissions,
   openPermissionSettings,
   openPrivacySettings,
@@ -77,12 +77,17 @@ const stateText = {
 
 /** What macOS lets Eta.app do on this Mac, each with what needs it. One macOS has not asked about
  * has an Allow button that raises its prompt, on the user's press; one turned down has a button
- * to its page of System Settings and the way from there to its switch. They are read again when
- * the app comes back to the front. A build macOS reports none of them to (a development build)
- * says so and points to Privacy & Security instead. */
-export function MacPermissionList(props: { phone: boolean }) {
+ * to its page of System Settings and the way from there to its switch; the local network, which
+ * macOS reports nothing of until Eta reaches a host on it, says only what needs it. They are read
+ * again when the app comes back to the front. A build macOS reports none of them to (a
+ * development build) says so and points to Privacy & Security instead. */
+export function MacPermissionList(props: {
+  phone: boolean;
+  /** What macOS says of each, read while the page is open. */
+  permissions: ReturnType<typeof createPermissionReading>;
+}) {
   const c = colors();
-  const permissions = createPermissionReading();
+  const permissions = props.permissions;
   /** macOS reports nothing to this build: it does not report notifications, the one it is asked. */
   const unreported = () =>
     permissions.reading("notifications")?.state === "unknown";
@@ -190,8 +195,9 @@ function PermissionRow(props: {
     const current = state();
     return current && stateText[current];
   };
-  /** macOS will not ask (again): the switch is in System Settings. */
-  const inSettings = () => state() === "denied" || state() === "unknown";
+  /** macOS said no and will not ask again: the switch is in System Settings. One macOS says
+   * nothing of gets no button: before macOS has asked, Eta is not in its list. */
+  const inSettings = () => state() === "denied";
   const mark = () => (
     <View
       style={{

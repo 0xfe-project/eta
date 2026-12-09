@@ -26,7 +26,6 @@ import { control, icon, space } from "../../components/tokens";
 import { uiText, useText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
-import { onMac } from "../../services/mac-permissions";
 import { AgentEditor } from "./agents/editor";
 import { Appearance } from "./appearance";
 import { ArchiveSettings } from "./archive";
@@ -49,9 +48,8 @@ import { useSourceSummaries } from "./models/source-summaries";
 import { SubscriptionDetail } from "./models/subscription-detail";
 import { SettingsNavigation } from "./navigation";
 import { NetworkSettings } from "./network";
-import { NotificationSettings } from "./notifications";
+import { NotificationsPage } from "./notifications";
 import { sections, useSettingsOverview } from "./overview";
-import { MacPermissionList } from "./permissions";
 import { PluginSettings } from "./plugins";
 import { RuntimeList } from "./runtimes/runtime-list";
 import { emptyStyle, SectionHeader } from "./section";
@@ -497,18 +495,11 @@ export function Settings(
                 <ArchiveSettings phone={phone()} />
               </If>
               <If when={current() === "Notifications"}>
-                <SmoothScroll style={grow} scrollbar={false}>
-                  <NotificationSettings
-                    phone={phone()}
-                    enabled={() => props.notifications?.enabled() ?? false}
-                    changeEnabled={(on) =>
-                      props.notifications?.changeEnabled(on)
-                    }
-                  />
-                  <If when={onMac}>
-                    <MacPermissionList phone={phone()} />
-                  </If>
-                </SmoothScroll>
+                <NotificationsPage
+                  phone={phone()}
+                  enabled={() => props.notifications?.enabled() ?? false}
+                  changeEnabled={(on) => props.notifications?.changeEnabled(on)}
+                />
               </If>
               <If when={current() === "Appearance"}>
                 <Appearance
