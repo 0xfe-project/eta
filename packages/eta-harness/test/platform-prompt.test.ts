@@ -188,3 +188,67 @@ describe("host-supplied platform facts", () => {
     expect(text).toContain(base.configPath);
   });
 });
+
+describe("the artifact paragraph", () => {
+  const eta = { ...base, memoryExists: true };
+  const runtime = { configPath: base.configPath };
+  const decide =
+    "Anything that needs the user's decision or answer is also in the reply itself: each open question, its options and your recommendation.";
+
+  it("tells an eta session with publish_artifact to report in an artifact and decide in the reply", () => {
+    const text = renderPlatformBlock({
+      ...eta,
+      tools: ["publish_artifact", "draft_task"],
+    });
+    expect(text).toContain("Artifacts are how you report:");
+    expect(text).toContain(decide);
+    expect(text).toContain("`artifactId`, never a second artifact");
+    expect(text).not.toContain("finish_task` summary");
+  });
+
+  it("tells a runtime session with publish_artifact the same, in the same words", () => {
+    const text = renderRuntimePlatformBlock({
+      ...runtime,
+      tools: ["publish_artifact", "draft_task"],
+    });
+    expect(text).toContain("Artifacts are how you report:");
+    expect(text).toContain(decide);
+    expect(text.endsWith("</platform>")).toBe(true);
+  });
+
+  it("puts the decisions of a task in the finish_task summary", () => {
+    for (const text of [
+      renderPlatformBlock({
+        ...eta,
+        tools: ["publish_artifact", "finish_task"],
+      }),
+      renderRuntimePlatformBlock({
+        ...runtime,
+        tools: ["publish_artifact", "comment_task", "finish_task"],
+      }),
+    ])
+      expect(text).toContain(
+        "the report is an artifact on the task, and the `finish_task` summary carries the decisions",
+      );
+  });
+
+  it("is left out of a session without publish_artifact", () => {
+    for (const text of [
+      renderPlatformBlock(eta),
+      renderPlatformBlock({ ...eta, tools: ["draft_task", "finish_task"] }),
+      renderRuntimePlatformBlock({
+        ...runtime,
+        tools: ["draft_task", "finish_task"],
+      }),
+    ]) {
+      expect(text).not.toContain("artifact");
+      expect(text).not.toContain("publish_artifact");
+    }
+  });
+
+  it("is enough on its own for a runtime session to get a block", () => {
+    const text = renderRuntimePlatformBlock({ tools: ["publish_artifact"] });
+    expect(text.startsWith("<platform>")).toBe(true);
+    expect(text).toContain("Artifacts are how you report:");
+  });
+});
