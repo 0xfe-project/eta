@@ -115,6 +115,7 @@ describe("the generated table", () => {
     expect(workers.map((path) => path.split(/[\\/]/).at(-1))).toEqual([
       "extract-worker.ts",
       "search-worker.ts",
+      "backup-worker.ts",
       "pulse-worker.ts",
     ]);
     expect(text).toContain(
