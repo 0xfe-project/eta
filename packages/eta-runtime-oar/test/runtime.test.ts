@@ -173,6 +173,7 @@ const NOT_ON_A_RUNTIME = [
   "list_steps",
   "get_step",
   "update_step",
+  "delete_step",
   "memory block",
   "MEMORY.md",
   "persona",

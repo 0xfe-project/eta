@@ -28,6 +28,7 @@ export const DEFAULT_STEP_TOOL_NAMES: ReadonlySet<string> = new Set([
   "list_steps",
   "get_step",
   "update_step",
+  "delete_step",
 ]);
 
 export const DEFAULT_REMINDER_INTERVAL = 5;
