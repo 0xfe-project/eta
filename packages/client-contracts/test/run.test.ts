@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   logBlocks,
   publishedRefs,
+  replyRunBlocks,
   runBlocks,
   savedArtifacts,
   savedSteps,
@@ -152,6 +153,51 @@ describe("the run in flight", () => {
         runFrom,
       ),
     ).toMatchObject([{ text: "this one" }]);
+  });
+
+  // A reply is pushed queued, before the host says where its run starts, while the session still
+  // ends with the last run: nothing of that run may show in the new reply's window.
+  it("never lists the last run's steps in a reply that has not started", () => {
+    const last = [
+      user("first"),
+      assistant(2, [
+        { type: "thinking", thinking: "last thought" },
+        { type: "toolCall", id: "c1", name: "read", arguments: {} },
+      ]),
+      row({
+        role: "toolResult",
+        toolCallId: "c1",
+        content: [],
+        isError: false,
+      }),
+      assistant(3, [{ type: "text", text: "last answer" }]),
+    ];
+    const queued = { status: "queued", data: {} };
+    expect(replyRunBlocks(queued, last, undefined)).toEqual([]);
+
+    const runFrom = last.at(-1)!.seq;
+    const working = { status: "working", data: { runFrom } };
+    expect(replyRunBlocks(working, last, undefined)).toEqual([]);
+    const thinking = streaming(4, [
+      { type: "thinking", thinking: "new thought" },
+    ]);
+    expect(replyRunBlocks(working, last, thinking)).toMatchObject([
+      { type: "thinking", text: "new thought" },
+    ]);
+    const asked = [
+      ...last,
+      user("second"),
+      assistant(4, [{ type: "thinking", thinking: "new thought" }]),
+    ];
+    expect(replyRunBlocks(working, asked, undefined)).toMatchObject([
+      { type: "thinking", text: "new thought" },
+    ]);
+
+    // A daemon too old to name the place: once working, the run starts after its own message.
+    const old = { status: "working", data: {} };
+    expect(replyRunBlocks(old, asked, undefined)).toMatchObject([
+      { type: "thinking", text: "new thought" },
+    ]);
   });
 
   it("keeps the steps before a steer and marks where it arrived", () => {

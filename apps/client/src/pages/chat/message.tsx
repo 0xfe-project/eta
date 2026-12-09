@@ -14,8 +14,7 @@ import {
   captainProposalOf,
   isPictureType,
   publishedRefs,
-  runBlocks,
-  runFromOf,
+  replyRunBlocks,
   savedArtifacts,
   savedSteps,
   uniqueArtifactRefs,
@@ -324,10 +323,10 @@ export function Message(props: {
   const steps = () => {
     const id = target();
     if (!id) return savedSteps(item());
-    return runBlocks(
+    return replyRunBlocks(
+      item(),
       host.section<TranscriptSection>(id, "transcript")?.messages ?? [],
       host.section<ViewCore>(id, "core")?.streaming,
-      runFromOf(item().data),
     );
   };
   /**
