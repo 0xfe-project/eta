@@ -28,6 +28,11 @@ const TIMEOUT_MS = 60_000;
 const quotePath = (path: string, windows: boolean): string =>
   shellQuote(windows ? path.replaceAll("\\", "/") : path);
 
+// A daemon's $HOME (or a recorded checkout) may be an MSYS path such as /d/users/me.
+// Resolve it on that machine before native git sees it, even with argv conversion disabled.
+const worktreePath = (shellWord: string, windows: boolean): string =>
+  windows ? `wt=$(cygpath -am -- ${shellWord}) || exit 4` : `wt=${shellWord}`;
+
 /** Whether a directory is inside a git work tree. A machine that cannot be asked says so. */
 async function isGitRepo(
   transport: SshTransport,
@@ -53,7 +58,7 @@ export async function removeWorktree(
   input: { projectPath: string; path: string; windows: boolean },
 ): Promise<"removed" | "kept" | "absent"> {
   const script = [
-    `wt=${quotePath(input.path, input.windows)}`,
+    worktreePath(quotePath(input.path, input.windows), input.windows),
     `[ -d "$wt" ] || { echo absent; exit 0; }`,
     `cd ${quotePath(input.projectPath, input.windows)} 2>/dev/null || { echo absent; exit 0; }`,
     `if [ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]; then echo kept; exit 0; fi`,
@@ -120,7 +125,7 @@ export async function prepareWorktree(
     `cd ${quotePath(input.projectPath, input.windows)} || { echo ${shellQuote(`no such directory: ${input.projectPath}`)} >&2; exit 2; }`,
     `git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo ${shellQuote(`${input.projectPath} is not a git repository, so its tasks can only run in local mode`)} >&2; exit 3; }`,
     `prefix=$(git rev-parse --show-prefix)`,
-    `wt=${location}`,
+    worktreePath(location, input.windows),
     `if [ ! -d "$wt" ]; then`,
     `  mkdir -p "$(dirname "$wt")" || exit 4`,
     `  if git show-ref --verify --quiet ${shellQuote(`refs/heads/${branch}`)}; then`,

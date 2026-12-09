@@ -1,9 +1,9 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { LocalTransport } from "@eta/ssh";
+import { LocalTransport, shellQuote } from "@eta/ssh";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prepareWorktree, removeWorktree } from "../src/tasks/workspace";
 
@@ -19,6 +19,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "eta-worktree-"));
   vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
   vi.stubEnv("GIT_CONFIG_GLOBAL", join(dir, "empty.gitconfig"));
+  if (process.platform === "win32") vi.stubEnv("MSYS_NO_PATHCONV", "1");
   await sh(
     `cd '${dir}' && mkdir repo && cd repo && git init -q && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m init`,
   );
@@ -55,13 +56,31 @@ describe("removeWorktree", () => {
       ...task,
       previousPath: null,
     });
+    const expected = join(dir, ".eta", "worktrees", "p", "task-7");
+    expect(realpathSync.native(old.path)).toBe(realpathSync.native(expected));
+    // Git Bash can record /d/... rather than D:/... . Keep its spelling in a labeled
+    // line, since LocalTransport converts a bare drive path at the start of a line.
+    const previousPath = windows
+      ? (
+          await sh(
+            `cd ${shellQuote(old.path.replaceAll("\\", "/"))} && printf 'path=%s' "$(pwd -P)"`,
+          )
+        ).slice("path=".length)
+      : old.path;
     const adopted = {
       ...task,
       profileId: "0f51a575-daa3-47bf-95b7-a159027cafd1",
-      previousPath: old.path,
+      previousPath,
     };
     expect((await prepareWorktree(transport, adopted)).path).toBe(old.path);
-    await removeWorktree(transport, { projectPath, windows, path: old.path });
+    expect(
+      await removeWorktree(transport, {
+        projectPath,
+        windows,
+        path: previousPath,
+      }),
+    ).toBe("removed");
+    expect(existsSync(expected)).toBe(false);
     await prepareWorktree(transport, adopted);
     expect(existsSync(old.path)).toBe(true);
   });

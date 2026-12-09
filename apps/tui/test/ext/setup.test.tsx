@@ -1,7 +1,7 @@
 /**
  * The first-time setup against a real host: when it opens by itself, its two steps, the agents
  * it creates on the host, and `/setup`. The test host has the four built-in persona cards
- * (Thinker, Insighter, Executor, Artist) plus any card file a test writes into its home.
+ * (Thinker, Insighter, Executor, Artist) plus any card file a test writes into its data directory.
  */
 import type { AgentView } from "@eta/client-contracts";
 import type { WireState, WireStatus } from "../../src/connection/types";

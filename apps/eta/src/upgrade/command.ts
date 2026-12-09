@@ -39,7 +39,8 @@ service; the desktop app is the manager of the host it runs), and this command o
 host, does not stop it. That process waits for working agents, stops the service,
 backs up the database, swaps the file, starts it, and checks /up and the migrations. If that fails,
 the old build and the database go back and the service is started again.
-Otherwise only the file is replaced and restarting is up to you.
+Otherwise only the file is replaced and restarting is up to you. An isolated host can check for
+updates and read its upgrade status, but cannot replace the shared program.
 
   --check             say whether there is something newer and change nothing
   --prerelease        count pre-releases (v0.3.0-rc.1) as the latest too, this once
@@ -50,7 +51,8 @@ Otherwise only the file is replaced and restarting is up to you.
   --status            say how the last upgrade went, or where the running one is
   --cancel            stop a running upgrade, if it has not stopped the service yet
 
-Database backups: backups/upgrade-<time>-<old version>.sqlite in the data directory, the newest ${BACKUPS_KEPT.upgrade} are kept.
+Database backups: backups/upgrade-<time>-<old version>.sqlite in the selected data directory
+(~/.eta/backups by default). The newest ${BACKUPS_KEPT.upgrade} are kept.
 The old build stays beside this file as <file>.prev.
 
 Where a release comes from decides whose code this host runs. The first of these that is given:

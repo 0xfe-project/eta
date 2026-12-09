@@ -1,12 +1,12 @@
 import type { McpTuning } from "@eta/app/src/product";
 /**
- * `/mcp` against a real host: servers declared in the host's `~/.eta/mcp.json`, read through the
+ * `/mcp` against a real host: servers declared in its data directory's `mcp.json`, read through the
  * `mcp` target; connecting them, and signing in to an OAuth one at a fake authorization server
  * that the host's MCP requests are routed to.
  */
 import type { AgentView, McpServerView } from "@eta/client-contracts";
 import type { HostObserver } from "../ext-support/host-observer";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -80,9 +80,8 @@ const server = (host: HostObserver, name: string) =>
 async function opened(options: { declare?: boolean; agent?: boolean } = {}) {
   const dataDir = await tempDir("eta-tui-mcp-");
   if (options.declare ?? true) {
-    await mkdir(join(dataDir, ".eta"), { recursive: true });
     await writeFile(
-      join(dataDir, ".eta", "mcp.json"),
+      join(dataDir, "mcp.json"),
       JSON.stringify({
         mcpServers: {
           remote: { url: MCP_URL, auth: "oauth" },
