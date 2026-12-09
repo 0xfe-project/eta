@@ -32,7 +32,7 @@ export type TaskWatchEnd = Exclude<TaskWatchStatus, "active">;
 export const WATCH_CHECKPOINT_CAP = 16 * 1024;
 
 /** One move of a watch from a state to another. */
-interface TaskWatchTransition {
+export interface TaskWatchTransition {
   from: string;
   to: string;
   label: string | null;
@@ -60,9 +60,17 @@ export interface TaskWatchRecord {
   vars: TaskWatchVars;
   history: TaskWatchTransition[];
   lastEffects: Effect[];
+  /** What the last check that got an answer was told (the probe's result), if one has. */
+  lastResult: Record<string, unknown> | null;
   lastError: string | null;
   consecutiveFailures: number;
+  /**
+   * How many waits of the task in a row before this one ended only by timing out, with nothing
+   * seen and nothing committed in between (the self-wake fuse).
+   */
   consecutiveTimeouts: number;
+  /** The commit the task's workspace was at when the watch was made, when it could be read. */
+  headCommit: string | null;
   nextCheckAt: number;
   expiresAt: number;
   createdAt: number;
@@ -81,6 +89,12 @@ export interface NewTaskWatch {
   initialState: string;
   phaseLabel?: string | null;
   vars?: TaskWatchVars;
+  /** The moves the dry run made before the watch was kept. */
+  history?: TaskWatchTransition[];
+  lastEffects?: Effect[];
+  lastResult?: Record<string, unknown> | null;
+  consecutiveTimeouts?: number;
+  headCommit?: string | null;
   nextCheckAt: number;
   expiresAt: number;
 }
@@ -92,6 +106,7 @@ export interface TaskWatchCheckpoint {
   vars?: TaskWatchVars;
   history?: TaskWatchTransition[];
   lastEffects?: Effect[];
+  lastResult?: Record<string, unknown> | null;
   lastError?: string | null;
   consecutiveFailures?: number;
   consecutiveTimeouts?: number;
@@ -125,6 +140,8 @@ interface Row {
   vars_json: string;
   history_json: string;
   last_effects_json: string;
+  last_result_json: string | null;
+  head_commit: string | null;
   last_error: string | null;
   consecutive_failures: number;
   consecutive_timeouts: number;
@@ -150,9 +167,14 @@ const recordOf = (row: Row): TaskWatchRecord => ({
   vars: JSON.parse(row.vars_json) as TaskWatchVars,
   history: JSON.parse(row.history_json) as TaskWatchTransition[],
   lastEffects: JSON.parse(row.last_effects_json) as Effect[],
+  lastResult:
+    row.last_result_json === null
+      ? null
+      : (JSON.parse(row.last_result_json) as Record<string, unknown>),
   lastError: row.last_error,
   consecutiveFailures: row.consecutive_failures,
   consecutiveTimeouts: row.consecutive_timeouts,
+  headCommit: row.head_commit,
   nextCheckAt: row.next_check_at,
   expiresAt: row.expires_at,
   createdAt: row.created_at,
@@ -223,6 +245,13 @@ function assignments(
       "last_effects_json",
       stored("last effects", patch.lastEffects, "array"),
     );
+  if (patch.lastResult !== undefined)
+    set(
+      "last_result_json",
+      patch.lastResult === null
+        ? null
+        : stored("last result", patch.lastResult, "object"),
+    );
   if (patch.lastError !== undefined) set("last_error", patch.lastError);
   if (patch.consecutiveFailures !== undefined)
     set(
@@ -260,6 +289,16 @@ export class TaskWatchStore {
     const id = crypto.randomUUID();
     const now = Date.now();
     const vars = stored("vars", input.vars ?? {}, "object");
+    const history = stored("transitions", input.history ?? [], "array");
+    const effects = stored("last effects", input.lastEffects ?? [], "array");
+    const result =
+      input.lastResult == null
+        ? null
+        : stored("last result", input.lastResult, "object");
+    const timeouts = count(
+      "consecutive timeouts",
+      input.consecutiveTimeouts ?? 0,
+    );
     const spec = JSON.stringify(input.spec);
     if (spec === undefined)
       throw new TaskWatchError("invalid", "a watch's spec must be JSON");
@@ -268,8 +307,9 @@ export class TaskWatchStore {
         .query(
           `INSERT INTO task_watch
              (id, task_id, run_id, machine_id, mode, summary, handoff, spec_json, current_state,
-              phase_label, vars_json, next_check_at, expires_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              phase_label, vars_json, history_json, last_effects_json, last_result_json,
+              consecutive_timeouts, head_commit, next_check_at, expires_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -283,6 +323,11 @@ export class TaskWatchStore {
           input.initialState,
           input.phaseLabel ?? null,
           vars,
+          history,
+          effects,
+          result,
+          timeouts,
+          input.headCommit ?? null,
           input.nextCheckAt,
           input.expiresAt,
           now,
@@ -311,6 +356,40 @@ export class TaskWatchStore {
     const row = this.#db
       .query<Row, [string]>(
         "SELECT * FROM task_watch WHERE task_id = ? AND status = 'active'",
+      )
+      .get(taskId);
+    return row === null ? undefined : recordOf(row);
+  }
+
+  /** When the soonest active watch is next due (a check or its expiry), if any is active. */
+  nextDueAt(): number | undefined {
+    const row = this.#db
+      .query<{ at: number | null }, []>(
+        "SELECT MIN(MIN(next_check_at, expires_at)) AS at FROM task_watch WHERE status = 'active'",
+      )
+      .get();
+    return row?.at ?? undefined;
+  }
+
+  /**
+   * Bring an active watch's next check forward to `at` (an event says the outside world moved).
+   * Returns whether it is still active.
+   */
+  dueNow(id: string, at: number): boolean {
+    return (
+      this.#db
+        .query(
+          "UPDATE task_watch SET next_check_at = MIN(next_check_at, ?) WHERE id = ? AND status = 'active'",
+        )
+        .run(at, id).changes > 0
+    );
+  }
+
+  /** The task's newest watch, whatever its status. */
+  lastOf(taskId: string): TaskWatchRecord | undefined {
+    const row = this.#db
+      .query<Row, [string]>(
+        "SELECT * FROM task_watch WHERE task_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
       )
       .get(taskId);
     return row === null ? undefined : recordOf(row);

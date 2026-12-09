@@ -76,6 +76,11 @@ export interface SessionHandle {
    * session cannot tell: such a session is done when its run is.
    */
   backgrounded?: (wait: BackgroundWait) => Promise<Backgrounded>;
+  /**
+   * How many tasks the session's runtime still runs in the background for the agent now (the
+   * oar delegate's count). Absent where the session cannot tell.
+   */
+  pendingBackground?: () => number;
 }
 
 export type { Backgrounded, BackgroundWait };
@@ -281,6 +286,10 @@ class LocalHandle implements SessionHandle {
    * The runtime's turn ended with work still running in the background: wait for the turn the
    * runtime opens on that work's end (`waitBackground`). That turn's usage is told like a run's.
    */
+  pendingBackground(): number {
+    return this.#managed.background?.() ?? 0;
+  }
+
   backgrounded(wait: BackgroundWait): Promise<Backgrounded> {
     return waitBackground(this.#managed, wait).then((came) => {
       if (came.kind === "turn") this.#tellUsage(came.outcome);
