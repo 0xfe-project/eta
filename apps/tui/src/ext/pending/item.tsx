@@ -399,7 +399,7 @@ export function ItemContent({
       live = false;
     };
     // The key says everything the answer depends on.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react/exhaustive-deps
   }, [routeKey]);
   const executorRunning =
     detail?.task.runs.some(
@@ -537,7 +537,13 @@ export function ItemContent({
       ? []
       : [t("keyConversation", { key: conversationKeyName })]),
     ...(onSkip === undefined ? [] : [t("keySkip")]),
-    t(onSkip === undefined ? "keyClose" : "keyLeaveReview"),
+    t(
+      asking !== undefined
+        ? "keyBack"
+        : onSkip === undefined
+          ? "keyClose"
+          : "keyLeaveReview",
+    ),
   ].join(t("footerSeparator"));
 
   return (
@@ -588,13 +594,17 @@ export function ItemContent({
             >
               {here ? "› " : "  "}
               {rowLabel(r, multi, checked, t)}
-              {r.kind === "text" && (
-                <LineInput
-                  value={text}
-                  onChange={setText}
-                  focused={here && !sending}
-                />
-              )}
+              {/* What is typed shows on the line it goes with: the one picked, else the first. */}
+              {r.kind === "text" &&
+                (here ||
+                  (row?.kind !== "text" &&
+                    r === rows.find((one) => one.kind === "text"))) && (
+                  <LineInput
+                    value={text}
+                    onChange={setText}
+                    focused={here && !sending}
+                  />
+                )}
             </Text>
           );
         })}

@@ -51,7 +51,7 @@ describe("a task's status moved from the TUI", () => {
     ]);
   }, 90_000);
 
-  it("Esc leaves the question without moving the task", async () => {
+  it("leaves the question on Esc without moving the task", async () => {
     const { w, r } = await openPlanned();
     await r.press(KEYS.down);
     await r.press(KEYS.down);

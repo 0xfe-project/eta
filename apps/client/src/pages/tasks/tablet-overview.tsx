@@ -17,11 +17,11 @@ import { TaskActivity } from "./activity";
 import { actorLabel, CreatorChip } from "./creator";
 import { NeighbourStrip, Prerequisites, Subtasks } from "./dependencies";
 import { taskMoment } from "./facts";
+import { confirmRerun } from "./run-confirm";
 import { activeTaskRun, latestExecutorRun } from "./run-log";
 import { Segmented } from "./segmented";
 import { statusName, TaskGlyph, tones } from "./status";
 import { StatusSelect } from "./status-select";
-import { confirmRerun } from "./run-confirm";
 import { TaskCommentBox, taskRunText } from "./task-fields";
 import {
   DescriptionEditor,

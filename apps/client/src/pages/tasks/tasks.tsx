@@ -32,12 +32,12 @@ import { useLoadState } from "../../services/load-status";
 import { taskDropZones } from "./drag";
 import { PhoneTaskList, TabletTaskList } from "./list";
 import { FilterTrigger, TaskMenu, TaskMenuItem, TaskMenuRule } from "./menu";
+import { confirmMove } from "./run-confirm";
 import { Segmented } from "./segmented";
 import { TaskListSkeleton } from "./skeleton";
 import { TaskGlyph } from "./status";
 import { ViewMenu } from "./view-menu";
 import { TaskWorkspaceBoard } from "./workspace-board";
-import { confirmMove } from "./run-confirm";
 import { TaskWorkspaceList } from "./workspace-list";
 
 const taskViews = {

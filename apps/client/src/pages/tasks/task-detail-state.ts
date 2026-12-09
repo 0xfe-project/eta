@@ -14,8 +14,8 @@ import { uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
 import { problemText } from "../../services/problem-text";
-import { isActiveRunStatus } from "./run-log";
 import { confirmMove } from "./run-confirm";
+import { isActiveRunStatus } from "./run-log";
 
 export type TaskDetailState = ReturnType<typeof createTaskDetailState>;
 
