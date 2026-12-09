@@ -5,7 +5,7 @@ import type {
   RoutineSchedule,
   RoutineTrigger,
 } from "@eta/client-contracts";
-import { signal, View } from "nsh";
+import { keymap, signal, View } from "nsh";
 import {
   Button,
   Caption,
@@ -20,6 +20,7 @@ import {
   textFaces,
   textStyle,
 } from "../../components";
+import { sendShortcut } from "../../components/eta-editor";
 import { shownWhile } from "../../components/pending";
 import { Spinner } from "../../components/spinner";
 import { StatusDot } from "../../components/status-dot";
@@ -39,6 +40,63 @@ const answerWidth = 400;
 const cardHeaderHeight = 32;
 const fieldLabelWidth = 72;
 
+/** The widest a question or proposal reads in the Pending page's detail column. */
+const pendingDetailWidth = 720;
+
+/** The keyboard hint at the start of the Pending detail column's action bar. */
+export function PendingKeyHint(props: { text: string }) {
+  return (
+    <Label variant="caption" tone="muted" lines={1} style={{ flex: 1 }}>
+      {props.text}
+    </Label>
+  );
+}
+
+/** The body insets of a sheet, or of the Pending page's detail column (`wide`). */
+export function pendingSheetBody(wide?: boolean) {
+  return wide
+    ? {
+        paddingTop: space[20],
+        paddingBottom: space[24],
+        paddingHorizontal: space[24],
+        gap: space[16],
+        maxWidth: pendingDetailWidth,
+      }
+    : { paddingTop: space[4], paddingHorizontal: space[16], gap: space[12] };
+}
+
+/** The action bar under a sheet, or under the Pending page's detail column (`wide`). */
+export function pendingSheetBar(wide?: boolean) {
+  return {
+    ...row,
+    height: space[64],
+    flexShrink: 0,
+    gap: space[8],
+    paddingHorizontal: wide ? space[24] : space[16],
+    borderTopWidth: 1,
+  };
+}
+
+/** "Open conversation" under a link's underline, as the Pending detail's meta line has it. */
+export function MetaLink(props: { label: string; onPress: () => void }) {
+  return (
+    <View
+      role="button"
+      accessibilityLabel={props.label}
+      onPress={props.onPress}
+      style={{ cursor: "pointer", flexShrink: 0 }}
+    >
+      <Label
+        variant="caption"
+        tone="mutedInk"
+        style={{ textDecorationLine: "underline", textDecorationThickness: 1 }}
+      >
+        {props.label}
+      </Label>
+    </View>
+  );
+}
+
 /** The strip above the transcript naming a question waiting off screen. */
 export const pendingStripHeight = 32;
 
@@ -49,6 +107,10 @@ function SheetQuestion(props: {
   /** Takes the user to where the question came from; absent when there is no such place. */
   onSource?: () => void;
   sheet?: boolean;
+  /** The Pending page's detail column: its insets, who asked in the meta line, Skip in the bar. */
+  wide?: boolean;
+  /** Number keys pick an option and mod+enter sends, while it is shown. */
+  keys?: boolean;
 }) {
   const host = useHost();
   const c = colors();
@@ -75,6 +137,25 @@ function SheetQuestion(props: {
           : [option],
     );
   }
+  const canSubmit = () =>
+    !busy() && (selected().length > 0 || !!reply().trim());
+  if (props.keys) {
+    // A number typed into the answer box is text; mod+enter sends from the box too.
+    keymap.bind(
+      Object.fromEntries(
+        props.item.options
+          .slice(0, 9)
+          .map((option, index) => [String(index + 1), () => toggle(option)]),
+      ),
+    );
+    keymap.bind(
+      "mod+enter",
+      () => {
+        if (canSubmit()) void submit();
+      },
+      { when: "always" },
+    );
+  }
   function submit() {
     return answer(
       selected().length
@@ -99,22 +180,34 @@ function SheetQuestion(props: {
         <View
           style={
             props.sheet
-              ? {
-                  paddingTop: space[4],
-                  paddingHorizontal: space[16],
-                  gap: space[12],
-                }
+              ? pendingSheetBody(props.wide)
               : { padding: space[12], gap: space[8] }
           }
         >
           <If when={props.sheet} else={<Caption text={uiText("question")} />}>
-            <Label variant="caption" tone="muted">
-              {[conversation()?.name, relativeTime(props.item.createdAt)]
-                .filter(Boolean)
-                .join(" · ")}
-            </Label>
+            <View style={{ ...row, gap: space[8] }}>
+              <Label variant="caption" tone="muted" lines={1}>
+                {[
+                  props.wide
+                    ? (host.agent(props.item.agentId)?.name ?? uiText("agent"))
+                    : undefined,
+                  conversation()?.name,
+                  relativeTime(props.item.createdAt),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Label>
+              <If when={props.wide && props.onConversation}>
+                <MetaLink
+                  label={uiText("openConversation")}
+                  onPress={() => props.onConversation?.()}
+                />
+              </If>
+            </View>
           </If>
-          <Label>{props.item.prompt}</Label>
+          <Label variant={props.wide ? "subtitle" : undefined}>
+            {props.item.prompt}
+          </Label>
           <If when={props.item.context}>
             {(text) => (
               <Label variant="small" tone="muted">
@@ -130,9 +223,12 @@ function SheetQuestion(props: {
             }
           >
             <Each of={props.item.options}>
-              {(option) => (
+              {(option, index) => (
                 <Button
                   label={option()}
+                  shortcut={
+                    props.keys && index() < 9 ? String(index() + 1) : undefined
+                  }
                   selected={selected().includes(option())}
                   tone={
                     props.sheet && selected().includes(option())
@@ -144,7 +240,13 @@ function SheetQuestion(props: {
                       ? "check"
                       : undefined
                   }
-                  size={props.sheet ? control.touch : undefined}
+                  size={
+                    props.wide
+                      ? control.lg
+                      : props.sheet
+                        ? control.touch
+                        : undefined
+                  }
                   style={
                     props.sheet
                       ? {
@@ -171,7 +273,7 @@ function SheetQuestion(props: {
             style={
               props.sheet
                 ? {
-                    height: control.touch,
+                    height: props.wide ? control.lg : control.touch,
                     paddingHorizontal: space[12],
                   }
                 : undefined
@@ -185,13 +287,18 @@ function SheetQuestion(props: {
           justifyContent: "flex-end",
           gap: space[8],
           ...(props.sheet
-            ? { height: space[64], paddingHorizontal: space[16], flexShrink: 0 }
+            ? pendingSheetBar(props.wide)
             : { padding: space[12] }),
           borderTopWidth: props.sheet ? 1 : 0,
           borderColor: c().border,
         }}
       >
-        <If when={props.sheet}>
+        <If when={props.wide}>
+          <PendingKeyHint
+            text={uiText("pendingKeysQuestion", { send: sendShortcut })}
+          />
+        </If>
+        <If when={props.sheet && !props.wide}>
           <View style={{ ...row, flex: 1, gap: space[16] }}>
             <If when={props.onConversation}>
               <View
@@ -219,9 +326,10 @@ function SheetQuestion(props: {
             </If>
           </View>
         </If>
-        <If when={!props.sheet}>
+        <If when={!props.sheet || props.wide}>
           <Button
             label={uiText("skip")}
+            size={props.wide ? control.lg : undefined}
             disabled={busy() === "answer"}
             busy={busy() === "skip"}
             onPress={() => void answer({ kind: "none" })}
@@ -230,7 +338,10 @@ function SheetQuestion(props: {
         <Button
           label={props.sheet ? uiText("sendAnswer") : uiText("answer")}
           tone="primary"
-          size={props.sheet ? control.touch : undefined}
+          size={
+            props.wide ? control.lg : props.sheet ? control.touch : undefined
+          }
+          shortcut={props.keys ? sendShortcut : undefined}
           labelWeight={props.sheet ? weight.strong : undefined}
           style={props.sheet ? { paddingHorizontal: space[16] } : undefined}
           disabled={
@@ -248,6 +359,11 @@ function SheetProposal(props: {
   operation: CaptainOperationView;
   sheet?: boolean;
   onConversation?: () => void;
+  /** The Pending page's detail column: its insets, the link in the meta line. */
+  wide?: boolean;
+  /** mod+enter approves, while it is shown. */
+  keys?: boolean;
+  onDone?: () => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -262,34 +378,41 @@ function SheetProposal(props: {
   async function decide(decision: "approve" | "reject") {
     if (working()) return;
     working.set(decision);
-    await host.action(() =>
+    const result = await host.action(() =>
       host.call("captain", "decideOperation", {
         operationId: op().id,
         decision,
       }),
     );
     working.set(false);
+    if (result) props.onDone?.();
   }
+  if (props.keys)
+    keymap.bind("mod+enter", () => {
+      if (pending()) void decide("approve");
+    });
   return (
     <View style={grow}>
       <SmoothScroll style={grow} scrollbar={false}>
-        <View
-          style={{
-            paddingTop: space[4],
-            paddingHorizontal: space[16],
-            gap: space[12],
-          }}
-        >
+        <View style={pendingSheetBody(props.wide)}>
           <View style={{ gap: space[4] }}>
-            <Caption
-              text={[
-                kindName(op().kind),
-                conversation()?.name,
-                relativeTime(op().createdAt),
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            />
+            <View style={{ ...row, gap: space[8] }}>
+              <Caption
+                text={[
+                  kindName(op().kind),
+                  conversation()?.name,
+                  relativeTime(op().createdAt),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              />
+              <If when={props.wide && props.onConversation}>
+                <MetaLink
+                  label={uiText("openConversation")}
+                  onPress={() => props.onConversation?.()}
+                />
+              </If>
+            </View>
             <Label variant="subtitle">{title()}</Label>
           </View>
           <Each of={proposalFields(op(), host).filter(([, value]) => value)}>
@@ -315,7 +438,7 @@ function SheetProposal(props: {
               </Label>
             }
           >
-            <If when={props.onConversation}>
+            <If when={!props.wide && props.onConversation}>
               <View
                 role="button"
                 accessibilityLabel={uiText("openConversation")}
@@ -332,29 +455,29 @@ function SheetProposal(props: {
       </SmoothScroll>
       <If when={pending()}>
         <View
-          style={{
-            ...row,
-            height: space[64],
-            flexShrink: 0,
-            gap: space[8],
-            paddingHorizontal: space[16],
-            borderTopWidth: 1,
-            borderColor: c().border,
-          }}
+          style={{ ...pendingSheetBar(props.wide), borderColor: c().border }}
         >
+          <If when={props.wide}>
+            <PendingKeyHint
+              text={uiText("pendingKeysProposal", { send: sendShortcut })}
+            />
+          </If>
           <Button
             label={uiText("reject")}
-            size={control.touch}
+            size={props.wide ? control.lg : control.touch}
             style={{ paddingHorizontal: space[16] }}
             disabled={working() === "approve"}
             busy={working() === "reject"}
             onPress={() => void decide("reject")}
           />
-          <View style={{ flex: 1 }} />
+          <If when={!props.wide}>
+            <View style={{ flex: 1 }} />
+          </If>
           <Button
             label={uiText("proposalCreate")}
             tone="primary"
-            size={control.touch}
+            size={props.wide ? control.lg : control.touch}
+            shortcut={props.keys ? sendShortcut : undefined}
             labelWeight={weight.strong}
             style={{ paddingHorizontal: space[20] }}
             disabled={working() === "reject"}
@@ -537,6 +660,8 @@ export function Question(props: {
   onConversation?: () => void;
   onSource?: () => void;
   sheet?: boolean;
+  wide?: boolean;
+  keys?: boolean;
 }) {
   return (
     <If when={props.sheet} else={<QuestionCard item={props.item} />}>
@@ -835,6 +960,9 @@ export function Proposal(props: {
   operation: CaptainOperationView;
   sheet?: boolean;
   onConversation?: () => void;
+  wide?: boolean;
+  keys?: boolean;
+  onDone?: () => void;
 }) {
   return (
     <If when={props.sheet} else={<ProposalCard operation={props.operation} />}>

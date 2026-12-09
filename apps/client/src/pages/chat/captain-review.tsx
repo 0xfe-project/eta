@@ -13,6 +13,7 @@ import { StatusDot } from "../../components/status-dot";
 import { icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { pendingKey } from "./pending-row";
 
 interface CaptainReviewItem {
   id: string;
@@ -113,7 +114,8 @@ export function reviewItemsOf(message: MessageView): CaptainReviewItem[] {
 export function CaptainReview(props: {
   items: CaptainReviewItem[];
   time: string;
-  onPending?: () => void;
+  /** Opens Pending, at the item `focus` names (`pendingKey`) when given. */
+  onPending?: (focus?: string) => void;
 }) {
   const c = colors();
   return (
@@ -160,7 +162,8 @@ export function CaptainReview(props: {
 
 function Observation(props: {
   item: CaptainReviewItem;
-  onPending?: () => void;
+  /** Opens Pending, at the item `focus` names (`pendingKey`) when given. */
+  onPending?: (focus?: string) => void;
 }) {
   const c = colors();
   const fonts = Fonts();
@@ -180,8 +183,13 @@ function Observation(props: {
       values.push({
         label: uiText("reviewTaskNumber", { number: data.taskNumber }),
       });
-    if (typeof data.interactionId === "string")
-      values.push({ label: uiText("reviewInboxChip"), open: props.onPending });
+    if (typeof data.interactionId === "string") {
+      const focus = pendingKey("question", data.interactionId);
+      values.push({
+        label: uiText("reviewInboxChip"),
+        open: props.onPending ? () => props.onPending?.(focus) : undefined,
+      });
+    }
     return values;
   };
   return (
