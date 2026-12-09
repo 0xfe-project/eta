@@ -17,6 +17,7 @@ export type Destination = readonly [Page, Message, IconName];
 
 export const sections: Destination[] = [
   ["chat", "chat", "chat"],
+  ["pending", "pending", "bell"],
   ["tasks", "tasks", "tasks"],
   ["routines", "routines", "routines"],
   ["plugins", "plugins", "plugins"],
