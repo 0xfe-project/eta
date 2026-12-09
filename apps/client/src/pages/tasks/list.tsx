@@ -235,15 +235,6 @@ export function PhoneTaskList(props: {
                             >
                               {state()}
                             </Label>
-                            <If when={entry().pending}>
-                              {(pending) => (
-                                <Label variant="caption" tone="blue">
-                                  {` · ${uiText("taskBackgroundCount", {
-                                    count: pending().background,
-                                  })}`}
-                                </Label>
-                              )}
-                            </If>
                           </Label>
                         </View>
                         <PhoneRowEnd
@@ -295,6 +286,14 @@ function PhoneRowEnd(props: { task: BoardTaskView; time: string }) {
   );
   return (
     <View style={{ alignItems: "flex-end", gap: space[2], flexShrink: 0 }}>
+      {/* The run's background work: its own mark, beside the task's state rather than in it. */}
+      <If when={props.task.pending}>
+        {(pending) => (
+          <Label variant="caption" tone="blue">
+            {uiText("taskBackgroundCount", { count: pending().background })}
+          </Label>
+        )}
+      </If>
       <If
         when={rate()}
         else={
