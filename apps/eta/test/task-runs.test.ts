@@ -939,7 +939,10 @@ describe("a comment that wakes the task", () => {
     const project = await w.project();
     const group = await w.group(project.id, [ada.id], "login");
     await w.watch(group.id);
-    await w.send(group.id, "hello");
+    const hello = await w.send(group.id, "hello");
+    await Promise.all(
+      hello.replies.map((reply) => w.settled(group.id, reply.id)),
+    );
     const task = make({ w, ada, group }, "Carry on");
     await until(() => runStatuses(w, task.id).join() === "completed");
     await w.client.call("tasks", "comment", {
