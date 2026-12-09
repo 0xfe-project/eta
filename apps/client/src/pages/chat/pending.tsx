@@ -1,5 +1,4 @@
 import type {
-  BoardTaskStatus,
   CaptainOperationView,
   InteractionView,
   RoutineSummary,
@@ -8,34 +7,23 @@ import type { JSX } from "nsh";
 import type { Layout, TextVariant } from "../../components";
 import { signal, View } from "nsh";
 import {
-  Caption,
   colors,
-  focusRing,
   grow,
   Header,
   Icon,
   Label,
   Modal,
   row,
-  RowChevron,
   SmoothScroll,
 } from "../../components";
 import { AgentFace } from "../../components/agent-face";
 import { EmptyState } from "../../components/empty-state";
 import { ListSkeleton } from "../../components/loading-skeleton";
 import { CloseButton } from "../../components/navigation-buttons";
-import { StatusDot } from "../../components/status-dot";
-import {
-  avatar,
-  border,
-  control,
-  icon,
-  space,
-  weight,
-} from "../../components/tokens";
+import { avatar, control, icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { CaptainFace } from "../../navigation/captain";
-import { follow, relativeTime, useHost } from "../../services/host";
+import { follow, useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
 import { TaskGlyph, taskNeedsAttention } from "../tasks/status";
 import { Proposal, Question } from "./approvals";

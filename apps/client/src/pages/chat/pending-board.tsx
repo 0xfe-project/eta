@@ -9,6 +9,7 @@ import type {
 import type { JSX } from "nsh";
 import type { Layout } from "../../components";
 import type { LoadState } from "../../services/load-status";
+import type { PendingKind } from "./pending-row";
 import { cleanup, effect, keymap, signal, View } from "nsh";
 import {
   Button,
@@ -22,15 +23,15 @@ import {
   SmoothScroll,
 } from "../../components";
 import { AgentFace } from "../../components/agent-face";
-import { sendShortcut } from "../../components/eta-editor";
 import { EmptyState } from "../../components/empty-state";
+import { sendShortcut } from "../../components/eta-editor";
 import { ListSkeleton } from "../../components/loading-skeleton";
 import { Markdown } from "../../components/text";
 import { avatar, control, icon, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { CaptainFace } from "../../navigation/captain";
-import { Chip } from "../../ui/chip";
 import { follow, relativeTime, useHost } from "../../services/host";
+import { Chip } from "../../ui/chip";
 import { routineTime } from "../routines/schedule";
 import { TaskReviewDialog } from "../tasks/review-dialog";
 import { TaskGlyph } from "../tasks/status";
@@ -42,7 +43,6 @@ import {
   Proposal,
   Question,
 } from "./approvals";
-import type { PendingKind } from "./pending-row";
 import { pendingKey, PendingRow, PendingSection } from "./pending-row";
 
 /** The list column: as wide as a tablet's conversation list on a desktop, narrower on a tablet. */

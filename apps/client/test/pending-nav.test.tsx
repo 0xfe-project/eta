@@ -27,8 +27,10 @@ test("the desktop sidebar's Pending entry shows the number of waiting questions"
 test("the Pending entry opens the pending page with the waiting questions", async () => {
   const app = await start(1440);
   await app.press("id:sidebar-nav-icon-pending");
-  // The page's own summary line: both questions and the task in review, counted for the user.
-  await app.waitFor("text:3 waiting for you");
+  // The page's own count: both questions and the task in review, in its "All" filter.
+  await app.waitFor("text:All 3");
+  expect(app.shows("text:Questions 2")).toBe(true);
+  expect(app.shows("text:Tasks to review 1")).toBe(true);
 });
 
 test("answering the questions clears the Pending count on the same page", async () => {

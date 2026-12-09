@@ -81,8 +81,18 @@ function Fixture(props: { focus?: string }) {
     sections: { list: items },
   });
   const inbox = [
-    question("q1", "Which colour for the button?", ["Red", "Blue"], now - 30 * minute),
-    question("q2", "Ship rc.9 to production?", ["Now", "Tonight"], now - 5 * minute),
+    question(
+      "q1",
+      "Which colour for the button?",
+      ["Red", "Blue"],
+      now - 30 * minute,
+    ),
+    question(
+      "q2",
+      "Ship rc.9 to production?",
+      ["Now", "Tonight"],
+      now - 5 * minute,
+    ),
   ];
   host.state.update((state) => ({
     ...state,

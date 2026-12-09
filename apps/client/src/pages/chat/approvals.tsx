@@ -20,10 +20,10 @@ import {
   textFaces,
   textStyle,
 } from "../../components";
+import { sendShortcut } from "../../components/eta-editor";
 import { shownWhile } from "../../components/pending";
 import { Spinner } from "../../components/spinner";
 import { StatusDot } from "../../components/status-dot";
-import { sendShortcut } from "../../components/eta-editor";
 import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { relativeTime, useHost } from "../../services/host";
@@ -140,16 +140,21 @@ function SheetQuestion(props: {
   const canSubmit = () =>
     !busy() && (selected().length > 0 || !!reply().trim());
   if (props.keys) {
-    keymap.bind({
-      ...Object.fromEntries(
+    // A number typed into the answer box is text; mod+enter sends from the box too.
+    keymap.bind(
+      Object.fromEntries(
         props.item.options
           .slice(0, 9)
           .map((option, index) => [String(index + 1), () => toggle(option)]),
       ),
-      "mod+enter": () => {
+    );
+    keymap.bind(
+      "mod+enter",
+      () => {
         if (canSubmit()) void submit();
       },
-    });
+      { when: "always" },
+    );
   }
   function submit() {
     return answer(

@@ -49,6 +49,14 @@ test("answering a question with a number key and mod+enter selects the next item
   expect(selected(app, second)).toBe(true);
 });
 
+test("mod+enter sends an answer typed in the answer box", async () => {
+  const app = await start(1440);
+  await app.type("label:Your answer", "Green");
+  await app.keyboard.press("mod+enter");
+  await app.waitUntil(() => !app.shows(`label:${first}`));
+  expect(selected(app, second)).toBe(true);
+});
+
 test("handling every item leaves the detail column saying it is all done", async () => {
   const app = await start(1440);
   await app.press("label:Red");
@@ -60,7 +68,9 @@ test("handling every item leaves the detail column saying it is all done", async
   expect(selected(app, task)).toBe(true);
   // The bar's button opens the review dialog; its own button accepts the task.
   await app.press("label:Accept as done");
-  await app.waitFor("text:“Quick fix: background tasks” (#769) is marked as accepted.");
+  await app.waitFor(
+    "text:“Quick fix: background tasks” (#769) is marked as accepted.",
+  );
   // The dialog is named as its button is: its button, inside it.
   await app.press(
     "label:Accept as done >> label:Accept as done >> label:Accept as done",
