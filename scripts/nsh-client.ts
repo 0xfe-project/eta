@@ -21,6 +21,7 @@ import {
 } from "../packages/client-contracts/src/host-launcher";
 import { writeClientIcons } from "./client-icons";
 import { resolveNshClientArgs } from "./nsh-client-args";
+import { prepareWebTextEngine } from "./nsh-web-caret";
 
 const root = resolve(import.meta.dir, "..");
 const cwd = join(root, "apps", "client");
@@ -61,9 +62,11 @@ async function run(
   command: string,
   args: string[],
   directory = cwd,
+  env = process.env,
 ): Promise<void> {
   const child = Bun.spawn([command, ...args], {
     cwd: directory,
+    env,
     stdin: "inherit",
     stdout: "inherit",
     stderr: "inherit",
@@ -339,7 +342,15 @@ try {
       }),
     );
   }
-  await run(nsh, command);
+  if (target === "web" && !args.includes("--help") && !args.includes("-h")) {
+    if (args.includes("--shared-runtime"))
+      throw new Error(
+        "Eta's Web client requires its linked runtime; omit --shared-runtime",
+      );
+    await run(nsh, command, cwd, prepareWebTextEngine(cwd, nsh));
+  } else {
+    await run(nsh, command);
+  }
 } finally {
   if (staging) rmSync(staging, { recursive: true, force: true });
   if (linuxFlatpak && !hadFlatpakState)

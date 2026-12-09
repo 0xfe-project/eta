@@ -4,6 +4,11 @@
 **/dist
 **/out
 **/__pycache__
+apps/client/target
+apps/client/.nsh
+apps/client/assets/qr-decoder.txt
+apps/client/assets/artifact-pdf-renderer.txt
+apps/client/assets/artifact-pdf-module-lexer.txt
 .git
 .github
 .claude
