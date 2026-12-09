@@ -1,10 +1,12 @@
 import type { NotificationPermission } from "nsh";
 import { cleanup, effect, signal, View } from "nsh";
-import { Button, colors, grow, Label, row } from "../../components";
+import { Button, colors, Label, row } from "../../components";
 import { ToggleSwitch } from "../../components/toggle-switch";
 import { space } from "../../components/tokens";
 import { uiText } from "../../i18n";
+import { onMac } from "../../services/mac-permissions";
 import { askPermission, permission } from "../../services/system-notifications";
+import { SectionHeader } from "./section";
 
 export function NotificationSettings(props: {
   phone?: boolean;
@@ -50,7 +52,14 @@ export function NotificationSettings(props: {
     return uiText("notifyWhenWaitingHint");
   };
   return (
-    <View style={grow}>
+    <View style={{ flexShrink: 0 }}>
+      {/* The macOS app lists its permissions under this, each with its own button. */}
+      <If when={onMac}>
+        <SectionHeader
+          title={uiText("macPermissionNotifications")}
+          phone={props.phone}
+        />
+      </If>
       <View style={rowStyle}>
         <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
           <Label>{uiText("notifyWhenWaiting")}</Label>
@@ -68,7 +77,7 @@ export function NotificationSettings(props: {
           }}
         />
       </View>
-      <If when={allowed() === "default"}>
+      <If when={!onMac && allowed() === "default"}>
         <View style={rowStyle}>
           <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
             <Label>{uiText("allowNotifications")}</Label>

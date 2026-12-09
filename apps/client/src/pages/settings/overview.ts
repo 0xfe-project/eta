@@ -14,6 +14,7 @@ import { effect } from "nsh";
 import { useSavedHosts } from "../../app/saved-hosts";
 import { uiText, useText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
+import { onMac } from "../../services/mac-permissions";
 import { needsAttention } from "./channels/model";
 import { createRuntimeListing } from "./runtimes/listing";
 
@@ -30,8 +31,12 @@ export const sections = [
   ["Network", "globe", "network"],
   ["Diagnostics", "scroll", "diagnostics"],
   ["Archived", "archive", "archived"],
-  ["Notifications", "bell", "notifications"],
-  ["Permissions", "lock", "permissions"],
+  // The macOS app lists what macOS lets it do on the same page.
+  [
+    "Notifications",
+    "bell",
+    onMac ? "notificationsAndPermissions" : "notifications",
+  ],
   ["Appearance", "palette", "appearance"],
   ["Hosts", "link", "hosts"],
   ["Update", "arrowCircleUp", "update"],
@@ -179,8 +184,6 @@ export function useSettingsOverview(theme: () => AppearanceProps["theme"]) {
           ),
         };
       case "Notifications":
-        return { text: "" };
-      case "Permissions":
         return { text: "" };
       case "Appearance":
         return {

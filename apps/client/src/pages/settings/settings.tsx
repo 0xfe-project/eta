@@ -497,14 +497,18 @@ export function Settings(
                 <ArchiveSettings phone={phone()} />
               </If>
               <If when={current() === "Notifications"}>
-                <NotificationSettings
-                  phone={phone()}
-                  enabled={() => props.notifications?.enabled() ?? false}
-                  changeEnabled={(on) => props.notifications?.changeEnabled(on)}
-                />
-              </If>
-              <If when={onMac && current() === "Permissions"}>
-                <MacPermissionList phone={phone()} />
+                <SmoothScroll style={grow} scrollbar={false}>
+                  <NotificationSettings
+                    phone={phone()}
+                    enabled={() => props.notifications?.enabled() ?? false}
+                    changeEnabled={(on) =>
+                      props.notifications?.changeEnabled(on)
+                    }
+                  />
+                  <If when={onMac}>
+                    <MacPermissionList phone={phone()} />
+                  </If>
+                </SmoothScroll>
               </If>
               <If when={current() === "Appearance"}>
                 <Appearance

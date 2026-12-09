@@ -21,7 +21,7 @@ const messages = {
   network: ["Network", "网络"],
   diagnostics: ["Logs & debugging", "日志与调试"],
   notifications: ["Notifications", "通知"],
-  permissions: ["Permissions", "权限"],
+  notificationsAndPermissions: ["Permissions", "通知与权限"],
   chatChannels: ["Chat channels", "即时通讯"],
   more: ["More", "更多"],
   chat: ["Chat", "聊天"],

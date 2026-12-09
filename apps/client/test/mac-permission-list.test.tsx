@@ -2,9 +2,9 @@ import type { NotificationPermission } from "nsh";
 import type { OpenOptions } from "nsh/test";
 import { expect, open, test } from "nsh/test";
 
-// Settings › Permissions on the macOS desktop app: each permission, what needs it and what macOS
-// says of it. Checking never raises a system prompt; a permission turned down points to its page
-// of System Settings.
+// Settings › Permissions (Notifications elsewhere) on the macOS desktop app: each permission,
+// what needs it and what macOS says of it. Checking never raises a system prompt; a permission
+// turned down points to its page of System Settings and the way from there to its switch.
 
 const FIXTURE = "./fixtures/permission-settings.tsx";
 const seenDocuments = {
@@ -144,7 +144,14 @@ test("System Settings that does not open says so", async () => {
   await app.waitFor("text:System Settings didn't open");
 });
 
-test("Settings on another platform has no Permissions", async () => {
+test("the page has the notification switch above the permissions, and no second button to allow notifications", async () => {
+  const { app } = await permissionsPage("default");
+  expect(app.shows("label:System notifications")).toBe(true);
+  expect(app.shows("label:Permissions")).toBe(true);
+  expect(app.shows("label:Allow notifications")).toBe(false);
+});
+
+test("Settings on another platform has Notifications without the permissions", async () => {
   const app = await open(FIXTURE, {
     width: 768,
     height: 640,
@@ -153,4 +160,5 @@ test("Settings on another platform has no Permissions", async () => {
   });
   await app.waitFor("label:Notifications");
   expect(app.shows("label:Permissions")).toBe(false);
+  expect(app.shows("text:macOS permissions")).toBe(false);
 });
