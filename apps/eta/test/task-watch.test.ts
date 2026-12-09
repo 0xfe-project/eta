@@ -13,11 +13,14 @@ import type { BoardTaskDetail } from "@eta/client-contracts";
 import type { Server } from "node:http";
 import type { HANG, Request } from "./support/models";
 import type { World } from "./support/world";
+import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
+import process from "node:process";
 import { createRuntimeRegistry } from "@botiverse/oar";
 import { scriptedRuntime } from "@botiverse/oar/testing";
+import { fakeAgent } from "@eta/runtime-acp/testing";
 import { createOarRuntimes } from "@eta/runtime-oar";
 import { afterEach, describe, expect, it } from "vitest";
 import { databasePath, openDatabase } from "../src/db";
@@ -776,5 +779,187 @@ describe("background work pending", () => {
     await sessions.at(-1)!.queue(NOTIFICATION);
     await until(() => statuses(w, task.id) === "completed");
     expect(statusOf(w, task.id)).toBe("in_review");
+  });
+});
+
+// ---- The runtime's process while the task waits (D4) ------------------------------------------
+
+/** Whether a process is there (signal 0 asks without sending anything). */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A line the fake ACP agent acts on: call this host tool with these arguments. */
+const directive = (name: string, args: Record<string, unknown>): string =>
+  `[[call ${name} ${Buffer.from(JSON.stringify(args)).toString("base64url")}]]`;
+
+describe("the runtime's process while the task waits", () => {
+  it("is let go once the run parks (its pid exits), and the wake resumes the same session", async () => {
+    const outside = await outsideWorld("PENDING");
+    const warnings: string[] = [];
+    const { models } = scriptedModels(() => {
+      throw new Error("an eta model was asked");
+    });
+    const w = await world({
+      models,
+      captain: false,
+      warn: (message) => warnings.push(message),
+    });
+    const fake = fakeAgent("fake");
+    await w.client.call("acp", "save", { agent: fake.config });
+    const ace = await w.agent("Ace", { runtime: "acp.fake" });
+    const project = await w.project();
+    const group = await w.group(project.id, [ace.id], "deploys");
+    await w.watch(group.id);
+    // Woken, the agent reads the handoff and reports: the directive rides in it.
+    const report = directive("finish_task", { summary: "Deploy checked." });
+    const task = w.host.product.board.create(
+      {
+        title: "Deploy",
+        description: `Wait for the staging deploy. ${directive(
+          "wait_external",
+          {
+            summary: "the staging deploy",
+            watch: machineFor(outside.url, { handoff: `Then: ${report}` }),
+          },
+        )}`,
+        status: "todo",
+        conversationId: group.id,
+        workspace: "local",
+      },
+      { kind: "agent", agentId: ace.id },
+    );
+
+    await parked(w, task.id);
+    // The run's session (saving the agent checked it with a session of its own first).
+    const opened = fake
+      .log()
+      .find((entry) => entry.method === "session/prompt")!;
+    expect(opened.pid).toBeGreaterThan(0);
+    // The run parked and its slot is free; the agent's process goes too.
+    await until(
+      () =>
+        !alive(opened.pid) &&
+        warnings.some((message) => message.includes("parked: let")),
+    );
+    expect(warnings.join("\n")).toMatch(
+      /parked: let the runtime process of session \S+ go; the wake resumes it/,
+    );
+    expect(fake.log().filter((entry) => entry.method === "eta/tool")).toEqual([
+      expect.objectContaining({
+        name: "wait_external",
+        answer: expect.stringMatching(/^Waiting on/),
+      }),
+    ]);
+
+    outside.set("READY v42");
+    await checkNow(w);
+    await until(() => statuses(w, task.id) === "completed,completed");
+    const [first, second] = runsOf(w, task.id);
+    expect(second!.continues_run_id).toBe(first!.id);
+    expect(second!.session_id).toBe(first!.session_id);
+    // A new process picked the agent's own session up again, and the wake was said into it.
+    const resumed = fake
+      .log()
+      .find((entry) => entry.method === "session/resume")!;
+    expect(resumed.sessionId).toBe(opened.sessionId);
+    expect(resumed.pid).not.toBe(opened.pid);
+    const prompts = fake
+      .log()
+      .filter((entry) => entry.method === "session/prompt");
+    expect(prompts.map((entry) => entry.sessionId)).toEqual([
+      opened.sessionId,
+      opened.sessionId,
+    ]);
+    expect(prompts[1]!.text).toContain(WAKE);
+    expect(prompts[1]!.pid).toBe(resumed.pid);
+    expect(
+      fake
+        .log()
+        .filter(
+          (entry) =>
+            entry.method === "session/new" &&
+            entry.sessionId === opened.sessionId,
+        ),
+    ).toHaveLength(1);
+    expect(statusOf(w, task.id)).toBe("in_review");
+    expect(watchesOf(w, task.id)[0]!.status).toBe("woken");
+  });
+
+  it("is kept while the runtime still runs work in the background", async () => {
+    const outside = await outsideWorld("PENDING");
+    const warnings: string[] = [];
+    const sessions: Session[] = [];
+    const builds: ScriptedTask[] = [];
+    const scripted = scriptedRuntime({
+      id: "claude",
+      turn: async (turn) => {
+        // It parks first, then starts a build in the background before its turn ends.
+        await turn.tool("mcp__eta__wait_external", "{}", async () =>
+          callHostTool(turn, "wait_external", {
+            summary: "the staging deploy",
+            watch: machineFor(outside.url),
+          }),
+        );
+        builds.push(
+          turn.task({
+            taskType: "shell",
+            description: "make build",
+            background: true,
+          }),
+        );
+        turn.say("Parked, with a build going.");
+      },
+    });
+    const runtime: Runtime = {
+      ...scripted,
+      session: async (installation, options, context) => {
+        const session = await scripted.session(installation, options, context);
+        sessions.push(session);
+        return session;
+      },
+    };
+    const w = await world({
+      captain: false,
+      warn: (message) => warnings.push(message),
+      runtimes: createOarRuntimes({
+        registry: createRuntimeRegistry([runtime]),
+      }),
+    });
+    const agent = await w.agent("Ada", { runtime: "claude" });
+    const project = await w.project();
+    const group = await w.group(project.id, [agent.id]);
+    await w.watch(group.id);
+    const task = w.host.product.board.create(
+      {
+        title: "Deploy",
+        description: "Wait for the deploy",
+        status: "todo",
+        conversationId: group.id,
+        workspace: "local",
+      },
+      { kind: "agent", agentId: agent.id },
+    );
+    await parked(w, task.id);
+    await until(() =>
+      warnings.some((message) => message.includes("parked: kept")),
+    );
+    expect(warnings.join("\n")).toMatch(
+      /parked: kept the runtime process of session \S+, which still runs 1 task\(s\) in the background/,
+    );
+    expect(warnings.join("\n")).not.toContain("parked: let the runtime");
+    const exited = sessions[0]!
+      .records()
+      .some(
+        (record) => record.kind === "response" && record.body.kind === "exited",
+      );
+    expect(exited).toBe(false);
+    expect(sessions).toHaveLength(1);
+    expect(builds).toHaveLength(1);
   });
 });
