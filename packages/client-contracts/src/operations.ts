@@ -57,6 +57,8 @@ export const PROVIDER_ACTIONS = [
   "delete",
   "setNetwork",
   "setPrivateNetwork",
+  "setWebSearch",
+  "setWebSearchKey",
   "reload",
   "refresh",
   "discover",
@@ -251,6 +253,18 @@ export interface ProviderArgs {
    * save (`invalid_private_network: <reason> <entry>`); one already in the file is kept as it is.
    */
   setPrivateNetwork: { revision: string; allow: string[]; loopback: boolean };
+  /** Turn web search on or off and choose its backend. The key is not part of this write. */
+  setWebSearch: {
+    revision: string;
+    enabled: boolean;
+    backend: import("./types").WebSearchBackend;
+    provider: import("./types").WebSearchProviderId;
+  };
+  /**
+   * Save or clear the Brave Search key. `null` clears it. The answer says only whether a key is
+   * stored; the key is never returned.
+   */
+  setWebSearchKey: { apiKey: string | null };
   reload: Record<string, never>;
   /**
    * List the models a saved provider serves now, with models.dev's facts where its endpoint is an

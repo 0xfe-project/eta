@@ -99,6 +99,8 @@ export interface EtaConfig {
   /** What the host's own web tools may reach. Hand-edited, so every field is checked on read. */
   web?: {
     privateNetwork?: { allow?: unknown; loopback?: unknown };
+    /** Non-secret search choice. A provider key never belongs in this file. */
+    search?: { enabled?: unknown; backend?: unknown; provider?: unknown };
   };
 }
 

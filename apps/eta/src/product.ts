@@ -14,6 +14,7 @@ import type {
   MessageView,
   PrivateNetworkConfig,
   RoutinesStatus,
+  WebSearchConfig,
 } from "@eta/client-contracts";
 import type { McpHostOptions } from "@eta/daemon";
 import type { Places } from "@eta/places";
@@ -23,6 +24,7 @@ import type {
   RemoteSessions,
   RuntimeExtras,
   SessionMeta,
+  WebSearchKeyStore,
   WebSocketEndpoint,
   WireService,
 } from "@eta/server";
@@ -190,8 +192,9 @@ import { catalogPrice, entryOf, transcriptEntries } from "./usage/recorder";
 import { UsageStore } from "./usage/store";
 import { Subscriptions } from "./usage/subscriptions";
 import { VERSION, VERSION_LINE } from "./version";
+import { WebSearchKey } from "./web/search-key";
 import { Web } from "./web/service";
-import { webSessionTools } from "./web/tools";
+import { repairWebSearchPin, webSessionTools } from "./web/tools";
 import { widgetSessionTools } from "./widget/tools";
 
 /** What a test sets to move time by hand; a real host leaves all of it alone. */
@@ -363,6 +366,10 @@ export interface Product {
    * (undefined: nothing). Applied to the next fetch; a host without the web tools ignores it.
    */
   setPrivateNetwork: (privateNetwork: PrivateNetworkConfig | undefined) => void;
+  /** `web.search`, from the config (undefined: web search stays off). */
+  setWebSearch: (webSearch: WebSearchConfig | undefined) => void;
+  /** The settings plugin writes the same sealed key the web adapter reads. */
+  readonly webSearchKey: WebSearchKeyStore;
   /** Cut the links to other machines (the host is stopping). */
   close: () => Promise<void>;
 }
@@ -1103,9 +1110,18 @@ export function createProduct(options: {
     projects,
     conversations,
   });
+  const webSearchKey = new WebSearchKey(
+    new EncryptedCredentialTable(db, secretKey),
+  );
   // Reading the web: pages and searches, for every session that has the tools.
   const web =
-    options.web === undefined ? undefined : new Web({ ...options.web, warn });
+    options.web === undefined
+      ? undefined
+      : new Web({
+          ...options.web,
+          warn,
+          searchKey: () => webSearchKey.read(),
+        });
   // Where a channel that writes into this conversation is bound: Captain's own, or the group.
   const channelTargetOf = (
     conversationId: string | null,
@@ -1879,7 +1895,13 @@ export function createProduct(options: {
     {
       askObserve: (meta: SessionMeta) => inbox.askObserve(originOf(meta)),
     },
-    ...(web === undefined ? [] : [{ sessionTools: webSessionTools(web) }]),
+    {
+      ...(web === undefined ? {} : { sessionTools: webSessionTools(web) }),
+      sessionAttach: ({ session }) => {
+        repairWebSearchPin(session, web?.searchable === true);
+        return Promise.resolve();
+      },
+    },
     { sessionTools: widgetSessionTools() },
     runTracer(diagnostics),
   ];
@@ -1949,6 +1971,8 @@ export function createProduct(options: {
       webMonitorTriggers.setPrivateNetwork(privateNetwork);
       channels.setPrivateNetwork(privateNetwork);
     },
+    setWebSearch: (webSearch) => web?.setWebSearch(webSearch),
+    webSearchKey,
     close: async () => {
       // Before anything closes: a startup reconcile still running must not publish a route now.
       remoteAccess.close();

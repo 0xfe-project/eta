@@ -25,6 +25,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type {
   MountedPlugin,
   PrivateNetworkConfig,
+  WebSearchConfig,
 } from "@eta/client-contracts";
 import type { CompactionSummarizer, KernelModels } from "@eta/core";
 import type { ProvidersPluginOptions } from "./bundled/providers";
@@ -91,6 +92,13 @@ export interface AssembleOptions {
   onPrivateNetwork?:
     | ((privateNetwork: PrivateNetworkConfig | undefined) => void)
     | undefined;
+  /**
+   * Told what `web.search` says (undefined without the section): once when the config is first
+   * read, and again whenever it changes. The key is not part of it.
+   */
+  onWebSearch?: ((webSearch: WebSearchConfig | undefined) => void) | undefined;
+  /** Host-owned encrypted credential storage for the search provider. */
+  webSearchKey?: ProvidersPluginOptions["webSearchKey"];
   /** The summarizer sessions compact with. Without one they run unbound. */
   compaction?: CompactionSummarizer;
   /** The base system prompt for local sessions; absent uses the harness default. */
@@ -223,6 +231,7 @@ function mountBundled(
     manager: SessionManager;
     remote?: RemoteSessions | undefined;
     providers: ProviderConfigStore;
+    webSearchKey?: ProvidersPluginOptions["webSearchKey"];
     settings: SettingsStore;
     home: string;
     fetch?: typeof fetch;
@@ -244,6 +253,9 @@ function mountBundled(
     "providers",
     providersPlugin({
       store: deps.providers,
+      ...(deps.webSearchKey === undefined
+        ? {}
+        : { webSearchKey: deps.webSearchKey }),
       warn: deps.warn,
       monthlySummaries: deps.monthlySummaries,
       streamQuotaSummaries: deps.streamQuotaSummaries,
@@ -277,6 +289,15 @@ export async function assembleServer(
     providers.watch((view) => tell(view.privateNetwork));
     try {
       tell((await providers.view()).privateNetwork);
+    } catch (error) {
+      warn(`[eta-server] ${String(error)}`);
+    }
+  }
+  if (options.onWebSearch !== undefined) {
+    const tell = options.onWebSearch;
+    providers.watch((view) => tell(view.webSearch));
+    try {
+      tell((await providers.view()).webSearch);
     } catch (error) {
       warn(`[eta-server] ${String(error)}`);
     }
@@ -513,6 +534,7 @@ export async function assembleServer(
     manager: sessions,
     remote: options.remoteSessions,
     providers,
+    webSearchKey: options.webSearchKey,
     monthlySummaries: options.monthlySummaries,
     streamQuotaSummaries: options.streamQuotaSummaries,
     warn,

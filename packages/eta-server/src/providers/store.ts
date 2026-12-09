@@ -23,6 +23,7 @@
 import type {
   PrivateNetworkConfig,
   ProvidersView,
+  WebSearchConfig,
 } from "@eta/client-contracts";
 import type { EtaConfig, EtaProviderConfig } from "./config-types";
 import { createHash } from "node:crypto";
@@ -240,6 +241,29 @@ export class ProviderConfigStore {
       } else {
         config.web = { ...web, privateNetwork: { allow, loopback } };
       }
+    });
+  }
+
+  /**
+   * Replace `web.search`. The provider key is not accepted here: it is an encrypted credential,
+   * and this file is shown to the settings page.
+   */
+  async setWebSearch(
+    input: { enabled: unknown; backend: unknown; provider: unknown },
+    revision: unknown,
+  ): Promise<ProvidersView> {
+    if (
+      typeof input.enabled !== "boolean" ||
+      (input.backend !== "searxng" && input.backend !== "provider") ||
+      input.provider !== "brave"
+    )
+      throw new ProviderConfigError("invalid_config");
+    const enabled = input.enabled;
+    const backend = input.backend;
+    return await this.mutate(revision, (config) => {
+      const web = { ...(config.web ?? {}) };
+      web.search = { enabled, backend, provider: "brave" };
+      config.web = web;
     });
   }
 
@@ -465,13 +489,32 @@ export function privateNetworkOf(
   return { allow, loopback: loopback === true, invalid };
 }
 
+/** The `web.search` section, or undefined when the file does not choose. A key is never read here. */
+export function webSearchOf(config: EtaConfig): WebSearchConfig | undefined {
+  const web: unknown = config.web;
+  if (typeof web !== "object" || web === null) return undefined;
+  const section: unknown = (web as { search?: unknown }).search;
+  if (typeof section !== "object" || section === null) return undefined;
+  const { enabled, backend } = section as {
+    enabled?: unknown;
+    backend?: unknown;
+  };
+  return {
+    enabled: enabled === true,
+    backend: backend === "provider" ? "provider" : "searxng",
+    provider: "brave",
+  };
+}
+
 /** The client's view of a config: the key becomes a boolean, everything else stays. */
 export function publicView(config: EtaConfig, revision: string): ProvidersView {
   const privateNetwork = privateNetworkOf(config);
+  const webSearch = webSearchOf(config);
   return {
     revision,
     network: config.network ?? { mode: "system" },
     ...(privateNetwork === undefined ? {} : { privateNetwork }),
+    ...(webSearch === undefined ? {} : { webSearch }),
     providers: (config.providers ?? []).map(providerSummary),
   };
 }

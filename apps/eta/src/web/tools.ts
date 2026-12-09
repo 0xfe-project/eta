@@ -10,12 +10,14 @@
  * MCP tools that make sense without a browser or an LLM behind them.
  */
 import type { KernelTool } from "@eta/core";
+import type { OpenSession } from "@eta/harness";
 import type { SearchData, SearchRequest } from "@searxng-js/sex-search";
 import type { SessionHooks } from "../session-hooks";
 import type { PageSlice, Web } from "./service";
 import { defineTool, text, toKernelTool, toolError } from "@eta/harness";
 import { AppError } from "@searxng-js/sex-scrape";
 import { Type } from "typebox";
+import { ProviderSearchError } from "./providers";
 
 /**
  * A failure as the model reads it: the library's code, then what happened. `isInstance` rather
@@ -23,16 +25,28 @@ import { Type } from "typebox";
  */
 const failure = (error: unknown) =>
   toolError(
-    AppError.isInstance(error)
+    AppError.isInstance(error) || error instanceof ProviderSearchError
       ? `${error.code}: ${error.message}`
       : `INTERNAL_ERROR: ${error instanceof Error ? error.message : String(error)}`,
   );
 
+/** A journal from an earlier session may pin search even after it was disabled. */
+export function repairWebSearchPin(
+  session: Pick<OpenSession, "kernel">,
+  searchable: boolean,
+): void {
+  if (searchable) return;
+  const active = session.kernel.config.read("activeToolNames");
+  if (active.includes("web_search"))
+    session.kernel.config.update({
+      activeToolNames: active.filter((name) => name !== "web_search"),
+    });
+}
+
 export function webSessionTools(
   web: Web,
 ): NonNullable<SessionHooks["sessionTools"]> {
-  const tools = webTools(web);
-  return () => tools;
+  return () => webTools(web);
 }
 
 function webTools(web: Web): KernelTool[] {

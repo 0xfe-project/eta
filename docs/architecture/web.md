@@ -12,13 +12,13 @@ These are tools that `sessionTools` hands to each session, not MCP servers:
 
 ## Switches and configuration
 
-| Main node parameter   | Meaning                                                                                                                 |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| (Default)             | Both tools are present; `web_search` uses the main node-hosted SearXNG                                                  |
-| `--searxng-url <url>` | Use an external SearXNG (the `json` format must be enabled). `ETA_SEARXNG_URL` is synonymous; the flag takes precedence |
-| `--no-web`            | Neither tool is loaded                                                                                                  |
+| Main node parameter   | Meaning                                                                                                                                                                                           |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| (Default)             | `web_fetch` is present; `web_search` is off until `web.search.enabled` is `true` in `config.json` (Settings › Network)                                                                            |
+| `--searxng-url <url>` | Use an external SearXNG when `web_search` uses `searxng` (the `json` format must be enabled). `ETA_SEARXNG_URL` is synonymous; the flag takes precedence. Does not turn `web_search` on by itself |
+| `--no-web`            | Neither tool (`web_fetch` nor `web_search`) is loaded                                                                                                                                             |
 
-`startHost` does not load them by default (the host started by tests does not have these two tools); `main.ts` enables them, the same way as the LLM gateway.
+`startHost` does not load them by default (the host started by tests does not have these two tools); `main.ts` enables `web_fetch` by default and applies `web.search` from `config.json` for `web_search` (unless `--no-web` is given), the same way as the LLM gateway.
 
 ## Why eta defines the parameters itself
 
@@ -71,15 +71,30 @@ Self-hosted users want agents to read intranet documentation (issue #634). `web_
 
 ## web_search
 
+`web_search` is off by default until `web.search.enabled` is `true` in `config.json` (Settings › Network). `web_fetch` is unaffected. Tool availability is selected when a session opens: enabling search makes it available to new or reopened sessions; sessions already open retain their tool lists. The selected backend applies to subsequent calls in those sessions, and disabling search makes those calls fail immediately. A reopened session's old search pin is removed when search is unavailable.
+
+```jsonc
+// ~/.eta/config.json
+"web": {
+  "search": {
+    "enabled": true,
+    "backend": "searxng", // or "provider"
+    "provider": "brave"
+  }
+}
+```
+
+- **Backends**: `searxng` (no key, using `--searxng-url` / `ETA_SEARXNG_URL` or the managed SearXNG) or `provider`.
+- **Provider & key**: the first provider is Brave Search (`"provider": "brave"`). Its API key is stored encrypted in the host SQLite `credential` table (`web` / `search` / `brave` via `providers.setWebSearchKey`) — never a field of `config.json` and never sent back over the wire (`ProvidersView.webSearch.hasKey` exposes only whether one is stored). On search, the key is sent only as `X-Subscription-Token` to `https://api.search.brave.com/res/v1/web/search` (with redirects refused). A missing key fails before any request (`SEARCH_KEY_MISSING`), and HTTP 401/403 returns `SEARCH_AUTH_FAILED`. Brave accepts `query`, `limit`, and `sources: ["web"]`; it rejects news and domain, time or language filters with `BAD_REQUEST` rather than silently ignoring them. SearXNG accepts the fields below.
 - Parameters: `query`; `limit` (number of results per source, 1–20, default 5); `sources` (`web`, `news`); `includeDomains` (at most 10, each one a separate query) or `excludeDomains`; `timeRange` (`day`, `week`, `month`, `year`); `lang`.
 - Result: a numbered list, each entry with title, URL, and snippet; news is a separate section with dates; parameters SearXNG cannot handle are noted in `Warning:`.
 - Do not fetch result pages along the way: the description tells the model to use `web_fetch` for the few URLs it needs, so context is spent only on pages it actually reads.
 
 ## SearXNG
 
-- **External**: `--searxng-url`. The main node only queries it and does not manage its configuration.
+- **External**: `--searxng-url` (or `ETA_SEARXNG_URL`). The main node only queries it and does not manage its configuration. Passing an address does not enable `web_search` by itself (`web.search.enabled` must still be `true`).
 - **Managed**: when no address is given, `sex-searxng` runs the prebuilt SearXNG from `@searxng-js/searxng` as a child process of the main node: it starts only on the first search (the first one takes a few extra seconds), listens only on loopback, and consecutive startup failures trigger a 30-second cooldown; it watches its own stdin pipe, so it exits when the main node exits (even if SIGKILLed), and `close()` stops it when the main node shuts down normally.
-- **Platforms**: the prebuilt binaries are only linux-x64 (glibc ≥ 2.35), darwin-arm64, and win32-x64, installed as optional dependencies with `bun install`. Other platforms (linux-arm64, musl, Intel Mac) do not provide `web_search`; a warning is shown once at startup suggesting `--searxng-url`; `web_fetch` works as usual. The `oven/bun` image in `deploy/Dockerfile` is Debian (glibc 2.36), so managed mode works on x64; the arm64 image needs an external address.
+- **Platforms**: the prebuilt binaries are only linux-x64 (glibc ≥ 2.35), darwin-arm64, and win32-x64, installed as optional dependencies with `bun install`. Other platforms (linux-arm64, musl, Intel Mac) do not include the prebuilt SearXNG: when `web_search` is enabled with `searxng` without `--searxng-url` / `ETA_SEARXNG_URL`, `web_search` is not offered and a warning is shown once suggesting `--searxng-url`; `web_fetch` and `provider` search (Brave) work as usual. The `oven/bun` image in `deploy/Dockerfile` is Debian (glibc 2.36), so managed mode works on x64; the arm64 image needs an external address or a search provider key.
 
 ## Proxy
 

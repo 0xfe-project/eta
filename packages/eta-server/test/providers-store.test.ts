@@ -297,6 +297,92 @@ describe("watching the file", () => {
   });
 });
 
+describe("web search settings (web.search)", () => {
+  it("persists the non-secret choice and preserves neighboring config", async () => {
+    const root = await scratch();
+    const path = join(root, "config.json");
+    const privateNetwork = { allow: ["192.168.1.0/24"], loopback: false };
+    await writeFile(
+      path,
+      JSON.stringify({
+        providers: [provider("a")],
+        network: { mode: "direct" },
+        web: { privateNetwork },
+      }),
+    );
+    const store = new ProviderConfigStore({ path });
+    const view = await store.setWebSearch(
+      { enabled: true, backend: "provider", provider: "brave" },
+      (await store.view()).revision,
+    );
+    expect(view.webSearch).toEqual({
+      enabled: true,
+      backend: "provider",
+      provider: "brave",
+    });
+    expect(view.privateNetwork).toEqual({
+      ...privateNetwork,
+      invalid: [],
+    });
+    expect(view.network).toEqual({ mode: "direct" });
+    expect(view.providers.map((entry) => entry.id)).toEqual(["a"]);
+
+    const saved = JSON.parse(await readFile(path, "utf8"));
+    expect(saved.web.search).toEqual({
+      enabled: true,
+      backend: "provider",
+      provider: "brave",
+    });
+    expect(saved.web.privateNetwork).toEqual(privateNetwork);
+    expect(JSON.stringify(saved)).not.toMatch(/apiKey|hasKey/);
+    expect((await new ProviderConfigStore({ path }).view()).webSearch).toEqual(
+      view.webSearch,
+    );
+  });
+
+  it("refuses invalid and stale choices without changing the file", async () => {
+    const root = await scratch();
+    const path = join(root, "config.json");
+    const store = new ProviderConfigStore({ path });
+    await writeFile(path, JSON.stringify({ providers: [] }));
+    const before = await readFile(path, "utf8");
+    for (const input of [
+      { enabled: "yes", backend: "provider", provider: "brave" },
+      { enabled: true, backend: "other", provider: "brave" },
+      { enabled: true, backend: "provider", provider: "other" },
+    ]) {
+      await expect(
+        store.setWebSearch(input, revisionOf(before)),
+      ).rejects.toThrow(/invalid_config/);
+      expect(await readFile(path, "utf8")).toBe(before);
+    }
+
+    const first = await store.setWebSearch(
+      { enabled: true, backend: "provider", provider: "brave" },
+      revisionOf(before),
+    );
+    const external = `${JSON.stringify({
+      providers: [provider("external")],
+      web: {
+        search: { enabled: false, backend: "searxng", provider: "brave" },
+      },
+    })}\n`;
+    await writeFile(path, external);
+    await expect(
+      store.setWebSearch(
+        { enabled: false, backend: "searxng", provider: "brave" },
+        first.revision,
+      ),
+    ).rejects.toThrow(/config_changed/);
+    expect(await readFile(path, "utf8")).toBe(external);
+    expect((await store.view()).webSearch).toEqual({
+      enabled: false,
+      backend: "searxng",
+      provider: "brave",
+    });
+  });
+});
+
 describe("the proxy a settings page writes", () => {
   it("normalises a URL, and refuses one that would put a password in the file", async () => {
     const root = await scratch();

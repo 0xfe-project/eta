@@ -39,8 +39,18 @@ import {
 } from "../providers/discovery";
 import { ProviderLogos } from "../providers/logos";
 
+/** The encrypted search credential boundary. The plugin never learns the stored value. */
+export interface WebSearchKeyStore {
+  has: () => boolean;
+  read: () => string | undefined;
+  write: (apiKey: string) => void;
+  clear: () => void;
+}
+
 export interface ProvidersPluginOptions {
   store: ProviderConfigStore;
+  /** The encrypted Brave Search key. Absent in a test that does not save one. */
+  webSearchKey?: WebSearchKeyStore | undefined;
   monthlySummaries?:
     | ((
         schedule: (read: () => Promise<LlmQuota>) => Promise<LlmQuota>,
@@ -70,6 +80,21 @@ export interface ProvidersPluginOptions {
    * `model_unavailable`.
    */
   onModelsChanged?: (() => void | Promise<void>) | undefined;
+}
+
+/** Add the credential's presence without ever projecting its value. */
+function withSearchKey(
+  view: ProvidersView,
+  hasKey: boolean | undefined,
+): ProvidersView {
+  if (hasKey === undefined || (view.webSearch === undefined && !hasKey))
+    return view;
+  const webSearch = view.webSearch ?? {
+    enabled: false,
+    backend: "searxng" as const,
+    provider: "brave" as const,
+  };
+  return { ...view, webSearch: { ...webSearch, hasKey } };
 }
 
 /**
@@ -166,11 +191,12 @@ export function providersPlugin(options: ProvidersPluginOptions) {
           } else checks.set(id, check);
           checksRevision += 1;
         };
-        const refresh = async (): Promise<ProvidersView> => {
-          const view = await options.store.view();
-          latest = view;
-          return view;
+        const present = (view: ProvidersView): ProvidersView => {
+          latest = withSearchKey(view, options.webSearchKey?.has());
+          return latest;
         };
+        const refresh = async (): Promise<ProvidersView> =>
+          present(await options.store.view());
         void refresh().then(
           () => wire.pushNow("providers"),
           (error: unknown) =>
@@ -208,7 +234,7 @@ export function providersPlugin(options: ProvidersPluginOptions) {
             );
             // A check is of the connection: a new key or address makes the last one say nothing.
             if (connectionOf(was) !== connectionOf(now)) record(id, undefined);
-            latest = view;
+            present(view);
             wire.pushNow("providers");
             return { result: { revision: view.revision } };
           }),
@@ -218,7 +244,7 @@ export function providersPlugin(options: ProvidersPluginOptions) {
               throw new Error("providers.delete needs an id");
             const view = await options.store.delete(args.id, args.revision);
             record(args.id, undefined);
-            latest = view;
+            present(view);
             wire.pushNow("providers");
             return { result: { revision: view.revision } };
           }),
@@ -240,7 +266,7 @@ export function providersPlugin(options: ProvidersPluginOptions) {
               },
               args.revision,
             );
-            latest = view;
+            present(view);
             wire.pushNow("providers");
             return {
               result: {
@@ -257,7 +283,7 @@ export function providersPlugin(options: ProvidersPluginOptions) {
               { allow: args.allow, loopback: args.loopback },
               args.revision,
             );
-            latest = view;
+            present(view);
             wire.pushNow("providers");
             return {
               result: {
@@ -265,6 +291,42 @@ export function providersPlugin(options: ProvidersPluginOptions) {
                 privateNetwork: view.privateNetwork ?? null,
               },
             };
+          }),
+          wire.handle("providers", "setWebSearch", async (call) => {
+            const args = (call.args ?? {}) as Partial<
+              ProviderArgs["setWebSearch"]
+            >;
+            const view = present(
+              await options.store.setWebSearch(
+                {
+                  enabled: args.enabled,
+                  backend: args.backend,
+                  provider: args.provider,
+                },
+                args.revision,
+              ),
+            );
+            wire.pushNow("providers");
+            return {
+              result: {
+                revision: view.revision,
+                webSearch: view.webSearch ?? null,
+              },
+            };
+          }),
+          wire.handle("providers", "setWebSearchKey", async (call) => {
+            const args = (call.args ?? {}) as Partial<
+              ProviderArgs["setWebSearchKey"]
+            >;
+            const keys = options.webSearchKey;
+            if (keys === undefined)
+              throw new Error("web_search_key_unavailable");
+            if (args.apiKey === null) keys.clear();
+            else if (typeof args.apiKey === "string") keys.write(args.apiKey);
+            else throw new Error("invalid_web_search_key");
+            present(await options.store.view());
+            wire.pushNow("providers");
+            return { result: { hasKey: keys.has() } };
           }),
           wire.handle("providers", "discover", async (call) => {
             const args = (call.args ?? {}) as Partial<ProviderArgs["discover"]>;
@@ -374,11 +436,11 @@ export function providersPlugin(options: ProvidersPluginOptions) {
                 delist: modelSource(kind)?.models === "models-dev",
               },
             );
-            latest = updated?.view ?? (await refresh());
+            const view = present(updated?.view ?? (await refresh()));
             wire.pushNow("providers");
             return {
               result: {
-                revision: latest.revision,
+                revision: view.revision,
                 models: discovered.models,
                 ...(discovered.unsupported === undefined
                   ? {}
@@ -550,7 +612,7 @@ export function providersPlugin(options: ProvidersPluginOptions) {
         // the same path.
         options.store.watch((view) => {
           balances.invalidate(view);
-          latest = view;
+          present(view);
           wire.pushNow("providers");
           void Promise.resolve(options.onModelsChanged?.()).catch(
             (error: unknown) =>

@@ -18,7 +18,10 @@ import type {
   ServerFrame,
   StateSnapshot,
 } from "@eta/client-wire-proto";
-import type { ProvidersPluginOptions } from "../src/bundled/providers";
+import type {
+  ProvidersPluginOptions,
+  WebSearchKeyStore,
+} from "../src/bundled/providers";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -51,7 +54,10 @@ interface Harness {
 }
 
 async function harness(
-  options: Pick<ProvidersPluginOptions, "fetch" | "streamQuotaSummaries"> & {
+  options: Pick<
+    ProvidersPluginOptions,
+    "fetch" | "streamQuotaSummaries" | "webSearchKey"
+  > & {
     watchIntervalMs?: number;
   } = {},
 ): Promise<Harness> {
@@ -76,6 +82,7 @@ async function harness(
         providersPlugin({
           store,
           streamQuotaSummaries: options.streamQuotaSummaries,
+          webSearchKey: options.webSearchKey,
           ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
         }) as never,
         undefined as never,
@@ -140,6 +147,26 @@ const provider = (id: string) => ({
   baseUrl: `https://${id}.example/v1`,
   models: [{ id: "m1" }],
 });
+
+function searchKey(initial?: string): WebSearchKeyStore {
+  let value = initial;
+  return {
+    has: () => value !== undefined,
+    read: () => value,
+    write: (apiKey) => {
+      value = apiKey;
+    },
+    clear: () => {
+      value = undefined;
+    },
+  };
+}
+
+const searchConfig = {
+  enabled: true,
+  backend: "provider" as const,
+  provider: "brave" as const,
+};
 
 describe("what the plugin puts on the pipe", () => {
   it("registers its actions and an eager state target", async () => {
@@ -230,6 +257,171 @@ describe("the config over the wire", () => {
         (entry) => entry.target === "providers" && entry.frame.type === "state",
       ),
     ).toBe(true);
+    await h.unload();
+  });
+});
+
+describe("web search settings and credentials", () => {
+  it("shows a stored key even when the config has no search section", async () => {
+    const secret = "brave-test-secret";
+    const h = await harness({ webSearchKey: searchKey(secret) });
+    await h.load();
+    await until(() => h.config() !== undefined);
+    expect(h.config()?.webSearch).toEqual({
+      enabled: false,
+      backend: "searxng",
+      provider: "brave",
+      hasKey: true,
+    });
+    expect(JSON.stringify(h.config())).not.toContain(secret);
+    await h.unload();
+  });
+
+  it("keeps hasKey on every view produced by a config mutation or reload", async () => {
+    const secret = "brave-test-secret";
+    const h = await harness({
+      webSearchKey: searchKey(secret),
+      fetch: (async (url: Parameters<typeof fetch>[0]) =>
+        String(url) === MODELS_DEV_URL
+          ? new Response(null, { status: 404 })
+          : Response.json({ data: [{ id: "m1" }] })) as unknown as typeof fetch,
+    });
+    await writeFile(
+      h.store.path,
+      JSON.stringify({ providers: [], web: { search: searchConfig } }),
+    );
+    await h.load();
+    await until(() => h.config() !== undefined);
+    const hasKey = () => h.config()?.webSearch?.hasKey;
+    expect(hasKey()).toBe(true);
+
+    await h.call("save", {
+      revision: h.config()!.revision,
+      provider: provider("local"),
+    });
+    expect(hasKey()).toBe(true);
+    await h.call("setNetwork", {
+      revision: h.config()!.revision,
+      mode: "direct",
+    });
+    expect(hasKey()).toBe(true);
+    await h.call("setPrivateNetwork", {
+      revision: h.config()!.revision,
+      allow: [],
+      loopback: false,
+    });
+    expect(hasKey()).toBe(true);
+    await h.call("setWebSearch", {
+      revision: h.config()!.revision,
+      enabled: false,
+      backend: "searxng",
+      provider: "brave",
+    });
+    expect(hasKey()).toBe(true);
+    await h.call("refresh", { id: "local" });
+    expect(hasKey()).toBe(true);
+    await h.call("delete", { id: "local", revision: h.config()!.revision });
+    expect(hasKey()).toBe(true);
+    await h.call("reload");
+    expect(hasKey()).toBe(true);
+    expect(JSON.stringify(h.config())).not.toContain(secret);
+    await h.unload();
+  });
+
+  it("keeps hasKey when the watch observes an external config edit", async () => {
+    const secret = "brave-test-secret";
+    const h = await harness({
+      webSearchKey: searchKey(secret),
+      watchIntervalMs: 5,
+    });
+    await writeFile(
+      h.store.path,
+      JSON.stringify({ providers: [], web: { search: searchConfig } }),
+    );
+    await h.load();
+    await until(() => h.config() !== undefined);
+    expect(h.config()?.webSearch?.hasKey).toBe(true);
+    await writeFile(
+      h.store.path,
+      JSON.stringify({
+        providers: [provider("external")],
+        web: { search: searchConfig },
+      }),
+    );
+    await until(() => h.config()?.providers.length === 1);
+    expect(h.config()?.webSearch?.hasKey).toBe(true);
+    expect(JSON.stringify(h.frames)).not.toContain(secret);
+    await h.unload();
+  });
+
+  it("writes and clears the key without echoing it or rewriting the config", async () => {
+    const secret = "brave-test-secret";
+    const h = await harness({ webSearchKey: searchKey() });
+    await writeFile(
+      h.store.path,
+      JSON.stringify({ providers: [], web: { search: searchConfig } }),
+    );
+    await h.load();
+    await until(() => h.config() !== undefined);
+    const before = await readFile(h.store.path, "utf8");
+    const revision = h.config()!.revision;
+
+    expect(await callResult(h, "setWebSearchKey", { apiKey: secret })).toEqual({
+      ok: true,
+      result: { hasKey: true },
+    });
+    expect(h.config()?.webSearch?.hasKey).toBe(true);
+    expect(JSON.stringify(h.frames)).not.toContain(secret);
+    expect(await readFile(h.store.path, "utf8")).toBe(before);
+    expect(h.config()!.revision).toBe(revision);
+
+    expect(await callResult(h, "setWebSearchKey", { apiKey: null })).toEqual({
+      ok: true,
+      result: { hasKey: false },
+    });
+    expect(h.config()?.webSearch?.hasKey).toBe(false);
+    expect(JSON.stringify(h.frames)).not.toContain(secret);
+    expect(await readFile(h.store.path, "utf8")).toBe(before);
+
+    expect(await callResult(h, "setWebSearchKey", { apiKey: 7 })).toEqual({
+      ok: false,
+      error: "invalid_web_search_key",
+    });
+    expect(h.config()?.webSearch?.hasKey).toBe(false);
+    await h.unload();
+  });
+
+  it("refuses invalid and stale search settings without changing the file or key status", async () => {
+    const secret = "brave-test-secret";
+    const h = await harness({ webSearchKey: searchKey(secret) });
+    await writeFile(
+      h.store.path,
+      JSON.stringify({ providers: [], web: { search: searchConfig } }),
+    );
+    await h.load();
+    await until(() => h.config() !== undefined);
+    const before = await readFile(h.store.path, "utf8");
+    const view = h.config();
+
+    expect(
+      await callResult(h, "setWebSearch", {
+        revision: view!.revision,
+        enabled: true,
+        backend: "other",
+        provider: "brave",
+      }),
+    ).toEqual({ ok: false, error: "invalid_config" });
+    expect(
+      await callResult(h, "setWebSearch", {
+        revision: "stale-revision",
+        enabled: false,
+        backend: "searxng",
+        provider: "brave",
+      }),
+    ).toEqual({ ok: false, error: "config_changed" });
+    expect(await readFile(h.store.path, "utf8")).toBe(before);
+    expect(h.config()).toEqual(view);
+    expect(JSON.stringify(h.frames)).not.toContain(secret);
     await h.unload();
   });
 });

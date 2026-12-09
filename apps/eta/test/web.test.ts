@@ -5,12 +5,23 @@ import type { KernelTool } from "@eta/core";
  * do (`ETA_WEB_LIVE=1`) are skipped otherwise.
  */
 import type { Server } from "bun";
+import { Buffer } from "node:buffer";
 import { channel } from "node:diagnostics_channel";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import process from "node:process";
+import { ProviderConfigStore } from "@eta/server";
 import { AppError } from "@searxng-js/sex-scrape";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { DiagnosticsStore } from "../src/diagnostics/store";
+import { braveSearchProvider } from "../src/web/providers";
 import { sliceText, Web } from "../src/web/service";
-import { pageText, webSessionTools } from "../src/web/tools";
+import {
+  pageText,
+  repairWebSearchPin,
+  webSessionTools,
+} from "../src/web/tools";
+import { testHost } from "./support/host";
 import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
 
@@ -154,6 +165,7 @@ afterAll(async () => {
 function makeWeb(options: Partial<ConstructorParameters<typeof Web>[0]> = {}) {
   const warnings: string[] = [];
   const web = new Web({
+    searchEnabled: true,
     warn: (message) => warnings.push(message),
     ...options,
   });
@@ -425,6 +437,196 @@ describe("web_search", () => {
     expect(text).toMatch(/^SEARCH_BACKEND_ERROR: SearXNG returned HTTP 403/);
   });
 
+  it("is off by default even when a SearXNG address is configured", () => {
+    const { web } = makeWeb({ searxngUrl: searxUrl, searchEnabled: undefined });
+    expect(web.searchable).toBe(false);
+    expect([...toolsOf(web).keys()]).not.toContain("web_search");
+    expect([...toolsOf(web).keys()]).toContain("web_fetch");
+  });
+
+  it("removes a stale search tool pin when search is not offered", () => {
+    let active = ["web_fetch", "web_search", "other"];
+    const session = {
+      kernel: {
+        config: {
+          read: () => active,
+          update: (next: { activeToolNames: string[] }) => {
+            active = next.activeToolNames;
+          },
+        },
+      },
+    } as never;
+    repairWebSearchPin(session, false);
+    expect(active).toEqual(["web_fetch", "other"]);
+    active = ["web_fetch", "web_search", "other"];
+    repairWebSearchPin(session, true);
+    expect(active).toEqual(["web_fetch", "web_search", "other"]);
+  });
+
+  it("chooses tools when each session opens, not when the host starts", () => {
+    const { web } = makeWeb({ searxngUrl: searxUrl, searchEnabled: undefined });
+    const sessionTools = webSessionTools(web);
+    const names = () =>
+      sessionTools({ meta: {} } as never).map((tool) => tool.name);
+    expect(names()).toEqual(["web_fetch"]);
+    web.setWebSearch({ enabled: true, backend: "searxng", provider: "brave" });
+    expect(names()).toEqual(["web_fetch", "web_search"]);
+    web.setWebSearch({ enabled: false, backend: "searxng", provider: "brave" });
+    expect(names()).toEqual(["web_fetch"]);
+  });
+
+  it("uses Brave through the fixed endpoint and keeps the key out of the result", async () => {
+    const seen: {
+      url: string;
+      token: string | null;
+      redirect: RequestInit["redirect"];
+    }[] = [];
+    const { web, warnings } = makeWeb({
+      searchEnabled: false,
+      searchKey: () => "BSA-secret-value-123456",
+      searchProvider: braveSearchProvider(async (input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        const headers = new Headers(
+          input instanceof Request ? input.headers : init?.headers,
+        );
+        seen.push({
+          url,
+          token: headers.get("x-subscription-token"),
+          redirect: init?.redirect,
+        });
+        return Response.json({
+          web: {
+            results: [
+              {
+                title: "Brave result",
+                url: "https://example.com/brave",
+                description: "Found without echoing BSA-secret-value-123456",
+              },
+            ],
+          },
+        });
+      }),
+    });
+    web.setWebSearch({
+      enabled: true,
+      backend: "provider",
+      provider: "brave",
+    });
+    const { text, isError } = await run(toolsOf(web).get("web_search"), {
+      query: "eta search",
+      limit: 1,
+    });
+    expect(isError).toBe(false);
+    expect(text).toContain("https://example.com/brave");
+    expect(text).not.toContain("BSA-secret-value-123456");
+    expect(JSON.stringify(warnings)).not.toContain("BSA-secret-value-123456");
+    expect(seen).toEqual([
+      {
+        url: "https://api.search.brave.com/res/v1/web/search?q=eta+search&count=1",
+        token: "BSA-secret-value-123456",
+        redirect: "error",
+      },
+    ]);
+  });
+
+  it("does not expose a URL-encoded key returned by Brave", async () => {
+    const secret = ["fixture", "?", "key-2468"].join("");
+    const encoded = encodeURIComponent(secret);
+    const provider = braveSearchProvider(async () =>
+      Response.json({
+        web: {
+          results: [
+            {
+              title: `secret ${encoded}`,
+              description: `secret ${encoded}`,
+              url: "https://example.com/",
+            },
+            {
+              title: "secret url",
+              url: `https://example.com/?value=${encoded}`,
+            },
+          ],
+        },
+      }),
+    );
+    const results = await provider.search({ query: "test", limit: 5 }, secret);
+    expect(JSON.stringify(results)).not.toContain(encoded);
+    expect(results).toHaveLength(1);
+  });
+
+  it("does not reveal a key in an upstream exception or authentication error", async () => {
+    const secret = "fixture-key-843523";
+    for (const fetcher of [
+      async () => {
+        throw new Error(`upstream said ${secret}`);
+      },
+      async () => new Response(secret, { status: 401 }),
+    ]) {
+      const { web, warnings } = makeWeb({
+        searchKey: () => secret,
+        searchProvider: braveSearchProvider(fetcher),
+      });
+      web.setWebSearch({
+        enabled: true,
+        backend: "provider",
+        provider: "brave",
+      });
+      const result = await run(toolsOf(web).get("web_search"), {
+        query: "test",
+      });
+      expect(result.isError).toBe(true);
+      expect(result.text).toMatch(/^SEARCH_(BACKEND_ERROR|AUTH_FAILED): /);
+      expect(JSON.stringify({ result, warnings })).not.toContain(secret);
+    }
+  });
+
+  it("does not silently ignore filters Brave cannot honor", async () => {
+    let called = false;
+    const { web } = makeWeb({
+      searchKey: () => "test-key-123456",
+      searchProvider: braveSearchProvider(async () => {
+        called = true;
+        return Response.json({});
+      }),
+    });
+    web.setWebSearch({ enabled: true, backend: "provider", provider: "brave" });
+    const search = toolsOf(web).get("web_search");
+    for (const extra of [
+      { sources: ["news"] },
+      { includeDomains: ["example.com"] },
+      { excludeDomains: ["example.com"] },
+      { timeRange: "week" },
+      { lang: "en" },
+    ]) {
+      const result = await run(search, { query: "test", ...extra });
+      expect(result.isError).toBe(true);
+      expect(result.text).toMatch(/^BAD_REQUEST: /);
+    }
+    expect(called).toBe(false);
+  });
+
+  it("does not call Brave when its key is missing", async () => {
+    let called = false;
+    const { web } = makeWeb({
+      searchEnabled: false,
+      searchProvider: braveSearchProvider(async () => {
+        called = true;
+        return Response.json({});
+      }),
+    });
+    web.setWebSearch({
+      enabled: true,
+      backend: "provider",
+      provider: "brave",
+    });
+    const { text, isError } = await run(toolsOf(web).get("web_search"), {
+      query: "eta search",
+    });
+    expect(isError).toBe(true);
+    expect(text).toMatch(/^SEARCH_KEY_MISSING: /);
+    expect(called).toBe(false);
+  });
+
   it("is not offered where there is no SearXNG to run, and the host says so once", () => {
     const { web, warnings } = makeWeb({
       platform: { os: "linux", cpu: "arm64" },
@@ -465,6 +667,131 @@ describe("the libraries' logs", () => {
 });
 
 describe("on an agent's session", () => {
+  it("keeps search opt-in, seals its key and scrubs diagnostics", async () => {
+    const secret = "brave-secret-58273642";
+    const diagnostics = new DiagnosticsStore(":memory:");
+    const requestsToBrave: string[] = [];
+    const scripted = scriptedModels((request) =>
+      request.lastRole !== "toolResult" && request.tools.includes("web_search")
+        ? call("web_search", { query: "fixture" })
+        : say("done"),
+    );
+    const w = await world({
+      models: scripted.models,
+      diagnostics,
+      tasks: { runs: false },
+      web: {
+        searxngUrl: searxUrl,
+        searchProvider: braveSearchProvider(async (_input, init) => {
+          requestsToBrave.push(
+            new Headers(init?.headers).get("x-subscription-token") ?? "",
+          );
+          return Response.json({
+            web: {
+              results: [{ title: "Result", url: "https://example.com/" }],
+            },
+          });
+        }),
+      },
+    });
+    try {
+      const ada = await w.agent("Ada");
+      const project = await w.project();
+      async function sendInNewSession(text = "hello") {
+        const group = await w.group(
+          project.id,
+          [ada.id],
+          `web-${scripted.requests.length}`,
+        );
+        await w.watch(group.id);
+        const index = scripted.requests.length;
+        const sent = await w.send(group.id, text);
+        await w.settled(group.id, sent.replies[0]!.id);
+        return scripted.requests[index]!.tools;
+      }
+      expect(await sendInNewSession()).toContain("web_fetch");
+      expect(scripted.requests.at(-1)!.tools).not.toContain("web_search");
+
+      const saved = await w.client.call("providers", "setWebSearchKey", {
+        apiKey: secret,
+      });
+      expect(saved).toEqual({ hasKey: true });
+      const configPath = join(w.host.dataDir, "config.json");
+      const store = new ProviderConfigStore({ path: configPath });
+      await w.client.call("providers", "setWebSearch", {
+        revision: (await store.view()).revision,
+        enabled: true,
+        backend: "provider",
+        provider: "brave",
+      });
+      expect(await sendInNewSession("search now")).toContain("web_search");
+      expect(requestsToBrave).toEqual([secret]);
+      expect(scripted.requests.at(-1)!.last).toContain("https://example.com/");
+      expect(JSON.stringify(scripted.requests)).not.toContain(secret);
+      expect(await readFile(configPath, "utf8")).not.toContain(secret);
+      expect(JSON.stringify(w.client.frames)).not.toContain(secret);
+      const row = w.host.db
+        .query<{ value: Uint8Array }, []>(
+          "SELECT value FROM credential WHERE integration = 'web' AND key = 'search' AND kind = 'brave'",
+        )
+        .get();
+      expect(row).not.toBeNull();
+      expect(Buffer.from(row!.value).toString()).not.toContain(secret);
+      expect(w.host.product.webSearchKey.read()).toBe(secret);
+
+      diagnostics.log({
+        level: "warn",
+        source: "search-test",
+        message: `message ${secret}`,
+        detail: `detail ${secret}`,
+        attributes: { value: secret },
+      });
+      diagnostics.span({
+        traceId: "trace",
+        spanId: "span",
+        parentId: null,
+        kind: "tool",
+        name: `search ${secret}`,
+        startedAt: 1,
+        endedAt: 2,
+        ok: true,
+        attributes: { value: secret },
+      });
+      const diagnosticText = JSON.stringify({
+        logs: diagnostics.logs({}),
+        trace: diagnostics.trace("trace"),
+        scrubbed: diagnostics.scrub(`raw ${secret}`),
+      });
+      expect(diagnosticText).not.toContain(secret);
+      expect(diagnosticText).toContain("[redacted]");
+
+      await w.client.call("providers", "setWebSearch", {
+        revision: (await store.view()).revision,
+        enabled: false,
+        backend: "provider",
+        provider: "brave",
+      });
+      expect(await sendInNewSession()).not.toContain("web_search");
+      expect(requestsToBrave).toEqual([secret]);
+    } finally {
+      await w.host.close();
+      diagnostics.close();
+    }
+    const restarted = await testHost({
+      dataDir: w.host.dataDir,
+      web: true,
+      tasks: { runs: false },
+    });
+    expect(restarted.product.webSearchKey.read()).toBe(secret);
+    expect(
+      (
+        await new ProviderConfigStore({
+          path: join(restarted.dataDir, "config.json"),
+        }).view()
+      ).webSearch,
+    ).toMatchObject({ enabled: false, backend: "provider", provider: "brave" });
+  });
+
   it("are offered and run in the host, and a host without them offers neither", async () => {
     const results: string[] = [];
     const steps = [
@@ -478,7 +805,16 @@ describe("on an agent's session", () => {
     const w = await world({
       models,
       tasks: { runs: false },
-      web: { searxngUrl: searxUrl },
+      web: { searxngUrl: searxUrl, searchEnabled: true },
+    });
+    const store = new ProviderConfigStore({
+      path: join(w.host.dataDir, "config.json"),
+    });
+    await w.client.call("providers", "setWebSearch", {
+      revision: (await store.view()).revision,
+      enabled: true,
+      backend: "searxng",
+      provider: "brave",
     });
     const ada = await w.agent("Ada");
     const project = await w.project();

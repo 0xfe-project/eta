@@ -581,6 +581,9 @@ export async function startHost(options: HostOptions): Promise<Host> {
       // `web.privateNetwork` in the config, now and whenever it changes: no restart.
       onPrivateNetwork: (privateNetwork) =>
         product.setPrivateNetwork(privateNetwork),
+      // `web.search`, the same way. The provider key is a credential, not part of this view.
+      onWebSearch: (webSearch) => product.setWebSearch(webSearch),
+      webSearchKey: product.webSearchKey,
       warn,
     });
     try {

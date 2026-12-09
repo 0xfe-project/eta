@@ -326,11 +326,31 @@ export interface PrivateNetworkConfig {
   invalid: { entry: string; reason: PrivateNetworkEntryReason }[];
 }
 
+/** Where `web_search` looks. `searxng` needs no key; `provider` uses one saved key. */
+export type WebSearchBackend = "searxng" | "provider";
+
+/** The one commercial search provider this host can use. */
+export type WebSearchProviderId = "brave";
+
+/**
+ * `web.search` in `config.json`. No key lives here: `hasKey` is added on the wire from the
+ * encrypted credential row. A saved key can make the wire view present even without that section.
+ */
+export interface WebSearchConfig {
+  enabled: boolean;
+  backend: WebSearchBackend;
+  provider: WebSearchProviderId;
+  /** Whether an encrypted key is stored. Never the key itself. */
+  hasKey?: boolean;
+}
+
 /** The providers target's state: what a settings page renders, and the revision it holds. */
 export interface ProvidersView {
   network?: NetworkConfig;
   /** Absent when the config has no `web.privateNetwork`: no private address is reachable. */
   privateNetwork?: PrivateNetworkConfig;
+  /** When absent, or when synthesized for a saved key without config, search stays off. */
+  webSearch?: WebSearchConfig;
   providers: ProviderSummary[];
   /** The config file's content hash: a write carries the revision it read. */
   revision: string;

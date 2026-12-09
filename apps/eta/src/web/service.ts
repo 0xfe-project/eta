@@ -22,10 +22,14 @@
  * Both run on Bun, as the whole host does. On Bun the libraries' optional Node peers (`undici` for
  * requests, `marked` for Markdown to HTML, `yaml` for SearXNG's proxy settings) are not used.
  */
-import type { PrivateNetworkConfig } from "@eta/client-contracts";
+import type {
+  PrivateNetworkConfig,
+  WebSearchConfig,
+} from "@eta/client-contracts";
 import type { PrivateNetworkAccess } from "@searxng-js/sex-egress";
 import type { Document } from "@searxng-js/sex-scrape";
 import type { SearchData, SearchRequest } from "@searxng-js/sex-search";
+import type { SearchProvider } from "./providers";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import process from "node:process";
 import { TARGETS } from "@searxng-js/searxng";
@@ -36,10 +40,20 @@ import { search } from "@searxng-js/sex-search";
 import { SearxngService } from "@searxng-js/sex-searxng";
 import pLimit from "p-limit";
 import { workerUrl } from "../resources";
+import { braveSearchProvider, ProviderSearchError } from "./providers";
 
 export interface WebOptions {
   /** An external SearXNG (its base URL). Without one the host runs the prebuilt one, where it can. */
   searxngUrl?: string | undefined;
+  /**
+   * Whether `web_search` is offered. Absent is off: a SearXNG address or a prebuilt binary is not
+   * an opt-in. A test that is about search itself turns it on.
+   */
+  searchEnabled?: boolean | undefined;
+  /** The encrypted provider key, read when a search asks for it. Never logged. */
+  searchKey?: (() => string | undefined) | undefined;
+  /** A test's provider, in place of Brave's own address. */
+  searchProvider?: SearchProvider | undefined;
   /**
    * Let fetches reach loopback and private addresses with no check at all (and no pinning). Only a
    * test sets it, for its fixture site on 127.0.0.1; a host never does. What a user opens goes
@@ -125,10 +139,13 @@ export class Web {
   private searxng: SearxngService | undefined;
   private readonly listener = (message: unknown, name: string | symbol) =>
     this.log(message, String(name));
-  /** Whether `search` can run: given a SearXNG, or on a platform with a prebuilt one. */
-  readonly searchable: boolean;
+  /** The config's choice. Absent is off. */
+  private searchConfig: WebSearchConfig | undefined;
+  /** Whether `search` can run: the config turned it on, and the chosen backend can answer. */
+  searchable: boolean;
   private closed = false;
   private warnedUnusable = false;
+  private warnedUnavailable = false;
   /**
    * What the config opens in private networks: `false`, or one allowlist object for as long as
    * the config says the same (sex-egress keeps its address cache per object).
@@ -152,19 +169,56 @@ export class Web {
         ? {}
         : { workerUrl: new URL(extractWorker) }),
     });
-    const external =
-      options.searxngUrl !== undefined && options.searxngUrl !== "";
-    const os = options.platform?.os ?? process.platform;
-    const cpu = options.platform?.cpu ?? process.arch;
-    this.searchable =
-      external ||
-      TARGETS.some((target) => target.os === os && target.cpu === cpu);
-    if (!this.searchable)
-      options.warn(
-        `[eta] web: no prebuilt SearXNG for ${os}-${cpu}, so agents have no web_search; ` +
-          "give the host one with --searxng-url (or ETA_SEARXNG_URL)",
-      );
+    this.searchConfig =
+      options.searchEnabled === true
+        ? { enabled: true, backend: "searxng", provider: "brave" }
+        : undefined;
+    this.searchable = this.searchAvailable();
+    this.warnUnavailable();
     for (const name of CHANNELS) subscribe(name, this.listener);
+  }
+
+  /** Apply `web.search`. A change takes effect on the next search, without a restart. */
+  setWebSearch(config: WebSearchConfig | undefined): void {
+    const key = JSON.stringify(config);
+    if (key === JSON.stringify(this.searchConfig)) return;
+    this.searchConfig = config;
+    this.searchable = this.searchAvailable();
+    this.warnUnavailable();
+  }
+
+  private searchAvailable(): boolean {
+    if (this.searchConfig?.enabled !== true) return false;
+    if (this.searchConfig.backend === "provider") return true;
+    return this.searxngAvailable();
+  }
+
+  private searxngAvailable(): boolean {
+    const external =
+      this.options.searxngUrl !== undefined && this.options.searxngUrl !== "";
+    const os = this.options.platform?.os ?? process.platform;
+    const cpu = this.options.platform?.cpu ?? process.arch;
+    return (
+      external ||
+      TARGETS.some((target) => target.os === os && target.cpu === cpu)
+    );
+  }
+
+  private warnUnavailable(): void {
+    if (
+      this.searchConfig?.enabled !== true ||
+      this.searchConfig.backend !== "searxng" ||
+      this.searxngAvailable() ||
+      this.warnedUnavailable
+    )
+      return;
+    this.warnedUnavailable = true;
+    const os = this.options.platform?.os ?? process.platform;
+    const cpu = this.options.platform?.cpu ?? process.arch;
+    this.options.warn(
+      `[eta] web: no prebuilt SearXNG for ${os}-${cpu}, so agents have no web_search; ` +
+        "give the host one with --searxng-url (or ETA_SEARXNG_URL)",
+    );
   }
 
   /**
@@ -238,12 +292,76 @@ export class Web {
       );
   }
 
-  /** Search through SearXNG; `searchable` says whether there is one to ask. */
+  /** Search through the configured backend; `searchable` says whether one is offered. */
   async search(
     request: SearchRequest,
     signal?: AbortSignal,
   ): Promise<SearchOutcome> {
+    if (this.searchConfig?.enabled !== true)
+      throw new ProviderSearchError(
+        "SEARCH_DISABLED",
+        "web search is off (Settings › Network)",
+      );
+    if (this.searchConfig.backend === "provider")
+      return await this.providerSearch(request, signal);
     const searxng = this.searxngService();
+    return await this.searxngSearch(request, searxng, signal);
+  }
+
+  private async providerSearch(
+    request: SearchRequest,
+    signal: AbortSignal | undefined,
+  ): Promise<SearchOutcome> {
+    // The native adapter deliberately sends only q and count; never pretend it applied filters.
+    if (
+      request.sources?.some((source) => source !== "web") ||
+      (request.includeDomains?.length ?? 0) > 0 ||
+      (request.excludeDomains?.length ?? 0) > 0 ||
+      request.tbs !== undefined ||
+      request.lang !== undefined
+    )
+      throw new ProviderSearchError(
+        "BAD_REQUEST",
+        "Brave Search supports web results without domain, time or language filters",
+      );
+    const apiKey = this.options.searchKey?.();
+    if (apiKey === undefined || apiKey.trim() === "")
+      throw new ProviderSearchError(
+        "SEARCH_KEY_MISSING",
+        "Brave Search has no API key (Settings › Network)",
+      );
+    const provider = this.options.searchProvider ?? braveSearchProvider();
+    const results = await provider.search(
+      {
+        query: request.query,
+        limit: request.limit ?? DEFAULT_RESULTS,
+        signal,
+      },
+      apiKey,
+    );
+    const dropped = { count: 0 };
+    const web = usable(
+      results.map((result, index) => ({
+        ...result,
+        position: index + 1,
+      })),
+      request.limit ?? DEFAULT_RESULTS,
+      dropped,
+    );
+    if (dropped.count > 0 && !this.warnedUnusable) {
+      this.warnedUnusable = true;
+      this.options.warn(
+        `[eta] web: search: left out ${dropped.count} result(s) with no address to open; said once per run`,
+      );
+    }
+    return { data: { web }, warning: undefined };
+  }
+
+  private async searxngSearch(
+    request: SearchRequest,
+    searxng: SearxngService,
+    signal: AbortSignal | undefined,
+  ): Promise<SearchOutcome> {
     const limit = request.limit ?? DEFAULT_RESULTS;
     const { data, warning } = await search(
       {

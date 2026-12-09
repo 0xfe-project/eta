@@ -33,6 +33,7 @@ export {
 export {
   providersPlugin,
   type ProvidersPluginOptions,
+  type WebSearchKeyStore,
 } from "./bundled/providers";
 export {
   type RemoteSessions,

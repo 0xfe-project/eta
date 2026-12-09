@@ -314,12 +314,13 @@ const host = await startHost({
   allowOrigins: values["allow-origin"] ?? [],
   // Subscriptions and Gemini keys, through the LLM gateway (CLIProxyAPI in a child process).
   llm: values["no-llm"] !== true,
-  // Reading the web, in this process; an empty SearXNG address means the host's own.
+  // Reading the web, in this process. Search stays off until `web.search` says otherwise;
+  // an empty SearXNG address means the host's own, once that choice is enabled.
   web:
     values["no-web"] === true
       ? false
       : searxngUrl === undefined || searxngUrl === ""
-        ? true
+        ? {}
         : { searxngUrl },
   // The flag wins over the environment; an empty value means none.
   ...(publicUrl === undefined || publicUrl === "" ? {} : { publicUrl }),
