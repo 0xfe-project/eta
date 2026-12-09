@@ -228,8 +228,13 @@ try {
             "../web/public/Eta-Logo.png",
         ),
         dependencies: {
+          // A release tag, not the default branch: v0.8.0's commit (146f9f1) asks for
+          // ohos-arkui-binding ^0.6.5 next to ohos-image-native-binding <0.1, and
+          // ohos-arkui-binding 0.6.7 moved to ohos-image-native-binding 0.1, so it no longer
+          // compiled. v0.8.1 moves both. harmonyos.nsh.lock pins the tag's commit.
           "nsh-platform-harmonyos": {
             github: "huacnlee/nsh-platform-harmonyos",
+            tag: "v0.8.1",
           },
           "nsh-directories": meta.dependencies["nsh-directories"],
           "nsh-fonts": meta.dependencies["nsh-fonts"],
