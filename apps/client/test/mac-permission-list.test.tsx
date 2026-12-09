@@ -52,7 +52,7 @@ async function permissionsPage(
 
 test("each permission says in one line what needs it, and what macOS says of it, without a prompt", async () => {
   const { app, mac } = await permissionsPage("default");
-  await app.waitFor("text:Not asked yet");
+  await app.waitFor("text:Not allowed");
   expect(app.shows("text:Tells you when a question is waiting.")).toBe(true);
   expect(app.shows("text:Lets agents work on projects on your Desktop.")).toBe(
     true,
@@ -61,34 +61,46 @@ test("each permission says in one line what needs it, and what macOS says of it,
     true,
   );
   expect(app.shows("text:Connects to hosts on your local network.")).toBe(true);
-  expect(app.shows("text:Not asked yet >> nth=3")).toBe(true);
+  expect(app.count("text:Not allowed")).toBe(4);
   expect(mac.prompts).toBe(0);
 });
 
-test("Request raises macOS's prompt only when pressed, and shows its answer", async () => {
+test("Allow raises macOS's prompt only when pressed, and shows its answer", async () => {
   const { app, mac } = await permissionsPage("default");
-  await app.waitFor("label:Request Notifications");
+  await app.waitFor("label:Allow Notifications");
   expect(mac.prompts).toBe(0);
   mac.notifications = "granted";
-  await app.press("label:Request Notifications");
+  await app.press("label:Allow Notifications");
   await app.waitFor("text:Allowed");
   expect(mac.prompts).toBe(1);
-  expect(app.shows("label:Request Notifications")).toBe(false);
+  expect(app.shows("label:Allow Notifications")).toBe(false);
 });
 
-test("a permission turned down has a System Settings button, one not used yet has none", async () => {
+test("a permission turned down says Denied, with its page of System Settings and the way to its switch; one not used yet has neither", async () => {
   const { app } = await permissionsPage("denied");
-  await app.waitFor("text:Not allowed");
+  await app.waitFor("text:Denied");
+  expect(
+    app.shows(
+      "text:In System Settings: Notifications › Eta › turn on Allow notifications",
+    ),
+  ).toBe(true);
+  expect(app.shows("text:Open Notifications")).toBe(true);
   await app.press("label:Open Notifications in System Settings");
   expect(app.openedUrls()).toEqual([
     "x-apple.systempreferences:com.apple.preference.notifications",
   ]);
   expect(app.shows("label:Open Desktop folder in System Settings")).toBe(false);
+  expect(
+    app.texts().some((text) => text.includes("turn on Desktop Folder")),
+  ).toBe(false);
 });
 
-test("the local network, which macOS never reports, reads Unknown with System Settings", async () => {
+test("the local network, which macOS never reports, has no state, and the way to its switch", async () => {
   const { app } = await permissionsPage("granted");
-  await app.waitFor("text:Unknown");
+  await app.waitFor(
+    "text:In System Settings: Privacy & Security › Local Network › turn on Eta",
+  );
+  expect(app.shows("text:Unknown")).toBe(false);
   await app.press("label:Open Local network in System Settings");
   expect(app.openedUrls()).toEqual([
     "x-apple.systempreferences:com.apple.preference.security",
@@ -101,7 +113,6 @@ test("a build macOS reports nothing to says so in one row, with Privacy & Securi
     "text:macOS doesn't report permissions to this build. Check them in System Settings.",
   );
   expect(app.shows("text:Desktop folder")).toBe(false);
-  expect(app.shows("label:Check again")).toBe(false);
   await app.press("role:button[System Settings]");
   expect(app.openedUrls()).toEqual([
     "x-apple.systempreferences:com.apple.preference.security",
@@ -116,10 +127,10 @@ test("a folder Eta has read shows what it saw", async () => {
   );
 });
 
-test("Request on a folder shows macOS's answer, with System Settings when it refused", async () => {
+test("Allow on a folder shows macOS's answer, with System Settings when it refused", async () => {
   const { app, mac } = await permissionsPage("granted");
   mac.refused.add(`\${homeDir}/Desktop`);
-  await app.press("label:Request Desktop folder");
+  await app.press("label:Allow Desktop folder");
   await app.press("label:Open Desktop folder in System Settings");
   expect(app.openedUrls()).toEqual([
     "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
