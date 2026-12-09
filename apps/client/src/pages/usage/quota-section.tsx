@@ -436,7 +436,6 @@ function WindowName(props: { label: string }) {
         )
       }
       onLongPress={touchScreen ? hold : undefined}
-      accessibilityLabel={props.label}
       style={{ flex: 1, minWidth: 0 }}
     >
       <Label variant="small" tone="mutedInk" lines={1}>
