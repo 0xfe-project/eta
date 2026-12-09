@@ -159,6 +159,13 @@ describe("a task run whose runtime works on in the background", () => {
     expect(runOf(w, task.id).status).toBe("running");
     expect(kinds(w, task.id)).not.toContain("run_nudged");
     expect(inputs).toHaveLength(1);
+    // Moving the task now is a question: the run waits on work in the background.
+    expect(w.host.product.board.moveAnswer(task.id, "in_review")).toEqual({
+      ambiguous: true,
+      choices: ["stopRun"],
+      causes: ["run_going", "background"],
+      stopsRuns: false,
+    });
 
     // The build ends, and the runtime answers its notification with a turn of its own.
     builds[0]!.end("completed", { summary: "done" });
@@ -180,6 +187,10 @@ describe("a task run whose runtime works on in the background", () => {
     );
     expect(inputs).toHaveLength(2);
     expect(inputs[1]).toContain("You stopped without calling finish_task");
+    // Not the infrastructure's failure: the task is blocked at once, and nothing runs again.
+    await until(
+      () => w.host.product.board.detail(task.id)!.status === "blocked",
+    );
   });
 });
 

@@ -342,7 +342,9 @@ export interface BoardTaskDetail extends BoardTaskView {
  * it in its own language from `data` (`dependencyEntry`); an entry written before that has its
  * words, in English, in `body`.
  * A `status` entry the system wrote because of a cancelled dependency has `reason:
- * "dependency_cancelled"`: only such a block is undone by the system.
+ * "dependency_cancelled"`: only such a block is undone by the system. One it wrote because the
+ * executor's run failed has `reason: "run_failed"`, with the run's `runId`, its `error`, and
+ * `retried` when an infrastructure failure was tried once more and failed again.
  * `parent` is on a task whose parent changed (`from`, `to`: task refs or null, and `deleted` when
  * the parent left because it was deleted); `subtask` on the parent (`action`: `added`, `removed`,
  * `deleted`, with the subtask as `taskId`, `number`, `title`; or `all_cancelled`). Like
@@ -752,6 +754,7 @@ export interface TaskUsageView {
 export const TASK_ACTIONS = [
   "create",
   "update",
+  "moveAnswer",
   "comment",
   "delete",
   "link",
@@ -814,14 +817,64 @@ export interface TaskFields {
   status?: BoardTaskStatus;
 }
 
+/**
+ * What a change to a task does to its runs, said outright. A status move by itself starts and
+ * stops nothing (`done` and `cancelled` aside: they stop the task's runs). `start` starts the
+ * executor's work, or carries it on in its session when it ran before; a run already going or
+ * queued is left as it is. `stopRun` stops the task's runs that are going or queued, and what
+ * waits to wake one. Not both at once.
+ */
+export interface TaskRunChoices {
+  start?: boolean | undefined;
+  stopRun?: boolean | undefined;
+}
+
+/** One choice a move can take (`TaskRunChoices`). */
+export type TaskRunChoice = keyof TaskRunChoices;
+
+/**
+ * Why a move needs the user to choose:
+ * - `run_would_start`: no run is going and the task never ran; the move could start one.
+ * - `run_would_continue`: no run is going, the task ran before; the move could carry it on.
+ * - `run_going`: a run is starting or working.
+ * - `run_queued`: a run waits in the queue.
+ * - `background`: a run waits on work its runtime runs in the background.
+ * - `waiting`: comments wait to wake the executor.
+ */
+export type TaskMoveCause =
+  | "run_would_start"
+  | "run_would_continue"
+  | "run_going"
+  | "run_queued"
+  | "background"
+  | "waiting";
+
+/**
+ * The host's answer to "what does moving this task to that status do to its runs". A client asks
+ * before it moves a task and asks the user only when `ambiguous`, offering `choices`; the rule is
+ * the host's, so every client asks the same thing at the same moment. `stopsRuns` is a move that
+ * stops what is going by itself (`done`, `cancelled`), which is not a question.
+ */
+export interface TaskMoveAnswer {
+  ambiguous: boolean;
+  choices: TaskRunChoice[];
+  causes: TaskMoveCause[];
+  stopsRuns: boolean;
+}
+
 export interface TaskArgs {
   /**
    * The user's own tasks, from the page's form: the call is the user pressing "Create", the
    * confirmation an agent's draft waits for (`confirmDraft`). Agents cannot make tasks this way.
    */
   create: CreateTasksArgs;
-  /** Moving a task to `done` or `cancelled` stops its runs. */
-  update: TaskFields & { taskId: string };
+  /**
+   * Moving a task to `done` or `cancelled` stops its runs. Any other move changes only the status
+   * unless `start` or `stopRun` says otherwise (`TaskRunChoices`); `moveAnswer` says when to ask.
+   */
+  update: TaskFields & TaskRunChoices & { taskId: string };
+  /** Whether moving the task to `status` needs the user to choose what happens to its runs. */
+  moveAnswer: { taskId: string; status: BoardTaskStatus };
   /**
    * A comment on a task is always read. A run of the task is going: it goes into that run's session
    * and steers it. None is going and the task is one an executor works on (`todo`, `in_progress`,
@@ -934,6 +987,7 @@ export interface TaskArgs {
 export interface TaskResults {
   create: { tasks: BoardTaskDetail[] };
   update: { task: BoardTaskDetail };
+  moveAnswer: { answer: TaskMoveAnswer };
   comment: { task: BoardTaskDetail; activity: TaskActivityView };
   delete: { taskId: string };
   link: { task: BoardTaskDetail };

@@ -1101,58 +1101,17 @@ describe("captain controls", () => {
     ).toEqual({ created_by_agent: ada.id, assignee_agent: null });
   });
 
-  it("stops automatic retries after five consecutive failures", async () => {
+  it("retries no failed run: the runner blocks the task, and Captain raises it as blocked", async () => {
     const { w } = await captainWorld();
     const ada = await w.agent("Ada");
     const project = await w.project();
-    const group = await w.group(project.id, [ada.id], "retry");
-    const task = w.host.product.board.create(
-      {
-        title: "Retry me",
-        conversationId: group.id,
-        workspace: "local",
-        status: "todo",
-      },
-      { kind: "agent", agentId: ada.id },
-    );
-    const primary = w.host.db
-      .query<{ id: string }, []>(
-        "SELECT id FROM machine WHERE kind = 'primary'",
-      )
-      .get()!;
-    const runs = w.host.product.captain.store;
-    for (let attempt = 1; attempt <= 5; attempt += 1) {
-      // A failed run is what the supervisor sees; the run store is reached through the product's
-      // board while this test is deliberately kept about the policy boundary.
-      w.host.db
-        .query(
-          `INSERT INTO task_run (id, task_id, machine_id, status, error, created_at)
-           VALUES (?, ?, ?, 'failed', 'test failure', ?)`,
-        )
-        .run(crypto.randomUUID(), task.id, primary.id, Date.now() + attempt);
-      w.host.product.captainSupervisor.tick();
-      expect(runs.retryState(task.id).attempts).toBe(attempt);
-      const failures = w.host.product.captain.store
-        .reviews()
-        .filter((review) => review.kind === "task_failure");
-      expect(failures).toHaveLength(attempt < 5 ? 0 : 1);
-    }
-    expect(runs.retryState(task.id).stoppedAt).not.toBeNull();
-    // The stop is on the task and in Captain's review; it is not written again as an alert.
-    expect(notificationCount(w)).toBe(0);
-  });
-
-  it("asks Captain immediately for a non-retryable task failure", async () => {
-    const { w } = await captainWorld();
-    const ada = await w.agent("Ada");
-    const project = await w.project();
-    const group = await w.group(project.id, [ada.id], "credentials");
+    const group = await w.group(project.id, [ada.id], "no-retry");
     const task = w.host.product.board.create(
       {
         title: "Needs a key",
         conversationId: group.id,
         workspace: "local",
-        status: "todo",
+        status: "backlog",
       },
       { kind: "agent", agentId: ada.id },
     );
@@ -1161,36 +1120,41 @@ describe("captain controls", () => {
         "SELECT id FROM machine WHERE kind = 'primary'",
       )
       .get()!;
+    w.host.product.board.update(
+      task.id,
+      { status: "in_progress" },
+      { kind: "user", agentId: null },
+    );
     w.host.db
       .query(
         `INSERT INTO task_run
            (id, task_id, machine_id, status, error, error_code, retryable,
             created_at, started_at, finished_at, last_event_at)
-         VALUES (?, ?, ?, 'failed', ?, 'auth', 0, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, 'failed', ?, 'rate_limit', 1, ?, ?, ?, ?)`,
       )
       .run(
         crypto.randomUUID(),
         task.id,
         primary.id,
-        "OpenAI API error (401): api_key_revoked",
+        "429: slow down",
         Date.now(),
         Date.now(),
         Date.now(),
         Date.now(),
       );
-
+    const count = () =>
+      w.host.db
+        .query<{ n: number }, [string]>(
+          "SELECT COUNT(*) AS n FROM task_run WHERE task_id = ?",
+        )
+        .get(task.id)!.n;
     w.host.product.captainSupervisor.tick();
-    const review = w.host.product.captain.store
-      .reviews()
-      .find((item) => item.taskId === task.id)!;
-    expect(review).toMatchObject({
-      kind: "task_failure_non_retryable",
-      status: expect.stringMatching(/pending|running|completed/),
-    });
+    expect(count()).toBe(1);
     expect(
-      w.host.product.captain.store.retryState(task.id).stoppedAt,
-    ).not.toBeNull();
-    expect(w.host.product.captain.store.retryState(task.id).attempts).toBe(1);
+      w.host.product.captain.store
+        .reviews()
+        .filter((review) => review.kind.startsWith("task_failure")),
+    ).toEqual([]);
   });
 
   it("classifies a missing configuration from the error code, not its text", async () => {

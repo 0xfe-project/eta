@@ -348,7 +348,7 @@ describe("publish_artifact from a task's session", () => {
       prepare?.(task);
       plans.Ada = typeof plan === "function" ? plan(task) : plan;
       seen.Ada = [];
-      board.update(task.id, { status: "todo" }, by);
+      board.update(task.id, { status: "todo" }, by, { start: true });
       await until(
         () => idle(task.id) && board.detail(task.id)!.status === "in_review",
       );
@@ -713,7 +713,7 @@ describe("publish_artifact from a task's session", () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 15));
 
-    board.update(task.id, { status: "todo" }, adaActor);
+    board.update(task.id, { status: "todo" }, adaActor, { start: true });
     await until(() => board.detail(task.id)?.runs[0]?.status === "running");
     // Recorded during the run without runId: Ada's attaches, Bea's does not.
     board.artifactPublished(

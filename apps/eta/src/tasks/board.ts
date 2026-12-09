@@ -10,7 +10,10 @@ import type {
   TaskArtifactRef,
   TaskDependencyView,
   TaskDraftTimeoutAction,
+  TaskMoveAnswer,
+  TaskMoveCause,
   TaskRefView,
+  TaskRunChoices,
   TaskWaitView,
   TaskWorkspaceMode,
 } from "@eta/client-contracts";
@@ -44,6 +47,7 @@ import {
 } from "./assignee";
 import { nameOf, TaskGraph } from "./graph";
 import { finished, workable } from "./status";
+import { executorOf } from "./store";
 
 /** A dependency as a caller names it: the task (`#N` or id), and whether only done resolves it. */
 export interface DependencyInput {
@@ -89,6 +93,8 @@ export interface TaskStatusChange {
 
 /** What the system writes on a status it set because a dependency was cancelled. */
 const DEPENDENCY_CANCELLED = "dependency_cancelled";
+/** The reason on a `blocked` entry the system wrote because the executor's run failed. */
+const RUN_FAILED = "run_failed";
 
 const SYSTEM: TaskActor = { kind: "system", agentId: null };
 
@@ -117,9 +123,16 @@ interface Fields {
  * after the board, because it works through the board, so it is attached afterwards).
  */
 export interface TaskRuns {
-  /** A task that may run was made (or moved out of the backlog): queue its first run. */
+  /** A task that may run was made, or its dependencies let it go again: queue its first run. */
   start: (taskId: string) => void;
-  /** The task is done or cancelled: its runs stop. */
+  /**
+   * The executor's work is asked for outright (`start`): a run that is going or queued is left as
+   * it is; else one carries on in the task's session when it ran before, or starts afresh.
+   */
+  proceed: (taskId: string) => void;
+  /** What of the task is going, waiting or queued, for the question a move asks (`moveAnswer`). */
+  state: (taskId: string) => TaskRunState;
+  /** The task is done or cancelled, or `stopRun` was asked: its runs stop. */
   stop: (taskId: string, why: string) => void;
   /** The task is finished, archived or deleted: its worktree, if it has one, can go. */
   release?: (task: TaskRecord) => void;
@@ -144,6 +157,18 @@ export interface TaskRuns {
     activity: TaskActivityView,
     options?: { wake?: boolean },
   ) => void;
+}
+
+/** What of a task's work is in flight, as its runner knows it. */
+export interface TaskRunState {
+  /** A run of it is starting or working. */
+  going: boolean;
+  /** A run of it waits in the queue. */
+  queued: boolean;
+  /** A run of it waits on work its runtime runs in the background. */
+  background: boolean;
+  /** Comments wait to wake its executor. */
+  waiting: boolean;
 }
 
 export interface TaskBoardDeps {
@@ -607,10 +632,38 @@ export class TaskBoard {
     return made.map((task) => this.#detailOf(this.#existing(task.id)));
   }
 
-  update(id: string, input: FieldsInput, actor: TaskActor): BoardTaskDetail {
+  /**
+   * Change a task's fields. A status move changes the status and nothing else: `done` and
+   * `cancelled` stop its runs, and `choices` says outright whether to start or carry on the
+   * executor's work (`start`) or stop what is going or queued (`stopRun`). Neither, and a run that
+   * is going goes on, and one that is not stays not; `moveAnswer` says when to ask which.
+   */
+  update(
+    id: string,
+    input: FieldsInput,
+    actor: TaskActor,
+    choices: TaskRunChoices = {},
+  ): BoardTaskDetail {
     const before = this.#existing(id);
     const fields = this.#fieldsOf(input);
     const graph = this.graph();
+    if (choices.start === true && choices.stopRun === true)
+      throw new Error("start and stopRun cannot both be asked for");
+    if (choices.start === true) {
+      const status = fields.status ?? before.status;
+      if (!workable(status))
+        throw new Error(
+          `a task in ${status} is not worked on, so it cannot start; move it to todo or in_progress with start`,
+        );
+      if (graph.hasChildren(id))
+        throw new Error(
+          `#${before.number} has subtasks: it does not run itself. Start a subtask instead`,
+        );
+      if (executorOf(before) === null)
+        throw new Error(
+          `#${before.number} has no executor: only a task with an agent to work it runs`,
+        );
+    }
     const parent =
       fields.status !== undefined &&
       fields.status !== before.status &&
@@ -675,22 +728,124 @@ export class TaskBoard {
         actor,
         reason: null,
       });
-      // Done or cancelled work is not worked on any more. Out of the backlog, a task that never
-      // ran starts; one that has run already is rerun by hand.
+      // Done or cancelled work is not worked on any more. Any other move starts and stops
+      // nothing by itself: that is what the choices below are for.
       if (after.status === "done" || after.status === "cancelled") {
         this.#runs?.stop(id, `The task is ${after.status}.`);
         this.#runs?.release?.(after);
-      } else if (
-        workable(after.status) &&
-        !workable(before.status) &&
-        this.#deps.runs.ofTask(id).length === 0 &&
-        !parent
-      )
-        this.#runs?.start(id);
+      }
       // What waits for this task reads it again, and may start, block or unblock.
       this.#statusMoved(id);
     }
+    if (choices.stopRun === true && !finished(after.status))
+      this.#runs?.stop(id, "Stopped by the user.");
+    if (choices.start === true) this.#runs?.proceed(id);
     return this.#detailOf(this.#existing(id));
+  }
+
+  /**
+   * Whether moving the task to `status` leaves the user something to choose about its runs, and
+   * what. It is asked only when the answer is not plain:
+   * - a run is going or queued, or waits on background work or for comments to wake it: the
+   *   choice is `stopRun` (keeping it is the default);
+   * - nothing is going and the move is to `todo` or `in_progress` of a task an agent works: the
+   *   choice is `start` (a first run, or carrying on the one before).
+   *
+   * `done` and `cancelled` stop the runs by themselves, a task with subtasks does not run itself,
+   * and a move to where the task already is moves nothing: none of those is a question.
+   */
+  moveAnswer(id: string, target: string): TaskMoveAnswer {
+    const task = this.#existing(id);
+    const status = this.#fieldsOf({ status: target }).status!;
+    const state = this.#runs?.state(task.id) ?? {
+      going: false,
+      queued: false,
+      background: false,
+      waiting: false,
+    };
+    const inFlight =
+      state.going || state.queued || state.background || state.waiting;
+    const plain: TaskMoveAnswer = {
+      ambiguous: false,
+      choices: [],
+      causes: [],
+      stopsRuns: false,
+    };
+    if (status === task.status || this.graph().hasChildren(task.id))
+      return plain;
+    if (finished(status)) return { ...plain, stopsRuns: inFlight };
+    if (inFlight) {
+      const causes: TaskMoveCause[] = [];
+      if (state.going) causes.push("run_going");
+      if (state.queued) causes.push("run_queued");
+      if (state.background) causes.push("background");
+      if (state.waiting) causes.push("waiting");
+      return { ...plain, ambiguous: true, choices: ["stopRun"], causes };
+    }
+    if (
+      (status === "todo" || status === "in_progress") &&
+      executorOf(task) !== null &&
+      this.#runs !== undefined
+    ) {
+      const ran = this.#deps.runs.lastSessionOf(task.id) !== undefined;
+      return {
+        ...plain,
+        ambiguous: true,
+        choices: ["start"],
+        causes: [ran ? "run_would_continue" : "run_would_start"],
+      };
+    }
+    return plain;
+  }
+
+  /**
+   * The executor's run failed and will not be tried again: the task is blocked, its entry naming
+   * the failure, for the user to look at. A task that is not being worked on any more (backlog,
+   * done, cancelled) is left where it is.
+   */
+  blockOnRunFailure(
+    taskId: string,
+    failure: { runId: string; error: string; retried: boolean },
+  ): void {
+    const task = this.#deps.tasks.get(taskId);
+    if (
+      task === undefined ||
+      !workable(task.status) ||
+      task.status === "blocked"
+    )
+      return;
+    const system: TaskActor = { kind: "system", agentId: null };
+    this.#commit(
+      taskId,
+      "changed",
+      () => {
+        this.#deps.tasks.update(
+          taskId,
+          {
+            status: "blocked",
+            statusReason: RUN_FAILED,
+            statusData: {
+              runId: failure.runId,
+              error: failure.error,
+              ...(failure.retried ? { retried: true } : {}),
+            },
+          },
+          system,
+        );
+      },
+      [task.parentId],
+    );
+    const after = this.#deps.tasks.get(taskId);
+    if (after !== undefined && after.status !== task.status) {
+      this.#emitStatusChange({
+        task: after,
+        from: task.status,
+        to: after.status,
+        actor: system,
+        reason: RUN_FAILED,
+      });
+      this.#statusMoved(taskId);
+    }
   }
 
   /* ---------------------------------------------------------------- the graph */

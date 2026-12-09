@@ -357,7 +357,7 @@ describe("a task run", () => {
       return { w, ada, group, draft, requests, confirm };
     }
 
-    it("is put on the board when confirmed and not run, and runs once the user moves it to todo", async () => {
+    it("is put on the board when confirmed and not run, and runs once the user moves it to todo with start", async () => {
       const r = await proposed({ status: "backlog" });
       expect(r.draft.data).toMatchObject({ status: "backlog" });
 
@@ -373,10 +373,11 @@ describe("a task run", () => {
         runStatus: null,
       });
 
-      // The user takes it out of the backlog: it starts, as a confirmed draft would have.
+      // The user takes it out of the backlog and starts it, as a confirmed draft would have.
       await r.w.client.call("tasks", "update", {
         taskId: task.id,
         status: "todo",
+        start: true,
       });
       await until(() => reviewed(r.w, task.id));
       expect(runStatuses(r.w, task.id)).toEqual(["completed"]);
@@ -1228,12 +1229,12 @@ describe("stopping and running again", () => {
           "SELECT status, error FROM task_run",
         )
         .all();
-    expect(rows()).toEqual([
-      {
-        status: "failed",
-        error: "The server restarted before this run finished.",
-      },
-    ]);
+    // The cut-off run is failed; it is tried once more (task-status-runs.test.ts follows that).
+    expect(rows()[0]).toEqual({
+      status: "failed",
+      error: "The server restarted before this run finished.",
+    });
+    expect(rows()).toHaveLength(2);
     client.close();
   });
 });

@@ -65,7 +65,10 @@ A run is one attempt by the executor at a task (`task_run`, status `queued | sta
   - The executor's own comments are not fed back to it and don't wake it. A retry with the same `clientId` is still the same comment: delivered once, woken once.
   - The cost: the same session keeps growing and is reined in by `packages/eta-compaction` — that's the price of "it remembers", not a defect. An interrupt counts as a full stop: no continuation run is owed, and the words stay on the task's timeline. A host restart drops the few lines waiting in memory (the queued continuation run itself is in the table); such a run is told to go read the timeline itself.
 - **Interrupt and rerun.** `tasks.interrupt` stops a run (a queued one never starts, a running one ends as `interrupted`, the task status is untouched); moving a task to `done`/`cancelled` also stops its run. `tasks.rerun` starts a new run, **discarding memory and beginning from scratch**: a new session that doesn't remember what the last one did. To continue with memory, write a comment. A task can only have one unfinished run at a time.
-- **Restart.** On restart, leftover `starting/running` runs are all marked failed ("the server restarted"), and queued ones keep waiting. If the link drops mid-run, the run fails as "result unknown" and is not replayed.
+- **Status and runs are apart.** A status move changes the status and nothing else: it neither starts nor stops a run. `done` and `cancelled` are the exception, they stop the task's runs and what waits to wake one. A task made in `todo` (or confirmed) still starts, and dependency-driven moves start and block as before. Anything else is said outright on `tasks.update` (and the agents' `update_task`, Captain's `update_task_fields`): `start` starts the executor's run, or carries it on in the task's session when it ran before (a run already going or queued is left alone); `stopRun` stops the runs that are going or queued. Not both at once.
+- **When to ask.** `tasks.moveAnswer { taskId, status }` is the host's rule for whether a move needs the user to choose, so web, phone and TUI ask the same thing: `ambiguous`, the `choices` that apply, and the `causes` (`run_would_start`, `run_would_continue`, `run_going`, `run_queued`, `background`, `waiting`). A run in flight, background work or comments waiting to wake the executor offer `stopRun`; nothing going and a move to `todo`/`in_progress` of a task an agent works offers `start`. A move to where the task is, of a parent, or to `done`/`cancelled` (`stopsRuns` says it will stop what is going) is not a question.
+- **Failures.** An executor's run that fails because of the infrastructure (`error_code` `restart`, `link_lost`, `dispatch_timeout`, `network`) is tried once more, continuing in its session. Any other failure (model, credentials, quota, configuration, a run that never reported), or a second infrastructure failure in a row, puts the task in `blocked`; the status entry has `reason: "run_failed"` with the run's `runId`, its `error`, and `retried` when it was the retry that failed. Captain does not retry runs; it raises the blocked task for review like any other.
+- **Restart.** On restart, leftover `starting/running` runs are all marked failed ("the server restarted", `restart`), and queued ones keep waiting; each executor run cut off this way is tried once more, as above. If the link drops mid-run, what the machine did is unknown; the run fails as `link_lost` (or `dispatch_timeout`) and is tried once more in its session.
 
 ## Runs on a daemon
 
@@ -92,16 +95,17 @@ A step is one line of the plan an agent keeps in its own session (`create_step` 
 
 ## Actions on the wire
 
-| action                | Meaning                                                                    |
-| --------------------- | -------------------------------------------------------------------------- |
-| `create`              | User creates one or more tasks with an explicit `assignee`                 |
-| `confirmDraft`        | Confirm draft, create task and enqueue                                     |
-| `discardDraft`        | Discard a waiting draft: no task, the row stays marked `discarded`         |
-| `update`              | Change title, description, status (drag between columns too; not assignee) |
-| `comment`             | Comment; deliver into the running run, or wake a continuation run          |
-| `interrupt` / `rerun` | Stop a run / start a new run                                               |
-| `link` / `delete`     | Link a conversation / delete a task (can't delete while a run is active)   |
-| `usage`               | Tokens by model and by run, optionally with the subtasks                   |
+| action                | Meaning                                                                                         |
+| --------------------- | ----------------------------------------------------------------------------------------------- |
+| `create`              | User creates one or more tasks with an explicit `assignee`                                      |
+| `confirmDraft`        | Confirm draft, create task and enqueue                                                          |
+| `discardDraft`        | Discard a waiting draft: no task, the row stays marked `discarded`                              |
+| `update`              | Change title, description, status (drag between columns too; not assignee); `start` / `stopRun` |
+| `moveAnswer`          | Whether a status move needs the user to choose `start` or `stopRun`                             |
+| `comment`             | Comment; deliver into the running run, or wake a continuation run                               |
+| `interrupt` / `rerun` | Stop a run / start a new run                                                                    |
+| `link` / `delete`     | Link a conversation / delete a task (can't delete while a run is active)                        |
+| `usage`               | Tokens by model and by run, optionally with the subtasks                                        |
 
 `tasks` is one eager list (each row carries `runStatus`); each task is `tasks.<id>`: `task` (details, including the workspace and `runs`), `activity` (the timeline, containing `run_queued/started/completed/failed/interrupted/nudged`) `usage` (see Usage) and `steps` (see Steps).
 

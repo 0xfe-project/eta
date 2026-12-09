@@ -1437,7 +1437,6 @@ export function createProduct(options: {
     board,
     runs: runRows,
     machines,
-    runner: taskRunner,
     inbox,
     timer: options.routines?.timer ?? true,
     warn,
