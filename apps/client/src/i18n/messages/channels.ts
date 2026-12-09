@@ -1,7 +1,7 @@
 export const channelsMessages = {
   channelsHint: [
-    "Direct messages to a Telegram, WeChat or Discord bot, written into a group or Captain's conversation",
-    "给 Telegram、微信或 Discord bot 的私聊，写进一个群或 Captain 主对话",
+    "Direct messages to a Telegram, WeChat, Discord or Feishu bot, written into a group or Captain's conversation",
+    "给 Telegram、微信、Discord 或飞书 bot 的私聊，写进一个群或 Captain 主对话",
   ],
   channelsAdd: ["Add channel", "添加渠道"],
   channelsLoading: ["Loading chat channels", "正在读取即时通讯渠道"],
@@ -11,8 +11,8 @@ export const channelsMessages = {
   ],
   channelsEmptyTitle: ["No chat channels", "还没有即时通讯渠道"],
   channelsEmptyHint: [
-    "A channel lets the people on its allow list message a Telegram, WeChat or Discord bot and have the message written into a group or Captain's conversation.",
-    "渠道让白名单里的人给 Telegram、微信或 Discord bot 发私聊，消息会写进一个群或 Captain 主对话。",
+    "A channel lets the people on its allow list message a Telegram, WeChat, Discord or Feishu bot and have the message written into a group or Captain's conversation.",
+    "渠道让白名单里的人给 Telegram、微信、Discord 或飞书 bot 发私聊，消息会写进一个群或 Captain 主对话。",
   ],
   channelTargetCaptain: ["Captain's conversation", "Captain 主对话"],
   channelRowTarget: ["Writes to {{target}}", "写入 {{target}}"],
@@ -164,6 +164,33 @@ export const channelsMessages = {
   channelSenderInvalidDiscord: [
     "A Discord user id is a number of 17 to 20 digits.",
     "Discord 用户 id 是 17 到 20 位数字。",
+  ],
+  channelPlatformFeishu: ["Feishu / Lark", "飞书 / Lark"],
+  channelNamePlaceholderFeishu: ["For example: My Feishu", "例如：我的飞书"],
+  channelTokenHintFeishu: [
+    "Enter App ID and App Secret separated by a colon (cli_xxx:secret) from the Feishu / Lark Open Platform. Enable WebSocket long-connection and subscribe to im.message.receive_v1 (and card.action.trigger for buttons). It is sealed on the host and never shown again.",
+    "填写飞书 / Lark 开放平台自建应用的 App ID 与 App Secret，用冒号连接（cli_xxx:secret）。需在事件与回调中启用长连接并订阅 im.message.receive_v1（如需按钮交互则加 card.action.trigger）。凭据在 host 上加密保存，之后不再显示。",
+  ],
+  channelSendersHintFeishu: [
+    "Only messages from these Feishu open_id values (starting with ou_) are read.",
+    "只读取这些飞书 open_id（以 ou_ 开头）发来的消息。",
+  ],
+  channelSenderPlaceholderFeishu: [
+    "Feishu open_id, for example ou_1234567890abcdef",
+    "飞书 open_id，例如 ou_1234567890abcdef",
+  ],
+  channelSenderInvalidFeishu: [
+    "A Feishu user id is an open_id starting with ou_.",
+    "飞书用户 id 是以 ou_ 开头的 open_id。",
+  ],
+  channelBaseUrlHintFeishu: [
+    "Keep https://open.feishu.cn for Feishu (CN), or enter https://open.larksuite.com for Lark (Global). It must be https and under feishu.cn or larksuite.com.",
+    "飞书国内版保持默认 https://open.feishu.cn，Lark 国际版填写 https://open.larksuite.com。必须是 https，且在 feishu.cn 或 larksuite.com 下。",
+  ],
+  channelGuildsFeishu: ["Answer in group chats", "在群聊里回答"],
+  channelGuildsHintFeishu: [
+    "Also answers when an allowed sender @-mentions the bot in a Feishu group chat. The reply goes to that group and everyone there sees it.",
+    "开启后，白名单里的人在飞书群里 @ 机器人时也会回复。回复会发到群里，群内所有人可见。",
   ],
   channelBaseUrl: ["Gateway address", "网关地址"],
   channelBaseUrlHint: [

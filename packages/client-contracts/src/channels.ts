@@ -20,7 +20,12 @@ import type { CallFrame } from "@eta/client-wire-proto";
 
 /* ------------------------------------------------------------------ views */
 
-export const CHANNEL_PLATFORMS = ["telegram", "weixin", "discord"] as const;
+export const CHANNEL_PLATFORMS = [
+  "telegram",
+  "weixin",
+  "discord",
+  "feishu",
+] as const;
 export type ChannelPlatform = (typeof CHANNEL_PLATFORMS)[number];
 
 /**

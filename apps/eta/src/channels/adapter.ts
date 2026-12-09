@@ -172,7 +172,7 @@ interface ChannelHttpResponse {
 export type ChannelHttp = (
   url: string,
   init?: {
-    method?: "GET" | "POST" | "PUT";
+    method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
     headers?: Record<string, string>;
     /** Text, or the bytes of a file upload (the caller's `content-type` says what they are). */
     body?: string | Uint8Array;
@@ -230,6 +230,7 @@ export interface ChannelAdapter {
   readonly avatar?:
     | ((input: {
         token: string;
+        baseUrl?: string | undefined;
         http: ChannelHttp;
         senderId: string;
         maxBytes: number;
@@ -243,6 +244,7 @@ export interface ChannelAdapter {
   readonly displayName?:
     | ((input: {
         token: string;
+        baseUrl?: string | undefined;
         http: ChannelHttp;
         senderId: string;
       }) => Promise<string | undefined>)

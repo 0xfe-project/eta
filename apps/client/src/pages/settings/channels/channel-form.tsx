@@ -29,13 +29,14 @@ import {
   addProblem,
   addReady,
   addSenders,
+  baseUrlConfig,
   canEnable,
   channelProblem,
   choiceOf,
-  DEFAULT_WEIXIN_BASE_URL,
   editProblem,
   groupOptions,
   groupPrefix,
+  guildsConfig,
   languageLabel,
   platformLabel,
   platforms,
@@ -292,14 +293,14 @@ export function ChannelForm(props: {
               onSubmit={() => void save()}
             />
           </FormField>
-          <If when={platform() === "weixin"}>
+          <If when={baseUrlConfig[platform()] !== undefined}>
             <FormField
               label={uiText("channelBaseUrl")}
-              hint={uiText("channelBaseUrlHint")}
+              hint={uiText(baseUrlConfig[platform()]!.hint)}
             >
               <Field
                 label={uiText("channelBaseUrl")}
-                placeholder={DEFAULT_WEIXIN_BASE_URL}
+                placeholder={baseUrlConfig[platform()]!.placeholder}
                 value={baseUrl()}
                 compact
                 style={fieldStyle()}
@@ -385,20 +386,20 @@ export function ChannelForm(props: {
               />
             </View>
           </FormField>
-          <If when={platform() === "discord"}>
+          <If when={guildsConfig[platform()] !== undefined}>
             <View style={{ gap: space[4] }}>
               <View style={{ ...row, gap: space[16] }}>
                 <Label style={{ flex: 1, minWidth: 0 }}>
-                  {uiText("channelGuilds")}
+                  {uiText(guildsConfig[platform()]!.label)}
                 </Label>
                 <ToggleSwitch
-                  label={uiText("channelGuilds")}
+                  label={uiText(guildsConfig[platform()]!.label)}
                   checked={guilds()}
                   onChange={guilds.set}
                 />
               </View>
               <Label variant="small" tone="muted">
-                {uiText("channelGuildsHint")}
+                {uiText(guildsConfig[platform()]!.hint)}
               </Label>
             </View>
           </If>
