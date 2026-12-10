@@ -191,13 +191,7 @@ export function TaskDetail(props: {
               }
               layout={props.layout}
               onBack={paned() ? undefined : props.onClose}
-              inset={props.docked ? space[8] : paned() ? space[16] : undefined}
-              end={paned() ? space[12] : undefined}
-              titleVariant={
-                props.layout === "desktop" && !props.docked
-                  ? "small"
-                  : undefined
-              }
+              inset={props.docked ? space[8] : undefined}
               backIcon={
                 props.layout === "desktop" && !props.docked
                   ? "arrowLeft"

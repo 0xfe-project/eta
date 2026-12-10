@@ -150,11 +150,8 @@ export function Tasks(props: {
             title={uiText("tasks2")}
             count={shown().length}
             layout={props.layout}
-            inset={space[16]}
-            end={space[12]}
             countVariant="body"
           >
-            <View style={{ flex: 1 }} />
             <ExecutorMenu
               tablet
               align="end"
@@ -200,7 +197,7 @@ export function Tasks(props: {
                 : shown().length
           }
           layout={props.layout}
-          inset={tablet() ? space[16] : undefined}
+          spacer={!tablet()}
           end={phone() ? space[8] : undefined}
         >
           <If when={phone()}>

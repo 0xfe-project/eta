@@ -631,9 +631,8 @@ export function Conversation(props: {
             title={title()}
             layout={props.layout}
             onBack={props.onBack}
-            inset={
-              phone() ? (props.captain ? space[16] : undefined) : space[12]
-            }
+            inset={phone() && props.captain ? space[16] : undefined}
+            spacer={phone() && !props.captain}
             end={phone() && !props.captain ? space[4] : undefined}
             compact={phone() && !props.captain}
             leading={

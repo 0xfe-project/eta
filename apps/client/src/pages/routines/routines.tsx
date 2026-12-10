@@ -185,7 +185,7 @@ export function Routines(props: {
               : uiText("routines2")
       }
       layout={props.layout}
-      inset={tablet() ? space[12] : undefined}
+      spacer={!tablet()}
       onBack={
         phone() && current()
           ? () => openReport("")
@@ -406,10 +406,7 @@ export function Routines(props: {
                 count={list().length || undefined}
                 layout="tablet"
                 background="none"
-                inset={space[16]}
-                end={space[12]}
               >
-                <View style={{ flex: 1 }} />
                 <Button
                   icon="plus"
                   label={uiText("newRoutine")}

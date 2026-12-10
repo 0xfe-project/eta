@@ -363,12 +363,7 @@ export function Plugins(props: {
                   </Header>
                 </If>
                 <If when={!phone() && tab() === "Plugins"}>
-                  <Header
-                    title={uiText("plugins")}
-                    layout={props.layout}
-                    inset={space[12]}
-                  >
-                    <View style={{ flex: 1 }} />
+                  <Header title={uiText("plugins")} layout={props.layout}>
                     <View style={{ ...row, gap: space[12] }}>
                       <PluginSettingsButton
                         layout={props.layout}
