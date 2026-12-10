@@ -22,7 +22,9 @@ const WAKE = "Your external wait on task";
 const quiet = () => new Promise((resolve) => setTimeout(resolve, 350));
 
 async function room(
-  respond: (request: Request) => ReturnType<typeof say>,
+  respond: (
+    request: Request,
+  ) => ReturnType<typeof say> | Promise<ReturnType<typeof say>>,
   options: { linked?: boolean } = {},
 ) {
   const { models, requests } = scriptedModels(respond);
@@ -90,9 +92,14 @@ const questions = (r: Room): MessageView[] =>
 
 describe("ask_group", () => {
   it("asks the group, parks on wait_external, and wakes with the group reply in the same session", async () => {
+    let releaseReply!: () => void;
+    const parkedReady = new Promise<void>((resolve) => {
+      releaseReply = resolve;
+    });
     const r = await room((request) => {
       if (!onTask(request)) {
-        if (request.agent === "Ada") return say("Use coral.");
+        if (request.agent === "Ada")
+          return parkedReady.then(() => say("Use coral."));
         return say("noted");
       }
       if (request.lastRole === "toolResult") {
@@ -122,6 +129,16 @@ describe("ask_group", () => {
       });
     });
 
+    await until(() => {
+      const detail = r.w.host.product.board.detail(r.task.id);
+      return (
+        detail !== undefined &&
+        detail.runs.length === 1 &&
+        detail.runs[0]!.status === "completed" &&
+        r.w.host.product.watches.store.activeOf(r.task.id) !== undefined
+      );
+    });
+    releaseReply();
     await settled(r);
 
     const asked = questions(r);
@@ -165,14 +182,20 @@ describe("ask_group", () => {
 
   it("wakes a parked executor when a group member answers via comment_task instead of the group", async () => {
     let parked = false;
+    let releaseReply!: () => void;
+    const parkedReady = new Promise<void>((resolve) => {
+      releaseReply = resolve;
+    });
     const r = await room((request) => {
       if (!onTask(request)) {
         if (request.agent === "Cy") {
           if (request.lastRole === "toolResult") return say("Commented.");
-          return call("comment_task", {
-            task: `#${r.task.number}`,
-            body: "Go with option B.",
-          });
+          return parkedReady.then(() =>
+            call("comment_task", {
+              task: `#${r.task.number}`,
+              body: "Go with option B.",
+            }),
+          );
         }
         return say("noted");
       }
@@ -204,6 +227,16 @@ describe("ask_group", () => {
       });
     });
 
+    await until(() => {
+      const detail = r.w.host.product.board.detail(r.task.id);
+      return (
+        detail !== undefined &&
+        detail.runs.length === 1 &&
+        detail.runs[0]!.status === "completed" &&
+        r.w.host.product.watches.store.activeOf(r.task.id) !== undefined
+      );
+    });
+    releaseReply();
     await settled(r);
     expect(parked).toBe(true);
 
