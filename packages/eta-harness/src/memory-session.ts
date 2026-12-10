@@ -31,12 +31,10 @@ import type { ConsolidateResult } from "./memory-consolidate";
 import type { HarnessTool } from "./tools/tool";
 import { value } from "@eta/core/storage";
 import {
-  AGENT_SOFT_CAP,
   buildMemorySnapshot,
   diffMemorySnapshots,
   extractMemoryAtRunEnd,
   MemoryCache,
-  PROJECT_SOFT_CAP,
 } from "./memory";
 import { consolidateMemory } from "./memory-consolidate";
 import { MemoryDocument } from "./memory-document";
@@ -267,7 +265,7 @@ export class SessionMemoryController {
         ? frozenSnapshot
         : deserializeBaseline(config.resumedBaseline);
 
-    const controller = new SessionMemoryController({
+    return new SessionMemoryController({
       config,
       projectCache,
       agentCache,
@@ -278,14 +276,6 @@ export class SessionMemoryController {
       frozenSnapshot,
       lastObserved,
     });
-
-    // When a newly opened session encounters an already-overflowing hot file
-    // (legacy v1 or oversized v2), schedule a background migration/consolidation
-    // immediately so the workspace heals on first open without blocking startup.
-    if (controller.#autoConsolidateEnabled()) {
-      void controller.#checkInitialOverflow();
-    }
-    return controller;
   }
 
   /** Frozen `<memory>` text for the stable system-prompt prefix. */
@@ -441,23 +431,6 @@ export class SessionMemoryController {
     const opt = this.#config.trashDays;
     if (opt === undefined) return DEFAULT_TRASH_DAYS;
     return typeof opt === "function" ? opt() : opt;
-  }
-
-  async #checkInitialOverflow(): Promise<void> {
-    const projectRaw = await this.projectStore.fs.readFile(
-      this.projectStore.mainPath,
-    );
-    if (projectRaw !== undefined && projectRaw.length > PROJECT_SOFT_CAP) {
-      this.#maybeAutoConsolidate("project");
-    }
-    if (this.agentStore !== undefined) {
-      const agentRaw = await this.agentStore.fs.readFile(
-        this.agentStore.mainPath,
-      );
-      if (agentRaw !== undefined && agentRaw.length > AGENT_SOFT_CAP) {
-        this.#maybeAutoConsolidate("agent");
-      }
-    }
   }
 
   #maybeAutoConsolidate(scope: MemoryScope): void {
