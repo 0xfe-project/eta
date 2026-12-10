@@ -135,7 +135,7 @@ function acquireWin32(dataDir: string, lockPath: string): DataDirLock {
     FILE_ATTRIBUTE_NORMAL,
     null,
   );
-  if (handle === null || BigInt(handle) === -1n) {
+  if (handle === null || BigInt.asIntN(64, BigInt(handle)) === -1n) {
     // eslint-disable-next-line unicorn/throw-new-error -- Win32 GetLastError() is not an Error constructor
     const err = k32.GetLastError();
     if (err === ERROR_SHARING_VIOLATION) {
