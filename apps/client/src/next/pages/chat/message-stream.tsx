@@ -1,0 +1,643 @@
+import type {
+  ArtifactView,
+  BoardTaskView,
+  MessageView,
+  TaskResults,
+} from "@eta/client-contracts";
+import type { ViewRef } from "nsh";
+import {
+  publishedRefs,
+  savedArtifacts,
+  savedSteps,
+  uniqueArtifactRefs,
+} from "@eta/client-contracts";
+import { effect, platform, signal, View } from "nsh";
+import { useText } from "../../../i18n";
+import { useHost } from "../../../services/host";
+import {
+  draftData,
+  draftTitle,
+  messageProcessSteps,
+  taskExecutorId,
+  taskStatusLabel,
+} from "../../../shared/chat-helpers";
+import { messageTime } from "../../../shared/message-time";
+import { openArtifactInBrowser } from "../../../shared/preview-url";
+import { colors, focusRing, isDarkCanvas, row } from "../../../shared/theme";
+import { nextShadow, radius, space, weight } from "../../../shared/tokens";
+import { KubaiIcon, NextScroll, NextText, WinkfoldAvatar } from "../../ui";
+
+// design-value: concept v73 .chat-col max-width is 780px, bottom padding 136px clears docked composer
+const chatColMaxWidth = 780;
+const chatBottomPad = 136;
+// design-value: concept v73 .att-tile fixed height is 102px for equal-height horizontal cards
+const attachmentTileHeight = 102;
+const attachmentTileBasis = 220;
+const attachmentTileMax = 260;
+// design-value: concept v73 .wf-av is 20px
+const messageAvatarSize = 20;
+// design-value: concept v73 .prose line-height is 22px, user bubble max-width is 80%
+const proseLineHeight = 22;
+const userBubbleMaxWidth = "80%";
+
+interface ResolvedAttachment {
+  key: string;
+  kind: "artifact" | "task" | "draft";
+  typeLabel: string;
+  pillText: string;
+  pillTone: "blue" | "green" | "warning" | "red" | "muted";
+  title: string;
+  meta: string;
+  artifact?: ArtifactView;
+  artifactVersion?: number;
+  task?: BoardTaskView;
+  draftMessage?: MessageView;
+  draftPending?: boolean;
+}
+
+function pillColors(
+  tone: ResolvedAttachment["pillTone"],
+  c: ReturnType<ReturnType<typeof colors>>,
+) {
+  switch (tone) {
+    case "blue":
+      return { bg: c.blueFill, fg: "blue" as const };
+    case "green":
+      return { bg: c.greenFill, fg: "green" as const };
+    case "warning":
+      return { bg: c.warningFill, fg: "warningInk" as const };
+    case "red":
+      return { bg: c.redFill, fg: "red" as const };
+    default:
+      return { bg: c.selected, fg: "mutedInk" as const };
+  }
+}
+
+function taskPillTone(status: string): ResolvedAttachment["pillTone"] {
+  switch (status) {
+    case "in_progress":
+      return "green";
+    case "in_review":
+      return "blue";
+    case "blocked":
+      return "red";
+    default:
+      return "muted";
+  }
+}
+
+function AttachmentTile(props: {
+  item: ResolvedAttachment;
+  onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
+  onOpenTask: (taskId: string) => void;
+}) {
+  const host = useHost();
+  const c = colors();
+  const text = useText();
+  const hovered = signal(false);
+  const busy = signal(false);
+
+  const shadowSet = () =>
+    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+
+  function attachContextMenu(node: ViewRef | null) {
+    if (!node || platform.os !== "web") return;
+    const item = props.item;
+    if (item.kind !== "artifact" || !item.artifact) return;
+    const artifact = item.artifact;
+    const version = item.artifactVersion;
+    const el = node as unknown as {
+      addEventListener?: (
+        type: string,
+        fn: (e: {
+          ctrlKey?: boolean;
+          metaKey?: boolean;
+          preventDefault?: () => void;
+        }) => void,
+      ) => void;
+    };
+    el.addEventListener?.("contextmenu", (event) => {
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault?.();
+        void host.action(() =>
+          openArtifactInBrowser(host, artifact.id, version),
+        );
+      }
+    });
+  }
+
+  async function confirmDraft() {
+    const msg = props.item.draftMessage;
+    if (!msg || busy()) return;
+    busy.set(true);
+    const data = draftData(msg);
+    await host.action(() =>
+      host.call<TaskResults["confirmDraft"]>("tasks", "confirmDraft", {
+        conversationId: msg.conversationId,
+        messageId: msg.id,
+        edits: {
+          title: draftTitle(msg),
+          description: data.description ?? "",
+          status: data.status ?? "todo",
+        },
+      }),
+    );
+    busy.set(false);
+  }
+
+  async function rejectDraft() {
+    const msg = props.item.draftMessage;
+    if (!msg || busy()) return;
+    busy.set(true);
+    await host.action(() =>
+      host.call("tasks", "discardDraft", {
+        conversationId: msg.conversationId,
+        messageId: msg.id,
+      }),
+    );
+    busy.set(false);
+  }
+
+  function handlePress() {
+    const item = props.item;
+    if (item.kind === "artifact" && item.artifact) {
+      props.onOpenArtifact(item.artifact, item.artifactVersion);
+    } else if (item.kind === "task" && item.task) {
+      props.onOpenTask(item.task.id);
+    }
+  }
+
+  const clickable = () => props.item.kind !== "draft";
+  const pill = () => pillColors(props.item.pillTone, c());
+
+  return (
+    <View
+      ref={attachContextMenu}
+      testID={`next-att-tile-${props.item.kind}`}
+      role={clickable() ? "button" : undefined}
+      accessibilityLabel={props.item.title}
+      onPress={clickable() ? handlePress : undefined}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
+      focusVisibleStyle={clickable() ? focusRing(c()) : undefined}
+      style={{
+        flexGrow: 1,
+        flexShrink: 1,
+        flexBasis: attachmentTileBasis,
+        maxWidth: attachmentTileMax,
+        height: attachmentTileHeight,
+        paddingVertical: space[8],
+        paddingHorizontal: space[12],
+        borderRadius: radius.lg,
+        backgroundColor: c().canvas,
+        boxShadow: hovered() ? [...shadowSet().float] : [...shadowSet().btn],
+        justifyContent: "space-between",
+        gap: space[4],
+        cursor: clickable() ? "pointer" : "default",
+      }}
+    >
+      <View
+        style={{
+          ...row,
+          justifyContent: "space-between",
+          gap: space[8],
+        }}
+      >
+        <View style={{ ...row, gap: space[4], minWidth: 0 }}>
+          <KubaiIcon
+            name={props.item.kind === "artifact" ? "artifact" : "tasks"}
+            sm
+          />
+          <NextText variant="caption" tone="muted" weight={weight.strong} mono>
+            {props.item.typeLabel}
+          </NextText>
+        </View>
+        <View
+          style={{
+            paddingVertical: space[1],
+            paddingHorizontal: space[4],
+            borderRadius: radius.sm,
+            backgroundColor: pill().bg,
+            flexShrink: 0,
+          }}
+        >
+          <NextText variant="caption" tone={pill().fg} weight={weight.medium}>
+            {props.item.pillText}
+          </NextText>
+        </View>
+      </View>
+
+      <NextText variant="small" weight={weight.strong} lines={2}>
+        {props.item.title}
+      </NextText>
+
+      <View
+        style={{
+          ...row,
+          justifyContent: "space-between",
+          gap: space[8],
+        }}
+      >
+        <NextText variant="caption" tone="muted" lines={1} style={{ flex: 1 }}>
+          {props.item.meta}
+        </NextText>
+
+        <If
+          when={props.item.kind === "draft" && props.item.draftPending}
+          else={
+            <KubaiIcon
+              name={props.item.kind === "artifact" ? "external" : "right"}
+              sm
+            />
+          }
+        >
+          <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+            <View
+              testID="next-draft-reject-btn"
+              role="button"
+              accessibilityLabel={text("nextDiscard")}
+              onPress={() => void rejectDraft()}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                paddingVertical: space[2],
+                paddingHorizontal: space[8],
+                borderRadius: radius.sm,
+                cursor: "pointer",
+              }}
+            >
+              <NextText variant="caption" tone="muted">
+                {text("nextDiscard")}
+              </NextText>
+            </View>
+            <View
+              testID="next-draft-confirm-btn"
+              role="button"
+              accessibilityLabel={text("nextConfirm")}
+              onPress={() => void confirmDraft()}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                paddingVertical: space[2],
+                paddingHorizontal: space[8],
+                borderRadius: radius.sm,
+                backgroundColor: c().button,
+                cursor: "pointer",
+              }}
+            >
+              <NextText
+                variant="caption"
+                tone="buttonInk"
+                weight={weight.strong}
+              >
+                {text("nextConfirm")}
+              </NextText>
+            </View>
+          </View>
+        </If>
+      </View>
+    </View>
+  );
+}
+
+function AgentMessageRow(props: {
+  message: MessageView;
+  attachments: ResolvedAttachment[];
+  onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
+  onOpenTask: (taskId: string) => void;
+}) {
+  const host = useHost();
+  const c = colors();
+  const text = useText();
+  const stepsOpen = signal(false);
+
+  const agent = () => host.agent(props.message.agentId);
+  const senderName = () =>
+    agent()?.name ??
+    (props.message.author === "captain" ? "Captain" : text("nextAgent"));
+  const avatarSeed = () =>
+    props.message.author === "captain"
+      ? "captain"
+      : (props.message.agentId ?? senderName());
+  const processInfo = () => messageProcessSteps(props.message);
+
+  return (
+    <View style={{ gap: space[8] }}>
+      <View
+        style={{
+          ...row,
+          justifyContent: "space-between",
+          gap: space[8],
+        }}
+      >
+        <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+          <WinkfoldAvatar seed={avatarSeed()} size={messageAvatarSize} />
+          <NextText variant="small" weight={weight.strong} lines={1}>
+            {senderName()}
+          </NextText>
+          <If when={props.message.author === "captain"}>
+            <View
+              style={{
+                paddingVertical: space[1],
+                paddingHorizontal: space[4],
+                borderRadius: radius.sm,
+                backgroundColor: c().selected,
+              }}
+            >
+              <NextText variant="caption" tone="mutedInk">
+                Captain
+              </NextText>
+            </View>
+          </If>
+        </View>
+        <NextText variant="caption" tone="faint" mono tabular>
+          {messageTime(props.message.createdAt, false)}
+        </NextText>
+      </View>
+
+      <If when={processInfo()}>
+        {(proc) => (
+          <View style={{ gap: space[4] }}>
+            <View
+              testID="next-process-strip"
+              role="button"
+              accessibilityLabel={text("nextProcess")}
+              accessibilityState={{ expanded: stepsOpen() }}
+              onPress={() => stepsOpen.set(!stepsOpen())}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                ...row,
+                justifyContent: "space-between",
+                paddingVertical: space[8],
+                paddingHorizontal: space[12],
+                borderRadius: radius.md,
+                backgroundColor: c().surface,
+                cursor: "pointer",
+              }}
+            >
+              <View style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}>
+                <KubaiIcon name="check" sm />
+                <NextText variant="small" tone="mutedInk" lines={1}>
+                  {`${text("nextProcess")} · ${proc().count}${proc().summary ? ` · ${proc().summary}` : ""}`}
+                </NextText>
+              </View>
+              <KubaiIcon name={stepsOpen() ? "down" : "right"} sm />
+            </View>
+
+            <If when={stepsOpen()}>
+              <View
+                style={{
+                  gap: space[4],
+                  paddingVertical: space[8],
+                  paddingHorizontal: space[12],
+                  borderRadius: radius.md,
+                  backgroundColor: c().surface,
+                }}
+              >
+                <Each of={proc().items}>
+                  {(step) => (
+                    <View
+                      style={{
+                        ...row,
+                        justifyContent: "space-between",
+                        gap: space[12],
+                      }}
+                    >
+                      <NextText
+                        variant="caption"
+                        tone="mutedInk"
+                        mono
+                        lines={1}
+                        style={{ flex: 1 }}
+                      >
+                        {step().cmd}
+                      </NextText>
+                      <NextText
+                        variant="caption"
+                        tone={step().failed ? "red" : "green"}
+                        mono
+                      >
+                        {step().res}
+                      </NextText>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </If>
+          </View>
+        )}
+      </If>
+
+      <If when={props.message.text.trim() !== ""}>
+        <NextText
+          variant="body"
+          tone="ink"
+          style={{ lineHeight: proseLineHeight }}
+        >
+          {props.message.text}
+        </NextText>
+      </If>
+
+      <If when={props.attachments.length > 0}>
+        <View
+          style={{
+            ...row,
+            flexWrap: "wrap",
+            alignItems: "stretch",
+            gap: space[8],
+          }}
+        >
+          <Each of={props.attachments} key={(att) => att.key}>
+            {(att) => (
+              <AttachmentTile
+                item={att()}
+                onOpenArtifact={props.onOpenArtifact}
+                onOpenTask={props.onOpenTask}
+              />
+            )}
+          </Each>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+/**
+ * Desktop Chat message stream with centered 780px column, compact expandable process strip,
+ * and equal-height horizontal attachment cards at message tail.
+ */
+export function NextMessageStream(props: {
+  messages: MessageView[];
+  onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
+  onOpenTask: (taskId: string) => void;
+}) {
+  const host = useHost();
+  const c = colors();
+  const text = useText();
+  let bottomAnchor: ViewRef | undefined;
+
+  effect(() => {
+    void props.messages.length;
+    setTimeout(() => {
+      bottomAnchor?.reveal({ vertical: "end", animated: false });
+    }, 0);
+  });
+
+  function resolveAttachments(message: MessageView): ResolvedAttachment[] {
+    const out: ResolvedAttachment[] = [];
+
+    const refs = uniqueArtifactRefs([
+      ...savedArtifacts(message.data),
+      ...publishedRefs(savedSteps(message)),
+    ]);
+    for (const ref of refs) {
+      const artifact = host.artifacts().find((a) => a.id === ref.artifactId);
+      if (!artifact) continue;
+      const version = ref.version ?? artifact.versions[0]?.number;
+      const publisher = artifact.publisherAgentId
+        ? (host.agent(artifact.publisherAgentId)?.name ?? "")
+        : "";
+      out.push({
+        key: `art:${artifact.id}:${version ?? "latest"}`,
+        kind: "artifact",
+        typeLabel: text("nextArtifacts"),
+        pillText: version !== undefined ? `v${version}` : "LIVE",
+        pillTone: "blue",
+        title: artifact.title,
+        meta: publisher
+          ? `${publisher} · ${messageTime(artifact.updatedAt, false)}`
+          : messageTime(artifact.updatedAt, false),
+        artifact,
+        artifactVersion: version,
+      });
+    }
+
+    const taskId =
+      typeof message.data.taskId === "string" ? message.data.taskId : undefined;
+    if (
+      taskId &&
+      (message.kind === "task_card" ||
+        (message.kind === "message" &&
+          message.author === "captain" &&
+          typeof message.data.captainAssignmentId === "string"))
+    ) {
+      const task = host.tasks().find((t) => t.id === taskId);
+      if (task) {
+        const execId = taskExecutorId(task);
+        const assignee = execId ? (host.agent(execId)?.name ?? "") : "";
+        out.push({
+          key: `task:${task.id}`,
+          kind: "task",
+          typeLabel: `#${task.number}`,
+          pillText: taskStatusLabel(task.status),
+          pillTone: taskPillTone(task.status),
+          title: task.title,
+          meta: assignee || text("nextUnassigned"),
+          task,
+        });
+      }
+    }
+
+    if (message.kind === "task_draft") {
+      const data = draftData(message);
+      const discarded = data.discarded === true;
+      const assigneeId = data.assignee || message.agentId;
+      const assigneeName = assigneeId
+        ? (host.agent(assigneeId)?.name ?? assigneeId)
+        : text("nextUnassigned");
+      out.push({
+        key: `draft:${message.id}`,
+        kind: "draft",
+        typeLabel: text("nextTaskDraft"),
+        pillText: discarded
+          ? text("nextDraftDiscarded")
+          : text("nextDraftPending"),
+        pillTone: discarded ? "muted" : "warning",
+        title: draftTitle(message),
+        meta: assigneeName,
+        draftMessage: message,
+        draftPending: !discarded,
+      });
+    }
+
+    return out;
+  }
+
+  return (
+    <NextScroll
+      testID="next-chat-stream"
+      style={{ flex: 1, minHeight: 0 }}
+      contentStyle={{
+        paddingTop: space[12],
+        paddingHorizontal: space[20],
+        paddingBottom: chatBottomPad,
+        alignItems: "center",
+      }}
+    >
+      <View
+        style={{
+          width: "100%",
+          maxWidth: chatColMaxWidth,
+          gap: space[20],
+        }}
+      >
+        <If
+          when={props.messages.length > 0}
+          else={
+            <View style={{ paddingVertical: space[48], alignItems: "center" }}>
+              <NextText variant="small" tone="muted">
+                {text("nextNoMessagesYet")}
+              </NextText>
+            </View>
+          }
+        >
+          <Each of={props.messages} key={(m) => m.id}>
+            {(msg) => {
+              const isUser = () => msg().author === "user";
+              return (
+                <If
+                  when={isUser()}
+                  else={
+                    <AgentMessageRow
+                      message={msg()}
+                      attachments={resolveAttachments(msg())}
+                      onOpenArtifact={props.onOpenArtifact}
+                      onOpenTask={props.onOpenTask}
+                    />
+                  }
+                >
+                  <View
+                    style={{
+                      ...row,
+                      justifyContent: "flex-end",
+                    }}
+                  >
+                    <View
+                      style={{
+                        backgroundColor: c().surface,
+                        paddingVertical: space[8],
+                        paddingHorizontal: space[12],
+                        borderRadius: radius.lg,
+                        maxWidth: userBubbleMaxWidth,
+                      }}
+                    >
+                      <NextText variant="body" tone="ink">
+                        {msg().text}
+                      </NextText>
+                    </View>
+                  </View>
+                </If>
+              );
+            }}
+          </Each>
+        </If>
+        <View
+          ref={(node) => {
+            bottomAnchor = node ?? undefined;
+          }}
+          style={{ height: space[1] }}
+        />
+      </View>
+    </NextScroll>
+  );
+}

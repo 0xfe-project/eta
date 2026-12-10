@@ -21,7 +21,7 @@ test("NextWorkspace renders Captain card, collapsible More nav, group chats with
   expect(app.texts()).toContain("插件");
 
   // Navigate to Tasks route slot
-  await app.press("label:任务");
+  await app.press("label:任务 >> nth=0");
   await app.waitFor("text:next/tasks");
 
   // Open and close Swiss Modal primitive

@@ -1,0 +1,166 @@
+import type {
+  ArtifactView,
+  BoardTaskView,
+  MemberView,
+  ProjectView,
+} from "@eta/client-contracts";
+import { View } from "nsh";
+import { useText } from "../../../i18n";
+import { colors, focusRing, grow, row } from "../../../shared/theme";
+import { space, weight } from "../../../shared/tokens";
+import { NextScroll, NextText } from "../../ui";
+import { NextArtifactsTab } from "./artifacts-tab";
+import { NextFilesTab } from "./files-tab";
+import { NextMembersTab } from "./members-tab";
+import { NextTasksTab } from "./tasks-tab";
+import { NextTerminalTab } from "./terminal-tab";
+
+export type NextRightTab =
+  | "members"
+  | "tasks"
+  | "artifacts"
+  | "files"
+  | "terminal";
+
+// design-value: concept v73 .ctx-drawer is 292px wide, .ctx-tabbar-wrap is 44px tall
+const drawerWidth = 292;
+const tabbarHeight = 44;
+// design-value: concept v73 .ctx-tabbar gap is 14px
+const tabGap = 14;
+
+/**
+ * Full-height desktop right sidebar flush to page top (`292px`, tonal `surface` background)
+ * with 5 tabs: 成员, 任务, 产物, 文件, 终端.
+ */
+export function NextRightSidebar(props: {
+  tab: NextRightTab;
+  onTabChange: (tab: NextRightTab) => void;
+  members: MemberView[];
+  tasks: BoardTaskView[];
+  artifacts: ArtifactView[];
+  project?: ProjectView;
+  dockedTaskId: string;
+  onSelectTask: (taskId: string) => void;
+  onOpenFullTask: (taskId: string) => void;
+  onCreateTask: () => void;
+  onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
+  onOpenCaptain: () => void;
+}) {
+  const c = colors();
+  const text = useText();
+
+  const tabs = () =>
+    [
+      { id: "members" as const, label: text("nextMembers") },
+      { id: "tasks" as const, label: text("tasks") },
+      { id: "artifacts" as const, label: text("nextArtifacts") },
+      { id: "files" as const, label: text("nextFiles") },
+      { id: "terminal" as const, label: text("nextTerminal") },
+    ] as const;
+
+  return (
+    <View
+      testID="next-right-sidebar"
+      style={{
+        width: drawerWidth,
+        flexShrink: 0,
+        backgroundColor: c().surface,
+        overflow: "hidden",
+      }}
+    >
+      <View
+        role="tablist"
+        style={{
+          ...row,
+          height: tabbarHeight,
+          paddingHorizontal: space[12],
+          gap: tabGap,
+          flexShrink: 0,
+        }}
+      >
+        <Each of={tabs()} key={(t) => t.id}>
+          {(tab) => {
+            const active = () => props.tab === tab().id;
+            return (
+              <View
+                testID={`next-rtab-${tab().id}`}
+                role="tab"
+                accessibilityLabel={tab().label}
+                accessibilityState={{ selected: active() }}
+                onPress={() => props.onTabChange(tab().id)}
+                focusVisibleStyle={focusRing(c(), "inset")}
+                style={{
+                  paddingVertical: space[4],
+                  cursor: "pointer",
+                }}
+              >
+                <NextText
+                  variant="small"
+                  tone={active() ? "ink" : "faint"}
+                  weight={active() ? weight.bold : weight.medium}
+                >
+                  {tab().label}
+                </NextText>
+              </View>
+            );
+          }}
+        </Each>
+      </View>
+
+      <If
+        when={props.tab === "terminal"}
+        else={
+          <NextScroll
+            style={grow}
+            contentStyle={{
+              paddingTop: space[2],
+              paddingHorizontal: space[12],
+              paddingBottom: space[12],
+              gap: space[8],
+            }}
+          >
+            <If when={props.tab === "members"}>
+              <NextMembersTab
+                members={props.members}
+                tasks={props.tasks}
+                onOpenTask={props.onSelectTask}
+                onOpenCaptain={props.onOpenCaptain}
+              />
+            </If>
+            <If when={props.tab === "tasks"}>
+              <NextTasksTab
+                tasks={props.tasks}
+                dockedTaskId={props.dockedTaskId}
+                onSelectTask={props.onSelectTask}
+                onOpenFullTask={props.onOpenFullTask}
+                onCreateTask={props.onCreateTask}
+              />
+            </If>
+            <If when={props.tab === "artifacts"}>
+              <NextArtifactsTab
+                artifacts={props.artifacts}
+                tasks={props.tasks}
+                onOpenArtifact={props.onOpenArtifact}
+                onOpenTask={props.onSelectTask}
+              />
+            </If>
+            <If when={props.tab === "files"}>
+              <NextFilesTab project={props.project} />
+            </If>
+          </NextScroll>
+        }
+      >
+        <View
+          style={{
+            ...grow,
+            paddingTop: space[2],
+            paddingHorizontal: space[12],
+            paddingBottom: space[12],
+          }}
+        >
+          <NextTerminalTab project={props.project} />
+        </View>
+      </If>
+    </View>
+  );
+}

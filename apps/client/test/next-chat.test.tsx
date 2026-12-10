@@ -1,0 +1,67 @@
+import { expect, open, test } from "nsh/test";
+
+const fixture = "./fixtures/next-chat.tsx";
+
+test("NextChatPage renders header, message stream, attachments, recipient bar, and all 5 right-sidebar tabs", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "zh-CN",
+  });
+
+  // 1. Chat header shows title + project path + machine chips
+  expect(app.texts()).toContain("~/Developer/eta");
+  expect(app.texts()).toContain("mac-studio");
+
+  // 2. Message stream shows user & agent messages, process strip, artifact & draft tiles
+  expect(app.texts()).toContain("Swiss Redesign Prototype");
+  expect(app.texts()).toContain("Polish dark mode shadows");
+  await app.press("id:next-process-strip");
+  await app.waitFor("text:read_file");
+
+  // 3. Recipient selector bar works
+  await app.press("id:next-recipient-neon");
+  await app.press("id:next-recipient-all");
+
+  // 4. Members tab shows rich Neon card (context & running task) + Captain card
+  expect(app.texts()).toContain("ctx 38%");
+  expect(app.texts()).toContain("#817");
+
+  // 5. Tasks tab + Docked Detail
+  await app.press("id:next-rtab-tasks");
+  await app.waitFor("id:next-task-row-task-817");
+  await app.press("id:next-task-row-task-817");
+  await app.waitFor("id:next-docked-task-detail");
+  expect(app.texts()).toContain("Neon：Started implementing Chat page.");
+  await app.press("id:next-docked-details-toggle");
+  await app.waitFor("id:next-docked-details-box");
+  await app.press("id:next-docked-task-back");
+  await app.waitFor("id:next-task-row-task-817");
+
+  // 6. Artifacts tab + Advanced Filter Popover
+  await app.press("id:next-rtab-artifacts");
+  await app.waitFor("id:next-artifact-row-art-1");
+  await app.press("id:next-artifacts-filter-btn");
+  await app.waitFor("id:next-artifacts-filter-popover");
+  await app.press("id:next-artifacts-task-only-toggle");
+  await app.press("id:next-artifacts-filter-btn");
+  await app.waitFor("id:next-artifacts-active-filters");
+  expect(app.texts()).toContain("Swiss Redesign Prototype");
+  expect(app.texts()).not.toContain("Architecture Notes");
+  await app.press("id:next-artifacts-reset-btn");
+  await app.waitFor("id:next-artifact-row-art-2");
+
+  // 7. Files tab IDE tree + Code Preview Modal
+  await app.press("id:next-rtab-files");
+  await app.waitFor("id:next-file-node-apps");
+  await app.press("id:next-file-node-apps");
+  await app.waitFor("id:next-file-node-apps/chat-page.tsx");
+  await app.press("id:next-file-node-apps/chat-page.tsx");
+  await app.waitFor("id:next-code-preview-modal");
+  expect(app.texts()).toContain("export function NextChatPage() {");
+  await app.press("label:Close");
+
+  // 8. Terminal tab
+  await app.press("id:next-rtab-terminal");
+  await app.waitFor("id:next-tab-terminal");
+});
