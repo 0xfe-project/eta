@@ -10,53 +10,16 @@ inputs:
 runs:
   using: composite
   steps:
-    - shell: bash
-      env:
-        RUNNER_PLATFORM: ${{ runner.os }}
-        RUNNER_CPU: ${{ runner.arch }}
-      run: |
-        case "$RUNNER_PLATFORM/$RUNNER_CPU" in
-          Linux/X64) archive=nsh-linux-x86_64.tar.gz ;;
-          macOS/ARM64) archive=nsh-macos-arm64.tar.gz ;;
-          macOS/X64) archive=nsh-macos-x86_64.tar.gz ;;
-          Windows/X64) archive=nsh-windows-x86_64.zip ;;
-          *) echo "Unsupported NSH runner: $RUNNER_PLATFORM/$RUNNER_CPU" >&2; exit 1 ;;
-        esac
-        target="$RUNNER_TEMP/eta-nsh"
-        mkdir -p "$target"
-        cd "$target"
-        # Pinned to v0.8.0: the release that moved Share into nsh-extra
-        # (nsh add nsh-extra --features share, longbridge/nsh#3529) and put the
-        # native WebSocket behind the websocket feature (longbridge/nsh#3222).
-        # apps/client/nsh.json declares that feature and the nsh-extra module: none of it
-        # carries a version, and neither does the wasm-bindgen CLI nsh 0.8 names (0.2.129) —
-        # setup-nsh installs it for the jobs that ask, its version following this pin, and the
-        # Dockerfile installs it on its own.
-        url="https://github.com/longbridge/nsh/releases/download/v0.8.0/$archive"
-        curl --fail --silent --show-error --location --retry 3 --output "$archive" "$url"
-        curl --fail --silent --show-error --location --retry 3 --output checksum "$url.sha256"
-        digest=$(awk 'NR == 1 { print $1 }' checksum)
-        if command -v sha256sum >/dev/null; then
-          printf '%s  %s\n' "$digest" "$archive" | sha256sum -c -
-        else
-          printf '%s  %s\n' "$digest" "$archive" | shasum -a 256 -c -
-        fi
-        case "$archive" in
-          *.zip)
-            if command -v unzip >/dev/null 2>&1; then
-              unzip -oq "$archive"
-            else
-              pwsh -NoProfile -Command "Expand-Archive -LiteralPath '$archive' -DestinationPath '.' -Force"
-            fi
-            ;;
-          *) tar -xzf "$archive" ;;
-        esac
-        bin=$(find "$target" -type d -name bin -print -quit)
-        test -n "$bin"
-        # Print the installed build so the log records the exact version that ran.
-        "$bin/nsh" --version 2>/dev/null || "$bin/nsh.exe" --version 2>/dev/null || true
-        if [[ "$RUNNER_PLATFORM" == Windows ]]; then bin=$(cygpath -w "$bin"); fi
-        echo "$bin" >> "$GITHUB_PATH"
+    # Pinned to v0.8.0: the release that moved Share into nsh-extra
+    # (nsh add nsh-extra --features share, longbridge/nsh#3529) and put the
+    # native WebSocket behind the websocket feature (longbridge/nsh#3222).
+    # apps/client/nsh.json declares that feature and the nsh-extra module: none of it
+    # carries a version, and neither does the wasm-bindgen CLI nsh 0.8 names (0.2.129) —
+    # setup-nsh installs it for the jobs that ask, its version following this pin, and the
+    # Dockerfile installs it on its own.
+    - uses: native-shell/setup-nsh@v1
+      with:
+        version: 0.8.0
 
     - name: Install the wasm-bindgen CLI
       if: inputs.wasm-bindgen != ''
