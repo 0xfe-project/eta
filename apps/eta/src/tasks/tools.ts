@@ -596,7 +596,9 @@ function conversationTools(
     description:
       `Change a task's title, description or status, or what it waits for. Only the fields you ` +
       `give change. This cannot change a task's assignee (ownership is set at creation). ` +
-      `Moving a task to done or cancelled stops its runs. ${ARCHIVED_RULE}`,
+      `Moving a task to done or cancelled stops its runs; any other move changes only the ` +
+      `status: say start to start its executor's run (or carry it on), or stopRun to stop a run ` +
+      `that is going or queued. ${ARCHIVED_RULE}`,
     parameters: Type.Object(
       {
         task: Type.String({
@@ -623,6 +625,17 @@ function conversationTools(
               "Tasks this one should no longer wait for: numbers (12 or #12) or ids",
           }),
         ),
+        start: Type.Optional(
+          Type.Boolean({
+            description:
+              "Start the executor's run, or carry it on in its session when the task ran before. A run already going or queued is left as it is",
+          }),
+        ),
+        stopRun: Type.Optional(
+          Type.Boolean({
+            description: "Stop the task's runs that are going or queued",
+          }),
+        ),
       },
       { additionalProperties: false },
     ),
@@ -633,6 +646,8 @@ function conversationTools(
           parent,
           addDependencies,
           removeDependencies,
+          start,
+          stopRun,
           ...fields
         } = args;
         const id = taskOf(which).id;
@@ -648,7 +663,7 @@ function conversationTools(
             { requireDone: edge.requireDone },
             actor,
           );
-        const task = board.update(id, fields, actor);
+        const task = board.update(id, fields, actor, { start, stopRun });
         return text(
           `#${task.number} is now [${task.status}] "${task.title}".${archived?.after() ?? ""}`,
           { id: task.id, status: task.status },

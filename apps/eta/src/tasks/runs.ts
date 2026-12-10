@@ -367,6 +367,12 @@ export class TaskRunStore {
         "SELECT * FROM task_run WHERE status IN ('starting', 'running')",
       )
       .all();
-    return going.flatMap((row) => this.finish(row.id, "failed", error) ?? []);
+    return going.flatMap(
+      (row) =>
+        this.finish(row.id, "failed", error, {
+          code: "restart",
+          retryable: true,
+        }) ?? [],
+    );
   }
 }

@@ -714,6 +714,17 @@ export function captainSessionTools(
           status: Type.Optional(
             Type.Union(TASK_STATUSES.map((status) => Type.Literal(status))),
           ),
+          start: Type.Optional(
+            Type.Boolean({
+              description:
+                "Start the executor's run, or carry it on when the task ran before. A status move alone starts nothing",
+            }),
+          ),
+          stopRun: Type.Optional(
+            Type.Boolean({
+              description: "Stop the task's runs that are going or queued",
+            }),
+          ),
         },
         { additionalProperties: false },
       ),
@@ -732,6 +743,7 @@ export function captainSessionTools(
               ...(args.status === undefined ? {} : { status: args.status }),
             },
             { kind: "agent", agentId: captain.agentId },
+            { start: args.start, stopRun: args.stopRun },
           );
           return text(
             `Task #${updated.number} updated.${archived?.after() ?? ""}`,

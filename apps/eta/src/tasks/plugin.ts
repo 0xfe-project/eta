@@ -285,8 +285,24 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
             args.string("taskId"),
             fieldsOf(args),
             USER,
+            {
+              start: args.optionalBoolean("start"),
+              stopRun: args.optionalBoolean("stopRun"),
+            },
           );
           return { result: { task } };
+        }),
+
+        wire.handle("tasks", "moveAnswer", (call) => {
+          const args = new Args(call);
+          return {
+            result: {
+              answer: board.moveAnswer(
+                args.string("taskId"),
+                args.string("status"),
+              ),
+            },
+          };
         }),
 
         wire.handle("tasks", "comment", (call) => {

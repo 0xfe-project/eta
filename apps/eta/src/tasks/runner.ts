@@ -71,7 +71,7 @@ import type { ConversationStore } from "../conversations/store";
 import type { Timeline } from "../conversations/timeline";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
-import type { TaskBoard, TaskRuns } from "./board";
+import type { TaskBoard, TaskRuns, TaskRunState } from "./board";
 import type { RunRecord, TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
 import type { TaskUsageStore } from "./usage";
@@ -113,6 +113,23 @@ const RUN_RESTART_TEXT = "The server restarted before this run finished.";
 const RUN_RESTART_BACKGROUND_TEXT =
   "The server restarted while this run waited on work running in the background. That work was " +
   "lost; the agent is told so the next time it is woken, and reruns it if it is still needed.";
+
+/**
+ * The failures that are the infrastructure's and not the work's: the host restarted, the link to
+ * the machine was lost or a call over it timed out, the request never reached the model. Such a
+ * run is tried once more, carrying on in its session; anything else (the model, its credentials
+ * or quota, the configuration, a run that stopped without reporting) blocks the task at once.
+ */
+const INFRA_FAILURES: ReadonlySet<string> = new Set([
+  "restart",
+  "link_lost",
+  "dispatch_timeout",
+  "network",
+]);
+
+const isInfraFailure = (run: RunRecord): boolean =>
+  (run.errorCode !== null && INFRA_FAILURES.has(run.errorCode)) ||
+  run.error === RUN_RESTART_TEXT;
 
 export interface TaskRunnerDeps {
   board: TaskBoard;
@@ -463,12 +480,13 @@ export class TaskRunner implements TaskRuns {
         runId: run.id,
         body: RUN_RESTART_TEXT,
       });
+      this.#failed(run);
     }
   }
 
   /* ---------------------------------------------------------------- asking for runs */
 
-  /** The task's first run (it was confirmed, or taken out of the backlog). */
+  /** The task's first run (it was made in todo, confirmed, or unblocked by its dependencies). */
   start(taskId: string): void {
     if (!this.#attached) return;
     // A task with subtasks does not run itself: that is the design, not something to warn about.
@@ -481,6 +499,34 @@ export class TaskRunner implements TaskRuns {
         `[eta] task ${taskId} was not queued: ${messageOf(error)}`,
       );
     }
+  }
+
+  /**
+   * The executor's work, asked for outright (`start` on a move): a run of it that is going or
+   * queued is left alone; else it carries on in the task's session when it ran before, or starts.
+   * A task that cannot run says why.
+   */
+  proceed(taskId: string): void {
+    const task = this.#task(taskId);
+    if (this.#openIn({ taskId: task.id, agentId: null }).length > 0) return;
+    const ran = this.#deps.runs.lastSessionOf(task.id) !== undefined;
+    this.#queue(task.id, ran ? { continues: true } : {});
+  }
+
+  state(taskId: string): TaskRunState {
+    const open = this.#deps.runs.openOf(taskId);
+    return {
+      going: open.some(
+        (run) => run.status === "starting" || run.status === "running",
+      ),
+      queued: open.some((run) => run.status === "queued"),
+      background: open.some(
+        (run) => this.#live.get(run.id)?.parked !== undefined,
+      ),
+      waiting:
+        (this.#waiting.get(laneKey({ taskId, agentId: null }))?.texts.length ??
+          0) > 0,
+    };
   }
 
   /**
@@ -1256,7 +1302,10 @@ export class TaskRunner implements TaskRuns {
             body: boundProblem,
           });
           this.#waiting.delete(laneKey(run));
-          if (done !== undefined) this.#emitRunFinished(done);
+          if (done !== undefined) {
+            this.#emitRunFinished(done);
+            this.#failed(done);
+          }
         }
         continue;
       }
@@ -1275,6 +1324,7 @@ export class TaskRunner implements TaskRuns {
           });
           this.#waiting.delete(laneKey(run));
           this.#emitRunFinished(done);
+          this.#failed(done);
         }
         continue;
       }
@@ -1350,7 +1400,51 @@ export class TaskRunner implements TaskRuns {
         actor: actorOf(run),
       });
       this.#emitRunFinished(done);
+      this.#failed(done);
     }
+  }
+
+  /**
+   * The executor's run ended failed. An infrastructure failure (`INFRA_FAILURES`) is tried once
+   * more, carrying on in the task's session; a second one in a row, or any other failure, blocks
+   * the task with the failure named, for the user (one blocked already stays as it is). A mentioned
+   * agent's run, and a task nobody works on any more, are left alone. Nothing else retries: a
+   * failure is not worked around in silence.
+   */
+  #failed(run: RunRecord): void {
+    if (run.status !== "failed" || run.agentId !== null) return;
+    const task = this.#deps.tasks.get(run.taskId);
+    if (task === undefined || !workable(task.status)) return;
+    if (this.#deps.board.isParent(task.id)) return;
+    const error = run.error ?? "The run failed.";
+    const infra = isInfraFailure(run);
+    const lane = this.#deps.runs
+      .ofTask(task.id)
+      .filter((other) => other.agentId === null);
+    const before = lane[lane.findIndex((other) => other.id === run.id) - 1];
+    const retried =
+      infra &&
+      before !== undefined &&
+      before.status === "failed" &&
+      isInfraFailure(before);
+    if (infra && !retried) {
+      try {
+        this.#queue(task.id, { continues: true });
+        return;
+      } catch (queued) {
+        this.#deps.warn(
+          `[eta] task ${task.id} could not be tried again: ${messageOf(queued)}`,
+        );
+      }
+    }
+    // Words left for the executor would wake it on the blocked task at once; they are on the
+    // timeline, and a comment from the user wakes it when they have looked.
+    this.#waiting.delete(laneKey({ taskId: task.id, agentId: null }));
+    this.#deps.board.blockOnRunFailure(task.id, {
+      runId: run.id,
+      error,
+      retried,
+    });
   }
 
   /* ---------------------------------------------------------------- a run */
@@ -1373,21 +1467,22 @@ export class TaskRunner implements TaskRuns {
       ended = made.ended;
       info = made.info;
     } catch (error) {
-      // A link cut under the run: what the machine did is unknown, and nothing is run again.
+      // A link cut under the run, or a call over it that timed out: what the machine did is
+      // unknown. It is the infrastructure's failure, which is tried once more (`#failed`).
       const lost =
         error instanceof LinkError &&
         (error.kind === "lost" || error.kind === "timeout");
       ended = {
         status: "failed",
         error: lost
-          ? `The link to ${machine.name} failed while this run was working, so what it did there is unknown. Nothing was run again. (${error.message})`
+          ? `The link to ${machine.name} failed while this run was working, so what it did there is unknown. (${error.message})`
           : messageOf(error),
         ...(lost
           ? {
               failure: {
-                code: "unknown_outcome",
+                code: error.kind === "lost" ? "link_lost" : "dispatch_timeout",
                 attempt: 1,
-                retryable: false,
+                retryable: true,
               },
             }
           : failureFromThrown(error)),
@@ -1397,7 +1492,11 @@ export class TaskRunner implements TaskRuns {
       ended =
         live.parkedAtClose === true
           ? { status: "completed", note: RUN_RESTART_BACKGROUND_TEXT }
-          : { status: "failed", error: RUN_RESTART_TEXT };
+          : {
+              status: "failed",
+              error: RUN_RESTART_TEXT,
+              failure: { code: "restart", attempt: 1, retryable: true },
+            };
     else if (live.stopped === "failed" && ended.status !== "completed")
       ended = {
         status: "failed",
@@ -1435,6 +1534,7 @@ export class TaskRunner implements TaskRuns {
     if (live.stopped === undefined && live.read)
       this.#parkAll(run, live.pending.splice(0));
     else this.#waiting.delete(laneKey(run));
+    if (done !== undefined) this.#failed(done);
     this.#after(info, ended, live.said);
     // A comment left unread, a run that has now ended, a task still being worked on: that is a run.
     this.pump();
