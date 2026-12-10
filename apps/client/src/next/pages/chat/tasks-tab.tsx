@@ -70,7 +70,9 @@ function DockedTaskDetail(props: {
   const target = () => `tasks.${props.taskId}`;
   follow(target);
 
-  const detail = () => host.section<BoardTaskDetail>(target(), "detail");
+  const detail = () =>
+    host.section<BoardTaskDetail>(target(), "task") ??
+    host.section<BoardTaskDetail>(target(), "detail");
   const summary = () => host.tasks().find((t) => t.id === props.taskId);
   const task = () => detail() ?? summary();
   const activity = () => host.list<TaskActivityView>(target(), "activity");

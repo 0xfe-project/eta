@@ -58,7 +58,7 @@ export const border = { hair: 1, thick: 2 } as const;
 
 /** A view drawn faded: `disabled` (what cannot be used now), `muted` (what is there but not the
  * point). */
-export const opacity = { disabled: 0.45, muted: 0.7 } as const;
+export const opacity = { disabled: 0.45, muted: 0.7, hover: 0.88 } as const;
 
 /** What draws over what: a sticky bar, a dialog with its scrim, a toast. Order inside one
  * component (1, 2, 3) is that component's own. */
@@ -84,6 +84,7 @@ export const nextShadow = {
       { x: 0, y: 2, blur: 6, spread: -1, color: "rgba(17, 17, 17, 0.06)" },
       { x: 0, y: 0, blur: 0, spread: 1, color: "rgba(17, 17, 17, 0.08)" },
     ],
+    boardDetail: [{ x: -6, y: 0, blur: 20, color: "rgba(0, 0, 0, 0.04)" }],
   },
   dark: {
     btn: [
@@ -95,6 +96,7 @@ export const nextShadow = {
       { x: 0, y: 16, blur: 40, spread: -8, color: "rgba(0, 0, 0, 0.72)" },
       { x: 0, y: 0, blur: 0, spread: 1, color: "rgba(255, 255, 255, 0.11)" },
     ],
+    boardDetail: [{ x: -6, y: 0, blur: 24, color: "rgba(0, 0, 0, 0.36)" }],
   },
 } as const;
 

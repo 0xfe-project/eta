@@ -278,14 +278,24 @@ function QuickNewTaskModal(props: {
  */
 export function NextChatPage(props: {
   conversationId: string;
+  dockedTaskId?: string;
+  onDockedTaskChange?: (taskId: string) => void;
   onNavigateTasks: (taskId?: string) => void;
   onNavigateCaptain: () => void;
 }) {
   const host = useHost();
   const c = colors();
   const text = useText();
-  const rightTab = signal<NextRightTab>("members");
-  const dockedTaskId = signal("");
+  const rightTab = signal<NextRightTab>(
+    props.dockedTaskId ? "tasks" : "members",
+  );
+  const localDockedTaskId = signal(props.dockedTaskId ?? "");
+  const dockedTaskId = () =>
+    props.onDockedTaskChange ? (props.dockedTaskId ?? "") : localDockedTaskId();
+  const setDockedTaskId = (taskId: string) => {
+    if (props.onDockedTaskChange) props.onDockedTaskChange(taskId);
+    else localDockedTaskId.set(taskId);
+  };
   const previewArtifact = signal<
     { artifact: ArtifactView; version?: number } | undefined
   >(undefined);
@@ -301,8 +311,14 @@ export function NextChatPage(props: {
   effect(() => {
     if (props.conversationId !== lastConv) {
       lastConv = props.conversationId;
-      dockedTaskId.set("");
+      if (!props.onDockedTaskChange) localDockedTaskId.set("");
       previewArtifact.set(undefined);
+    }
+  });
+
+  effect(() => {
+    if (dockedTaskId()) {
+      rightTab.set("tasks");
     }
   });
 
@@ -352,7 +368,7 @@ export function NextChatPage(props: {
     host.artifacts().filter((a) => a.conversationId === props.conversationId);
 
   function openDockedTask(taskId: string) {
-    dockedTaskId.set(taskId);
+    setDockedTaskId(taskId);
     if (taskId) rightTab.set("tasks");
   }
 
