@@ -11,7 +11,9 @@ import { colors, focusRing, grow, isDarkCanvas, row } from "../shared/theme";
 import { nextShadow, radius, sizes, space, weight } from "../shared/tokens";
 import { NextSidebar } from "./navigation/sidebar";
 import { NextChatPage } from "./pages/chat/chat-page";
+import { NextInboxPage } from "./pages/inbox/inbox-page";
 import { RouteSlot } from "./pages/slot";
+import { NextTasksPage } from "./pages/tasks/tasks-page";
 import { KubaiIcon, NextText, SegControl } from "./ui";
 
 export interface NextWorkspaceProps {
@@ -51,6 +53,8 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   const start = workspaceLocation();
   const page = signal<Page>(start.page === "onboard" ? "chat" : start.page);
   const conversation = signal(start.conversation);
+  const dockedTask = signal("");
+  const focusedTask = signal("");
   const collapsed = signal(false);
 
   // Keep the same host subscriptions active so switching Legacy <-> Next preserves live state.
@@ -59,6 +63,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   follow(() => "projects");
   follow(() => "inbox");
   follow(() => "tasks");
+  follow(() => "routines");
   follow(() => "captain");
   follow(() => "providers");
   follow(() => (host.can("llm.refresh") ? "llm" : undefined));
@@ -89,9 +94,23 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   }
 
   function selectConversation(id: string) {
+    dockedTask.set("");
     conversation.set(id);
     page.set("chat");
     link("chat", id);
+  }
+
+  function openTaskInChat(conversationId: string | null, taskId: string) {
+    if (conversationId) conversation.set(conversationId);
+    dockedTask.set(taskId);
+    page.set("chat");
+    link("chat", conversation() || undefined);
+  }
+
+  function openTaskPage(taskId?: string) {
+    if (taskId) focusedTask.set(taskId);
+    page.set("tasks");
+    link("tasks");
   }
 
   const activeGroup = () =>
@@ -142,81 +161,97 @@ export function NextWorkspace(props: NextWorkspaceProps) {
         onSelectConversation={selectConversation}
         onHostMenu={props.onConnect}
       />
-      <If
-        when={page() === "chat"}
-        else={
-          <View style={{ ...grow, backgroundColor: c().canvas }}>
-            <View
-              style={{
-                ...row,
-                justifyContent: "space-between",
-                height: sizes.header,
-                paddingHorizontal: space[20],
-                flexShrink: 0,
-              }}
-            >
-              <View style={{ ...row, gap: space[8], minWidth: 0 }}>
-                <NextText variant="body" weight={weight.bold} lines={1}>
-                  {pageTitle()}
-                </NextText>
-                <View
-                  style={{
-                    paddingVertical: space[2],
-                    paddingHorizontal: space[8],
-                    borderRadius: radius.sm,
-                    backgroundColor: c().surface,
-                  }}
-                >
-                  <NextText variant="caption" tone="muted" mono>
-                    next/{page()}
-                  </NextText>
-                </View>
-              </View>
-              <View style={{ ...row, gap: space[8] }}>
-                <SegControl
-                  testID="next-theme-seg"
-                  value={props.theme}
-                  options={[
-                    { value: "system", label: text("system") },
-                    { value: "light", label: text("light") },
-                    { value: "dark", label: text("dark") },
-                  ]}
-                  onChange={props.onTheme}
-                />
-                <View
-                  testID="next-switch-legacy-btn"
-                  role="button"
-                  accessibilityLabel={text("nextBackToLegacy")}
-                  onPress={() => props.onUiVersion("legacy")}
-                  hoverStyle={{ backgroundColor: c().surface }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    ...row,
-                    gap: space[4],
-                    paddingVertical: space[4],
-                    paddingHorizontal: space[12],
-                    borderRadius: radius.md,
-                    backgroundColor: c().canvas,
-                    boxShadow: [...shadowSet().btn],
-                    cursor: "pointer",
-                  }}
-                >
-                  <KubaiIcon name="sliders" sm />
-                  <NextText variant="small" weight={weight.medium}>
-                    {text("nextBackToLegacy")}
-                  </NextText>
-                </View>
-              </View>
-            </View>
-            <RouteSlot page={page()} title={pageTitle()} />
-          </View>
-        }
-      >
+      <If when={page() === "chat"}>
         <NextChatPage
           conversationId={conversation()}
-          onNavigateTasks={() => navigate("tasks")}
+          dockedTaskId={dockedTask()}
+          onDockedTaskChange={dockedTask.set}
+          onNavigateTasks={openTaskPage}
           onNavigateCaptain={() => navigate("captain")}
         />
+      </If>
+      <If when={page() === "pending"}>
+        <NextInboxPage
+          onOpenTaskInChat={openTaskInChat}
+          onOpenConversation={selectConversation}
+          onOpenTaskPage={openTaskPage}
+          onOpenRoutines={() => navigate("routines")}
+        />
+      </If>
+      <If when={page() === "tasks"}>
+        <NextTasksPage
+          initialTaskId={focusedTask()}
+          onOpenTaskInChat={openTaskInChat}
+        />
+      </If>
+      <If
+        when={page() !== "chat" && page() !== "pending" && page() !== "tasks"}
+      >
+        <View style={{ ...grow, backgroundColor: c().canvas }}>
+          <View
+            style={{
+              ...row,
+              justifyContent: "space-between",
+              height: sizes.header,
+              paddingHorizontal: space[20],
+              flexShrink: 0,
+            }}
+          >
+            <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+              <NextText variant="body" weight={weight.bold} lines={1}>
+                {pageTitle()}
+              </NextText>
+              <View
+                style={{
+                  paddingVertical: space[2],
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.sm,
+                  backgroundColor: c().surface,
+                }}
+              >
+                <NextText variant="caption" tone="muted" mono>
+                  next/{page()}
+                </NextText>
+              </View>
+            </View>
+            <View style={{ ...row, gap: space[8] }}>
+              <SegControl
+                testID="next-theme-seg"
+                value={props.theme}
+                options={[
+                  { value: "system", label: text("system") },
+                  { value: "light", label: text("light") },
+                  { value: "dark", label: text("dark") },
+                ]}
+                onChange={props.onTheme}
+              />
+              <View
+                testID="next-switch-legacy-btn"
+                role="button"
+                accessibilityLabel={text("nextBackToLegacy")}
+                onPress={() => props.onUiVersion("legacy")}
+                hoverStyle={{ backgroundColor: c().surface }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  gap: space[4],
+                  paddingVertical: space[4],
+                  paddingHorizontal: space[12],
+                  borderRadius: radius.md,
+                  backgroundColor: c().canvas,
+                  boxShadow: [...shadowSet().btn],
+                  cursor: "pointer",
+                }}
+              >
+                <KubaiIcon name="sliders" sm />
+                <NextText variant="small" weight={weight.medium}>
+                  {text("nextBackToLegacy")}
+                </NextText>
+              </View>
+            </View>
+          </View>
+          <RouteSlot page={page()} title={pageTitle()} />
+        </View>
       </If>
     </View>
   );

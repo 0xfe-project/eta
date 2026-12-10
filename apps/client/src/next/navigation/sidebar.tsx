@@ -1,9 +1,14 @@
-import type { ConversationSummary } from "@eta/client-contracts";
+import type {
+  CaptainOperationView,
+  ConversationSummary,
+  RoutineSummary,
+} from "@eta/client-contracts";
 import type { Page } from "../../shared/routes";
 import type { KubaiIconName } from "../ui/kubai-icon";
 import { signal, View } from "nsh";
 import { uiText, useText } from "../../i18n";
 import { relativeTime, useHost } from "../../services/host";
+import { buildInboxItems } from "../../shared/inbox-items";
 import { messageTime } from "../../shared/message-time";
 import { colors, focusRing, grow, isDarkCanvas, row } from "../../shared/theme";
 import {
@@ -261,7 +266,13 @@ export function NextSidebar(props: {
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
-  const inboxCount = () => host.pending().length;
+  const inboxCount = () =>
+    buildInboxItems({
+      pending: host.pending(),
+      tasks: host.tasks(),
+      operations: host.list<CaptainOperationView>("captain", "operations"),
+      routines: host.list<RoutineSummary>("routines"),
+    }).length;
   const lastCaptainReply = () => host.captainConversation()?.lastMessageAt;
   const captainWorking = () => host.captain()?.status === "working";
 

@@ -1,0 +1,353 @@
+import type { BoardTaskStatus } from "@eta/client-contracts";
+import type { TaskDisplayProps, TaskGroup } from "../../../shared/task-facts";
+import { View } from "nsh";
+import { useText } from "../../../i18n";
+import { useHost } from "../../../services/host";
+import { taskExecutorId } from "../../../shared/chat-helpers";
+import {
+  formatTaskUsage,
+  taskCompactTime,
+  taskRunTag,
+  taskWaitingLabel,
+} from "../../../shared/task-facts";
+import { colors, focusRing, grow, row } from "../../../shared/theme";
+import { avatar, radius, space, weight } from "../../../shared/tokens";
+import {
+  KubaiIcon,
+  NextScroll,
+  NextText,
+  TaskGlyph,
+  WinkfoldAvatar,
+} from "../../ui";
+
+// design-value: concept v73 .ln-group-head height is 30px
+const groupHeadHeight = 30;
+// design-value: concept v73 .ln-row height is 38px
+const taskRowHeight = 38;
+const idColWidth = 40;
+const ownerColWidth = 76;
+const timeColWidth = 40;
+// design-value: concept v73 group add icon-btn is 22px
+const smallIconBtnSize = 22;
+
+function RunTagBadge(props: { label: string; tone: "live" | "wait" | "err" }) {
+  const c = colors();
+  const bg = () =>
+    props.tone === "live"
+      ? c().greenFill
+      : props.tone === "wait"
+        ? c().warningFill
+        : c().redFill;
+  const fg = () =>
+    props.tone === "live"
+      ? "green"
+      : props.tone === "wait"
+        ? "warningInk"
+        : "red";
+  return (
+    <View
+      style={{
+        paddingVertical: space[2],
+        paddingHorizontal: space[8],
+        borderRadius: radius.md,
+        backgroundColor: bg(),
+      }}
+    >
+      <NextText variant="caption" tone={fg()} weight={weight.medium}>
+        {props.label}
+      </NextText>
+    </View>
+  );
+}
+
+export function NextTasksList(props: {
+  groups: TaskGroup[];
+  foldedGroups: string[];
+  onToggleFold: (key: string) => void;
+  selectedTaskId: string;
+  onSelectTask: (id: string) => void;
+  showProps: TaskDisplayProps;
+  onCreateInGroup: (status?: BoardTaskStatus) => void;
+}) {
+  const host = useHost();
+  const c = colors();
+  const text = useText();
+
+  return (
+    <NextScroll
+      testID="next-tasks-list"
+      style={{
+        ...grow,
+        backgroundColor: c().canvas,
+        paddingTop: space[4],
+        paddingHorizontal: space[12],
+        paddingBottom: space[24],
+      }}
+      scrollbar={false}
+    >
+      <If
+        when={props.groups.length > 0}
+        else={
+          <View
+            style={{
+              paddingVertical: space[48],
+              alignItems: "center",
+            }}
+          >
+            <NextText variant="small" tone="muted">
+              {text("nextNoTasks")}
+            </NextText>
+          </View>
+        }
+      >
+        <View style={{ gap: space[16] }}>
+          <Each of={props.groups} key={(g) => g.key}>
+            {(grp) => {
+              const folded = () => props.foldedGroups.includes(grp().key);
+              return (
+                <View
+                  testID={`next-tasks-group-${grp().key}`}
+                  style={{ gap: space[2] }}
+                >
+                  {/* Collapsible Group Header */}
+                  <View
+                    style={{
+                      ...row,
+                      justifyContent: "space-between",
+                      height: groupHeadHeight,
+                      paddingHorizontal: space[8],
+                    }}
+                  >
+                    <View
+                      testID={`next-tasks-group-toggle-${grp().key}`}
+                      role="button"
+                      accessibilityState={{ expanded: !folded() }}
+                      onPress={() => props.onToggleFold(grp().key)}
+                      focusVisibleStyle={focusRing(c())}
+                      style={{
+                        ...row,
+                        gap: space[8],
+                        cursor: "pointer",
+                      }}
+                    >
+                      <KubaiIcon
+                        name={folded() ? "right" : "down"}
+                        sm
+                        tone="faint"
+                      />
+                      <TaskGlyph status={grp().glyph} />
+                      <NextText
+                        variant="small"
+                        tone="mutedInk"
+                        weight={weight.strong}
+                      >
+                        {grp().label}
+                      </NextText>
+                      <NextText variant="caption" tone="faint" mono>
+                        {String(grp().items.length)}
+                      </NextText>
+                    </View>
+
+                    <View
+                      role="button"
+                      accessibilityLabel={text("nextNewTask")}
+                      onPress={() => props.onCreateInGroup(grp().glyph)}
+                      hoverStyle={{ backgroundColor: c().selected }}
+                      focusVisibleStyle={focusRing(c())}
+                      style={{
+                        width: smallIconBtnSize,
+                        height: smallIconBtnSize,
+                        borderRadius: radius.md,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <KubaiIcon name="plus" sm />
+                    </View>
+                  </View>
+
+                  {/* Borderless Tonal Rows */}
+                  <If when={!folded()}>
+                    <View style={{ gap: space[1] }}>
+                      <Each of={grp().items} key={(t) => t.id}>
+                        {(t) => {
+                          const active = () => props.selectedTaskId === t().id;
+                          const execId = () => taskExecutorId(t());
+                          const ownerName = () =>
+                            execId()
+                              ? (host.agent(execId())?.name ?? execId()!)
+                              : text("nextUnassigned");
+                          const run = () => taskRunTag(t());
+                          const wait = () => taskWaitingLabel(t());
+                          const usage = () => formatTaskUsage(t());
+                          const subLabel = () =>
+                            t().subtasks?.total
+                              ? `${text("nextSubtasks")} ${t().subtasks!.done}/${t().subtasks!.total}`
+                              : "";
+                          return (
+                            <View
+                              testID={`next-tasks-row-${t().id}`}
+                              role="button"
+                              accessibilityLabel={`#${t().number} ${t().title}`}
+                              accessibilityState={{ selected: active() }}
+                              onPress={() => props.onSelectTask(t().id)}
+                              hoverStyle={{
+                                backgroundColor: active()
+                                  ? c().surface
+                                  : c().selectedSoft,
+                              }}
+                              focusVisibleStyle={focusRing(c(), "inset")}
+                              style={{
+                                ...row,
+                                height: taskRowHeight,
+                                paddingHorizontal: space[8],
+                                gap: space[8],
+                                borderRadius: radius.lg,
+                                backgroundColor: active()
+                                  ? c().surface
+                                  : "transparent",
+                                cursor: "pointer",
+                              }}
+                            >
+                              <NextText
+                                variant="caption"
+                                tone="muted"
+                                mono
+                                style={{ width: idColWidth, flexShrink: 0 }}
+                              >
+                                {`#${t().number}`}
+                              </NextText>
+
+                              <TaskGlyph status={t().status} />
+
+                              <NextText
+                                variant="small"
+                                weight={weight.medium}
+                                lines={1}
+                                style={{ flex: 1, minWidth: 0 }}
+                              >
+                                {t().title}
+                              </NextText>
+
+                              <View
+                                style={{
+                                  ...row,
+                                  gap: space[8],
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <If when={props.showProps.run ? run() : null}>
+                                  {(tag) => (
+                                    <RunTagBadge
+                                      label={tag().label}
+                                      tone={tag().tone}
+                                    />
+                                  )}
+                                </If>
+
+                                <If when={subLabel()}>
+                                  {(sub) => (
+                                    <View
+                                      style={{
+                                        paddingVertical: space[1],
+                                        paddingHorizontal: space[8],
+                                        borderRadius: radius.md,
+                                        backgroundColor: c().surface,
+                                      }}
+                                    >
+                                      <NextText
+                                        variant="caption"
+                                        tone="muted"
+                                        mono
+                                      >
+                                        {sub()}
+                                      </NextText>
+                                    </View>
+                                  )}
+                                </If>
+
+                                <If when={wait()}>
+                                  {(w) => (
+                                    <View
+                                      style={{
+                                        paddingVertical: space[1],
+                                        paddingHorizontal: space[8],
+                                        borderRadius: radius.md,
+                                        backgroundColor: c().surface,
+                                      }}
+                                    >
+                                      <NextText
+                                        variant="caption"
+                                        tone="muted"
+                                        mono
+                                      >
+                                        {w()}
+                                      </NextText>
+                                    </View>
+                                  )}
+                                </If>
+
+                                <If when={props.showProps.usage && usage()}>
+                                  <NextText variant="caption" tone="faint" mono>
+                                    {usage()}
+                                  </NextText>
+                                </If>
+
+                                <View
+                                  style={{
+                                    ...row,
+                                    gap: space[4],
+                                    width: ownerColWidth,
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  <If when={execId()}>
+                                    {(aid) => (
+                                      <WinkfoldAvatar
+                                        seed={aid()}
+                                        size={avatar.sm}
+                                        shape="circle"
+                                      />
+                                    )}
+                                  </If>
+                                  <NextText
+                                    variant="caption"
+                                    tone="muted"
+                                    lines={1}
+                                    style={{ flex: 1 }}
+                                  >
+                                    {ownerName()}
+                                  </NextText>
+                                </View>
+
+                                <If when={props.showProps.time}>
+                                  <NextText
+                                    variant="caption"
+                                    tone="faint"
+                                    mono
+                                    style={{
+                                      width: timeColWidth,
+                                      textAlign: "right",
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    {taskCompactTime(t())}
+                                  </NextText>
+                                </If>
+                              </View>
+                            </View>
+                          );
+                        }}
+                      </Each>
+                    </View>
+                  </If>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
+      </If>
+    </NextScroll>
+  );
+}

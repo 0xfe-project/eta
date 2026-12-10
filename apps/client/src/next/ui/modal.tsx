@@ -146,7 +146,7 @@ export function Modal(props: {
           </View>
           <NextScroll
             style={{
-              flex: 1,
+              flexShrink: 1,
               minHeight: 0,
               paddingHorizontal: space[20],
               paddingBottom: space[16],
