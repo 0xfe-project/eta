@@ -156,6 +156,28 @@ describe("memory store layered reads, writes, and archive", () => {
       const hits = await store.search("telegram sender id");
       expect(hits[0]?.entry.id).toBe("proj~1234#1");
 
+      // CJK bigram search matches unspaced Chinese phrases across wording gaps.
+      await store.write({
+        target: "topic",
+        topic: "im-channels",
+        section: "lesson",
+        text: "IM 镜像去重必须按内容块及实际送达结果判断",
+        date: "2026-12-09",
+        author: "Forge",
+      });
+      await store.write({
+        target: "topic",
+        topic: "client-ui",
+        section: "decision",
+        text: "侧栏 AgentCard 的头像必须向上对齐，不要垂直居中",
+        date: "2026-12-09",
+        author: "Atlas",
+      });
+      const zhHits1 = await store.search("微信镜像去重");
+      expect(zhHits1[0]?.entry.text).toContain("镜像去重");
+      const zhHits2 = await store.search("侧栏头像对齐");
+      expect(zhHits2[0]?.entry.text).toContain("头像必须向上对齐");
+
       // Deduplicates identical text idempotently.
       const dup = await store.write({
         target: "topic",

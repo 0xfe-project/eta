@@ -289,6 +289,45 @@ function decodeArchiveText(rawText: string): {
   return { text, meta };
 }
 
+/** Regex matching CJK Unified Ideographs sequences for bigram tokenization. */
+const CJK_SEQ_RE = /[\u3400-\u4DBF\u4E00-\u9FFF]+/g;
+const LATIN_TOKEN_RE = /[a-z0-9_#.-]+/g;
+
+interface SearchQueryTokens {
+  rawLower: string;
+  latin: string[];
+  cjkSegments: string[];
+  cjkBigrams: string[];
+}
+
+/**
+ * Splits a mixed English/CJK query into exact lowercase Latin tokens, CJK runs,
+ * and overlapping CJK bigrams so unspaced Chinese phrases match reliably
+ * without requiring an external tokenizer or vector index.
+ */
+function tokenizeSearchQuery(query: string): SearchQueryTokens {
+  const rawLower = query.trim().toLowerCase();
+  const cjkSegments = rawLower.match(CJK_SEQ_RE) ?? [];
+  const cjkBigramSet = new Set<string>();
+  for (const seg of cjkSegments) {
+    if (seg.length === 1) {
+      cjkBigramSet.add(seg);
+    } else {
+      for (let i = 0; i < seg.length - 1; i += 1) {
+        cjkBigramSet.add(seg.slice(i, i + 2));
+      }
+    }
+  }
+  const withoutCjk = rawLower.replace(CJK_SEQ_RE, " ");
+  const latin = [...new Set(withoutCjk.match(LATIN_TOKEN_RE) ?? [])];
+  return {
+    rawLower,
+    latin,
+    cjkSegments: [...new Set(cjkSegments)],
+    cjkBigrams: [...cjkBigramSet],
+  };
+}
+
 /** Layered memory store rooted at one scope's `.eta/MEMORY.md`. */
 export class MemoryStore {
   readonly fs: MemoryFs;
@@ -541,8 +580,8 @@ export class MemoryStore {
   }
 
   /**
-   * Keyword search across hot notes, topic files (including frontmatter),
-   * journals, and optionally archive entries.
+   * Keyword & CJK-bigram search across hot notes, topic files (including
+   * frontmatter), journals, and optionally archive entries.
    */
   async search(
     query: string,
@@ -553,24 +592,27 @@ export class MemoryStore {
       topic?: string;
     } = {},
   ): Promise<MemorySearchHit[]> {
-    const terms = query
-      .trim()
-      .toLowerCase()
-      .split(/\s+/)
-      .filter((t) => t.length > 0);
-    if (terms.length === 0) return [];
+    const tokens = tokenizeSearchQuery(query);
+    if (
+      tokens.rawLower.length === 0 ||
+      (tokens.latin.length === 0 && tokens.cjkBigrams.length === 0)
+    )
+      return [];
 
     const topics = new Map((await this.listTopics()).map((t) => [t.slug, t]));
     const all = await this.allEntries({
       includeArchived: options.includeArchived === true,
     });
-    const hits: MemorySearchHit[] = [];
+    const candidates = all.filter(
+      (entry) =>
+        (options.tier === undefined || entry.tier === options.tier) &&
+        (options.topic === undefined || entry.topic === options.topic),
+    );
+    if (candidates.length === 0) return [];
 
-    for (const entry of all) {
-      if (options.tier !== undefined && entry.tier !== options.tier) continue;
-      if (options.topic !== undefined && entry.topic !== options.topic)
-        continue;
-
+    // Precompute lightweight document frequency (IDF) across candidates so rare
+    // discriminating terms ("英文", "正文", "VACUUM") outrank ubiquitous terms ("PR", "必须").
+    const prepared = candidates.map((entry) => {
       const textLower = entry.text.toLowerCase();
       const topicInfo =
         entry.topic === undefined ? undefined : topics.get(entry.topic);
@@ -578,21 +620,101 @@ export class MemoryStore {
         topicInfo === undefined
           ? ""
           : `${topicInfo.slug} ${topicInfo.title} ${topicInfo.triggers.join(" ")} ${topicInfo.summary}`.toLowerCase();
+      return { entry, textLower, metaLower };
+    });
 
+    const docCount = prepared.length;
+    const idfOf = (term: string): number => {
+      let df = 0;
+      for (const doc of prepared) {
+        if (doc.textLower.includes(term) || doc.metaLower.includes(term))
+          df += 1;
+      }
+      return Math.log(1 + docCount / (1 + df));
+    };
+
+    const latinIdf = new Map(tokens.latin.map((t) => [t, idfOf(t)]));
+    const bigramIdf = new Map(tokens.cjkBigrams.map((bg) => [bg, idfOf(bg)]));
+    const totalBigramIdf =
+      tokens.cjkBigrams.reduce(
+        (sum, bg) => sum + (bigramIdf.get(bg) ?? 1),
+        0,
+      ) || 1;
+
+    const hits: MemorySearchHit[] = [];
+
+    for (const { entry, textLower, metaLower } of prepared) {
       let score = 0;
-      let matchedTerms = 0;
-      for (const term of terms) {
+      let matched = false;
+
+      // Exact full-query substring match receives the highest boost.
+      if (textLower.includes(tokens.rawLower)) {
+        score += 10;
+        matched = true;
+      } else if (metaLower.includes(tokens.rawLower)) {
+        score += 5;
+        matched = true;
+      }
+
+      // Latin / numeric / symbol tokens weighted by IDF.
+      let matchedLatin = 0;
+      for (const term of tokens.latin) {
+        const w = 1 + (latinIdf.get(term) ?? 1);
         const inText = textLower.includes(term);
         const inMeta = metaLower.includes(term);
         if (inText || inMeta) {
-          matchedTerms += 1;
-          if (inText) score += 3;
-          if (inMeta) score += 1;
+          matchedLatin += 1;
+          matched = true;
+          if (inText) score += 2.2 * w;
+          if (inMeta) score += 0.7 * w;
         }
       }
-      if (matchedTerms === 0) continue;
-      // Reward full-term matches and prefer active core/topic entries over archive.
-      if (matchedTerms === terms.length) score += 4;
+      if (tokens.latin.length > 0 && matchedLatin === tokens.latin.length) {
+        score += 4;
+      }
+
+      // CJK exact segments + IDF-weighted overlapping bigram coverage.
+      for (const seg of tokens.cjkSegments) {
+        if (seg.length < 2) continue;
+        if (textLower.includes(seg)) {
+          score += 4;
+          matched = true;
+        } else if (metaLower.includes(seg)) {
+          score += 2;
+          matched = true;
+        }
+      }
+
+      if (tokens.cjkBigrams.length > 0) {
+        let bigramTextWeight = 0;
+        let bigramMetaWeight = 0;
+        let hitCount = 0;
+        for (const bg of tokens.cjkBigrams) {
+          const w = bigramIdf.get(bg) ?? 1;
+          if (textLower.includes(bg)) {
+            bigramTextWeight += w;
+            hitCount += 1;
+          } else if (metaLower.includes(bg)) {
+            bigramMetaWeight += w;
+            hitCount += 1;
+          }
+        }
+        const coverage = hitCount / tokens.cjkBigrams.length;
+        // Require meaningful bigram coverage (>= 35%) when no full token matched,
+        // avoiding noisy single-bigram false positives on long CJK queries.
+        if (
+          hitCount > 0 &&
+          (matched || tokens.cjkBigrams.length <= 2 || coverage >= 0.35)
+        ) {
+          matched = true;
+          score +=
+            (bigramTextWeight / totalBigramIdf) * 8 +
+            (bigramMetaWeight / totalBigramIdf) * 3;
+        }
+      }
+
+      if (!matched) continue;
+
       if (entry.tier === "core") score += 2;
       else if (entry.tier === "topic") score += 1.5;
       else if (entry.tier === "archive") score -= 2;

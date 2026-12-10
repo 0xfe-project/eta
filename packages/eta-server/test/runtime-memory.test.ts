@@ -315,4 +315,66 @@ describe("external runtime layered memory", () => {
     expect(pausedPrompt).not.toContain("OFFLINE-EDIT-42");
     await pausedManager.closeAll();
   });
+
+  it("blocks run-end auto-extraction on external runtimes when a turn calls web_fetch", async () => {
+    const root = resolve(await mkdtemp(join(tmpdir(), "eta-rt-taint-")));
+    roots.push(root);
+    const projectDir = join(root, "repo");
+    await mkdir(join(projectDir, ".git"), { recursive: true });
+    await mkdir(join(projectDir, ".eta"), { recursive: true });
+
+    const outcomes: MemoryExtractionOutcome[] = [];
+    let calls = 0;
+
+    const delegate: RunDelegate = {
+      run: async (context) => {
+        await context.executeTool("web_fetch", {}, { toolCallId: "mcp-web-1" });
+        return { status: "completed" };
+      },
+    };
+    const runtimes: SessionRuntimes = {
+      open: () => ({
+        models: fakeModels([]) as never,
+        delegate,
+        dispose: async () => undefined,
+      }),
+    } as unknown as SessionRuntimes;
+
+    const manager = new SessionManager({
+      store: new MemorySessionStore(),
+      modelsFor: () => fakeModels([]) as never,
+      runtimes,
+      sessionTools: () => [
+        {
+          name: "web_fetch",
+          description: "fetch web page",
+          parameters: { type: "object", properties: {} },
+          execute: () => ({
+            content: [{ type: "text", text: "untrusted web output" }],
+          }),
+        } as never,
+      ],
+      memoryFor: () => ({
+        home: root,
+        author: "Claude",
+        call: async () => {
+          calls += 1;
+          return '{"add_new_decision":["should not write"]}';
+        },
+        onExtraction: (o) => outcomes.push(o),
+      }),
+    });
+
+    const managed = await manager.create({
+      cwd: projectDir,
+      runtime: "claude",
+    });
+    managed.session.kernel.inject(userMsg(`read web ${"x".repeat(300)}`));
+    await managed.session.runner.run();
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(calls).toBe(0);
+    expect(outcomes.at(-1)?.skipped).toBe("tainted");
+    await manager.closeAll();
+  });
 });

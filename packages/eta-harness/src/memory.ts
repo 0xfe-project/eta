@@ -1004,6 +1004,10 @@ export interface MemoryExtractionSource {
   author?: string | undefined;
   sessionKind?: MemorySessionKind | undefined;
   softArchive?: boolean | undefined;
+  /** True when untrusted external content (e.g. web_fetch, third-party MCP) tainted this run. */
+  tainted?: boolean | undefined;
+  /** Names of external tools that tainted this run, for diagnostic reporting. */
+  taintSources?: readonly string[] | undefined;
   call: (systemPrompt: string, prompt: string) => Promise<string>;
   minTranscriptChars?: number;
 }
@@ -1013,7 +1017,7 @@ export interface MemoryExtractionOutcome {
   added: number;
   removed: number;
   foreign: number;
-  skipped?: "thin" | "provider" | "parse" | "policy";
+  skipped?: "thin" | "provider" | "parse" | "policy" | "explicit" | "tainted";
   reason?: string;
 }
 
@@ -1030,6 +1034,25 @@ export async function extractMemoryAtRunEnd(
       foreign: 0,
       skipped: "policy",
       reason: "routine sessions do not auto-extract into project memory",
+    };
+    onOutcome?.(outcome);
+    return outcome;
+  }
+
+  // Provenance taint gate: if this run read untrusted external content (web pages,
+  // search results, third-party MCP), skip automatic promotion into shared memory
+  // so indirect prompt injections cannot silently poison MEMORY.md.
+  if (source.tainted === true) {
+    const via =
+      source.taintSources !== undefined && source.taintSources.length > 0
+        ? ` (${source.taintSources.join(", ")})`
+        : "";
+    const outcome: MemoryExtractionOutcome = {
+      added: 0,
+      removed: 0,
+      foreign: 0,
+      skipped: "tainted",
+      reason: `untrusted external content touched this run${via}; auto-extraction skipped`,
     };
     onOutcome?.(outcome);
     return outcome;

@@ -131,12 +131,14 @@ export interface AssembleOptions {
   askObserve?: SessionManagerOptions["askObserve"] | undefined;
   /** Whether a session may read, recall or write project/long-term memory. */
   memoryEnabledFor?: SessionManagerOptions["memoryEnabledFor"] | undefined;
-  /** Per-session layered memory metadata (agent-private path, author label, session kind). */
+  /** Per-session layered memory metadata (agent-private path, author label, session kind, auto-consolidate). */
   memoryContextFor?:
     | ((meta: SessionMeta) => {
         agentMemoryPath?: string | undefined;
         author?: string | undefined;
         sessionKind?: MemorySessionKind | undefined;
+        autoConsolidate?: boolean | (() => boolean) | undefined;
+        trashDays?: number | (() => number) | undefined;
       })
     | undefined;
   /** The external agent runtimes sessions may run on (`runtimes.ts`). */
@@ -488,6 +490,10 @@ export async function assembleServer(
         ...(ctx?.sessionKind === undefined
           ? {}
           : { sessionKind: ctx.sessionKind }),
+        ...(ctx?.autoConsolidate === undefined
+          ? {}
+          : { autoConsolidate: ctx.autoConsolidate }),
+        ...(ctx?.trashDays === undefined ? {} : { trashDays: ctx.trashDays }),
         ...(hasExtractionModel
           ? {
               call: async (systemPrompt, prompt) => {

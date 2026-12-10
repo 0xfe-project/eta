@@ -131,7 +131,7 @@ function deterministicClassify(
     return { dest: "journal" };
   }
   if (
-    /telegram|weixin|wechat|微信|discord|channel|send_file|mirror|post_in_group/.test(
+    /\b(?:telegram|weixin|wechat|discord|send_file|post_in_group)\b|微信|社交账号|渠道|镜像/.test(
       lower,
     )
   ) {
@@ -142,7 +142,11 @@ function deterministicClassify(
       triggers: ["telegram", "weixin", "discord", "send_file", "mirror"],
     };
   }
-  if (/draft_task|task_card|worktree|taskthread|任务|看板/.test(lower)) {
+  if (
+    /\b(?:draft_task|task_card|worktree|taskthread|finish_task)\b|任务|看板/.test(
+      lower,
+    )
+  ) {
     return {
       dest: "topic",
       slug: "tasks-workflow",
@@ -151,7 +155,7 @@ function deterministicClassify(
     };
   }
   if (
-    /nsh|wasm-bindgen|dockerfile|ci|workflow|release|github|migration|sqlite/.test(
+    /\b(?:nsh|wasm-bindgen|dockerfile|ci|workflow|release|github|migration|sqlite|knip)\b|迁移|打包/.test(
       lower,
     )
   ) {
@@ -163,7 +167,7 @@ function deterministicClassify(
     };
   }
   if (
-    /sidebar|composer|fold|processbox|ui|avatar|panel|dropdown|actionmenu/.test(
+    /\b(?:sidebar|composer|fold|processbox|ui|avatar|panel|dropdown|actionmenu|rstest)\b|侧栏|头像|折叠|弹窗|设置/.test(
       lower,
     )
   ) {

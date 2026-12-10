@@ -282,6 +282,10 @@ export interface SessionMemoryWiring {
   author?: string | undefined;
   /** Session kind used to enforce write-time provenance gates. */
   sessionKind?: MemorySessionKind | undefined;
+  /** Auto-consolidate hot memory when over soft cap (default true). */
+  autoConsolidate?: boolean | (() => boolean) | undefined;
+  /** Retention window for pruning `memory/_archive/` (days, default 30). */
+  trashDays?: number | (() => number) | undefined;
   call?:
     | ((systemPrompt: string, prompt: string) => Promise<string>)
     | undefined;
@@ -634,6 +638,12 @@ export class SessionManager {
             ...(wiring.sessionKind === undefined
               ? {}
               : { sessionKind: wiring.sessionKind }),
+            ...(wiring.autoConsolidate === undefined
+              ? {}
+              : { autoConsolidate: wiring.autoConsolidate }),
+            ...(wiring.trashDays === undefined
+              ? {}
+              : { trashDays: wiring.trashDays }),
             ...(wiring.call === undefined ? {} : { call: wiring.call }),
             ...(wiring.onExtraction === undefined
               ? {}
@@ -801,6 +811,12 @@ export class SessionManager {
             ...(wiring.sessionKind === undefined
               ? {}
               : { sessionKind: wiring.sessionKind }),
+            ...(wiring.autoConsolidate === undefined
+              ? {}
+              : { autoConsolidate: wiring.autoConsolidate }),
+            ...(wiring.trashDays === undefined
+              ? {}
+              : { trashDays: wiring.trashDays }),
             ...(wiring.call === undefined ? {} : { call: wiring.call }),
             ...(wiring.onExtraction === undefined
               ? {}
@@ -910,6 +926,7 @@ export class SessionManager {
           ? runtime.delegate
           : {
               run: async (context) => {
+                memoryController.markRunStart();
                 const delta = await memoryController.syncDelta();
                 const opening =
                   delta === undefined
@@ -923,7 +940,20 @@ export class SessionManager {
                         },
                       ];
                 if (delta !== undefined) void persistBaseline?.();
-                return await runtime.delegate.run({ ...context, opening });
+                const executeTool: typeof context.executeTool = async (
+                  name,
+                  input,
+                  call,
+                ) => {
+                  const result = await context.executeTool(name, input, call);
+                  memoryController.observeToolCall(name, result);
+                  return result;
+                };
+                return await runtime.delegate.run({
+                  ...context,
+                  opening,
+                  executeTool,
+                });
               },
             };
       // The host's own tools run here too. They reach the session's directory through the
@@ -963,6 +993,9 @@ export class SessionManager {
           await persistBaseline();
         }
         const on = kernelOn(session.kernel.ctx);
+        on("tool:end", (event) => {
+          memoryController.observeToolCall(event.toolName, event.result);
+        });
         on("turn:run-end", () => {
           void memoryController.extractAtRunEnd(
             session.journaling.transcript(),

@@ -123,6 +123,7 @@ export { updateMemoryFile, withMemoryFileLock } from "./memory-file";
 // Legacy v1 compatibility exports (delete `memory-legacy.ts` when sunsetting v1).
 export { migrateMemoryToV2 } from "./memory-legacy";
 export {
+  isExternalTaintTool,
   MEMORY_SNAPSHOT_STATE,
   type PersistedMemoryBaseline,
   type SessionMemoryConfig,

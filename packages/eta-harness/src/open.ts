@@ -227,6 +227,10 @@ export interface SessionMemoryOptions {
   sessionKind?: MemorySessionKind | undefined;
   /** Soft-archive extraction removals into `memory/_archive/` (default true). */
   softArchive?: boolean | undefined;
+  /** Auto-consolidate hot memory when exceeding soft cap (default true). */
+  autoConsolidate?: boolean | (() => boolean) | undefined;
+  /** Retention window for pruning `memory/_archive/` (days, default 30). */
+  trashDays?: number | (() => number) | undefined;
   /**
    * The one-shot call the extraction makes. Without it memory is read and never
    * written — a session without a model that may spend tokens on notes.
@@ -892,6 +896,18 @@ export async function openSession(
   // The end of a run is when a stretch of work stops being read: ask what was worth
   // keeping. Off the run's critical path (the boundary does not wait for it) and
   // never fatal — a provider that is down costs a note, not a turn.
+  const stopMemoryRunStart =
+    memoryController === undefined
+      ? undefined
+      : kernelOn(kernel.ctx)("turn:run-start", () => {
+          memoryController.markRunStart();
+        });
+  const stopMemoryTaintWatch =
+    memoryController === undefined
+      ? undefined
+      : kernelOn(kernel.ctx)("tool:end", (event) => {
+          memoryController.observeToolCall(event.toolName, event.result);
+        });
   const stopExtraction =
     memoryController === undefined || options.memory?.call === undefined
       ? undefined
@@ -1089,6 +1105,8 @@ export async function openSession(
       stopDelta?.();
       esm?.dispose();
       stopMediaRepair();
+      stopMemoryRunStart?.();
+      stopMemoryTaintWatch?.();
       stopExtraction?.();
       stopPromptRefresh();
       stopCompactionStepSync();
