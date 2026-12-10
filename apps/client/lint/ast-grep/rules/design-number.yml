@@ -12,6 +12,9 @@ ignores:
   - src/components/tokens.ts
   - src/components/theme.ts
   - src/components/palettes.ts
+  - src/shared/tokens.ts
+  - src/shared/theme.ts
+  - src/shared/palettes.ts
 rule:
   any:
     - kind: pair

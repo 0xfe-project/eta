@@ -1,5 +1,10 @@
 import type { JSX } from "nsh";
 import type { Flavor, PaletteId } from "../../components/palettes";
+import type {
+  ChatWidth,
+  Theme,
+  UiVersion,
+} from "../../shared/appearance-types";
 import { cleanup, colorScheme, effect, signal, View } from "nsh";
 import {
   ActionItem,
@@ -36,19 +41,23 @@ const fieldWidth = 200;
 /** How wide a font menu is, so long family names have room. */
 const fontMenuWidth = 280;
 
+export type { ChatWidth, Theme };
+
 const themeLabels = {
   system: "system",
   light: "light",
   dark: "dark",
 } as const;
-export type Theme = keyof typeof themeLabels;
 const widthLabels = {
   "extra-narrow": "extraNarrow",
   compact: "narrow",
   standard: "standard",
   wide: "full",
 } as const;
-export type ChatWidth = keyof typeof widthLabels;
+const uiVersionLabels = {
+  next: "uiVersionNext",
+  legacy: "uiVersionLegacy",
+} as const;
 const processDetailLabels = {
   brief: "processBrief",
   standard: "standard",
@@ -83,6 +92,8 @@ export interface AppearanceProps {
   chatRail: boolean;
   onChatRail: (on: boolean) => void;
   onFonts: (fonts: { interface: string; mono: string }) => void;
+  uiVersion?: UiVersion;
+  onUiVersion?: (version: UiVersion) => void;
 }
 
 function AppearanceRow(props: {
@@ -519,7 +530,9 @@ function ToggleRow(props: {
   );
 }
 
-export function Appearance(props: AppearanceProps & { phone: boolean }) {
+export function Appearance(
+  props: AppearanceProps & { phone: boolean; showUiVersion?: boolean },
+) {
   const text = useText();
   const language = LanguageSettings();
   const pictures = PictureModes();
@@ -614,6 +627,17 @@ export function Appearance(props: AppearanceProps & { phone: boolean }) {
         phone={props.phone}
         set={props.onChatRail}
       />
+      <If when={props.showUiVersion && props.uiVersion && props.onUiVersion}>
+        <ChoiceRow
+          title={text("uiVersion")}
+          hint={text("uiVersionHint")}
+          phone={props.phone}
+          choices={["next", "legacy"] as const}
+          value={props.uiVersion!}
+          name={(version) => text(uiVersionLabels[version])}
+          set={props.onUiVersion!}
+        />
+      </If>
     </SmoothScroll>
   );
 }

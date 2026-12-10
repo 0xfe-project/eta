@@ -7,6 +7,7 @@ note: |
   sizes are not text and are left to design-number.
 ignores:
   - src/components/theme.ts
+  - src/shared/theme.ts
 rule:
   any:
     # fontSize: 13, lineHeight: phone() ? 20 : 18, labelSize: 12…

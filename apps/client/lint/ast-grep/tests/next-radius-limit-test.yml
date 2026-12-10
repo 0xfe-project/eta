@@ -1,0 +1,11 @@
+id: next-radius-limit
+valid:
+  - "const s = { borderRadius: radius.lg };"
+  - "const s = { borderRadius: 4 };"
+  - "const s = { borderRadius: 0 };"
+  - "const s = { borderRadius: 99 };"
+  - "const s = { borderRadius: size / 2 };"
+invalid:
+  - "const s = { borderRadius: 8 };"
+  - "const s = { borderRadius: 12 };"
+  - "const s = { borderTopLeftRadius: 6 };"

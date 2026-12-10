@@ -1,0 +1,12 @@
+id: next-boundary-imports
+language: tsx
+severity: error
+message: "src/next/ must not import legacy UI (ui/, navigation/, pages/, components/); extract pure logic to src/shared/."
+files:
+  - src/next/*/*
+  - src/next/*/*/**
+rule:
+  kind: import_statement
+  has:
+    field: source
+    regex: ^["'](?:\.\./){2,}(?:ui|navigation|pages|components)(?:/.*)?["']$

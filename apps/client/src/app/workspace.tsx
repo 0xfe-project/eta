@@ -21,6 +21,7 @@ import type { ChatWidth, Theme } from "../pages/settings/appearance";
 import type { SettingsSection } from "../pages/settings/overview";
 import type { ImportedBotDraft } from "../pages/templates/local-import";
 import type { HostAddress } from "../services/host";
+import type { UiVersion } from "../shared/appearance-types";
 import {
   cleanup,
   effect,
@@ -97,6 +98,8 @@ export function Workspace(props: {
   chatRail: boolean;
   onChatRail: (on: boolean) => void;
   onFonts: (fonts: { interface: string; mono: string }) => void;
+  uiVersion?: UiVersion;
+  onUiVersion?: (version: UiVersion) => void;
   /** Whether eta tells the user what waits, and how to change that. */
   notifications?: {
     enabled: () => boolean;
@@ -909,6 +912,8 @@ export function Workspace(props: {
                 chatRail={props.chatRail}
                 onChatRail={props.onChatRail}
                 onFonts={props.onFonts}
+                uiVersion={props.uiVersion}
+                onUiVersion={props.onUiVersion}
                 notifications={props.notifications}
                 onTask={(id) => {
                   navigate("tasks");

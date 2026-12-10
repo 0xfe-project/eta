@@ -51,6 +51,7 @@ import { NotificationHost } from "./src/components/notifications";
 import { settled } from "./src/components/pending";
 import { control, icon, space } from "./src/components/tokens";
 import { createLanguagePreference, LanguageSettings, uiText } from "./src/i18n";
+import { NextWorkspace } from "./src/next/workspace";
 import { resumeComposerOutbox } from "./src/pages/chat/composer-draft";
 import { LocalFileViewer } from "./src/pages/chat/files/local-viewer";
 import { Connection, WorkspaceSkeleton } from "./src/pages/connection";
@@ -83,6 +84,7 @@ import {
   ProcessDetails,
 } from "./src/services/process-detail";
 import { createNotificationPreference } from "./src/services/system-notifications";
+import { isNextUiActive } from "./src/shared/appearance-types";
 
 function pairingAddress(
   url: string | null | undefined,
@@ -116,12 +118,14 @@ function App() {
     chatRail,
     paletteId,
     flavor,
+    uiVersion,
     changeTheme,
     changePalette,
     changeFlavor,
     changeFonts,
     changeChatWidth,
     changeChatRail,
+    changeUiVersion,
   } = createAppearancePreferences();
   const layout = (): Layout =>
     windowSize().width < 600
@@ -401,30 +405,69 @@ function App() {
                                 </If>
                               }
                             >
-                              <Workspace
-                                layout={layout()}
-                                theme={theme()}
-                                onTheme={changeTheme}
-                                paletteId={paletteId()}
-                                onPalette={changePalette}
-                                flavor={flavor()}
-                                onFlavor={changeFlavor}
-                                chatWidth={chatWidth()}
-                                onChatWidth={changeChatWidth}
-                                chatRail={chatRail()}
-                                onChatRail={changeChatRail}
-                                onFonts={changeFonts}
-                                notifications={{
-                                  enabled: () => notifications.enabled(),
-                                  changeEnabled: notifications.changeEnabled,
-                                }}
-                                onConnect={openConnection}
-                                onSwitchHost={switchHost}
-                                phoneSetupDismissedFor={dismissedPhoneSetup()}
-                                onDismissPhoneSetup={(origin) =>
-                                  dismissedPhoneSetup.set(origin)
+                              <If
+                                when={isNextUiActive({
+                                  layout: layout(),
+                                  os: platform.os,
+                                  uiVersion: uiVersion(),
+                                })}
+                                else={
+                                  <Workspace
+                                    layout={layout()}
+                                    theme={theme()}
+                                    onTheme={changeTheme}
+                                    paletteId={paletteId()}
+                                    onPalette={changePalette}
+                                    flavor={flavor()}
+                                    onFlavor={changeFlavor}
+                                    chatWidth={chatWidth()}
+                                    onChatWidth={changeChatWidth}
+                                    chatRail={chatRail()}
+                                    onChatRail={changeChatRail}
+                                    onFonts={changeFonts}
+                                    uiVersion={uiVersion()}
+                                    onUiVersion={changeUiVersion}
+                                    notifications={{
+                                      enabled: () => notifications.enabled(),
+                                      changeEnabled:
+                                        notifications.changeEnabled,
+                                    }}
+                                    onConnect={openConnection}
+                                    onSwitchHost={switchHost}
+                                    phoneSetupDismissedFor={dismissedPhoneSetup()}
+                                    onDismissPhoneSetup={(origin) =>
+                                      dismissedPhoneSetup.set(origin)
+                                    }
+                                  />
                                 }
-                              />
+                              >
+                                <NextWorkspace
+                                  layout={layout()}
+                                  theme={theme()}
+                                  onTheme={changeTheme}
+                                  paletteId={paletteId()}
+                                  onPalette={changePalette}
+                                  flavor={flavor()}
+                                  onFlavor={changeFlavor}
+                                  chatWidth={chatWidth()}
+                                  onChatWidth={changeChatWidth}
+                                  chatRail={chatRail()}
+                                  onChatRail={changeChatRail}
+                                  onFonts={changeFonts}
+                                  uiVersion={uiVersion()}
+                                  onUiVersion={changeUiVersion}
+                                  notifications={{
+                                    enabled: () => notifications.enabled(),
+                                    changeEnabled: notifications.changeEnabled,
+                                  }}
+                                  onConnect={openConnection}
+                                  onSwitchHost={switchHost}
+                                  phoneSetupDismissedFor={dismissedPhoneSetup()}
+                                  onDismissPhoneSetup={(origin) =>
+                                    dismissedPhoneSetup.set(origin)
+                                  }
+                                />
+                              </If>
                             </If>
                             <If when={!forcedConnect()}>
                               <HostRestartScreen onConnect={openConnection} />
