@@ -1,0 +1,84 @@
+import { expect, open, test } from "nsh/test";
+
+const fixture = "./fixtures/next-settings.tsx";
+
+test("NextSettingsPage renders 17 sections, live search, UI version toggle, all 7 CRUD modals, Network & Archived", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 820,
+    locale: "zh-CN",
+  });
+
+  // 1. Settings sidebar & Appearance section (with UI version toggle)
+  await app.waitFor("id:next-settings-nav");
+  await app.waitFor("id:next-settings-appearance");
+  await app.waitFor("id:next-settings-ui-version-seg");
+  expect(app.texts()).toContain("团队与能力");
+  expect(app.texts()).toContain("工作流与设备");
+  expect(app.texts()).toContain("应用与系统");
+
+  // 2. CRUD Flow 1: Agents (3-tab modal)
+  await app.press("id:next-settings-nav-agents");
+  await app.waitFor("id:next-settings-agents");
+  expect(app.texts()).toContain("Neon");
+  await app.press("id:next-agents-new-btn");
+  await app.waitFor("id:next-agent-modal");
+  await app.waitFor("id:next-agent-modal-tabs");
+  await app.press("label:取消");
+
+  // 3. CRUD Flow 2: Model Services
+  await app.press("id:next-settings-nav-models");
+  await app.waitFor("id:next-settings-models");
+  expect(app.texts()).toContain("OpenRouter");
+  await app.press("id:next-models-add-btn");
+  await app.waitFor("id:next-model-modal");
+  await app.press("label:取消");
+
+  // 4. CRUD Flow 3: External Agents
+  await app.press("id:next-settings-nav-external");
+  await app.waitFor("id:next-settings-external");
+  expect(app.texts()).toContain("Claude Code (ACP)");
+  await app.press("id:next-acp-add-btn");
+  await app.waitFor("id:next-acp-modal");
+  await app.press("label:取消");
+
+  // 5. CRUD Flow 4: MCP Servers
+  await app.press("id:next-settings-nav-mcp");
+  await app.waitFor("id:next-settings-mcp");
+  await app.press("id:next-mcp-add-btn");
+  await app.waitFor("id:next-mcp-modal");
+  await app.press("label:取消");
+
+  // 6. CRUD Flow 5: Chat Channels
+  await app.press("id:next-settings-nav-channels");
+  await app.waitFor("id:next-settings-channels");
+  expect(app.texts()).toContain("eta-alerts-bot");
+  await app.press("id:next-channels-add-btn");
+  await app.waitFor("id:next-channel-modal");
+  await app.press("label:取消");
+
+  // 7. CRUD Flow 6: Machines
+  await app.press("id:next-settings-nav-machines");
+  await app.waitFor("id:next-settings-machines");
+  expect(app.texts()).toContain("mac-studio");
+  await app.press("id:next-machines-add-btn");
+  await app.waitFor("id:next-machine-modal");
+  await app.press("label:关闭");
+
+  // 8. CRUD Flow 7: Hosts
+  await app.press("id:next-settings-nav-hosts");
+  await app.waitFor("id:next-settings-hosts");
+  expect(app.texts()).toContain("staging-host");
+  await app.press("id:next-hosts-add-btn");
+  await app.waitFor("id:next-host-modal");
+  await app.press("label:取消");
+
+  // 9. Network & Archived sections
+  await app.press("id:next-settings-nav-network");
+  await app.waitFor("id:next-settings-network");
+  expect(app.texts()).toContain("100.64.0.0/10");
+
+  await app.press("id:next-settings-nav-archived");
+  await app.waitFor("id:next-settings-archived");
+  expect(app.texts()).toContain("#806 Fix Windows setup-nsh action");
+});

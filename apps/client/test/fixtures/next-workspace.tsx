@@ -6,6 +6,7 @@ import type {
 } from "@eta/client-contracts";
 import type { Theme, UiVersion } from "../../src/shared/appearance-types";
 import { mount, signal } from "nsh";
+import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
 import { NextWorkspace } from "../../src/next/workspace";
 import { createHost, Host } from "../../src/services/host";
 import { palette, Palette } from "../../src/shared/theme";
@@ -42,6 +43,7 @@ const conv = (
 
 function Fixture() {
   const host = createHost();
+  const savedHosts = createSavedHosts({ syncLegacy: false });
   const theme = signal<Theme>("light");
   const uiVersion = signal<UiVersion>("next");
   const list = <T,>(items: T[]) => ({
@@ -101,25 +103,27 @@ function Fixture() {
 
   return (
     <Host.Provider value={host}>
-      <Palette.Provider value={c}>
-        <NextWorkspace
-          layout="desktop"
-          theme={theme()}
-          onTheme={theme.set}
-          paletteId="default"
-          onPalette={() => {}}
-          flavor="mocha"
-          onFlavor={() => {}}
-          chatWidth="standard"
-          onChatWidth={() => {}}
-          chatRail={false}
-          onChatRail={() => {}}
-          onFonts={() => {}}
-          uiVersion={uiVersion()}
-          onUiVersion={uiVersion.set}
-          onConnect={() => {}}
-        />
-      </Palette.Provider>
+      <SavedHosts.Provider value={savedHosts}>
+        <Palette.Provider value={c}>
+          <NextWorkspace
+            layout="desktop"
+            theme={theme()}
+            onTheme={theme.set}
+            paletteId="default"
+            onPalette={() => {}}
+            flavor="mocha"
+            onFlavor={() => {}}
+            chatWidth="standard"
+            onChatWidth={() => {}}
+            chatRail={false}
+            onChatRail={() => {}}
+            onFonts={() => {}}
+            uiVersion={uiVersion()}
+            onUiVersion={uiVersion.set}
+            onConnect={() => {}}
+          />
+        </Palette.Provider>
+      </SavedHosts.Provider>
     </Host.Provider>
   );
 }
