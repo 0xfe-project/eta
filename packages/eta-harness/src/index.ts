@@ -123,6 +123,12 @@ export { updateMemoryFile, withMemoryFileLock } from "./memory-file";
 // Legacy v1 compatibility exports (delete `memory-legacy.ts` when sunsetting v1).
 export { migrateMemoryToV2 } from "./memory-legacy";
 export {
+  MEMORY_SNAPSHOT_STATE,
+  type PersistedMemoryBaseline,
+  type SessionMemoryConfig,
+  SessionMemoryController,
+} from "./memory-session";
+export {
   DEFAULT_TRASH_DAYS,
   type HotMemoryRead,
   type MemorySearchHit,

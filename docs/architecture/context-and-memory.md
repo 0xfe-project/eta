@@ -161,7 +161,12 @@ Implemented in `packages/eta-harness/src/memory-consolidate.ts` (`consolidateMem
   - `read_agent_memory`, `delete_memory`, and `restore_memory` cover hot `MEMORY.md`, `topics/`, and `journal/` across both `agent` and `project` scopes, synchronized with `_archive/` and SQLite `captain_memory_archive`.
   - `set_memory_paused` toggles memory per conversation or task.
   - `consolidate_memory` lets Captain consolidate any project or agent memory store on demand.
-- **External runtimes (Claude Code / Codex / ACP)**: `openRuntimeSession()` continues to leave external runtimes' own prompt memory untouched; they interoperate through workspace files and `AGENTS.md`.
+- **External runtimes (Claude Code, Codex, OpenCode, Pi, ACP — via `openRuntimeSession` and `SessionMemoryController`)**:
+  - **Shared controller**: Built-in sessions (`open.ts`) and external runtime sessions (`packages/eta-server/src/manager.ts`) share `SessionMemoryController` (`packages/eta-harness/src/memory-session.ts`).
+  - **Frozen snapshot**: `agentPrompt()` appends the frozen `<memory>` snapshot (project + optional agent-private layer) alongside `renderRuntimePlatformBlock()` guidance that instructs the runtime to store shared decisions through eta's MCP memory tools rather than hiding them in runtime-private local memory.
+  - **Host MCP tools**: `memory_read`, `memory_search`, `memory_write`, and `memory_archive` are registered on `session.kernel.tools` and included in `hostTools`, exposing them automatically over `@eta/runtime-kit`'s `HostTools` MCP bridge with the same middleware and directory locks.
+  - **Append-only tail deltas & restart resume**: A thin `RunDelegate` wrapper checks `syncDelta()` before each turn and appends `[memory update]` messages to `context.opening` without mutating the runtime's system prompt. The observed baseline is persisted to session storage (`MEMORY_SNAPSHOT_STATE`), so resumed runtime sessions after a host restart still receive offline edits on their first resumed turn.
+  - **Compaction refresh & extraction fallback**: Completing runtime `/compact` (`compaction:runtime`) or starting a new native session refreshes the frozen snapshot. End-of-run extraction reuses `session.journaling.transcript()` with the same `sessionKind` gates, falling back to the first configured host model when the external runtime's model id is not in eta's provider catalog (and degrading gracefully to snapshot + delta + MCP tools when no host model is configured).
 
 ---
 

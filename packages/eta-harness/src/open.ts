@@ -51,11 +51,10 @@ import type { StorageService } from "@eta/core/storage";
 import type { TSchema } from "typebox";
 import type { EsmSession } from "./esm";
 import type {
+  MemoryCache,
   MemoryExtractionOutcome,
-  MemoryFile,
   MemoryFs,
   MemorySessionKind,
-  MemorySnapshot,
 } from "./memory";
 import type {
   EtaPromptSection,
@@ -85,13 +84,7 @@ import {
   SESSION_CONFIG,
   TASKS_STATE,
 } from "./journaling";
-import {
-  buildMemorySnapshot,
-  diffMemorySnapshots,
-  extractMemoryAtRunEnd,
-  MemoryCache,
-} from "./memory";
-import { MemoryStore } from "./memory-store";
+import { SessionMemoryController } from "./memory-session";
 import { MetricsService } from "./metrics";
 import { agentsFileOf } from "./project";
 import {
@@ -110,7 +103,6 @@ import { convertToLlm } from "./prompts/summaries";
 import { RunPump } from "./pump";
 import { TaskReminderService } from "./reminder";
 import { MODEL_STATE, sessionStateKV } from "./state";
-import { createMemoryTools } from "./tools/memory";
 import { createStepTools } from "./tools/tasks";
 import { toKernelTool } from "./tools/tool";
 import { describeRepair, repairTranscript } from "./transcript-repair";
@@ -446,54 +438,13 @@ export async function openSession(
           mcp: options.esm.mcp,
         });
 
-  // Memory caches and stores initialized ahead of tool registration so memory
-  // tools share the exact backing paths and frozen snapshot state.
-  const memory =
+  // Shared session memory controller: sets up project + optional agent layers,
+  // frozen snapshot, tail delta sync, memory tools, and run-end extraction.
+  const memoryController =
     options.memory === undefined
       ? undefined
-      : new MemoryCache(
-          options.memory.fs,
-          options.memory.home ?? "",
-          "project",
-        );
-  const initialProjectMemory =
-    memory === undefined ? undefined : await memory.load(options.memory!.cwd);
-  const memoryTarget: MemoryFile | undefined = initialProjectMemory?.target;
-
-  const agentMemoryCache =
-    options.memory?.agentMemoryPath === undefined
-      ? undefined
-      : new MemoryCache(options.memory.fs, options.memory.home ?? "", "agent");
-  const initialAgentMemory =
-    agentMemoryCache === undefined
-      ? undefined
-      : await agentMemoryCache.loadFile(options.memory!.agentMemoryPath!);
-  const agentMemoryTarget: MemoryFile | undefined = initialAgentMemory?.target;
-
-  const projectMemoryStore =
-    options.memory === undefined || memoryTarget === undefined
-      ? undefined
-      : new MemoryStore({
-          fs: options.memory.fs,
-          mainPath: memoryTarget.path,
-          label: memoryTarget.label,
-          scope: "project",
-        });
-  const agentMemoryStore =
-    options.memory === undefined || agentMemoryTarget === undefined
-      ? undefined
-      : new MemoryStore({
-          fs: options.memory.fs,
-          mainPath: agentMemoryTarget.path,
-          label: agentMemoryTarget.label,
-          scope: "agent",
-        });
-
-  let frozenSnapshot: MemorySnapshot | undefined =
-    memory === undefined
-      ? undefined
-      : buildMemorySnapshot(initialProjectMemory, initialAgentMemory);
-  let lastObservedSnapshot: MemorySnapshot | undefined = frozenSnapshot;
+      : await SessionMemoryController.open(options.memory);
+  const memory = memoryController?.projectCache;
 
   const installedTools: HarnessTool<unknown, TSchema, unknown>[] = [
     ...(esm?.tools ?? []),
@@ -502,13 +453,7 @@ export async function openSession(
       TSchema,
       unknown
     >[]),
-    ...(projectMemoryStore === undefined
-      ? []
-      : createMemoryTools({
-          project: projectMemoryStore,
-          agent: agentMemoryStore,
-          author: options.memory?.author,
-        })),
+    ...(memoryController?.tools ?? []),
     ...(ask === undefined
       ? []
       : [
@@ -808,18 +753,9 @@ export async function openSession(
           systemPrompt: async () => {
             // Sync any mid-session memory changes as an append-only user message
             // so the frozen system-prompt prefix stays byte-identical for caching.
-            if (memory !== undefined && lastObservedSnapshot !== undefined) {
-              const latestProject = await memory.load(options.memory!.cwd);
-              const latestAgent =
-                agentMemoryCache === undefined
-                  ? undefined
-                  : await agentMemoryCache.loadFile(
-                      options.memory!.agentMemoryPath!,
-                    );
-              const latest = buildMemorySnapshot(latestProject, latestAgent);
-              const delta = diffMemorySnapshots(lastObservedSnapshot, latest);
+            if (memoryController !== undefined) {
+              const delta = await memoryController.syncDelta();
               if (delta !== undefined) {
-                lastObservedSnapshot = latest;
                 runner.adoptTranscript([
                   {
                     role: "user",
@@ -896,9 +832,9 @@ export async function openSession(
       .join("\n\n");
     const persona = renderActivePersona(kernel.persona).text;
     const memoryBlock =
-      memory === undefined
+      memoryController === undefined
         ? await options.memorySource?.()
-        : frozenSnapshot?.text;
+        : memoryController.frozenText;
     // What the view shows the Context panel: the last blocks a generation used, and
     // the size of what memory said. Both are reads of what already happened, so the
     // frame never waits on I/O.
@@ -956,35 +892,13 @@ export async function openSession(
   // The end of a run is when a stretch of work stops being read: ask what was worth
   // keeping. Off the run's critical path (the boundary does not wait for it) and
   // never fatal — a provider that is down costs a note, not a turn.
-  const memoryOptions = options.memory;
   const stopExtraction =
-    memoryOptions?.call === undefined || memoryTarget === undefined
+    memoryController === undefined || options.memory?.call === undefined
       ? undefined
       : kernelOn(kernel.ctx)("turn:run-end", () => {
-          void extractMemoryAtRunEnd(
-            {
-              fs: memoryOptions.fs,
-              target: memoryTarget,
-              ...(agentMemoryTarget === undefined
-                ? {}
-                : { agentTarget: agentMemoryTarget }),
-              ...(memoryOptions.author === undefined
-                ? {}
-                : { author: memoryOptions.author }),
-              ...(memoryOptions.sessionKind === undefined
-                ? {}
-                : { sessionKind: memoryOptions.sessionKind }),
-              softArchive: memoryOptions.softArchive ?? true,
-              call: memoryOptions.call!,
-              ...(memoryOptions.minTranscriptChars === undefined
-                ? {}
-                : { minTranscriptChars: memoryOptions.minTranscriptChars }),
-            },
-            // The journal is the transcript of record: what a run wrote is what
-            // the extraction reads, whether or not the host kept its own copy.
-            journaling.transcript(),
-            memoryOptions.onExtraction,
-          );
+          // The journal is the transcript of record: what a run wrote is what
+          // the extraction reads, whether or not the host kept its own copy.
+          void memoryController.extractAtRunEnd(journaling.transcript());
         });
 
   // A request whose *content* the provider refuses fails before the stream
@@ -1134,22 +1048,8 @@ export async function openSession(
       if (kernel.tasks.list().length > 0) {
         stepsDirty = true;
       }
-      if (memory !== undefined) {
-        void (async () => {
-          const refreshedProject = await memory.load(options.memory!.cwd);
-          const refreshedAgent =
-            agentMemoryCache === undefined
-              ? undefined
-              : await agentMemoryCache.loadFile(
-                  options.memory!.agentMemoryPath!,
-                );
-          frozenSnapshot = buildMemorySnapshot(
-            refreshedProject,
-            refreshedAgent,
-          );
-          lastObservedSnapshot = frozenSnapshot;
-          await refreshPrompt();
-        })();
+      if (memoryController !== undefined) {
+        void memoryController.refreshSnapshot().then(() => refreshPrompt());
       }
     },
   );

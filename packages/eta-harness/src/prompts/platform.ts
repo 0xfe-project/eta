@@ -37,6 +37,10 @@ export interface RuntimePlatformPromptInfo {
   sessionDir?: string | undefined;
   /** The tools the host gave this session, by name: what the board's rules are about. */
   tools: readonly string[];
+  /** Project memory file path when memory is wired into this runtime session. */
+  memoryTarget?: string | undefined;
+  /** Captain temporarily disabled memory recall, capture, and tools for this scope. */
+  memoryPaused?: boolean | undefined;
 }
 
 const configLine = (configPath: string): string =>
@@ -201,7 +205,23 @@ export function renderRuntimePlatformBlock(
         ]
       : [];
   const artifacts = artifactLines(info.tools);
-  if (paths.length === 0 && board.length === 0 && artifacts.length === 0)
+  const memory =
+    info.memoryPaused === true
+      ? [
+          `- Long-term memory is temporarily paused for this conversation or task. Do not call eta memory tools${info.memoryTarget === undefined ? "" : ` or write ${info.memoryTarget}`}; the host will not recall or capture memory for this scope until the user resumes it.`,
+        ]
+      : info.tools.includes("memory_read")
+        ? [
+            `- Shared team and project memory is managed by eta${info.memoryTarget === undefined ? "" : ` (${info.memoryTarget}, with indexed memory/topics/*.md and memory/journal/*.md)`} plus an optional agent-private layer. Your initial frozen snapshot is provided below, and teammate updates arrive as \`[memory update]\` messages.`,
+            "- Use eta's MCP memory tools (`memory_read`, `memory_search`, `memory_write`, `memory_archive`; possibly prefixed like `mcp__eta__memory_read`) to read indexed topics/journals, search older notes, or save concise shared rules (<= 400 chars; pass `supersedes` to replace outdated ones). Store all shared team/project decisions via `memory_write` rather than hiding them only in your runtime's private local memory, and never modify human-authored `## pinned` rules.",
+          ]
+        : [];
+  if (
+    paths.length === 0 &&
+    board.length === 0 &&
+    artifacts.length === 0 &&
+    memory.length === 0
+  )
     return "";
   return [
     "<platform>",
@@ -211,6 +231,7 @@ export function renderRuntimePlatformBlock(
       : ["", "Its own files are readable:", "", ...paths]),
     ...(board.length === 0 ? [] : ["", ...board]),
     ...(artifacts.length === 0 ? [] : ["", ...artifacts]),
+    ...(memory.length === 0 ? [] : ["", ...memory]),
     "</platform>",
   ].join("\n");
 }

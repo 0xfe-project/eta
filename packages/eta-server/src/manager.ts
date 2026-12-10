@@ -4,6 +4,7 @@ import type {
   KernelModels,
   KernelTool,
   PersonaCard,
+  RunDelegate,
   RuntimeBackgroundTask,
   RuntimeTaskStop,
   ToolMiddleware,
@@ -52,11 +53,15 @@ import { join } from "node:path";
 import process from "node:process";
 import { DEFAULT_COMPACTION_SETTINGS, kernelEmit, kernelOn } from "@eta/core";
 import { forkChain } from "@eta/core/session";
+import { setValue } from "@eta/core/storage";
 import {
   AskRegistry,
+  MEMORY_SNAPSHOT_STATE,
   nodeMemoryFs,
   openSession,
   renderRuntimePlatformBlock,
+  SessionMemoryController,
+  toKernelTool,
 } from "@eta/harness";
 import { forkWrites } from "./fork";
 import { parseModelId } from "./model-id";
@@ -775,6 +780,34 @@ export class SessionManager {
     const agentPrompt = this.agentPromptFor?.(meta);
     const platform = this.platformFor?.(meta);
     const extras = await this.runtimeExtrasFor?.(meta);
+    const stored = (await this.store.open(meta.id))!;
+    const memoryEnabled = this.memoryEnabledFor?.(meta) ?? true;
+    const wiring = memoryEnabled ? this.memoryFor?.(meta) : undefined;
+    const resumedBaseline =
+      meta.runtimeSession !== undefined && wiring !== undefined
+        ? (await stored.storage.getValue(MEMORY_SNAPSHOT_STATE))?.value
+        : undefined;
+    const memoryController =
+      wiring === undefined
+        ? undefined
+        : await SessionMemoryController.open({
+            fs: nodeMemoryFs(),
+            cwd: meta.cwd,
+            ...(wiring.home === undefined ? {} : { home: wiring.home }),
+            ...(wiring.agentMemoryPath === undefined
+              ? {}
+              : { agentMemoryPath: wiring.agentMemoryPath }),
+            ...(wiring.author === undefined ? {} : { author: wiring.author }),
+            ...(wiring.sessionKind === undefined
+              ? {}
+              : { sessionKind: wiring.sessionKind }),
+            ...(wiring.call === undefined ? {} : { call: wiring.call }),
+            ...(wiring.onExtraction === undefined
+              ? {}
+              : { onExtraction: wiring.onExtraction }),
+            ...(resumedBaseline === undefined ? {} : { resumedBaseline }),
+          });
+    let persistBaseline: (() => Promise<void>) | undefined;
     let runtimeSession = meta.runtimeSession;
     let setContextSession: ((nativeSessionId: string) => void) | undefined;
     // What the row says ran in the background is from a process before this one: it is lost.
@@ -800,7 +833,8 @@ export class SessionManager {
       resume: meta.runtimeSession,
       mcpServers: extras?.mcpServers,
       launchArgs: extras?.launchArgs,
-      // Same channel, same order as an eta session's platform section: who it is, then the app.
+      // Same channel, same order as an eta session's stable prefix: who it is, the app, skills,
+      // and the frozen memory snapshot.
       agentPrompt: () => {
         const parts = [
           ...(agentPrompt === undefined ? [] : [agentPrompt]),
@@ -808,15 +842,28 @@ export class SessionManager {
             configPath: platform?.configPath,
             sessionDir: platform?.sessionDir,
             tools: tools.names,
+            memoryTarget: platform?.memoryTarget,
+            ...(!memoryEnabled ? { memoryPaused: true } : {}),
           }),
           ...(extras?.skills === undefined ? [] : [extras.skills]),
+          ...(memoryController === undefined ||
+          memoryController.frozenText.length === 0
+            ? []
+            : [memoryController.frozenText]),
         ].filter((part) => part.length > 0);
         return parts.length === 0 ? undefined : parts.join("\n\n");
       },
       remember: async (nativeSession) => {
         if (nativeSession === runtimeSession) return;
+        const previous = runtimeSession;
         runtimeSession = nativeSession;
         setContextSession?.(nativeSession);
+        if (memoryController !== undefined) {
+          if (previous !== undefined) {
+            await memoryController.refreshSnapshot();
+          }
+          void persistBaseline?.();
+        }
         try {
           if (await this.setMeta(meta.id, { runtimeSession: nativeSession }))
             return;
@@ -855,14 +902,38 @@ export class SessionManager {
               observe,
               onAnswer: (payload) => recordAnswer?.(payload),
             });
+      // Wrap the runtime delegate so mid-session memory edits reach the runtime
+      // as append-only `[memory update]` messages in `opening` without mutating
+      // the runtime's frozen system prompt.
+      const delegate: RunDelegate =
+        memoryController === undefined
+          ? runtime.delegate
+          : {
+              run: async (context) => {
+                const delta = await memoryController.syncDelta();
+                const opening =
+                  delta === undefined
+                    ? context.opening
+                    : [
+                        ...context.opening,
+                        {
+                          role: "user" as const,
+                          content: [{ type: "text" as const, text: delta }],
+                          timestamp: Date.now(),
+                        },
+                      ];
+                if (delta !== undefined) void persistBaseline?.();
+                return await runtime.delegate.run({ ...context, opening });
+              },
+            };
       // The host's own tools run here too. They reach the session's directory through the
       // tools' own cwd, not through an environment: eta's file and shell tools belong to the
       // runtime in such a session, not to the host.
       const session = await openSession({
-        storage: (await this.store.open(meta.id))!.storage,
+        storage: stored.storage,
         models: runtime.models,
         ...(agentPrompt === undefined ? {} : { agentPrompt }),
-        runner: { delegate: runtime.delegate },
+        runner: { delegate },
         config:
           meta.model === undefined ? {} : { model: parseModelId(meta.model) },
         ask,
@@ -873,13 +944,54 @@ export class SessionManager {
           void session.journaling.recordAnswer(payload);
         };
       }
+      if (memoryController !== undefined) {
+        persistBaseline = async () => {
+          try {
+            await session.journaling.writeValues([
+              setValue(
+                MEMORY_SNAPSHOT_STATE,
+                memoryController.observedBaseline(),
+              ),
+            ]);
+          } catch {
+            // Persisting the baseline is best-effort; never fail a turn over it.
+          }
+        };
+        // Persist initial baseline on brand-new runtime sessions so a later restart
+        // + resume can diff against what the runtime actually received at open.
+        if (resumedBaseline === undefined) {
+          await persistBaseline();
+        }
+        const on = kernelOn(session.kernel.ctx);
+        on("turn:run-end", () => {
+          void memoryController.extractAtRunEnd(
+            session.journaling.transcript(),
+          );
+        });
+        on("compaction:runtime", (event) => {
+          if (event.phase === "end" && event.status === "completed") {
+            void memoryController
+              .refreshSnapshot()
+              .then(() => persistBaseline?.());
+          }
+        });
+      }
       // What the host adds to the toolset (an approval list, redaction) holds here as well: the
       // runtime reaches the host's tools through the same chain an eta session's model does.
       for (const middleware of this.toolMiddleware?.({ meta, session }) ?? []) {
         session.kernel.tools.use(middleware);
       }
-      // The host attaches its tools and starts the pump, here as in an eta session.
-      const hostTools = this.sessionTools?.({ meta, session }) ?? [];
+      // The host attaches its tools (including eta's layered memory tools when enabled) and starts the pump.
+      const memoryKernelTools: KernelTool[] =
+        memoryController === undefined
+          ? []
+          : memoryController.tools.map(
+              (tool) => toKernelTool(tool, (ctx) => ctx) as KernelTool,
+            );
+      const hostTools = [
+        ...memoryKernelTools,
+        ...(this.sessionTools?.({ meta, session }) ?? []),
+      ];
       registerSessionTools(session, hostTools);
       setContextSession = await attachSessionContext(session, meta, this.warn);
       attachSessionCompaction(
