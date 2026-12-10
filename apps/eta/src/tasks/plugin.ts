@@ -150,7 +150,13 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
     return task.id;
   };
   // The board's tasks with their usage in brief, read in one pass for the whole list.
-  const listed = (tasks: BoardTaskView[]): BoardTaskView[] => {
+  /** A task with what its parked run waits on, while it waits on background work. */
+  const withPending = <T extends BoardTaskView>(task: T): T => {
+    const pending = runner.pendingOf(task.id);
+    return pending === undefined ? task : { ...task, pending };
+  };
+  const listed = (all: BoardTaskView[]): BoardTaskView[] => {
+    const tasks = all.map(withPending);
     if (usage === undefined) return tasks;
     const { own, withSubtasks } = usage.briefs();
     return tasks.map((task) => ({
@@ -172,7 +178,7 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
         targets.set(
           id,
           publish(wire, `tasks.${id}`, {
-            task: () => board.detail(id)!,
+            task: () => withPending(board.detail(id)!),
             activity: () => board.activity(id),
             ...(usage === undefined
               ? {}
@@ -267,6 +273,12 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
           wire.pushNow("tasks");
           deps.settingsChanged?.();
           return { result: { settings: saved } };
+        }),
+
+        // A run parked on background work, or that work moving: the card and the page say so.
+        runner.onPending((taskId) => {
+          wire.pushNow("tasks");
+          if (targets.has(taskId)) wire.pushNow(`tasks.${taskId}`);
         }),
 
         board.onChange(({ taskId, kind }) => {

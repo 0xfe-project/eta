@@ -8,6 +8,7 @@ import type { MountedPlugin, ViewDiagnostics } from "./types";
 export * from "./acp";
 export * from "./acp-form";
 export * from "./artifacts";
+export type * from "./background";
 export * from "./backups";
 export * from "./captain";
 export * from "./channels";

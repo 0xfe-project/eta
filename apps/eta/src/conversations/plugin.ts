@@ -17,6 +17,7 @@ import type { ConversationPolicies } from "./policy";
 import type { ConversationRecord, ConversationStore } from "./store";
 import type { ConversationTargets } from "./targets";
 import type { HistoryAnchor, Timeline } from "./timeline";
+import type { MemberPending } from "./views";
 import { checkExternalAgentProject } from "../agents/bounds";
 import { Args, productPlugin, publish } from "../wire";
 import { createGroup, groupNamed } from "./groups";
@@ -33,6 +34,8 @@ export interface ConversationsDeps {
   engine: Engine;
   attachments: AttachmentStore;
   targets: ConversationTargets;
+  /** The background work of members' sessions, shared with `targets`. */
+  pending: MemberPending;
   search: SearchService;
   changed: (conversations?: readonly string[] | "all") => void;
   created: (conversationId: string) => void;
@@ -64,7 +67,7 @@ export function conversationsPlugin(
   applied: () => void,
 ) {
   const { agents, conversations, timeline, engine } = deps;
-  const views = { conversations, timeline };
+  const views = { conversations, timeline, pending: deps.pending };
 
   const existing = (id: string): ConversationRecord => {
     const conversation = conversations.get(id);
@@ -99,8 +102,17 @@ export function conversationsPlugin(
     (ctx) => {
       const { wire } = ctx;
       engine.attach(ctx.sessions);
+      deps.pending.attach(ctx.sessions);
       deps.targets.attach(wire);
       const offs = [
+        // A member's background work moved: its badge, in the conversation and in the list.
+        ctx.sessions.onBackground((sessionId) => {
+          const side = conversations.ofSession(sessionId);
+          if (side === undefined) return;
+          wire.pushNow("conversations");
+          wire.pushNow(`conversations.${side.conversationId}`);
+        }),
+        () => deps.pending.detach(),
         publish(
           wire,
           "conversations",

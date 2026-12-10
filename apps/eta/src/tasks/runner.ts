@@ -6,6 +6,7 @@ import type {
   PromptImage,
   RunFailureView,
   RunOutcome,
+  RunPendingView,
   TaskActivityView,
   TaskActor,
   TaskCommentRoute,
@@ -390,6 +391,8 @@ interface Live {
    * said to it, or a stop, ends the wait.
    */
   parked?: AbortController | undefined;
+  /** Stops listening to the session's background work (`SessionHandle.onPending`). */
+  unwatchPending?: (() => void) | undefined;
   /** The host stopped while the run was parked: it ends as completed, not as a failure. */
   parkedAtClose?: boolean | undefined;
   /** Comments that arrived when no turn was in flight; they go in with the next. */
@@ -590,6 +593,8 @@ export class TaskRunner implements TaskRuns {
   readonly #runFinishedListeners = new Set<
     (notice: TaskRunFinishedNotice) => void
   >();
+  /** Who is told when what a task's parked run waits on changes (`onPending`). */
+  readonly #pendingListeners = new Set<(taskId: string) => void>();
   #attached = false;
   #closing = false;
   /** `pump` is going; a call from inside it (a run ended, a task was blocked) asks for one more pass. */
@@ -605,6 +610,37 @@ export class TaskRunner implements TaskRuns {
   onRunFinished(listener: (notice: TaskRunFinishedNotice) => void): () => void {
     this.#runFinishedListeners.add(listener);
     return () => this.#runFinishedListeners.delete(listener);
+  }
+
+  /**
+   * The work the task's live run has its runtime run in the background, turn or no turn (a parked
+   * run waits on it, `#background`). Undefined while no run of the task has any. It is the run's
+   * state, not the task's: the board shows it beside the status, not instead of it.
+   */
+  pendingOf(taskId: string): RunPendingView | undefined {
+    for (const [runId, live] of this.#live) {
+      if (this.#deps.runs.get(runId)?.taskId !== taskId) continue;
+      const pending = live.handle?.pending?.();
+      if (pending !== undefined && pending.background > 0)
+        return {
+          runId,
+          background: pending.background,
+          tasks: pending.tasks.map((task) => ({ ...task })),
+        };
+    }
+    return undefined;
+  }
+
+  /** Be told when `pendingOf` of a task may have changed, until the returned call. */
+  onPending(listener: (taskId: string) => void): () => void {
+    this.#pendingListeners.add(listener);
+    return () => this.#pendingListeners.delete(listener);
+  }
+
+  #pendingChanged(runId: string): void {
+    const taskId = this.#deps.runs.get(runId)?.taskId;
+    if (taskId === undefined) return;
+    for (const listener of this.#pendingListeners) listener(taskId);
   }
 
   /** Begin taking runs: the queue is looked at now, and every time something changes. */
@@ -2214,6 +2250,8 @@ export class TaskRunner implements TaskRuns {
         error: live.stopError ?? "Stopped by the user.",
       };
     this.#live.delete(run.id);
+    live.unwatchPending?.();
+    this.#pendingChanged(run.id);
     const done = this.#deps.runs.finish(
       run.id,
       ended.status,
@@ -2359,6 +2397,10 @@ export class TaskRunner implements TaskRuns {
     // new one, and a run with nothing above it is told the whole brief again.
     const carriesOn = reused !== undefined && handle.id === reused.sessionId;
     live.handle = handle;
+    live.unwatchPending?.();
+    live.unwatchPending = handle.onPending?.(() =>
+      this.#pendingChanged(run.id),
+    );
     if (live.stopped !== undefined) return { ended: { status: "interrupted" } };
 
     runs.running(run.id);
@@ -2568,6 +2610,7 @@ export class TaskRunner implements TaskRuns {
     if (handle.backgrounded === undefined) return { kind: "none" };
     const parked = new AbortController();
     live.parked = parked;
+    this.#pendingChanged(runId);
     let stopActivity: (() => void) | undefined;
     try {
       return await handle.backgrounded({
@@ -2575,6 +2618,7 @@ export class TaskRunner implements TaskRuns {
         signal: parked.signal,
         following: () => {
           live.parked = undefined;
+          this.#pendingChanged(runId);
           live.inFlight = true;
           stopActivity = this.#watchActivity(runId, handle);
         },
@@ -2582,7 +2626,10 @@ export class TaskRunner implements TaskRuns {
     } finally {
       stopActivity?.();
       live.inFlight = false;
-      if (live.parked === parked) live.parked = undefined;
+      if (live.parked === parked) {
+        live.parked = undefined;
+        this.#pendingChanged(runId);
+      }
       // A steer still being put together lands in `pending` now, for the next turn.
       await live.steering;
     }

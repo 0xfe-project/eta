@@ -278,7 +278,12 @@ export function PanelTask(props: {
                     lines={1}
                     style={{ flexShrink: 1 }}
                   >
-                    {runDoingText(line().doing, runName(line().run))}
+                    {runDoingText(
+                      line().doing,
+                      runName(line().run),
+                      item(),
+                      line().run,
+                    )}
                   </Label>
                   <Label variant="caption" tone="muted" style={{ flex: 1 }}>
                     {runElapsed(line().run, now()) ?? ""}

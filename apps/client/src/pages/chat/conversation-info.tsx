@@ -37,6 +37,7 @@ import {
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { Badge } from "../../ui";
 import { statusName, TaskGlyph } from "../tasks/status";
 import { ArtifactBrowser } from "./artifacts/conversation-artifacts";
 import { RECENT, recentArtifacts } from "./artifacts/filter";
@@ -431,6 +432,23 @@ function MemberRow(props: {
         props.member.sessionId
           ? () => props.onInspect(props.member.sessionId!)
           : undefined
+      }
+      trailing={
+        props.member.pending ? (
+          <>
+            <Badge
+              label={uiText("memberBackground", {
+                count: props.member.pending.background,
+              })}
+              tone="blue"
+              variant="outline"
+              size="caption"
+            />
+            <View style={{ opacity: opacity.disabled }}>
+              <Icon name="right" size={icon.md} />
+            </View>
+          </>
+        ) : undefined
       }
     >
       <If

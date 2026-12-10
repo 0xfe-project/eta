@@ -892,6 +892,14 @@ export class SessionManager {
       const emit = kernelEmit(session.kernel.ctx);
       told = (tasks) =>
         emit("runtime:background", { tasks: [...tasks], at: Date.now() });
+      if (pending !== undefined)
+        // What the session is pending on is part of its state, so a run panel following the
+        // session lists it live; `runtime:background` is what pushes it.
+        session.view.contribute({
+          name: "background",
+          project: () => pending().tasks,
+          revision: () => JSON.stringify(pending().tasks),
+        });
       const stopTask = runtime.stopTask;
       const managed: ManagedSession = {
         meta,

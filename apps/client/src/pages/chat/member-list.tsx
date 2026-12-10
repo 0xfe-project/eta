@@ -32,6 +32,7 @@ import { avatar, icon, sizes, space } from "../../components/tokens";
 import { formatLocale, uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
+import { Badge } from "../../ui";
 import { activeReply, memberStatus } from "./member-status";
 import { MemberStepsLedger, MemberStepsToggle } from "./member-steps";
 import { SocialAccounts } from "./social-accounts";
@@ -218,6 +219,18 @@ export function ConversationMembers(props: {
                     >
                       {memberStatus(entry().status, compacting())}
                     </Label>
+                    <If when={entry().pending}>
+                      {(pending) => (
+                        <Badge
+                          label={uiText("memberBackground", {
+                            count: pending().background,
+                          })}
+                          tone="blue"
+                          variant="outline"
+                          size="caption"
+                        />
+                      )}
+                    </If>
                     <If
                       when={
                         entry().status === "working" && !compacting()

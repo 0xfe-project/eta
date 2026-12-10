@@ -13,6 +13,7 @@
  * section and not every conversation.
  */
 import type { CallFrame } from "@eta/client-wire-proto";
+import type { PendingView } from "./background";
 import type { ThinkingLevel } from "./data";
 import type { DaemonInstall } from "./link";
 import type { SearchArgs, SearchResult } from "./search";
@@ -159,6 +160,11 @@ export interface MemberView {
   status: MemberStatus;
   /** The one reply currently running in this conversation, when it can be stopped individually. */
   activeReplyId?: string;
+  /**
+   * The work its session's runtime runs in the background, when there is any. It does not make the
+   * member busy: with no reply in flight it is `idle` and takes messages. Absent from older hosts.
+   */
+  pending?: PendingView;
 }
 
 /** One row of the conversation list. */
