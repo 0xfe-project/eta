@@ -78,6 +78,10 @@ export const chatMessages = {
   filesCopyPath: ["Copy path", "复制路径"],
   fileLoading: ["Loading file…", "正在读取文件…"],
   fileLoadError: ["Couldn't read this file", "读取文件失败"],
+  filePreviewNeedsHostUpdate: [
+    "Update the Host in Settings to preview this file.",
+    "请在设置中更新主机，即可预览此文件。",
+  ],
   fileBinaryTitle: ["Binary file", "二进制文件"],
   fileBinaryHint: [
     "This file can't be previewed as text.",

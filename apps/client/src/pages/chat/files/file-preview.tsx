@@ -35,6 +35,7 @@ import {
 } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { pathPreviewSupport } from "../../../services/local-files";
 import {
   baseName,
   imageTarget,
@@ -114,6 +115,9 @@ export function ProjectFilePreview(props: {
     landPreview.set(false);
   });
   const onMachine = () => props.machine !== undefined;
+  const support = computed(() =>
+    onMachine() ? pathPreviewSupport(host) : "supported",
+  );
   /** Opens a file this file linked to, here in this layer. */
   const openLinked = (path: string) => {
     landPreview.set(isMarkdownPath(path));
@@ -128,12 +132,14 @@ export function ProjectFilePreview(props: {
     cleanup(() => {
       active = false;
     });
-    loading.set(true);
+    const unsupported = support() === "unsupported";
+    loading.set(!unsupported);
     error.set(undefined);
     content.set(undefined);
     listing.set(undefined);
     where.set(undefined);
     mode.set(landPreview() ? "preview" : "source");
+    if (unsupported) return;
     const read = onMachine()
       ? host
           .call<ProjectResults["readPath"]>("projects", "readPath", {
@@ -191,7 +197,9 @@ export function ProjectFilePreview(props: {
       phonePage={phone()}
       headerActions={
         <View style={{ ...row, gap: space[4] }}>
-          <If when={isMarkdownPath(activePath())}>
+          <If
+            when={support() !== "unsupported" && isMarkdownPath(activePath())}
+          >
             <Segmented
               options={[
                 { value: "source", label: uiText("fileSourceView") },
@@ -249,14 +257,14 @@ export function ProjectFilePreview(props: {
         else={
           <EmptyState
             size="page"
-            status={loading() ? "loading" : "error"}
+            status={loading() ? "loading" : error() ? "error" : "empty"}
             loading={<DetailSkeleton label={uiText("fileLoading")} />}
             error={{
               title: uiText("fileLoadError"),
               description: error() ? problemText(error()) : undefined,
               retry: () => attempt.set(attempt() + 1),
             }}
-            empty={{ title: uiText("fileEmpty") }}
+            empty={{ title: uiText("filePreviewNeedsHostUpdate") }}
             style={{ padding: space[16] }}
           />
         }
