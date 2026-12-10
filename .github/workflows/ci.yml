@@ -225,6 +225,29 @@ jobs:
         if: needs.plan.outputs.has_client == 'true'
         uses: ./.github/actions/setup-nsh
 
+      - name: Read Rust toolchain version
+        id: rust-version
+        if: needs.plan.outputs.has_client == 'true'
+        run: |
+          rustc_ver=$(rustc -vV | awk '/^release:/{rel=$2} /^host:/{host=$2} END{print rel "-" host}')
+          echo "version=$rustc_ver" >> "$GITHUB_OUTPUT"
+
+      - name: Cache nsh Rust artifacts
+        if: needs.plan.outputs.has_client == 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.nsh/builds
+            ~/.nsh/nshms
+            ~/.nsh/target/describe
+            ~/.nsh/target/runner
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: nsh-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-version.outputs.version }}-${{ hashFiles('.github/actions/setup-nsh/action.yml', 'apps/client/nsh.json', 'apps/client/nsh.lock') }}
+          restore-keys: |
+            nsh-rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-version.outputs.version }}-
+
       - name: Cache dprint
         if: matrix.os == 'ubuntu-latest'
         uses: actions/cache@v6
