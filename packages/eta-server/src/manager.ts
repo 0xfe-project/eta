@@ -476,24 +476,41 @@ export class SessionManager {
     id: string,
     patch: Partial<Omit<SessionMeta, "id" | "createdAt" | "cwd">>,
   ): Promise<SessionMeta | undefined> {
-    const live = this.open.get(id);
-    const current = live?.meta ?? (await this.store.open(id))?.meta;
-    if (current === undefined) return undefined;
-    if (
-      current.runtime !== undefined &&
-      current.runtime !== "eta" &&
-      patch.persona !== undefined &&
-      patch.persona.trim() !== ""
-    ) {
-      throw new Error(
-        `sessions on ${current.runtime} cannot take a persona card`,
-      );
+    // One after another per session: two writes at once (e.g. `remember` and `lostTold`) would
+    // each start from the same row, and the later would put back what the earlier took out.
+    const previous = this.metaWrites.get(id) ?? Promise.resolve();
+    const write = previous
+      .catch(() => undefined)
+      .then(async (): Promise<SessionMeta | undefined> => {
+        const live = this.open.get(id);
+        const current = live?.meta ?? (await this.store.open(id))?.meta;
+        if (current === undefined) return undefined;
+        if (
+          current.runtime !== undefined &&
+          current.runtime !== "eta" &&
+          patch.persona !== undefined &&
+          patch.persona.trim() !== ""
+        ) {
+          throw new Error(
+            `sessions on ${current.runtime} cannot take a persona card`,
+          );
+        }
+        const next: SessionMeta = { ...current, ...patch };
+        if (!(await this.store.save(next))) return undefined;
+        // Keep the open handle's copy honest: `list()` and every state projection read it.
+        if (live !== undefined) live.meta = next;
+        return next;
+      });
+    const settled = write.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.metaWrites.set(id, settled);
+    try {
+      return await write;
+    } finally {
+      if (this.metaWrites.get(id) === settled) this.metaWrites.delete(id);
     }
-    const next: SessionMeta = { ...current, ...patch };
-    if (!(await this.store.save(next))) return undefined;
-    // Keep the open handle's copy honest: `list()` and every state projection read it.
-    if (live !== undefined) live.meta = next;
-    return next;
   }
 
   /**
@@ -1104,21 +1121,12 @@ export class SessionManager {
     id: string,
     patch: Partial<Omit<SessionMeta, "id" | "createdAt" | "cwd">>,
   ): Promise<void> {
-    // One after another per session: two writes at once would each start from the same row, and
-    // the later would put back what the earlier took out.
-    const write = (this.metaWrites.get(id) ?? Promise.resolve()).then(
-      async () => {
-        try {
-          if (await this.setMeta(id, patch)) return;
-        } catch {
-          // Said below.
-        }
-        this.warn(`[eta-server] could not write the row of session ${id}`);
-      },
-    );
-    this.metaWrites.set(id, write);
-    await write;
-    if (this.metaWrites.get(id) === write) this.metaWrites.delete(id);
+    try {
+      if (await this.setMeta(id, patch)) return;
+    } catch {
+      // Said below.
+    }
+    this.warn(`[eta-server] could not write the row of session ${id}`);
   }
 
   /** Look at the runtime sessions from time to time, while there are any. */

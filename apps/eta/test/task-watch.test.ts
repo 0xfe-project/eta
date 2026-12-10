@@ -773,7 +773,14 @@ describe("background work pending", () => {
     );
     expect(watchesOf(w, task.id)).toEqual([]);
     // The run is not parked: it waits on the runtime, and the build's own turn finishes it.
-    await until(() => sessions.at(-1)?.status().value.kind === "idle");
+    // Wait until the first turn has settled into `waitBackground` before ending the build.
+    await until(
+      () =>
+        sessions.at(-1)?.status().value.kind === "idle" &&
+        !w.host.server.sessions
+          .openSessions()
+          .some((entry) => entry.session.runner.running),
+    );
     expect(statuses(w, task.id)).toBe("running");
     builds[0]!.end("completed", { summary: "done" });
     await sessions.at(-1)!.queue(NOTIFICATION);

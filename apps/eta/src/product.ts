@@ -664,8 +664,10 @@ export function createProduct(options: {
       (taskId) => taskRows.get(taskId)?.originConversationId,
     ),
   });
+  let closed = false;
   // A model request ended, for a session of this host or of a daemon: count it.
   const generated = (meta: SessionMeta, message: AssistantMessage): void => {
+    if (closed) return;
     try {
       const run = runRows.bySession(meta.id);
       usage.record({
@@ -698,6 +700,7 @@ export function createProduct(options: {
       ),
   );
   const runUsage: RunUsageSink = (owner, reported) => {
+    if (closed) return;
     const meta = {
       id: owner.sessionId,
       createdAt: 0,
@@ -2104,6 +2107,7 @@ export function createProduct(options: {
       channels.setPrivateNetwork(privateNetwork);
     },
     close: async () => {
+      closed = true;
       // Before anything closes: a startup reconcile still running must not publish a route now.
       remoteAccess.close();
       await exporter.close();
