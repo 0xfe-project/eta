@@ -315,6 +315,7 @@ export function NewConversation(props: {
               tone="primary"
               size={phone() ? control.touch : control.sm}
               disabled={!picker.listing() || picker.stale() || !!error()}
+              style={phone() ? { paddingHorizontal: space[16] } : undefined}
               onPress={picker.chooseCurrentFolder}
             />
           </If>

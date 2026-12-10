@@ -608,6 +608,11 @@ export function DirectoryOptions(props: {
                 </If>
                 <Button
                   label={crumb().name}
+                  style={
+                    phone()
+                      ? { minWidth: 0, paddingHorizontal: space[4] }
+                      : undefined
+                  }
                   tone="ghost"
                   size={phone() ? control.touch : control.sm}
                   labelVariant="small"
