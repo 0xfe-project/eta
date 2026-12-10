@@ -10,6 +10,7 @@ import { link, workspaceLocation } from "../shared/routes";
 import { colors, focusRing, grow, isDarkCanvas, row } from "../shared/theme";
 import { nextShadow, radius, sizes, space, weight } from "../shared/tokens";
 import { NextSidebar } from "./navigation/sidebar";
+import { NextChatPage } from "./pages/chat/chat-page";
 import { RouteSlot } from "./pages/slot";
 import { KubaiIcon, NextText, SegControl } from "./ui";
 
@@ -141,71 +142,82 @@ export function NextWorkspace(props: NextWorkspaceProps) {
         onSelectConversation={selectConversation}
         onHostMenu={props.onConnect}
       />
-      <View style={{ ...grow, backgroundColor: c().canvas }}>
-        <View
-          style={{
-            ...row,
-            justifyContent: "space-between",
-            height: sizes.header,
-            paddingHorizontal: space[20],
-            flexShrink: 0,
-          }}
-        >
-          <View style={{ ...row, gap: space[8], minWidth: 0 }}>
-            <NextText variant="body" weight={weight.bold} lines={1}>
-              {pageTitle()}
-            </NextText>
+      <If
+        when={page() === "chat"}
+        else={
+          <View style={{ ...grow, backgroundColor: c().canvas }}>
             <View
-              style={{
-                paddingVertical: space[2],
-                paddingHorizontal: space[8],
-                borderRadius: radius.sm,
-                backgroundColor: c().surface,
-              }}
-            >
-              <NextText variant="caption" tone="muted" mono>
-                next/{page()}
-              </NextText>
-            </View>
-          </View>
-          <View style={{ ...row, gap: space[8] }}>
-            <SegControl
-              testID="next-theme-seg"
-              value={props.theme}
-              options={[
-                { value: "system", label: text("system") },
-                { value: "light", label: text("light") },
-                { value: "dark", label: text("dark") },
-              ]}
-              onChange={props.onTheme}
-            />
-            <View
-              testID="next-switch-legacy-btn"
-              role="button"
-              accessibilityLabel={text("nextBackToLegacy")}
-              onPress={() => props.onUiVersion("legacy")}
-              hoverStyle={{ backgroundColor: c().surface }}
-              focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
-                gap: space[4],
-                paddingVertical: space[4],
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                backgroundColor: c().canvas,
-                boxShadow: [...shadowSet().btn],
-                cursor: "pointer",
+                justifyContent: "space-between",
+                height: sizes.header,
+                paddingHorizontal: space[20],
+                flexShrink: 0,
               }}
             >
-              <KubaiIcon name="sliders" sm />
-              <NextText variant="small" weight={weight.medium}>
-                {text("nextBackToLegacy")}
-              </NextText>
+              <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+                <NextText variant="body" weight={weight.bold} lines={1}>
+                  {pageTitle()}
+                </NextText>
+                <View
+                  style={{
+                    paddingVertical: space[2],
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.sm,
+                    backgroundColor: c().surface,
+                  }}
+                >
+                  <NextText variant="caption" tone="muted" mono>
+                    next/{page()}
+                  </NextText>
+                </View>
+              </View>
+              <View style={{ ...row, gap: space[8] }}>
+                <SegControl
+                  testID="next-theme-seg"
+                  value={props.theme}
+                  options={[
+                    { value: "system", label: text("system") },
+                    { value: "light", label: text("light") },
+                    { value: "dark", label: text("dark") },
+                  ]}
+                  onChange={props.onTheme}
+                />
+                <View
+                  testID="next-switch-legacy-btn"
+                  role="button"
+                  accessibilityLabel={text("nextBackToLegacy")}
+                  onPress={() => props.onUiVersion("legacy")}
+                  hoverStyle={{ backgroundColor: c().surface }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[12],
+                    borderRadius: radius.md,
+                    backgroundColor: c().canvas,
+                    boxShadow: [...shadowSet().btn],
+                    cursor: "pointer",
+                  }}
+                >
+                  <KubaiIcon name="sliders" sm />
+                  <NextText variant="small" weight={weight.medium}>
+                    {text("nextBackToLegacy")}
+                  </NextText>
+                </View>
+              </View>
             </View>
+            <RouteSlot page={page()} title={pageTitle()} />
           </View>
-        </View>
-        <RouteSlot page={page()} title={pageTitle()} />
-      </View>
+        }
+      >
+        <NextChatPage
+          conversationId={conversation()}
+          onNavigateTasks={() => navigate("tasks")}
+          onNavigateCaptain={() => navigate("captain")}
+        />
+      </If>
     </View>
   );
 }

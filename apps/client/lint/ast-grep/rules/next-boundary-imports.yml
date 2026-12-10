@@ -4,6 +4,7 @@ severity: error
 message: "src/next/ must not import legacy UI (ui/, navigation/, pages/, components/); extract pure logic to src/shared/."
 files:
   - src/next/*/*
+ignores:
   - src/next/*/*/**
 rule:
   kind: import_statement

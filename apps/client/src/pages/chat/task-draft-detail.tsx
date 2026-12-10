@@ -28,14 +28,12 @@ import { control, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
+import { draftTitle } from "../../shared/chat-helpers";
 import { createDescription, DescriptionBox } from "../tasks/description-box";
+
 import { Segmented } from "../tasks/segmented";
 
-export function draftTitle(message: MessageView) {
-  const title = message.data.title;
-  if (typeof title === "string" && title.trim()) return title;
-  return message.text.trim() ? message.text : uiText("draftNoTitle");
-}
+export { draftTitle };
 
 /** The label column of a draft's details. */
 const detailLabelWidth = 84;
