@@ -119,9 +119,9 @@ export interface TaskActor {
 }
 
 /**
- * What an `esm` or `declarative` watch ran as.
+ * What a `declarative`, `esm`, or `event` watch ran as.
  */
-export type TaskWatchMode = "declarative" | "esm";
+export type TaskWatchMode = "declarative" | "esm" | "event";
 
 /** Where a watch stands: waiting (`active`) or one of its endings. */
 export type TaskWatchStatus =
