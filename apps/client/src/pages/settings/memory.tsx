@@ -456,7 +456,7 @@ export function MemorySettings(props: { phone?: boolean }) {
   };
 
   return (
-    <View style={grow}>
+    <SmoothScroll style={grow} scrollbar={false}>
       <If when={!host.can("memory.setSettings")}>
         <EmptyState
           size="page"
@@ -475,12 +475,7 @@ export function MemorySettings(props: { phone?: boolean }) {
       </If>
 
       <If when={host.can("memory.setSettings")}>
-        <View style={{ flexShrink: 0 }}>
-          <SectionHeader
-            title={uiText("memoryGovernance")}
-            phone={props.phone}
-          />
-
+        <View>
           <View style={rowStyle}>
             <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
               <Label>{uiText("memoryAutoConsolidate")}</Label>
@@ -641,7 +636,7 @@ export function MemorySettings(props: { phone?: boolean }) {
         </View>
 
         <If when={targets().length > 0}>
-          <SmoothScroll style={grow} scrollbar={false}>
+          <View>
             <If
               when={submittedQuery().trim() !== ""}
               else={
@@ -937,9 +932,9 @@ export function MemorySettings(props: { phone?: boolean }) {
                 </Each>
               </If>
             </If>
-          </SmoothScroll>
+          </View>
         </If>
       </If>
-    </View>
+    </SmoothScroll>
   );
 }
