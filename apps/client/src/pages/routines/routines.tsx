@@ -56,6 +56,8 @@ const briefDialogHeight = 460;
 export function Routines(props: {
   layout: Layout;
   initialId?: string;
+  /** The run of `initialId` to open the report of on arrival. */
+  initialRun?: string;
   onCaptain: () => void;
   onPlugins?: () => void;
   onPluginSettings?: () => void;
@@ -100,7 +102,7 @@ export function Routines(props: {
   const info = () =>
     gone() ? undefined : host.section<RoutineInfo>(target() ?? "", "info");
   const detailSettled = settled(() => !selected() || !!info() || gone());
-  const report = signal("");
+  const report = signal(props.initialRun ?? "");
   const reportIndex = () =>
     gone() ? -1 : runs().findIndex((run) => run.id === report());
   const current = () => runs()[reportIndex()];

@@ -1,19 +1,25 @@
 import type {
+  ArtifactView,
   BoardTaskDetail,
   BoardTaskView,
   CaptainOperationView,
   InteractionView,
+  MessageView,
   RoutineSummary,
   RunView,
+  TaskActivityView,
+  TimelineSection,
 } from "@eta/client-contracts";
 import type { JSX } from "nsh";
 import type { Layout } from "../../components";
 import type { LoadState } from "../../services/load-status";
 import type { PendingKind } from "./pending-row";
-import { cleanup, effect, keymap, signal, View } from "nsh";
+import { cleanup, effect, keymap, openUrl, signal, View } from "nsh";
 import {
   Button,
+  Caption,
   colors,
+  Field,
   grow,
   Header,
   Icon,
@@ -27,12 +33,13 @@ import { EmptyState } from "../../components/empty-state";
 import { sendShortcut } from "../../components/eta-editor";
 import { ListSkeleton } from "../../components/loading-skeleton";
 import { Markdown } from "../../components/text";
-import { avatar, control, icon, space } from "../../components/tokens";
+import { avatar, border, control, icon, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { CaptainFace } from "../../navigation/captain";
 import { follow, relativeTime, useHost } from "../../services/host";
 import { Chip } from "../../ui/chip";
 import { routineTime } from "../routines/schedule";
+import { TaskActivity } from "../tasks/activity";
 import { TaskReviewDialog } from "../tasks/review-dialog";
 import { TaskGlyph } from "../tasks/status";
 import {
@@ -43,10 +50,21 @@ import {
   Proposal,
   Question,
 } from "./approvals";
+import { ArtifactPreview } from "./artifacts/preview";
 import { pendingKey, PendingRow, PendingSection } from "./pending-row";
 
 /** The list column: as wide as a tablet's conversation list on a desktop, narrower on a tablet. */
 const listWidth = { desktop: sizes.tabletList, tablet: 280 } as const;
+
+/** The reply box over a task's action bar, and the widest it reads. */
+const replyHeight = 72;
+const replyMaxWidth = 672;
+/** How many of a task's newest comments and artifacts its detail shows under the summary. */
+const recentCount = 3;
+/** The lines of a conversation message a question's context shows. */
+const sourceLines = 4;
+/** A GitHub pull request's address; its number is the group. */
+const pullPattern = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/g;
 
 /** One thing that waits for the user, as the list column shows it. */
 type Entry =
@@ -91,8 +109,9 @@ export function PendingBoard(props: {
   reports?: RoutineSummary[];
   load: LoadState;
   onTask?: (id: string) => void;
-  onRoutines?: (id?: string) => void;
+  onRoutines?: (id?: string, run?: string) => void;
   onConversation?: (id: string) => void;
+  onMessage?: (conversationId: string, seq: number) => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -180,9 +199,18 @@ export function PendingBoard(props: {
     const next = list[Math.max(0, Math.min(list.length - 1, index + delta))];
     if (next) chosen.set(next.key);
   }
+  /** The selected item's "open": its conversation at the message, its task, its run. */
+  let openSelected: (() => void) | undefined;
   keymap.bind(
     { up: () => move(-1), down: () => move(1) },
     { repeat: true, when: "notEditing" },
+  );
+  keymap.bind(
+    "enter",
+    () => {
+      if (!dialog()) openSelected?.();
+    },
+    { when: "notEditing" },
   );
   const count = (kind: PendingKind) => groups()[kind].length;
   return (
@@ -310,6 +338,7 @@ export function PendingBoard(props: {
                 onTask={props.onTask}
                 onRoutines={props.onRoutines}
                 onConversation={props.onConversation}
+                onMessage={props.onMessage}
               />
             )}
           </Each>
@@ -421,16 +450,23 @@ export function PendingBoard(props: {
     layout: Layout;
     onDialog: (open: boolean) => void;
     onTask?: (id: string) => void;
-    onRoutines?: (id?: string) => void;
+    onRoutines?: (id?: string, run?: string) => void;
     onConversation?: (id: string) => void;
+    onMessage?: (conversationId: string, seq: number) => void;
   }) {
     const entry = detail.entry;
-    const open = (id: string | null | undefined) =>
-      id && detail.onConversation
-        ? () => detail.onConversation!(id)
-        : undefined;
     switch (entry.kind) {
-      case "question":
+      case "question": {
+        const source = useSourceMessage(
+          entry.item.conversationId,
+          entry.item.replyId,
+        );
+        const open = openAt(
+          entry.item.conversationId,
+          source,
+          detail.onConversation,
+          detail.onMessage,
+        );
         return (
           <DetailFrame
             title={uiText("questionFromWithCount", {
@@ -438,34 +474,43 @@ export function PendingBoard(props: {
             })}
             leading={<AgentFace id={entry.item.agentId} size={avatar.md} />}
             layout={detail.layout}
+            openLabel={uiText("pendingOpenInConversation")}
+            onOpen={open}
           >
             <Question
               item={entry.item}
               sheet
               wide
               keys
-              onConversation={open(entry.item.conversationId)}
+              source={<SourceContext message={source()} />}
             />
           </DetailFrame>
         );
-      case "proposal":
+      }
+      case "proposal": {
+        const conversationId = entry.op.payload.originConversationId as
+          | string
+          | undefined;
+        const messageId = entry.op.payload.messageId as string | undefined;
+        const source = useSourceMessage(conversationId, messageId ?? null);
+        const open = openAt(
+          conversationId,
+          source,
+          detail.onConversation,
+          detail.onMessage,
+        );
         return (
           <DetailFrame
             title={uiText("proposalFromCaptain")}
             leading={<CaptainFace size={avatar.md} />}
             layout={detail.layout}
+            openLabel={uiText("pendingOpenInConversation")}
+            onOpen={open}
           >
-            <Proposal
-              operation={entry.op}
-              sheet
-              wide
-              keys
-              onConversation={open(
-                entry.op.payload.originConversationId as string | undefined,
-              )}
-            />
+            <Proposal operation={entry.op} sheet wide keys />
           </DetailFrame>
         );
+      }
       case "task":
         return (
           <TaskDetail
@@ -473,7 +518,11 @@ export function PendingBoard(props: {
             layout={detail.layout}
             onDialog={detail.onDialog}
             onTask={detail.onTask}
-            onConversation={open(entry.task.conversationId)}
+            onConversation={
+              entry.task.conversationId && detail.onConversation
+                ? () => detail.onConversation!(entry.task.conversationId!)
+                : undefined
+            }
           />
         );
       case "routine":
@@ -487,6 +536,101 @@ export function PendingBoard(props: {
     }
   }
 
+  /**
+   * The conversation row a question or proposal came from, while the conversation's newest rows
+   * have it (a question waits on the reply that asked it, so it is nearly always there).
+   */
+  function useSourceMessage(
+    conversationId: string | null | undefined,
+    messageId: string | null,
+  ) {
+    const target = conversationId
+      ? `conversations.${conversationId}`
+      : undefined;
+    follow(() => target);
+    return () =>
+      target && messageId
+        ? host
+            .section<TimelineSection>(target, "timeline")
+            ?.messages.find((message) => message.id === messageId)
+        : undefined;
+  }
+
+  /** Opens the conversation at the source row when it is known, else the conversation. */
+  function openAt(
+    conversationId: string | null | undefined,
+    source: () => MessageView | undefined,
+    onConversation?: (id: string) => void,
+    onMessage?: (conversationId: string, seq: number) => void,
+  ) {
+    if (!conversationId) return undefined;
+    return () => {
+      const message = source();
+      if (message && onMessage) onMessage(conversationId, message.seq);
+      else onConversation?.(conversationId);
+    };
+  }
+
+  /** What led to a question: the message that woke the agent, and what the agent said before asking. */
+  function SourceContext(view: { message: MessageView | undefined }) {
+    const timeline = () =>
+      view.message
+        ? host.section<TimelineSection>(
+            `conversations.${view.message.conversationId}`,
+            "timeline",
+          )
+        : undefined;
+    const woke = () =>
+      timeline()?.messages.find(
+        (message) => message.id === view.message?.replyToId,
+      );
+    const lines = () =>
+      [
+        woke() && {
+          who: authorName(woke()!),
+          text: woke()!.text,
+        },
+        view.message?.text.trim() && {
+          who: authorName(view.message!),
+          text: view.message!.text,
+        },
+      ].filter(Boolean) as { who: string; text: string }[];
+    return (
+      <If when={lines().length}>
+        <View
+          style={{
+            gap: space[8],
+            paddingLeft: space[12],
+            borderLeftWidth: border.thick,
+            borderColor: c().border,
+          }}
+        >
+          <Label variant="caption" tone="muted">
+            {uiText("pendingFromConversation")}
+          </Label>
+          <Each of={lines()}>
+            {(line) => (
+              <View style={{ gap: space[2] }}>
+                <Label variant="caption" tone="mutedInk">
+                  {line().who}
+                </Label>
+                <Label variant="small" lines={sourceLines}>
+                  {line().text}
+                </Label>
+              </View>
+            )}
+          </Each>
+        </View>
+      </If>
+    );
+  }
+
+  function authorName(message: MessageView) {
+    if (message.author === "user") return uiText("taskMe");
+    if (message.author === "captain") return host.captain()?.name ?? "Captain";
+    return host.agent(message.agentId)?.name ?? uiText("agent");
+  }
+
   function TaskDetail(view: {
     task: BoardTaskView;
     layout: Layout;
@@ -497,70 +641,180 @@ export function PendingBoard(props: {
     const task = view.task;
     const target = `tasks.${task.id}`;
     follow(() => target);
+    follow(() => "artifacts");
     const full = () => host.section<BoardTaskDetail>(target, "task");
-    const review = signal<"done" | "todo" | undefined>(undefined);
-    const feedback = signal("");
-    const submitting = signal(false);
+    const activity = () => host.list<TaskActivityView>(target, "activity");
+    const review = signal<"done" | undefined>(undefined);
+    const reply = signal("");
+    const posting = signal(false);
     const blocked = task.status === "blocked";
+    // A task the system stopped because a task it waits for was cancelled: decided on its page.
+    const waitsOnCancelled = () =>
+      blocked &&
+      (task.dependsOn ?? []).some(
+        (edge) => edge.status === "cancelled" || edge.state === "cancelled",
+      );
+    const executorId =
+      task.assigneeAgentId ??
+      (task.createdBy.kind === "agent" ? task.createdBy.agentId : null);
     const executor = executorName(task);
-    effect(() => view.onDialog(review() !== undefined));
+    const artifact = signal<{ view: ArtifactView; version?: number }>();
+    effect(() => view.onDialog(review() !== undefined || !!artifact()));
     cleanup(() => view.onDialog(false));
+    const comments = () =>
+      activity().filter((entry) => entry.kind === "comment");
+    /**
+     * What `finish_task` posted when it moved the task here: the executor's last comment before the
+     * latest move to this status (its newest, when no such move is on the timeline).
+     */
+    const summary = () => {
+      const entries = activity();
+      const moved = entries.findLastIndex(
+        (entry) => entry.kind === "status" && entry.data.to === task.status,
+      );
+      const mine = (entry: TaskActivityView) =>
+        entry.kind === "comment" &&
+        entry.actor.kind === "agent" &&
+        (executorId === null || entry.actor.agentId === executorId);
+      return (
+        (moved >= 0 ? entries.slice(0, moved) : entries).findLast(mine) ??
+        entries.findLast(mine)
+      );
+    };
+    const recent = () =>
+      activity()
+        .filter(
+          (entry) =>
+            (entry.kind === "comment" || entry.kind === "artifact") &&
+            entry.id !== summary()?.id,
+        )
+        .slice(-recentCount);
+    const pulls = () =>
+      pullRequests([summary(), ...comments()].map((entry) => entry?.body));
+    const artifacts = () => {
+      const list = host.section<ArtifactView[]>("artifacts", "list") ?? [];
+      return (full()?.artifacts ?? []).flatMap((ref) => {
+        const found = list.find((item) => item.id === ref.artifactId);
+        return found ? [{ ref, view: found }] : [];
+      });
+    };
     function openTask() {
       view.onTask?.(task.id);
     }
-    async function submit(decision: "done" | "todo") {
-      if (submitting()) return;
-      submitting.set(true);
+    async function send() {
+      const body = reply().trim();
+      if (!body || posting()) return;
+      posting.set(true);
       const done = await host.action(() =>
-        decision === "done"
-          ? host.call("tasks", "update", { taskId: task.id, status: "done" })
-          : host.call("tasks", "comment", {
-              taskId: task.id,
-              body: feedback().trim(),
-              clientId: crypto.randomUUID(),
-            }),
+        host.call("tasks", "comment", {
+          taskId: task.id,
+          body,
+          clientId: crypto.randomUUID(),
+        }),
       );
-      submitting.set(false);
-      if (done !== undefined) {
-        feedback.set("");
-        review.set(undefined);
-      }
+      posting.set(false);
+      if (done !== undefined) reply.set("");
     }
-    keymap.bind("mod+enter", () => {
-      if (review()) return;
-      if (blocked) openTask();
-      else review.set("done");
-    });
+    async function accept() {
+      if (posting()) return;
+      posting.set(true);
+      const done = await host.action(() =>
+        host.call("tasks", "update", { taskId: task.id, status: "done" }),
+      );
+      posting.set(false);
+      if (done !== undefined) review.set(undefined);
+    }
+    // Typed words go to the executor; with none, an in-review task is accepted.
+    keymap.bind(
+      "mod+enter",
+      () => {
+        if (review() || artifact()) return;
+        if (reply().trim()) void send();
+        else if (!blocked) review.set("done");
+      },
+      { when: "always" },
+    );
     return (
       <DetailFrame
         title={`#${task.number} ${task.title}`}
         leading={<TaskGlyph status={task.status} size={icon.md} />}
         layout={view.layout}
+        openLabel={uiText("pendingOpenTask")}
+        onOpen={view.onTask ? openTask : undefined}
+        foot={
+          <If when={!waitsOnCancelled()}>
+            <View
+              style={{ paddingTop: space[12], paddingHorizontal: space[24] }}
+            >
+              <Field
+                label={
+                  blocked
+                    ? uiText("pendingReplyTo", {
+                        executor: executor ?? uiText("executor"),
+                      })
+                    : uiText("feedback")
+                }
+                placeholder={
+                  blocked
+                    ? uiText("pendingReplyPlaceholder", {
+                        executor: executor ?? uiText("executor"),
+                      })
+                    : uiText("pendingSendBackPlaceholder", {
+                        executor: executor ?? uiText("executor"),
+                      })
+                }
+                multiline
+                value={reply()}
+                onChange={reply.set}
+                style={{ height: replyHeight, maxWidth: replyMaxWidth }}
+              />
+            </View>
+          </If>
+        }
         actions={
           <>
             <PendingKeyHint
-              text={uiText(blocked ? "pendingKeysOpen" : "pendingKeysTask", {
-                send: sendShortcut,
-              })}
+              text={uiText(
+                waitsOnCancelled()
+                  ? "pendingKeysBlocked"
+                  : blocked
+                    ? "pendingKeysReply"
+                    : "pendingKeysTask",
+                { send: sendShortcut },
+              )}
             />
-            <Button
-              label={uiText("pendingOpenTask")}
-              tone={blocked ? "primary" : "plain"}
-              size={control.lg}
-              shortcut={blocked ? sendShortcut : undefined}
-              onPress={openTask}
-            />
+            <If when={waitsOnCancelled()}>
+              <Button
+                label={uiText("pendingDecideOnTask")}
+                tone="primary"
+                size={control.lg}
+                onPress={openTask}
+              />
+            </If>
+            <If when={blocked && !waitsOnCancelled()}>
+              <Button
+                label={uiText("pendingReply")}
+                tone="primary"
+                size={control.lg}
+                shortcut={sendShortcut}
+                disabled={!reply().trim()}
+                busy={posting()}
+                onPress={() => void send()}
+              />
+            </If>
             <If when={!blocked}>
               <Button
                 label={uiText("sendBack")}
                 size={control.lg}
-                onPress={() => review.set("todo")}
+                disabled={!reply().trim()}
+                busy={posting() && !review()}
+                onPress={() => void send()}
               />
               <Button
                 label={uiText("acceptAsDone")}
                 tone="primary"
                 size={control.lg}
-                shortcut={sendShortcut}
+                shortcut={reply().trim() ? undefined : sendShortcut}
                 onPress={() => review.set("done")}
               />
             </If>
@@ -578,28 +832,100 @@ export function PendingBoard(props: {
         <View style={{ ...row, gap: space[8] }}>
           <TaskGlyph status={task.status} size={icon.md} />
           <Label variant="small" tone={blocked ? "ink" : "warningInk"}>
-            {blocked
+            {waitsOnCancelled()
               ? uiText("pendingTaskBlocked")
-              : uiText("pendingTaskWaiting", {
-                  executor: executor ?? uiText("executor"),
-                })}
+              : blocked
+                ? uiText("pendingTaskStuck", {
+                    executor: executor ?? uiText("executor"),
+                  })
+                : uiText("pendingTaskWaiting", {
+                    executor: executor ?? uiText("executor"),
+                  })}
           </Label>
         </View>
-        <If when={full()?.description}>
-          {(text) => <Markdown value={text()} />}
+        <If
+          when={summary()}
+          else={
+            <If when={full()?.description}>
+              {(text) => <Markdown value={text()} />}
+            </If>
+          }
+        >
+          {(entry) => (
+            <View style={{ gap: space[8] }}>
+              <Caption
+                text={uiText("pendingSummaryFrom", {
+                  executor: executor ?? uiText("executor"),
+                  when: relativeTime(entry().createdAt),
+                })}
+              />
+              <Markdown value={entry().body ?? ""} />
+            </View>
+          )}
+        </If>
+        <If when={pulls().length + artifacts().length}>
+          <View style={{ ...row, flexWrap: "wrap", gap: space[8] }}>
+            <Each of={pulls()}>
+              {(pull) => (
+                <Button
+                  label={uiText("pendingPullRequest", {
+                    number: pull().number,
+                  })}
+                  accessibilityLabel={pull().url}
+                  icon="branch"
+                  end="external"
+                  tooltip={pull().url}
+                  onPress={() => void host.action(() => openUrl(pull().url))}
+                />
+              )}
+            </Each>
+            <Each of={artifacts()} key={(item) => item.ref.artifactId}>
+              {(item) => (
+                <Button
+                  label={item().ref.title}
+                  icon="artifact"
+                  onPress={() =>
+                    artifact.set({
+                      view: item().view,
+                      version: item().ref.version,
+                    })
+                  }
+                />
+              )}
+            </Each>
+          </View>
+        </If>
+        <If when={recent().length}>
+          <View style={{ gap: space[8] }}>
+            <Caption text={uiText("pendingRecentComments")} />
+            <TaskActivity
+              entries={recent()}
+              runs={full()?.runs ?? []}
+              createdBy={task.createdBy}
+              onArtifact={(view, version) => artifact.set({ view, version })}
+            />
+          </View>
         </If>
         <If when={review()}>
-          {(decision) => (
-            <TaskReviewDialog
-              decision={decision()}
-              task={full() ?? (task as BoardTaskDetail)}
-              executor={executor}
-              phone={false}
-              feedback={feedback()}
-              submitting={submitting()}
-              onFeedback={feedback.set}
-              onClose={() => review.set(undefined)}
-              onSubmit={() => void submit(decision())}
+          <TaskReviewDialog
+            decision="done"
+            task={full() ?? (task as BoardTaskDetail)}
+            executor={executor}
+            phone={false}
+            feedback=""
+            submitting={posting()}
+            onFeedback={() => undefined}
+            onClose={() => review.set(undefined)}
+            onSubmit={() => void accept()}
+          />
+        </If>
+        <If when={artifact()}>
+          {(shown) => (
+            <ArtifactPreview
+              artifact={shown().view}
+              initialVersion={shown().version}
+              layout={view.layout}
+              onClose={() => artifact.set(undefined)}
             />
           )}
         </If>
@@ -610,7 +936,7 @@ export function PendingBoard(props: {
   function RoutineDetail(view: {
     routine: RoutineSummary;
     layout: Layout;
-    onRoutines?: (id?: string) => void;
+    onRoutines?: (id?: string, run?: string) => void;
   }) {
     const routine = view.routine;
     const target = `routines.${routine.id}`;
@@ -622,8 +948,8 @@ export function PendingBoard(props: {
       .filter((item) => item.status === "sent" || item.status === "failed")
       .slice(0, 3);
     const seeing = signal(false);
-    function openReport() {
-      view.onRoutines?.(routine.id);
+    function openRun() {
+      view.onRoutines?.(routine.id, latest?.id);
     }
     async function seen() {
       if (seeing()) return;
@@ -633,29 +959,26 @@ export function PendingBoard(props: {
       );
       seeing.set(false);
     }
-    keymap.bind("mod+enter", openReport);
+    keymap.bind("mod+enter", () => void seen());
     return (
       <DetailFrame
         title={routine.name}
         leading={<Icon name="routines" size={icon.lg} />}
         layout={view.layout}
+        openLabel={uiText("pendingOpenRun")}
+        onOpen={view.onRoutines ? openRun : undefined}
         actions={
           <>
             <PendingKeyHint
-              text={uiText("pendingKeysOpen", { send: sendShortcut })}
+              text={uiText("pendingKeysRoutine", { send: sendShortcut })}
             />
             <Button
               label={uiText("pendingMarkSeen")}
-              size={control.lg}
-              busy={seeing()}
-              onPress={() => void seen()}
-            />
-            <Button
-              label={uiText("openReport")}
               tone="primary"
               size={control.lg}
               shortcut={sendShortcut}
-              onPress={openReport}
+              busy={seeing()}
+              onPress={() => void seen()}
             />
           </>
         }
@@ -666,7 +989,19 @@ export function PendingBoard(props: {
             latest ? routineTime(latest.startedAt) : undefined,
           ]}
         />
-        <Label variant="subtitle">{latest?.title ?? uiText("noReport")}</Label>
+        <View style={{ ...row, gap: space[8] }}>
+          <If when={latest?.status === "failed"}>
+            <Icon name="warning" size={icon.md} tone="red" />
+          </If>
+          <Label
+            variant="subtitle"
+            tone={latest?.status === "failed" ? "red" : undefined}
+          >
+            {latest?.status === "failed"
+              ? (latest.title ?? uiText("pendingRunFailed"))
+              : (latest?.title ?? uiText("noReport"))}
+          </Label>
+        </View>
         <If when={run()?.report ?? run()?.error}>
           {(text) => <Markdown value={text()} />}
         </If>
@@ -677,7 +1012,13 @@ export function PendingBoard(props: {
             </Label>
             <Each of={recent} key={(item) => item.id}>
               {(item) => (
-                <View style={{ ...row, gap: space[8] }}>
+                <View
+                  role="button"
+                  accessibilityLabel={item().title ?? uiText("noReport")}
+                  onPress={() => view.onRoutines?.(routine.id, item().id)}
+                  hoverStyle={{ backgroundColor: c().selected }}
+                  style={{ ...row, gap: space[8], cursor: "pointer" }}
+                >
                   <Label variant="caption" tone="muted">
                     {routineTime(item().startedAt)}
                   </Label>
@@ -687,7 +1028,10 @@ export function PendingBoard(props: {
                     lines={1}
                     style={{ flex: 1 }}
                   >
-                    {item().title ?? uiText("noReport")}
+                    {item().title ??
+                      (item().status === "failed"
+                        ? uiText("pendingRunFailed")
+                        : uiText("noReport"))}
                   </Label>
                 </View>
               )}
@@ -698,27 +1042,63 @@ export function PendingBoard(props: {
     );
   }
 
-  /** The detail column's header, its body (or a sheet that draws its own), its action bar. */
+  /**
+   * The detail column's header (with the item's "open" on its end), its body (or a sheet that draws
+   * its own), what sits over the action bar, the bar. While it is shown, Enter opens.
+   */
   function DetailFrame(frame: {
     title: string;
     leading: JSX.Element;
     layout: Layout;
+    openLabel: string;
+    onOpen?: () => void;
+    foot?: JSX.Element;
     actions?: JSX.Element;
     children: JSX.Element;
   }) {
+    // The next item's frame can come in before this one goes: only clear the "open" that is ours.
+    const mine = () => frame.onOpen?.();
+    openSelected = mine;
+    cleanup(() => {
+      if (openSelected === mine) openSelected = undefined;
+    });
     return (
       <View style={grow}>
         <Header
           title={frame.title}
           leading={frame.leading}
           layout={frame.layout}
-        />
+        >
+          <If when={frame.onOpen}>
+            <Button
+              label={frame.openLabel}
+              end="arrowRight"
+              shortcut="⏎"
+              onPress={() => frame.onOpen?.()}
+            />
+          </If>
+        </Header>
         <If when={frame.actions} else={frame.children}>
           <SmoothScroll style={grow} scrollbar={false}>
             <View style={pendingSheetBody(true)}>{frame.children}</View>
           </SmoothScroll>
-          <View style={{ ...pendingSheetBar(true), borderColor: c().border }}>
-            {frame.actions}
+          <View
+            style={{
+              flexShrink: 0,
+              borderTopWidth: 1,
+              borderColor: c().border,
+            }}
+          >
+            {frame.foot}
+            <View
+              style={{
+                ...pendingSheetBar(true),
+                borderTopWidth: 0,
+                borderColor: c().border,
+              }}
+            >
+              {frame.actions}
+            </View>
           </View>
         </If>
       </View>
@@ -743,4 +1123,15 @@ export function PendingBoard(props: {
       </View>
     );
   }
+}
+
+/** GitHub pull requests named in a task's words, each once, in the order first named. */
+function pullRequests(texts: (string | null | undefined)[]) {
+  const seen = new Map<string, number>();
+  for (const text of texts)
+    for (const match of (text ?? "").matchAll(pullPattern)) {
+      const url = match[0];
+      if (!seen.has(url)) seen.set(url, Number(match[1]));
+    }
+  return [...seen].map(([url, number]) => ({ url, number }));
 }

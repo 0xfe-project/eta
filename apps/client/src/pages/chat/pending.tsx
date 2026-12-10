@@ -96,8 +96,10 @@ export function Pending(props: {
   /** The item to select on arrival on a desktop or tablet (`pendingKey`). */
   focus?: string;
   onTask?: (id: string) => void;
-  onRoutines?: (id?: string) => void;
+  onRoutines?: (id?: string, run?: string) => void;
   onConversation?: (id: string) => void;
+  /** Opens a conversation at a message (by its `seq`): where a question or proposal came from. */
+  onMessage?: (conversationId: string, seq: number) => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -404,6 +406,7 @@ export function Pending(props: {
               onTask={props.onTask}
               onRoutines={props.onRoutines}
               onConversation={props.onConversation}
+              onMessage={props.onMessage}
             />
           </If>
         }
