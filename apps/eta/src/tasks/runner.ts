@@ -390,6 +390,8 @@ interface Live {
   inFlight: boolean;
   /** The run parked on this watch (`wait_external`): it ends with its turn, and the host waits. */
   watch?: string | undefined;
+  /** The last `ask_group` posted in this run, so `wait_external` (`reply`) watches that group too. */
+  askedGroup?: { conversationId: string; at: number } | undefined;
   /**
    * The run is waiting on work its runtime runs in the background, no turn in flight: what is
    * said to it, or a stop, ends the wait.
@@ -1009,7 +1011,7 @@ export class TaskRunner implements TaskRuns {
     } catch {
       return none;
     }
-    if (condition.kind !== "reply" || condition.group !== null) return none;
+    if (condition.kind !== "reply") return none;
     const reply = replyOfComment(
       activity,
       (id) => this.#deps.agents.get(id)?.name,
@@ -1135,6 +1137,17 @@ export class TaskRunner implements TaskRuns {
       });
       if (!checked.ok) return { kind: "event_invalid", errors: checked.errors };
       const spec = checked.watch;
+      if (
+        spec.condition.kind === "reply" &&
+        live.askedGroup !== undefined &&
+        linkedGroup(task, this.#deps.conversations)?.id ===
+          live.askedGroup.conversationId
+      ) {
+        spec.condition.group = {
+          conversationId: live.askedGroup.conversationId,
+        };
+        spec.condition.since ??= live.askedGroup.at;
+      }
       const at = now();
       const check = checkEventWatch(
         spec,
@@ -1146,7 +1159,11 @@ export class TaskRunner implements TaskRuns {
           kind: "event_invalid",
           errors: [{ path: "condition", message: check.error }],
         };
-      if (check.holds) return { kind: "event_ready", check };
+      if (check.holds) {
+        live.askedGroup = undefined;
+        return { kind: "event_ready", check };
+      }
+      live.askedGroup = undefined;
       kept = {
         mode: "event",
         handoff: spec.handoff,
@@ -1305,7 +1322,7 @@ export class TaskRunner implements TaskRuns {
     } catch {
       return [];
     }
-    if (condition.kind !== "reply" || condition.group !== null) return [];
+    if (condition.kind !== "reply") return [];
     const since = condition.since ?? watch.createdAt;
     const executor = this.#executorOf(task);
     const until = watch.finishedAt ?? Number.POSITIVE_INFINITY;
@@ -1678,9 +1695,69 @@ export class TaskRunner implements TaskRuns {
     return `${said}${posted}`;
   }
 
+  /**
+   * Ask the task's linked group a question mid-task (`ask_group`): quotes the task number,
+   * @-mentions only current members of that group (never the executor itself), wakes them there
+   * within the task's group wake budget, and remembers the question so a following `wait_external`
+   * (`reply`) wakes on a reply in the group or a comment on the task. Refused when unlinked.
+   */
+  askGroup(
+    runId: string,
+    request: { question: string; mention?: readonly string[] | undefined },
+  ): string {
+    const run = this.#deps.runs.get(runId);
+    const live = this.#live.get(runId);
+    if (run === undefined || live === undefined || run.status === "queued")
+      throw new Error("this run is not going, so it cannot ask the group");
+    if (run.agentId !== null)
+      throw new Error("only the task's executor can ask the group");
+    if (live.reported)
+      throw new Error("this run has already finished the task");
+    const question = request.question.trim();
+    if (question === "") throw new Error("ask_group needs a question");
+    const task = this.#task(run.taskId);
+    const executorId = this.#executorOf(task);
+    if (executorId === null)
+      throw new Error("this task has no executor to speak for it");
+    const group = linkedGroup(task, this.#deps.conversations);
+    if (group === undefined)
+      throw new Error("this task is not linked to a group");
+    const named = this.#groupMembersNamed(
+      task,
+      group,
+      request.mention ?? [],
+      executorId,
+    );
+    const posted = this.#postToGroup({
+      task,
+      conversationId: group.id,
+      executorId,
+      body: question,
+      wake: named,
+      event: "task_question",
+    });
+    if (posted.createdAt !== undefined)
+      live.askedGroup = { conversationId: group.id, at: posted.createdAt };
+    return `Posted your question to "${group.name}".${posted.note} You can keep working, or call wait_external with { mode: "event", condition: { kind: "reply" }, ... } to park and wake when someone replies in the group or on the task.`;
+  }
+
   /** The members `finish_task`'s `notify` names, checked against the task's linked group. */
   #notifyOf(task: TaskRecord, names: readonly string[]): string[] {
     const group = linkedGroup(task, this.#deps.conversations);
+    return this.#groupMembersNamed(
+      task,
+      group,
+      names,
+      this.#executorOf(task) ?? "",
+    );
+  }
+
+  #groupMembersNamed(
+    _task: TaskRecord,
+    group: ReturnType<typeof linkedGroup>,
+    names: readonly string[],
+    self: string,
+  ): string[] {
     const members =
       group === undefined
         ? []
@@ -1696,12 +1773,7 @@ export class TaskRunner implements TaskRuns {
                   },
                 ];
           });
-    return groupMembersNamed(
-      names,
-      group,
-      members,
-      this.#executorOf(task) ?? "",
-    );
+    return groupMembersNamed(names, group, members, self);
   }
 
   /**
@@ -1799,11 +1871,33 @@ export class TaskRunner implements TaskRuns {
     artifacts: readonly ArtifactRef[],
     wake: readonly string[],
   ): string {
-    const { conversations, agents, timeline } = this.#deps;
-    const group = linkedGroup(task, conversations);
+    const group = linkedGroup(task, this.#deps.conversations);
     const conversationId = group?.id ?? task.originConversationId;
     if (conversationId === null || executor.agentId === null) return "";
     const named = group === undefined ? [] : [...new Set(wake)];
+    return this.#postToGroup({
+      task,
+      conversationId,
+      executorId: executor.agentId,
+      body: summary,
+      wake: named,
+      event: "task_result",
+      artifacts,
+    }).note;
+  }
+
+  #postToGroup(input: {
+    task: TaskRecord;
+    conversationId: string;
+    executorId: string;
+    body: string;
+    wake: readonly string[];
+    event: "task_result" | "task_question";
+    artifacts?: readonly ArtifactRef[] | undefined;
+  }): { createdAt?: number; note: string } {
+    const { task, conversationId, executorId, body, event } = input;
+    const { agents, timeline } = this.#deps;
+    const named = [...new Set(input.wake)];
     const names = named.map((id) => agents.get(id)?.name ?? id);
     const spent =
       named.length === 0
@@ -1814,13 +1908,14 @@ export class TaskRunner implements TaskRuns {
             conversationId,
           );
     const over = spent >= GROUP_WAKE_BUDGET;
+    const artifacts = input.artifacts ?? [];
     try {
-      const { woke } = this.#deps.engine.postFrom({
+      const { message, woke } = this.#deps.engine.postFrom({
         conversationId,
-        agentId: executor.agentId,
+        agentId: executorId,
         text: [
           `#${task.number} ${task.title}`,
-          summary,
+          body,
           ...(names.length === 0
             ? []
             : [names.map((name) => `@${name}`).join(" ")]),
@@ -1828,16 +1923,17 @@ export class TaskRunner implements TaskRuns {
         mentions: named,
         wake: over ? [] : named,
         data: {
-          event: "task_result",
+          event,
           taskId: task.id,
           ...(artifacts.length > 0 ? { artifacts } : {}),
         },
         wokeData: { taskWake: task.id },
       });
       if (over) {
+        const noun = event === "task_question" ? "question" : "result";
         const notice = timeline.system(
           conversationId,
-          `Task #${task.number} has used its ${GROUP_WAKE_BUDGET} automatic wake-ups of this group since the user last wrote here or on the task: its result is posted but woke nobody (${names.join(", ")}). The next message of the user starts a new budget.`,
+          `Task #${task.number} has used its ${GROUP_WAKE_BUDGET} automatic wake-ups of this group since the user last wrote here or on the task: its ${noun} is posted but woke nobody (${names.join(", ")}). The next message of the user starts a new budget.`,
           {
             event: "task_wake_budget",
             taskId: task.id,
@@ -1845,18 +1941,26 @@ export class TaskRunner implements TaskRuns {
           },
         );
         this.#deps.changed([notice.conversationId]);
-        return ` It mentions ${names.join(", ")} but woke nobody: the task has used its ${GROUP_WAKE_BUDGET} automatic wake-ups of the group since the user last wrote.`;
+        return {
+          createdAt: message.createdAt,
+          note: ` It mentions ${names.join(", ")} but woke nobody: the task has used its ${GROUP_WAKE_BUDGET} automatic wake-ups of the group since the user last wrote.`,
+        };
       }
       const wokeNames = woke.map((id) => agents.get(id)?.name ?? id);
-      return woke.length === 0
-        ? ""
-        : ` It woke ${wokeNames.join(", ")} in the group, who will answer there.`;
+      return {
+        createdAt: message.createdAt,
+        note:
+          woke.length === 0
+            ? ""
+            : ` It woke ${wokeNames.join(", ")} in the group, who will answer there.`,
+      };
     } catch (error) {
+      if (event === "task_question") throw error;
       // A conversation that is gone is not the run's to mourn; the summary is on the task.
       this.#deps.warn(
         `[eta] task ${task.id} could not post its result: ${messageOf(error)}`,
       );
-      return "";
+      return { note: "" };
     }
   }
 
@@ -2676,7 +2780,7 @@ export class TaskRunner implements TaskRuns {
       `## Where you work\n\n${workingIn(cwd, branch, elsewhere)}`,
       REVIEW_EVIDENCE,
       delivering(branch, elsewhere, false),
-      `## Reporting\n\n- comment_task posts a progress note or a question on the task. Your own comment wakes nobody; @mention another agent (@Name) to ask it something, and its answer comes back to you here.\n- When the work is done and delivered, or you cannot go on without the user, call finish_task with a summary: what you did, where the result is, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n- The user may comment on the task while you work; their comments reach you as messages, and a comment left once this run has ended wakes another one, in this session. Other agents mentioned on the task answer in its thread; their answers reach you while you work, or wake you again when they ask for more.\n- get_task shows the whole task with its timeline.`,
+      `## Reporting\n\n- Execution details and artifacts stay on the task; the linked group is for decisions and acceptance. Do not write a bare @Name in task comments expecting to reach the group: task comments only wake an agent in the task's own thread (without the group's history). Use \`ask_group\` to ask members in the linked group mid-task (and \`wait_external\` with \`condition: { kind: "reply" }\` if you want to wait for their reply).\n- comment_task posts a progress note or a question on the task. Your own comment wakes nobody; @mention another agent (@Name) to ask it something in the task's thread, and its answer comes back to you here.\n- When the work is done and delivered, or you cannot go on without the user, call finish_task with a summary: what you did, where the result is, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n- The user may comment on the task while you work; their comments reach you as messages, and a comment left once this run has ended wakes another one, in this session. Other agents mentioned on the task answer in its thread; their answers reach you while you work, or wake you again when they ask for more.\n- get_task shows the whole task with its timeline.`,
     ]
       .filter((part) => part !== undefined)
       .join("\n\n");
@@ -2713,7 +2817,7 @@ export class TaskRunner implements TaskRuns {
       `## Where you work\n\n${workingIn(cwd, branch, elsewhere)}`,
       REVIEW_EVIDENCE,
       delivering(branch, elsewhere, true),
-      `## Reporting\n\n- comment_task posts a progress note or a question on the task. Your own comment wakes nobody; @mention another agent (@Name) to ask it something, and its answer comes back to you here.\n- When this round is done and delivered, or you cannot go on without the user, call finish_task with a summary: what you did, where the result is, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.`,
+      `## Reporting\n\n- Execution details and artifacts stay on the task; the linked group is for decisions and acceptance. Do not write a bare @Name in task comments expecting to reach the group; use \`ask_group\` to reach members in the linked group.\n- comment_task posts a progress note or a question on the task. Your own comment wakes nobody; @mention another agent (@Name) to ask it something in the task's thread, and its answer comes back to you here.\n- When this round is done and delivered, or you cannot go on without the user, call finish_task with a summary: what you did, where the result is, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.`,
       hasWords
         ? "What was said on the task is below."
         : "Nothing was left for you to read below it: open get_task, and answer what its timeline last asked of the task.",

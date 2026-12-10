@@ -911,6 +911,7 @@ export function createProduct(options: {
   });
   const later: {
     taskRunner?: TaskRunner;
+    watchScheduler?: WatchScheduler;
     captainSupervisor?: CaptainSupervisor;
     hooks?: Required<SessionHooks>;
     inbox?: Inbox;
@@ -1253,6 +1254,10 @@ export function createProduct(options: {
   // sent it back. Other rows (cards, Captain's, reviews) are not. A held message gets here when a
   // lane takes it, not when it is written.
   const userSaid = async (message: MessageView): Promise<void> => {
+    later.watchScheduler?.ingestEvent({
+      kind: "group_message",
+      conversationId: message.conversationId,
+    });
     const channels = made.channels;
     const target = channelTargetOf(message.conversationId);
     if (channels === undefined || target === undefined) return;
@@ -1315,6 +1320,10 @@ export function createProduct(options: {
         typing.get(run.replyId)?.();
         typing.delete(run.replyId);
         if (run.status !== "done") return;
+        later.watchScheduler?.ingestEvent({
+          kind: "group_message",
+          conversationId: run.conversationId,
+        });
         made.captain?.replyEnded(run.replyId);
         return sayToChannels(run);
       },
@@ -1428,6 +1437,7 @@ export function createProduct(options: {
     ended: (ending) => later.taskRunner?.wakeFromWatch(ending),
     warn,
   });
+  later.watchScheduler = watchScheduler;
   const taskRunner = new TaskRunner({
     watches: {
       store: watchStore,
