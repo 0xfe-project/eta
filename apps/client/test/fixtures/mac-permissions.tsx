@@ -50,10 +50,7 @@ function Fixture() {
           </View>
         )}
       </Each>
-      <Press
-        label="Check again"
-        onPress={() => void permissions.check({ readFolders: true })}
-      />
+      <Press label="Check again" onPress={() => void permissions.check()} />
       <Press
         label="Read a project in Documents"
         onPress={() =>

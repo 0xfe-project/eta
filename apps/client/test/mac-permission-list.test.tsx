@@ -2,9 +2,9 @@ import type { NotificationPermission } from "nsh";
 import type { OpenOptions } from "nsh/test";
 import { expect, open, test } from "nsh/test";
 
-// Settings › Permissions on the macOS desktop app: each permission, what needs it and what macOS
-// says of it. Checking never raises a system prompt; a permission turned down points to its page
-// of System Settings.
+// Settings › Permissions (Notifications elsewhere) on the macOS desktop app: each permission,
+// what needs it and what macOS says of it. Checking never raises a system prompt; a permission
+// turned down points to its page of System Settings and the way from there to its switch.
 
 const FIXTURE = "./fixtures/permission-settings.tsx";
 const seenDocuments = {
@@ -52,7 +52,7 @@ async function permissionsPage(
 
 test("each permission says in one line what needs it, and what macOS says of it, without a prompt", async () => {
   const { app, mac } = await permissionsPage("default");
-  await app.waitFor("text:Not asked yet");
+  await app.waitFor("text:Not allowed");
   expect(app.shows("text:Tells you when a question is waiting.")).toBe(true);
   expect(app.shows("text:Lets agents work on projects on your Desktop.")).toBe(
     true,
@@ -61,38 +61,47 @@ test("each permission says in one line what needs it, and what macOS says of it,
     true,
   );
   expect(app.shows("text:Connects to hosts on your local network.")).toBe(true);
-  expect(app.shows("text:Not asked yet >> nth=3")).toBe(true);
+  expect(app.count("text:Not allowed")).toBe(4);
   expect(mac.prompts).toBe(0);
 });
 
-test("Request raises macOS's prompt only when pressed, and shows its answer", async () => {
+test("Allow raises macOS's prompt only when pressed, and shows its answer", async () => {
   const { app, mac } = await permissionsPage("default");
-  await app.waitFor("label:Request Notifications");
+  await app.waitFor("label:Allow Notifications");
   expect(mac.prompts).toBe(0);
   mac.notifications = "granted";
-  await app.press("label:Request Notifications");
+  await app.press("label:Allow Notifications");
   await app.waitFor("text:Allowed");
   expect(mac.prompts).toBe(1);
-  expect(app.shows("label:Request Notifications")).toBe(false);
+  expect(app.shows("label:Allow Notifications")).toBe(false);
 });
 
-test("a permission turned down has a System Settings button, one not used yet has none", async () => {
+test("a permission turned down says Denied, with its page of System Settings and the way to its switch; one not used yet has neither", async () => {
   const { app } = await permissionsPage("denied");
-  await app.waitFor("text:Not allowed");
+  await app.waitFor("text:Denied");
+  expect(
+    app.shows(
+      "text:In System Settings: Notifications › Eta › turn on Allow notifications",
+    ),
+  ).toBe(true);
+  expect(app.shows("text:Open Notifications")).toBe(true);
   await app.press("label:Open Notifications in System Settings");
   expect(app.openedUrls()).toEqual([
     "x-apple.systempreferences:com.apple.preference.notifications",
   ]);
   expect(app.shows("label:Open Desktop folder in System Settings")).toBe(false);
+  expect(
+    app.texts().some((text) => text.includes("turn on Desktop Folder")),
+  ).toBe(false);
 });
 
-test("the local network, which macOS never reports, reads Unknown with System Settings", async () => {
+test("the local network, which macOS does not report, says only what needs it", async () => {
   const { app } = await permissionsPage("granted");
-  await app.waitFor("text:Unknown");
-  await app.press("label:Open Local network in System Settings");
-  expect(app.openedUrls()).toEqual([
-    "x-apple.systempreferences:com.apple.preference.security",
-  ]);
+  await app.waitFor("text:Connects to hosts on your local network.");
+  expect(app.shows("label:Open Local network in System Settings")).toBe(false);
+  expect(
+    app.texts().some((text) => text.includes("Local Network › turn on Eta")),
+  ).toBe(false);
 });
 
 test("a build macOS reports nothing to says so in one row, with Privacy & Security", async () => {
@@ -101,7 +110,6 @@ test("a build macOS reports nothing to says so in one row, with Privacy & Securi
     "text:macOS doesn't report permissions to this build. Check them in System Settings.",
   );
   expect(app.shows("text:Desktop folder")).toBe(false);
-  expect(app.shows("label:Check again")).toBe(false);
   await app.press("role:button[System Settings]");
   expect(app.openedUrls()).toEqual([
     "x-apple.systempreferences:com.apple.preference.security",
@@ -116,10 +124,10 @@ test("a folder Eta has read shows what it saw", async () => {
   );
 });
 
-test("Request on a folder shows macOS's answer, with System Settings when it refused", async () => {
+test("Allow on a folder shows macOS's answer, with System Settings when it refused", async () => {
   const { app, mac } = await permissionsPage("granted");
   mac.refused.add(`\${homeDir}/Desktop`);
-  await app.press("label:Request Desktop folder");
+  await app.press("label:Allow Desktop folder");
   await app.press("label:Open Desktop folder in System Settings");
   expect(app.openedUrls()).toEqual([
     "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
@@ -133,7 +141,32 @@ test("System Settings that does not open says so", async () => {
   await app.waitFor("text:System Settings didn't open");
 });
 
-test("Settings on another platform has no Permissions", async () => {
+test("the page has the notification switch above the permissions, and no second button to allow notifications", async () => {
+  const { app } = await permissionsPage("default");
+  expect(app.shows("label:System notifications")).toBe(true);
+  expect(app.shows("label:Permissions")).toBe(true);
+  expect(app.shows("label:Allow notifications")).toBe(false);
+});
+
+test("turning on the notification switch asks macOS once, and the Notifications row shows its answer", async () => {
+  const { app, mac } = await permissionsPage("default");
+  await app.waitFor("label:Allow Notifications");
+  mac.notifications = "granted";
+  await app.press("label:System notifications");
+  await app.waitUntil(() => !app.shows("label:Allow Notifications"));
+  expect(mac.prompts).toBe(1);
+});
+
+test("a no to Allow on the Notifications row shows under the notification switch", async () => {
+  const { app, mac } = await permissionsPage("default");
+  mac.notifications = "denied";
+  await app.press("label:Allow Notifications");
+  await app.waitFor(
+    "text:The system will not show notifications. Allow them in the system's settings.",
+  );
+});
+
+test("Settings on another platform has Notifications without the permissions", async () => {
   const app = await open(FIXTURE, {
     width: 768,
     height: 640,
@@ -142,4 +175,5 @@ test("Settings on another platform has no Permissions", async () => {
   });
   await app.waitFor("label:Notifications");
   expect(app.shows("label:Permissions")).toBe(false);
+  expect(app.shows("text:macOS permissions")).toBe(false);
 });
