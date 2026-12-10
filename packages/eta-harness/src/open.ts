@@ -789,6 +789,9 @@ export async function openSession(
               ...options.platform,
               agentsFile,
               realm: esm !== undefined,
+              // Read when the prompt is composed, so the host's tools (registered after
+              // assembly) are counted: the artifact paragraph follows `publish_artifact`.
+              tools: kernel.config.read("activeToolNames"),
               ...(options.esm?.mcp === undefined
                 ? {}
                 : {

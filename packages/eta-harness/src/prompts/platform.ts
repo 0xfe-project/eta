@@ -22,6 +22,11 @@ export interface PlatformPromptInfo {
   realm?: boolean;
   /** Configured MCP server names, for the realm MCP prompt section. When absent or empty, the section is omitted. */
   mcpServers?: readonly string[];
+  /**
+   * The tools the model is given in this session, by name. The paragraph on artifacts is only
+   * written when `publish_artifact` is among them; absent means none.
+   */
+  tools?: readonly string[];
 }
 
 /** What a session on an external runtime is told about the app; see `renderRuntimePlatformBlock`. */
@@ -51,6 +56,29 @@ const BOARD_TASK =
 /** The rule that sends work to the board. `steps` is whether this session has a step list too. */
 const draftRule = (steps: boolean): string =>
   `Work that changes files, runs a build or tests, needs the user to accept a result, or takes more than a couple of tool rounds is not chat work${steps ? ", and it is not a step either" : ""}. Propose it with \`draft_task\` and let the user confirm it. \`create_task\` is not a shortcut around that${steps ? ", and neither is a step list" : ""}: draft first, then create.`;
+
+/**
+ * How eta expects artifacts to be used: the report goes in the artifact, the decision stays in
+ * the reply. Written only for a session that has `publish_artifact`; the task line only for one
+ * that has `finish_task`. The end of `publish_artifact`'s own description says the same, in short:
+ * a runtime that loads tool descriptions on demand rarely sees that one, so this is the one that
+ * carries the rule.
+ */
+function artifactLines(tools: readonly string[]): string[] {
+  if (!tools.includes("publish_artifact")) return [];
+  return [
+    "Artifacts are how you report:",
+    "- Anything long goes in an artifact with `publish_artifact`, not in the chat: a report, a review, an investigation, a comparison, a table, screenshots, a design. The chat is a narrow column, and a long reply buries what matters.",
+    "- Anything that needs the user's decision or answer is also in the reply itself: each open question, its options and your recommendation. The user must be able to decide without opening the artifact; making them open artifacts to find what is being asked is exactly what to avoid.",
+    "- The reply that goes with an artifact: one line on what the artifact is, then the decisions or questions, then only what the artifact does not carry (what failed, what to watch). Do not repeat the artifact's content.",
+    "- A revision is a new version of the same artifact: publish again with its `artifactId`, never a second artifact.",
+    ...(tools.includes("finish_task")
+      ? [
+          "- On a task the same holds: the report is an artifact on the task, and the `finish_task` summary carries the decisions.",
+        ]
+      : []),
+  ];
+}
 
 /**
  * The platform briefing (verbatim port of eta-agent's
@@ -134,6 +162,8 @@ export function renderPlatformBlock(info: PlatformPromptInfo): string {
   lines.push(
     "Loops and schedules run in the app rather than in a shell you hold open: a loop you created fires on its own clock and returns to this session as an injected message, so a run ending is not the loop ending.",
   );
+  const artifacts = artifactLines(info.tools ?? []);
+  if (artifacts.length > 0) lines.push("", ...artifacts);
   if (info.realm === true) lines.push("", ...realmLines(info.mcpServers ?? []));
   lines.push("</platform>");
   return lines.join("\n");
@@ -170,7 +200,9 @@ export function renderRuntimePlatformBlock(
           `- ${BOARD_TASK} This session is one of those: do what it was given here, and report on the task. It needs no draft.`,
         ]
       : [];
-  if (paths.length === 0 && board.length === 0) return "";
+  const artifacts = artifactLines(info.tools);
+  if (paths.length === 0 && board.length === 0 && artifacts.length === 0)
+    return "";
   return [
     "<platform>",
     "eta is the app running this session, on top of your runtime.",
@@ -178,6 +210,7 @@ export function renderRuntimePlatformBlock(
       ? []
       : ["", "Its own files are readable:", "", ...paths]),
     ...(board.length === 0 ? [] : ["", ...board]),
+    ...(artifacts.length === 0 ? [] : ["", ...artifacts]),
     "</platform>",
   ].join("\n");
 }
