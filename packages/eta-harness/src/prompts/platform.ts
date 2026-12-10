@@ -23,8 +23,9 @@ export interface PlatformPromptInfo {
   /** Configured MCP server names, for the realm MCP prompt section. When absent or empty, the section is omitted. */
   mcpServers?: readonly string[];
   /**
-   * The tools the model is given in this session, by name. The paragraph on artifacts is only
-   * written when `publish_artifact` is among them; absent means none.
+   * The tools the model is given in this session, by name. The paragraphs on artifacts and
+   * `wait_external` are only written when `publish_artifact` / `wait_external` are among them;
+   * absent means none.
    */
   tools?: readonly string[];
 }
@@ -81,6 +82,22 @@ function artifactLines(tools: readonly string[]): string[] {
           "- On a task the same holds: the report is an artifact on the task, and the `finish_task` summary carries the decisions.",
         ]
       : []),
+  ];
+}
+
+/**
+ * How eta expects a task session to wait on external state: release the active slot via
+ * `wait_external` instead of polling in a shell or holding a runtime timer. Written only when
+ * `wait_external` is among the session's tools; external runtimes that lazy-load MCP tool
+ * schemas never see `waitExternalDescription()` unless they open it, so this carries the rule.
+ */
+function waitExternalLines(tools: readonly string[]): string[] {
+  if (!tools.includes("wait_external")) return [];
+  return [
+    "Waiting on external state (`wait_external`):",
+    "- When waiting on anything outside the task — a PR's CI checks, a deploy, an external API/service state, or a board/group `reply`, `task_status`, or `subtasks_done` event — call `wait_external` (possibly prefixed like `mcp__eta__wait_external`; inspect its schema if lazy-loaded) to release your active slot. The host watches/polls for you and wakes this same session and workspace when it settles.",
+    "- Do NOT hold a slot with `gh run watch`, `gh pr checks --watch`, `sleep`, shell polling loops, or runtime-local `schedule`/timer tools for external waits.",
+    "- Pass `summary` (one-line description of what you wait for) and `watch` (`declarative` poll, `esm`, or `event` mode — check the tool schema for exact fields), then end your turn without calling `finish_task`; the task stays `in_progress` and wakes automatically. Background shell work you started yourself (e.g., a build or test run) is not an external wait: end your turn and the runtime wakes you when it finishes.",
   ];
 }
 
@@ -171,6 +188,8 @@ export function renderPlatformBlock(info: PlatformPromptInfo): string {
   );
   const artifacts = artifactLines(info.tools ?? []);
   if (artifacts.length > 0) lines.push("", ...artifacts);
+  const waitExternal = waitExternalLines(info.tools ?? []);
+  if (waitExternal.length > 0) lines.push("", ...waitExternal);
   if (info.realm === true) lines.push("", ...realmLines(info.mcpServers ?? []));
   lines.push("</platform>");
   return lines.join("\n");
@@ -209,6 +228,7 @@ export function renderRuntimePlatformBlock(
         ]
       : [];
   const artifacts = artifactLines(info.tools);
+  const waitExternal = waitExternalLines(info.tools);
   const memory =
     info.memoryPaused === true
       ? [
@@ -224,6 +244,7 @@ export function renderRuntimePlatformBlock(
     paths.length === 0 &&
     board.length === 0 &&
     artifacts.length === 0 &&
+    waitExternal.length === 0 &&
     memory.length === 0
   )
     return "";
@@ -235,6 +256,7 @@ export function renderRuntimePlatformBlock(
       : ["", "Its own files are readable:", "", ...paths]),
     ...(board.length === 0 ? [] : ["", ...board]),
     ...(artifacts.length === 0 ? [] : ["", ...artifacts]),
+    ...(waitExternal.length === 0 ? [] : ["", ...waitExternal]),
     ...(memory.length === 0 ? [] : ["", ...memory]),
     "</platform>",
   ].join("\n");
