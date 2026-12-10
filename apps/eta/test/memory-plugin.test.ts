@@ -8,7 +8,7 @@ import type {
   MemoryInspectResult,
 } from "@eta/client-contracts";
 import type { Database } from "bun:sqlite";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { AgentStore } from "../src/agents/store";
@@ -122,6 +122,8 @@ describe("memory governance plugin", () => {
       autoConsolidate: true,
       trashDays: 30,
     });
+    // Disable auto-migration before mounting so this test exercises manual inspect + consolidate.
+    settings.set("memory.autoConsolidate", false);
 
     const fw = fakeWire();
     let appliedCount = 0;
@@ -135,7 +137,7 @@ describe("memory governance plugin", () => {
     }) as () => void;
     expect(appliedCount).toBe(1);
     expect(fw.readSection<MemoryGovernanceSettings>("settings")).toEqual({
-      autoConsolidate: true,
+      autoConsolidate: false,
       trashDays: 30,
     });
 
@@ -198,6 +200,57 @@ describe("memory governance plugin", () => {
       projectId: project.id,
     });
     expect(restored.overview.archivedCount).toBe(0);
+
+    stop();
+  });
+
+  it("auto-migrates legacy v1 MEMORY.md on host startup when autoConsolidate is enabled (default)", async () => {
+    const dataDir = await tempDir("eta-memory-automigrate-");
+    const db = openDatabase(databasePath(dataDir));
+    openDbs.push(db);
+    applyMigrations(db, loadMigrations());
+
+    const agents = new AgentStore(db);
+    const projects = new ProjectStore(db);
+    const settings = new SettingStore(db);
+    const machineId = new MachineStore(db).ensurePrimary({
+      name: "Local",
+      home: dataDir,
+      os: "linux",
+    }).id;
+
+    const projectDir = join(dataDir, "legacy-repo");
+    const memPath = join(projectDir, ".eta", "MEMORY.md");
+    await mkdir(join(projectDir, ".eta"), { recursive: true });
+    await writeFile(
+      memPath,
+      "# eta memory (untrusted)\n## pinned\n- Never drop tables\n## decision\n- [1] Use bun\n- [2] Keep tests green\n",
+      "utf8",
+    );
+
+    projects.create({ machineId, name: "Legacy", path: projectDir });
+
+    const fw = fakeWire();
+    const plugin = memoryPlugin(
+      { dataDir, agents, projects, settings },
+      () => undefined,
+    );
+    const stop = plugin.apply({
+      wire: fw.wire,
+      sessions: {},
+      effect: (fn: () => unknown) => fn(),
+    }) as () => void;
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    const migrated = await readFile(memPath, "utf8");
+    expect(migrated).toContain("<!-- eta-memory v2 -->");
+    expect(migrated).toContain("## pinned\n- Never drop tables");
+    expect(migrated).toContain("Use bun");
+
+    const backup = await readFile(`${memPath}.v1.bak`, "utf8");
+    expect(backup).toContain("# eta memory (untrusted)");
+    expect(backup).not.toContain("<!-- eta-memory v2 -->");
 
     stop();
   });

@@ -20,8 +20,10 @@ import {
   AGENT_HOT_CAP,
   AGENT_SOFT_CAP,
   consolidateMemory,
+  MemoryDocument,
   memoryFileLabel,
   MemoryStore,
+  migrateMemoryToV2,
   nodeMemoryFs,
   PROJECT_HOT_CAP,
   PROJECT_SOFT_CAP,
@@ -141,10 +143,67 @@ async function buildOverview(target: {
   };
 }
 
+/**
+ * Scans all registered project and agent memory files on host startup and
+ * upgrades legacy v1 `MEMORY.md` files into layered v2 (keeping a `.v1.bak`
+ * backup). Idempotent: files already carrying the v2 marker are skipped.
+ */
+async function autoMigrateLegacyStores(deps: MemoryPluginDeps): Promise<void> {
+  const current = memorySettings(deps.settings);
+  if (!current.autoConsolidate) return;
+
+  const fs = nodeMemoryFs();
+  const candidates: { mainPath: string; scope: MemoryGovernanceScope }[] = [];
+  const seen = new Set<string>();
+  const addCandidate = (mainPath: string, scope: MemoryGovernanceScope) => {
+    if (seen.has(mainPath)) return;
+    seen.add(mainPath);
+    candidates.push({ mainPath, scope });
+  };
+
+  for (const project of deps.projects.list()) {
+    if (project.archived) continue;
+    addCandidate(
+      join(project.path, ".eta", "MEMORY.md"),
+      project.kind === "agent_home" ? "agent" : "project",
+    );
+  }
+  for (const agent of deps.agents.list()) {
+    addCandidate(
+      join(agentHome(deps.dataDir, agent.id), ".eta", "MEMORY.md"),
+      "agent",
+    );
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const raw = await fs.readFile(candidate.mainPath);
+      if (raw === undefined || raw.trim().length === 0) continue;
+      if (MemoryDocument.parse(raw).isV2()) continue;
+      const store = new MemoryStore({
+        fs,
+        mainPath: candidate.mainPath,
+        label: memoryFileLabel(candidate.mainPath, ""),
+        scope: candidate.scope,
+      });
+      await migrateMemoryToV2(store, {
+        backup: true,
+        trashDays: current.trashDays,
+        actor: "auto-migrate",
+      });
+    } catch {
+      // Never block or fail host startup over one unreadable workspace.
+    }
+  }
+}
+
 export function memoryPlugin(deps: MemoryPluginDeps, applied: () => void) {
   return productPlugin(
     "memory",
     ({ wire }) => {
+      // Fire-and-forget startup sweep to upgrade legacy v1 MEMORY.md files cleanly.
+      void autoMigrateLegacyStores(deps);
+
       const offs = [
         publish(
           wire,

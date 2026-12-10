@@ -31,12 +31,16 @@ import type { ConsolidateResult } from "./memory-consolidate";
 import type { HarnessTool } from "./tools/tool";
 import { value } from "@eta/core/storage";
 import {
+  AGENT_SOFT_CAP,
   buildMemorySnapshot,
   diffMemorySnapshots,
   extractMemoryAtRunEnd,
   MemoryCache,
+  PROJECT_SOFT_CAP,
 } from "./memory";
 import { consolidateMemory } from "./memory-consolidate";
+import { MemoryDocument } from "./memory-document";
+import { migrateMemoryToV2 } from "./memory-legacy";
 import { DEFAULT_TRASH_DAYS, MemoryStore } from "./memory-store";
 import { createMemoryTools } from "./tools/memory";
 
@@ -263,7 +267,7 @@ export class SessionMemoryController {
         ? frozenSnapshot
         : deserializeBaseline(config.resumedBaseline);
 
-    return new SessionMemoryController({
+    const controller = new SessionMemoryController({
       config,
       projectCache,
       agentCache,
@@ -274,6 +278,14 @@ export class SessionMemoryController {
       frozenSnapshot,
       lastObserved,
     });
+
+    // When a newly opened session encounters an already-overflowing hot file
+    // (legacy v1 or oversized v2), schedule a background migration/consolidation
+    // immediately so the workspace heals on first open without blocking startup.
+    if (controller.#autoConsolidateEnabled()) {
+      void controller.#checkInitialOverflow();
+    }
+    return controller;
   }
 
   /** Frozen `<memory>` text for the stable system-prompt prefix. */
@@ -431,19 +443,45 @@ export class SessionMemoryController {
     return typeof opt === "function" ? opt() : opt;
   }
 
+  async #checkInitialOverflow(): Promise<void> {
+    const projectRaw = await this.projectStore.fs.readFile(
+      this.projectStore.mainPath,
+    );
+    if (projectRaw !== undefined && projectRaw.length > PROJECT_SOFT_CAP) {
+      this.#maybeAutoConsolidate("project");
+    }
+    if (this.agentStore !== undefined) {
+      const agentRaw = await this.agentStore.fs.readFile(
+        this.agentStore.mainPath,
+      );
+      if (agentRaw !== undefined && agentRaw.length > AGENT_SOFT_CAP) {
+        this.#maybeAutoConsolidate("agent");
+      }
+    }
+  }
+
   #maybeAutoConsolidate(scope: MemoryScope): void {
     if (!this.#autoConsolidateEnabled()) return;
     if (this.#consolidating.has(scope)) return;
     const store = scope === "agent" ? this.agentStore : this.projectStore;
     if (store === undefined) return;
     this.#consolidating.add(scope);
-    void consolidateMemory(store, {
-      trashDays: this.#trashDays(),
-      actor: "auto-consolidate",
-    })
-      .then((result) => {
-        if (result.ran) this.#config.onConsolidate?.(scope, result);
-      })
+    void (async () => {
+      const raw = (await store.fs.readFile(store.mainPath)) ?? "";
+      const isLegacy =
+        raw.trim().length > 0 && !MemoryDocument.parse(raw).isV2();
+      const result = isLegacy
+        ? await migrateMemoryToV2(store, {
+            backup: true,
+            trashDays: this.#trashDays(),
+            actor: "auto-migrate",
+          })
+        : await consolidateMemory(store, {
+            trashDays: this.#trashDays(),
+            actor: "auto-consolidate",
+          });
+      if (result.ran) this.#config.onConsolidate?.(scope, result);
+    })()
       .catch(() => undefined)
       .finally(() => {
         this.#consolidating.delete(scope);
