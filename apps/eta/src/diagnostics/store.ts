@@ -26,7 +26,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { LOG_LEVELS } from "@eta/client-contracts";
 import { Database } from "bun:sqlite";
-import { scrub } from "./scrub";
+import { scrub, scrubberOf } from "./scrub";
 
 export const KEEP_DAYS = 14;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -529,7 +529,12 @@ export class DiagnosticsStore {
           traceId: row.trace_id,
           agentId: typeof agentId === "string" ? agentId : null,
           title: typeof title === "string" && title !== "" ? title : null,
-          sessionId: String(attributes["gen_ai.conversation.id"] ?? ""),
+          // Runs written before the attribute was `session.id` have it under the older name.
+          sessionId: String(
+            attributes["session.id"] ??
+              attributes["gen_ai.conversation.id"] ??
+              "",
+          ),
           startedAt,
           endedAt,
           status:
@@ -661,6 +666,11 @@ export class DiagnosticsStore {
   /** `text` without the credentials the host knows, or that look like one: for text kept elsewhere. */
   scrub(text: string): string {
     return scrub(text, this.#secrets());
+  }
+
+  /** `scrub` for many texts at once: the secrets are read once, as they are now. */
+  scrubber(): (text: string) => string {
+    return scrubberOf(this.#secrets());
   }
 
   /** When this run began writing here, and how the one before ended (`begin`). */

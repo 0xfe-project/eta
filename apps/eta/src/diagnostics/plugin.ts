@@ -6,20 +6,31 @@
  * page that shows them knows when to read again.
  */
 import type {
+  DataSpace,
   DiagnosticsSettings,
   DiagnosticsStatus,
   ExportSettings,
   LogEntry,
   LogQuery,
 } from "@eta/client-contracts";
+import type { CallFrame } from "@eta/client-wire-proto";
 import type { Exporter } from "./exporter";
 import type { DiagnosticsStore } from "./store";
+import { Buffer } from "node:buffer";
 import { LOG_LEVELS } from "@eta/client-contracts";
+import { spaceOf } from "../data-plugin";
 import { Args, productPlugin, publish } from "../wire";
-import { diagnosticBundle } from "./bundle";
+import {
+  bundleChoiceOf,
+  BundlePieces,
+  bundleSessions,
+  diagnosticBundle,
+} from "./bundle";
 import { KEEP_DAYS } from "./store";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** How long a bundle reuses the data directory's space: measuring walks the whole directory. */
+const SPACE_REUSE_MS = 60 * 1000;
 const MAX_SEARCH = 200;
 /** How much of each a report holds. */
 const REPORT_LIFECYCLE = 30;
@@ -125,6 +136,38 @@ export function diagnosticsPlugin(
   return productPlugin(
     "diagnostics",
     ({ wire }) => {
+      // Reused while the user picks what goes in: each choice they change makes a bundle again.
+      const pieces = new BundlePieces();
+      let space: { at: number; measured: Promise<DataSpace> } | undefined;
+      const recentSpace = (): Promise<DataSpace> => {
+        if (space === undefined || Date.now() - space.at > SPACE_REUSE_MS) {
+          const measured = spaceOf(deps.dataDir);
+          space = { at: Date.now(), measured };
+          measured.catch(() => {
+            if (space?.measured === measured) space = undefined;
+          });
+        }
+        return space.measured;
+      };
+      const bundleFor = (call: CallFrame) => {
+        const args = new Args(call);
+        return diagnosticBundle({
+          dataDir: deps.dataDir,
+          store,
+          about: deps.about(),
+          space: recentSpace,
+          pieces,
+          choice: bundleChoiceOf(
+            {
+              parts: args.optionalStrings("parts"),
+              since: args.optionalInteger("since"),
+              sessions: args.optionalStrings("sessions"),
+              redactions: args.optionalStrings("redactions"),
+            },
+            deps.dataDir,
+          ),
+        });
+      };
       const offs = [
         // Paced: a burst of entries is a bounded number of frames.
         store.onChange(() => wire.push("diagnostics")),
@@ -167,12 +210,19 @@ export function diagnosticsPlugin(
         wire.handle("diagnostics", "report", () => ({
           result: { text: reportOf(deps) },
         })),
-        wire.handle("diagnostics", "bundle", async () => ({
-          result: await diagnosticBundle({
-            dataDir: deps.dataDir,
+        wire.handle("diagnostics", "bundle", async (call) => ({
+          result: await bundleFor(call),
+        })),
+        // The size alone, while the user picks: the text is asked for to be shown or saved.
+        wire.handle("diagnostics", "bundleSize", async (call) => ({
+          result: { bytes: Buffer.byteLength((await bundleFor(call)).text) },
+        })),
+        wire.handle("diagnostics", "bundleSessions", (call) => ({
+          result: bundleSessions(
             store,
-            about: deps.about(),
-          }),
+            deps.dataDir,
+            new Args(call).integer("since"),
+          ),
         })),
         wire.handle("diagnostics", "clear", () => {
           store.clear();

@@ -163,7 +163,7 @@ describe.skipIf(process.platform === "win32")("the next start", () => {
     store.runStarted({
       traceId: "0af7651916cd43dd8448eb211c80319c",
       startedAt: Date.UTC(2026, 10, 29, 11, 21),
-      attributes: { agent: "a1", session: "s1" },
+      attributes: { "gen_ai.agent.id": "a1", "session.id": "s1" },
     });
     store.close();
     await end(await startMain(home), "SIGTERM");
@@ -176,7 +176,7 @@ describe.skipIf(process.platform === "win32")("the next start", () => {
         level: "warn",
         source: "run",
         traceId: "0af7651916cd43dd8448eb211c80319c",
-        attributes: { agent: "a1", session: "s1" },
+        attributes: { "gen_ai.agent.id": "a1", "session.id": "s1" },
       },
     ]);
     expect(left[0]!.message).toContain("2026-11-29T11:21:00.000Z");
