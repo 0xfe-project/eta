@@ -67,7 +67,7 @@ export function TaskStepsBlock(props: { taskId: string }) {
                     <View
                       role="button"
                       accessibilityLabel={`${toggleLabel()} · ${content()}`}
-                      expanded={expanded()}
+                      accessibilityState={{ expanded: expanded() }}
                       onPress={() => expanded.set(!expanded())}
                       style={{
                         marginLeft: icon.sm + space[8],
