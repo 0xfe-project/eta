@@ -1,0 +1,324 @@
+import type {
+  AcpMachineList,
+  BoardTaskView,
+  ChannelView,
+  DiagnosticsStatus,
+  MachineView,
+  McpServerView,
+  ProvidersView,
+} from "@eta/client-contracts";
+import type { HostAddress } from "../../../services/host";
+import type {
+  ChatWidth,
+  Theme,
+  UiVersion,
+} from "../../../shared/appearance-types";
+import type { Flavor, PaletteId } from "../../../shared/palettes";
+import type { SettingsSectionId } from "../../../shared/settings-sections";
+import type { SettingsBadge } from "./settings-nav";
+import { effect, signal, View } from "nsh";
+import { useSavedHosts } from "../../../app/saved-hosts";
+import { useText } from "../../../i18n";
+import { follow, useHost } from "../../../services/host";
+import { needsAttention } from "../../../shared/channel-model";
+import { findSettingsSection } from "../../../shared/settings-sections";
+import { colors, grow, row } from "../../../shared/theme";
+import { space, weight } from "../../../shared/tokens";
+import { NextScroll, NextText } from "../../ui";
+import { AgentsSection } from "./crud-agents";
+import { ChannelsSection } from "./crud-channels";
+import { ExternalAgentsSection } from "./crud-external-agents";
+import { HostsSection, MachinesSection } from "./crud-machines-hosts";
+import { McpServersSection } from "./crud-mcp";
+import { ModelServicesSection } from "./crud-models";
+import {
+  AppearanceSection,
+  ArchivedSection,
+  DiagnosticsSection,
+  NetworkSection,
+  NotificationsSection,
+  PermissionsSection,
+  PluginsSettingsSection,
+  RuntimesSection,
+  TasksSection,
+  UpdatesSection,
+} from "./sections-general";
+import { SettingsNav } from "./settings-nav";
+
+// design-value: concept v73 .set-col max-width is 680px, .set-canvas padding is 36px 32px 64px
+const settingsColMaxWidth = 680;
+const settingsCanvasPadTop = 36;
+
+export interface NextSettingsPageProps {
+  initialSection?: SettingsSectionId;
+  theme: Theme;
+  onTheme: (mode: Theme) => void;
+  paletteId: PaletteId;
+  onPalette: (id: PaletteId) => void;
+  flavor: Flavor;
+  onFlavor: (flavor: Flavor) => void;
+  chatWidth: ChatWidth;
+  onChatWidth: (width: ChatWidth) => void;
+  chatRail: boolean;
+  onChatRail: (on: boolean) => void;
+  onFonts: (fonts: { interface: string; mono: string }) => void;
+  uiVersion: UiVersion;
+  onUiVersion: (version: UiVersion) => void;
+  notifications?: {
+    enabled: () => boolean;
+    changeEnabled: (on: boolean) => void;
+  };
+  onConnect: () => void;
+  onSwitchHost?: (address: HostAddress) => void;
+  onNavigatePlugins?: () => void;
+  onBack: () => void;
+}
+
+export function NextSettingsPage(props: NextSettingsPageProps) {
+  const host = useHost();
+  const savedHosts = useSavedHosts();
+  const c = colors();
+  const text = useText();
+
+  const activeSection = signal<SettingsSectionId>(
+    props.initialSection ?? "appearance",
+  );
+  const query = signal("");
+
+  // Follow the same live sections as legacy `useSettingsOverview`.
+  follow(() => "machines");
+  follow(() => "mcp");
+  follow(() => "acp");
+  follow(() => (host.can("diagnostics.logs") ? "diagnostics" : undefined));
+  follow(() => "channels");
+
+  const askedAcp = new Set<string>();
+  effect(() => {
+    if (host.state().status !== "open" || !host.can("acp.refresh")) return;
+    for (const machine of host.list<MachineView>("machines")) {
+      if (machine.kind !== "daemon") continue;
+      if (machine.status !== "online") {
+        askedAcp.delete(machine.id);
+        continue;
+      }
+      if (askedAcp.has(machine.id)) continue;
+      askedAcp.add(machine.id);
+      void host
+        .call("acp", "refresh", { machineId: machine.id }, { silent: true })
+        .catch(() => askedAcp.delete(machine.id));
+    }
+  });
+
+  let checkingUpgrade = false;
+  effect(() => {
+    if (
+      checkingUpgrade ||
+      host.upgradeCheck() ||
+      host.state().status !== "open" ||
+      !host.can("upgrade.check")
+    ) {
+      return;
+    }
+    checkingUpgrade = true;
+    void host.checkUpgrade().catch(() => {
+      checkingUpgrade = false;
+    });
+  });
+
+  const badgeOf = (id: SettingsSectionId): SettingsBadge | undefined => {
+    switch (id) {
+      case "agents":
+        return { text: String(host.people().length) };
+      case "models": {
+        const providers =
+          host.section<ProvidersView>("providers", "config")?.providers ?? [];
+        const broken = providers.filter((p) => !p.models.length).length;
+        return broken
+          ? { text: String(broken), tone: "warning" }
+          : providers.length
+            ? { text: String(providers.length) }
+            : undefined;
+      }
+      case "external": {
+        const acp =
+          host.section<Record<string, AcpMachineList>>("acp", "machines") ?? {};
+        const count = Object.values(acp).reduce(
+          (sum, list) => sum + (list.agents?.length ?? 0),
+          0,
+        );
+        return count ? { text: String(count) } : undefined;
+      }
+      case "mcp": {
+        const servers = host.list<McpServerView>("mcp");
+        const needsLogin = new Set(
+          servers.filter((s) => s.auth === "needs_login").map((s) => s.server),
+        ).size;
+        if (needsLogin) return { text: String(needsLogin), tone: "warning" };
+        const count = new Set(servers.map((s) => s.server)).size;
+        return count ? { text: String(count) } : undefined;
+      }
+      case "channels": {
+        const channels = host.list<ChannelView>("channels");
+        const attn = channels.filter(needsAttention).length;
+        if (attn) return { text: String(attn), tone: "warning" };
+        return channels.length ? { text: String(channels.length) } : undefined;
+      }
+      case "machines": {
+        const online = host
+          .list<MachineView>("machines")
+          .filter((m) => m.status === "online").length;
+        return online ? { text: String(online) } : undefined;
+      }
+      case "network": {
+        const net = host.section<ProvidersView>(
+          "providers",
+          "config",
+        )?.privateNetwork;
+        if (net?.invalid.length)
+          return { text: String(net.invalid.length), tone: "warning" };
+        return net?.allow.length
+          ? { text: String(net.allow.length) }
+          : undefined;
+      }
+      case "archived": {
+        const total =
+          host.conversations().filter((item) => item.archived).length +
+          host.list<BoardTaskView>("tasks", "archived").length;
+        return total ? { text: String(total) } : undefined;
+      }
+      case "hosts":
+        return savedHosts.hosts().length
+          ? { text: String(savedHosts.hosts().length) }
+          : undefined;
+      case "diagnostics": {
+        const errs =
+          host.section<DiagnosticsStatus>("diagnostics", "status")?.errors ?? 0;
+        return errs ? { text: String(errs), tone: "warning" } : undefined;
+      }
+      case "updates": {
+        const check = host.upgradeCheck();
+        return check?.available
+          ? { text: check.latest ?? "new", tone: "warning" }
+          : undefined;
+      }
+      default:
+        return undefined;
+    }
+  };
+
+  const currentMeta = () => findSettingsSection(activeSection());
+
+  return (
+    <View
+      testID="next-settings-page"
+      style={{
+        ...row,
+        ...grow,
+        alignItems: "stretch",
+        backgroundColor: c().canvas,
+      }}
+    >
+      <SettingsNav
+        active={activeSection()}
+        query={query()}
+        onQuery={query.set}
+        onSelect={activeSection.set}
+        onBack={props.onBack}
+        badgeOf={badgeOf}
+      />
+
+      <View style={{ ...grow, backgroundColor: c().canvas }}>
+        <NextScroll style={grow} scrollbar={false}>
+          <View
+            style={{
+              width: "100%",
+              maxWidth: settingsColMaxWidth + space[64],
+              alignSelf: "center",
+              paddingTop: settingsCanvasPadTop,
+              paddingHorizontal: space[32],
+              paddingBottom: space[64],
+              gap: space[24],
+            }}
+          >
+            <View testID="next-settings-title">
+              <NextText variant="display" weight={weight.bold}>
+                {text(currentMeta().message)}
+              </NextText>
+            </View>
+
+            <If when={activeSection() === "appearance"}>
+              <AppearanceSection
+                theme={props.theme}
+                onTheme={props.onTheme}
+                paletteId={props.paletteId}
+                onPalette={props.onPalette}
+                flavor={props.flavor}
+                onFlavor={props.onFlavor}
+                chatWidth={props.chatWidth}
+                onChatWidth={props.onChatWidth}
+                chatRail={props.chatRail}
+                onChatRail={props.onChatRail}
+                onFonts={props.onFonts}
+                uiVersion={props.uiVersion}
+                onUiVersion={props.onUiVersion}
+              />
+            </If>
+            <If when={activeSection() === "agents"}>
+              <AgentsSection />
+            </If>
+            <If when={activeSection() === "models"}>
+              <ModelServicesSection />
+            </If>
+            <If when={activeSection() === "external"}>
+              <ExternalAgentsSection />
+            </If>
+            <If when={activeSection() === "mcp"}>
+              <McpServersSection />
+            </If>
+            <If when={activeSection() === "plugins"}>
+              <PluginsSettingsSection
+                onNavigatePlugins={props.onNavigatePlugins}
+              />
+            </If>
+            <If when={activeSection() === "channels"}>
+              <ChannelsSection />
+            </If>
+            <If when={activeSection() === "tasks"}>
+              <TasksSection />
+            </If>
+            <If when={activeSection() === "machines"}>
+              <MachinesSection />
+            </If>
+            <If when={activeSection() === "runtimes"}>
+              <RuntimesSection />
+            </If>
+            <If when={activeSection() === "network"}>
+              <NetworkSection />
+            </If>
+            <If when={activeSection() === "archived"}>
+              <ArchivedSection />
+            </If>
+            <If when={activeSection() === "notifications"}>
+              <NotificationsSection notifications={props.notifications} />
+            </If>
+            <If when={activeSection() === "permissions"}>
+              <PermissionsSection />
+            </If>
+            <If when={activeSection() === "hosts"}>
+              <HostsSection
+                onConnect={props.onConnect}
+                onSwitchHost={props.onSwitchHost}
+              />
+            </If>
+            <If when={activeSection() === "diagnostics"}>
+              <DiagnosticsSection />
+            </If>
+            <If when={activeSection() === "updates"}>
+              <UpdatesSection />
+            </If>
+          </View>
+        </NextScroll>
+      </View>
+    </View>
+  );
+}

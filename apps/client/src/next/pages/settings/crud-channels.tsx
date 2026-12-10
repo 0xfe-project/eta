@@ -1,0 +1,465 @@
+import type {
+  ChannelLanguage,
+  ChannelPlatform,
+  ChannelResults,
+  ChannelView,
+} from "@eta/client-contracts";
+import type { TargetChoice } from "../../../shared/channel-model";
+import { signal, View } from "nsh";
+import { formatLocale, uiText } from "../../../i18n";
+import { useHost } from "../../../services/host";
+import {
+  addArgs,
+  addProblem,
+  addReady,
+  addSenders,
+  canEnable,
+  channelProblem,
+  choiceOf,
+  editProblem,
+  groupOptions,
+  languageLabel,
+  platformLabel,
+  platforms,
+  startLanguage,
+  statusLabel,
+  statusTone,
+  updateArgs,
+} from "../../../shared/channel-model";
+import { row } from "../../../shared/theme";
+import { space } from "../../../shared/tokens";
+import { Modal } from "../../ui";
+import {
+  SetButton,
+  SetFormField,
+  SetIconButton,
+  SetInput,
+  SetPill,
+  SetRow,
+  SetSection,
+  SetSectionIntro,
+  SetSelect,
+  SetStatusBanner,
+  SetToggle,
+} from "./settings-primitives";
+
+const modalWidth = 520;
+
+export function ChannelsSection() {
+  const host = useHost();
+  const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
+
+  const channels = () => host.list<ChannelView>("channels");
+  const groups = (current?: ChannelView) =>
+    groupOptions(host.conversations(), current?.target);
+
+  const modalOpen = signal(false);
+  const editingId = signal<string | undefined>(undefined);
+  const name = signal("");
+  const platform = signal<ChannelPlatform>("telegram");
+  const language = signal<ChannelLanguage>(startLanguage(formatLocale()));
+  const token = signal("");
+  const targetKey = signal("captain");
+  const sendersText = signal("");
+  const busy = signal(false);
+  const error = signal("");
+
+  const editingChannel = () =>
+    editingId() ? channels().find((ch) => ch.id === editingId()) : undefined;
+
+  function openModal(ch?: ChannelView) {
+    error.set("");
+    if (ch) {
+      editingId.set(ch.id);
+      name.set(ch.name);
+      platform.set(ch.platform);
+      language.set(ch.language);
+      token.set("");
+      const chosen = choiceOf(ch.target);
+      targetKey.set(chosen.kind === "group" ? `group:${chosen.id}` : "captain");
+      sendersText.set(ch.allowedSenders.join(", "));
+    } else {
+      editingId.set(undefined);
+      name.set("");
+      platform.set("telegram");
+      language.set(startLanguage(formatLocale()));
+      token.set("");
+      targetKey.set("captain");
+      sendersText.set("");
+    }
+    modalOpen.set(true);
+  }
+
+  function parseTarget(key: string): TargetChoice {
+    if (key === "new") return { kind: "new" };
+    if (key.startsWith("group:"))
+      return { kind: "group", id: key.slice("group:".length) };
+    return { kind: "captain" };
+  }
+
+  async function saveChannel() {
+    if (busy()) return;
+    const senderCheck = sendersText().trim()
+      ? addSenders([], sendersText(), platform())
+      : { senders: [] as string[] };
+    if (senderCheck.problem) {
+      error.set(uiText(senderCheck.problem));
+      return;
+    }
+    const target = parseTarget(targetKey());
+    const current = editingChannel();
+
+    if (current) {
+      const form = {
+        name: name(),
+        token: token(),
+        senders: senderCheck.senders,
+        target,
+        language: language(),
+      };
+      const prob = editProblem(current, form);
+      if (prob) {
+        error.set(uiText(prob));
+        return;
+      }
+      const args = updateArgs(current, form);
+      if (!args) {
+        modalOpen.set(false);
+        return;
+      }
+      busy.set(true);
+      error.set("");
+      try {
+        await host.call<ChannelResults["update"]>("channels", "update", args);
+        modalOpen.set(false);
+      } catch (cause) {
+        error.set(channelProblem(cause));
+      } finally {
+        busy.set(false);
+      }
+    } else {
+      const form = {
+        platform: platform(),
+        name: name(),
+        token: token(),
+        senders: senderCheck.senders,
+        target,
+        language: language(),
+        enabled: canEnable(senderCheck.senders),
+      };
+      const prob = addProblem(form);
+      if (prob) {
+        error.set(uiText(prob));
+        return;
+      }
+      if (!addReady(form)) {
+        error.set(
+          lang() === "zh"
+            ? "请填写渠道名称与 Bot Token"
+            : "Channel name and Bot Token are required",
+        );
+        return;
+      }
+      busy.set(true);
+      error.set("");
+      try {
+        await host.call<ChannelResults["add"]>(
+          "channels",
+          "add",
+          addArgs(form),
+        );
+        modalOpen.set(false);
+      } catch (cause) {
+        error.set(channelProblem(cause));
+      } finally {
+        busy.set(false);
+      }
+    }
+  }
+
+  async function toggleChannel(ch: ChannelView, enabled: boolean) {
+    if (busy()) return;
+    busy.set(true);
+    try {
+      await host.call<ChannelResults["update"]>("channels", "update", {
+        channelId: ch.id,
+        enabled,
+      });
+    } catch (cause) {
+      error.set(channelProblem(cause));
+    } finally {
+      busy.set(false);
+    }
+  }
+
+  async function deleteChannel(id: string) {
+    if (busy()) return;
+    busy.set(true);
+    try {
+      await host.call("channels", "remove", { channelId: id });
+      if (editingId() === id) modalOpen.set(false);
+    } catch (cause) {
+      error.set(channelProblem(cause));
+    } finally {
+      busy.set(false);
+    }
+  }
+
+  const targetOptions = () => [
+    ...(editingChannel()
+      ? []
+      : [
+          {
+            value: "new",
+            label: uiText("channelTargetNew"),
+          },
+        ]),
+    { value: "captain", label: uiText("channelTargetCaptainOption") },
+    ...groups(editingChannel()).map((g) => ({
+      value: `group:${g.id}`,
+      label: g.name,
+    })),
+  ];
+
+  return (
+    <View testID="next-settings-channels" style={{ gap: space[20] }}>
+      <SetSectionIntro
+        description={
+          lang() === "zh"
+            ? "把群聊与待处理消息桥接到外部 IM 平台（Telegram / 微信 / Discord）"
+            : uiText("channelsHint")
+        }
+        action={
+          <SetButton
+            testID="next-channels-add-btn"
+            label={uiText("channelsAdd")}
+            tone="primary"
+            icon="plus"
+            onPress={() => openModal()}
+          />
+        }
+      />
+
+      <SetSection
+        title={
+          lang() === "zh"
+            ? `已配置的渠道 · ${channels().length}`
+            : `Configured Channels · ${channels().length}`
+        }
+      >
+        <If
+          when={channels().length}
+          else={
+            <SetRow
+              description={
+                lang() === "zh"
+                  ? "暂无已配置的聊天渠道"
+                  : "No chat channels configured yet"
+              }
+            />
+          }
+        >
+          <Each of={channels()} key={(ch) => ch.id}>
+            {(ch, idx) => (
+              <SetRow
+                testID={`next-channel-row-${ch().id}`}
+                divider={idx() > 0}
+                title={ch().name}
+                titleBadge={
+                  <SetPill
+                    label={uiText(statusLabel[ch().status])}
+                    tone={statusTone(ch().status)}
+                  />
+                }
+                description={(() => {
+                  const target = ch().target;
+                  const targetName =
+                    target.kind === "group" ? target.name : "Captain";
+                  const allowText = ch().allowedSenders.length
+                    ? ch().allowedSenders.join(", ")
+                    : lang() === "zh"
+                      ? "未设白名单"
+                      : "No allowlist";
+                  return `${uiText(platformLabel[ch().platform])} · ${targetName} · ${allowText}`;
+                })()}
+                trailing={
+                  <View style={{ ...row, gap: space[8] }}>
+                    <SetToggle
+                      testID={`next-channel-toggle-${ch().id}`}
+                      label={ch().name}
+                      checked={ch().enabled}
+                      disabled={busy() || !canEnable(ch().allowedSenders)}
+                      onChange={(next) => void toggleChannel(ch(), next)}
+                    />
+                    <SetIconButton
+                      testID={`next-channel-edit-${ch().id}`}
+                      icon="pencil"
+                      label={uiText("edit")}
+                      onPress={() => openModal(ch())}
+                    />
+                    <SetIconButton
+                      testID={`next-channel-delete-${ch().id}`}
+                      icon="close"
+                      label={uiText("delete")}
+                      onPress={() => void deleteChannel(ch().id)}
+                    />
+                  </View>
+                }
+              />
+            )}
+          </Each>
+        </If>
+      </SetSection>
+
+      <If when={modalOpen()}>
+        <Modal
+          testID="next-channel-modal"
+          title={
+            editingChannel()
+              ? uiText("channelEditTitle", { name: editingChannel()!.name })
+              : uiText("channelAddTitle")
+          }
+          width={modalWidth}
+          dismissible={!busy()}
+          onClose={() => modalOpen.set(false)}
+          footer={
+            <View
+              style={{
+                ...row,
+                justifyContent: "space-between",
+                flex: 1,
+                gap: space[8],
+              }}
+            >
+              <If when={editingId()} else={<View />}>
+                <SetButton
+                  testID="next-channel-modal-delete"
+                  label={uiText("delete")}
+                  tone="danger"
+                  disabled={busy()}
+                  onPress={() => void deleteChannel(editingId()!)}
+                />
+              </If>
+              <View style={{ ...row, gap: space[8] }}>
+                <SetButton
+                  label={uiText("cancel")}
+                  disabled={busy()}
+                  onPress={() => modalOpen.set(false)}
+                />
+                <SetButton
+                  testID="next-channel-modal-save"
+                  label={uiText("save")}
+                  tone="primary"
+                  disabled={busy()}
+                  onPress={() => void saveChannel()}
+                />
+              </View>
+            </View>
+          }
+        >
+          <View style={{ gap: space[12] }}>
+            <View style={{ ...row, gap: space[12], alignItems: "flex-start" }}>
+              <SetFormField
+                label={lang() === "zh" ? "渠道名称" : "Channel Name"}
+                style={{ flex: 1 }}
+              >
+                <SetInput
+                  testID="next-channel-name-input"
+                  label="Channel Name"
+                  value={name()}
+                  placeholder="eta-alerts-bot"
+                  onChange={name.set}
+                />
+              </SetFormField>
+              <SetFormField
+                label={uiText("channelPlatform")}
+                style={{ flex: 1 }}
+              >
+                <SetSelect
+                  label={uiText("channelPlatform")}
+                  value={platform()}
+                  disabled={Boolean(editingId())}
+                  fullWidth
+                  options={platforms.map((p) => ({
+                    value: p,
+                    label: uiText(platformLabel[p]),
+                  }))}
+                  onChange={(v) => platform.set(v as ChannelPlatform)}
+                />
+              </SetFormField>
+            </View>
+
+            <SetFormField
+              label={
+                lang() === "zh"
+                  ? "Bot Token（编辑时留空不覆盖）"
+                  : "Bot Token (leave empty to keep existing)"
+              }
+            >
+              <SetInput
+                testID="next-channel-token-input"
+                label="Bot Token"
+                value={token()}
+                placeholder="123456:ABC-…"
+                mono
+                masked
+                onChange={token.set}
+              />
+            </SetFormField>
+
+            <View style={{ ...row, gap: space[12], alignItems: "flex-start" }}>
+              <SetFormField
+                label={lang() === "zh" ? "目标群聊" : "Target Chat"}
+                style={{ flex: 1 }}
+              >
+                <SetSelect
+                  label="Target Chat"
+                  value={targetKey()}
+                  fullWidth
+                  options={targetOptions()}
+                  onChange={targetKey.set}
+                />
+              </SetFormField>
+              <SetFormField
+                label={lang() === "zh" ? "回复语言" : "Language"}
+                style={{ flex: 1 }}
+              >
+                <SetSelect
+                  label="Language"
+                  value={language()}
+                  fullWidth
+                  options={(["zh", "en"] as const).map((l) => ({
+                    value: l,
+                    label: uiText(languageLabel[l]),
+                  }))}
+                  onChange={(v) => language.set(v as ChannelLanguage)}
+                />
+              </SetFormField>
+            </View>
+
+            <SetFormField
+              label={
+                lang() === "zh"
+                  ? "发送者白名单（ID，逗号分隔）"
+                  : "Sender Allowlist (comma-separated IDs)"
+              }
+            >
+              <SetInput
+                testID="next-channel-senders-input"
+                label="Sender Allowlist"
+                value={sendersText()}
+                placeholder="123456789"
+                mono
+                onChange={sendersText.set}
+              />
+            </SetFormField>
+
+            <If when={error()}>
+              {(msg) => <SetStatusBanner tone="red" text={msg()} />}
+            </If>
+          </View>
+        </Modal>
+      </If>
+    </View>
+  );
+}

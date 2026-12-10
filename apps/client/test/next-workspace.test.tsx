@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 const fixture = "./fixtures/next-workspace.tsx";
 
-test("NextWorkspace renders Captain card, collapsible More nav, group chats with unread badge, and modal", async () => {
+test("NextWorkspace renders Captain card, collapsible More nav, real Plugins & Settings routes, and sidebar collapse", async () => {
   const app = await open(fixture, {
     width: 1280,
     height: 800,
@@ -25,18 +25,19 @@ test("NextWorkspace renders Captain card, collapsible More nav, group chats with
   await app.press("label:任务 >> nth=0");
   await app.waitFor("id:next-tasks-page");
 
-  // Navigate to Plugins page
+  // Navigate to Plugins page (real page, zero RouteSlot placeholder)
   await app.press("label:插件");
-  await app.waitFor("text:已安装");
+  await app.waitFor("id:next-plugins-page");
 
-  // Navigate to Settings route slot & test Swiss Modal primitive
+  // Navigate to Settings page (dedicated Settings sidebar + Appearance with UI version toggle)
   await app.press("label:设置");
-  await app.waitFor("text:next/settings");
+  await app.waitFor("id:next-settings-page");
+  await app.waitFor("id:next-settings-nav");
+  await app.waitFor("id:next-settings-ui-version-seg");
 
-  // Open and close Swiss Modal primitive
-  await app.press("label:Modal");
-  await app.waitFor("label:关闭");
-  await app.press("label:关闭");
+  // Return from Settings via ← 设置
+  await app.press("id:next-settings-back-btn");
+  await app.waitFor("id:next-plugins-page");
 
   // Collapse and expand sidebar
   await app.press("id:next-sidebar-collapse-btn");

@@ -1,4 +1,3 @@
-export { FlatRow } from "./flat-row";
 export { KubaiIcon } from "./kubai-icon";
 export { Modal } from "./modal";
 export { NextScroll } from "./scroll";
