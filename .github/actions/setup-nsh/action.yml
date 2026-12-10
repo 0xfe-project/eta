@@ -42,7 +42,13 @@ runs:
           printf '%s  %s\n' "$digest" "$archive" | shasum -a 256 -c -
         fi
         case "$archive" in
-          *.zip) unzip -oq "$archive" ;;
+          *.zip)
+            if command -v unzip >/dev/null 2>&1; then
+              unzip -oq "$archive"
+            else
+              pwsh -NoProfile -Command "Expand-Archive -LiteralPath '$archive' -DestinationPath '.' -Force"
+            fi
+            ;;
           *) tar -xzf "$archive" ;;
         esac
         bin=$(find "$target" -type d -name bin -print -quit)
