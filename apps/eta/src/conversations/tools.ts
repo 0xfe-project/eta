@@ -45,7 +45,7 @@ export function conversationTools(
   const info = defineTool({
     name: "conversation_info",
     description:
-      "Who is in this conversation, what has been decided, and the project directory it works in.",
+      "Who is in this conversation and the project directory it works in. For settled project decisions, use memory_read or memory_search.",
     parameters: Type.Object({}),
     execute() {
       return text(engine.describe(conversationId, agentId));

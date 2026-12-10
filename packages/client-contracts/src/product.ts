@@ -198,7 +198,6 @@ export interface ConversationInfo {
   projectId: string;
   kind: ConversationKind;
   name: string;
-  decided: string;
   archived: boolean;
   /** A member, or null for none (see `ConversationSummary.stewardId`). */
   stewardId: string | null;
@@ -1169,7 +1168,6 @@ export interface ConversationArgs {
   update: {
     conversationId: string;
     name?: string;
-    decided?: string;
     archived?: boolean;
   };
   /** One agent, or several at once (all join or none do); never both fields. */

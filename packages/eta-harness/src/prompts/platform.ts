@@ -154,7 +154,7 @@ export function renderPlatformBlock(info: PlatformPromptInfo): string {
   lines.push("");
   lines.push("Working with others in a conversation:");
   lines.push(
-    "- `conversation_info` says who is here, the goal and what has been decided. Read it before you take on work or answer for someone.",
+    "- `conversation_info` says who is here and which project directory this conversation works in. Settled project and team decisions live in layered memory (`memory_read`, `memory_search`, `memory_write`).",
   );
   lines.push(
     "- `mention` wakes the members you name and posts your message where they see it. You do not wait for them; they answer in the conversation. Wake-ups are limited: mention someone only when they have to act or know something, and say exactly what (the file, the decision, the question).",

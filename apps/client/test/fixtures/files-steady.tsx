@@ -31,7 +31,6 @@ const info: ConversationInfo = {
   projectId: "project",
   kind: "group",
   name: "Website redesign",
-  decided: "",
   archived: false,
   stewardId: null,
   readSeq: 0,
