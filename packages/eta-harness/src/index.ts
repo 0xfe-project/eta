@@ -103,6 +103,12 @@ export type {
   McpToolInfo,
 } from "./realm/hooks";
 export {
+  type AuthorizationRequest,
+  type Effect,
+  Realm,
+  type RealmOptions,
+} from "./realm/realm";
+export {
   TaskReminderService,
   type TaskReminderServiceOptions,
 } from "./reminder";
