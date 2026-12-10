@@ -1819,6 +1819,8 @@ export function createProduct(options: {
     agents,
     board,
     runner: taskRunner,
+    conversations,
+    engine,
     inbox,
     answer: async (interactionId, response) =>
       await answerCaptainInbox(interactionId, response),

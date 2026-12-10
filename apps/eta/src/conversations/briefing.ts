@@ -32,6 +32,14 @@ const BACKGROUND =
 const TASK_RESULT =
   "(This is a task's result, posted here by its executor, and you are named in it. The user is often away: follow it up yourself. Read the work (get_task shows the task and its timeline) and check it against what the task asked and what was agreed here. If it is good, say so here. If it is not, comment on the task what is missing: that carries the executor on. Tell the user only what needs their decision.)";
 
+/** What a member named in a mid-task `ask_group` question is told to do with it. */
+const TASK_QUESTION =
+  "(This is a mid-task question from a running task's executor, and you are named in it. Answer directly here in the group using the group's history and project memory — if the executor is waiting for a reply, your group answer wakes it automatically. Use comment_task only if you also need to steer the task directly, and do not take the task over.)";
+
+/** What a task's maker is told when an executor's `ask_user` question is routed to the group. */
+const TASK_ASK =
+  "(The executor of a task you made asked the user a question, and it came to you first here in the group so you can check the group's full history and project memory. Answer it yourself with answer_task_question — passing the interaction id shown above and a one-sentence basis — ONLY if what was agreed here, the task description, or project memory settles it. When it involves anything irreversible, spending money, sending outside, deleting, granting access/authorization, the user's personal preference, or when in doubt, call escalate_task_question to send it to the user's Inbox. Do not use comment_task for this.)";
+
 export interface Briefing {
   text: string;
   /** How far the agent has now been shown: the member's new `lastSeq`. */
@@ -118,6 +126,10 @@ export function briefing(input: {
     input.trigger.text,
     ...filesOf(input.trigger),
     ...(input.trigger.data.event === "task_result" ? ["", TASK_RESULT] : []),
+    ...(input.trigger.data.event === "task_question"
+      ? ["", TASK_QUESTION]
+      : []),
+    ...(input.trigger.data.event === "task_ask" ? ["", TASK_ASK] : []),
   );
   return { text: parts.join("\n"), seen };
 }

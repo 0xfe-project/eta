@@ -594,6 +594,14 @@ export const chatMessages = {
     "This message has used its {{budget}} wake-ups; later @mentions stay in the conversation and wake nobody until you write again.",
     "这条消息已经用完 {{budget}} 次唤醒；之后的 @ 只记入对话，等你再发言才会唤醒。",
   ],
+  systemTaskWakeBudget: [
+    "Task #{{number}} has used its {{budget}} group wake-ups; its message stays in the conversation and wakes nobody until you write again.",
+    "任务 #{{number}} 已用完 {{budget}} 次群唤醒；后续消息会留在群里但不再自动唤醒，等你再发言后重置。",
+  ],
+  systemTaskWakeBudgetBare: [
+    "This task has used its {{budget}} group wake-ups; its message stays in the conversation and wakes nobody until you write again.",
+    "该任务已用完 {{budget}} 次群唤醒；后续消息会留在群里但不再自动唤醒，等你再发言后重置。",
+  ],
   systemCreatedByCaptain: ["Created by Captain", "由 Captain 创建"],
   systemRoutineReport: [
     "Routine “{{name}}” sent a report: {{title}}",

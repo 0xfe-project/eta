@@ -63,6 +63,10 @@ const rows: MessageView[] = [
     "This thread has used its 5 wake-ups; later mentions stay in the conversation but wake nobody until the user writes again.",
     { event: "wake_budget", budget: 5 },
   ),
+  system(
+    "Task #12 has used its 3 automatic wake-ups of this group since the user last wrote here or on the task: its result is posted but woke nobody (Ada). The next message of the user starts a new budget.",
+    { event: "task_wake_budget", taskId: "t12", taskNumber: 12, budget: 3 },
+  ),
   system("Created by Captain.", { event: "captain_created", agentId: "ada" }),
   system('Routine "Weekly digest" reported: Five launches', {
     event: "routine_report",

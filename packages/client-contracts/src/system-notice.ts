@@ -15,6 +15,7 @@ export type SystemNotice =
   | { kind: "stewardCleared"; from: string }
   | { kind: "stewardLeft"; from: string }
   | { kind: "wakeBudget"; budget: number }
+  | { kind: "taskWakeBudget"; budget: number; taskNumber: number | null }
   | { kind: "createdByCaptain" }
   | { kind: "routineReport"; name: string; title: string | null }
   | { kind: "text"; text: string };
@@ -22,13 +23,14 @@ export type SystemNotice =
 export function systemNoticeOf(
   message: Pick<MessageView, "data" | "text">,
 ): SystemNotice {
-  const { event, from, to, reason, budget, routineName, title } =
+  const { event, from, to, reason, budget, taskNumber, routineName, title } =
     message.data as {
       event?: unknown;
       from?: unknown;
       to?: unknown;
       reason?: unknown;
       budget?: unknown;
+      taskNumber?: unknown;
       routineName?: unknown;
       title?: unknown;
     };
@@ -43,6 +45,12 @@ export function systemNoticeOf(
   }
   if (event === "wake_budget" && typeof budget === "number")
     return { kind: "wakeBudget", budget };
+  if (event === "task_wake_budget" && typeof budget === "number")
+    return {
+      kind: "taskWakeBudget",
+      budget,
+      taskNumber: typeof taskNumber === "number" ? taskNumber : null,
+    };
   if (event === "captain_created") return { kind: "createdByCaptain" };
   if (event === "routine_report" && typeof routineName === "string")
     return {
