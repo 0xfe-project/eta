@@ -834,7 +834,7 @@ function conversationTools(
  * and isolated task consult sessions (fallback for unlinked/non-group tasks).
  */
 function taskQuestionTools(
-  asks: TaskAsks,
+  asks: Pick<TaskAsks, "answer" | "escalate">,
   agentId: string,
   onSettled?: () => void,
 ): KernelTool[] {
