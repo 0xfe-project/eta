@@ -141,6 +141,22 @@ function Fixture() {
             journalMonths: ["2026-12"],
             archivedCount: archivedNotes().length,
           },
+          ...(args.topic === "im-channels"
+            ? {
+                topicEntries: [
+                  {
+                    id: "eta~1234#5",
+                    num: 5,
+                    tier: "topic" as const,
+                    topic: "im-channels",
+                    section: "decision" as const,
+                    text: "Hide raw sender ids in channel headers",
+                    date: "2026-12-09",
+                    author: "Forge",
+                  },
+                ],
+              }
+            : {}),
           ...(args.includeArchived === true
             ? { archived: archivedNotes() }
             : {}),

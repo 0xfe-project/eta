@@ -27,6 +27,12 @@ test("lists core notes, pinned rules, topics, and supports consolidate + archive
 
   await app.press("label:Topics");
   await app.waitUntil(() => app.shows("IM Channels (im-channels) · 5"));
+  // Inline accordion expansion keeps parent topic list mounted (no scroll jump).
+  await app.press("text:IM Channels (im-channels) · 5");
+  await app.waitUntil(() =>
+    app.shows("Hide raw sender ids in channel headers"),
+  );
+  expect(app.shows("IM Channels (im-channels) · 5")).toBe(true);
 
   await app.press("label:Trash");
   await app.waitUntil(() => app.shows("Obsolete fork pin"));

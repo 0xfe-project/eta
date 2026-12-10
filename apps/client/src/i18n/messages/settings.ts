@@ -738,7 +738,6 @@ export const settingsMessages = {
   memoryRestoreAction: ["Restore", "恢复"],
   memoryArchivedToast: ["Moved note to trash.", "已移入回收站。"],
   memoryRestoredToast: ["Restored note.", "已恢复该条记忆。"],
-  memoryBackToList: ["Back", "返回列表"],
   memoryAutoOn: ["Auto", "自动"],
   memoryAutoOff: ["Manual", "手动"],
 } as const;

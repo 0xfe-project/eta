@@ -4,6 +4,7 @@ import type {
   MemoryGovernanceScope,
   MemoryGovernanceSettings,
   MemoryInspectResult,
+  MemoryTopicSummaryView,
 } from "@eta/client-contracts";
 import { MEMORY_TRASH_DAYS } from "@eta/client-contracts";
 import { effect, signal, View } from "nsh";
@@ -35,6 +36,14 @@ interface TargetOption {
   label: string;
 }
 
+interface HotStats {
+  hotChars: number;
+  hotCap: number;
+  needsConsolidation: boolean;
+  topicCount: number;
+  archivedCount: number;
+}
+
 const daysFieldWidth = 72;
 const targetMenuWidth = 220;
 
@@ -64,13 +73,27 @@ export function MemorySettings(props: { phone?: boolean }) {
   const loading = signal(false);
   const tab = signal<MemoryTab>("core");
   const selectedKey = signal<string>("");
-  const activeTopic = signal<string | undefined>(undefined);
-  const activeMonth = signal<string | undefined>(undefined);
   const searchInput = signal("");
   const submittedQuery = signal("");
-  const inspected = signal<MemoryInspectResult | undefined>(undefined);
   const typedDays = signal<string | undefined>(undefined);
   const daysInvalid = signal(false);
+
+  // Fine-grained state per tier so expanding a topic/month or archiving a single
+  // entry updates only that slice without unmounting lists or resetting scroll position.
+  const stats = signal<HotStats | undefined>(undefined);
+  const pinnedLines = signal<string[]>([]);
+  const coreEntries = signal<MemoryEntryView[]>([]);
+  const topicList = signal<MemoryTopicSummaryView[]>([]);
+  const topicEntriesBySlug = signal<Record<string, MemoryEntryView[]>>({});
+  const expandedTopic = signal<string | undefined>(undefined);
+  const loadingTopic = signal<string | undefined>(undefined);
+  const journalMonths = signal<string[]>([]);
+  const journalEntriesByMonth = signal<Record<string, MemoryEntryView[]>>({});
+  const expandedMonth = signal<string | undefined>(undefined);
+  const loadingMonth = signal<string | undefined>(undefined);
+  const archivedEntries = signal<MemoryEntryView[]>([]);
+  const archivedLoaded = signal(false);
+  const searchHits = signal<{ entry: MemoryEntryView; score: number }[]>([]);
 
   const settings = (): MemoryGovernanceSettings =>
     host.section<MemoryGovernanceSettings>("memory", "settings") ?? {
@@ -103,6 +126,37 @@ export function MemorySettings(props: { phone?: boolean }) {
     return all.find((t) => t.key === chosen) ?? all[0];
   };
 
+  function targetArgs(target: TargetOption): Record<string, unknown> {
+    return {
+      scope: target.scope,
+      ...(target.scope === "project"
+        ? { projectId: target.id }
+        : { agentId: target.id }),
+    };
+  }
+
+  function applyOverview(res: MemoryInspectResult) {
+    const ov = res.overview;
+    stats.set({
+      hotChars: ov.hotChars,
+      hotCap: ov.hotCap,
+      needsConsolidation: ov.needsConsolidation,
+      topicCount: ov.topics.length,
+      archivedCount: ov.archivedCount,
+    });
+    pinnedLines.set(ov.pinned);
+    coreEntries.set(ov.core);
+    topicList.set(ov.topics);
+    journalMonths.set(ov.journalMonths);
+    if (res.archived !== undefined) {
+      archivedEntries.set(res.archived);
+      archivedLoaded.set(true);
+    }
+    if (res.searchHits !== undefined) {
+      searchHits.set(res.searchHits);
+    }
+  }
+
   async function saveSettings(patch: Partial<MemoryGovernanceSettings>) {
     if (saving()) return;
     saving.set(true);
@@ -132,36 +186,95 @@ export function MemorySettings(props: { phone?: boolean }) {
     }
   }
 
-  async function refresh() {
+  async function loadOverview(options?: { includeArchived?: boolean }) {
     const target = currentTarget();
-    if (!target || !host.can("memory.inspect")) {
-      inspected.set(undefined);
-      return;
-    }
+    if (!target || !host.can("memory.inspect")) return;
     loading.set(true);
     try {
-      const args: Record<string, unknown> = {
-        scope: target.scope,
-        ...(target.scope === "project"
-          ? { projectId: target.id }
-          : { agentId: target.id }),
-        ...(activeTopic() === undefined ? {} : { topic: activeTopic() }),
-        ...(activeMonth() === undefined ? {} : { month: activeMonth() }),
-        ...(submittedQuery().trim() === ""
-          ? {}
-          : { query: submittedQuery().trim() }),
-        includeArchived: tab() === "archive" || submittedQuery().trim() !== "",
-      };
-      const res = await host.call<MemoryInspectResult>(
-        "memory",
-        "inspect",
-        args,
-      );
-      inspected.set(res);
+      const res = await host.call<MemoryInspectResult>("memory", "inspect", {
+        ...targetArgs(target),
+        includeArchived: options?.includeArchived === true,
+      });
+      applyOverview(res);
     } catch {
       // Errors are surfaced by host.call when not silent.
     } finally {
       loading.set(false);
+    }
+  }
+
+  async function runSearch(query: string) {
+    const target = currentTarget();
+    if (!target || !host.can("memory.inspect")) return;
+    const trimmed = query.trim();
+    if (trimmed === "") {
+      searchHits.set([]);
+      return;
+    }
+    loading.set(true);
+    try {
+      const res = await host.call<MemoryInspectResult>("memory", "inspect", {
+        ...targetArgs(target),
+        query: trimmed,
+        includeArchived: true,
+      });
+      searchHits.set(res.searchHits ?? []);
+    } catch {
+      // Errors are surfaced by host.call when not silent.
+    } finally {
+      loading.set(false);
+    }
+  }
+
+  async function toggleTopic(slug: string) {
+    if (expandedTopic() === slug) {
+      expandedTopic.set(undefined);
+      return;
+    }
+    expandedTopic.set(slug);
+    if (topicEntriesBySlug()[slug] !== undefined) return;
+    const target = currentTarget();
+    if (!target || !host.can("memory.inspect")) return;
+    loadingTopic.set(slug);
+    try {
+      const res = await host.call<MemoryInspectResult>("memory", "inspect", {
+        ...targetArgs(target),
+        topic: slug,
+      });
+      topicEntriesBySlug.update((prev) => ({
+        ...prev,
+        [slug]: res.topicEntries ?? [],
+      }));
+    } catch {
+      // Handled by host.call.
+    } finally {
+      if (loadingTopic() === slug) loadingTopic.set(undefined);
+    }
+  }
+
+  async function toggleMonth(month: string) {
+    if (expandedMonth() === month) {
+      expandedMonth.set(undefined);
+      return;
+    }
+    expandedMonth.set(month);
+    if (journalEntriesByMonth()[month] !== undefined) return;
+    const target = currentTarget();
+    if (!target || !host.can("memory.inspect")) return;
+    loadingMonth.set(month);
+    try {
+      const res = await host.call<MemoryInspectResult>("memory", "inspect", {
+        ...targetArgs(target),
+        month,
+      });
+      journalEntriesByMonth.update((prev) => ({
+        ...prev,
+        [month]: res.journalEntries ?? [],
+      }));
+    } catch {
+      // Handled by host.call.
+    } finally {
+      if (loadingMonth() === month) loadingMonth.set(undefined);
     }
   }
 
@@ -172,14 +285,30 @@ export function MemorySettings(props: { phone?: boolean }) {
     }
   });
 
+  // Reload overview only when the selected project/agent target changes.
   effect(() => {
-    // Track reactive dependencies and re-inspect whenever selection changes.
-    void currentTarget()?.key;
-    void tab();
-    void activeTopic();
-    void activeMonth();
-    void submittedQuery();
-    if (host.can("memory.inspect")) void refresh();
+    const key = currentTarget()?.key;
+    if (!key || !host.can("memory.inspect")) return;
+    topicEntriesBySlug.set({});
+    journalEntriesByMonth.set({});
+    expandedTopic.set(undefined);
+    expandedMonth.set(undefined);
+    archivedLoaded.set(false);
+    void loadOverview({ includeArchived: tab() === "archive" });
+  });
+
+  // Lazily load trash entries only when switching to the Trash tab.
+  effect(() => {
+    if (tab() !== "archive" || archivedLoaded()) return;
+    if (host.can("memory.inspect")) {
+      void loadOverview({ includeArchived: true });
+    }
+  });
+
+  // Run search only when submittedQuery changes.
+  effect(() => {
+    const q = submittedQuery();
+    if (q.trim() !== "") void runSearch(q);
   });
 
   async function consolidateNow() {
@@ -188,10 +317,7 @@ export function MemorySettings(props: { phone?: boolean }) {
     consolidating.set(true);
     const res = await host.action(() =>
       host.call<MemoryConsolidateResultView>("memory", "consolidate", {
-        scope: target.scope,
-        ...(target.scope === "project"
-          ? { projectId: target.id }
-          : { agentId: target.id }),
+        ...targetArgs(target),
         force: true,
       }),
     );
@@ -208,44 +334,99 @@ export function MemorySettings(props: { phone?: boolean }) {
           : uiText("memoryAlreadyCompactToast"),
         tone: "green",
       });
-      await refresh();
+      topicEntriesBySlug.set({});
+      journalEntriesByMonth.set({});
+      await loadOverview({ includeArchived: tab() === "archive" });
     }
   }
 
-  async function archiveEntry(id: string) {
+  async function archiveEntry(entry: MemoryEntryView) {
     const target = currentTarget();
     if (!target) return;
-    const ok = await host.action(() =>
-      host.call("memory", "archive", {
-        scope: target.scope,
-        ...(target.scope === "project"
-          ? { projectId: target.id }
-          : { agentId: target.id }),
-        id,
+    const res = await host.action(() =>
+      host.call<{ entry: MemoryEntryView }>("memory", "archive", {
+        ...targetArgs(target),
+        id: entry.id,
       }),
     );
-    if (ok) {
-      showToast({ title: uiText("memoryArchivedToast"), tone: "green" });
-      await refresh();
+    if (!res) return;
+    // Optimistically remove only the archived row in place so the list never resets scroll.
+    coreEntries.update((list) => list.filter((e) => e.id !== entry.id));
+    if (entry.topic !== undefined) {
+      const slug = entry.topic;
+      topicEntriesBySlug.update((map) =>
+        map[slug] === undefined
+          ? map
+          : { ...map, [slug]: map[slug]!.filter((e) => e.id !== entry.id) },
+      );
+      topicList.update((list) =>
+        list.map((t) =>
+          t.slug === slug ? { ...t, count: Math.max(0, t.count - 1) } : t,
+        ),
+      );
     }
+    if (entry.month !== undefined) {
+      const m = entry.month;
+      journalEntriesByMonth.update((map) =>
+        map[m] === undefined
+          ? map
+          : { ...map, [m]: map[m]!.filter((e) => e.id !== entry.id) },
+      );
+    }
+    searchHits.update((hits) =>
+      hits.map((h) =>
+        h.entry.id === entry.id
+          ? { ...h, entry: res.entry ?? { ...entry, tier: "archive" } }
+          : h,
+      ),
+    );
+    archivedEntries.update((list) => [
+      res.entry ?? { ...entry, tier: "archive" },
+      ...list.filter((e) => e.id !== entry.id),
+    ]);
+    stats.update((s) =>
+      s === undefined ? s : { ...s, archivedCount: s.archivedCount + 1 },
+    );
+    showToast({ title: uiText("memoryArchivedToast"), tone: "green" });
   }
 
-  async function restoreEntry(id: string) {
+  async function restoreEntry(entry: MemoryEntryView) {
     const target = currentTarget();
     if (!target) return;
-    const ok = await host.action(() =>
-      host.call("memory", "restore", {
-        scope: target.scope,
-        ...(target.scope === "project"
-          ? { projectId: target.id }
-          : { agentId: target.id }),
-        id,
+    const res = await host.action(() =>
+      host.call<{ entry: MemoryEntryView }>("memory", "restore", {
+        ...targetArgs(target),
+        id: entry.id,
       }),
     );
-    if (ok) {
-      showToast({ title: uiText("memoryRestoredToast"), tone: "green" });
-      await refresh();
+    if (!res) return;
+    // Update in place without replacing the whole overview so scroll position stays intact.
+    archivedEntries.update((list) => list.filter((e) => e.id !== entry.id));
+    const restored = res.entry;
+    if (restored?.tier === "core") {
+      coreEntries.update((list) => [...list, restored]);
+    } else if (restored?.tier === "topic" && restored.topic !== undefined) {
+      const slug = restored.topic;
+      topicEntriesBySlug.update((map) =>
+        map[slug] === undefined
+          ? map
+          : { ...map, [slug]: [...map[slug]!, restored] },
+      );
+      topicList.update((list) =>
+        list.map((t) => (t.slug === slug ? { ...t, count: t.count + 1 } : t)),
+      );
     }
+    searchHits.update((hits) =>
+      hits.map((h) =>
+        h.entry.id === entry.id && restored ? { ...h, entry: restored } : h,
+      ),
+    );
+    stats.update((s) =>
+      s === undefined
+        ? s
+        : { ...s, archivedCount: Math.max(0, s.archivedCount - 1) },
+    );
+    showToast({ title: uiText("memoryRestoredToast"), tone: "green" });
   }
 
   const rowStyle = {
@@ -268,11 +449,14 @@ export function MemorySettings(props: { phone?: boolean }) {
     alignItems: "flex-start" as const,
   };
 
-  const overview = () => inspected()?.overview;
-  const searchHits = () => inspected()?.searchHits;
+  const nestedEntryRowStyle = {
+    ...entryRowStyle,
+    paddingLeft: space[24],
+    backgroundColor: c().surface,
+  };
 
   return (
-    <SmoothScroll style={grow} scrollbar={false}>
+    <View style={grow}>
       <If when={!host.can("memory.setSettings")}>
         <EmptyState
           size="page"
@@ -291,249 +475,257 @@ export function MemorySettings(props: { phone?: boolean }) {
       </If>
 
       <If when={host.can("memory.setSettings")}>
-        <SectionHeader title={uiText("memoryGovernance")} phone={props.phone} />
-
-        <View style={rowStyle}>
-          <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-            <Label>{uiText("memoryAutoConsolidate")}</Label>
-            <Label variant="small" tone="muted">
-              {uiText("memoryAutoConsolidateHint")}
-            </Label>
-          </View>
-          <ToggleSwitch
-            label={uiText("memoryAutoConsolidate")}
-            checked={settings().autoConsolidate}
-            disabled={saving()}
-            onChange={(checked) =>
-              void saveSettings({ autoConsolidate: checked })
-            }
+        <View style={{ flexShrink: 0 }}>
+          <SectionHeader
+            title={uiText("memoryGovernance")}
+            phone={props.phone}
           />
-        </View>
 
-        <View style={rowStyle}>
-          <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-            <Label>{uiText("memoryTrashDays")}</Label>
-            <Label variant="small" tone={daysInvalid() ? "red" : "muted"}>
-              {uiText(
-                daysInvalid()
-                  ? "memoryTrashDaysInvalid"
-                  : "memoryTrashDaysHint",
-                { min: MEMORY_TRASH_DAYS.min, max: MEMORY_TRASH_DAYS.max },
-              )}
-            </Label>
-          </View>
-          <Field
-            label={uiText("memoryTrashDays")}
-            value={typedDays() ?? String(settings().trashDays)}
-            onChange={(value) => typedDays.set(value)}
-            onSubmit={() => void commitDays()}
-            onBlur={() => void commitDays()}
-            style={{ width: daysFieldWidth }}
-          />
-        </View>
-
-        <SectionHeader title={uiText("memoryExplorer")} phone={props.phone} />
-
-        <If
-          when={targets().length > 0}
-          else={
-            <View style={rowStyle}>
-              <Label tone="muted">{uiText("memoryNoTargets")}</Label>
-            </View>
-          }
-        >
           <View style={rowStyle}>
             <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-              <Label>{uiText("memoryScopeTarget")}</Label>
-              <If when={overview() !== undefined}>
-                <Label
-                  variant="small"
-                  tone={overview()?.needsConsolidation ? "warning" : "muted"}
-                >
-                  {uiText("memoryHotUsage", {
-                    used: overview()!.hotChars,
-                    cap: overview()!.hotCap,
-                    topics: overview()!.topics.length,
-                    archived: overview()!.archivedCount,
-                  })}
-                  {overview()!.needsConsolidation
-                    ? ` · ${uiText("memoryNeedsConsolidation")}`
-                    : ""}
-                </Label>
-              </If>
+              <Label>{uiText("memoryAutoConsolidate")}</Label>
+              <Label variant="small" tone="muted">
+                {uiText("memoryAutoConsolidateHint")}
+              </Label>
             </View>
-            <ActionMenu
-              label={uiText("memoryScopeTarget")}
-              value={currentTarget()?.label ?? ""}
-              triggerStyle={{
-                width: targetMenuWidth,
-                height: space[24],
-                paddingLeft: space[12],
-                paddingRight: space[8],
-              }}
-            >
-              <Each of={targets()} key={(item) => item.key}>
-                {(item) => (
-                  <ActionItem
-                    label={item().label}
-                    checked={item().key === currentTarget()?.key}
-                    onSelect={() => {
-                      selectedKey.set(item().key);
-                      activeTopic.set(undefined);
-                      activeMonth.set(undefined);
-                      submittedQuery.set("");
-                      searchInput.set("");
-                    }}
-                  />
-                )}
-              </Each>
-            </ActionMenu>
-            <Button
-              label={uiText(
-                consolidating()
-                  ? "memoryConsolidating"
-                  : "memoryConsolidateNow",
-              )}
-              tone="plain"
-              busy={consolidating()}
-              disabled={consolidating() || loading()}
-              onPress={() => void consolidateNow()}
+            <ToggleSwitch
+              label={uiText("memoryAutoConsolidate")}
+              checked={settings().autoConsolidate}
+              disabled={saving()}
+              onChange={(checked) =>
+                void saveSettings({ autoConsolidate: checked })
+              }
             />
           </View>
 
           <View style={rowStyle}>
+            <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+              <Label>{uiText("memoryTrashDays")}</Label>
+              <Label variant="small" tone={daysInvalid() ? "red" : "muted"}>
+                {uiText(
+                  daysInvalid()
+                    ? "memoryTrashDaysInvalid"
+                    : "memoryTrashDaysHint",
+                  { min: MEMORY_TRASH_DAYS.min, max: MEMORY_TRASH_DAYS.max },
+                )}
+              </Label>
+            </View>
             <Field
-              label={uiText("memorySearchPlaceholder")}
-              placeholder={uiText("memorySearchPlaceholder")}
-              value={searchInput()}
-              onChange={(v) => searchInput.set(v)}
-              onSubmit={() => submittedQuery.set(searchInput())}
-              style={{ flex: 1 }}
+              label={uiText("memoryTrashDays")}
+              value={typedDays() ?? String(settings().trashDays)}
+              onChange={(value) => typedDays.set(value)}
+              onSubmit={() => void commitDays()}
+              onBlur={() => void commitDays()}
+              style={{ width: daysFieldWidth }}
             />
-            <Button
-              label={uiText("memorySearchButton")}
-              tone="plain"
-              onPress={() => submittedQuery.set(searchInput())}
-            />
-            <If when={submittedQuery().trim() !== ""}>
-              <Button
-                label={uiText("memorySearchClear")}
-                tone="ghost"
-                onPress={() => {
-                  searchInput.set("");
-                  submittedQuery.set("");
-                }}
-              />
-            </If>
           </View>
 
+          <SectionHeader title={uiText("memoryExplorer")} phone={props.phone} />
+
           <If
-            when={submittedQuery().trim() !== ""}
+            when={targets().length > 0}
             else={
-              <View>
-                <View
-                  style={{
-                    ...row,
-                    gap: space[4],
-                    paddingHorizontal: space[16],
-                    paddingVertical: space[8],
-                    borderBottomWidth: 1,
-                    borderColor: c().border,
-                    flexWrap: "wrap",
+              <View style={rowStyle}>
+                <Label tone="muted">{uiText("memoryNoTargets")}</Label>
+              </View>
+            }
+          >
+            <View style={rowStyle}>
+              <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                <Label>{uiText("memoryScopeTarget")}</Label>
+                <If when={stats() !== undefined}>
+                  <Label
+                    variant="small"
+                    tone={stats()?.needsConsolidation ? "warning" : "muted"}
+                  >
+                    {uiText("memoryHotUsage", {
+                      used: stats()!.hotChars,
+                      cap: stats()!.hotCap,
+                      topics: stats()!.topicCount,
+                      archived: stats()!.archivedCount,
+                    })}
+                    {stats()!.needsConsolidation
+                      ? ` · ${uiText("memoryNeedsConsolidation")}`
+                      : ""}
+                  </Label>
+                </If>
+              </View>
+              <ActionMenu
+                label={uiText("memoryScopeTarget")}
+                value={currentTarget()?.label ?? ""}
+                triggerStyle={{
+                  width: targetMenuWidth,
+                  height: space[24],
+                  paddingLeft: space[12],
+                  paddingRight: space[8],
+                }}
+              >
+                <Each of={targets()} key={(item) => item.key}>
+                  {(item) => (
+                    <ActionItem
+                      label={item().label}
+                      checked={item().key === currentTarget()?.key}
+                      onSelect={() => {
+                        selectedKey.set(item().key);
+                        submittedQuery.set("");
+                        searchInput.set("");
+                      }}
+                    />
+                  )}
+                </Each>
+              </ActionMenu>
+              <Button
+                label={uiText(
+                  consolidating()
+                    ? "memoryConsolidating"
+                    : "memoryConsolidateNow",
+                )}
+                tone="plain"
+                busy={consolidating()}
+                disabled={consolidating() || loading()}
+                onPress={() => void consolidateNow()}
+              />
+            </View>
+
+            <View style={rowStyle}>
+              <Field
+                label={uiText("memorySearchPlaceholder")}
+                placeholder={uiText("memorySearchPlaceholder")}
+                value={searchInput()}
+                onChange={(v) => searchInput.set(v)}
+                onSubmit={() => submittedQuery.set(searchInput())}
+                style={{ flex: 1 }}
+              />
+              <Button
+                label={uiText("memorySearchButton")}
+                tone="plain"
+                onPress={() => submittedQuery.set(searchInput())}
+              />
+              <If when={submittedQuery().trim() !== ""}>
+                <Button
+                  label={uiText("memorySearchClear")}
+                  tone="ghost"
+                  onPress={() => {
+                    searchInput.set("");
+                    submittedQuery.set("");
                   }}
-                >
-                  <Each of={TABS}>
-                    {(item) => (
-                      <Button
-                        label={uiText(item()[1])}
-                        tone={tab() === item()[0] ? "primary" : "ghost"}
-                        selected={tab() === item()[0]}
-                        onPress={() => {
-                          tab.set(item()[0]);
-                          activeTopic.set(undefined);
-                          activeMonth.set(undefined);
-                        }}
-                      />
-                    )}
-                  </Each>
-                </View>
+                />
+              </If>
+            </View>
 
-                <If when={tab() === "pinned"}>
-                  <If
-                    when={(overview()?.pinned.length ?? 0) > 0}
-                    else={
-                      <View style={rowStyle}>
-                        <Label variant="small" tone="muted">
-                          {uiText("memoryEmptyPinned")}
-                        </Label>
-                      </View>
-                    }
-                  >
-                    <Each of={overview()?.pinned ?? []}>
-                      {(line) => (
-                        <View style={entryRowStyle}>
-                          <Label style={{ flex: 1 }}>{line()}</Label>
+            <If when={submittedQuery().trim() === ""}>
+              <View
+                style={{
+                  ...row,
+                  gap: space[4],
+                  paddingHorizontal: space[16],
+                  paddingVertical: space[8],
+                  borderBottomWidth: 1,
+                  borderColor: c().border,
+                  flexWrap: "wrap",
+                }}
+              >
+                <Each of={TABS}>
+                  {(item) => (
+                    <Button
+                      label={uiText(item()[1])}
+                      tone={tab() === item()[0] ? "primary" : "ghost"}
+                      selected={tab() === item()[0]}
+                      onPress={() => tab.set(item()[0])}
+                    />
+                  )}
+                </Each>
+              </View>
+            </If>
+          </If>
+        </View>
+
+        <If when={targets().length > 0}>
+          <SmoothScroll style={grow} scrollbar={false}>
+            <If
+              when={submittedQuery().trim() !== ""}
+              else={
+                <View>
+                  <If when={tab() === "pinned"}>
+                    <If
+                      when={pinnedLines().length > 0}
+                      else={
+                        <View style={rowStyle}>
+                          <Label variant="small" tone="muted">
+                            {uiText("memoryEmptyPinned")}
+                          </Label>
                         </View>
-                      )}
-                    </Each>
-                  </If>
-                </If>
-
-                <If when={tab() === "core"}>
-                  <If
-                    when={(overview()?.core.length ?? 0) > 0}
-                    else={
-                      <View style={rowStyle}>
-                        <Label variant="small" tone="muted">
-                          {uiText("memoryEmptyCore")}
-                        </Label>
-                      </View>
-                    }
-                  >
-                    <Each of={overview()?.core ?? []} key={(item) => item.id}>
-                      {(item) => (
-                        <View style={entryRowStyle}>
-                          <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                            <Label>{item().text}</Label>
-                            <Label variant="small" tone="muted">
-                              {entryMeta(item())}
-                            </Label>
+                      }
+                    >
+                      <Each of={pinnedLines()}>
+                        {(line) => (
+                          <View style={entryRowStyle}>
+                            <Label style={{ flex: 1 }}>{line()}</Label>
                           </View>
-                          <Button
-                            label={uiText("memoryArchiveAction")}
-                            tone="ghost"
-                            onPress={() => void archiveEntry(item().id)}
-                          />
+                        )}
+                      </Each>
+                    </If>
+                  </If>
+
+                  <If when={tab() === "core"}>
+                    <If
+                      when={coreEntries().length > 0}
+                      else={
+                        <View style={rowStyle}>
+                          <Label variant="small" tone="muted">
+                            {uiText("memoryEmptyCore")}
+                          </Label>
                         </View>
-                      )}
-                    </Each>
-                  </If>
-                </If>
-
-                <If when={tab() === "topics"}>
-                  <If
-                    when={activeTopic() !== undefined}
-                    else={
-                      <If
-                        when={(overview()?.topics.length ?? 0) > 0}
-                        else={
-                          <View style={rowStyle}>
-                            <Label variant="small" tone="muted">
-                              {uiText("memoryEmptyTopics")}
-                            </Label>
+                      }
+                    >
+                      <Each of={coreEntries()} key={(item) => item.id}>
+                        {(item) => (
+                          <View style={entryRowStyle}>
+                            <View
+                              style={{ flex: 1, minWidth: 0, gap: space[2] }}
+                            >
+                              <Label>{item().text}</Label>
+                              <Label variant="small" tone="muted">
+                                {entryMeta(item())}
+                              </Label>
+                            </View>
+                            <Button
+                              label={uiText("memoryArchiveAction")}
+                              tone="ghost"
+                              onPress={() => void archiveEntry(item())}
+                            />
                           </View>
-                        }
-                      >
-                        <Each
-                          of={overview()?.topics ?? []}
-                          key={(item) => item.slug}
-                        >
-                          {(item) => (
+                        )}
+                      </Each>
+                    </If>
+                  </If>
+
+                  <If when={tab() === "topics"}>
+                    <If
+                      when={topicList().length > 0}
+                      else={
+                        <View style={rowStyle}>
+                          <Label variant="small" tone="muted">
+                            {uiText("memoryEmptyTopics")}
+                          </Label>
+                        </View>
+                      }
+                    >
+                      <Each of={topicList()} key={(item) => item.slug}>
+                        {(item) => (
+                          <View>
                             <View
                               role="button"
-                              onPress={() => activeTopic.set(item().slug)}
+                              onPress={() => void toggleTopic(item().slug)}
                               hoverStyle={{ backgroundColor: c().selected }}
-                              style={{ ...entryRowStyle, cursor: "pointer" }}
+                              style={{
+                                ...entryRowStyle,
+                                cursor: "pointer",
+                                backgroundColor:
+                                  expandedTopic() === item().slug
+                                    ? c().selected
+                                    : c().canvas,
+                              }}
                             >
                               <View
                                 style={{ flex: 1, minWidth: 0, gap: space[2] }}
@@ -547,180 +739,207 @@ export function MemorySettings(props: { phone?: boolean }) {
                                 </Label>
                               </View>
                             </View>
-                          )}
-                        </Each>
-                      </If>
-                    }
-                  >
-                    <View style={rowStyle}>
-                      <Button
-                        label={uiText("memoryBackToList")}
-                        tone="ghost"
-                        onPress={() => activeTopic.set(undefined)}
-                      />
-                      <Label>{activeTopic()}</Label>
-                    </View>
-                    <Each
-                      of={inspected()?.topicEntries ?? []}
-                      key={(item) => item.id}
-                    >
-                      {(item) => (
-                        <View style={entryRowStyle}>
-                          <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                            <Label>{item().text}</Label>
-                            <Label variant="small" tone="muted">
-                              {entryMeta(item())}
-                            </Label>
+                            <If when={expandedTopic() === item().slug}>
+                              <If
+                                when={loadingTopic() === item().slug}
+                                else={
+                                  <Each
+                                    of={topicEntriesBySlug()[item().slug] ?? []}
+                                    key={(entry) => entry.id}
+                                  >
+                                    {(entry) => (
+                                      <View style={nestedEntryRowStyle}>
+                                        <View
+                                          style={{
+                                            flex: 1,
+                                            minWidth: 0,
+                                            gap: space[2],
+                                          }}
+                                        >
+                                          <Label>{entry().text}</Label>
+                                          <Label variant="small" tone="muted">
+                                            {entryMeta(entry())}
+                                          </Label>
+                                        </View>
+                                        <Button
+                                          label={uiText("memoryArchiveAction")}
+                                          tone="ghost"
+                                          onPress={() =>
+                                            void archiveEntry(entry())
+                                          }
+                                        />
+                                      </View>
+                                    )}
+                                  </Each>
+                                }
+                              >
+                                <View style={nestedEntryRowStyle}>
+                                  <Label variant="small" tone="muted">
+                                    {uiText("loadingEllipsis")}
+                                  </Label>
+                                </View>
+                              </If>
+                            </If>
                           </View>
-                          <Button
-                            label={uiText("memoryArchiveAction")}
-                            tone="ghost"
-                            onPress={() => void archiveEntry(item().id)}
-                          />
-                        </View>
-                      )}
-                    </Each>
+                        )}
+                      </Each>
+                    </If>
                   </If>
-                </If>
 
-                <If when={tab() === "journal"}>
-                  <If
-                    when={activeMonth() !== undefined}
-                    else={
-                      <If
-                        when={(overview()?.journalMonths.length ?? 0) > 0}
-                        else={
-                          <View style={rowStyle}>
-                            <Label variant="small" tone="muted">
-                              {uiText("memoryEmptyJournal")}
-                            </Label>
-                          </View>
-                        }
-                      >
-                        <Each of={overview()?.journalMonths ?? []}>
-                          {(month) => (
+                  <If when={tab() === "journal"}>
+                    <If
+                      when={journalMonths().length > 0}
+                      else={
+                        <View style={rowStyle}>
+                          <Label variant="small" tone="muted">
+                            {uiText("memoryEmptyJournal")}
+                          </Label>
+                        </View>
+                      }
+                    >
+                      <Each of={journalMonths()}>
+                        {(month) => (
+                          <View>
                             <View
                               role="button"
-                              onPress={() => activeMonth.set(month())}
+                              onPress={() => void toggleMonth(month())}
                               hoverStyle={{ backgroundColor: c().selected }}
-                              style={{ ...entryRowStyle, cursor: "pointer" }}
+                              style={{
+                                ...entryRowStyle,
+                                cursor: "pointer",
+                                backgroundColor:
+                                  expandedMonth() === month()
+                                    ? c().selected
+                                    : c().canvas,
+                              }}
                             >
                               <Label>{month()}</Label>
                             </View>
-                          )}
-                        </Each>
-                      </If>
-                    }
-                  >
-                    <View style={rowStyle}>
-                      <Button
-                        label={uiText("memoryBackToList")}
-                        tone="ghost"
-                        onPress={() => activeMonth.set(undefined)}
-                      />
-                      <Label>{activeMonth()}</Label>
-                    </View>
-                    <Each
-                      of={inspected()?.journalEntries ?? []}
-                      key={(item) => item.id}
-                    >
-                      {(item) => (
-                        <View style={entryRowStyle}>
-                          <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                            <Label>{item().text}</Label>
-                            <Label variant="small" tone="muted">
-                              {entryMeta(item())}
-                            </Label>
+                            <If when={expandedMonth() === month()}>
+                              <If
+                                when={loadingMonth() === month()}
+                                else={
+                                  <Each
+                                    of={journalEntriesByMonth()[month()] ?? []}
+                                    key={(entry) => entry.id}
+                                  >
+                                    {(entry) => (
+                                      <View style={nestedEntryRowStyle}>
+                                        <View
+                                          style={{
+                                            flex: 1,
+                                            minWidth: 0,
+                                            gap: space[2],
+                                          }}
+                                        >
+                                          <Label>{entry().text}</Label>
+                                          <Label variant="small" tone="muted">
+                                            {entryMeta(entry())}
+                                          </Label>
+                                        </View>
+                                        <Button
+                                          label={uiText("memoryArchiveAction")}
+                                          tone="ghost"
+                                          onPress={() =>
+                                            void archiveEntry(entry())
+                                          }
+                                        />
+                                      </View>
+                                    )}
+                                  </Each>
+                                }
+                              >
+                                <View style={nestedEntryRowStyle}>
+                                  <Label variant="small" tone="muted">
+                                    {uiText("loadingEllipsis")}
+                                  </Label>
+                                </View>
+                              </If>
+                            </If>
                           </View>
-                          <Button
-                            label={uiText("memoryArchiveAction")}
-                            tone="ghost"
-                            onPress={() => void archiveEntry(item().id)}
-                          />
-                        </View>
-                      )}
-                    </Each>
+                        )}
+                      </Each>
+                    </If>
                   </If>
-                </If>
 
-                <If when={tab() === "archive"}>
-                  <If
-                    when={(inspected()?.archived?.length ?? 0) > 0}
-                    else={
-                      <View style={rowStyle}>
-                        <Label variant="small" tone="muted">
-                          {uiText("memoryEmptyArchive")}
-                        </Label>
-                      </View>
-                    }
-                  >
-                    <Each
-                      of={inspected()?.archived ?? []}
-                      key={(item) => item.id}
-                    >
-                      {(item) => (
-                        <View style={entryRowStyle}>
-                          <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                            <Label>{item().text}</Label>
-                            <Label variant="small" tone="muted">
-                              {entryMeta(item())}
-                            </Label>
-                          </View>
-                          <Button
-                            label={uiText("memoryRestoreAction")}
-                            tone="plain"
-                            onPress={() => void restoreEntry(item().id)}
-                          />
+                  <If when={tab() === "archive"}>
+                    <If
+                      when={archivedEntries().length > 0}
+                      else={
+                        <View style={rowStyle}>
+                          <Label variant="small" tone="muted">
+                            {uiText("memoryEmptyArchive")}
+                          </Label>
                         </View>
-                      )}
-                    </Each>
+                      }
+                    >
+                      <Each of={archivedEntries()} key={(item) => item.id}>
+                        {(item) => (
+                          <View style={entryRowStyle}>
+                            <View
+                              style={{ flex: 1, minWidth: 0, gap: space[2] }}
+                            >
+                              <Label>{item().text}</Label>
+                              <Label variant="small" tone="muted">
+                                {entryMeta(item())}
+                              </Label>
+                            </View>
+                            <Button
+                              label={uiText("memoryRestoreAction")}
+                              tone="plain"
+                              onPress={() => void restoreEntry(item())}
+                            />
+                          </View>
+                        )}
+                      </Each>
+                    </If>
                   </If>
-                </If>
-              </View>
-            }
-          >
-            <If
-              when={(searchHits()?.length ?? 0) > 0}
-              else={
-                <View style={rowStyle}>
-                  <Label variant="small" tone="muted">
-                    {uiText("memorySearchEmpty")}
-                  </Label>
                 </View>
               }
             >
-              <Each of={searchHits() ?? []} key={(item) => item.entry.id}>
-                {(item) => (
-                  <View style={entryRowStyle}>
-                    <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                      <Label>{item().entry.text}</Label>
-                      <Label variant="small" tone="muted">
-                        {entryMeta(item().entry)}
-                      </Label>
-                    </View>
-                    <If
-                      when={item().entry.tier === "archive"}
-                      else={
-                        <Button
-                          label={uiText("memoryArchiveAction")}
-                          tone="ghost"
-                          onPress={() => void archiveEntry(item().entry.id)}
-                        />
-                      }
-                    >
-                      <Button
-                        label={uiText("memoryRestoreAction")}
-                        tone="plain"
-                        onPress={() => void restoreEntry(item().entry.id)}
-                      />
-                    </If>
+              <If
+                when={searchHits().length > 0}
+                else={
+                  <View style={rowStyle}>
+                    <Label variant="small" tone="muted">
+                      {uiText("memorySearchEmpty")}
+                    </Label>
                   </View>
-                )}
-              </Each>
+                }
+              >
+                <Each of={searchHits()} key={(item) => item.entry.id}>
+                  {(item) => (
+                    <View style={entryRowStyle}>
+                      <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                        <Label>{item().entry.text}</Label>
+                        <Label variant="small" tone="muted">
+                          {entryMeta(item().entry)}
+                        </Label>
+                      </View>
+                      <If
+                        when={item().entry.tier === "archive"}
+                        else={
+                          <Button
+                            label={uiText("memoryArchiveAction")}
+                            tone="ghost"
+                            onPress={() => void archiveEntry(item().entry)}
+                          />
+                        }
+                      >
+                        <Button
+                          label={uiText("memoryRestoreAction")}
+                          tone="plain"
+                          onPress={() => void restoreEntry(item().entry)}
+                        />
+                      </If>
+                    </View>
+                  )}
+                </Each>
+              </If>
             </If>
-          </If>
+          </SmoothScroll>
         </If>
       </If>
-    </SmoothScroll>
+    </View>
   );
 }
