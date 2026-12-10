@@ -16,6 +16,7 @@ import type {
  */
 import type { Database } from "bun:sqlite";
 import type { SiteLimits } from "./artifacts/files";
+import type { DataDirLock } from "./data-lock";
 import type { DiagnosticsStore } from "./diagnostics/store";
 import type { LlmOptions, LlmRuntime } from "./llm/runtime";
 import type { DaemonBuilds } from "./machines/builds";
@@ -51,6 +52,7 @@ import { createOarRuntimes } from "@eta/runtime-oar";
 import { assembleServer, composeRuntimes } from "@eta/server";
 import { createAccess } from "./access";
 import { backupBeforeMigrating, listBackups, migrationsToRun } from "./backups";
+import { acquireDataDirLock } from "./data-lock";
 import {
   checkDatabaseIfDue,
   DatabaseFailure,
@@ -238,6 +240,8 @@ export interface HostOptions {
   ssh?: SshRunner;
   /** What the update button works with, for a test. */
   upgrade?: Partial<UpgradePluginOptions>;
+  /** Pre-acquired exclusive lock on `dataDir`, transferred to the host to release on close. */
+  lock?: DataDirLock;
   warn?: (message: string) => void;
 }
 
@@ -381,27 +385,38 @@ export async function startHost(options: HostOptions): Promise<Host> {
   const hostname = options.hostname ?? "127.0.0.1";
   const tunnelOption = resolveTunnelOption(options.tunnel, options.publicUrl);
   mkdirSync(options.dataDir, { recursive: true });
-  // The access check comes first: a token file that cannot be read should stop the host before
-  // it has opened anything. Enabling a tunnel always forces token gating even on loopback.
-  const access = createAccess({
-    hostname,
-    dataDir: options.dataDir,
-    tokenFile: options.tokenFile,
-    requireToken: tunnelOption !== undefined,
-    allowOrigins: options.allowOrigins,
-    forceGate: options.tailscaleServe === true,
-    onGateChange: options.onGateChange,
-  });
-  if (options.publicUrl !== undefined) access.allowOrigin(options.publicUrl);
-  if (tunnelOption?.mode === "named" && tunnelOption.publicUrl !== undefined) {
-    access.allowOrigin(tunnelOption.publicUrl);
-  }
-
+  // Acquire the exclusive dataDir lock before touching eta.sqlite, access tokens, or diagnostics.
+  const lock = options.lock ?? acquireDataDirLock(options.dataDir);
+  let access: ReturnType<typeof createAccess>;
   let db: Database;
   try {
-    db = openDatabase(databasePath(options.dataDir));
+    // The access check comes first: a token file that cannot be read should stop the host before
+    // it has opened anything. Enabling a tunnel always forces token gating even on loopback.
+    access = createAccess({
+      hostname,
+      dataDir: options.dataDir,
+      tokenFile: options.tokenFile,
+      requireToken: tunnelOption !== undefined,
+      allowOrigins: options.allowOrigins,
+      forceGate: options.tailscaleServe === true,
+      onGateChange: options.onGateChange,
+    });
+    if (options.publicUrl !== undefined) access.allowOrigin(options.publicUrl);
+    if (
+      tunnelOption?.mode === "named" &&
+      tunnelOption.publicUrl !== undefined
+    ) {
+      access.allowOrigin(tunnelOption.publicUrl);
+    }
+
+    try {
+      db = openDatabase(databasePath(options.dataDir));
+    } catch (error) {
+      throw databaseFailure(error) ?? error;
+    }
   } catch (error) {
-    throw databaseFailure(error) ?? error;
+    lock.release();
+    throw error;
   }
   const diagnostics = options.diagnostics ?? openDiagnostics(options.dataDir);
   const closeDiagnostics = (): void => {
@@ -662,6 +677,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
   } catch (error) {
     closeDiagnostics();
     db.close();
+    lock.release();
     throw error;
   }
 
@@ -695,6 +711,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
         marking.close();
         closeDiagnostics();
         db.close();
+        lock.release();
       })();
       return closing;
     },
