@@ -86,6 +86,16 @@ async function run(managed: ManagedSession, prompt: string) {
   return await managed.session.runner.run();
 }
 
+/** Whether a process is there (signal 0 asks without sending anything). */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const stateOf = (managed: ManagedSession) => {
   const last = managed.session.journaling
     .transcript()
@@ -568,6 +578,45 @@ describe("cancelling and losing the agent", () => {
       await run(managed, "state");
       expect(stateOf(managed)).toMatchObject({ prompts: 2, openedBy: caps });
     }
+  });
+
+  it("lets the agent's process go when asked: the pid is gone, and the next run resumes the same session", async () => {
+    const { manager, agent } = setup({}, { runtimeIdle: null });
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+    await run(managed, "one");
+    const native = managed.meta.runtimeSession;
+    const [first] = agent.log();
+    expect(alive(first!.pid)).toBe(true);
+    expect(await manager.releaseRuntime(managed.meta.id)).toEqual({
+      kind: "released",
+    });
+    await until(() => !alive(first!.pid), "the agent's process to exit");
+    // The eta session is still open, with its id and its journal.
+    expect(manager.openSessions().map((open) => open.meta.id)).toContain(
+      managed.meta.id,
+    );
+    expect(transcript(managed)).toHaveLength(2);
+    await run(managed, "state");
+    expect(stateOf(managed)).toMatchObject({ prompts: 2, openedBy: "resume" });
+    expect(managed.meta.runtimeSession).toBe(native);
+    const resumed = agent
+      .log()
+      .find((entry) => entry.method === "session/resume");
+    expect(resumed).toMatchObject({ sessionId: native });
+    expect(resumed!.pid).not.toBe(first!.pid);
+  });
+
+  it("keeps an agent that could not pick its session up again, when asked", async () => {
+    const { manager, agent } = setup(
+      { env: { FAKE_ACP_CAPS: "none" } },
+      { runtimeIdle: null },
+    );
+    const managed = await manager.create({ cwd: CWD, runtime: "acp.fake" });
+    await run(managed, "one");
+    expect(await manager.releaseRuntime(managed.meta.id)).toEqual({
+      kind: "kept",
+    });
+    expect(alive(agent.log()[0]!.pid)).toBe(true);
   });
 
   it("never lets go of an agent that could not pick its session up again", async () => {

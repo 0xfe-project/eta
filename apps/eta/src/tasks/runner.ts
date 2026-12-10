@@ -7,6 +7,7 @@ import type {
   RunFailureView,
   RunOutcome,
   RunPendingView,
+  RuntimeRelease,
   TaskActivityView,
   TaskActor,
   TaskCommentRoute,
@@ -202,6 +203,14 @@ export interface TaskRunnerDeps {
       data: Record<string, unknown>;
       wokeData?: Record<string, unknown> | undefined;
     }) => { message: MessageView; woke: string[] };
+    /**
+     * Let a session's idle runtime process go, keeping the session (`SessionPlace.release`): what
+     * a run that parked on an external wait does once its slot is free. Absent, nothing is let go.
+     */
+    releaseSession?: (
+      sessionId: string,
+      machine: MachineRecord,
+    ) => Promise<RuntimeRelease>;
     /**
      * Files that came with a comment, as a session takes them: where it can open them (a line for
      * each), the images among them as image input when its model takes them, and whether there
@@ -2407,6 +2416,56 @@ export class TaskRunner implements TaskRuns {
     this.#after(info, ended, live.said);
     // A comment left unread, a run that has now ended, a task still being worked on: that is a run.
     this.pump();
+    // Parked on a watch: the slot is free, and the runtime's process need not wait with the task.
+    const parkedOn = live.watch;
+    if (ended.status === "completed" && parkedOn !== undefined)
+      await this.#releaseParked(run, live, parkedOn);
+  }
+
+  /**
+   * A run that parked on an external wait ended (D4 of #1285): let its session's runtime process
+   * go (a Claude Code, a Codex, an ACP agent idle until the watch wakes the task), keeping the
+   * session, whose journal and id the wake carries on in (`continues`, `openRunSession` with it
+   * as `existing`). Not when the watch already ended (the wake is on its way into the same
+   * session), and never while the runtime still runs tasks in the background for the agent: they
+   * would die with its process, so the place refuses and the process stays.
+   */
+  async #releaseParked(
+    run: RunRecord,
+    live: Live,
+    watchId: string,
+  ): Promise<void> {
+    const { engine } = this.#deps;
+    const { handle, machine } = live;
+    if (
+      engine.releaseSession === undefined ||
+      handle === undefined ||
+      machine === undefined
+    )
+      return;
+    if (this.#closing) return;
+    if (this.#deps.watches?.store.get(watchId)?.status !== "active") return;
+    let outcome: RuntimeRelease;
+    try {
+      outcome = await engine.releaseSession(handle.id, machine);
+    } catch (error) {
+      this.#deps.warn(
+        `[eta] run ${run.id} parked; could not let the runtime of session ${handle.id} go: ${messageOf(error)}`,
+      );
+      return;
+    }
+    if (outcome.kind === "released")
+      this.#deps.warn(
+        `[eta] run ${run.id} parked: let the runtime process of session ${handle.id} go; the wake resumes it`,
+      );
+    else if (outcome.kind === "background")
+      this.#deps.warn(
+        `[eta] run ${run.id} parked: kept the runtime process of session ${handle.id}, which still runs ${outcome.pending} task(s) in the background`,
+      );
+    else if (outcome.kind === "kept")
+      this.#deps.warn(
+        `[eta] run ${run.id} parked: the runtime of session ${handle.id} kept its process (busy, or it could not resume the session)`,
+      );
   }
 
   /** Everything between "the run may start" and "the session is quiet for good". */

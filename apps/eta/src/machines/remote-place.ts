@@ -19,6 +19,7 @@ import type {
   DaemonRunEvent,
   PromptImage,
   RunOutcome,
+  RuntimeRelease,
   ToolSpec,
 } from "@eta/client-contracts";
 import type { KernelModels } from "@eta/core";
@@ -386,6 +387,21 @@ export class RemotePlace implements SessionPlace {
         level: settings.thinkingLevel,
         fallback: true,
       });
+  }
+
+  /**
+   * Let the session's idle runtime process go on its machine (`machine.release`): the daemon
+   * keeps the session, and the next `ensure` with it resumes the runtime's conversation there. A
+   * machine out of reach, or a daemon that predates the call, rejects.
+   */
+  async release(
+    sessionId: string,
+    machine: MachineRecord,
+  ): Promise<RuntimeRelease> {
+    const link = this.#deps.hub.link(machine.id);
+    if (link === undefined)
+      throw new Error(`${machine.name} is ${machine.status}`);
+    return await link.machine("release", { session: sessionId });
   }
 
   /** What the product adds to this agent's sessions, as the daemon needs to know it. */

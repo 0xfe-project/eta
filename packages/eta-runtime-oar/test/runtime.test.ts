@@ -1948,6 +1948,92 @@ describe("letting an idle runtime's process go", () => {
     await manager.closeAll();
   });
 
+  it("lets one go when asked, whatever the policy, and the next run resumes it", async () => {
+    const { manager, turns, opened } = setup((turn) => turn.say("ok"), {
+      runtimeIdle: null,
+    });
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(managed, "before");
+    const native = managed.meta.runtimeSession;
+    expect(await manager.releaseRuntime(managed.meta.id)).toEqual({
+      kind: "released",
+    });
+    expect(
+      opened[0]!.session
+        .records()
+        .some(
+          (record) =>
+            record.kind === "response" && record.body.kind === "exited",
+        ),
+    ).toBe(true);
+    // The session is still open, and there is no process left to let go.
+    expect(manager.openSessions().map((open) => open.meta.id)).toContain(
+      managed.meta.id,
+    );
+    expect(await manager.releaseRuntime(managed.meta.id)).toEqual({
+      kind: "none",
+    });
+    await run(managed, "after");
+    expect(opened).toHaveLength(2);
+    expect(turns[1]!.options.resume).toBe(native);
+    expect(managed.meta.runtimeSession).toBe(native);
+    await manager.closeAll();
+  });
+
+  it("refuses while a task runs in the background, keeping the process, and lets it go once that ends", async () => {
+    let task: { end: () => void } | undefined;
+    const { manager, opened } = setup(
+      (turn) => {
+        task = turn.task({ taskType: "shell", background: true });
+        turn.say("started");
+      },
+      { runtimeIdle: null },
+    );
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    await run(managed, "start it");
+    expect(await manager.releaseRuntime(managed.meta.id)).toEqual({
+      kind: "background",
+      pending: 1,
+    });
+    const exited = () =>
+      opened[0]!.session
+        .records()
+        .some(
+          (record) =>
+            record.kind === "response" && record.body.kind === "exited",
+        );
+    expect(exited()).toBe(false);
+    task!.end();
+    await tick();
+    expect(await manager.releaseRuntime(managed.meta.id)).toEqual({
+      kind: "released",
+    });
+    expect(exited()).toBe(true);
+    await manager.closeAll();
+  });
+
+  it("refuses while a run is under way", async () => {
+    let finish: (() => void) | undefined;
+    const { manager } = setup(
+      async (turn) => {
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        turn.say("done");
+      },
+      { runtimeIdle: null },
+    );
+    const managed = await manager.create({ cwd: "/work", runtime: "claude" });
+    const running = run(managed, "work");
+    await tick();
+    expect(await manager.releaseRuntime(managed.meta.id)).toEqual({
+      kind: "kept",
+    });
+    finish!();
+    await running;
+    await manager.closeAll();
+  });
+
   it("never lets one go when there is no policy", async () => {
     const { manager } = setup((turn) => turn.say("ok"), { runtimeIdle: null });
     const managed = await manager.create({ cwd: "/work", runtime: "claude" });

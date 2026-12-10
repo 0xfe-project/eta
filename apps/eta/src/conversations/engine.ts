@@ -2,6 +2,7 @@ import type {
   MessageStatus,
   MessageView,
   PromptImage,
+  RuntimeRelease,
   SendResult,
 } from "@eta/client-contracts";
 import type { KernelModels, KernelTool } from "@eta/core";
@@ -587,6 +588,21 @@ export class Engine {
       stamp: this.#stamp(input.agent, away, input.key),
       created: input.created,
     });
+  }
+
+  /**
+   * Let a session's idle runtime process go where it lives (`SessionPlace.release`): a task's run
+   * that parked on an external wait does not hold a Claude Code or an ACP agent up while it waits.
+   * The session stays, and `openRunSession` with it as `existing` resumes it.
+   */
+  async releaseSession(
+    sessionId: string,
+    machine: MachineRecord,
+  ): Promise<RuntimeRelease> {
+    const place = this.#placeOf(machine);
+    if (place === undefined)
+      throw new Error(`Sessions cannot run on ${machine.name}.`);
+    return await place.release(sessionId, machine);
   }
 
   #placeOf(machine: MachineRecord): SessionPlace | undefined {

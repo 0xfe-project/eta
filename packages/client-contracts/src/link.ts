@@ -196,6 +196,11 @@ export interface MachineActionArgs {
   config: { session: string };
   /** How far the session's journal has got: what its next run writes comes after this. */
   lastSeq: { session: string };
+  /**
+   * Let the session's idle external runtime process go, keeping its journal and its id: the next
+   * run resumes the same conversation (`RuntimeRelease`). Never opens a session to do so.
+   */
+  release: { session: string };
   /** Which of these commands are on the machine's PATH (what plugins say they need). */
   which: { commands: string[] };
   /** Which plugin contents the machine does not keep yet. */
@@ -220,10 +225,28 @@ export interface MachineActionResults {
     input?: readonly string[] | null;
   };
   lastSeq: { seq: number };
+  release: RuntimeRelease;
   which: { found: string[] };
   pluginHave: { missing: string[] };
   pluginPut: Record<string, never>;
 }
+
+/**
+ * What came of asking for a session's runtime process to be let go.
+ * - `released`: the process is gone; the session (journal, id, the runtime's own conversation) is
+ *   kept, and its next run resumes it.
+ * - `none`: no runtime process was up for it (eta's own loop, a session not open, one let go
+ *   already).
+ * - `background`: the runtime still runs tasks in the background for the agent, which would die
+ *   with the process: it is kept.
+ * - `kept`: the runtime kept it: a run, a compaction or a turn of its own is under way, or it could
+ *   not resume the conversation afterwards.
+ */
+export type RuntimeRelease =
+  | { kind: "released" }
+  | { kind: "none" }
+  | { kind: "background"; pending: number }
+  | { kind: "kept" };
 
 /** A daemon build as a release publishes it: the executable gzipped, and what the file must be. */
 export interface DaemonAsset {
