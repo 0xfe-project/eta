@@ -39,6 +39,7 @@ import { problemText } from "../../../services/problem-text";
 import { CopyButton } from "../../../ui";
 import { createArtifactFileSaver, savedNotice } from "./file";
 import { ArtifactPdfPreview, ArtifactPdfResourcesError } from "./pdf-preview";
+import { hostArtifactUrl } from "./preview-url";
 
 import { ArtifactToolbar } from "./toolbar";
 
@@ -174,17 +175,7 @@ export function ArtifactPreview(props: {
     downloadProgress?.dismiss();
   });
   function hostUrl(value: string, prefix: string): URL {
-    const address = host.address();
-    if (!address) throw new Error("Connect to an Eta host first.");
-    const link = new URL(value, address.origin);
-    if (
-      link.origin !== new URL(address.origin).origin ||
-      !link.pathname.startsWith(prefix) ||
-      link.username ||
-      link.password
-    )
-      throw new Error("The host returned an invalid artifact address.");
-    return link;
+    return hostArtifactUrl(host, value, prefix);
   }
   effect(() => {
     retry();
