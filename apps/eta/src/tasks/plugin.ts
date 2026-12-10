@@ -328,6 +328,7 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
                 clientId: args.optionalString("clientId"),
                 mentions: args.strings("mentions"),
                 attachments: args.strings("attachments"),
+                wake: args.optionalBoolean("wake"),
               },
             ),
           };
@@ -340,6 +341,7 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
             result: {
               route: board.routeComment(args.string("taskId"), USER, {
                 mentions: args.strings("mentions"),
+                wake: args.optionalBoolean("wake"),
               }),
             },
           };

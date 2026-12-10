@@ -18,6 +18,7 @@ import { FileScope } from "../../services/local-files";
 import { ArtifactPreview } from "../chat/artifacts/preview";
 import { TaskMenu, TaskMenuItem } from "./menu";
 import { TaskPlan } from "./plan";
+import { confirmRerun } from "./run-confirm";
 import { activeTaskRun, latestExecutorRun } from "./run-log";
 import { Segmented } from "./segmented";
 import { TaskDetailSkeleton } from "./skeleton";
@@ -91,8 +92,12 @@ export function TaskDetail(props: {
       list.push({
         label: uiText("rerun"),
         run: () =>
-          void host.action(() =>
-            host.call("tasks", "rerun", { taskId: props.id }),
+          void confirmRerun(host, props.id).then(
+            (yes) =>
+              yes &&
+              host.action(() =>
+                host.call("tasks", "rerun", { taskId: props.id }),
+              ),
           ),
       });
     list.push(

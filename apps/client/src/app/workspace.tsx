@@ -64,6 +64,7 @@ import { Plugins } from "../pages/plugins/plugins";
 import { Routines } from "../pages/routines/routines";
 import { Settings } from "../pages/settings/settings";
 import { NewTask } from "../pages/tasks/new-task";
+import { TaskRunConfirm } from "../pages/tasks/run-confirm";
 import { TaskDetail } from "../pages/tasks/task-detail";
 import { TaskWorkspace } from "../pages/tasks/task-workspace";
 import { openAgentChat } from "../pages/templates/agent-chat";
@@ -680,6 +681,7 @@ export function Workspace(props: {
         onOpen={openNotification}
         enabled={() => props.notifications?.enabled() ?? false}
       />
+      <TaskRunConfirm layout={props.layout} />
       <If
         when={
           host.disconnected() &&

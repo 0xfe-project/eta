@@ -134,6 +134,26 @@ describe("whom a comment wakes", () => {
     expect(activity.data.wakes).toBeUndefined();
   });
 
+  it("takes the user's note (wake: false) over the wire, previewed and sent", async () => {
+    const { w, task } = await board();
+    const quiet = { reason: "none", recipients: [], quiet: "wake_off" };
+    expect(
+      (
+        (await w.client.call("tasks", "commentRoute", {
+          taskId: task.id,
+          wake: false,
+        })) as { route: TaskCommentRoute }
+      ).route,
+    ).toEqual(quiet);
+    const sent = (await w.client.call("tasks", "comment", {
+      taskId: task.id,
+      body: "Just a note.",
+      wake: false,
+    })) as { route: TaskCommentRoute; activity: { data: { wakes?: unknown } } };
+    expect(sent.route).toEqual(quiet);
+    expect(sent.activity.data.wakes).toBeUndefined();
+  });
+
   it("lets agents' comments wake agents a bounded number of times until the user speaks", async () => {
     const { ada, bea, task, as, b } = await board();
     for (let i = 0; i < TASK_AGENT_WAKES; i++) {
