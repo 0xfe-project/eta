@@ -22,8 +22,10 @@ export function Tabs<T extends string>(props: {
   options: readonly TabOption<T>[];
   value: T;
   variant?: "underline" | "sidebar";
-  /** Equal-width tabs stretched across the bar (phone underline layout). */
-  stretch?: boolean;
+  /** Tabs stretched across the bar (phone underline layout): equal widths, or with `"byLabel"`
+   * each as wide as its label plus an equal share of what is left, for labels of very different
+   * lengths. */
+  stretch?: boolean | "byLabel";
   labelVariant?: TextVariant;
   boldActive?: boolean;
   style?: ViewStyle;
@@ -108,9 +110,11 @@ export function Tabs<T extends string>(props: {
                   : {
                       ...row,
                       gap: space[4],
-                      ...(props.stretch
-                        ? { flex: 1, justifyContent: "center" }
-                        : {}),
+                      ...(props.stretch === "byLabel"
+                        ? { flexGrow: 1, justifyContent: "center" }
+                        : props.stretch
+                          ? { flex: 1, justifyContent: "center" }
+                          : {}),
                       borderBottomWidth: border.thick,
                       borderColor: active() ? c().ink : "transparent",
                       cursor: option().disabled ? "default" : "pointer",

@@ -93,6 +93,32 @@ test("with nothing wrong, the overview says so", async () => {
   await app.waitFor("text:Nothing needs a look");
 });
 
+test("the overview says the host's version, how long it has run and when the run before stopped", async () => {
+  const app = await open(FIXTURE, at("clean"));
+  await app.waitUntil(() =>
+    app
+      .texts()
+      .some((text) =>
+        text.startsWith(
+          "Version 0.9.3 · running for 3 h · last stopped normally",
+        ),
+      ),
+  );
+});
+
+test("a run before this one that did not stop normally is brought up, and leads to the log", async () => {
+  const app = await open(FIXTURE, at("crashed"));
+  const line = () =>
+    app
+      .texts()
+      .find((text) => text.startsWith("The last run did not stop normally"));
+  await app.waitUntil(() => line() !== undefined);
+  await app.press(`text:${line()}`);
+  await app.waitUntil(
+    () => app.accessibility("role:tab[Logs]")?.selected === true,
+  );
+});
+
 test("a database another version wrote is brought up, with the migration this one lacks", async () => {
   const app = await open(FIXTURE, at("ahead"));
   await app.waitFor("text:Another version of the host wrote this database");
@@ -222,7 +248,7 @@ test("an entry opens the run it was written about, and back returns to the log",
 
 test("Copy report puts the host's report on the clipboard", async () => {
   const app = await open(FIXTURE, SIZE);
-  await app.press("label:Log actions");
+  await app.press("label:Export");
   await app.press("label:Copy report");
   await app.waitUntil(() => app.clipboard() === "eta report");
 });
@@ -231,10 +257,11 @@ test("Clear asks first, and then the log is empty", async () => {
   const app = await open(FIXTURE, SIZE);
   await app.press("role:tab[Logs]");
   await app.waitFor("text:host started");
-  await app.press("label:Clear logs…");
+  await app.press("role:tab[Tools]");
+  await app.press("label:Clear…");
   await app.waitFor("text:Clear logs and runs?");
-  expect(app.shows("text:host started")).toBe(true);
   await app.press("label:Clear");
+  await app.press("role:tab[Logs]");
   await app.waitFor("text:Nothing logged yet");
 });
 
@@ -417,12 +444,11 @@ test("the overview opens first, and what needs a look leads to its tab", async (
   await app.waitFor("label:Back up now");
 });
 
-test("the element picker is turned on from the panel's menu", async () => {
+test("the element picker is turned on from Tools", async () => {
   const app = await open(FIXTURE, SIZE);
-  await app.press("label:Log actions");
+  await app.press("role:tab[Tools]");
   expect(app.accessibility("label:Element picker")?.checked).toBe("false");
   await app.press("label:Element picker");
-  await app.press("label:Log actions");
   await app.waitUntil(
     () => app.accessibility("label:Element picker")?.checked === "true",
   );
@@ -430,14 +456,13 @@ test("the element picker is turned on from the panel's menu", async () => {
 
 test("the element picker is there on a host without diagnostics", async () => {
   const app = await open(FIXTURE, at("old"));
-  await app.press("label:Log actions");
   await app.waitFor("label:Element picker");
 });
 
 test("no runs says what a run is", async () => {
   const app = await open(FIXTURE, SIZE);
-  await app.press("role:tab[Logs]");
-  await app.press("label:Clear logs…");
+  await app.press("role:tab[Tools]");
+  await app.press("label:Clear…");
   await app.press("label:Clear");
   await app.press("role:tab[Runs]");
   await app.waitFor("text:No runs yet");
@@ -520,7 +545,8 @@ test("the bundle is saved where the user picks, starting in Downloads, and shown
       },
     },
   });
-  await app.press("label:Save…");
+  await app.press("label:Export");
+  await app.press("label:Export diagnostics bundle…");
   await app.waitFor("text:Diagnostics bundle saved");
   expect(saved[0]![0]).toBe("eta-diagnostics-20261203T010000Z.json");
   expect(saved[0]![2]).toMatchObject({
@@ -546,7 +572,8 @@ test("a bundle holds what the user picked: nothing that was said unless they tic
       },
     },
   });
-  await app.press("label:Save…");
+  await app.press("label:Export");
+  await app.press("label:Export diagnostics bundle…");
   await app.waitFor("text:Export diagnostics bundle");
   const size = () => app.texts().find((text) => text.startsWith("About "));
   await app.waitUntil(() => size() !== undefined);
@@ -559,7 +586,7 @@ test("a bundle holds what the user picked: nothing that was said unless they tic
   await app.waitFor(
     "text:Keys and tokens in the trajectories go into the file as they are.",
   );
-  await app.press("label:Save… >> nth=1");
+  await app.press("label:Save…");
   await app.waitFor("text:Diagnostics bundle saved");
   expect(JSON.parse(String(saved[0]![1]))).toMatchObject({
     parts: ["system", "log", "runs", "database", "crashReports", "sessionIds"],
@@ -571,7 +598,8 @@ test("a bundle holds what the user picked: nothing that was said unless they tic
 
 test("the trajectories row ticks every session in the range from none or some, clears them from all, and drops a session that leaves the range", async () => {
   const app = await open(FIXTURE, at("picks"));
-  await app.press("label:Save…");
+  await app.press("label:Export");
+  await app.press("label:Export diagnostics bundle…");
   await app.waitFor("text:2 sessions · 6.0 KB");
   expect(app.shows("label:Fix the login redirect")).toBe(false);
   await app.press("label:Trajectories");
@@ -610,7 +638,8 @@ test("a bundle's preview shows the text that is saved", async () => {
       },
     },
   });
-  await app.press("label:Save…");
+  await app.press("label:Export");
+  await app.press("label:Export diagnostics bundle…");
   await app.waitUntil(() =>
     app.texts().some((text) => text.startsWith("About ")),
   );
@@ -619,7 +648,7 @@ test("a bundle's preview shows the text that is saved", async () => {
     app.texts().some((text) => text.includes('"redactions"')),
   );
   const shown = app.texts().find((text) => text.includes('"redactions"'));
-  await app.press("label:Save… >> nth=1");
+  await app.press("label:Save…");
   await app.waitFor("text:Diagnostics bundle saved");
   expect(saved[0]![1]).toBe(shown);
 });
@@ -638,8 +667,9 @@ test("a save the user cancels says nothing", async () => {
       },
     },
   });
-  await app.press("label:Save…");
+  await app.press("label:Export");
+  await app.press("label:Export diagnostics bundle…");
   await app.waitUntil(() => asked === 1);
-  await app.press("label:Log actions");
+  await app.press("label:Export");
   expect(app.shows("text:Diagnostics bundle saved")).toBe(false);
 });

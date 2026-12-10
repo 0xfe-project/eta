@@ -4,7 +4,6 @@ import type { Layout } from "../../../components";
 import type { Bundle } from "./bundle-dialog";
 import { Clipboard, signal, View } from "nsh";
 import { ActionItem, ActionMenu, grow, Header } from "../../../components";
-import { ElementPicking } from "../../../components/element-picker";
 import { EmptyState } from "../../../components/empty-state";
 import { showToast } from "../../../components/toast";
 import { control, icon } from "../../../components/tokens";
@@ -26,8 +25,9 @@ import { ExportPage } from "./export";
 import { LogsPage, useLogs } from "./logs";
 import { OverviewPage } from "./overview";
 import { RunsPage, RunTimeline, useRuns } from "./runs";
+import { ElementPickerRow, ToolsPage } from "./tools";
 
-type Tab = "overview" | "runs" | "logs" | "data" | "telemetry";
+type Tab = "overview" | "runs" | "logs" | "data" | "tools" | "telemetry";
 
 /** A page that keeps what it shows while another is in its place. */
 const shownIf = (shown: boolean): ViewStyle => ({
@@ -59,9 +59,8 @@ export function DiagnosticsSettings(props: {
               backIconSize={icon.md}
             />
           </If>
-          <SectionHeader title={text("diagnostics")} phone={phone()}>
-            <PanelMenu tall={phone()} />
-          </SectionHeader>
+          <SectionHeader title={text("diagnostics")} phone={phone()} />
+          <ElementPickerRow />
           <EmptyState
             size="page"
             width="narrow"
@@ -204,7 +203,7 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
           description={host.address()?.origin.replace(/^https?:\/\//, "")}
           phone={tall()}
         >
-          <PanelMenu
+          <ExportMenu
             tall={tall()}
             onReport={() => void copyReport()}
             onBundle={host.can("diagnostics.bundle") ? exportBundle : undefined}
@@ -218,10 +217,11 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
             ...(host.can("data.backupNow")
               ? [{ value: "data" as const, label: uiText("diagnosticsData") }]
               : []),
+            { value: "tools", label: uiText("diagnosticsTools") },
             { value: "telemetry", label: uiText("diagnosticsTelemetry") },
           ]}
           value={tab()}
-          stretch={phone()}
+          stretch={phone() && "byLabel"}
           onChange={(next) => tab.set(next)}
         />
         <If when={tab() === "overview"}>
@@ -234,8 +234,6 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
             onOpen={(next) => tab.set(next)}
             onProblem={narrow}
             onRun={(traceId) => run.set(traceId)}
-            onBundle={host.can("diagnostics.bundle") ? exportBundle : undefined}
-            onReport={() => void copyReport()}
           />
         </If>
         <View style={shownIf(tab() === "logs")}>
@@ -244,10 +242,6 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
             status={status()}
             phone={phone()}
             onRun={(traceId) => run.set(traceId)}
-            onClear={() => {
-              clearProblem.set("");
-              clearing.set(true);
-            }}
           />
         </View>
         <View style={shownIf(tab() === "runs")}>
@@ -262,6 +256,16 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
         </If>
         <If when={tab() === "data"}>
           <DataPage phone={phone()} />
+        </If>
+        <If when={tab() === "tools"}>
+          <ToolsPage
+            status={status()}
+            phone={phone()}
+            onClear={() => {
+              clearProblem.set("");
+              clearing.set(true);
+            }}
+          />
         </If>
       </View>
       <If when={run()}>
@@ -306,30 +310,18 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
   );
 }
 
-/** The panel's own actions: what to send the eta team, and the element picker. */
-function PanelMenu(props: {
+/** What to send the eta team: the bundle, and the report to paste into a message. */
+function ExportMenu(props: {
   tall: boolean;
-  onReport?: () => void;
+  onReport: () => void;
   onBundle?: () => void;
 }) {
-  const picker = ElementPicking();
   return (
     <ActionMenu
-      label={uiText("diagnosticsMenu")}
-      triggerStyle={{
-        minWidth: props.tall ? control.md : control.sm,
-        height: props.tall ? control.md : control.sm,
-        paddingHorizontal: 0,
-      }}
+      label={uiText("diagnosticsExport")}
+      value={uiText("diagnosticsExport")}
+      triggerStyle={{ height: props.tall ? control.md : control.sm }}
     >
-      <If when={props.onReport}>
-        {(report) => (
-          <ActionItem
-            label={uiText("diagnosticsCopyReport")}
-            onSelect={() => report()()}
-          />
-        )}
-      </If>
       <If when={props.onBundle}>
         {(bundle) => (
           <ActionItem
@@ -338,23 +330,10 @@ function PanelMenu(props: {
           />
         )}
       </If>
-      <If when={picker}>
-        {(setting) => (
-          <ActionItem
-            label={uiText("elementPicker")}
-            checked={setting().enabled()}
-            onSelect={() => {
-              const on = !setting().enabled();
-              setting().set(on);
-              if (on)
-                showToast({
-                  title: uiText("elementPicker"),
-                  body: uiText("elementPickerHint", { keys: setting().keys }),
-                });
-            }}
-          />
-        )}
-      </If>
+      <ActionItem
+        label={uiText("diagnosticsCopyReport")}
+        onSelect={props.onReport}
+      />
     </ActionMenu>
   );
 }
