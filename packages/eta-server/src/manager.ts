@@ -5,6 +5,7 @@ import type {
   KernelTool,
   PersonaCard,
   RuntimeBackgroundTask,
+  RuntimeTaskStop,
   ToolMiddleware,
 } from "@eta/core";
 import type { AnswerPayload } from "@eta/core/session";
@@ -100,6 +101,8 @@ export interface ManagedSession {
    * on the session's bus as `runtime:background`, for a host to push to its clients.
    */
   pending?: () => SessionPending;
+  /** Stop one of those tasks (`RuntimeTaskStop`). Absent where `pending` is. */
+  stopTask?: (taskId: string) => Promise<RuntimeTaskStop>;
 }
 
 /** A session that has no turn running but is not done: what it waits on. */
@@ -889,11 +892,13 @@ export class SessionManager {
       const emit = kernelEmit(session.kernel.ctx);
       told = (tasks) =>
         emit("runtime:background", { tasks: [...tasks], at: Date.now() });
+      const stopTask = runtime.stopTask;
       const managed: ManagedSession = {
         meta,
         session,
         ...(background === undefined ? {} : { background }),
         ...(pending === undefined ? {} : { pending }),
+        ...(stopTask === undefined ? {} : { stopTask }),
       };
       this.open.set(meta.id, managed);
       this.runtimeOf.set(meta.id, runtime);

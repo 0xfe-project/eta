@@ -65,7 +65,14 @@ export {
   type PluginPackage,
   type PluginServer,
 } from "./plugin-package";
-export { lastSeq, listen, outcomeOf, runAndWait } from "./run";
+export {
+  type BackgroundWait,
+  lastSeq,
+  listen,
+  outcomeOf,
+  runAndWait,
+  waitBackground,
+} from "./run";
 export {
   type DetachedRunner,
   installedEnv,

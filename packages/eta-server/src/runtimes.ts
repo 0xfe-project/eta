@@ -20,6 +20,7 @@ import type {
   KernelModels,
   RunDelegate,
   RuntimeBackgroundTask,
+  RuntimeTaskStop,
 } from "@eta/core";
 
 export type { RuntimeCompaction };
@@ -111,6 +112,8 @@ export interface SessionRuntime {
   background?: () => number;
   /** Those tasks, each with its name, start and latest state: what a pending session waits on. */
   backgroundTasks?: () => RuntimeBackgroundTask[];
+  /** Ask the runtime to stop one of those tasks; its end is told as it happens. */
+  stopTask?: (taskId: string) => Promise<RuntimeTaskStop>;
   /**
    * Let the runtime's process go while the session is idle, keeping the conversation: the next run
    * resumes it, as after a restart. Answers `false`, and keeps the process, while anything is under

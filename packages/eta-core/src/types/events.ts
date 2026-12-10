@@ -351,6 +351,15 @@ export interface RuntimeBackgroundTask {
   detail?: string | undefined;
 }
 
+/**
+ * What came of asking the runtime to stop one of its tasks (`stopTask`). `stopped` is only the
+ * runtime's acknowledgement: the task's end is told by the runtime as it happens
+ * (`runtime:background`), not by this answer.
+ */
+export type RuntimeTaskStop =
+  | { stopped: true }
+  | { stopped: false; reason: string };
+
 export interface BackgroundEvents {
   /**
    * The background work of the session's runtime changed: a task started, moved, said something

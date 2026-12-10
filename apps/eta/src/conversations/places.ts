@@ -10,17 +10,19 @@
  * chains, steering, stopping and recovery are the same for both.
  */
 import type {
+  Backgrounded,
   DaemonRunEvent,
   PromptImage,
   RunMessageUsage,
   RunOutcome,
   ThinkingLevel,
 } from "@eta/client-contracts";
+import type { BackgroundWait } from "@eta/daemon";
 import type { ManagedSession, SessionsService } from "@eta/server";
 import type { AgentRecord } from "../agents/store";
 import type { MachineRecord } from "../machines/store";
 import { kernelOn } from "@eta/core";
-import { lastSeq, listen, outcomeOf, runAndWait } from "@eta/daemon";
+import { lastSeq, runAndWait, waitBackground } from "@eta/daemon";
 import { formatModelId } from "@eta/server";
 
 /** One session, as the engine drives it. */
@@ -70,39 +72,13 @@ export interface SessionHandle {
   onActivity?: (listener: (kind: DaemonRunEvent["kind"]) => void) => () => void;
   /**
    * After `run`: wait while the session's runtime still runs work in the background for the
-   * agent (`backgrounded`). Absent where the session cannot tell (a daemon's, for now): such a
-   * session is done when its run is.
+   * agent (`waitBackground` in `@eta/daemon`, here or on the session's daemon). Absent where the
+   * session cannot tell: such a session is done when its run is.
    */
   backgrounded?: (wait: BackgroundWait) => Promise<Backgrounded>;
 }
 
-/** How long `SessionHandle.backgrounded` waits, and what ends the wait early. */
-interface BackgroundWait {
-  /** The longest wait for the runtime's own turn, in case its notification is lost. */
-  limitMs: number;
-  /** Somebody else needs the session (a comment, a stop): stop waiting. */
-  signal: AbortSignal;
-  /** The runtime's own turn began: from here on the wait follows a run, as `run` does. */
-  following: () => void;
-}
-
-/**
- * What came of waiting on the runtime's background work.
- * - `none`: nothing runs in the background; the session is as done as its run.
- * - `turn`: the runtime opened a turn of its own (the work ended) and this is how it went.
- * - `quiet`: the work ended with no turn after it, or the wait reached its limit.
- * - `called`: the wait's signal ended it.
- */
-export type Backgrounded =
-  | { kind: "none" }
-  | { kind: "turn"; outcome: RunOutcome }
-  | { kind: "quiet" }
-  | { kind: "called" };
-
-/** How long the runtime may take to open its turn after its background work ended. */
-const BACKGROUND_GRACE_MS = 15_000;
-/** How often the runtime's background work is looked at while nothing else would say it ended. */
-const BACKGROUND_POLL_MS = 1_000;
+export type { Backgrounded, BackgroundWait };
 
 /** What a place needs to find or make an agent's session in a conversation. */
 export interface EnsureInput {
@@ -271,20 +247,24 @@ class LocalHandle implements SessionHandle {
   ): Promise<RunOutcome> {
     return runAndWait(this.#managed, prompt, keepGoing, images).then(
       (outcome) => {
-        const { meta } = this.#managed;
-        tellUsage(
-          this.#usage,
-          {
-            sessionId: meta.id,
-            agentId: meta.agentId,
-            conversationId: meta.conversationId,
-            cwd: meta.cwd,
-          },
-          outcome,
-          this.#warn,
-        );
+        this.#tellUsage(outcome);
         return outcome;
       },
+    );
+  }
+
+  #tellUsage(outcome: RunOutcome): void {
+    const { meta } = this.#managed;
+    tellUsage(
+      this.#usage,
+      {
+        sessionId: meta.id,
+        agentId: meta.agentId,
+        conversationId: meta.conversationId,
+        cwd: meta.cwd,
+      },
+      outcome,
+      this.#warn,
     );
   }
 
@@ -298,72 +278,13 @@ class LocalHandle implements SessionHandle {
   }
 
   /**
-   * The runtime's turn ended with work still running in the background (Claude Code moves a long
-   * build there and stops). When that work ends, the runtime opens a turn of its own on the
-   * notification (the session's `wake` starts a run for it): wait for that run, and answer it the
-   * way `run` answers its own. A run already going when this is asked is that turn.
+   * The runtime's turn ended with work still running in the background: wait for the turn the
+   * runtime opens on that work's end (`waitBackground`). That turn's usage is told like a run's.
    */
   backgrounded(wait: BackgroundWait): Promise<Backgrounded> {
-    const managed = this.#managed;
-    const pending = managed.background;
-    const { runner, kernel } = managed.session;
-    if (pending === undefined || (!runner.running && pending() === 0))
-      return Promise.resolve({ kind: "none" });
-    return new Promise((resolve) => {
-      const on = kernelOn(kernel.ctx);
-      /** What to let go of when the wait ends. */
-      const cleanups: (() => void)[] = [];
-      let heard: ReturnType<typeof listen> | undefined;
-      let quietSince: number | undefined;
-      let over = false;
-      const end = (result: Backgrounded) => {
-        if (over) return;
-        over = true;
-        for (const cleanup of cleanups) cleanup();
-        heard?.stop();
-        resolve(result);
-      };
-      const follow = () => {
-        if (over || heard !== undefined) return;
-        heard = listen(managed);
-        wait.following();
-      };
-      const called = () => end({ kind: "called" });
-      cleanups.push(
-        on("turn:run-start", follow),
-        on("turn:run-end", ({ status, error }) => {
-          if (heard === undefined) return;
-          end({
-            kind: "turn",
-            outcome: outcomeOf(status, error, heard.said()),
-          });
-        }),
-      );
-      // A run that has begun ends on its own, whatever the limit says.
-      const limit = setTimeout(() => {
-        if (heard === undefined) end({ kind: "quiet" });
-      }, wait.limitMs);
-      const poll = setInterval(() => {
-        if (heard !== undefined) return;
-        if (pending() > 0) {
-          quietSince = undefined;
-          return;
-        }
-        quietSince ??= Date.now();
-        if (Date.now() - quietSince >= BACKGROUND_GRACE_MS)
-          end({ kind: "quiet" });
-      }, BACKGROUND_POLL_MS);
-      cleanups.push(
-        () => clearTimeout(limit),
-        () => clearInterval(poll),
-        () => wait.signal.removeEventListener("abort", called),
-      );
-      if (wait.signal.aborted) {
-        called();
-        return;
-      }
-      wait.signal.addEventListener("abort", called);
-      if (runner.running) follow();
+    return waitBackground(this.#managed, wait).then((came) => {
+      if (came.kind === "turn") this.#tellUsage(came.outcome);
+      return came;
     });
   }
 

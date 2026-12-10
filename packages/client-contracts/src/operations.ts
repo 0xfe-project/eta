@@ -30,6 +30,7 @@ export const SESSION_ACTIONS = [
   "modelSet",
   "thinkingLevel",
   "queueRemove",
+  "stopTask",
 ] as const;
 export type SessionAction = (typeof SESSION_ACTIONS)[number];
 
@@ -156,6 +157,12 @@ export interface SessionArgs {
    * be told. Removed: false means a run took it first and the message is already on its way.
    */
   queueRemove: Session & { entryId: string };
+  /**
+   * Stop one task the session's runtime runs in the background (its id from `runtime:background`),
+   * leaving the turn and the other tasks alone. Answers `{ stopped: true }` when the runtime took
+   * the stop, else `{ stopped: false, reason }`; the task's end is told as a `runtime:background`.
+   */
+  stopTask: Session & { taskId: string };
 }
 
 /** A discriminated call union, assignable to the vocabulary-free CallFrame. */

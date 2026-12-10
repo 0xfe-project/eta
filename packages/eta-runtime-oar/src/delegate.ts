@@ -57,6 +57,7 @@ import type {
   RunDelegate,
   RunDelegateContext,
   RuntimeBackgroundTask,
+  RuntimeTaskStop,
 } from "@eta/core";
 import type { HostToolServer, McpBridgeLauncher } from "@eta/runtime-kit";
 import type { RuntimeCompaction } from "@eta/server";
@@ -648,6 +649,29 @@ export class OarDelegate implements RunDelegate {
           ...(task.detail === undefined ? {} : { detail: task.detail }),
         });
     return tasks;
+  }
+
+  /**
+   * Ask the runtime to stop one of its background tasks (`backgroundTasks`), leaving its turn and
+   * its other tasks alone. The answer is the runtime's acknowledgement; the task's end comes as
+   * its own event, and with it the change in what the session is pending on.
+   */
+  async stopTask(taskId: string): Promise<RuntimeTaskStop> {
+    const task = this.#tasks.get(taskId);
+    if (task === undefined || !task.background || task.ambient)
+      return { stopped: false, reason: `no such background task: ${taskId}` };
+    const session = this.#opened?.session;
+    if (session === undefined)
+      return { stopped: false, reason: "the runtime is not running" };
+    if (session.stopTask === undefined)
+      return {
+        stopped: false,
+        reason: `${this.#options.runtime} cannot stop one task on its own`,
+      };
+    const outcome = await session.stopTask(taskId);
+    return outcome.kind === "accepted"
+      ? { stopped: true }
+      : { stopped: false, reason: outcome.reason };
   }
 
   /** Whether a runtime process is up for this session, and when the session last did anything. */

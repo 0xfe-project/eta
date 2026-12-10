@@ -9,9 +9,13 @@
  *
  * After that the handle is thin. A run is one long call (`machine.run`) that ends when the
  * session is quiet, a steer and a stop are ordinary `sessions.*` calls on the daemon's pipe, and a
- * link that dies under any of them fails them as an unknown outcome. Nothing is replayed.
+ * link that dies under any of them fails them as an unknown outcome. Nothing is replayed. Work the
+ * session's runtime leaves running in the background is waited on there too (`backgrounded`), and
+ * its pending state reaches the browser on the mirrored session target (`runtime:background`).
  */
 import type {
+  Backgrounded,
+  DaemonBackgroundEvent,
   DaemonRunEvent,
   PromptImage,
   RunOutcome,
@@ -20,6 +24,7 @@ import type {
 import type { KernelModels } from "@eta/core";
 import type { Settings } from "@eta/server";
 import type {
+  BackgroundWait,
   EnsureInput,
   RunOwner,
   RunUsageSink,
@@ -136,23 +141,7 @@ class RemoteHandle implements SessionHandle {
     const onEvent =
       this.#activityListeners.size === 0
         ? undefined
-        : (raw: unknown): void => {
-            const kind = (raw as Partial<DaemonRunEvent> | null)?.kind;
-            if (
-              kind !== "tool-start" &&
-              kind !== "tool-update" &&
-              kind !== "tool-end" &&
-              kind !== "message"
-            )
-              return;
-            for (const listener of [...this.#activityListeners]) {
-              try {
-                listener(kind);
-              } catch {
-                // Liveness observation must never fail the run.
-              }
-            }
-          };
+        : (raw: unknown): void => this.#tellActivity(raw);
     try {
       const outcome = await this.#link.daemon(
         "run",
@@ -178,6 +167,73 @@ class RemoteHandle implements SessionHandle {
       throw error;
     } finally {
       this.#running = false;
+    }
+  }
+
+  /** A liveness event from the daemon, told to whoever watches the run. */
+  #tellActivity(raw: unknown): void {
+    const kind = (raw as Partial<DaemonRunEvent> | null)?.kind;
+    if (
+      kind !== "tool-start" &&
+      kind !== "tool-update" &&
+      kind !== "tool-end" &&
+      kind !== "message"
+    )
+      return;
+    for (const listener of [...this.#activityListeners]) {
+      try {
+        listener(kind);
+      } catch {
+        // Liveness observation must never fail the run.
+      }
+    }
+  }
+
+  /**
+   * After `run`: the daemon waits on the session's background work as the primary does on its own
+   * (`waitBackground`), and says when the runtime's own turn begins; that turn is then in flight
+   * like a run, steered and stopped the same way. Cancelling the call is how `wait.signal` ends
+   * the wait. A daemon older than the call has no background work to report: `none`, as before.
+   */
+  async backgrounded(wait: BackgroundWait): Promise<Backgrounded> {
+    if (wait.signal.aborted) return { kind: "called" };
+    let following = false;
+    try {
+      const came = await this.#link.daemon(
+        "backgrounded",
+        { session: this.id, limitMs: wait.limitMs, activity: true },
+        {
+          // The wait, then the turn it may follow, which takes as long as a run may.
+          timeoutMs: wait.limitMs + LINK_LIMITS.runTimeoutMs,
+          signal: wait.signal,
+          onEvent: (raw) => {
+            const kind = (raw as Partial<DaemonBackgroundEvent> | null)?.kind;
+            if (kind !== "following") return this.#tellActivity(raw);
+            if (following) return;
+            following = true;
+            this.#running = true;
+            wait.following();
+          },
+        },
+      );
+      if (came.kind === "turn")
+        tellUsage(this.#usage, this.#owner, came.outcome, this.#warn);
+      return came;
+    } catch (error) {
+      if (error instanceof LinkError) {
+        if (error.kind === "aborted") return { kind: "called" };
+        if (
+          error.kind === "remote" &&
+          error.message.startsWith("unknown method: backgrounded")
+        )
+          return { kind: "none" };
+        // The runtime's turn may still be running there, with nobody here waiting for it.
+        if (following && (error.kind === "lost" || error.kind === "timeout"))
+          this.#cutOff(this.id);
+      }
+      throw error;
+    } finally {
+      if (following) this.#running = false;
     }
   }
 
