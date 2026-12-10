@@ -113,6 +113,7 @@ export function placeChoices(context: {
   type: (text: string, highlight?: string) => void;
   /** Whether the folder being walked lists with its first row naming a new folder. */
   naming: () => boolean;
+  browsing: () => boolean;
   /** Walk the folder the box is in, or the home: to name a new folder there, or to browse it. */
   walk: (name: boolean) => void;
   /** Open the page that asks where `repo` is cloned to. */
@@ -139,6 +140,7 @@ export function placeChoices(context: {
     recent,
     type,
     naming,
+    browsing,
     walk,
     cloneTo,
     loading,
@@ -200,7 +202,6 @@ export function placeChoices(context: {
         id: "dock:browse",
         label: browse,
         icon: "folder",
-        detail: walkInto("~", flavor()),
         docked: true,
         disabled: !host.can("places.list"),
         action: browse,
@@ -210,7 +211,6 @@ export function placeChoices(context: {
         id: "dock:github",
         label: clone,
         icon: "download",
-        detail: "gh",
         docked: true,
         disabled: caps !== undefined && !caps.git,
         action: clone,
@@ -220,7 +220,7 @@ export function placeChoices(context: {
         id: "dock:new",
         label: made,
         icon: "plus",
-        detail: into,
+        ...(asked?.kind === "path" ? { detail: into } : {}),
         docked: true,
         disabled:
           (caps !== undefined && !caps.mkdir) || !host.can("places.mkdir"),
@@ -255,7 +255,7 @@ export function placeChoices(context: {
     id: string,
     task: WalkTask,
   ): ChoiceRow[] => {
-    const ways = task.kind === "clone" ? [] : docked();
+    const ways = task.kind === "clone" || browsing() ? [] : docked();
     const found = listing();
     if (!found) {
       const near = nearest();
@@ -326,9 +326,12 @@ export function placeChoices(context: {
         action: localizedText(`Open ${entry.name}`, `打开 ${entry.name}`),
         select: () => open(entry),
         walk: () => open(entry),
-        ...(task.kind === "clone" ? {} : { choose: () => choose(id, entry) }),
+        ...(task.kind === "clone" || browsing()
+          ? {}
+          : { choose: () => choose(id, entry) }),
       }),
     );
+    if (browsing()) return folders;
     const at = childDisplay(found, name, flavor());
     const taken = localizedText("Already exists", "已有同名的文件夹");
     const make = (): ChoiceRow => {

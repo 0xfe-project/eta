@@ -102,6 +102,7 @@ export function NewConversation(props: {
       directory.set(undefined);
       return true;
     }
+    if (picker.leaveBrowser()) return true;
     if (atEntry(flow()) && flow().pages.at(-1)?.query) {
       flow.update((state) => setQuery(state, ""));
       typed.update((count) => count + 1);
@@ -169,6 +170,8 @@ export function NewConversation(props: {
       : undefined;
   };
   const title = () => {
+    if (picker.browsing() && !directory())
+      return localizedText("Browse folders", "浏览文件夹");
     if (methodStage() || directory()) return uiText("newConversation");
     return localizedText(
       `Clone ${currentRepo() ?? ""} to`,
@@ -200,7 +203,7 @@ export function NewConversation(props: {
           : undefined
       }
     >
-      <If when={methodStage() || directory()}>
+      <If when={(methodStage() && !picker.browsing()) || directory()}>
         <View
           style={{
             ...row,
@@ -285,7 +288,7 @@ export function NewConversation(props: {
           </SmoothScroll>
         )}
       </If>
-      <If when={!methodEntry() || directory()}>
+      <If when={!methodEntry() || directory() || picker.browsing()}>
         <View
           style={{
             ...row,
@@ -306,6 +309,15 @@ export function NewConversation(props: {
               if (!handleBack()) props.onClose();
             }}
           />
+          <If when={picker.browsing() && !directory()}>
+            <Button
+              label={localizedText("Select this folder", "选择当前文件夹")}
+              tone="primary"
+              size={phone() ? control.touch : control.sm}
+              disabled={!picker.listing() || picker.stale() || !!error()}
+              onPress={picker.chooseCurrentFolder}
+            />
+          </If>
           <If when={directory()}>
             <Button
               label={localizedText("Start", "开始")}
