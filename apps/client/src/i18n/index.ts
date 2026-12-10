@@ -26,6 +26,7 @@ const messages = {
   more: ["More", "更多"],
   chat: ["Chat", "聊天"],
   tasks: ["Tasks", "任务"],
+  memory: ["Memory", "记忆治理"],
   routines: ["Routines", "定时任务"],
   plugins: ["Plugins", "插件"],
   usage: ["Usage", "用量"],

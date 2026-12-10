@@ -42,6 +42,7 @@ import { ExternalAgentList } from "./external-agent-list";
 import { HostSettings } from "./hosts";
 import { Machines } from "./machines/machines";
 import { McpSettings } from "./mcp/server-list";
+import { MemorySettings } from "./memory";
 import { AddSource } from "./models/add-source";
 import { ProviderDetail } from "./models/provider-detail";
 import { ModelSourceList, useModelSources } from "./models/source-list";
@@ -474,6 +475,9 @@ export function Settings(
               </If>
               <If when={current() === "Tasks"}>
                 <TaskSettings phone={phone()} />
+              </If>
+              <If when={current() === "Memory"}>
+                <MemorySettings phone={phone()} />
               </If>
               <If when={current() === "Chat channels"}>
                 <ChannelSettings

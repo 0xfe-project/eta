@@ -132,6 +132,8 @@ import { transportOn } from "./machines/shell";
 import { MachineStore } from "./machines/store";
 import { mcpPlugin } from "./mcp/plugin";
 import { McpService } from "./mcp/service";
+import { memoryPlugin } from "./memory/plugin";
+import { memorySettings } from "./memory/settings";
 import { captainNotificationsOf } from "./notifications/notifications";
 import { notificationsPlugin } from "./notifications/plugin";
 import { MachinePlaces, wireFailure } from "./places/on-machine";
@@ -353,11 +355,13 @@ export interface Product {
   readonly sessionHooks: Required<SessionHooks>;
   /** Whether long-term/project memory is enabled for a session. */
   readonly memoryEnabledFor: (meta: SessionMeta) => boolean;
-  /** Layered memory metadata per session (agent-private path, author name, session kind). */
+  /** Layered memory metadata per session (agent-private path, author name, session kind, auto-consolidate). */
   readonly memoryContextFor: (meta: SessionMeta) => {
     agentMemoryPath?: string | undefined;
     author?: string | undefined;
     sessionKind: "conversation" | "task" | "routine" | "captain";
+    autoConsolidate: () => boolean;
+    trashDays: () => number;
   };
   /** The versioned base system prompt Captain can manage. */
   readonly baseSystemPromptFor: () => string;
@@ -1371,6 +1375,7 @@ export function createProduct(options: {
     transport,
   });
   const taskSettings = new SettingStore(db);
+  const memoryGovernanceSettings = new SettingStore(db);
   // External waits (#1285): the host checks them, with the read-only adapters, from the machine a
   // watch was made on (its `gh` when the host has no GitHub token), and wakes the task when one ends.
   const watchStore = new TaskWatchStore(db);
@@ -2040,6 +2045,9 @@ export function createProduct(options: {
             }),
         ...(agent === undefined ? {} : { author: agent.name }),
         sessionKind,
+        autoConsolidate: () =>
+          memorySettings(memoryGovernanceSettings).autoConsolidate,
+        trashDays: () => memorySettings(memoryGovernanceSettings).trashDays,
       };
     },
     baseSystemPromptFor: () => captain.basePrompt(),
@@ -2470,6 +2478,18 @@ export function createProduct(options: {
       server.mount(
         "channels",
         channelsPlugin({ service: channels }, applied("channels")),
+      );
+      server.mount(
+        "memory",
+        memoryPlugin(
+          {
+            dataDir,
+            agents,
+            projects,
+            settings: memoryGovernanceSettings,
+          },
+          applied("memory"),
+        ),
       );
       server.mount(
         "tasks",
