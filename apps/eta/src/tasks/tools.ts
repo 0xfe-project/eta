@@ -31,7 +31,7 @@ import type { AgentStore } from "../agents/store";
 import type { SessionHooks } from "../session-hooks";
 import type { TaskAsks } from "./asks";
 import type { TaskBoard } from "./board";
-import type { TaskRunner } from "./runner";
+import type { ParkOutcome, TaskRunner } from "./runner";
 import type { RunRecord } from "./runs";
 import type { TaskRecord } from "./store";
 import {
@@ -1205,6 +1205,52 @@ function runTools(
     },
   });
 
+  const wait = defineTool({
+    name: "wait_external",
+    label: "wait_external",
+    description: waitExternalDescription(),
+    parameters: Type.Object({
+      summary: Type.String({
+        description:
+          'In a line, what you wait for ("CI of PR #12", "the staging deploy")',
+      }),
+      watch: Type.Record(Type.String(), Type.Unknown(), {
+        description:
+          'The watch: { mode: "declarative", probe, initial, states, handoff, timeoutMs, onTimeout, maxProbeFailures }',
+      }),
+    }),
+    prepareArguments: (args) => {
+      // A model sends the machine as a JSON string now and then.
+      if (
+        typeof args === "object" &&
+        args !== null &&
+        typeof (args as { watch?: unknown }).watch === "string"
+      ) {
+        try {
+          return {
+            ...args,
+            watch: JSON.parse((args as { watch: string }).watch) as unknown,
+          };
+        } catch {
+          return args;
+        }
+      }
+      return args;
+    },
+    async execute(args, { call }) {
+      try {
+        const outcome = await runner.park(
+          workingRun().id,
+          { watch: args.watch, summary: args.summary },
+          call.signal,
+        );
+        return waitResult(outcome);
+      } catch (error) {
+        return failure(error);
+      }
+    },
+  });
+
   const none = (): undefined => undefined;
   return [
     toKernelTool(list, none),
@@ -1214,5 +1260,96 @@ function runTools(
     toKernelTool(subtask, none),
     toKernelTool(comment, none),
     toKernelTool(finish, none),
+    ...(runner.waits() ? [toKernelTool(wait, none)] : []),
   ] as KernelTool[];
+}
+
+/** What a model reads of `wait_external`: when to use it, and how a watch is written. */
+function waitExternalDescription(): string {
+  return (
+    "Wait for something outside the task (a pull request's CI, a deploy, another system's state) " +
+    "without holding a slot: the host checks it for you and wakes you in this same session and " +
+    "workspace when it gets somewhere. Do not sleep, poll or `gh run watch` in a shell for that.\n\n" +
+    "Not for work you started yourself in the background (a build, a test run): end your turn and " +
+    "the runtime wakes you when it ends.\n\n" +
+    "The watch is a small state machine. `probe` is one read-only check, " +
+    '`{ "adapter": "github_pr", "repo": "owner/name", "number": 12 }` (data: state, draft, headSha, ' +
+    "summary {pass, fail, pending, skipping, cancel, total}, checks [{name, bucket, state}]) or " +
+    '`{ "adapter": "http", "url": "https://…" }` (data: status, contentType, body). Each state has ' +
+    "`label`, `intervalMs` (at least 15000; default 60000), `wake` (true ends the wait) and `on`, " +
+    'transitions tried in order: `{ "when": condition, "to": "state", "label"? }`. A condition uses only ' +
+    "eq ne gt lt in contains (two operands), some every (a list and a condition on `{ item: path }`), " +
+    'and or (lists) and not; an operand is a literal, `{ "path": "data.summary.fail" }` or ' +
+    '`{ "count": [list, condition?] }`. Also: `initial`, `handoff` (what you tell yourself to do when ' +
+    "woken), `timeoutMs` (at most 24 h), `onTimeout` (`wake` or `block`), `maxProbeFailures`.\n\n" +
+    "Example, a PR's CI:\n" +
+    '{ "mode": "declarative", "probe": { "adapter": "github_pr", "repo": "o/r", "number": 12 }, ' +
+    '"initial": "ci", "states": { "ci": { "label": "CI running", "intervalMs": 60000, "on": [ ' +
+    '{ "when": { "gt": [{ "path": "data.summary.fail" }, 0] }, "to": "red" }, ' +
+    '{ "when": { "eq": [{ "path": "data.summary.pending" }, 0] }, "to": "green" } ] }, ' +
+    '"red": { "label": "CI failed", "wake": true }, "green": { "label": "CI passed", "wake": true } }, ' +
+    '"handoff": "Fix what failed, or report for review.", "timeoutMs": 7200000, "onTimeout": "wake" }\n\n' +
+    "The watch is checked and probed once now: a mistake comes back for you to fix, and a first " +
+    "answer that already wakes comes back as the result. Otherwise the wait is kept: end your turn " +
+    "right after (no finish_task). The task stays in progress. A comment on the task ends the wait " +
+    "and wakes you with what it had seen."
+  );
+}
+
+/** What `wait_external` tells the model. */
+function waitResult(outcome: ParkOutcome): ToolResult {
+  switch (outcome.kind) {
+    case "background":
+      return text(
+        `Not waiting: ${outcome.pending} task(s) you started still run in the background. That is not an external wait. End your turn now; the runtime wakes you in this session when that work ends.`,
+        { waiting: false, background: outcome.pending },
+      );
+    case "invalid":
+      return toolError(
+        [
+          "The watch was not kept. Fix it and call wait_external again:",
+          ...outcome.dryRun.errors.map(
+            (issue) => `- ${issue.path || "(the watch)"}: ${issue.message}`,
+          ),
+        ].join("\n"),
+      );
+    case "ready": {
+      const { decision, result, warnings } = outcome.dryRun;
+      return text(
+        [
+          `Nothing to wait for: the first check already reached "${decision.state}"${decision.phaseLabel === null ? "" : ` (${decision.phaseLabel})`}, a state that wakes. Carry on with it.`,
+          decision.moves.length === 0
+            ? undefined
+            : `Moves: ${decision.moves.map((move) => `${move.from} → ${move.to}`).join(", ")}`,
+          `What it saw:\n${JSON.stringify(result.data, null, 2)}`,
+          warnings.length === 0
+            ? undefined
+            : `Warnings: ${warnings.join("; ")}`,
+        ]
+          .filter((part) => part !== undefined)
+          .join("\n\n"),
+        { waiting: false, state: decision.state },
+      );
+    }
+    case "blocked":
+      return text(
+        `Not waiting again: ${outcome.timeouts} waits in a row ran out of time with nothing seen and nothing committed in between. The task is now [blocked] for the user, and that is posted. End your turn now.`,
+        { waiting: false, blocked: true },
+      );
+    case "parked": {
+      const { watch, dryRun } = outcome;
+      return text(
+        [
+          `Waiting on "${watch.summary}": now in "${watch.currentState}"${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}; next check ${new Date(watch.nextCheckAt).toISOString()}, at the latest until ${new Date(watch.expiresAt).toISOString()}.`,
+          "End your turn now, with no more tool calls and without finish_task. This run ends with it and frees its slot; the task stays in progress. You are woken in this session when the wait ends.",
+          dryRun.warnings.length === 0
+            ? undefined
+            : `Warnings: ${dryRun.warnings.join("; ")}`,
+        ]
+          .filter((part) => part !== undefined)
+          .join("\n\n"),
+        { waiting: true, watchId: watch.id, state: watch.currentState },
+      );
+    }
+  }
 }

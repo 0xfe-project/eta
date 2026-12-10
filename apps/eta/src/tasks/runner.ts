@@ -80,6 +80,9 @@ import type { TaskBoard, TaskRuns, TaskRunState } from "./board";
 import type { RunRecord, TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
 import type { TaskUsageStore } from "./usage";
+import type { WatchEnding, WatchSchedulerProbe } from "./watch-scheduler";
+import type { TaskWatchRecord, TaskWatchStore } from "./watch-store";
+import type { WatchDryRun } from "./watch-tree";
 import type { Undelivered } from "./workspace";
 import { homedir } from "node:os";
 import { isExternalRuntime } from "@eta/client-contracts";
@@ -96,6 +99,9 @@ import {
 } from "./group-wake";
 import { workable } from "./status";
 import { executorOf } from "./store";
+import { machineOfWatch } from "./watch-scheduler";
+import { TaskWatchError } from "./watch-store";
+import { dryRunWatch } from "./watch-tree";
 import { prepareWorktree, removeWorktree, undelivered } from "./workspace";
 
 /**
@@ -215,6 +221,109 @@ export interface TaskRunnerDeps {
   reactToResults?: (() => boolean) | undefined;
   /** Captain makes tasks too, and its results are its own: it is never woken here. */
   isCaptain?: ((agentId: string) => boolean) | undefined;
+  /** External waits (`wait_external`, #1285): where they are kept, how they probe, who checks them. */
+  watches?:
+    | {
+        store: TaskWatchStore;
+        probe: WatchSchedulerProbe;
+        /** A watch was made: the scheduler looks at when the next one is due. */
+        poke: () => void;
+        now?: () => number;
+      }
+    | undefined;
+}
+
+/** What `wait_external` asks for: the machine to wait on, and in a line what it waits for. */
+export interface ParkRequest {
+  watch: unknown;
+  summary: string;
+}
+
+/** What came of `wait_external`. */
+export type ParkOutcome =
+  /** The runtime still runs work in the background: that is not an external wait. */
+  | { kind: "background"; pending: number }
+  /** The machine does not check, or its first probe got no answer: nothing was kept. */
+  | { kind: "invalid"; dryRun: Extract<WatchDryRun, { ok: false }> }
+  /** The first probe already reached a state that wakes: nothing to wait for. */
+  | { kind: "ready"; dryRun: Extract<WatchDryRun, { ok: true }> }
+  /** Waits that only timed out, with nothing seen or committed between, ran out: the task is blocked. */
+  | { kind: "blocked"; timeouts: number }
+  /** The watch is kept, and the run ends with this turn. */
+  | {
+      kind: "parked";
+      watch: TaskWatchRecord;
+      dryRun: Extract<WatchDryRun, { ok: true }>;
+    };
+
+/**
+ * Timeout-only wakes in a row (nothing seen, nothing committed between them) after which another
+ * `wait_external` blocks the task instead of waiting again.
+ */
+const WATCH_SELF_WAKE_LIMIT = 3;
+
+/** The most of a check's answer a wake message carries. */
+const WAKE_DATA_CHARS = 6000;
+
+const clock = (at: number): string => new Date(at).toISOString();
+
+/** The last answer a watch got, as a wake message shows it. */
+function seenOf(watch: TaskWatchRecord): string {
+  const data = watch.lastResult?.data;
+  if (data === undefined || data === null) return "(no check got an answer)";
+  let json = JSON.stringify(data, null, 2);
+  if (json.length > WAKE_DATA_CHARS)
+    json = `${json.slice(0, WAKE_DATA_CHARS)}\n… (cut)`;
+  return `\`\`\`json\n${json}\n\`\`\``;
+}
+
+/** Where a watch went, oldest first, as a list. */
+function trailOf(watch: TaskWatchRecord, initial: string): string {
+  return [
+    `- ${clock(watch.createdAt)}: waiting from "${initial}"`,
+    ...watch.history.map(
+      (move) =>
+        `- ${clock(move.at)}: ${move.from} → ${move.to}${move.label === null ? "" : ` (${move.label})`}`,
+    ),
+    `- now: "${watch.currentState}"${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}`,
+  ].join("\n");
+}
+
+/**
+ * What the executor is told when its wait ends: why it ended, what it waited on, the states it
+ * went through, what the last check saw, and the handoff it left itself.
+ */
+function wakeMessageOf(
+  task: { number: number },
+  watch: TaskWatchRecord,
+  end: TaskWatchRecord["status"],
+): string {
+  let initial = watch.currentState;
+  try {
+    initial = machineOfWatch(watch).initial;
+  } catch {
+    // A machine that no longer reads still has its row to tell from.
+  }
+  const why =
+    end === "woken"
+      ? `it reached "${watch.currentState}"${watch.phaseLabel === null ? "" : ` (${watch.phaseLabel})`}, a state you said to wake on`
+      : end === "timed_out"
+        ? `it ran out of time (${clock(watch.expiresAt)}) while still in "${watch.currentState}"`
+        : end === "failed"
+          ? `ALERT: its checks failed ${watch.consecutiveFailures} times in a row, so the host stopped checking. Last error: ${watch.lastError ?? "unknown"}`
+          : "a comment on the task ended it (the comment is below)";
+  return [
+    `Your external wait on task #${task.number} is over: ${why}.`,
+    `## What you waited on\n\n${watch.summary}`,
+    `## State trail\n\n${trailOf(watch, initial)}`,
+    `## What the last check saw\n\n${seenOf(watch)}`,
+    watch.handoff.trim() === ""
+      ? undefined
+      : `## Your handoff\n\n${watch.handoff.trim()}`,
+    "## Carrying on\n\nThis is the same session and the same workspace. Act on what the wait found. To wait again, call wait_external again; when the task is done, or you need the user, call finish_task.",
+  ]
+    .filter((part) => part !== undefined)
+    .join("\n\n");
 }
 
 /** What `finish_task` is told. */
@@ -245,6 +354,8 @@ interface Live {
   agentId?: string | undefined;
   /** Whether a turn of the session is in flight, which a comment can join. */
   inFlight: boolean;
+  /** The run parked on this watch (`wait_external`): it ends with its turn, and the host waits. */
+  watch?: string | undefined;
   /**
    * The run is waiting on work its runtime runs in the background, no turn in flight: what is
    * said to it, or a stop, ends the wait.
@@ -556,6 +667,8 @@ export class TaskRunner implements TaskRuns {
     const task = this.#task(taskId);
     if (this.#openIn({ taskId: task.id, agentId: null }).length > 0)
       throw new Error("this task already has a run that has not ended");
+    // A rerun starts over: what the last run was waiting on is not this one's.
+    this.#cancelWatch(task.id, "The task was rerun.");
     const run = this.#queue(task.id);
     return { task: this.#deps.board.detail(task.id)!, run };
   }
@@ -579,6 +692,7 @@ export class TaskRunner implements TaskRuns {
   /** The task is done or cancelled: its runs stop, and so does anything waiting to wake one. */
   stop(taskId: string, why: string): void {
     this.#forget(taskId);
+    this.#cancelWatch(taskId, why);
     for (const run of this.#deps.runs.openOf(taskId)) this.#stop(run, why);
   }
 
@@ -738,7 +852,224 @@ export class TaskRunner implements TaskRuns {
       this.#hand({ taskId, agentId }, said, true);
     }
     if (executor !== null && executor === author) return;
-    this.#hand({ taskId, agentId: null }, said, toExecutor);
+    // A comment for the executor while it waits on something outside: the wait is over, and the
+    // comment wakes it with what the wait had seen, for it to decide what comes next.
+    const cancelled = toExecutor
+      ? this.#cancelWatch(task.id, "A comment ended the wait.")
+      : undefined;
+    this.#hand(
+      { taskId, agentId: null },
+      cancelled === undefined
+        ? said
+        : {
+            ...said,
+            text: `${said.text}\n\n${wakeMessageOf(task, cancelled, "cancelled")}`,
+          },
+      toExecutor,
+    );
+  }
+
+  /* ---------------------------------------------------------------- external waits */
+
+  /** Whether this host keeps external waits (`wait_external` is offered). */
+  waits(): boolean {
+    return this.#deps.watches !== undefined;
+  }
+
+  /**
+   * The task's active watch ends `cancelled`, if it has one, and a run parked on it no longer is.
+   * Returns the watch as it ended (the comment that cancelled it hands that on), or undefined.
+   */
+  #cancelWatch(taskId: string, why: string): TaskWatchRecord | undefined {
+    const watches = this.#deps.watches;
+    if (watches === undefined) return undefined;
+    const ended = watches.store.cancelOf(taskId, why);
+    if (ended === undefined) return undefined;
+    this.#unwatch(ended.id);
+    watches.poke();
+    return ended;
+  }
+
+  /** A run still going that parked on `watchId` is a run like any other again. */
+  #unwatch(watchId: string): void {
+    for (const live of this.#live.values())
+      if (live.watch === watchId) live.watch = undefined;
+  }
+
+  /**
+   * `wait_external`: the executor's run waits on something outside the task (a PR's CI, a deploy).
+   *
+   * - A session whose runtime still runs work in the background is not waiting on the outside: it
+   *   is told to end its turn, and the runtime wakes it (`#background`).
+   * - The machine is checked and probed once, now, while the run can still fix it: a mistake comes
+   *   back as one; a first answer that already wakes comes back as the answer.
+   * - Otherwise the watch is kept and the run ends with this turn (completed, without reporting):
+   *   its slot is free for the next queued run, the task stays `in_progress` (what depends on it
+   *   still waits), its worktree and session stay. The host checks the watch from here on and
+   *   wakes the task, in this session, when it ends (`wakeFromWatch`).
+   * - Waits that only ran out of time, {@link WATCH_SELF_WAKE_LIMIT} in a row with nothing seen and
+   *   nothing committed between them, block the task for the user instead of waiting again.
+   */
+  async park(
+    runId: string,
+    request: ParkRequest,
+    signal?: AbortSignal,
+  ): Promise<ParkOutcome> {
+    const watches = this.#deps.watches;
+    if (watches === undefined)
+      throw new Error("this host does not keep external waits");
+    const run = this.#deps.runs.get(runId);
+    const live = this.#live.get(runId);
+    if (run === undefined || live === undefined || run.status === "queued")
+      throw new Error("this run is not going, so it has nothing to wait in");
+    if (run.agentId !== null)
+      throw new Error("only the task's executor waits on the outside");
+    if (live.reported)
+      throw new Error("this run has already finished the task");
+    if (live.watch !== undefined)
+      throw new Error(
+        "this run is already waiting: end your turn, and you will be woken",
+      );
+    const summary = request.summary.trim();
+    if (summary === "")
+      throw new Error("say in a line what you are waiting for (summary)");
+    const pending = live.handle?.pendingBackground?.() ?? 0;
+    if (pending > 0) return { kind: "background", pending };
+    const machine = live.machine;
+    const dryRun = await dryRunWatch(
+      request.watch,
+      (spec, options) =>
+        watches.probe(spec, machine?.id ?? run.machineId, {
+          signal: options.signal ?? new AbortController().signal,
+        }),
+      { signal },
+    );
+    if (!dryRun.ok) return { kind: "invalid", dryRun };
+    if (dryRun.decision.wake) return { kind: "ready", dryRun };
+    const task = this.#task(run.taskId);
+    // Re-read: the dry run took time, and the run may have been stopped or reported meanwhile.
+    if (this.#live.get(runId) !== live || live.reported || live.stopped)
+      throw new Error("this run ended while the watch was being checked");
+    const head =
+      machine === undefined ? null : await this.#head(machine, run.workspace);
+    const previous = watches.store.lastOf(task.id);
+    const timeouts =
+      previous !== undefined &&
+      previous.status === "timed_out" &&
+      previous.history.length === 0 &&
+      previous.headCommit === head
+        ? previous.consecutiveTimeouts + 1
+        : 0;
+    if (timeouts >= WATCH_SELF_WAKE_LIMIT) {
+      const executor: TaskActor = {
+        kind: "agent",
+        agentId: this.#executorOf(task),
+      };
+      const said = `Blocked: ${timeouts} waits in a row on "${previous!.summary}" ran out of time with nothing seen and nothing committed in between. The host stopped waiting again; the task needs the user.`;
+      this.#deps.board.comment(task.id, said, executor, { deliver: false });
+      this.#deps.board.update(task.id, { status: "blocked" }, executor);
+      live.reported = true;
+      this.#post(task, executor, said);
+      return { kind: "blocked", timeouts };
+    }
+    const now = watches.now?.() ?? Date.now();
+    const { machine: spec, decision, result } = dryRun;
+    let watch: TaskWatchRecord;
+    try {
+      watch = watches.store.create({
+        taskId: task.id,
+        runId: run.id,
+        machineId: machine?.id ?? run.machineId,
+        mode: "declarative",
+        summary,
+        handoff: spec.handoff,
+        spec,
+        initialState: decision.state,
+        phaseLabel: decision.phaseLabel,
+        history: decision.moves.map((move) => ({ ...move, at: now })),
+        lastResult: result as unknown as Record<string, unknown>,
+        consecutiveTimeouts: timeouts,
+        headCommit: head,
+        nextCheckAt: now + decision.intervalMs,
+        expiresAt: now + spec.timeoutMs,
+      });
+    } catch (error) {
+      if (error instanceof TaskWatchError && error.code === "active_exists")
+        throw new Error("this task is already waiting on something outside");
+      throw error;
+    }
+    live.watch = watch.id;
+    this.#deps.board.comment(
+      task.id,
+      `Waiting on: ${summary} (now "${watch.currentState}"${watch.phaseLabel === null ? "" : `, ${watch.phaseLabel}`}; until ${clock(watch.expiresAt)} at the latest).`,
+      { kind: "system", agentId: null },
+      { deliver: false },
+    );
+    watches.poke();
+    return { kind: "parked", watch, dryRun };
+  }
+
+  /**
+   * A watch ended by its checks (the scheduler won the compare-and-set, so this is called once per
+   * watch). The executor is woken in the task's session with what the wait found; a watch whose
+   * machine says `onTimeout: "block"` blocks the task instead. A task nobody works on any more is
+   * left alone.
+   */
+  wakeFromWatch({ watch, end }: WatchEnding): void {
+    this.#unwatch(watch.id);
+    const task = this.#deps.tasks.get(watch.taskId);
+    if (task === undefined) return;
+    let onTimeout: "wake" | "block" = "wake";
+    try {
+      onTimeout = machineOfWatch(watch).onTimeout;
+    } catch {
+      // A machine that no longer reads wakes the task, which is the safe way to end.
+    }
+    const system: TaskActor = { kind: "system", agentId: null };
+    const executor: TaskActor = {
+      kind: "agent",
+      agentId: this.#executorOf(task),
+    };
+    if (end === "timed_out" && onTimeout === "block") {
+      const said = `The wait on "${watch.summary}" ran out of time in "${watch.currentState}", and it was set to block the task: it needs the user.`;
+      this.#deps.board.comment(task.id, said, system, { deliver: false });
+      if (workable(task.status))
+        this.#deps.board.update(task.id, { status: "blocked" }, system);
+      this.#post(task, executor, said);
+      return;
+    }
+    const text = wakeMessageOf(task, watch, end);
+    this.#deps.board.comment(
+      task.id,
+      end === "woken"
+        ? `The wait on "${watch.summary}" ended in "${watch.currentState}"; the executor is woken.`
+        : end === "timed_out"
+          ? `The wait on "${watch.summary}" ran out of time; the executor is woken.`
+          : `The wait on "${watch.summary}" stopped: its checks failed ${watch.consecutiveFailures} times in a row (${watch.lastError ?? "no answer"}). The executor is woken.`,
+      system,
+      { deliver: false },
+    );
+    if (!workable(task.status) || this.#deps.board.isParent(task.id)) return;
+    this.#hand({ taskId: task.id, agentId: null }, { text }, true);
+  }
+
+  /** The commit a workspace is at, or null when it is not a repository or cannot be asked. */
+  async #head(
+    machine: MachineRecord,
+    cwd: string | null,
+  ): Promise<string | null> {
+    if (cwd === null) return null;
+    try {
+      const result = await this.#deps
+        .transport(machine)
+        .run(`git -C ${shellQuote(cwd)} rev-parse HEAD 2>/dev/null`, {
+          timeoutMs: 15_000,
+        });
+      const sha = result.stdout.trim();
+      return result.code === 0 && /^[0-9a-f]{7,64}$/.test(sha) ? sha : null;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -973,6 +1304,9 @@ export class TaskRunner implements TaskRuns {
     if (live.reported)
       throw new Error("this run has already finished the task");
     const task = this.#task(run.taskId);
+    // Reporting is the end of waiting: what the run parked on is not waited for any more.
+    if (live.watch !== undefined)
+      this.#cancelWatch(task.id, "The task was reported.");
     const executor: TaskActor = {
       kind: "agent",
       agentId: this.#executorOf(task),
@@ -1891,6 +2225,9 @@ export class TaskRunner implements TaskRuns {
         return { ended: { status: "completed" }, info };
       }
       if (live.reported) return { ended: { status: "completed" }, info };
+      // The run parked on a watch: it ends here, and the host waits in its place.
+      if (live.watch !== undefined)
+        return { ended: { status: "completed" }, info };
       // The turn ended with work left running in the background (a long build): the run is not
       // over. The runtime opens a turn of its own when that work ends, and that turn is this run's.
       const waited = await this.#background(run.id, handle, live);

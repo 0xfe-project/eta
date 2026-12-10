@@ -52,6 +52,7 @@ import type { WebOptions } from "./web/service";
 import { readFile } from "node:fs/promises";
 import { arch, homedir, hostname, platform, release } from "node:os";
 import { join } from "node:path";
+import process from "node:process";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import { WELL_KNOWN_HOST_PATH } from "@eta/client-contracts";
 import { kernelOn, thinkingLevelsFor } from "@eta/core";
@@ -182,8 +183,12 @@ import { TaskSteps } from "./tasks/steps";
 import { executorOf, TaskStore } from "./tasks/store";
 import { taskSessionTools } from "./tasks/tools";
 import { TaskUsageStore } from "./tasks/usage";
+import { hostGithubToken } from "./tasks/watch-adapters";
+import { WatchScheduler } from "./tasks/watch-scheduler";
+import { TaskWatchStore } from "./tasks/watch-store";
+import { adapterProbe } from "./tasks/watch-tree";
 import { workspaceChooser } from "./tasks/workspace";
-import { busyAgents } from "./upgrade/database";
+import { busyAgents, savedToken } from "./upgrade/database";
 import { upgradePlugin, upgradeRoutes, upstreamOf } from "./upgrade/plugin";
 import { usagePlugin } from "./usage/plugin";
 import { catalogPrice, entryOf, transcriptEntries } from "./usage/recorder";
@@ -316,6 +321,8 @@ export interface Product {
   /** What puts quiet finished tasks away; `sweep()` for a test whose timer is off. */
   readonly archiver: TaskArchiver;
   readonly draftExpirer: TaskDraftExpirer;
+  /** Tasks' external waits (`wait_external`): their rows, and what checks them. */
+  readonly watches: { store: TaskWatchStore; scheduler: WatchScheduler };
   /** Sends the log and the runs' timings to the user's collector. */
   readonly exporter: Exporter;
   /** The links to other machines. */
@@ -1347,7 +1354,40 @@ export function createProduct(options: {
     transport,
   });
   const taskSettings = new SettingStore(db);
+  // External waits (#1285): the host checks them, with the read-only adapters, from the machine a
+  // watch was made on (its `gh` when the host has no GitHub token), and wakes the task when one ends.
+  const watchStore = new TaskWatchStore(db);
+  const watchProbe = (
+    spec: Parameters<ReturnType<typeof adapterProbe>>[0],
+    machineId: string | null,
+    options: { signal: AbortSignal },
+  ) => {
+    const machine = machineId === null ? undefined : machines.get(machineId);
+    return adapterProbe({
+      githubToken: () => {
+        let saved: ReturnType<typeof savedToken>;
+        try {
+          saved = savedToken(dataDir);
+        } catch {
+          saved = undefined;
+        }
+        return hostGithubToken(process.env, saved);
+      },
+      transport: machine === undefined ? undefined : () => transport(machine),
+    })(spec, options);
+  };
+  const watchScheduler = new WatchScheduler({
+    store: watchStore,
+    probe: watchProbe,
+    ended: (ending) => later.taskRunner?.wakeFromWatch(ending),
+    warn,
+  });
   const taskRunner = new TaskRunner({
+    watches: {
+      store: watchStore,
+      probe: watchProbe,
+      poke: () => watchScheduler.poke(),
+    },
     board,
     tasks: taskRows,
     runs: runRows,
@@ -1892,6 +1932,7 @@ export function createProduct(options: {
     board,
     archiver,
     draftExpirer,
+    watches: { store: watchStore, scheduler: watchScheduler },
     exporter,
     hub,
     remoteAccess,
@@ -1960,6 +2001,7 @@ export function createProduct(options: {
       await channels.stop();
       await triggerHub.stop();
       taskSteps.stop();
+      await watchScheduler.stop();
       await taskRunner.detach();
       hub.close();
       mirrors.detach();
@@ -2501,7 +2543,11 @@ export function createProduct(options: {
         clearTimeout(timer);
       }
       // Everything the runs need is in place: the queue is looked at now.
-      if (options.tasks?.runs !== false) taskRunner.attach();
+      if (options.tasks?.runs !== false) {
+        taskRunner.attach();
+        // After the runner: a watch that ended while the host was down wakes its task now.
+        watchScheduler.start();
+      }
       if (captainOn) captainSupervisor.start();
     },
   };

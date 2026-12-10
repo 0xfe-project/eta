@@ -107,7 +107,7 @@ export type WatchCondition =
   | { or: WatchCondition[] }
   | { not: WatchCondition };
 
-type WatchProbeSpec =
+export type WatchProbeSpec =
   | ({ adapter: "github_pr" } & GithubPrInput)
   | ({ adapter: "http" } & HttpInput);
 
