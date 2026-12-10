@@ -241,7 +241,7 @@ describe("the wake budget", () => {
 });
 
 describe("the conversation_info tool", () => {
-  it("tells an agent where it is, who is with it and what has been decided", async () => {
+  it("tells an agent where it is and who is with it", async () => {
     const { models, requests } = scriptedModels((request) =>
       request.lastRole === "toolResult"
         ? say("Got it.")
@@ -249,16 +249,12 @@ describe("the conversation_info tool", () => {
     );
     const w = await world({ models });
     const { group, project } = await pair(w);
-    await w.client.call("conversations", "update", {
-      conversationId: group.id,
-      decided: "no new features",
-    });
     const sent = await w.send(group.id, "where are we?");
     await w.settled(group.id, sent.replies[0]!.id);
     const info = requests[1]!.last;
     expect(info).toContain("Conversation: plans");
     expect(info).toContain(`Project: ${project.name}, at ${project.path}`);
-    expect(info).toContain("Decided so far: no new features");
+    expect(info).not.toContain("Decided so far:");
     expect(info).toContain("Ada (you, steward)");
     expect(info).toContain("Bob");
   });

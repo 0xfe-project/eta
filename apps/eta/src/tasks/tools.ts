@@ -974,8 +974,9 @@ function runTools(
   const groupInfo = defineTool({
     name: "conversation_info",
     description:
-      "Who is in the group currently linked to this task, what has been decided, and the " +
-      "project directory it works in. This does not include the conversation transcript.",
+      "Who is in the group currently linked to this task and the " +
+      "project directory it works in. This does not include the conversation transcript. " +
+      "For settled project decisions, use memory_read or memory_search.",
     parameters: Type.Object({}, { additionalProperties: false }),
     execute() {
       try {

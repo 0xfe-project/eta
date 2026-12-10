@@ -170,7 +170,6 @@ export function conversationsPlugin(
           if (refused !== undefined) throw new Error(refused);
           const conversation = conversations.update(id, {
             name,
-            decided: args.optionalString("decided"),
             archived,
           })!;
           deps.changed([id]);

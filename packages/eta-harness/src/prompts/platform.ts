@@ -37,6 +37,10 @@ export interface RuntimePlatformPromptInfo {
   sessionDir?: string | undefined;
   /** The tools the host gave this session, by name: what the board's rules are about. */
   tools: readonly string[];
+  /** Project memory file path when memory is wired into this runtime session. */
+  memoryTarget?: string | undefined;
+  /** Captain temporarily disabled memory recall, capture, and tools for this scope. */
+  memoryPaused?: boolean | undefined;
 }
 
 const configLine = (configPath: string): string =>
@@ -121,14 +125,14 @@ export function renderPlatformBlock(info: PlatformPromptInfo): string {
   lines.push("");
   lines.push(
     info.memoryPaused === true
-      ? `Long-term memory is temporarily paused for this conversation or task. Do not call remember or recall, and do not write ${info.memoryTarget}; the host will not recall or capture memory for this scope until the user resumes it.`
+      ? `Long-term memory is temporarily paused for this conversation or task. Do not call memory tools, and do not write ${info.memoryTarget}; the host will not recall or capture memory for this scope until the user resumes it.`
       : info.memoryExists
-        ? `Memory belongs to the project, not to the session. This project's memory is ${info.memoryTarget}, and it is loaded above as the memory block. Read it before contradicting it; edit it like any file when a note goes stale — it is re-read every turn, and the app appends to it itself when a run ends.`
-        : `Memory belongs to the project, not to the session, and nothing has been remembered here yet. When something is worth keeping, create ${cwd}/.eta/ and write MEMORY.md in it — the write creates the directory. The app treats the nearest .eta/MEMORY.md up the tree from the working directory as that project's memory, so ${info.memoryTarget} is where yours belongs.`,
+        ? `Memory is layered per project (${info.memoryTarget} holds hot pinned rules, core notes, and an index to memory/topics/*.md and memory/journal/*.md), plus an optional agent-private layer. Your session receives a frozen snapshot at start plus end-of-turn [memory update] deltas when teammates write new notes. Use \`memory_read\` / \`memory_search\` to inspect indexed topics, journals, or omitted older notes, \`memory_write\` to save concise notes (<= 400 chars; pass \`supersedes\` to replace outdated ones), and \`memory_archive\` to soft-delete stale entries.`
+        : `Memory is layered per project (${info.memoryTarget} holds hot rules and an index to memory/topics/*.md and memory/journal/*.md), and nothing has been remembered here yet. The app treats the nearest .eta/MEMORY.md up the tree from ${cwd} as that project's memory; use \`memory_write\` to record durable project decisions, subsystem topic notes, or agent-private preferences.`,
   );
   if (info.memoryPaused !== true)
     lines.push(
-      "What belongs in memory: decisions and why, constraints nobody wrote down, facts about this codebase that were expensive to learn. What does not: what you are doing right now, in-flight plans, anything the next session can re-derive in seconds. A note earns its line when reading it later beats working it out again.",
+      "What belongs in memory: durable decisions (core/topics), constraints nobody wrote down, expensive codebase lessons, and short-lived task/PR status in journal. What does not: facts easily re-derived from code or git history. Never modify human-authored `## pinned` lines.",
     );
   lines.push("");
   lines.push(
@@ -150,7 +154,7 @@ export function renderPlatformBlock(info: PlatformPromptInfo): string {
   lines.push("");
   lines.push("Working with others in a conversation:");
   lines.push(
-    "- `conversation_info` says who is here, the goal and what has been decided. Read it before you take on work or answer for someone.",
+    "- `conversation_info` says who is here and which project directory this conversation works in. Settled project and team decisions live in layered memory (`memory_read`, `memory_search`, `memory_write`).",
   );
   lines.push(
     "- `mention` wakes the members you name and posts your message where they see it. You do not wait for them; they answer in the conversation. Wake-ups are limited: mention someone only when they have to act or know something, and say exactly what (the file, the decision, the question).",
@@ -201,7 +205,23 @@ export function renderRuntimePlatformBlock(
         ]
       : [];
   const artifacts = artifactLines(info.tools);
-  if (paths.length === 0 && board.length === 0 && artifacts.length === 0)
+  const memory =
+    info.memoryPaused === true
+      ? [
+          `- Long-term memory is temporarily paused for this conversation or task. Do not call eta memory tools${info.memoryTarget === undefined ? "" : ` or write ${info.memoryTarget}`}; the host will not recall or capture memory for this scope until the user resumes it.`,
+        ]
+      : info.tools.includes("memory_read")
+        ? [
+            `- Shared team and project memory is managed by eta${info.memoryTarget === undefined ? "" : ` (${info.memoryTarget}, with indexed memory/topics/*.md and memory/journal/*.md)`} plus an optional agent-private layer. Your initial frozen snapshot is provided below, and teammate updates arrive as \`[memory update]\` messages.`,
+            "- Use eta's MCP memory tools (`memory_read`, `memory_search`, `memory_write`, `memory_archive`; possibly prefixed like `mcp__eta__memory_read`) to read indexed topics/journals, search older notes, or save concise shared rules (<= 400 chars; pass `supersedes` to replace outdated ones). Store all shared team/project decisions via `memory_write` rather than hiding them only in your runtime's private local memory, and never modify human-authored `## pinned` rules.",
+          ]
+        : [];
+  if (
+    paths.length === 0 &&
+    board.length === 0 &&
+    artifacts.length === 0 &&
+    memory.length === 0
+  )
     return "";
   return [
     "<platform>",
@@ -211,6 +231,7 @@ export function renderRuntimePlatformBlock(
       : ["", "Its own files are readable:", "", ...paths]),
     ...(board.length === 0 ? [] : ["", ...board]),
     ...(artifacts.length === 0 ? [] : ["", ...artifacts]),
+    ...(memory.length === 0 ? [] : ["", ...memory]),
     "</platform>",
   ].join("\n");
 }

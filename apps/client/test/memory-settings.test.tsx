@@ -1,0 +1,41 @@
+import { expect, open, test } from "nsh/test";
+
+const OPEN = { width: 900, height: 800 };
+
+test("auto-consolidate is enabled by default and can be toggled", async () => {
+  const app = await open("./fixtures/memory-settings.tsx", OPEN);
+  const toggle = "label:Auto-consolidate overflowing memory";
+  expect(app.accessibility(toggle)?.checked).toBe("true");
+  await app.press(toggle);
+  await app.waitUntil(() => app.accessibility(toggle)?.checked === "false");
+  await app.press(toggle);
+  await app.waitUntil(() => app.accessibility(toggle)?.checked === "true");
+});
+
+test("lists core notes, pinned rules, topics, and supports consolidate + archive + restore", async () => {
+  const app = await open("./fixtures/memory-settings.tsx", OPEN);
+  await app.waitUntil(() => app.shows("Always run checks before release"));
+  const needs =
+    "Hot: 12400 / 8000 chars · 1 topics · 1 in trash · Needs consolidation";
+  expect(app.shows(needs)).toBe(true);
+
+  await app.press("label:Consolidate now");
+  await app.waitUntil(() => !app.shows(needs));
+
+  await app.press("label:Pinned");
+  await app.waitUntil(() => app.shows("- Never force-push main"));
+
+  await app.press("label:Topics");
+  await app.waitUntil(() => app.shows("IM Channels (im-channels) · 5"));
+  // Inline accordion expansion keeps parent topic list mounted (no scroll jump).
+  await app.press("text:IM Channels (im-channels) · 5");
+  await app.waitUntil(() =>
+    app.shows("Hide raw sender ids in channel headers"),
+  );
+  expect(app.shows("IM Channels (im-channels) · 5")).toBe(true);
+
+  await app.press("label:Trash");
+  await app.waitUntil(() => app.shows("Obsolete fork pin"));
+  await app.press("label:Restore");
+  await app.waitUntil(() => app.shows("Trash is empty."));
+});

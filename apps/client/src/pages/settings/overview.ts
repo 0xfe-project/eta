@@ -5,6 +5,7 @@ import type {
   DiagnosticsStatus,
   MachineView,
   McpServerView,
+  MemoryGovernanceSettings,
   ProvidersView,
 } from "@eta/client-contracts";
 import type { IconName } from "../../components/icons";
@@ -26,6 +27,7 @@ export const sections = [
   ["Plugins", "plugins", "plugins"],
   ["External agents", "terminal", "externalAgents"],
   ["Tasks", "tasks", "tasks"],
+  ["Memory", "book", "memory"],
   ["Chat channels", "chat", "chatChannels"],
   ["Runtimes", "cpu", "runtimes"],
   ["Network", "globe", "network"],
@@ -61,6 +63,7 @@ export function useSettingsOverview(theme: () => AppearanceProps["theme"]) {
   follow(() => "acp");
   follow(() => (host.can("diagnostics.logs") ? "diagnostics" : undefined));
   follow(() => "channels");
+  follow(() => (host.can("memory.setSettings") ? "memory" : undefined));
   // A daemon's external agents are in the `acp` section only once it was asked while online:
   // ask each online daemon once, and again after it was offline.
   const askedAcp = new Set<string>();
@@ -138,6 +141,16 @@ export function useSettingsOverview(theme: () => AppearanceProps["theme"]) {
         return { text: String(externalAgents().length) };
       case "Tasks":
         return { text: "" };
+      case "Memory": {
+        const mem = host.section<MemoryGovernanceSettings>(
+          "memory",
+          "settings",
+        );
+        if (mem === undefined) return { text: "" };
+        return {
+          text: uiText(mem.autoConsolidate ? "memoryAutoOn" : "memoryAutoOff"),
+        };
+      }
       case "Chat channels": {
         const channels = host.list<ChannelView>("channels");
         const count = channels.filter(needsAttention).length;

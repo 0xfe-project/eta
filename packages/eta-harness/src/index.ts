@@ -55,11 +55,25 @@ export {
   TASKS_STATE,
 } from "./journaling";
 export {
+  AGENT_CORE_CAP,
+  AGENT_HOT_CAP,
+  AGENT_INDEX_CAP,
+  AGENT_PINNED_CAP,
+  AGENT_SOFT_CAP,
   applyExtraction,
+  type ApplyExtractionOptions,
+  budgetForScope,
+  buildMemorySnapshot,
+  diffMemorySnapshots,
   extractionTranscript,
   extractMemory,
   extractMemoryAtRunEnd,
+  type LayeredMemoryInput,
+  type LayeredMemoryRendered,
+  MAX_MEMORY_ENTRY_CHARS,
   MEMORY_CAP,
+  MEMORY_DELTA_MAX_CHARS,
+  MEMORY_DELTA_MAX_ITEMS,
   MEMORY_FILE,
   MEMORY_SECTIONS,
   MEMORY_TRANSCRIPT_CAP,
@@ -72,21 +86,66 @@ export {
   memoryFileLabel,
   type MemoryFs,
   type MemoryLoaded,
+  type MemoryRenderBudget,
   type MemoryScan,
+  type MemoryScope,
   type MemorySection,
+  type MemorySessionKind,
+  type MemorySnapshot,
+  type MemorySupersedeItem,
   nodeMemoryFs,
   parseMemory,
+  PROJECT_CORE_CAP,
+  PROJECT_HOT_CAP,
+  PROJECT_INDEX_CAP,
+  PROJECT_PINNED_CAP,
+  PROJECT_SOFT_CAP,
+  renderLayeredMemoryBlock,
   renderMemoryBlock,
   scanMemory,
   type TranscriptLike,
 } from "./memory";
 export {
+  consolidateMemory,
+  type ConsolidateOptions,
+  type ConsolidateResult,
+} from "./memory-consolidate";
+export {
+  flattenMemoryText,
   isMemorySection,
   MEMORY_HEADER,
+  MEMORY_V2_MARKER,
+  type MemoryAddOptions,
   MemoryDocument,
   type MemoryNote,
 } from "./memory-document";
-export { updateMemoryFile } from "./memory-file";
+export { updateMemoryFile, withMemoryFileLock } from "./memory-file";
+// Legacy v1 compatibility exports (delete `memory-legacy.ts` when sunsetting v1).
+export { migrateMemoryToV2 } from "./memory-legacy";
+export {
+  isExternalTaintTool,
+  MEMORY_SNAPSHOT_STATE,
+  type PersistedMemoryBaseline,
+  type SessionMemoryConfig,
+  SessionMemoryController,
+} from "./memory-session";
+export {
+  DEFAULT_TRASH_DAYS,
+  type HotMemoryRead,
+  type MemorySearchHit,
+  MemoryStore,
+  type MemoryTier,
+  type MemoryWriteTarget,
+  normalizeTopicSlug,
+  parseFrontmatter,
+  type StoredMemoryEntry,
+  todayDate,
+  TOPIC_SLUG_RE,
+  type TopicMeta,
+  type TopicOverview,
+  type WriteMemoryInput,
+  type WriteMemoryResult,
+} from "./memory-store";
 export { MetricsService } from "./metrics";
 export {
   type OpenSession,

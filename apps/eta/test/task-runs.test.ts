@@ -203,21 +203,12 @@ describe("a task run", () => {
     const outside = await r.w.group(r.project.id, [bob.id], "private");
     nextGroup = next.id;
     outsideGroup = outside.id;
-    await r.w.client.call("conversations", "update", {
-      conversationId: r.group.id,
-      decided: "first decision",
-    });
-    await r.w.client.call("conversations", "update", {
-      conversationId: next.id,
-      decided: "second decision",
-    });
     taskId = make(r, "read group").id;
     await until(() => reviewed(r.w, taskId));
-    expect(results[0]).toContain("first decision");
-    expect(results[1]).toContain("second decision");
-    expect(results[1]).toContain("second");
+    expect(results[0]).toContain("Conversation: login");
+    expect(results[1]).toContain("Conversation: second");
     expect(results[1]).toContain("Bob");
-    expect(results[1]).not.toContain("first decision");
+    expect(results[1]).not.toContain("Conversation: login");
     expect(results[2]).toContain("not a member");
     expect(results[2]).not.toContain("private");
     expect(results[3]).toContain("not linked");

@@ -566,6 +566,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
       mcpFor: product.mcp.host.sessionMcp,
       ...product.sessionHooks,
       memoryEnabledFor: product.memoryEnabledFor,
+      memoryContextFor: product.memoryContextFor,
       baseSystemPromptFor: product.baseSystemPromptFor,
       generated: product.generated,
       // An agent on an external runtime has its sessions' runs taken by it (`@eta/runtime-oar`,

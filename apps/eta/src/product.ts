@@ -62,7 +62,7 @@ import { AcpService } from "./acp/service";
 import { deleteAgent } from "./agents/delete";
 import { ensureHome } from "./agents/home";
 import { agentsPlugin } from "./agents/plugin";
-import { AgentStore } from "./agents/store";
+import { agentHome, AgentStore } from "./agents/store";
 import { approvalMiddleware } from "./approval-middleware";
 import { loadKey } from "./artifacts/capability";
 import { DEFAULT_LIMITS } from "./artifacts/files";
@@ -132,6 +132,8 @@ import { transportOn } from "./machines/shell";
 import { MachineStore } from "./machines/store";
 import { mcpPlugin } from "./mcp/plugin";
 import { McpService } from "./mcp/service";
+import { memoryPlugin } from "./memory/plugin";
+import { memorySettings } from "./memory/settings";
 import { captainNotificationsOf } from "./notifications/notifications";
 import { notificationsPlugin } from "./notifications/plugin";
 import { MachinePlaces, wireFailure } from "./places/on-machine";
@@ -168,7 +170,7 @@ import { WebhookTriggerProvider } from "./routines/webhook-triggers";
 import { SearchService } from "./search/service";
 import { loadSecretKey } from "./secret";
 import { combineSessionHooks } from "./session-hooks";
-import { conversationOf, ownerOf, sessionKeyOf } from "./session-owner";
+import { conversationOf, heldIn, ownerOf, sessionKeyOf } from "./session-owner";
 import { SettingStore } from "./settings/store";
 import { skillFilesPlugin } from "./skills/plugin";
 import { SkillFileService } from "./skills/service";
@@ -353,6 +355,14 @@ export interface Product {
   readonly sessionHooks: Required<SessionHooks>;
   /** Whether long-term/project memory is enabled for a session. */
   readonly memoryEnabledFor: (meta: SessionMeta) => boolean;
+  /** Layered memory metadata per session (agent-private path, author name, session kind, auto-consolidate). */
+  readonly memoryContextFor: (meta: SessionMeta) => {
+    agentMemoryPath?: string | undefined;
+    author?: string | undefined;
+    sessionKind: "conversation" | "task" | "routine" | "captain";
+    autoConsolidate: () => boolean;
+    trashDays: () => number;
+  };
   /** The versioned base system prompt Captain can manage. */
   readonly baseSystemPromptFor: () => string;
   /** Count a model request that ended; the server tells it for every session it holds. */
@@ -1374,6 +1384,7 @@ export function createProduct(options: {
     transport,
   });
   const taskSettings = new SettingStore(db);
+  const memoryGovernanceSettings = new SettingStore(db);
   // External waits (#1285): the host checks them, with the read-only adapters, from the machine a
   // watch was made on (its `gh` when the host has no GitHub token), and wakes the task when one ends.
   const watchStore = new TaskWatchStore(db);
@@ -2017,6 +2028,38 @@ export function createProduct(options: {
     },
     sessionHooks,
     memoryEnabledFor: (meta) => captain.memoryEnabled(meta),
+    memoryContextFor: (meta) => {
+      const owner = heldIn(meta.conversationId);
+      const isCaptain =
+        meta.agentId !== undefined &&
+        captain.identity()?.agentId === meta.agentId;
+      const sessionKind =
+        owner === "routine"
+          ? "routine"
+          : owner === "task"
+            ? "task"
+            : isCaptain
+              ? "captain"
+              : "conversation";
+      const agent =
+        meta.agentId === undefined ? undefined : agents.get(meta.agentId);
+      return {
+        ...(meta.agentId === undefined
+          ? {}
+          : {
+              agentMemoryPath: join(
+                agentHome(options.dataDir, meta.agentId),
+                ".eta",
+                "MEMORY.md",
+              ),
+            }),
+        ...(agent === undefined ? {} : { author: agent.name }),
+        sessionKind,
+        autoConsolidate: () =>
+          memorySettings(memoryGovernanceSettings).autoConsolidate,
+        trashDays: () => memorySettings(memoryGovernanceSettings).trashDays,
+      };
+    },
     baseSystemPromptFor: () => captain.basePrompt(),
     generated,
     skillDirsFor: (meta) => plugins.skillDirsFor(meta),
@@ -2445,6 +2488,18 @@ export function createProduct(options: {
       server.mount(
         "channels",
         channelsPlugin({ service: channels }, applied("channels")),
+      );
+      server.mount(
+        "memory",
+        memoryPlugin(
+          {
+            dataDir,
+            agents,
+            projects,
+            settings: memoryGovernanceSettings,
+          },
+          applied("memory"),
+        ),
       );
       server.mount(
         "tasks",

@@ -50,7 +50,12 @@ import type { GoalEntry } from "@eta/core/session";
 import type { StorageService } from "@eta/core/storage";
 import type { TSchema } from "typebox";
 import type { EsmSession } from "./esm";
-import type { MemoryExtractionOutcome, MemoryFile, MemoryFs } from "./memory";
+import type {
+  MemoryCache,
+  MemoryExtractionOutcome,
+  MemoryFs,
+  MemorySessionKind,
+} from "./memory";
 import type {
   EtaPromptSection,
   EtaPromptState,
@@ -79,7 +84,7 @@ import {
   SESSION_CONFIG,
   TASKS_STATE,
 } from "./journaling";
-import { extractMemoryAtRunEnd, MemoryCache } from "./memory";
+import { SessionMemoryController } from "./memory-session";
 import { MetricsService } from "./metrics";
 import { agentsFileOf } from "./project";
 import {
@@ -214,6 +219,18 @@ export interface SessionMemoryOptions {
   cwd: string;
   /** The agent's home, for the `~/.eta` label. Optional. */
   home?: string | undefined;
+  /** Optional path to the agent-private `MEMORY.md` (follows the agent across projects). */
+  agentMemoryPath?: string | undefined;
+  /** Author label attached to notes written by this session (e.g. agent name). */
+  author?: string | undefined;
+  /** Session kind used to enforce write-time provenance gates. */
+  sessionKind?: MemorySessionKind | undefined;
+  /** Soft-archive extraction removals into `memory/_archive/` (default true). */
+  softArchive?: boolean | undefined;
+  /** Auto-consolidate hot memory when exceeding soft cap (default true). */
+  autoConsolidate?: boolean | (() => boolean) | undefined;
+  /** Retention window for pruning `memory/_archive/` (days, default 30). */
+  trashDays?: number | (() => number) | undefined;
   /**
    * The one-shot call the extraction makes. Without it memory is read and never
    * written — a session without a model that may spend tokens on notes.
@@ -425,6 +442,14 @@ export async function openSession(
           mcp: options.esm.mcp,
         });
 
+  // Shared session memory controller: sets up project + optional agent layers,
+  // frozen snapshot, tail delta sync, memory tools, and run-end extraction.
+  const memoryController =
+    options.memory === undefined
+      ? undefined
+      : await SessionMemoryController.open(options.memory);
+  const memory = memoryController?.projectCache;
+
   const installedTools: HarnessTool<unknown, TSchema, unknown>[] = [
     ...(esm?.tools ?? []),
     ...(createStepTools(kernel.tasks) as HarnessTool<
@@ -432,6 +457,7 @@ export async function openSession(
       TSchema,
       unknown
     >[]),
+    ...(memoryController?.tools ?? []),
     ...(ask === undefined
       ? []
       : [
@@ -729,6 +755,20 @@ export async function openSession(
     ...(options.runner?.systemPrompt === undefined
       ? {
           systemPrompt: async () => {
+            // Sync any mid-session memory changes as an append-only user message
+            // so the frozen system-prompt prefix stays byte-identical for caching.
+            if (memoryController !== undefined) {
+              const delta = await memoryController.syncDelta();
+              if (delta !== undefined) {
+                runner.adoptTranscript([
+                  {
+                    role: "user",
+                    content: [{ type: "text", text: delta }],
+                    timestamp: Date.now(),
+                  },
+                ]);
+              }
+            }
             // eslint-disable-next-line ts/no-use-before-define -- only read when a prompt is composed, after the assembly below
             const { state } = await refreshPrompt();
             // eslint-disable-next-line ts/no-use-before-define -- only read when a prompt is composed, after the assembly below
@@ -737,18 +777,6 @@ export async function openSession(
         }
       : {}),
   });
-
-  // Memory: one cache per session, so the block is re-read when a file changes and
-  // the extraction writes exactly where the block reads. The cache is the only
-  // reader — a note written a moment ago has to be in the next prompt.
-  const memory =
-    options.memory === undefined
-      ? undefined
-      : new MemoryCache(options.memory.fs, options.memory.home ?? "");
-  const memoryTarget: MemoryFile | undefined =
-    options.memory === undefined
-      ? undefined
-      : (await memory!.load(options.memory.cwd)).target;
 
   // The prompt: composed per request so the adaptive blocks are current, in the
   // order a provider cache wants (stable first). A caller's own runner prompt
@@ -808,9 +836,9 @@ export async function openSession(
       .join("\n\n");
     const persona = renderActivePersona(kernel.persona).text;
     const memoryBlock =
-      memory === undefined
+      memoryController === undefined
         ? await options.memorySource?.()
-        : (await memory.load(options.memory!.cwd)).text;
+        : memoryController.frozenText;
     // What the view shows the Context panel: the last blocks a generation used, and
     // the size of what memory said. Both are reads of what already happened, so the
     // frame never waits on I/O.
@@ -833,7 +861,10 @@ export async function openSession(
       ...(platformText.length === 0 ? {} : { platform: platformText }),
       ...(memoryBlock === undefined || memoryBlock.length === 0
         ? {}
-        : { memory: memoryBlock }),
+        : {
+            memory: memoryBlock,
+            ...(memory !== undefined ? { memoryFrozen: true } : {}),
+          }),
     };
   };
   // One refresh, two consumers: the runner composes its system prompt from the state
@@ -865,25 +896,25 @@ export async function openSession(
   // The end of a run is when a stretch of work stops being read: ask what was worth
   // keeping. Off the run's critical path (the boundary does not wait for it) and
   // never fatal — a provider that is down costs a note, not a turn.
-  const memoryOptions = options.memory;
+  const stopMemoryRunStart =
+    memoryController === undefined
+      ? undefined
+      : kernelOn(kernel.ctx)("turn:run-start", () => {
+          memoryController.markRunStart();
+        });
+  const stopMemoryTaintWatch =
+    memoryController === undefined
+      ? undefined
+      : kernelOn(kernel.ctx)("tool:end", (event) => {
+          memoryController.observeToolCall(event.toolName, event.result);
+        });
   const stopExtraction =
-    memoryOptions?.call === undefined || memoryTarget === undefined
+    memoryController === undefined || options.memory?.call === undefined
       ? undefined
       : kernelOn(kernel.ctx)("turn:run-end", () => {
-          void extractMemoryAtRunEnd(
-            {
-              fs: memoryOptions.fs,
-              target: memoryTarget,
-              call: memoryOptions.call!,
-              ...(memoryOptions.minTranscriptChars === undefined
-                ? {}
-                : { minTranscriptChars: memoryOptions.minTranscriptChars }),
-            },
-            // The journal is the transcript of record: what a run wrote is what
-            // the extraction reads, whether or not the host kept its own copy.
-            journaling.transcript(),
-            memoryOptions.onExtraction,
-          );
+          // The journal is the transcript of record: what a run wrote is what
+          // the extraction reads, whether or not the host kept its own copy.
+          void memoryController.extractAtRunEnd(journaling.transcript());
         });
 
   // A request whose *content* the provider refuses fails before the stream
@@ -1025,12 +1056,16 @@ export async function openSession(
     void refreshPrompt();
   });
   // Compaction replaces old tool results with a summary, so mark steps dirty if
-  // tasks exist so the next tool batch carries the live `<current_steps>` forward.
+  // tasks exist and rebuild the frozen memory snapshot (cache is rebuilt anyway).
   const stopCompactionStepSync = kernelOn(kernel.ctx)(
     "compaction:end",
     (event) => {
-      if (event.status === "completed" && kernel.tasks.list().length > 0) {
+      if (event.status !== "completed") return;
+      if (kernel.tasks.list().length > 0) {
         stepsDirty = true;
+      }
+      if (memoryController !== undefined) {
+        void memoryController.refreshSnapshot().then(() => refreshPrompt());
       }
     },
   );
@@ -1070,6 +1105,8 @@ export async function openSession(
       stopDelta?.();
       esm?.dispose();
       stopMediaRepair();
+      stopMemoryRunStart?.();
+      stopMemoryTaintWatch?.();
       stopExtraction?.();
       stopPromptRefresh();
       stopCompactionStepSync();
