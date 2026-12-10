@@ -537,6 +537,10 @@ export const tasksMessages = {
   you: ["You", "你"],
   expandFullText: ["Expand full text", "展开全文"],
   collapseFullText: ["Collapse", "收起"],
+  taskStepNoExecutionRecord: [
+    "No associated execution record.",
+    "暂无关联执行记录",
+  ],
   oneTaskUpdate: ["{{count}} update", "{{count}} 条动态"],
   oneTaskReply: ["{{count}} reply", "{{count}} 条回复"],
   taskReplies: ["{{count}} replies", "{{count}} 条回复"],
