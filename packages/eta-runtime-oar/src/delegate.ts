@@ -28,6 +28,10 @@
  *   turn the runtime began itself, or a task it runs in the background, which would die with it.
  * - **A process that dies** is let go whenever it happens: in a turn the turn fails, between runs
  *   the next run opens it again, resuming the conversation.
+ * - **Background work** (`backgroundTasks`) keeps the session pending, and is told to the host as
+ *   it changes (`backgroundChanged`). It lives in the runtime's process: when that process goes
+ *   (it exits, or the host restarts: `lost`), the next prompt opens with a note saying the work
+ *   was lost and to run it again if it is still needed.
  * - **A turn the runtime opens itself** (Claude Code answering a background task's
  *   notification, after the run that started the task ended) is a run too: the delegate watches
  *   the runtime between runs, and the first sign of such a turn asks the host for a run
@@ -52,6 +56,7 @@ import type {
   KernelConfig,
   RunDelegate,
   RunDelegateContext,
+  RuntimeBackgroundTask,
 } from "@eta/core";
 import type { HostToolServer, McpBridgeLauncher } from "@eta/runtime-kit";
 import type { RuntimeCompaction } from "@eta/server";
@@ -108,8 +113,53 @@ export interface OarDelegateOptions {
    * be empty), now or once the run in flight ends. Without one, such a turn goes unheard.
    */
   wake?: ((wanted: () => boolean) => void) | undefined;
+  /**
+   * Work an earlier life of this session left running in the background and that died with it (a
+   * host restart): the next prompt says so, so the agent knows to run it again if it still needs it.
+   */
+  lost?: readonly RuntimeBackgroundTask[] | undefined;
+  /** The note about `lost` work went into a prompt the runtime took: it is not said again. */
+  lostTold?: (() => void) | undefined;
+  /** The runtime's background work changed (`background()`): told with all of it as it is now. */
+  backgroundChanged?:
+    | ((tasks: readonly RuntimeBackgroundTask[]) => void)
+    | undefined;
   warn: (message: string) => void;
 }
+
+/** One of the runtime's tasks while it runs, as the delegate keeps it. */
+interface TrackedTask {
+  name: string;
+  startedAt: number;
+  status: RuntimeBackgroundTask["status"];
+  detail: string | undefined;
+  /** It runs without holding the call that started it: work that outlives the turn. */
+  background: boolean;
+  /** The runtime's own housekeeping, not the agent's work. */
+  ambient: boolean;
+}
+
+/**
+ * What the agent is told at its next prompt about background work that died with the runtime's
+ * process: it did not finish, and nothing will say it did.
+ */
+export function lostBackgroundNote(
+  tasks: readonly Pick<RuntimeBackgroundTask, "name">[],
+  cause: LostCause,
+): string {
+  const names = tasks.map((task) => `- ${task.name}`).join("\n");
+  const why =
+    cause === "restart"
+      ? "The host restarted while you had work running in the background, and that work was lost with the restart"
+      : "Your runtime's process ended while you had work running in the background, and that work was lost with it";
+  return (
+    `<system-notice>\n${why}: it did not finish, and no notification about it will come.\n` +
+    `${names}\nIf you still need what it was doing, run it again.\n</system-notice>`
+  );
+}
+
+/** What took background work down: the host's restart, or the runtime's process alone. */
+export type LostCause = "restart" | "exit";
 
 /** What a runtime session is opened on. */
 interface Settings {
@@ -122,6 +172,13 @@ interface Opened extends Settings {
   session: Session;
   /** Whether the agent's words went in as a system prompt; if not, the first prompt carries them. */
   prompted: boolean;
+}
+
+/** What a task is called: the runtime's description of it, else its kind. */
+function nameOf(event: Extract<Event, { kind: "task_started" }>): string {
+  const description = event.description?.trim();
+  if (description !== undefined && description !== "") return description;
+  return event.nativeType ?? event.taskType;
 }
 
 /** The text and images of the messages that start a prompt. */
@@ -295,10 +352,9 @@ export class OarDelegate implements RunDelegate {
    * The runtime's tasks still running (a background shell, a subagent): they live in its process.
    * Each says whether it runs in the background, and whether it is the runtime's own housekeeping.
    */
-  readonly #tasks = new Map<
-    string,
-    { background: boolean; ambient: boolean }
-  >();
+  readonly #tasks = new Map<string, TrackedTask>();
+  /** Background work that died before it ended, for the next prompt to tell (`lostBackgroundNote`). */
+  #lostWork: { tasks: RuntimeBackgroundTask[]; cause: LostCause }[];
   /** The release in flight: an open waits for the old process to be gone. */
   #releasing: Promise<void> | undefined;
   /** When this session last did something: a run, a compaction, a runtime event. */
@@ -307,6 +363,10 @@ export class OarDelegate implements RunDelegate {
   constructor(options: OarDelegateOptions) {
     this.#options = options;
     this.#resume = options.resume;
+    this.#lostWork =
+      options.lost === undefined || options.lost.length === 0
+        ? []
+        : [{ tasks: [...options.lost], cause: "restart" }];
     this.#host = new HostTools({
       offered: options.hostTools,
       call: async (name, input) => {
@@ -367,7 +427,9 @@ export class OarDelegate implements RunDelegate {
         if (adopted !== undefined) start = { adopt: adopted };
         else if (isEmpty(input)) return { status: "completed" };
         else {
-          start = { prompt: this.#introduced(opened, input) };
+          start = {
+            prompt: this.#introduced(opened, this.#withLostWork(input)),
+          };
           input = { text: "", images: [] };
         }
         const turn = await this.#turn(
@@ -429,6 +491,19 @@ export class OarDelegate implements RunDelegate {
     this.#options.wake?.(() => this.#adopted !== undefined && !this.#disposed);
   }
 
+  /**
+   * Background work that died first: the prompt opens with a note saying so. Once in a prompt the
+   * note is the prompt's, kept with it if the runtime does not take it (`#undelivered`).
+   */
+  #withLostWork(input: Input): Input {
+    if (this.#lostWork.length === 0) return input;
+    const notes = this.#lostWork
+      .splice(0)
+      .map(({ tasks, cause }) => lostBackgroundNote(tasks, cause));
+    this.#options.lostTold?.();
+    return { ...input, text: [...notes, input.text].join("\n\n") };
+  }
+
   /** The agent's words go with the first prompt a runtime that took no system prompt hears. */
   #introduced(opened: Opened, input: Input): Input {
     if (opened.prompted) return input;
@@ -447,7 +522,8 @@ export class OarDelegate implements RunDelegate {
    */
   #watch(session: Session, emit: RunDelegateContext["emit"]): void {
     this.#unwatch?.();
-    this.#tasks.clear();
+    // A new process: what ran in the one before it ended with it.
+    this.#dropTasks();
     this.#unwatch = session.events((event: Event) => {
       if (this.#opened?.session !== session) return;
       this.#lastActive = Date.now();
@@ -493,26 +569,59 @@ export class OarDelegate implements RunDelegate {
 
   /** Which of the runtime's tasks are running: a release would end them. */
   #track(event: Event): void {
-    if (event.kind === "task_started")
-      this.#tasks.set(event.taskId, {
+    const counted = (task: TrackedTask | undefined) =>
+      task !== undefined && task.background && !task.ambient;
+    if (event.kind === "task_started") {
+      const task: TrackedTask = {
+        name: nameOf(event),
+        startedAt: event.receivedAt,
+        status: "running",
+        detail: undefined,
         background: event.background === true,
         ambient: event.ambient === true,
-      });
-    else if (event.kind === "task_ended") this.#tasks.delete(event.taskId);
-    else if (event.kind === "task_updated") {
+      };
+      this.#tasks.set(event.taskId, task);
+      if (counted(task)) this.#backgroundChanged();
+    } else if (event.kind === "task_ended") {
+      const task = this.#tasks.get(event.taskId);
+      this.#tasks.delete(event.taskId);
+      if (counted(task)) this.#backgroundChanged();
+    } else if (event.kind === "task_updated") {
+      const task = this.#tasks.get(event.taskId);
       if (
         event.status !== undefined &&
         event.status !== "running" &&
         event.status !== "pending" &&
         event.status !== "paused"
-      )
+      ) {
         this.#tasks.delete(event.taskId);
-      else if (event.background !== undefined) {
-        // A command moved to the background while it ran (Claude Code's ctrl+b).
-        const task = this.#tasks.get(event.taskId);
-        if (task !== undefined) task.background = event.background;
+        if (counted(task)) this.#backgroundChanged();
+        return;
       }
+      if (task === undefined) return;
+      const before = counted(task);
+      if (event.status !== undefined) task.status = event.status;
+      if (event.description !== undefined) task.detail = event.description;
+      // A command moved to the background while it ran (Claude Code's ctrl+b).
+      if (event.background !== undefined) task.background = event.background;
+      if (before || counted(task)) this.#backgroundChanged();
     }
+  }
+
+  /** The process the tasks ran in is gone, and they with it: kept to tell the next prompt. */
+  #dropTasks(): void {
+    // A session let go for good says nothing more: what its row says is what a reopen finds lost.
+    if (this.#disposed) return;
+    const tasks = this.backgroundTasks();
+    this.#tasks.clear();
+    if (tasks.length === 0) return;
+    this.#lostWork.push({ tasks, cause: "exit" });
+    this.#backgroundChanged();
+  }
+
+  #backgroundChanged(): void {
+    if (this.#disposed) return;
+    this.#options.backgroundChanged?.(this.backgroundTasks());
   }
 
   /**
@@ -524,6 +633,21 @@ export class OarDelegate implements RunDelegate {
     for (const task of this.#tasks.values())
       if (task.background && !task.ambient) count += 1;
     return count;
+  }
+
+  /** Those tasks (`background`), each as it is now, oldest first. */
+  backgroundTasks(): RuntimeBackgroundTask[] {
+    const tasks: RuntimeBackgroundTask[] = [];
+    for (const [id, task] of this.#tasks)
+      if (task.background && !task.ambient)
+        tasks.push({
+          id,
+          name: task.name,
+          startedAt: task.startedAt,
+          status: task.status,
+          ...(task.detail === undefined ? {} : { detail: task.detail }),
+        });
+    return tasks;
   }
 
   /** Whether a runtime process is up for this session, and when the session last did anything. */
@@ -540,6 +664,9 @@ export class OarDelegate implements RunDelegate {
    */
   async release(): Promise<boolean> {
     const opened = this.#opened;
+    // Background work keeps the session pending: it lives in this process, and its end is a turn
+    // the runtime opens here. Never let that process go under it.
+    if (this.background() > 0) return false;
     if (
       opened === undefined ||
       this.#disposed ||
@@ -549,6 +676,7 @@ export class OarDelegate implements RunDelegate {
       this.#compacting !== undefined ||
       this.#following ||
       this.#adopted !== undefined ||
+      // A foreground task or the runtime's own housekeeping would die with the process too.
       this.#tasks.size > 0 ||
       opened.session.status().value.kind !== "idle"
     )
@@ -1250,7 +1378,7 @@ export class OarDelegate implements RunDelegate {
     if (this.#opened?.session !== session) return;
     this.#opened = undefined;
     this.#resume = session.id;
-    this.#tasks.clear();
+    this.#dropTasks();
     this.#unwatch?.();
     this.#unwatch = undefined;
     void session.dispose().catch(() => undefined);

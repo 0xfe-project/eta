@@ -191,9 +191,20 @@ function sanitizeEventText(raw: string): string {
 }
 
 /** What a run that stopped without report or no_news is told, once. */
-export function nudgePrompt(): string {
+/**
+ * The nudge. `waited` is what came of waiting on work the run left in the background: `quiet`
+ * means that work ended (or the wait ran out) and brought no turn of its own.
+ */
+export function nudgePrompt(
+  waited?: "none" | "quiet" | "called" | "turn",
+): string {
   return [
     "This routine run has not called `report` or `no_news` yet, so the user has been told nothing.",
+    ...(waited === "quiet"
+      ? [
+          "The work you left running in the background has not brought you back: check on it before you answer.",
+        ]
+      : []),
     "Call `report(title, body)` with what this run did and found, or `no_news()` if there is nothing worth telling. Notes for the next run belong in `handoff`, never in the report. Then end your turn.",
   ].join(" ");
 }

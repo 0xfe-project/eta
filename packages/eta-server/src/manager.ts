@@ -4,6 +4,7 @@ import type {
   KernelModels,
   KernelTool,
   PersonaCard,
+  RuntimeBackgroundTask,
   ToolMiddleware,
 } from "@eta/core";
 import type { AnswerPayload } from "@eta/core/session";
@@ -93,6 +94,50 @@ export interface ManagedSession {
    * session whose runtime cannot say (eta's own loop among them). `SessionRuntime.background`.
    */
   background?: () => number;
+  /**
+   * What the session is pending on: the background work its runtime runs for the agent, each task
+   * with its id, name, start and latest state. Absent where `background` is. Every change is told
+   * on the session's bus as `runtime:background`, for a host to push to its clients.
+   */
+  pending?: () => SessionPending;
+}
+
+/** A session that has no turn running but is not done: what it waits on. */
+export interface SessionPending {
+  /** How many of the runtime's tasks run in the background for the agent, unfinished. */
+  background: number;
+  tasks: RuntimeBackgroundTask[];
+}
+
+/** What a session's row keeps of a background task, to tell it was lost if the host goes. */
+function keptTask(task: RuntimeBackgroundTask): RuntimeBackgroundTask {
+  return {
+    id: task.id,
+    name: task.name,
+    startedAt: task.startedAt,
+    status: task.status,
+  };
+}
+
+/** The tasks a row says, read defensively: a hand-edited or older row says nothing usable. */
+function tasksOf(value: unknown): RuntimeBackgroundTask[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item: unknown) => {
+    if (typeof item !== "object" || item === null) return [];
+    const task = item as Partial<RuntimeBackgroundTask>;
+    if (typeof task.id !== "string" || typeof task.name !== "string") return [];
+    return [
+      {
+        id: task.id,
+        name: task.name,
+        startedAt: typeof task.startedAt === "number" ? task.startedAt : 0,
+        status:
+          task.status === "pending" || task.status === "paused"
+            ? task.status
+            : "running",
+      },
+    ];
+  });
 }
 
 export interface SessionManagerOptions {
@@ -281,6 +326,8 @@ export class SessionManager {
   private readonly open = new Map<string, ManagedSession>();
   /** The external runtime behind each open session that has one, let go when it closes. */
   private readonly runtimeOf = new Map<string, SessionRuntime>();
+  /** The row writes a session's runtime asked for, in flight (`keepMeta`). */
+  private readonly metaWrites = new Map<string, Promise<void>>();
   private readonly runtimeIdle: RuntimeIdlePolicy | null;
   /** The idle sweep, running while a runtime session is open. */
   private sweepTimer: ReturnType<typeof setInterval> | undefined;
@@ -369,13 +416,29 @@ export class SessionManager {
     return await this.openSession(stored.meta);
   }
 
-  /** Close a session: its journal is flushed, its services stopped, its slot freed. */
+  /**
+   * Close a session: its journal is flushed, its services stopped, its slot freed. Not a session
+   * that is pending on background work (`pending`): that work lives in the runtime's process,
+   * which a close would end, so the session stays open and this answers `false`. Only the host
+   * going down (`closeAll`) or the session being deleted (`remove`) ends such work.
+   */
   async close(id: string): Promise<boolean> {
     const managed = this.open.get(id);
     if (managed === undefined) return false;
+    if (this.isPending(id)) {
+      this.warn(
+        `[eta-server] session ${id} keeps running: its runtime still has work in the background`,
+      );
+      return false;
+    }
     this.open.delete(id);
     await this.disposeSession(managed);
     return true;
+  }
+
+  /** Whether an open session's runtime runs work in the background for the agent. */
+  isPending(id: string): boolean {
+    return (this.open.get(id)?.background?.() ?? 0) > 0;
   }
 
   /** Every session the store knows about, newest first — including unreadable ones. */
@@ -455,7 +518,12 @@ export class SessionManager {
    * runtime reports much later, far from here.
    */
   async remove(id: string): Promise<boolean> {
-    await this.close(id);
+    // Deleting the session is the user's word: its background work goes with it.
+    const managed = this.open.get(id);
+    if (managed !== undefined) {
+      this.open.delete(id);
+      await this.disposeSession(managed);
+    }
     return await this.store.remove(id);
   }
 
@@ -692,6 +760,22 @@ export class SessionManager {
     const extras = await this.runtimeExtrasFor?.(meta);
     let runtimeSession = meta.runtimeSession;
     let setContextSession: ((nativeSessionId: string) => void) | undefined;
+    // What the row says ran in the background is from a process before this one: it is lost.
+    // Kept apart (`backgroundLost`) until a prompt has told the agent, should the host go again first.
+    const lost = [...tasksOf(meta.backgroundLost), ...tasksOf(meta.background)];
+    if (meta.background !== undefined || meta.backgroundLost !== undefined) {
+      const patch = {
+        background: undefined,
+        backgroundLost: lost.length === 0 ? undefined : lost,
+      };
+      await this.keepMeta(meta.id, patch);
+      // The open session's copy is what later writes start from.
+      meta = { ...meta, ...patch };
+    }
+    /** The ids of the background tasks the row says, to write it only when they change. */
+    let keptIds = "";
+    /** Tells the session's bus, once the session exists. */
+    let told: ((tasks: readonly RuntimeBackgroundTask[]) => void) | undefined;
     const runtime = this.runtimes?.open({
       sessionId: meta.id,
       runtime: runtimeId,
@@ -728,6 +812,19 @@ export class SessionManager {
       },
       hostTools: () => tools.names,
       wake: (wanted) => wake?.(wanted),
+      lost,
+      lostTold: () => {
+        void this.keepMeta(meta.id, { backgroundLost: undefined });
+      },
+      backgroundChanged: (tasks) => {
+        told?.(tasks);
+        const ids = tasks.map((task) => task.id).join("\n");
+        if (ids === keptIds) return;
+        keptIds = ids;
+        void this.keepMeta(meta.id, {
+          background: tasks.length === 0 ? undefined : tasks.map(keptTask),
+        });
+      },
     });
     if (runtime === undefined)
       throw new Error(`runtime_unavailable: ${runtimeId} does not run here`);
@@ -781,10 +878,22 @@ export class SessionManager {
       tools.names = hostTools.map((tool) => tool.name);
       wake = (wanted) => wakeRun(session, wanted);
       const background = runtime.background;
+      const backgroundTasks = runtime.backgroundTasks;
+      const pending =
+        backgroundTasks === undefined
+          ? undefined
+          : (): SessionPending => {
+              const tasks = backgroundTasks();
+              return { background: tasks.length, tasks };
+            };
+      const emit = kernelEmit(session.kernel.ctx);
+      told = (tasks) =>
+        emit("runtime:background", { tasks: [...tasks], at: Date.now() });
       const managed: ManagedSession = {
         meta,
         session,
         ...(background === undefined ? {} : { background }),
+        ...(pending === undefined ? {} : { pending }),
       };
       this.open.set(meta.id, managed);
       this.runtimeOf.set(meta.id, runtime);
@@ -794,6 +903,31 @@ export class SessionManager {
       await runtime.dispose().catch(() => undefined);
       throw error;
     }
+  }
+
+  /**
+   * Write part of a session's row where a failure must not fail what asked (a runtime's turn, its
+   * task reports): it is warned about instead.
+   */
+  private async keepMeta(
+    id: string,
+    patch: Partial<Omit<SessionMeta, "id" | "createdAt" | "cwd">>,
+  ): Promise<void> {
+    // One after another per session: two writes at once would each start from the same row, and
+    // the later would put back what the earlier took out.
+    const write = (this.metaWrites.get(id) ?? Promise.resolve()).then(
+      async () => {
+        try {
+          if (await this.setMeta(id, patch)) return;
+        } catch {
+          // Said below.
+        }
+        this.warn(`[eta-server] could not write the row of session ${id}`);
+      },
+    );
+    this.metaWrites.set(id, write);
+    await write;
+    if (this.metaWrites.get(id) === write) this.metaWrites.delete(id);
   }
 
   /** Look at the runtime sessions from time to time, while there are any. */

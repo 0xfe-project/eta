@@ -63,6 +63,7 @@ export {
   SessionManager,
   type SessionManagerOptions,
   type SessionMcpWiring,
+  type SessionPending,
 } from "./manager";
 export { MemorySessionStore } from "./memory-store";
 export {

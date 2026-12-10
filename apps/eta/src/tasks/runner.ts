@@ -46,6 +46,12 @@ import type { SshTransport } from "@eta/ssh";
  *   and wakes nobody. A comment that mentions only others does not wake the executor either.
  * - **Stopping.** Interrupting a run stops its session; so does moving the task to done or
  *   cancelled. A restart ends the runs it interrupted as failures that say so; queued runs wait.
+ *   A run that was only waiting on its runtime's background work when the host went ends as
+ *   completed, with a note: the work died with the host, and the session's next prompt tells the
+ *   agent so (`lostBackgroundNote`), so a comment picks the task up again.
+ * - **Background work.** A turn that ends with work left running in the background (a long build)
+ *   does not end the run, the executor's or a mentioned agent's: it waits for the turn the runtime
+ *   opens itself when that work ends, at most an hour. A comment or a stop ends the wait.
  * - **The worktree stays.** What a run left in its worktree is the work under review, and the next
  *   run of the task finds it again.
  *
@@ -101,6 +107,11 @@ const capitalized = (text: string): string =>
 
 /** What a run says when the process died under it. */
 const RUN_RESTART_TEXT = "The server restarted before this run finished.";
+
+/** What a run that was waiting on background work says when the host stopped under it. */
+const RUN_RESTART_BACKGROUND_TEXT =
+  "The server restarted while this run waited on work running in the background. That work was " +
+  "lost; the agent is told so the next time it is woken, and reruns it if it is still needed.";
 
 export interface TaskRunnerDeps {
   board: TaskBoard;
@@ -195,6 +206,8 @@ interface Live {
    * said to it, or a stop, ends the wait.
    */
   parked?: AbortController | undefined;
+  /** The host stopped while the run was parked: it ends as completed, not as a failure. */
+  parkedAtClose?: boolean | undefined;
   /** Comments that arrived when no turn was in flight; they go in with the next. */
   pending: Said[];
   /** The steers handed to the turn in flight, one after another, so they arrive in order. */
@@ -214,6 +227,8 @@ interface Live {
 interface Ended {
   status: "completed" | "failed" | "interrupted";
   error?: string | undefined;
+  /** What a completed run's end says about itself. */
+  note?: string | undefined;
   failure?: RunFailureView | undefined;
 }
 
@@ -376,6 +391,7 @@ export class TaskRunner implements TaskRuns {
     this.#attached = false;
     for (const live of this.#live.values()) {
       live.stopped = "closing";
+      live.parkedAtClose = live.parked !== undefined;
       live.handle?.abort();
       live.parked?.abort();
     }
@@ -1288,7 +1304,10 @@ export class TaskRunner implements TaskRuns {
       };
     }
     if (live.stopped === "closing")
-      ended = { status: "failed", error: RUN_RESTART_TEXT };
+      ended =
+        live.parkedAtClose === true
+          ? { status: "completed", note: RUN_RESTART_BACKGROUND_TEXT }
+          : { status: "failed", error: RUN_RESTART_TEXT };
     else if (live.stopped === "failed" && ended.status !== "completed")
       ended = {
         status: "failed",
@@ -1312,7 +1331,9 @@ export class TaskRunner implements TaskRuns {
         runId: run.id,
         actor: actorOf(run),
         ...(ended.error === undefined || ended.status === "completed"
-          ? {}
+          ? ended.note === undefined
+            ? {}
+            : { body: ended.note }
           : { body: ended.error }),
       });
       this.#emitRunFinished(done);
@@ -1513,6 +1534,8 @@ export class TaskRunner implements TaskRuns {
 
     /** A turn the runtime opened itself while the run waited on its background work. */
     let woken: RunOutcome | undefined;
+    /** What a mentioned agent's run last posted as its answer, so it is not posted twice. */
+    let answered = "";
     for (;;) {
       if (live.stopped !== undefined)
         return { ended: { status: "interrupted" }, info };
@@ -1568,13 +1591,32 @@ export class TaskRunner implements TaskRuns {
       }
       if (mentioned) {
         // An answer that never went to the thread goes there now: what it said last is it.
-        if (!live.reported && live.said.trim() !== "")
+        if (!live.reported && live.said.trim() !== "" && live.said !== answered)
           board.comment(
             task.id,
             live.said,
             { kind: "agent", agentId: agent.id },
             { wake: false },
           );
+        answered = live.said;
+        // Work it left running in the background brings it back to answer again, as an
+        // executor's does: the runtime's own turn when it ends is this run's.
+        const waited = await this.#background(run.id, handle, live);
+        if (waited.kind === "turn") {
+          woken = waited.outcome;
+          live.reported = false;
+          continue;
+        }
+        if (live.stopped !== undefined)
+          return { ended: { status: "interrupted" }, info };
+        if (live.pending.length > 0) {
+          ({ text: prompt, images } = await this.#told(
+            task.id,
+            live.pending.splice(0),
+            live,
+          ));
+          continue;
+        }
         return { ended: { status: "completed" }, info };
       }
       if (live.reported) return { ended: { status: "completed" }, info };

@@ -134,6 +134,7 @@ const WATCHED_EVENTS = [
   "compaction:start",
   "compaction:end",
   "compaction:runtime",
+  "runtime:background",
   "retry:scheduled",
   "retry:end",
   "state:config-update",
@@ -291,10 +292,14 @@ export class SessionsService extends Service implements SessionsApi {
     (await this.open(id)).managed.session.runner.abort();
   }
 
-  /** Close a session: its directory stays, its slot and its wire presence go. */
+  /**
+   * Close a session: its directory stays, its slot and its wire presence go. Not one pending on
+   * background work (`SessionManager.close`): it stays as it is, and this answers `false`.
+   */
   async close(id: string): Promise<boolean> {
     const attached = this.held.get(id);
     if (attached === undefined) return false;
+    if (this.manager.isPending(id)) return false;
     await this.detach(id);
     await this.manager.close(id);
     await this.refresh();
