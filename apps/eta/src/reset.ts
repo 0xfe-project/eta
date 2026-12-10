@@ -38,6 +38,7 @@ const KEPT = new Set([
   "unpacked",
   "run",
   "running-host.json",
+  "host.lock",
   "upgrade.json",
   "upgrade-status.json",
   "upgrade.lock",

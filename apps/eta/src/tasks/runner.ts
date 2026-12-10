@@ -1725,9 +1725,22 @@ export class TaskRunner implements TaskRuns {
     taskId: string,
     agentId: string | null = null,
   ): RunRecord | undefined {
-    return this.#openIn({ taskId, agentId }).find(
+    const open = this.#openIn({ taskId, agentId }).filter(
       (run) => run.status === "starting" || run.status === "running",
     );
+    const liveOpen = open.find((run) => this.#live.has(run.id));
+    if (liveOpen !== undefined) return liveOpen;
+    for (const runId of this.#live.keys()) {
+      const run = this.#deps.runs.get(runId);
+      if (
+        run !== undefined &&
+        run.taskId === taskId &&
+        run.agentId === agentId &&
+        run.status !== "queued"
+      )
+        return run;
+    }
+    return open[0];
   }
 
   /**

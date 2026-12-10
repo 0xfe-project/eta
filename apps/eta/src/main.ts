@@ -29,6 +29,7 @@
  * on being read from the real home while the config came from somewhere else, so a process pointed
  * at another directory looked like a config that had gone missing. One root, `$HOME` decides it.
  */
+import type { DataDirLock } from "./data-lock";
 import type { HostTunnelOption } from "./host";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -38,6 +39,7 @@ import { parseArgs } from "node:util";
 import { installedEnv } from "@eta/daemon";
 import { runMcpBridge } from "@eta/runtime-oar";
 import { parseFailure, RUN_OPTIONS, USAGE } from "./cli";
+import { acquireDataDirLock, DataDirLockedError } from "./data-lock";
 import {
   DATABASE_EXIT,
   databaseFailure,
@@ -257,6 +259,18 @@ const tunnel: HostTunnelOption | undefined =
       ? { mode: "quick" }
       : undefined;
 
+// Acquire the exclusive dataDir lock before opening logs.sqlite, diagnostics, or eta.sqlite.
+let dataDirLock: DataDirLock;
+try {
+  dataDirLock = acquireDataDirLock(dataDir);
+} catch (error) {
+  if (error instanceof DataDirLockedError) {
+    console.error(`eta-host: ${error.message}`);
+    process.exit(1);
+  }
+  throw error;
+}
+
 // Before anything of the host runs: a start that fails is in the log as well.
 const diagnostics = openDiagnostics(dataDir);
 captureConsole(diagnostics);
@@ -289,6 +303,7 @@ let updateRunningToken: ((tokenFile: string | undefined) => void) | undefined;
 
 const host = await startHost({
   dataDir,
+  lock: dataDirLock,
   diagnostics,
   checkDatabase: unclean,
   // The first line on stdout while migrations run, for a launcher that asked for it: an older one
