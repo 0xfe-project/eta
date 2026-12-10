@@ -1,0 +1,278 @@
+import type { MarketCatalog, PluginView } from "@eta/client-contracts";
+import { effect, signal, untracked, View } from "nsh";
+import { Input } from "nsh/base";
+import { formatLocale, uiText, useText } from "../../../i18n";
+import { follow, useHost } from "../../../services/host";
+import {
+  colors,
+  focusRing,
+  grow,
+  nextSansFont,
+  row,
+  textFaces,
+  textStyle,
+} from "../../../shared/theme";
+import {
+  control,
+  opacity,
+  radius,
+  space,
+  weight,
+} from "../../../shared/tokens";
+import { KubaiIcon, NextText, SegControl } from "../../ui";
+import { InstalledScene } from "./installed-scene";
+import { MarketScene } from "./market-scene";
+
+type PluginScene = "local" | "market";
+
+// design-value: concept v73 .ln-header is 44px tall, market search input is 220x26
+const headerHeight = 44;
+const marketSearchWidth = 220;
+const marketSearchHeight = 26; // design-value: concept v73 .ln-search is 26px tall
+
+export function PluginsPage(props: { onSettings: () => void }) {
+  const host = useHost();
+  const c = colors();
+  const text = useText();
+  const type = textFaces();
+  const isZh = () => formatLocale().startsWith("zh");
+
+  follow(() => "plugins");
+
+  const scene = signal<PluginScene>("local");
+  const selectedPlugin = signal("");
+  const marketQuery = signal("");
+  const catalog = signal<MarketCatalog | undefined>(undefined);
+  const marketLoading = signal(false);
+  const installedRefreshing = signal(false);
+
+  const installedCount = () => host.list<PluginView>("plugins").length;
+  const marketCount = () =>
+    (catalog()?.sources ?? []).reduce(
+      (sum, s) => sum + (s.entries?.length ?? 0) + (s.toolkits?.length ?? 0),
+      0,
+    );
+
+  async function loadCatalog() {
+    if (marketLoading()) return;
+    marketLoading.set(true);
+    try {
+      const kept = await host.action(() =>
+        host.call<MarketCatalog>("plugins", "marketCatalog", {
+          mode: "cached",
+        }),
+      );
+      if (kept) catalog.set(kept);
+      const urls = (kept?.sources ?? []).map((s) => s.source.url);
+      if (urls.length === 0) {
+        const result = await host.action(() =>
+          host.call<MarketCatalog>("plugins", "marketCatalog", {}),
+        );
+        if (result) catalog.set(result);
+      } else {
+        await Promise.all(
+          urls.map(async (url) => {
+            const result = await host.action(() =>
+              host.call<MarketCatalog>("plugins", "marketCatalog", {
+                source: url,
+              }),
+            );
+            const one = result?.sources.find((s) => s.source.url === url);
+            const now = catalog();
+            if (!one || !now) return;
+            catalog.set({
+              ...now,
+              proxy: result!.proxy,
+              sources: now.sources.map((s) => (s.source.url === url ? one : s)),
+            });
+          }),
+        );
+      }
+    } finally {
+      marketLoading.set(false);
+    }
+  }
+
+  effect(() => {
+    host.subscriptionWire();
+    untracked(() => void loadCatalog());
+  });
+
+  async function refreshInstalled() {
+    if (installedRefreshing()) return;
+    installedRefreshing.set(true);
+    try {
+      await host.action(() => host.call("plugins", "recheck", {}));
+    } finally {
+      installedRefreshing.set(false);
+    }
+  }
+
+  const sceneOptions = () =>
+    [
+      {
+        value: "local" as const,
+        label: isZh() ? "已安装" : "Installed",
+        meta: String(installedCount()),
+      },
+      {
+        value: "market" as const,
+        label: isZh() ? "商城" : "Market",
+        meta: String(marketCount()),
+      },
+    ] as const;
+
+  return (
+    <View
+      testID="next-plugins-page"
+      style={{ ...grow, backgroundColor: c().canvas }}
+    >
+      {/* Unified 44px Header with SegControl Scene Switcher */}
+      <View
+        style={{
+          ...row,
+          height: headerHeight,
+          paddingHorizontal: space[16],
+          justifyContent: "space-between",
+          gap: space[12],
+          flexShrink: 0,
+          backgroundColor: c().canvas,
+        }}
+      >
+        <View style={{ ...row, gap: space[12], minWidth: 0 }}>
+          <NextText variant="body" weight={weight.strong} tracking="tight">
+            {text("plugins")}
+          </NextText>
+          <SegControl
+            testID="next-plugins-scene-seg"
+            value={scene()}
+            options={sceneOptions()}
+            onChange={scene.set}
+          />
+        </View>
+
+        <View style={{ ...row, gap: space[8] }}>
+          <If when={scene() === "market"}>
+            <View
+              style={{
+                ...row,
+                width: marketSearchWidth,
+                height: marketSearchHeight,
+                paddingHorizontal: space[8],
+                borderRadius: radius.lg,
+                backgroundColor: c().surface,
+                gap: space[4],
+              }}
+            >
+              <KubaiIcon name="search" sm />
+              <Input
+                testID="next-market-search"
+                accessibilityLabel={
+                  isZh()
+                    ? "搜索名称、简介、作者或来源"
+                    : "Search name, description, author, or source"
+                }
+                placeholder={
+                  isZh()
+                    ? "搜索名称、简介、作者或来源…"
+                    : "Search name, author, source…"
+                }
+                value={marketQuery()}
+                onChange={({ value }) => marketQuery.set(value)}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  ...textStyle(type("small")),
+                  fontFamily: nextSansFont,
+                  color: c().ink,
+                  placeholderColor: c().faint,
+                }}
+              />
+            </View>
+          </If>
+
+          <View
+            testID="next-plugins-settings-btn"
+            role="button"
+            focusable
+            accessibilityLabel={
+              isZh() ? "插件来源与 Composio 设置" : uiText("openPluginSettings")
+            }
+            onPress={props.onSettings}
+            hoverStyle={{ backgroundColor: c().selected }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              width: control.sm,
+              height: control.sm,
+              borderRadius: radius.md,
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: "pointer",
+            }}
+          >
+            <KubaiIcon name="settings" sm />
+          </View>
+
+          <View
+            testID="next-plugins-refresh-btn"
+            role="button"
+            focusable
+            accessibilityLabel={
+              scene() === "market"
+                ? isZh()
+                  ? "刷新目录"
+                  : "Refresh catalog"
+                : uiText("refreshPlugins")
+            }
+            onPress={() => {
+              if (scene() === "market") void loadCatalog();
+              else void refreshInstalled();
+            }}
+            hoverStyle={{ backgroundColor: c().selected }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              width: control.sm,
+              height: control.sm,
+              borderRadius: radius.md,
+              alignItems: "center",
+              justifyContent: "center",
+              opacity: (
+                scene() === "market"
+                  ? marketLoading()
+                  : installedRefreshing()
+              )
+                ? opacity.disabled
+                : 1,
+              cursor: "pointer",
+            }}
+          >
+            <KubaiIcon name="refresh" sm />
+          </View>
+        </View>
+      </View>
+
+      <If
+        when={scene() === "local"}
+        else={
+          <MarketScene
+            catalog={catalog()}
+            loading={marketLoading()}
+            query={marketQuery()}
+            onReload={loadCatalog}
+            onOpenInstalled={(name) => {
+              selectedPlugin.set(name);
+              scene.set("local");
+            }}
+            onSettings={props.onSettings}
+          />
+        }
+      >
+        <InstalledScene
+          selectedName={selectedPlugin()}
+          onSelect={selectedPlugin.set}
+          onOpenMarket={() => scene.set("market")}
+        />
+      </If>
+    </View>
+  );
+}

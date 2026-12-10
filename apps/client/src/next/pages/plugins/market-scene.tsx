@@ -1,0 +1,880 @@
+import type {
+  ComposioToolkit,
+  MarketCatalog,
+  MarketEntry,
+  MarketPreview,
+  PluginResults,
+} from "@eta/client-contracts";
+import type { MarketPreviewTarget } from "./market-preview-modal";
+import { effect, openUrl, signal, untracked, View } from "nsh";
+import { formatLocale, uiText } from "../../../i18n";
+import { useHost } from "../../../services/host";
+import {
+  avatarFill,
+  avatarInitial,
+  collectMarketSourceNames,
+  composioAuthLabel,
+  composioToolkitKey,
+  linkAndOpenComposio,
+  marketEntryKey,
+  marketHaystack,
+  messageOfError,
+  oldestCatalogUpdate,
+} from "../../../shared/plugins-logic";
+import {
+  colors,
+  focusRing,
+  grow,
+  isDarkCanvas,
+  row,
+} from "../../../shared/theme";
+import {
+  nextShadow,
+  opacity,
+  radius,
+  space,
+  weight,
+} from "../../../shared/tokens";
+import { chunkRows } from "../../../shared/usage-format";
+import { NextScroll, NextText } from "../../ui";
+import { MarketPreviewModal } from "./market-preview-modal";
+
+// design-value: concept v73 .mkt-col max-width is 1120px, 4-column shelf, 32px monogram logo
+const marketMaxWidth = 1120;
+const shelfColumns = 4;
+const logoSize = 32;
+const initialLimit = 48;
+
+type ShelfItem =
+  | { kind: "composio"; key: string; toolkit: ComposioToolkit }
+  | { kind: "git"; key: string; entry: MarketEntry };
+
+export function MarketScene(props: {
+  catalog: MarketCatalog | undefined;
+  loading: boolean;
+  query: string;
+  onReload: () => Promise<void>;
+  onOpenInstalled: (name: string) => void;
+  onSettings: () => void;
+}) {
+  const host = useHost();
+  const c = colors();
+  const isZh = () => formatLocale().startsWith("zh");
+  const shadowSet = () =>
+    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+
+  const sourceFilter = signal<string>("__all__");
+  const limit = signal(initialLimit);
+  const connected = signal<string[]>([]);
+  const added = signal<string[]>([]);
+  const previewTarget = signal<MarketPreviewTarget | undefined>(undefined);
+  const previewData = signal<MarketPreview | undefined>(undefined);
+  const previewLoading = signal(false);
+  const previewError = signal("");
+  const actionError = signal("");
+  const busy = signal(false);
+
+  const isConnected = (slug: string) => connected().includes(slug);
+  const isAdded = (slug: string) => added().includes(slug);
+
+  async function refreshComposioState() {
+    const [conn, add] = await Promise.all([
+      host
+        .call<PluginResults["composioConnected"]>(
+          "plugins",
+          "composioConnected",
+          {},
+          { silent: true },
+        )
+        .catch(() => undefined),
+      host
+        .call<PluginResults["composioAdded"]>(
+          "plugins",
+          "composioAdded",
+          {},
+          { silent: true },
+        )
+        .catch(() => undefined),
+    ]);
+    if (conn && Array.isArray(conn.slugs)) {
+      if (conn.status === "ready") connected.set(conn.slugs);
+      else if (conn.status !== "error") connected.set([]);
+    }
+    if (add && Array.isArray(add.slugs)) added.set(add.slugs);
+  }
+
+  let askedComposio = false;
+  effect(() => {
+    const hasToolkits = (props.catalog?.sources ?? []).some(
+      (s) => (s.toolkits?.length ?? 0) > 0,
+    );
+    if (hasToolkits && !askedComposio) {
+      askedComposio = true;
+      untracked(() => void refreshComposioState());
+    }
+  });
+
+  // Load MarketPreview when a Git MarketEntry is opened
+  effect(() => {
+    const target = previewTarget();
+    untracked(() => {
+      previewData.set(undefined);
+      previewError.set("");
+      actionError.set("");
+      if (
+        !target ||
+        target.kind !== "git" ||
+        target.entry.unsupported !== null
+      ) {
+        previewLoading.set(false);
+        return;
+      }
+      const entry = target.entry;
+      previewLoading.set(true);
+      void host
+        .call<MarketPreview>("plugins", "marketPreview", {
+          name: entry.name,
+          source: entry.source,
+        })
+        .then((res) => {
+          if (
+            previewTarget()?.kind === "git" &&
+            (previewTarget() as { kind: "git"; entry: MarketEntry }).entry
+              .name === entry.name
+          ) {
+            previewData.set(res);
+          }
+        })
+        .catch((err: unknown) => {
+          previewError.set(messageOfError(err));
+        })
+        .finally(() => {
+          previewLoading.set(false);
+        });
+    });
+  });
+
+  async function connectComposio(toolkit: ComposioToolkit) {
+    if (busy()) return;
+    busy.set(true);
+    actionError.set("");
+    try {
+      await linkAndOpenComposio(host, openUrl, toolkit.slug);
+      void refreshComposioState();
+    } catch (err) {
+      actionError.set(messageOfError(err));
+    } finally {
+      busy.set(false);
+    }
+  }
+
+  async function disconnectComposio(toolkit: ComposioToolkit) {
+    if (busy()) return;
+    busy.set(true);
+    actionError.set("");
+    try {
+      const done = await host.call<PluginResults["composioDisconnect"]>(
+        "plugins",
+        "composioDisconnect",
+        { slug: toolkit.slug },
+      );
+      if (done.status === "ready") {
+        connected.update((all) => all.filter((s) => s !== toolkit.slug));
+        previewTarget.set(undefined);
+      } else {
+        actionError.set(uiText("composioDisconnectFailed"));
+      }
+    } catch (err) {
+      actionError.set(messageOfError(err));
+    } finally {
+      busy.set(false);
+    }
+  }
+
+  async function addComposio(toolkit: ComposioToolkit) {
+    if (busy()) return;
+    busy.set(true);
+    actionError.set("");
+    try {
+      const done = await host.call<PluginResults["composioAdd"]>(
+        "plugins",
+        "composioAdd",
+        { slug: toolkit.slug },
+      );
+      if (done.status === "ready") {
+        added.update((all) =>
+          all.includes(toolkit.slug) ? all : [...all, toolkit.slug],
+        );
+      } else {
+        actionError.set(uiText("composioAddFailed"));
+      }
+    } catch (err) {
+      actionError.set(messageOfError(err));
+    } finally {
+      busy.set(false);
+    }
+  }
+
+  async function removeComposio(toolkit: ComposioToolkit) {
+    if (busy()) return;
+    busy.set(true);
+    actionError.set("");
+    try {
+      await host.call<PluginResults["composioRemove"]>(
+        "plugins",
+        "composioRemove",
+        { slug: toolkit.slug },
+      );
+      added.update((all) => all.filter((s) => s !== toolkit.slug));
+      previewTarget.set(undefined);
+    } catch (err) {
+      actionError.set(messageOfError(err));
+    } finally {
+      busy.set(false);
+    }
+  }
+
+  async function installGit(entry: MarketEntry) {
+    if (busy()) return;
+    busy.set(true);
+    actionError.set("");
+    try {
+      const shown =
+        previewData() ??
+        (await host.call<MarketPreview>("plugins", "marketPreview", {
+          name: entry.name,
+          source: entry.source,
+        }));
+      await host.call("plugins", "marketInstall", {
+        name: shown.name,
+        source: entry.source,
+        sha: shown.sha,
+      });
+      previewTarget.set(undefined);
+      await props.onReload();
+    } catch (err) {
+      actionError.set(messageOfError(err));
+    } finally {
+      busy.set(false);
+    }
+  }
+
+  const sourceNames = () => collectMarketSourceNames(props.catalog);
+  const updatedAt = () => oldestCatalogUpdate(props.catalog);
+
+  const allItems = (): ShelfItem[] => {
+    const sources = props.catalog?.sources ?? [];
+    const items: ShelfItem[] = [];
+    for (const src of sources) {
+      for (const tk of src.toolkits ?? []) {
+        items.push({
+          kind: "composio",
+          key: composioToolkitKey(tk),
+          toolkit: tk,
+        });
+      }
+      for (const entry of src.entries ?? []) {
+        items.push({ kind: "git", key: marketEntryKey(entry), entry });
+      }
+    }
+    return items;
+  };
+
+  const filteredItems = (): ShelfItem[] => {
+    const q = props.query.trim().toLowerCase();
+    const src = sourceFilter();
+    return allItems().filter((item) => {
+      if (item.kind === "composio") {
+        const tk = item.toolkit;
+        if (src !== "__all__" && tk.sourceName !== src) return false;
+        if (!q) return true;
+        return marketHaystack(tk, () => [
+          tk.name,
+          tk.description,
+          tk.sourceName,
+          ...tk.categories,
+        ]).includes(q);
+      }
+      const entry = item.entry;
+      if (src !== "__all__" && entry.sourceName !== src) return false;
+      if (!q) return true;
+      return marketHaystack(entry, () => [
+        entry.name,
+        entry.description,
+        entry.author,
+        entry.sourceName,
+      ]).includes(q);
+    });
+  };
+
+  const visibleItems = () => filteredItems().slice(0, limit());
+  const rows = () => chunkRows(visibleItems(), shelfColumns);
+
+  const filterTabs = () => [
+    { value: "__all__", label: isZh() ? "全部" : "All" },
+    ...sourceNames().map((name) => ({ value: name, label: name })),
+  ];
+
+  return (
+    <View testID="next-plugins-market-scene" style={grow}>
+      <NextScroll
+        style={{ ...grow, backgroundColor: c().canvas }}
+        scrollbar={false}
+      >
+        <View
+          style={{
+            width: "100%",
+            maxWidth: marketMaxWidth,
+            alignSelf: "center",
+            paddingHorizontal: space[24],
+            paddingTop: space[12],
+            paddingBottom: space[40],
+            gap: space[16],
+          }}
+        >
+          {/* Source filter tabs + catalog timestamp */}
+          <View
+            style={{
+              ...row,
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: space[12],
+            }}
+          >
+            <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
+              <Each of={filterTabs()} key={(t) => t.value}>
+                {(tab) => {
+                  const active = () => sourceFilter() === tab().value;
+                  return (
+                    <View
+                      testID={`next-market-source:${tab().value}`}
+                      role="button"
+                      focusable
+                      accessibilityLabel={tab().label}
+                      accessibilityState={{ selected: active() }}
+                      onPress={() => {
+                        sourceFilter.set(tab().value);
+                        limit.set(initialLimit);
+                      }}
+                      hoverStyle={
+                        active()
+                          ? undefined
+                          : { backgroundColor: c().selectedSoft }
+                      }
+                      focusVisibleStyle={focusRing(c())}
+                      style={{
+                        paddingVertical: space[4],
+                        paddingHorizontal: space[8],
+                        borderRadius: radius.lg,
+                        backgroundColor: active()
+                          ? c().selected
+                          : "transparent",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <NextText
+                        variant="small"
+                        tone={active() ? "ink" : "muted"}
+                        weight={active() ? weight.strong : weight.medium}
+                      >
+                        {tab().label}
+                      </NextText>
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
+
+            <NextText variant="caption" tone="faint" mono tabular>
+              {updatedAt()
+                ? isZh()
+                  ? `共 ${filteredItems().length} 项 · 目录更新于 ${updatedAt()}`
+                  : `${filteredItems().length} items · Updated ${updatedAt()}`
+                : isZh()
+                  ? `共 ${filteredItems().length} 项`
+                  : `${filteredItems().length} items`}
+            </NextText>
+          </View>
+
+          {/* 4-Column Product Shelf */}
+          <If
+            when={visibleItems().length > 0}
+            else={
+              <View
+                style={{
+                  padding: space[32],
+                  backgroundColor: c().surface,
+                  borderRadius: radius.lg,
+                  alignItems: "center",
+                  gap: space[8],
+                }}
+              >
+                <NextText variant="small" tone="muted">
+                  {props.loading
+                    ? isZh()
+                      ? "正在加载插件商城…"
+                      : "Loading market catalog…"
+                    : isZh()
+                      ? "暂无可展示的商城插件"
+                      : "No market plugins available"}
+                </NextText>
+                <If when={!props.loading}>
+                  <View
+                    role="button"
+                    focusable
+                    accessibilityLabel={uiText("openPluginSettings")}
+                    onPress={props.onSettings}
+                    hoverStyle={{ backgroundColor: c().selected }}
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      paddingVertical: space[4],
+                      paddingHorizontal: space[12],
+                      borderRadius: radius.md,
+                      backgroundColor: c().canvas,
+                      boxShadow: [...shadowSet().btn],
+                      cursor: "pointer",
+                    }}
+                  >
+                    <NextText variant="small" weight={weight.medium}>
+                      {uiText("openPluginSettings")}
+                    </NextText>
+                  </View>
+                </If>
+              </View>
+            }
+          >
+            <View style={{ gap: space[12] }}>
+              <Each of={rows()}>
+                {(rowItems) => (
+                  <View
+                    style={{ ...row, alignItems: "stretch", gap: space[12] }}
+                  >
+                    <Each of={rowItems()} key={(item) => item.key}>
+                      {(item) => {
+                        const isComp = () => item().kind === "composio";
+                        const name = () =>
+                          item().kind === "composio"
+                            ? (
+                                item() as {
+                                  kind: "composio";
+                                  toolkit: ComposioToolkit;
+                                }
+                              ).toolkit.name
+                            : (item() as { kind: "git"; entry: MarketEntry })
+                                .entry.name;
+                        const srcName = () =>
+                          item().kind === "composio"
+                            ? (
+                                item() as {
+                                  kind: "composio";
+                                  toolkit: ComposioToolkit;
+                                }
+                              ).toolkit.sourceName
+                            : (item() as { kind: "git"; entry: MarketEntry })
+                                .entry.sourceName;
+                        const desc = () =>
+                          item().kind === "composio"
+                            ? (
+                                item() as {
+                                  kind: "composio";
+                                  toolkit: ComposioToolkit;
+                                }
+                              ).toolkit.description
+                            : (item() as { kind: "git"; entry: MarketEntry })
+                                .entry.description;
+                        const unsupported = () =>
+                          item().kind === "git" &&
+                          (item() as { kind: "git"; entry: MarketEntry }).entry
+                            .unsupported !== null;
+                        const compConnected = () =>
+                          item().kind === "composio" &&
+                          isConnected(
+                            (
+                              item() as {
+                                kind: "composio";
+                                toolkit: ComposioToolkit;
+                              }
+                            ).toolkit.slug,
+                          );
+                        const compAdded = () =>
+                          item().kind === "composio" &&
+                          isAdded(
+                            (
+                              item() as {
+                                kind: "composio";
+                                toolkit: ComposioToolkit;
+                              }
+                            ).toolkit.slug,
+                          );
+                        const gitInstalled = () =>
+                          item().kind === "git" &&
+                          (item() as { kind: "git"; entry: MarketEntry }).entry
+                            .installed === "this";
+
+                        const openPreview = () => {
+                          const cur = item();
+                          if (cur.kind === "composio") {
+                            previewTarget.set({
+                              kind: "composio",
+                              toolkit: cur.toolkit,
+                            });
+                          } else {
+                            previewTarget.set({
+                              kind: "git",
+                              entry: cur.entry,
+                            });
+                          }
+                        };
+
+                        const badge = () => {
+                          if (unsupported())
+                            return {
+                              label: isZh() ? "不支持" : "Unsupported",
+                              bg: "selected" as const,
+                              fg: "mutedInk" as const,
+                            };
+                          if (compConnected())
+                            return {
+                              label: isZh() ? "已连接" : "Connected",
+                              bg: "greenFill" as const,
+                              fg: "green" as const,
+                            };
+                          if (compAdded())
+                            return {
+                              label: isZh() ? "已添加" : "Added",
+                              bg: "greenFill" as const,
+                              fg: "green" as const,
+                            };
+                          if (gitInstalled())
+                            return {
+                              label: isZh() ? "已安装" : "Installed",
+                              bg: "greenFill" as const,
+                              fg: "green" as const,
+                            };
+                          return undefined;
+                        };
+
+                        const footMeta = () => {
+                          const cur = item();
+                          if (cur.kind === "composio") {
+                            return composioAuthLabel(cur.toolkit.auth);
+                          }
+                          return cur.entry.author || cur.entry.sourceName;
+                        };
+
+                        return (
+                          <View
+                            testID={`next-market-card:${name()}`}
+                            role="button"
+                            focusable
+                            accessibilityLabel={name()}
+                            onPress={openPreview}
+                            hoverStyle={{
+                              backgroundColor: c().canvas,
+                              boxShadow: [...shadowSet().float],
+                            }}
+                            focusVisibleStyle={focusRing(c())}
+                            style={{
+                              flex: 1,
+                              flexBasis: 0,
+                              minWidth: 0,
+                              backgroundColor: c().surface,
+                              borderRadius: radius.lg,
+                              padding: space[16],
+                              justifyContent: "space-between",
+                              gap: space[12],
+                              opacity: unsupported() ? opacity.muted : 1,
+                              cursor: "pointer",
+                            }}
+                          >
+                            <View style={{ gap: space[8] }}>
+                              <View
+                                style={{
+                                  ...row,
+                                  justifyContent: "space-between",
+                                  gap: space[8],
+                                }}
+                              >
+                                <View
+                                  style={{
+                                    ...row,
+                                    gap: space[8],
+                                    flex: 1,
+                                    minWidth: 0,
+                                  }}
+                                >
+                                  <View
+                                    style={{
+                                      width: logoSize,
+                                      height: logoSize,
+                                      borderRadius: radius.lg,
+                                      backgroundColor: c().canvas,
+                                      boxShadow: [...shadowSet().btn],
+                                      alignItems: "center",
+                                      justifyContent: "center",
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    <NextText
+                                      variant="small"
+                                      weight={weight.bold}
+                                      mono
+                                      style={{ color: avatarFill(name()) }}
+                                    >
+                                      {avatarInitial(name())}
+                                    </NextText>
+                                  </View>
+                                  <View style={{ flex: 1, minWidth: 0 }}>
+                                    <NextText
+                                      variant="small"
+                                      weight={weight.strong}
+                                      lines={1}
+                                    >
+                                      {name()}
+                                    </NextText>
+                                    <NextText
+                                      variant="caption"
+                                      tone="faint"
+                                      mono
+                                      lines={1}
+                                    >
+                                      {srcName()}
+                                    </NextText>
+                                  </View>
+                                </View>
+                                <If when={badge()}>
+                                  {(b) => (
+                                    <View
+                                      style={{
+                                        paddingHorizontal: space[4],
+                                        paddingVertical: space[1],
+                                        borderRadius: radius.sm,
+                                        backgroundColor: c()[b().bg],
+                                        flexShrink: 0,
+                                      }}
+                                    >
+                                      <NextText
+                                        variant="caption"
+                                        tone={b().fg}
+                                        weight={weight.strong}
+                                        mono
+                                      >
+                                        {b().label}
+                                      </NextText>
+                                    </View>
+                                  )}
+                                </If>
+                              </View>
+                              <NextText
+                                variant="small"
+                                tone="mutedInk"
+                                lines={2}
+                              >
+                                {desc()}
+                              </NextText>
+                            </View>
+
+                            <View
+                              style={{
+                                ...row,
+                                justifyContent: "space-between",
+                                gap: space[8],
+                                paddingTop: space[4],
+                              }}
+                            >
+                              <NextText
+                                variant="caption"
+                                tone="muted"
+                                mono
+                                lines={1}
+                                style={{ flex: 1, minWidth: 0 }}
+                              >
+                                {footMeta()}
+                              </NextText>
+                              <If when={!unsupported()}>
+                                <View
+                                  role="button"
+                                  accessibilityLabel={
+                                    isComp()
+                                      ? compConnected() || compAdded()
+                                        ? isZh()
+                                          ? "管理"
+                                          : "Manage"
+                                        : (
+                                              item() as {
+                                                kind: "composio";
+                                                toolkit: ComposioToolkit;
+                                              }
+                                            ).toolkit.auth === "none"
+                                          ? isZh()
+                                            ? "添加"
+                                            : "Add"
+                                          : isZh()
+                                            ? "连接"
+                                            : "Connect"
+                                      : gitInstalled()
+                                        ? isZh()
+                                          ? "打开"
+                                          : "Open"
+                                        : isZh()
+                                          ? "安装"
+                                          : "Install"
+                                  }
+                                  onPress={() => {
+                                    if (gitInstalled()) {
+                                      props.onOpenInstalled(name());
+                                    } else {
+                                      openPreview();
+                                    }
+                                  }}
+                                  hoverStyle={{
+                                    backgroundColor: c().selectedSoft,
+                                  }}
+                                  style={{
+                                    paddingVertical: space[2],
+                                    paddingHorizontal: space[8],
+                                    borderRadius: radius.md,
+                                    backgroundColor:
+                                      compConnected() ||
+                                      compAdded() ||
+                                      gitInstalled()
+                                        ? "transparent"
+                                        : c().canvas,
+                                    boxShadow:
+                                      compConnected() ||
+                                      compAdded() ||
+                                      gitInstalled()
+                                        ? undefined
+                                        : [...shadowSet().btn],
+                                    flexShrink: 0,
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  <NextText
+                                    variant="caption"
+                                    tone={
+                                      compConnected() ||
+                                      compAdded() ||
+                                      gitInstalled()
+                                        ? "muted"
+                                        : "ink"
+                                    }
+                                    weight={weight.medium}
+                                  >
+                                    {isComp()
+                                      ? compConnected() || compAdded()
+                                        ? isZh()
+                                          ? "管理"
+                                          : "Manage"
+                                        : (
+                                              item() as {
+                                                kind: "composio";
+                                                toolkit: ComposioToolkit;
+                                              }
+                                            ).toolkit.auth === "none"
+                                          ? isZh()
+                                            ? "添加"
+                                            : "Add"
+                                          : isZh()
+                                            ? "连接"
+                                            : "Connect"
+                                      : gitInstalled()
+                                        ? isZh()
+                                          ? "打开"
+                                          : "Open"
+                                        : isZh()
+                                          ? "安装"
+                                          : "Install"}
+                                  </NextText>
+                                </View>
+                              </If>
+                            </View>
+                          </View>
+                        );
+                      }}
+                    </Each>
+                    <Each
+                      of={Array.from(
+                        {
+                          length: Math.max(0, shelfColumns - rowItems().length),
+                        },
+                        (_, i) => i,
+                      )}
+                      key={(i) => `filler:${i}`}
+                    >
+                      {() => (
+                        <View style={{ flex: 1, flexBasis: 0, minWidth: 0 }} />
+                      )}
+                    </Each>
+                  </View>
+                )}
+              </Each>
+
+              <If when={filteredItems().length > visibleItems().length}>
+                <View style={{ alignItems: "center", paddingTop: space[8] }}>
+                  <View
+                    role="button"
+                    focusable
+                    accessibilityLabel={isZh() ? "显示更多" : "Show more"}
+                    onPress={() => limit.update((n) => n + initialLimit)}
+                    hoverStyle={{ backgroundColor: c().surface }}
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      paddingVertical: space[4],
+                      paddingHorizontal: space[16],
+                      borderRadius: radius.md,
+                      backgroundColor: c().canvas,
+                      boxShadow: [...shadowSet().btn],
+                      cursor: "pointer",
+                    }}
+                  >
+                    <NextText variant="small" weight={weight.medium}>
+                      {isZh() ? "显示更多" : "Show more"}
+                    </NextText>
+                  </View>
+                </View>
+              </If>
+            </View>
+          </If>
+        </View>
+      </NextScroll>
+
+      <If when={previewTarget()}>
+        {(target) => (
+          <MarketPreviewModal
+            target={target()}
+            preview={previewData()}
+            previewLoading={previewLoading()}
+            previewError={previewError()}
+            actionError={actionError()}
+            busy={busy()}
+            composioConnected={
+              target().kind === "composio" &&
+              isConnected(
+                (target() as { kind: "composio"; toolkit: ComposioToolkit })
+                  .toolkit.slug,
+              )
+            }
+            composioAdded={
+              target().kind === "composio" &&
+              isAdded(
+                (target() as { kind: "composio"; toolkit: ComposioToolkit })
+                  .toolkit.slug,
+              )
+            }
+            onClose={() => previewTarget.set(undefined)}
+            onConnectComposio={(tk) => void connectComposio(tk)}
+            onDisconnectComposio={(tk) => void disconnectComposio(tk)}
+            onAddComposio={(tk) => void addComposio(tk)}
+            onRemoveComposio={(tk) => void removeComposio(tk)}
+            onInstallGit={(entry) => void installGit(entry)}
+            onOpenInstalled={(name) => {
+              previewTarget.set(undefined);
+              props.onOpenInstalled(name);
+            }}
+          />
+        )}
+      </If>
+    </View>
+  );
+}
