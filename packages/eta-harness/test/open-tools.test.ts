@@ -43,7 +43,13 @@ describe("what a session installs", () => {
       models: fakeModels([]) as never,
     });
     expect(registered(session).sort()).toEqual(
-      ["create_step", "get_step", "list_steps", "update_step"].sort(),
+      [
+        "create_step",
+        "delete_step",
+        "get_step",
+        "list_steps",
+        "update_step",
+      ].sort(),
     );
     expect(session.tools).toEqual(registered(session));
     // What the model may call is exactly what was installed.

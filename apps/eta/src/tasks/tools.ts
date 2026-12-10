@@ -408,11 +408,11 @@ function conversationTools(
   const archivedNotice = note();
 
   // The debt this comment used to record is paid on the prompt side. The session's own list is
-  // now "steps" (`create_step` / `update_step` / `list_steps` / `get_step`), the base prompt says
-  // a step stays in this session, and the platform block tells a model that work which changes
-  // files, runs a build or tests, or needs the user to accept a result is proposed here instead of
-  // being kept as a step. The kernel type is still `Task`: those names are what the journal writes
-  // to disk, so they are not ours to rename.
+  // now "steps" (`create_step` / `update_step` / `delete_step` / `list_steps` / `get_step`), the
+  // base prompt says a step stays in this session, and the platform block tells a model that work
+  // which changes files, runs a build or tests, or needs the user to accept a result is proposed
+  // here instead of being kept as a step. The kernel type is still `Task`: those names are what the
+  // journal writes to disk, so they are not ours to rename.
   const draft = defineTool({
     name: "draft_task",
     label: "draft_task",
