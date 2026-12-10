@@ -27,6 +27,7 @@ import type { EventCheck } from "./watch-event";
  * `ingestExternalEvent` is the door a future push (a webhook through the trigger hub) comes in by:
  * it does not decide anything itself, it only makes the watches the event concerns due now.
  */
+import type { EsmWatchMachine } from "./watch-realm";
 import type {
   TaskWatchEnd,
   TaskWatchRecord,
@@ -35,6 +36,11 @@ import type {
 } from "./watch-store";
 import type { WatchMachine, WatchProbeSpec } from "./watch-tree";
 import { eventWatchOf, metPatch } from "./watch-event";
+import {
+  fitWatchExtract,
+  runWatchRealm,
+  validateEsmWatchMachine,
+} from "./watch-realm";
 import { decideWatch, validateWatchMachine } from "./watch-tree";
 
 /** Checks of one machine's watches that may run at once. */
@@ -111,8 +117,13 @@ function effectOf(result: WatchProbeResult): Effect {
 }
 
 /** The machine a watch was kept with; it was checked when it was made, so this only reads it. */
-export function machineOfWatch(watch: TaskWatchRecord): WatchMachine {
-  const checked = validateWatchMachine(watch.spec);
+export function machineOfWatch(
+  watch: TaskWatchRecord,
+): WatchMachine | EsmWatchMachine {
+  const checked =
+    watch.mode === "esm"
+      ? validateEsmWatchMachine(watch.spec)
+      : validateWatchMachine(watch.spec);
   if (!checked.ok)
     throw new Error(
       `the watch's machine no longer reads: ${checked.errors.map((e) => e.message).join("; ")}`,
@@ -214,7 +225,9 @@ export class WatchScheduler {
     for (const watch of this.#deps.store.recover()) {
       let spec: WatchProbeSpec;
       try {
-        spec = machineOfWatch(watch).probe;
+        const machine = machineOfWatch(watch);
+        if (machine.mode !== "declarative") continue;
+        spec = machine.probe;
       } catch {
         continue;
       }
@@ -307,11 +320,63 @@ export class WatchScheduler {
       this.#checkEvent(watch);
       return;
     }
-    let machine: WatchMachine;
+    let machine: WatchMachine | EsmWatchMachine;
     try {
       machine = machineOfWatch(watch);
     } catch (error) {
       this.#end(watch, "failed", { lastError: messageOf(error) });
+      return;
+    }
+    if (machine.mode === "esm") {
+      const tick = await runWatchRealm(
+        machine,
+        watch.currentState,
+        watch.vars,
+        (spec, options) =>
+          this.#deps.probe(spec, watch.machineId, {
+            signal: options.signal ?? new AbortController().signal,
+          }),
+        {
+          now,
+          asyncTimeoutMs: this.#deps.probeTimeoutMs,
+        },
+      );
+      const at = this.#now();
+      const next = (interval: number) =>
+        Math.min(at + interval, watch.expiresAt);
+      if (!tick.ok) {
+        const failures = watch.consecutiveFailures + 1;
+        const here = machine.states[watch.currentState];
+        const patch = {
+          consecutiveFailures: failures,
+          lastError: tick.error,
+          lastEffects: tick.effects,
+          nextCheckAt: next(here?.intervalMs ?? 60_000),
+        };
+        if (failures >= machine.maxProbeFailures)
+          this.#end(watch, "failed", patch);
+        else store.checkpoint(watch.id, patch);
+        return;
+      }
+      const history: TaskWatchTransition[] = [
+        ...watch.history,
+        ...tick.moves.map((move) => ({ ...move, at })),
+      ].slice(-HISTORY_KEPT);
+      const patch = {
+        currentState: tick.state,
+        phaseLabel: tick.phaseLabel,
+        vars: tick.vars,
+        history,
+        lastEffects: tick.effects,
+        ...(Object.hasOwn(tick, "extract")
+          ? { lastResult: fitWatchExtract(tick.extract) }
+          : {}),
+        lastError: null,
+        consecutiveFailures: 0,
+        nextCheckAt: next(tick.intervalMs),
+      };
+      if (tick.wake) this.#end(watch, "woken", patch);
+      else store.checkpoint(watch.id, patch);
       return;
     }
     const result = await this.#probe(machine.probe, watch.machineId);

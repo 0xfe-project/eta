@@ -81,6 +81,7 @@ import type { RunRecord, TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
 import type { TaskUsageStore } from "./usage";
 import type { EventCheck, EventWatch, EventWatchReader } from "./watch-event";
+import type { EsmWatchDryRun } from "./watch-realm";
 import type { WatchEnding, WatchSchedulerProbe } from "./watch-scheduler";
 import type { TaskWatchRecord, TaskWatchStore } from "./watch-store";
 import type { WatchDryRun } from "./watch-tree";
@@ -113,6 +114,7 @@ import {
   replyOfComment,
   validateEventWatch,
 } from "./watch-event";
+import { dryRunEsmWatch, fitWatchExtract } from "./watch-realm";
 import { machineOfWatch } from "./watch-scheduler";
 import { TaskWatchError } from "./watch-store";
 import { dryRunWatch } from "./watch-tree";
@@ -255,14 +257,16 @@ export interface ParkRequest {
   summary: string;
 }
 
+type AnyWatchDryRun = WatchDryRun | EsmWatchDryRun;
+
 /** What came of `wait_external`. */
 export type ParkOutcome =
   /** The runtime still runs work in the background: that is not an external wait. */
   | { kind: "background"; pending: number }
   /** The machine does not check, or its first probe got no answer: nothing was kept. */
-  | { kind: "invalid"; dryRun: Extract<WatchDryRun, { ok: false }> }
+  | { kind: "invalid"; dryRun: Extract<AnyWatchDryRun, { ok: false }> }
   /** The first probe already reached a state that wakes: nothing to wait for. */
-  | { kind: "ready"; dryRun: Extract<WatchDryRun, { ok: true }> }
+  | { kind: "ready"; dryRun: Extract<AnyWatchDryRun, { ok: true }> }
   /** An event watch that does not check: nothing was kept. */
   | { kind: "event_invalid"; errors: { path: string; message: string }[] }
   /** An event watch whose condition is already met: nothing to wait for. */
@@ -1120,26 +1124,43 @@ export class TaskRunner implements TaskRuns {
       };
       warnings = [];
     } else {
-      const dryRun = await dryRunWatch(
-        request.watch,
-        (spec, options) =>
-          watches.probe(spec, machine?.id ?? run.machineId, {
-            signal: options.signal ?? new AbortController().signal,
-          }),
-        { signal },
-      );
+      const probe = (
+        spec: Parameters<WatchSchedulerProbe>[0],
+        options: { signal?: AbortSignal | undefined },
+      ) =>
+        watches.probe(spec, machine?.id ?? run.machineId, {
+          signal: options.signal ?? new AbortController().signal,
+        });
+      const isEsm =
+        typeof request.watch === "object" &&
+        request.watch !== null &&
+        !Array.isArray(request.watch) &&
+        (request.watch as { mode?: unknown }).mode === "esm";
+      const dryRun: AnyWatchDryRun = isEsm
+        ? await dryRunEsmWatch(request.watch, probe, {
+            signal,
+            now: watches.now?.(),
+          })
+        : await dryRunWatch(request.watch, probe, { signal });
       if (!dryRun.ok) return { kind: "invalid", dryRun };
       if (dryRun.decision.wake) return { kind: "ready", dryRun };
       const at = now();
-      const { machine: spec, decision, result } = dryRun;
+      const { machine: spec, decision } = dryRun;
       kept = {
-        mode: "declarative",
+        mode: spec.mode,
         handoff: spec.handoff,
         spec,
         initialState: decision.state,
         phaseLabel: decision.phaseLabel,
+        vars: "vars" in dryRun ? dryRun.vars : {},
         history: decision.moves.map((move) => ({ ...move, at })),
-        lastResult: result as unknown as Record<string, unknown>,
+        lastEffects: "effects" in dryRun ? dryRun.effects : [],
+        lastResult:
+          "result" in dryRun
+            ? (dryRun.result as unknown as Record<string, unknown>)
+            : Object.hasOwn(dryRun, "extract")
+              ? fitWatchExtract(dryRun.extract)
+              : null,
         nextCheckAt: at + decision.intervalMs,
         expiresAt: at + spec.timeoutMs,
       };

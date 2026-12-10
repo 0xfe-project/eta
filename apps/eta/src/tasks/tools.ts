@@ -1216,7 +1216,7 @@ function runTools(
       }),
       watch: Type.Record(Type.String(), Type.Unknown(), {
         description:
-          'The watch: { mode: "declarative", probe, initial, states, handoff, timeoutMs, onTimeout, maxProbeFailures }, or { mode: "event", condition, handoff, timeoutMs, onTimeout }',
+          'The watch: { mode: "declarative", probe, initial, states, handoff, timeoutMs, onTimeout, maxProbeFailures }, { mode: "esm", script, initial, states, vars?, handoff, timeoutMs, onTimeout, maxProbeFailures }, or { mode: "event", condition, handoff, timeoutMs, onTimeout }',
       }),
     }),
     prepareArguments: (args) => {
@@ -1296,6 +1296,11 @@ function waitExternalDescription(): string {
     '"in_review" | "blocked" | "ended" }` (another task gets there; a cancelled one always wakes you) ' +
     'or `{ "kind": "subtasks_done" }` (every subtask of this task is done or cancelled). These wake ' +
     "the moment it happens.\n\n" +
+    'For multi-step or custom logic, use `mode: "esm"` with `script` (ESM source exporting ' +
+    "`default async function check({ state, vars, now })` returning `{ to, label?, vars?, extract? }`) " +
+    "and `states` (`label`, `intervalMs`, `wake`; at least one `wake: true`). Only `eta:watch` " +
+    "(`github.pr(repo, number)`, `http.get(url)`) is mounted; at most 5 adapter calls per tick; " +
+    "`vars` up to 16 KiB persist in SQLite across ticks and restarts.\n\n" +
     "The watch is checked and probed once now: a mistake comes back for you to fix, and a first " +
     "answer that already wakes comes back as the result. Otherwise the wait is kept: end your turn " +
     "right after (no finish_task). The task stays in progress. A comment on the task ends the wait " +
@@ -1321,14 +1326,21 @@ function waitResult(outcome: ParkOutcome): ToolResult {
         ].join("\n"),
       );
     case "ready": {
-      const { decision, result, warnings } = outcome.dryRun;
+      const { dryRun } = outcome;
+      const { decision, warnings } = dryRun;
+      const seen =
+        "result" in dryRun
+          ? dryRun.result.data
+          : Object.hasOwn(dryRun, "extract")
+            ? dryRun.extract
+            : dryRun.vars;
       return text(
         [
           `Nothing to wait for: the first check already reached "${decision.state}"${decision.phaseLabel === null ? "" : ` (${decision.phaseLabel})`}, a state that wakes. Carry on with it.`,
           decision.moves.length === 0
             ? undefined
             : `Moves: ${decision.moves.map((move) => `${move.from} → ${move.to}`).join(", ")}`,
-          `What it saw:\n${JSON.stringify(result.data, null, 2)}`,
+          `What it saw:\n${JSON.stringify(seen, null, 2)}`,
           warnings.length === 0
             ? undefined
             : `Warnings: ${warnings.join("; ")}`,
