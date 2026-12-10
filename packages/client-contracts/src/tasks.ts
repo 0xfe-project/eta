@@ -756,6 +756,7 @@ export const TASK_ACTIONS = [
   "update",
   "moveAnswer",
   "comment",
+  "commentRoute",
   "delete",
   "link",
   "confirmDraft",
@@ -862,6 +863,43 @@ export interface TaskMoveAnswer {
   stopsRuns: boolean;
 }
 
+/**
+ * Why a comment reaches an agent: it mentions nobody, so it goes to the task's executor; or it
+ * names the agent with an @mention. `none` is a comment that wakes nobody.
+ */
+export type TaskCommentReason = "executor" | "mention" | "none";
+
+/**
+ * Why a comment wakes nobody: `wake_off` (it was said with `wake: false`), `own_comment` (the only
+ * one it would go to is its author: nobody wakes themselves), `no_executor` (no agent works the
+ * task), `not_worked` (the task is in the backlog, done or cancelled, or has subtasks, so its
+ * executor is not woken), `budget` (agents' comments have woken agents `TASK_AGENT_WAKES` times
+ * since the user last commented; the user's next comment starts again).
+ */
+export type TaskCommentQuiet =
+  | "wake_off"
+  | "own_comment"
+  | "no_executor"
+  | "not_worked"
+  | "budget";
+
+/** How many times agents' comments on a task may wake agents between two of the user's comments. */
+export const TASK_AGENT_WAKES = 5;
+
+/**
+ * Who a comment would wake, and why: the same rule for the user and for agents. Without @ it goes
+ * to the executor; with @ only to the agents named (the executor too if it is one of them); an
+ * agent's own comment never wakes itself; `wake: false` wakes nobody. A run of the task that is
+ * going reads a comment meant for its lane whether or not it is woken by it.
+ */
+export interface TaskCommentRoute {
+  /** `none` when `recipients` is empty; else `mention` when the comment names agents, `executor` otherwise. */
+  reason: TaskCommentReason;
+  recipients: { agentId: string; reason: Exclude<TaskCommentReason, "none"> }[];
+  /** Set when `reason` is `none`. */
+  quiet?: TaskCommentQuiet;
+}
+
 export interface TaskArgs {
   /**
    * The user's own tasks, from the page's form: the call is the user pressing "Create", the
@@ -897,10 +935,16 @@ export interface TaskArgs {
     /**
      * Agents the comment mentions (ids). Each that is not the executor is woken in a run of its own
      * on the task to answer in the thread; the comment wakes the executor only when it mentions the
-     * executor or nobody. Kept in the comment's `data.mentions`.
+     * executor or nobody (`TaskCommentRoute`). Kept in the comment's `data.mentions`, and the agents
+     * it woke in `data.wakes`.
      */
     mentions?: string[];
   };
+  /**
+   * Who a draft comment would wake, and why (`TaskCommentRoute`), as `comment` with the same
+   * `mentions` would route it now, for the user. Nothing is recorded.
+   */
+  commentRoute: { taskId: string; mentions?: string[] };
   /**
    * The task goes, and its activity with it; its cards stay in the timelines, marked deleted. A
    * task with a run going cannot be deleted.
@@ -988,7 +1032,13 @@ export interface TaskResults {
   create: { tasks: BoardTaskDetail[] };
   update: { task: BoardTaskDetail };
   moveAnswer: { answer: TaskMoveAnswer };
-  comment: { task: BoardTaskDetail; activity: TaskActivityView };
+  /** `route`: whom the comment went to and why (absent on a retry that returned the earlier comment). */
+  comment: {
+    task: BoardTaskDetail;
+    activity: TaskActivityView;
+    route?: TaskCommentRoute;
+  };
+  commentRoute: { route: TaskCommentRoute };
   delete: { taskId: string };
   link: { task: BoardTaskDetail };
   confirmDraft: { task: BoardTaskDetail; message: MessageView };

@@ -321,6 +321,18 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
           };
         }),
 
+        // Whom a draft comment of the user would wake, for the composer to say before it is sent.
+        wire.handle("tasks", "commentRoute", (call) => {
+          const args = new Args(call);
+          return {
+            result: {
+              route: board.routeComment(args.string("taskId"), USER, {
+                mentions: args.strings("mentions"),
+              }),
+            },
+          };
+        }),
+
         // A comment's files, as a message's: uploaded first, claimed by the comment that carries them.
         wire.handle("tasks", "attach", async (call) => {
           const args = new Args(call);

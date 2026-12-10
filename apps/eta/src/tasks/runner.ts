@@ -8,6 +8,7 @@ import type {
   RunOutcome,
   TaskActivityView,
   TaskActor,
+  TaskCommentRoute,
   TaskQueueReason,
 } from "@eta/client-contracts";
 import type { SshTransport } from "@eta/ssh";
@@ -39,11 +40,13 @@ import type { SshTransport } from "@eta/ssh";
  *   is a prompt: it wakes the executor with another run, in the session the task already has, so it
  *   carries on from what it did rather than learning the project again. A task that is not worked
  *   on any more (`backlog`, `done`, `cancelled`) only records the comment.
- * - **Mentions.** A user's comment can mention other agents. Each is woken in a run of its own on
- *   the task (its lane: `agentId` on the run), in a session of its own that it carries on the next
- *   time it is mentioned; it reads the task and the work, answers in the thread and is done — it
- *   does not take the task over or move it. Its answer reaches the executor if a run of it is going,
- *   and wakes nobody. A comment that mentions only others does not wake the executor either.
+ * - **Comments are speech** (the board's `routeComment`), the same for the user and for agents.
+ *   Without @ a comment goes to the executor; with @ it goes only to the agents it mentions. Each
+ *   mentioned agent is woken in a run of its own on the task (its lane: `agentId` on the run), in a
+ *   session of its own that it carries on the next time it is mentioned; it reads the task and the
+ *   work, answers in the thread and is done — it does not take the task over or move it. An agent's
+ *   own comment never wakes itself, `wake: false` wakes nobody, and agents' comments wake agents a
+ *   bounded number of times between two of the user's.
  * - **Stopping.** Interrupting a run stops its session; so does moving the task to done or
  *   cancelled. A restart ends the runs it interrupted as failures that say so; queued runs wait.
  *   A run that was only waiting on its runtime's background work when the host went ends as
@@ -312,14 +315,6 @@ const laneKey = (lane: Lane): string =>
 /** Who a run's events are by: a mentioned agent's are its own; the executor's are the system's. */
 const actorOf = (run: RunRecord): TaskActor | undefined =>
   run.agentId === null ? undefined : { kind: "agent", agentId: run.agentId };
-
-/** The agents a comment mentions, as its data keeps them. */
-const mentionsOf = (activity: TaskActivityView): string[] => {
-  const raw = activity.data.mentions;
-  return Array.isArray(raw)
-    ? raw.filter((id): id is string => typeof id === "string")
-    : [];
-};
 
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -676,20 +671,18 @@ export class TaskRunner implements TaskRuns {
 
   /**
    * A comment arrived on the task, and it is read: a run that is going gets it as a user message
-   * and carries on; a task with no run going is woken by it, and the comment is what the run that
-   * wakes it is asked to work on. Nothing is running that could read it and the task is not worked
-   * on any more (`backlog`, `done`, `cancelled`) — then it is a line on the timeline and nothing
-   * more.
+   * and carries on; a lane with no run going is woken by it when the comment is meant for it, and
+   * the comment is what the run that wakes it is asked to work on.
    *
-   * The agents a user's comment mentions are each woken in their own lane to answer it. The
-   * executor is woken only by a comment meant for it: one that mentions it, or nobody; one that
-   * mentions only others it reads if it is working. `wake: false` (a mentioned agent's answer)
-   * wakes nobody at all.
+   * Who it wakes is the board's answer (`routeComment`): the agents it mentions, each in its own
+   * lane to answer it, or else the executor. A run of the executor that is going reads it even when
+   * it is not meant for it (it mentions only others, or wakes nobody), unless the executor wrote it:
+   * nobody is handed their own words.
    */
   deliver(
     taskId: string,
     activity: TaskActivityView,
-    options: { wake?: boolean } = {},
+    route: TaskCommentRoute,
   ): void {
     if (activity.body === null || activity.actor.kind === "system") return;
     const task = this.#deps.tasks.get(taskId);
@@ -705,10 +698,14 @@ export class TaskRunner implements TaskRuns {
       activityId: activity.id,
     };
     const executor = this.#executorOf(task);
-    // Only the user calls agents in: agents mentioning each other could wake one another forever.
-    const mentions = activity.actor.kind === "user" ? mentionsOf(activity) : [];
-    for (const agentId of mentions) {
-      if (agentId === executor) continue;
+    const author =
+      activity.actor.kind === "agent" ? activity.actor.agentId : null;
+    let toExecutor = false;
+    for (const { agentId } of route.recipients) {
+      if (agentId === executor) {
+        toExecutor = true;
+        continue;
+      }
       if (this.#deps.agents.get(agentId) === undefined) {
         this.#deps.warn(
           `[eta] task ${taskId} mentions agent ${agentId}, which is gone`,
@@ -717,20 +714,8 @@ export class TaskRunner implements TaskRuns {
       }
       this.#hand({ taskId, agentId }, said, true);
     }
-    const forExecutor =
-      options.wake !== false &&
-      (mentions.length === 0 ||
-        (executor !== null && mentions.includes(executor)));
-    // Words left with a task that will not be worked on again are none of the runner's business,
-    // and a task with subtasks is not worked on itself: a run of it that is going (an executor
-    // splitting its task) still reads them, but nothing wakes one.
-    this.#hand(
-      { taskId, agentId: null },
-      said,
-      forExecutor &&
-        workable(task.status) &&
-        !this.#deps.board.isParent(task.id),
-    );
+    if (executor !== null && executor === author) return;
+    this.#hand({ taskId, agentId: null }, said, toExecutor);
   }
 
   /**
@@ -918,10 +903,16 @@ export class TaskRunner implements TaskRuns {
   }
 
   /**
-   * A mentioned agent answers in the thread. The answer is a comment in its name that the
-   * executor reads if it is working, and that wakes nobody. Returns what to tell the model.
+   * A mentioned agent answers in the thread. The answer is a comment in its name, routed as any
+   * comment is (`routeComment`): without @ it goes to the executor, with @ to the agents it names,
+   * and with `wake: false` it wakes nobody. Returns whom it went to.
    */
-  answer(taskId: string, agentId: string, body: string): string {
+  answer(
+    taskId: string,
+    agentId: string,
+    body: string,
+    options: { mentions?: readonly string[]; wake?: boolean } = {},
+  ): TaskCommentRoute {
     const run = this.workingRunOf(taskId, agentId);
     const live = run === undefined ? undefined : this.#live.get(run.id);
     if (run === undefined || live === undefined)
@@ -929,14 +920,14 @@ export class TaskRunner implements TaskRuns {
         "you are not answering on this task now, so there is nothing to answer",
       );
     const task = this.#task(taskId);
-    this.#deps.board.comment(
+    const { route } = this.#deps.board.comment(
       task.id,
       body,
       { kind: "agent", agentId },
-      { wake: false },
+      { mentions: options.mentions, wake: options.wake },
     );
     live.reported = true;
-    return `Your answer is in the thread of #${task.number}.`;
+    return route ?? { reason: "none", recipients: [] };
   }
 
   /** Mark a mentioned/consulted agent's active run as having already posted its outcome. */
@@ -1899,7 +1890,7 @@ export class TaskRunner implements TaskRuns {
       `## Where you work\n\n${workingIn(cwd, branch, elsewhere)}`,
       REVIEW_EVIDENCE,
       delivering(branch, elsewhere, false),
-      `## Reporting\n\n- comment_task posts a progress note or a question on the task.\n- When the work is done and delivered, or you cannot go on without the user, call finish_task with a summary: what you did, where the result is, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n- The user may comment on the task while you work; their comments reach you as messages, and a comment left once this run has ended wakes another one, in this session. Other agents the user mentions on the task answer in its thread; their answers reach you while you work.\n- get_task shows the whole task with its timeline.`,
+      `## Reporting\n\n- comment_task posts a progress note or a question on the task. Your own comment wakes nobody; @mention another agent (@Name) to ask it something, and its answer comes back to you here.\n- When the work is done and delivered, or you cannot go on without the user, call finish_task with a summary: what you did, where the result is, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.\n- The user may comment on the task while you work; their comments reach you as messages, and a comment left once this run has ended wakes another one, in this session. Other agents mentioned on the task answer in its thread; their answers reach you while you work, or wake you again when they ask for more.\n- get_task shows the whole task with its timeline.`,
     ]
       .filter((part) => part !== undefined)
       .join("\n\n");
@@ -1936,7 +1927,7 @@ export class TaskRunner implements TaskRuns {
       `## Where you work\n\n${workingIn(cwd, branch, elsewhere)}`,
       REVIEW_EVIDENCE,
       delivering(branch, elsewhere, true),
-      `## Reporting\n\n- comment_task posts a progress note or a question on the task.\n- When this round is done and delivered, or you cannot go on without the user, call finish_task with a summary: what you did, where the result is, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.`,
+      `## Reporting\n\n- comment_task posts a progress note or a question on the task. Your own comment wakes nobody; @mention another agent (@Name) to ask it something, and its answer comes back to you here.\n- When this round is done and delivered, or you cannot go on without the user, call finish_task with a summary: what you did, where the result is, and what the user should check. It moves the task to review and posts the summary in the conversation. A run that stops without calling it is reminded once, then fails.`,
       hasWords
         ? "What was said on the task is below."
         : "Nothing was left for you to read below it: open get_task, and answer what its timeline last asked of the task.",
@@ -1966,7 +1957,7 @@ export class TaskRunner implements TaskRuns {
         ? undefined
         : `## The task\n\n${task.description.trim() === "" ? "(no description)" : task.description.trim()}`,
       `## Where the work is\n\n${cwd}${branch === null ? "" : ` (the branch ${branch})`}. The executor works there too: change nothing unless the comment asks you to.`,
-      `## Answering\n\n- comment_task posts your answer in the task's thread, in your name; the user and the executor read it there. When you have answered, stop: there is nothing to finish, and you are woken again in this session the next time you are mentioned.\n- If you stop without comment_task, what you said last is posted as your answer.\n- get_task shows the whole task with its timeline.`,
+      `## Answering\n\n- comment_task posts your answer in the task's thread, in your name; the user and the executor read it there. When you have answered, stop: there is nothing to finish, and you are woken again in this session the next time you are mentioned.\n- Without an @mention your answer goes to the executor and wakes it: do that when you ask for rework. When you only approve, acknowledge or answer the user, pass \`wake: false\` (or say it in the group). An @mention goes only to the agents named.\n- If you stop without comment_task, what you said last is posted as your answer.\n- get_task shows the whole task with its timeline.`,
       "What you were asked is below.",
     ]
       .filter((part) => part !== undefined)
