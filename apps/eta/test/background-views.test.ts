@@ -120,19 +120,20 @@ describe("background work on the wire", () => {
     await expect(
       w.client.call("sessions", "stopTask", {
         session: sessionId,
-        task: "no-such-task",
+        taskId: "no-such-task",
       }),
-    ).rejects.toThrow(/no such background task/);
+    ).resolves.toEqual({
+      stopped: false,
+      reason: expect.stringMatching(/no such background task/),
+    });
 
     // The stop goes to the runtime for that task alone, and the views follow its end.
     await expect(
       w.client.call("sessions", "stopTask", {
         session: sessionId,
-        task: builds[0]!.taskId,
+        taskId: builds[0]!.taskId,
       }),
     ).resolves.toEqual({
-      session: sessionId,
-      task: builds[0]!.taskId,
       stopped: true,
     });
     expect(stops).toEqual([builds[0]!.taskId]);

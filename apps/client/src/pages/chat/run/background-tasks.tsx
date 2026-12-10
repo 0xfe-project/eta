@@ -53,13 +53,14 @@ export function BackgroundTasks(props: {
       .action(() =>
         host.call("sessions", "stopTask", {
           session: props.session,
-          task: task.id,
+          taskId: task.id,
         }),
       )
       .then((result) => {
         // Refused: the button comes back. Taken: the task leaves when the runtime says it ended.
-        if (result === undefined)
-          stopping.update((all) => ({ ...all, [task.id]: false }));
+        const stopped =
+          (result as { stopped?: boolean } | undefined)?.stopped === true;
+        if (!stopped) stopping.update((all) => ({ ...all, [task.id]: false }));
       });
   }
   return (

@@ -952,21 +952,6 @@ export function sessionsPlugin(options: SessionsPluginOptions) {
           }),
         );
         registrations.push(
-          routed("stopTask", async (call) => {
-            const { session, task } = (call.args ?? {}) as Partial<
-              SessionArgs["stopTask"]
-            >;
-            if (typeof session !== "string" || typeof task !== "string")
-              throw new Error("sessions.stopTask needs a session and a task");
-            const outcome = await service.stopTask(session, task);
-            if (!outcome.stopped)
-              throw new Error(
-                `sessions.stopTask: ${outcome.reason ?? "the runtime refused"}`,
-              );
-            return { result: { session, task, stopped: true } };
-          }),
-        );
-        registrations.push(
           routed("abort", async (call) => {
             const { session } = (call.args ?? {}) as Partial<
               SessionArgs["abort"]
