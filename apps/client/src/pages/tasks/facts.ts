@@ -83,7 +83,7 @@ export function isWaiting(task: BoardTaskView) {
   return task.status === "todo" && !!task.waitingOn?.length;
 }
 
-export function isRunActive(status: BoardTaskView["runStatus"]): boolean {
+function isRunActive(status: BoardTaskView["runStatus"]): boolean {
   return status === "queued" || status === "starting" || status === "running";
 }
 
