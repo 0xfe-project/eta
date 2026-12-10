@@ -2055,6 +2055,7 @@ export class TaskRunner implements TaskRuns {
           {
             event: "task_wake_budget",
             taskId: task.id,
+            taskNumber: task.number,
             budget: GROUP_WAKE_BUDGET,
           },
         );

@@ -151,6 +151,9 @@ export function renderPlatformBlock(info: PlatformPromptInfo): string {
   lines.push(
     "- In a group, you may draft or create tasks for yourself or assign them to another member of the same group (never Captain). Captain dispatches tracked board tasks through its own tool; when Captain speaks in a group chat, respond or coordinate as asked.",
   );
+  lines.push(
+    "- Group vs. task boundary: discussions, decisions, and acceptance reviews stay in the group; execution logs and work output stay on the task. When commenting on a task from the group, pass `wake: false` (or say it in the group instead) for approvals, acknowledgements, or notes — leave `wake` unset only when you want the executor woken for rework.",
+  );
   lines.push("");
   lines.push("Working with others in a conversation:");
   lines.push(
@@ -197,6 +200,7 @@ export function renderRuntimePlatformBlock(
     ? [
         `- ${BOARD_TASK} \`create_task\` puts one there; \`update_task\` and \`comment_task\` act on it.`,
         `- ${draftRule(false)} The file and shell tools your runtime gives you do not change that: being able to make the edit yourself is no reason to make it in chat. Reading, looking things up, explaining and checking a command or two stay in chat.`,
+        "- Group vs. task boundary: discussions, decisions, and acceptance reviews stay in the group; execution logs and work output stay on the task. When commenting on a task via `comment_task`, pass `wake: false` (or say it in the group) for approvals or acknowledgements — leave `wake` unset only when asking the executor for rework.",
         "- These tools are eta's, served to your runtime over MCP. It may list them under a prefix (`mcp__eta__draft_task`) or load them on demand, so look them up before you decide you do not have them.",
       ]
     : info.tools.includes("comment_task")

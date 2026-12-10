@@ -40,6 +40,13 @@ export function SystemNotice(props: { item: MessageView; phone: boolean }) {
         return uiText("systemStewardLeft", { from: name(notice.from) });
       case "wakeBudget":
         return uiText("systemWakeBudget", { budget: notice.budget });
+      case "taskWakeBudget":
+        return notice.taskNumber === null
+          ? uiText("systemTaskWakeBudgetBare", { budget: notice.budget })
+          : uiText("systemTaskWakeBudget", {
+              number: notice.taskNumber,
+              budget: notice.budget,
+            });
       case "createdByCaptain":
         return uiText("systemCreatedByCaptain");
       case "routineReport":
