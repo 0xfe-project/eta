@@ -43,7 +43,8 @@ describe("the platform briefing", () => {
     const root = await scratch();
     const sessions = manager({
       platformFor: (meta) => ({
-        home: root,
+        configDir: join(root, ".eta"),
+        personaDirs: [join(root, ".eta", "persona")],
         cwd: meta.cwd,
         configPath: join(root, "config.json"),
         sessionDir: join(root, "sessions", meta.id),
@@ -58,7 +59,7 @@ describe("the platform briefing", () => {
     );
     expect(platform?.text).toContain(join(root, "config.json"));
     expect(platform?.text).toContain(join(root, "sessions", created.meta.id));
-    expect(platform?.text).toContain(`${root}/.eta/persona`);
+    expect(platform?.text).toContain(join(root, ".eta", "persona"));
     // The words are the harness's: this is a briefing about eta, rendered from this app's paths.
     expect(platform?.text).toContain("<platform>");
   });
@@ -74,7 +75,8 @@ describe("the platform briefing", () => {
 
     const sessions = manager({
       platformFor: (meta) => ({
-        home: root,
+        configDir: join(root, ".eta"),
+        personaDirs: [join(root, ".eta", "persona")],
         cwd: meta.cwd,
         sessionDir: join(root, "sessions", meta.id),
         memoryTarget: join(meta.cwd, ".eta", "MEMORY.md"),

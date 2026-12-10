@@ -9,21 +9,23 @@ import { tempDir } from "./support/host";
 
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
-const host = (args: string[], home: string) =>
+const host = (args: string[], home: string, env: NodeJS.ProcessEnv = {}) =>
   spawnSync(process.execPath, [MAIN, ...args], {
     encoding: "utf8",
-    env: { ...process.env, HOME: home },
+    env: {
+      HOME: home,
+      USERPROFILE: home,
+      PATH: process.env.PATH,
+      SystemRoot: process.env.SystemRoot,
+      ...env,
+    },
     timeout: 30_000,
   });
 
 describe("eta-host --version", () => {
   it("names the build and leaves the data directory alone", async () => {
     const home = await tempDir("eta-version-");
-    const run = spawnSync(process.execPath, [MAIN, "--version"], {
-      encoding: "utf8",
-      env: { ...process.env, HOME: home },
-      timeout: 30_000,
-    });
+    const run = host(["--version"], home);
     expect(run.stdout.trim()).toBe("eta-host dev");
     expect(run.status).toBe(0);
     expect(existsSync(join(home, ".eta"))).toBe(false);
@@ -67,7 +69,10 @@ describe("eta-host --help", () => {
     const home = await tempDir("eta-help-");
     const run = host(["upgrade", "--help"], home);
     expect(run.status).toBe(0);
-    expect(run.stdout).toContain("~/.eta/backups");
+    expect(run.stdout).toContain(
+      "backups/upgrade-<time>-<old version>.sqlite in the selected data directory",
+    );
+    expect(run.stdout).toContain("~/.eta/backups by default");
     expect(run.stdout).toContain("--force");
     expect(run.stdout).toContain("--repo");
     expect(run.stdout).toContain("this build follows: 0xfe-project/eta");
@@ -105,10 +110,24 @@ describe("what the host does not know", () => {
     expect(run.stderr).not.toContain("    at ");
   });
 
-  it("does not upgrade a host that runs from source", async () => {
-    const run = host(["upgrade"], await tempDir("eta-usage-"));
+  it("does not upgrade a source build even when the desktop owns it", async () => {
+    const run = host(["upgrade"], await tempDir("eta-usage-"), {
+      ETA_DESKTOP_SERVICE: "http://127.0.0.1:1",
+      ETA_DESKTOP_SERVICE_TOKEN: "test",
+    });
     expect(run.status).toBe(1);
     expect(run.stderr).toContain("runs from source");
+  });
+
+  it("does not let an isolated profile upgrade the shared program", async () => {
+    const home = await tempDir("eta-usage-");
+    const dataDir = join(home, "other");
+    const run = host(["--data-dir", dataDir, "upgrade"], home);
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain(
+      "an isolated host cannot upgrade the shared host program",
+    );
+    expect(existsSync(dataDir)).toBe(false);
   });
 });
 

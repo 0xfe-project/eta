@@ -10,6 +10,8 @@ import type { ParseArgsConfig } from "node:util";
 export const RUN_OPTIONS = {
   port: { type: "string", default: "8787" },
   host: { type: "string", default: "127.0.0.1" },
+  // An app-owned child with no service RPC: do not respawn it outside its launcher.
+  "desktop-owned": { type: "boolean" },
   "web-dir": { type: "string" },
   "token-file": { type: "string" },
   "allow-origin": { type: "string", multiple: true },
@@ -64,7 +66,9 @@ Flags:
   --no-web                do not give agents web_fetch and web_search
   --searxng-url <url>     the SearXNG web_search asks
 
-The data directory is $HOME/.eta.
+Before any flags or command, --data-dir <dir> selects the host's data directory.
+Otherwise ETA_DATA_DIR selects it, or ~/.eta under the OS user home by default.
+HOME and USERPROFILE are unchanged.
 `;
 
 /** What the parser said, without its advice about `--`; the usage is printed after it. */

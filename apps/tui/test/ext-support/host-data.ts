@@ -1,6 +1,5 @@
 /**
- * What a test host finds on disk when it starts: the providers in its `config.json` and persona
- * cards in its home, written into a data directory before the host is started on it.
+ * What a test host finds in its data directory: providers in `config.json` and cards in `persona`.
  */
 import type { Host } from "@eta/app/src/host";
 import type { AgentView } from "@eta/client-contracts";
@@ -25,7 +24,7 @@ export async function dataDirWith(options: {
   providers?: ConfiguredProvider[];
   /** A key config.json had before default models were dropped; the host ignores it now. */
   defaultModel?: string;
-  /** Persona card files in the host's home, by id, holding a line of text each. */
+  /** Persona card files in the host's data directory, by id, holding a line of text each. */
   cards?: string[];
 }): Promise<string> {
   const dataDir = await tempDir("eta-tui-setup-host-");
@@ -44,8 +43,7 @@ export async function dataDirWith(options: {
   };
   await writeFile(join(dataDir, "config.json"), JSON.stringify(config));
   if (options.cards !== undefined) {
-    // `testHost` makes the data directory the agent's home too.
-    const cards = join(dataDir, ".eta", "persona");
+    const cards = join(dataDir, "persona");
     await mkdir(cards, { recursive: true });
     for (const id of options.cards)
       await writeFile(join(cards, `${id}.persona.md`), `# ${id}\n`);

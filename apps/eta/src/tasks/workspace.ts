@@ -3,10 +3,10 @@
  *
  * Both are one shell script run through the machine's transport, so the primary does it in its own
  * shell and a daemon does it over the link, with the same text. A task in `worktree` mode works in
- * a git worktree of the project's repository, on the branch `eta/task-<number>`, which starts at
+ * a git worktree of the project's repository, on the task's branch, which by default starts at
  * the commit the project's checkout is on. The worktree lives outside the project's directory, in
  * the machine's own eta data (`<data dir>/worktrees/<project id>/task-<number>` on the primary,
- * `~/.eta/worktrees/...` on a daemon's machine): the project's `git status` stays clean, the path
+ * `~/.eta/worktrees/...` on a daemon, scoped there by profile too): the project's `git status` stays clean, the path
  * is a function of the task (so a rerun finds its way back to the same files), and it
  * stays while the task is open, since it holds the work that is being reviewed; a finished,
  * archived or deleted task's clean worktree is removed (`removeWorktree`). A task in `local` mode works in the
@@ -18,21 +18,29 @@ import type { ConversationStore } from "../conversations/store";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { WorkspaceChoice } from "./tools";
-import process from "node:process";
+import { win32 } from "node:path";
 import { shellQuote } from "@eta/ssh";
 
 const TIMEOUT_MS = 60_000;
 
-/** The branch of a task's worktree. */
-const branchOf = (number: number): string => `eta/task-${number}`;
+// The script runs under sh (Git Bash on Windows). Convert the machine's native path,
+// including UNC shares, before quoting it; never reinterpret a POSIX backslash.
+const quotePath = (path: string, windows: boolean): string =>
+  shellQuote(windows ? path.replaceAll("\\", "/") : path);
+
+// A daemon's $HOME (or a recorded checkout) may be an MSYS path such as /d/users/me.
+// Resolve it on that machine before native git sees it, even with argv conversion disabled.
+const worktreePath = (shellWord: string, windows: boolean): string =>
+  windows ? `wt=$(cygpath -am -- ${shellWord}) || exit 4` : `wt=${shellWord}`;
 
 /** Whether a directory is inside a git work tree. A machine that cannot be asked says so. */
 async function isGitRepo(
   transport: SshTransport,
   path: string,
+  windows: boolean,
 ): Promise<boolean> {
   const result = await transport.run(
-    `cd ${shellQuote(path)} 2>/dev/null && git rev-parse --is-inside-work-tree >/dev/null 2>&1`,
+    `cd ${quotePath(path, windows)} 2>/dev/null && git rev-parse --is-inside-work-tree >/dev/null 2>&1`,
     { timeoutMs: 15_000 },
   );
   if (result.code === 127 || result.timedOut === true)
@@ -47,12 +55,12 @@ async function isGitRepo(
  */
 export async function removeWorktree(
   transport: SshTransport,
-  input: { projectPath: string; path: string },
+  input: { projectPath: string; path: string; windows: boolean },
 ): Promise<"removed" | "kept" | "absent"> {
   const script = [
-    `wt=${shellQuote(input.path)}`,
+    worktreePath(quotePath(input.path, input.windows), input.windows),
     `[ -d "$wt" ] || { echo absent; exit 0; }`,
-    `cd ${shellQuote(input.projectPath)} 2>/dev/null || { echo absent; exit 0; }`,
+    `cd ${quotePath(input.projectPath, input.windows)} 2>/dev/null || { echo absent; exit 0; }`,
     `if [ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]; then echo kept; exit 0; fi`,
     `git worktree remove "$wt" >&2 || exit 5`,
     `echo removed`,
@@ -76,8 +84,8 @@ export interface Worktree {
 }
 
 /**
- * Make the worktree of a task, or find the one an earlier run made. `root` is a shell word for the
- * eta data directory of the machine: `"$HOME/.eta"`, since that is where it always is.
+ * Make or find the task's worktree under the selected primary data directory.
+ * A daemon uses its own ~/.eta, expanded on that machine.
  */
 export async function prepareWorktree(
   transport: SshTransport,
@@ -85,22 +93,39 @@ export async function prepareWorktree(
     projectPath: string;
     projectId: string;
     number: number;
-    root: string;
+    branch: string;
+    previousPath: string | null;
+    windows: boolean;
+    dataDir?: string | undefined;
+    profileId?: string | undefined;
     /**
-     * The branch or commit the worktree starts at, as the task named it (`#N` already resolved
-     * to `eta/task-<N>`). Absent is the project checkout's HEAD, which is where a worktree has
-     * always started.
+     * The branch or commit the worktree starts at (`#N` already resolved to a branch of this
+     * profile). Absent is the project checkout's HEAD.
      */
     base?: string | null | undefined;
   },
 ): Promise<Worktree> {
-  const branch = branchOf(input.number);
+  const { branch } = input;
   const base = input.base?.trim();
+  const root =
+    input.dataDir === undefined
+      ? '"$HOME/.eta"'
+      : quotePath(input.dataDir, input.windows);
+  // The primary root already separates profiles. A daemon's root is shared.
+  const scope =
+    input.dataDir === undefined && input.profileId !== undefined
+      ? `${shellQuote(input.profileId)}/`
+      : "";
+  // An adopted profile's existing daemon checkout predates the profile directory.
+  const location =
+    input.dataDir === undefined && input.previousPath !== null
+      ? quotePath(input.previousPath, input.windows)
+      : `${root}/worktrees/${scope}${shellQuote(input.projectId)}/task-${input.number}`;
   const script = [
-    `cd ${shellQuote(input.projectPath)} || { echo ${shellQuote(`no such directory: ${input.projectPath}`)} >&2; exit 2; }`,
+    `cd ${quotePath(input.projectPath, input.windows)} || { echo ${shellQuote(`no such directory: ${input.projectPath}`)} >&2; exit 2; }`,
     `git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo ${shellQuote(`${input.projectPath} is not a git repository, so its tasks can only run in local mode`)} >&2; exit 3; }`,
     `prefix=$(git rev-parse --show-prefix)`,
-    `wt=${input.root}/worktrees/${shellQuote(input.projectId)}/task-${input.number}`,
+    worktreePath(location, input.windows),
     `if [ ! -d "$wt" ]; then`,
     `  mkdir -p "$(dirname "$wt")" || exit 4`,
     `  if git show-ref --verify --quiet ${shellQuote(`refs/heads/${branch}`)}; then`,
@@ -123,15 +148,15 @@ export async function prepareWorktree(
   const [path = "", prefix = ""] = result.stdout.split("\n");
   if (path === "") throw new Error("the worktree has no path");
   const inside = prefix.replace(/\/$/, "");
-  // Git Bash reports drive paths with forward slashes. The primary's task rows and the Node
-  // process use native Windows separators; a daemon keeps its own POSIX form.
-  const nativePath =
-    transport.overSsh === false && process.platform === "win32"
-      ? path.replaceAll("/", "\\")
-      : path;
+  const nativePath = input.windows ? win32.normalize(path) : path;
   return {
     path: nativePath,
-    cwd: inside === "" ? nativePath : `${nativePath}/${inside}`,
+    cwd:
+      inside === ""
+        ? nativePath
+        : input.windows
+          ? win32.join(nativePath, inside)
+          : `${nativePath}/${inside}`,
     branch,
   };
 }
@@ -164,7 +189,11 @@ export function workspaceChooser(deps: {
       throw new Error("this conversation's project is gone");
     let git: boolean | undefined;
     try {
-      git = await isGitRepo(deps.transport(machine), project.path);
+      git = await isGitRepo(
+        deps.transport(machine),
+        project.path,
+        machine.os === "win32",
+      );
     } catch {
       git = undefined;
     }

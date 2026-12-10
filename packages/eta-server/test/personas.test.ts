@@ -7,9 +7,11 @@
  */
 
 import type { AutopickModel } from "../src/personas";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, sep } from "node:path";
+import process from "node:process";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   describeCard,
@@ -51,9 +53,61 @@ async function card(
 }
 
 describe("finding cards", () => {
+  it("does not treat another spelling of HOME as a project with the default instance's cards", async () => {
+    const { home, project } = await scratch();
+    const dataDir = join(dirname(home), "profile");
+    const alias = join(dirname(home), "home alias");
+    await symlink(
+      home,
+      alias,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    await card(
+      join(home, ".eta", "persona"),
+      "Private",
+      "Default profile only",
+    );
+    await card(join(dataDir, "persona"), "Worker", "Isolated profile");
+    await card(join(project, ".eta", "persona"), "Worker", "Project override");
+    const spellings = [`${home}${sep}`, `${home}${sep}.`, alias];
+    if (process.platform === "win32")
+      spellings.push(home.toUpperCase().replaceAll("\\", "/"));
+    // os.homedir() is a fact about the launched process, not the test runner's HOME.
+    const module = new URL("../src/personas.ts", import.meta.url).href;
+    const result = execFileSync(
+      process.execPath,
+      [
+        "-e",
+        `
+      import { discoverPersonas } from ${JSON.stringify(module)};
+      const [dataDir, ...cwds] = Bun.argv.slice(1);
+      for (const cwd of cwds) {
+        const cards = await discoverPersonas({ cwd, dataDir });
+        console.log(JSON.stringify({ private: cards.has("Private"), worker: cards.get("Worker")?.content }));
+      }
+    `,
+        dataDir,
+        ...spellings,
+        project,
+      ],
+      {
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+        encoding: "utf8",
+      },
+    );
+    const observed = result
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(observed).toEqual([
+      ...spellings.map(() => ({ private: false, worker: "Isolated profile" })),
+      { private: false, worker: "Project override" },
+    ]);
+  });
+
   it("reads the home cards and the project's, with the project winning a clash", async () => {
     const { home, project } = await scratch();
-    const [projectDir, homeDir] = personaDirs(project, home);
+    const [projectDir, homeDir] = personaDirs(project, join(home, ".eta"));
     await card(
       homeDir as string,
       "Executor",
@@ -66,7 +120,10 @@ describe("finding cards", () => {
       "# This project's executor\nShip it.\n",
     );
 
-    const cards = await discoverPersonas({ cwd: project, home });
+    const cards = await discoverPersonas({
+      cwd: project,
+      dataDir: join(home, ".eta"),
+    });
     expect([...cards.keys()].sort()).toEqual([
       "Artist",
       "Executor",
@@ -83,14 +140,21 @@ describe("finding cards", () => {
   it("shows a card the moment it is written, with no restart", async () => {
     const { home, project } = await scratch();
     // The built-ins are there from the first read; a file arrives beside them.
-    expect((await discoverPersonas({ cwd: project, home })).size).toBe(4);
+    expect(
+      (await discoverPersonas({ cwd: project, dataDir: join(home, ".eta") }))
+        .size,
+    ).toBe(4);
     await card(
       join(home, ".eta", "persona"),
       "Newcomer",
       "# Newcomer\nJust arrived.\n",
     );
     expect(
-      [...(await discoverPersonas({ cwd: project, home })).keys()].sort(),
+      [
+        ...(
+          await discoverPersonas({ cwd: project, dataDir: join(home, ".eta") })
+        ).keys(),
+      ].sort(),
     ).toEqual(["Artist", "Executor", "Insighter", "Newcomer", "Thinker"]);
   });
 
@@ -104,7 +168,7 @@ describe("finding cards", () => {
     const warnings: string[] = [];
     const cards = await discoverPersonas({
       cwd: project,
-      home,
+      dataDir: join(home, ".eta"),
       warn: (message) => warnings.push(message),
     });
     expect([...cards.keys()].sort()).toEqual([
@@ -124,7 +188,11 @@ describe("finding cards", () => {
     await writeFile(join(dir, "notes.md"), "not a card", "utf8");
     await writeFile(join(dir, ".persona.md"), "no id", "utf8");
     expect(
-      [...(await discoverPersonas({ cwd: project, home })).keys()].sort(),
+      [
+        ...(
+          await discoverPersonas({ cwd: project, dataDir: join(home, ".eta") })
+        ).keys(),
+      ].sort(),
     ).toEqual(["Artist", "Executor", "Insighter", "Real", "Thinker"]);
   });
 });
@@ -132,7 +200,10 @@ describe("finding cards", () => {
 describe("the built-in cards", () => {
   it("are the floor of the same namespace, and a file shadows one by name", async () => {
     const { home, project } = await scratch();
-    const cards = await discoverPersonas({ cwd: project, home });
+    const cards = await discoverPersonas({
+      cwd: project,
+      dataDir: join(home, ".eta"),
+    });
     expect([...cards.keys()].sort()).toEqual([
       "Artist",
       "Executor",
@@ -147,7 +218,10 @@ describe("the built-in cards", () => {
       "Thinker",
       "# Thinker\nThis project thinks.\n",
     );
-    const shadowed = await discoverPersonas({ cwd: project, home });
+    const shadowed = await discoverPersonas({
+      cwd: project,
+      dataDir: join(home, ".eta"),
+    });
     expect(shadowed.get("Thinker")?.content).toContain("This project thinks.");
   });
 
@@ -164,10 +238,9 @@ describe("the built-in cards", () => {
       "# Scribe\nWrites.\n",
     );
     const custom = new Map(
-      summarize(await discoverPersonas({ cwd: project, home })).map((entry) => [
-        entry.id,
-        entry.custom,
-      ]),
+      summarize(
+        await discoverPersonas({ cwd: project, dataDir: join(home, ".eta") }),
+      ).map((entry) => [entry.id, entry.custom]),
     );
     // A file that shadows a built-in is somebody's card, whatever its id is called.
     expect(custom.get("Thinker")).toBe(true);
@@ -182,7 +255,10 @@ describe("a session whose card is gone", () => {
     const dir = join(home, ".eta", "persona");
     await card(dir, "Executor", "# Executor\nWork.\n");
     await card(dir, FALLBACK_PERSONA, "# Thinker\nThink.\n");
-    const cards = await discoverPersonas({ cwd: project, home });
+    const cards = await discoverPersonas({
+      cwd: project,
+      dataDir: join(home, ".eta"),
+    });
 
     expect(resolvePersona(cards, "Executor")).toEqual({
       id: "Executor",
@@ -207,7 +283,10 @@ describe("picking one", () => {
     const dir = join(home, ".eta", "persona");
     await card(dir, "Executor", "# Executor\nWork.\n");
     await card(dir, FALLBACK_PERSONA, "# Thinker\nThink.\n");
-    const cards = await discoverPersonas({ cwd: project, home });
+    const cards = await discoverPersonas({
+      cwd: project,
+      dataDir: join(home, ".eta"),
+    });
     expect(fallbackPersona(cards, "Executor")).toEqual({
       id: "Executor",
       source: "preferred",
@@ -256,7 +335,10 @@ describe("picking one", () => {
     const dir = join(home, ".eta", "persona");
     await card(dir, "Executor", "# Executor\nWork.\n");
     await card(dir, "Thinker", "# Thinker\nThink.\n");
-    const cards = await discoverPersonas({ cwd: project, home });
+    const cards = await discoverPersonas({
+      cwd: project,
+      dataDir: join(home, ".eta"),
+    });
     const asked: string[] = [];
     const picked = await suggestPersonaId({
       cards,
@@ -280,7 +362,10 @@ describe("picking one", () => {
     const { home, project } = await scratch();
     const dir = join(home, ".eta", "persona");
     await card(dir, "Executor", "# Executor\nWork.\n");
-    const cards = await discoverPersonas({ cwd: project, home });
+    const cards = await discoverPersonas({
+      cwd: project,
+      dataDir: join(home, ".eta"),
+    });
     const model = (answer: string | (() => never)): AutopickModel => ({
       identity: { provider: "fake", modelId: "fake" },
       async complete(): Promise<string | undefined> {

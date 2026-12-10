@@ -47,7 +47,7 @@ import { SessionManager } from "./manager";
 import { parseModelId } from "./model-id";
 import { initializeNetwork } from "./network";
 import { observedModels } from "./observed-models";
-import { discoverPersonas } from "./personas";
+import { discoverPersonas, personaDirs } from "./personas";
 import { PluginManager } from "./plugins";
 import { buildModels, withSessionHeader } from "./providers/runtime";
 import { defaultConfigPath, ProviderConfigStore } from "./providers/store";
@@ -60,7 +60,7 @@ import { WireService } from "./wire-service";
 export interface AssembleOptions {
   /** Where sessions live: one directory each. */
   dataDir: string;
-  /** The providers config file. Defaults to `~/.eta/config.json`. */
+  /** The providers config file. Defaults to config.json in the instance data directory. */
   configPath?: string;
   /** The port to listen on. Zero means "any free one". */
   port?: number;
@@ -111,7 +111,7 @@ export interface AssembleOptions {
   overlayModels?: ((base: KernelModels) => KernelModels) | undefined;
   monthlySummaries?: ProvidersPluginOptions["monthlySummaries"];
   streamQuotaSummaries?: ProvidersPluginOptions["streamQuotaSummaries"];
-  /** The agent's home, for `~/.eta/persona`. Defaults to the real one. */
+  /** The user's home for skills and project memory. Defaults to the real one. */
   home?: string | undefined;
   /**
    * The per-session hooks a host product wires into the manager (see `SessionManagerOptions`):
@@ -224,7 +224,7 @@ function mountBundled(
     remote?: RemoteSessions | undefined;
     providers: ProviderConfigStore;
     settings: SettingsStore;
-    home: string;
+    dataDir: string;
     fetch?: typeof fetch;
     monthlySummaries?: ProvidersPluginOptions["monthlySummaries"];
     streamQuotaSummaries?: ProvidersPluginOptions["streamQuotaSummaries"];
@@ -254,14 +254,17 @@ function mountBundled(
     }),
   );
   mount("settings", settingsPlugin({ store: deps.settings }));
-  mount("personas", personasPlugin({ manager: deps.manager, home: deps.home }));
+  mount(
+    "personas",
+    personasPlugin({ manager: deps.manager, dataDir: deps.dataDir }),
+  );
 }
 
 export async function assembleServer(
   options: AssembleOptions,
 ): Promise<AssembledServer> {
   const warn = options.warn ?? ((message: string) => console.warn(message));
-  const configPath = options.configPath ?? defaultConfigPath(homedir());
+  const configPath = options.configPath ?? defaultConfigPath(options.dataDir);
   const ctx = new Context();
   const wire = new WireService(ctx, { warn });
   const providers = new ProviderConfigStore({
@@ -411,7 +414,7 @@ export async function assembleServer(
     personasFor: (meta) =>
       discoverPersonas({
         cwd: meta.cwd,
-        home: options.home ?? homedir(),
+        dataDir: options.dataDir,
         warn,
       }).then((cards) => [...cards.values()]),
     // The skills that apply to a session's directory, rendered once at open.
@@ -426,11 +429,11 @@ export async function assembleServer(
     // The platform briefing: the words are the harness's, these are this app's paths. It is what
     // lets the agent change its own setup instead of asking a human where things go.
     platformFor: (meta) => {
-      const home = options.home ?? homedir();
       const memoryEnabled = options.memoryEnabledFor?.(meta) ?? true;
       return {
         cwd: meta.cwd,
-        home,
+        configDir: options.dataDir,
+        personaDirs: personaDirs(meta.cwd, options.dataDir),
         configPath,
         sessionDir: join(options.dataDir, "sessions", meta.id),
         memoryTarget: join(meta.cwd, ".eta", "MEMORY.md"),
@@ -517,7 +520,7 @@ export async function assembleServer(
     streamQuotaSummaries: options.streamQuotaSummaries,
     warn,
     settings,
-    home: options.home ?? homedir(),
+    dataDir: options.dataDir,
     onModelsChanged: reloadModels,
   });
 

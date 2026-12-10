@@ -81,7 +81,10 @@ async function blockedBy(
   options: UpgradePluginOptions,
 ): Promise<{ blocked: UpgradeBlock | null; service?: HostService }> {
   if (!(options.compiled ?? COMPILED)) return { blocked: "source" };
-  const service = await (options.findService ?? findHostService)();
+  const service = await (options.findService ?? findHostService)(
+    options.dataDir,
+    "upgrade",
+  );
   const status = await service?.status();
   if (service === undefined || status?.running !== true)
     return { blocked: noService(options) };
@@ -134,9 +137,11 @@ const prereleaseOn = ({ settings }: UpgradePluginOptions): boolean =>
 async function check(options: UpgradePluginOptions): Promise<UpgradeCheckView> {
   const version = options.version ?? VERSION;
   const prerelease = prereleaseOn(options);
-  const { blocked } = await blockedBy(options).catch(() => ({
-    blocked: noService(options),
-  }));
+  let serviceError: string | null = null;
+  const { blocked } = await blockedBy(options).catch((error: unknown) => {
+    serviceError = error instanceof Error ? error.message : String(error);
+    return { blocked: noService(options) };
+  });
   const { text, view: upstream } = currentUpstream(options);
   const stored = options.settings.get(TOKEN_SETTING);
   const token: UpgradeTokenView = {
@@ -180,7 +185,7 @@ async function check(options: UpgradePluginOptions): Promise<UpgradeCheckView> {
               url: release.page ?? null,
             }
           : null,
-      error: null,
+      error: serviceError,
     };
   } catch (error) {
     return {

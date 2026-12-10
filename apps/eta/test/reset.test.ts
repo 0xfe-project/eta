@@ -2,7 +2,14 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  applyMigrations,
+  databasePath,
+  loadMigrations,
+  openDatabase,
+} from "../src/db";
 import { openDiagnostics } from "../src/diagnostics/store";
+import { claimHostProfile } from "../src/host-profile";
 import { listResets, resetData, restoreReset } from "../src/reset";
 import { resetCommand } from "../src/reset-command";
 import { restoreCommand } from "../src/restore-command";
@@ -11,6 +18,7 @@ import { tempDir } from "./support/host";
 /** A data directory with something of each kind in it. */
 async function filled(): Promise<string> {
   const dataDir = await tempDir("eta-reset-");
+  claimHostProfile(dataDir);
   for (const [path, text] of [
     ["eta.sqlite", "database"],
     ["config.json", "{}"],
@@ -31,6 +39,24 @@ const has = (dataDir: string, path: string): boolean =>
   existsSync(join(dataDir, path));
 
 describe("a reset", () => {
+  it("adopts a migrated custom database and keeps its instance identity across a factory reset and restore", async () => {
+    const dataDir = await tempDir("eta existing # profile ");
+    const db = openDatabase(databasePath(dataDir));
+    try {
+      applyMigrations(db, loadMigrations());
+    } finally {
+      db.close();
+    }
+    const id = claimHostProfile(dataDir);
+    const archived = resetData(dataDir, { factory: true });
+    expect(existsSync(databasePath(dataDir))).toBe(false);
+    expect(claimHostProfile(dataDir)).toBe(id);
+    restoreReset(dataDir, archived.name);
+    expect(existsSync(databasePath(dataDir))).toBe(true);
+    expect(claimHostProfile(dataDir)).toBe(id);
+    expect(claimHostProfile(await tempDir())).not.toBe(id);
+  });
+
   it("of the data moves the content aside and keeps the pairing", async () => {
     const dataDir = await filled();
     const archive = resetData(dataDir, { factory: false });

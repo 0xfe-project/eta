@@ -90,7 +90,7 @@ async function harness(): Promise<Harness> {
     project,
     async load() {
       const fiber = ctx.plugin(
-        personasPlugin({ manager, home }) as never,
+        personasPlugin({ manager, dataDir: join(home, ".eta") }) as never,
         undefined as never,
       );
       await fiber;

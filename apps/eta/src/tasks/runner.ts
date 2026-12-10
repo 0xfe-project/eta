@@ -72,7 +72,6 @@ import type { TaskUsageStore } from "./usage";
 import { homedir } from "node:os";
 import { isExternalRuntime } from "@eta/client-contracts";
 import { LinkError } from "@eta/daemon";
-import { shellQuote } from "@eta/ssh";
 import { externalAgentProjectError } from "../agents/bounds";
 import { explainRunError } from "../agents/model";
 import { mentionKey, sessionKeyOf, taskKey } from "../session-owner";
@@ -151,6 +150,7 @@ export interface TaskRunnerDeps {
   /** A way to run a script on a machine: this process's shell, or the daemon over the link. */
   transport: (machine: MachineRecord) => SshTransport;
   dataDir: string;
+  profileId?: string | undefined;
   /** The features that act around a run (memory, akhook), as they do around a reply. */
   hooks: RunHooks | undefined;
   /** These conversations' timelines moved. */
@@ -530,6 +530,7 @@ export class TaskRunner implements TaskRuns {
         : this.#deps.machines.get(project.machineId);
     if (project === undefined || machine === undefined) return;
     removeWorktree(this.#deps.transport(machine), {
+      windows: machine.os === "win32",
       projectPath: project.path,
       path: task.worktreePath,
     }).catch((error: unknown) => {
@@ -1390,11 +1391,12 @@ export class TaskRunner implements TaskRuns {
         projectPath: project.path,
         projectId: project.id,
         number: task.number,
+        branch: board.branchFor(task),
+        previousPath: task.worktreePath,
         base,
-        root:
-          machine.kind === "primary"
-            ? shellQuote(this.#deps.dataDir)
-            : '"$HOME/.eta"',
+        windows: machine.os === "win32",
+        dataDir: machine.kind === "primary" ? this.#deps.dataDir : undefined,
+        profileId: this.#deps.profileId,
       }).catch((error: unknown) => {
         if (why === undefined) throw error;
         throw new Error(

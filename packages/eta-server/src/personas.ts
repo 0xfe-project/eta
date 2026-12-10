@@ -26,21 +26,46 @@
  */
 
 import type { PersonaCard } from "@eta/core";
+import { statSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, relative } from "node:path";
 import { builtinPersonas } from "@eta/harness";
 
 /** The fallback card's name, matching eta-agent's own. */
 export const FALLBACK_PERSONA = "Thinker";
 
+/** A project may spell HOME differently (notably /var vs /private/var on macOS). */
+function isUserHome(cwd: string, dataDir: string): boolean {
+  const home = homedir();
+  if (relative(home, cwd) === "") return true;
+  // At the default root both sources would just read the same cards.
+  if (relative(join(home, ".eta"), dataDir) === "") return false;
+  try {
+    const a = statSync(home, { bigint: true });
+    const b = statSync(cwd, { bigint: true });
+    return a.ino !== 0n && a.ino === b.ino && a.dev === b.dev;
+  } catch {
+    // A missing or inaccessible project directory has no readable cards.
+    return false;
+  }
+}
+
 /** The persona directories that apply to one working directory, most specific first. */
-export function personaDirs(cwd: string, home: string): string[] {
-  return [join(cwd, ".eta", "persona"), join(home, ".eta", "persona")];
+export function personaDirs(
+  cwd: string | undefined,
+  dataDir: string,
+): [string, string] | [string] {
+  const global = join(dataDir, "persona");
+  // In HOME, .eta/persona is the default instance's global directory, not a project overlay.
+  return cwd === undefined || isUserHome(cwd, dataDir)
+    ? [global]
+    : [join(cwd, ".eta", "persona"), global];
 }
 
 export interface DiscoverPersonasOptions {
-  cwd: string;
-  home: string;
+  cwd?: string;
+  dataDir: string;
   /** Diagnostics: a card that could not be read. */
   warn?: ((message: string) => void) | undefined;
 }
@@ -55,7 +80,7 @@ export async function discoverPersonas(
     cards.set(id, { id, name: id, content });
   }
   // Least specific first, so a later (more specific) directory overwrites.
-  for (const directory of personaDirs(options.cwd, options.home).reverse()) {
+  for (const directory of personaDirs(options.cwd, options.dataDir).reverse()) {
     const entries = await readdir(directory, { withFileTypes: true }).catch(
       () => [],
     );

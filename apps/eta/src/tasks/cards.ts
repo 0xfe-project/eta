@@ -54,9 +54,8 @@ export interface DraftInput {
    */
   status?: TaskDraftStatus | undefined;
   /**
-   * The branch (or `#number` of another task, resolved to its `eta/task-<number>` branch) the
-   * worktree starts at; the board resolves it before making the task. Absent is the project
-   * checkout's HEAD, the old behavior.
+   * The branch or commit the worktree starts at. The board resolves `#number` to the other
+   * task's branch in this profile. Without an explicit base the runner derives one.
    */
   base?: string | undefined;
   /**

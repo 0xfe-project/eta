@@ -16,7 +16,7 @@ import process from "node:process";
 import { parseArgs } from "node:util";
 import { isLoopback } from "./access";
 import { RUN_OPTIONS } from "./cli";
-import { askUp, hostManager, upUrl } from "./upgrade/service";
+import { askUp, hostManager, ownsHostUnit, upUrl } from "./upgrade/service";
 
 /** What a running host writes about itself. */
 export interface RunningRecord {
@@ -104,7 +104,10 @@ export interface FindOptions {
   installed?: () => Promise<InstalledHost | undefined>;
 }
 
-async function computerService(): Promise<InstalledHost | undefined> {
+async function computerService(
+  dataDir: string,
+): Promise<InstalledHost | undefined> {
+  if (!ownsHostUnit(dataDir)) return undefined;
   const manager = hostManager();
   const argv = await manager.installed();
   return argv === undefined ? undefined : { argv, status: manager.status };
@@ -134,7 +137,7 @@ export async function findRunningHost(
   }
 
   // No service manager here, or none that answers: that is no service.
-  const service = await (options.installed ?? computerService)().catch(
+  const service = await (options.installed ?? computerService)(dataDir).catch(
     () => undefined,
   );
   if (service === undefined) return undefined;

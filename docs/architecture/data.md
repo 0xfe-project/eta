@@ -1,8 +1,8 @@
 # Data
 
-Product data lives in SQLite (`bun:sqlite`); sessions are stored as files, as upstream does. Everything lives in **one data directory**: `$HOME/.eta`, not a switch. For a different location, change `HOME`; in the Docker image `HOME=/data` and the volume is mounted at `/data`, so contents live in `/data/.eta/`, owned by the non-root user `bun` (uid 1000), which is what the host and session bash run as.
+Product data lives in SQLite (`bun:sqlite`); sessions are stored as files. All host-owned state uses **one data directory**: `--data-dir <dir>`, then `ETA_DATA_DIR`, then the default `~/.eta`. In the Docker image `HOME=/data`, so the default remains `/data/.eta/`, owned by the non-root user `bun` (uid 1000).
 
-No second root is allowed here. There used to be a `--data-dir`: it only moved config, database, and sessions, while persona cards were still read from the real `~/.eta/persona`, so a process started with a different directory looked like "the model config is gone". Once user-level things like persona and MCP config also follow `$HOME`, one root is enough.
+The selected root also owns provider, persona, ACP and MCP configuration. Selecting it does not change the home directory that Git, SSH, external runtimes or personal skills use. See [Self-hosting](../self-hosting.md) for examples.
 
 ## Directory layout
 
@@ -30,7 +30,7 @@ No second root is allowed here. There used to be a `--data-dir`: it only moved c
   secret.key                sealing key for MCP (0600, generated on first use)
 ```
 
-daemon data lives in the same root: `~/.eta/daemon/` (see [machines and daemon](machines.md)), sessions in `daemon/sessions/`. It shares `$HOME` with the host, each occupying its own subdirectory.
+On a daemon machine, the daemon retains its own layout: `~/.eta/daemon/`, with sessions in `daemon/sessions/` (see [machines and daemon](machines.md)). Selecting a primary host's data directory does not change a remote machine's home or data.
 
 ## SQLite
 

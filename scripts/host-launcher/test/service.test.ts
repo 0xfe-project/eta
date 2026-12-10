@@ -128,11 +128,13 @@ afterAll(async () => {
   }
 });
 
-async function setUp() {
+async function setUp(dataDir?: string) {
   const fake = join(dir, "host.ts");
   const starts = join(dir, "starts");
   await writeFile(fake, FAKE_HOST);
   const env: NodeJS.ProcessEnv = { ...process.env, STARTS: starts };
+  if (dataDir === undefined) delete env.ETA_DATA_DIR;
+  else env.ETA_DATA_DIR = dataDir;
   await Bun.write(join(starts, ".keep"), "");
   host = new LocalHost({
     command: [process.execPath, fake],
@@ -254,30 +256,41 @@ describe("the app as the host's service", () => {
     });
   });
 
-  it("runs the host's own upgrade as its child, with what the host passed and how to find the app", async () => {
-    const { env, program } = await setUp();
-    const out = join(dir, "job.json");
-    const answer = await ask(env, "/worker/start", {
-      name: "io.eta.host-upgrade",
-      argv: [program, "upgrade", "--worker", "abc", "--target", program],
-      env: { PASSED: "yes", JOB_OUT: out },
-    });
-    expect(answer.status).toBe(200);
-    await until(() => Bun.file(out).exists());
-    const job = JSON.parse(await readFile(out, "utf8")) as Record<
-      string,
-      unknown
-    >;
-    expect(job).toEqual({
-      argv: ["upgrade", "--worker", "abc", "--target", program],
-      passed: "yes",
-      service: env[SERVICE_ENV],
-    });
-    expect(server?.busy()).toBe(true);
+  it.each([false, true])(
+    "runs the host's own upgrade as its child, with an explicit selector: %s",
+    async (selected) => {
+      const dataDir = join(dir, "Jo's profile");
+      const { env, program } = await setUp(selected ? dataDir : undefined);
+      const out = join(dir, "job.json");
+      const answer = await ask(env, "/worker/start", {
+        name: "io.eta.host-upgrade",
+        argv: [program, "upgrade", "--worker", "abc", "--target", program],
+        env: { PASSED: "yes", JOB_OUT: out },
+      });
+      expect(answer.status).toBe(200);
+      await until(() => Bun.file(out).exists());
+      const job = JSON.parse(await readFile(out, "utf8")) as Record<
+        string,
+        unknown
+      >;
+      expect(job).toEqual({
+        argv: [
+          ...(selected ? ["--data-dir", dataDir] : []),
+          "upgrade",
+          "--worker",
+          "abc",
+          "--target",
+          program,
+        ],
+        passed: "yes",
+        service: env[SERVICE_ENV],
+      });
+      expect(server?.busy()).toBe(true);
 
-    await ask(env, "/worker/stop", { name: "io.eta.host-upgrade" });
-    await until(async () => server?.busy() === false);
-  });
+      await ask(env, "/worker/stop", { name: "io.eta.host-upgrade" });
+      await until(async () => server?.busy() === false);
+    },
+  );
 
   it("runs nothing but that", async () => {
     const { env, program } = await setUp();

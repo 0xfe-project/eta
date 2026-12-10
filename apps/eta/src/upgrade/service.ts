@@ -13,13 +13,21 @@ import type {
   ServiceUnit,
   WindowsOptions,
 } from "@eta/daemon";
-import { realpathSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { readFileSync, realpathSync } from "node:fs";
 import { get } from "node:http";
+import { isAbsolute, relative } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
-import { detachedRunner, serviceManager } from "@eta/daemon";
+import {
+  detachedRunner,
+  serviceManager,
+  windowsAccountProfile,
+} from "@eta/daemon";
 import { RUN_OPTIONS } from "../cli";
+import { defaultDataDir } from "../data-dir";
 import { Tailscale } from "../machines/tailscale";
+import { hostProgram } from "../program";
 import { desktopRunner, desktopService } from "./desktop";
 
 /** The host as a user service: one per user, like the daemon. */
@@ -28,6 +36,13 @@ export const HOST_UNIT: ServiceUnit = {
   description: "eta host",
   args: [],
 };
+
+function reinstallHint(
+  dataDir = defaultDataDir(),
+  execPath = process.execPath,
+): string {
+  return `The ${HOST_UNIT.name} service does not pin its default data directory. Reinstall it with \`${hostProgram({ dataDir, execPath })} install-service\` and its usual flags.`;
+}
 
 /** What runs the upgrade, outside the service it restarts. */
 export const WORKER_NAME = "io.eta.host-upgrade";
@@ -53,9 +68,6 @@ const windows: WindowsOptions = {
 export const hostManager = (unit: ServiceUnit = HOST_UNIT): ServiceManager =>
   serviceManager(unit, windows);
 
-export const hostRunner = (): DetachedRunner =>
-  desktopRunner() ?? detachedRunner(windows);
-
 /** Whether two paths are one file; Windows's names have no case. */
 export function sameFile(one: string, other: string): boolean {
   try {
@@ -66,6 +78,87 @@ export function sameFile(one: string, other: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Works before a directory exists; also recognizes an existing directory reached via a link. */
+function sameDirectory(one: string, other: string): boolean {
+  return relative(one, other) === "" || sameFile(one, other);
+}
+
+/** The OS unit is a singleton for the account, not one per host binary or per HOME. */
+export function ownsHostUnit(dataDir: string): boolean {
+  if (process.platform === "win32") {
+    const profile = windowsAccountProfile();
+    return (
+      profile !== undefined && sameDirectory(dataDir, defaultDataDir(profile))
+    );
+  }
+  // ~name is the system account record, whereas homedir() follows a changed HOME.
+  const said = spawnSync("sh", ["-c", 'eval printf %s "~$(id -un)"'], {
+    encoding: "utf8",
+    timeout: 2000,
+  });
+  const home =
+    said.status === 0 && said.stdout.startsWith("/") ? said.stdout : undefined;
+  return sameDirectory(dataDir, defaultDataDir(home));
+}
+
+/** A legacy updater cannot run the new preflight before it swaps the binary. On the
+ * first start of that binary, detect the actual service child before creating any files.
+ * A manual host (even a descendant of the service) is not identified by its executable. */
+export async function checkAmbientServiceRoot(dataDir: string): Promise<void> {
+  if (sameDirectory(dataDir, defaultDataDir())) return;
+  const { env, pid, platform } = process;
+  if (platform === "win32") {
+    // The SCM shell supplies this private pipe at spawn, before its child PID is published.
+    // The desktop/TUI launchers have distinct pipe names. listenForStop scrubs it before
+    // a host can start any children of its own.
+    if (env.ETA_STOP_PIPE?.startsWith(String.raw`\\.\pipe\eta-stop-`))
+      throw new Error(reinstallHint());
+    return;
+  }
+  let named = false;
+  if (platform === "darwin") {
+    named = env.XPC_SERVICE_NAME === HOST_UNIT.name;
+    if (!named && process.ppid !== 1) return;
+  } else if (platform === "linux") {
+    try {
+      named = readFileSync("/proc/self/cgroup", "utf8")
+        .split("\n")
+        .some((line) => line.split("/").includes(`${HOST_UNIT.name}.service`));
+    } catch {
+      // A private procfs may not expose a cgroup. Ask systemd using the invocation context.
+    }
+    if (!named && !env.INVOCATION_ID) return;
+  } else return;
+
+  const manager = hostManager();
+  try {
+    const state = await manager.status().catch(() => undefined);
+    if (state?.pid && state.pid !== pid) return;
+    // A terminal may inherit systemd's invocation ID even with no user manager or
+    // installed host at all. Its own env-only selector is still valid.
+    if (!state?.pid && !named && !(await manager.installed())) return;
+  } catch {
+    // No reliable answer in a manager context: an explicit selector is unambiguous.
+  }
+  throw new Error(
+    `${reinstallHint()} If starting a separate host yourself, pass --data-dir before its flags.`,
+  );
+}
+
+/** A custom root does not own either the shared executable or the singleton worker slot. */
+export function canManageProgram(dataDir: string): boolean {
+  return (
+    ownsHostUnit(dataDir) ||
+    (sameDirectory(dataDir, defaultDataDir()) && desktopRunner() !== undefined)
+  );
+}
+
+export function hostRunner(dataDir: string): DetachedRunner {
+  if (!canManageProgram(dataDir))
+    throw new Error("an isolated host cannot manage the shared host program");
+  return desktopRunner() ?? detachedRunner(windows);
 }
 
 /** Where to ask a service with these flags: loopback, for a host that listens everywhere. */
@@ -112,8 +205,19 @@ export const askUp = (url: string): Promise<boolean> =>
   });
 
 /** The installed service, whether it is running or not; undefined when there is none. */
-export async function findHostService(): Promise<HostService | undefined> {
-  return (await desktopService()) ?? (await installedService());
+export async function findHostService(
+  dataDir: string,
+  purpose: "maintenance" | "upgrade" = "maintenance",
+): Promise<HostService | undefined> {
+  const desktop = sameDirectory(dataDir, defaultDataDir())
+    ? await desktopService()
+    : undefined;
+  return (
+    desktop ??
+    (ownsHostUnit(dataDir)
+      ? await installedService(purpose === "upgrade" ? dataDir : undefined)
+      : undefined)
+  );
 }
 
 /**
@@ -121,8 +225,10 @@ export async function findHostService(): Promise<HostService | undefined> {
  * host someone started. A manager that cannot be asked counts as none.
  */
 export async function runByInstalledService(
+  dataDir: string,
   execPath: string = process.execPath,
 ): Promise<boolean> {
+  if (!ownsHostUnit(dataDir)) return false;
   try {
     if ((await desktopService()) !== undefined) return false;
     const service = await installedService();
@@ -137,13 +243,22 @@ export async function runByInstalledService(
 }
 
 /** The service the computer's own manager runs, leaving the desktop app out. */
-async function installedService(): Promise<HostService | undefined> {
+async function installedService(
+  upgradeRoot?: string,
+): Promise<HostService | undefined> {
   const manager = hostManager();
   const argv = await manager.installed();
   if (argv === undefined) return undefined;
   const [program] = argv;
   if (program === undefined)
     throw new Error(`${manager.name} is registered with no command`);
+  if (upgradeRoot !== undefined) {
+    // Installed argv is either [exe, ...flags] or [bun, main.ts, ...flags].
+    const pos = argv[1] && isAbsolute(argv[1]) ? 2 : 1;
+    const pinned = argv[pos] === "--data-dir" ? argv[pos + 1] : undefined;
+    if (!pinned || !isAbsolute(pinned) || !sameDirectory(pinned, upgradeRoot))
+      throw new Error(reinstallHint(upgradeRoot, program));
+  }
   const url = await upUrl(argv.slice(1));
   return {
     program,

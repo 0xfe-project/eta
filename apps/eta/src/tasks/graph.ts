@@ -38,6 +38,7 @@ export interface GraphTask {
   status: BoardTaskStatus;
   projectId: string | null;
   workspaceMode: TaskWorkspaceMode;
+  worktreeBranch: string | null;
   /** The task it is a subtask of. */
   parentId: string | null;
 }
@@ -68,7 +69,7 @@ export type DerivedBase =
   /** Nothing to derive from: the project checkout's HEAD, as always. */
   | { kind: "none" }
   /** The one task it builds on is not done: its branch, which must exist. */
-  | { kind: "branch"; task: GraphTask; branch: string }
+  | { kind: "branch"; task: GraphTask }
   /** The one task it builds on is done, and its branch usually merged and gone: HEAD. */
   | { kind: "head"; task: GraphTask };
 
@@ -82,10 +83,6 @@ export interface Derived {
 /** A task as a reader names it: `#12 "Title"`. */
 export const nameOf = (task: Pick<GraphTask, "number" | "title">): string =>
   `#${task.number} "${task.title}"`;
-
-/** The branch a task's worktree is made on. */
-const branchOf = (task: Pick<GraphTask, "number">): string =>
-  `eta/task-${task.number}`;
 
 /** Why a cycle through the tree is one: said whenever subtasks are part of the question. */
 const TREE_HINT =
@@ -349,7 +346,7 @@ export class TaskGraph {
       return { kind: "none" };
     return target.status === "done"
       ? { kind: "head", task: target }
-      : { kind: "branch", task: target, branch: branchOf(target) };
+      : { kind: "branch", task: target };
   }
 
   /* ---------------------------------------------------------------- inside */

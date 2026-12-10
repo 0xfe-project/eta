@@ -1019,7 +1019,8 @@ describe("a session opened with the realm", () => {
       esm: { root: await mkdtemp(join(tmpdir(), "esm-root-")) },
       platform: {
         cwd,
-        home: cwd,
+        configDir: join(cwd, ".eta"),
+        personaDirs: [join(cwd, ".eta", "persona")],
         configPath: join(cwd, "config.json"),
         memoryTarget: join(cwd, ".eta", "MEMORY.md"),
         memoryExists: false,

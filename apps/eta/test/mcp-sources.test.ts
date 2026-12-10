@@ -4,7 +4,7 @@
  * files are how a plugin's server is overridden; this pins that it is not the other way round.
  */
 import type { McpConfigSource } from "@eta/mcp";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { McpHost } from "@eta/daemon";
 import { afterEach, describe, expect, it } from "vitest";
@@ -31,13 +31,11 @@ const mcpJson = (url: string) =>
   JSON.stringify({ mcpServers: { [NAME]: { url } } });
 
 async function setUp(files: { user?: boolean; project?: boolean }) {
-  const home = await tempDir("eta-home-");
   const dataDir = await tempDir("eta-data-");
   const cwd = await tempDir("eta-project-");
   if (files.user === true) {
-    await mkdir(join(home, ".eta"), { recursive: true });
     await writeFile(
-      join(home, ".eta", "mcp.json"),
+      join(dataDir, "mcp.json"),
       mcpJson("https://user.test/mcp"),
     );
   }
@@ -48,7 +46,7 @@ async function setUp(files: { user?: boolean; project?: boolean }) {
     );
   const host = new McpHost({
     dataDir,
-    home,
+    configDir: dataDir,
     warn: () => undefined,
     pluginSources: ({ agentId }) => (agentId === "ada" ? [plugin] : []),
     manager: { resolvers: false, checkIntervalMs: 0 },

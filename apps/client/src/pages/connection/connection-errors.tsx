@@ -1,6 +1,7 @@
 import type { Layout } from "../../components";
 import type { HostAddress } from "../../services/host";
 import type { ConnectionFailure } from "./diagnostics";
+import { canRunRepairArgs } from "@eta/client-contracts/host-launcher";
 import { platform, View } from "nsh";
 import {
   Button,
@@ -172,7 +173,11 @@ export function ConnectionError(
         </If>
         <If when={props.problem === "database"}>
           <If
-            when={props.argv}
+            when={
+              props.argv && canRunRepairArgs(platform.os, props.argv)
+                ? props.argv
+                : undefined
+            }
             else={
               <>
                 <If when={props.remote}>

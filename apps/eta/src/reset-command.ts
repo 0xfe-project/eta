@@ -2,15 +2,15 @@
 /** `eta-host reset`: start over, with what was there moved aside to be put back. */
 import { parseArgs } from "node:util";
 import { parseFailure } from "./cli";
+import { hostProgram } from "./program";
 import { resetData } from "./reset";
 import { logged } from "./restore-command";
 import { findRunningHost } from "./running";
 
 const USAGE = `Usage: eta-host reset [--factory] --yes
 
-Start over. What the reset takes is moved to ~/.eta/backups/reset-<time>/, on the same disk, so it
-takes no room; \`eta-host restore reset-<time> --yes\` puts it back. No host may be running on
-~/.eta: stop the service or quit the desktop app first.
+Start over. What the reset takes is moved to backups/reset-<time>/ in the data directory, on the
+same disk, so it takes no room. The restore command puts it back. Stop that host first.
 
 It takes the database, config.json, sessions, agents, attachments, artifacts, plugins and routines;
 machines added as daemons are in the database, so they are added again. The backups, the log, the
@@ -48,7 +48,7 @@ export async function resetCommand(
   const factory = values.factory === true;
   if (values.yes !== true) {
     console.log(
-      `This moves ${factory ? "everything but the backups, the log, the worktrees and the programs" : "the data, but not the access token and secret.key,"} to ~/.eta/backups/reset-<time>/. Run again with --yes.`,
+      `This moves ${factory ? "everything but the backups, the log, the worktrees and the programs" : "the data, but not the access token and secret.key,"} to ${dataDir}/backups/reset-<time>/. Run again with --yes.`,
     );
     return 1;
   }
@@ -59,9 +59,17 @@ export async function resetCommand(
     );
     return 1;
   }
-  const archive = resetData(dataDir, { factory });
+  let archive;
+  try {
+    archive = resetData(dataDir, { factory });
+  } catch (error) {
+    console.error(
+      `eta-host reset: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return 1;
+  }
   console.log(
-    `Moved ${archive.entries.length} items to ${archive.path}. \`eta-host restore ${archive.name} --yes\` puts them back.`,
+    `Moved ${archive.entries.length} items to ${archive.path}. \`${hostProgram({ dataDir })} restore ${archive.name} --yes\` puts them back.`,
   );
   logged(
     dataDir,

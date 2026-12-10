@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import { parseFailure } from "./cli";
 import { diagnosticBundle } from "./diagnostics/bundle";
 import { openDiagnostics } from "./diagnostics/store";
+import { claimHostProfile } from "./host-profile";
 import { VERSION_LINE } from "./version";
 
 const USAGE = `Usage: eta-host diagnose --bundle [file]
@@ -50,6 +51,7 @@ export async function diagnoseCommand(
     console.log(USAGE);
     return values.help === true ? 0 : 2;
   }
+  claimHostProfile(options.dataDir);
   const store = openDiagnostics(options.dataDir);
   try {
     const bundle = await diagnosticBundle({

@@ -18,11 +18,16 @@ import type { ManagedSession, SessionManager } from "../manager";
 import type { WireService } from "../wire-service";
 import { watch } from "node:fs";
 import process from "node:process";
-import { discoverPersonas, resolvePersona, summarize } from "../personas";
+import {
+  discoverPersonas,
+  personaDirs,
+  resolvePersona,
+  summarize,
+} from "../personas";
 
 export interface PersonasPluginOptions {
   manager: SessionManager;
-  home: string;
+  dataDir: string;
   /** Diagnostics. */
   warn?: ((message: string) => void) | undefined;
 }
@@ -49,7 +54,7 @@ export function personasPlugin(options: PersonasPluginOptions) {
         const read = async (cwd: string): Promise<PersonaCard[]> => {
           const cards = await discoverPersonas({
             cwd,
-            home: options.home,
+            dataDir: options.dataDir,
             warn: options.warn,
           });
           latest = { cwd, cards: [...cards.values()] };
@@ -116,7 +121,7 @@ export function personasPlugin(options: PersonasPluginOptions) {
             // just written one.
             const cards = await discoverPersonas({
               cwd: managed.meta.cwd,
-              home: options.home,
+              dataDir: options.dataDir,
               warn: options.warn,
             });
             if (!cards.has(persona)) {
@@ -136,17 +141,13 @@ export function personasPlugin(options: PersonasPluginOptions) {
 
         // Both directories, watched: writing a card is the interface, so it has to be enough.
         const watchers: { close: () => void }[] = [];
-        for (const base of [options.home, process.cwd()]) {
+        for (const directory of personaDirs(process.cwd(), options.dataDir)) {
           try {
-            const watcher = watch(
-              `${base}/.eta/persona`,
-              { persistent: false },
-              () => {
-                void read(latest?.cwd ?? process.cwd()).then(() =>
-                  wire.pushNow("personas"),
-                );
-              },
-            );
+            const watcher = watch(directory, { persistent: false }, () => {
+              void read(latest?.cwd ?? process.cwd()).then(() =>
+                wire.pushNow("personas"),
+              );
+            });
             // A watcher is best effort: discovery runs on demand anyway, and a directory that
             // does not exist yet is not an error worth reporting.
             watcher.on("error", () => undefined);

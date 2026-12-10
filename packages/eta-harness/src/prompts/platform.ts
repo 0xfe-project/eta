@@ -1,8 +1,10 @@
 export interface PlatformPromptInfo {
   /** The session's working directory — the project the agent is acting on. */
   cwd: string;
-  /** Host-owned persona directory home; supplied explicitly, including for remote sessions. */
-  home: string;
+  /** Machine-local Eta configuration root; not the user's HOME. */
+  configDir: string;
+  /** Discovery order: project (if applicable), then the instance-wide cards. */
+  personaDirs: readonly [string, string] | readonly [string];
   /**
    * The eta config file the GUI edits: providers, models, headers. Absent on a daemon, whose
    * providers are the primary's: the line is left out.
@@ -76,7 +78,6 @@ const draftRule = (steps: boolean): string =>
  * `renderRuntimePlatformBlock`.
  */
 export function renderPlatformBlock(info: PlatformPromptInfo): string {
-  const home = info.home;
   const cwd = info.cwd;
   const lines: string[] = [
     "<platform>",
@@ -85,8 +86,13 @@ export function renderPlatformBlock(info: PlatformPromptInfo): string {
     ...(info.configPath === undefined ? [] : [configLine(info.configPath)]),
   ];
   if (info.sessionDir !== undefined) lines.push(sessionLine(info.sessionDir));
+  const dirs = info.personaDirs;
+  const cards =
+    dirs.length === 2
+      ? `${dirs[1]} (every session) or ${dirs[0]} (this project only)`
+      : `${dirs[0]} (every session)`;
   lines.push(
-    `Personas are markdown cards. Write \`<id>.persona.md\` into ${home}/.eta/persona (every session) or ${cwd}/.eta/persona (this project only): the file name is the persona id and the body is what gets injected as the persona block. Saving the file is enough — persona directories are re-read while the app runs, so a new card is pickable without a restart.`,
+    `Personas are markdown cards. Write \`<id>.persona.md\` into ${cards}: the file name is the persona id and the body is what gets injected as the persona block. Saving the file is enough — persona directories are re-read while the app runs, so a new card is pickable without a restart.`,
   );
   if (info.agentsFile !== undefined)
     lines.push("", renderAgentsReference(info.agentsFile));

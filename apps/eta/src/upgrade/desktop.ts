@@ -45,11 +45,17 @@ interface DesktopServiceState {
 }
 
 let taken: DesktopShell | undefined;
+let direct = false;
+
+/** A terminal host can respawn itself. A desktop child must not outlive its launcher. */
+export const desktopOwnsHost = (): boolean => direct || taken !== undefined;
 
 /** Read the app's address once, and take it out of the environment. Undefined outside the app. */
 export function takeDesktopShell(
   env: NodeJS.ProcessEnv = process.env,
+  directChild = false,
 ): DesktopShell | undefined {
+  direct = directChild;
   const url = env[DESKTOP_SERVICE_ENV];
   const token = env[DESKTOP_SERVICE_TOKEN_ENV];
   delete env[DESKTOP_SERVICE_ENV];

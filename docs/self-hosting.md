@@ -19,8 +19,31 @@ agents can read your Claude, Codex and gh logins), and hands it to Windows witho
 `--host tailscale` listens on the tailnet address only, which is what other machines join over. Without
 `--host` the host stays on `127.0.0.1`.
 
-The data directory is always `$HOME/.eta`; there is no switch. To move it, move `HOME` (in systemd,
-`Environment=HOME=/var/lib/eta`).
+The host keeps its data in `~/.eta` by default (`$HOME/.eta` on macOS and Linux,
+`%USERPROFILE%\.eta` on Windows). To run another host, give it its own data directory and port.
+Put `--data-dir` **before** any command or flags:
+
+```sh
+eta-host --data-dir "$HOME/eta-team" --port 8788
+eta-host --data-dir "$HOME/eta-team" running --connection
+eta-host --data-dir "$HOME/eta-team" restore
+```
+
+For example, a macOS profile can be `"$HOME/Library/Application Support/Eta/Team"`.
+In Windows PowerShell, use `eta-host.exe --data-dir 'D:\Eta Profiles\Team' --port 8788`
+and `eta-host.exe --data-dir 'D:\Eta Profiles\Team' running`. Neither changes Git's `HOME`.
+
+Alternatively export `ETA_DATA_DIR` for all these commands. The flag overrides the environment;
+relative paths are resolved from the launch directory. **Start a new profile in an empty
+directory**, then add its configuration. Existing Eta databases are recognized; the host refuses
+to initialize or reset an unrelated nonempty directory, a home directory, or a Git repository.
+A reset moves the profile's contents into a backup. The database, tokens, provider/ACP/MCP
+configuration, personas and task worktrees belong to that instance. Git still reads the user's
+normal configuration, including `includeIf`, and skills still come from `~/.agents/skills`.
+The account's built-in service and executable upgrades are for the default host only.
+To reset or restore a desktop-owned profile, quit the app first and run the command shown for
+that instance. Even commands shown by the default host pin its directory so an exported
+`ETA_DATA_DIR` cannot redirect a repair to another instance.
 
 ## Upgrading
 
@@ -34,6 +57,12 @@ Settings → Update, or from a terminal:
 It checks the download, waits for working agents (`--force` does not), backs up the database to
 `~/.eta/backups`, restarts the service, and goes back on its own if the new build does not hold. A
 process of its own does this, so it outlives the terminal and the host.
+
+If an older `io.eta.host` service does not pin the data directory in its startup arguments,
+the updater refuses to replace its executable. Reinstall the service with the new host,
+`--data-dir` pointing to the account's default directory, and the service's usual flags.
+An old service still starts normally with no override; a conflicting `ETA_DATA_DIR` inherited
+from the manager is not permission to open a different instance.
 
 Releases come from the repository the build was released from, so a fork's builds follow the fork.
 `--repo <owner>/<name>` or Settings names another one, a private one included, with `gh`'s login,
@@ -65,8 +94,8 @@ Set `ETA_ALLOW_ORIGIN=https://your.domain`, and give the host `--allow-origin ht
 the proxy rewrites `Host`. The proxy has to upgrade WebSocket for `/ws` and `/machines/connect`. `/up`
 is the health check and needs no token.
 
-Run it under systemd with `HOME=/var/lib/eta` and everything — database, sessions, artifacts, memory —
-lives in that one directory.
+For a separately managed systemd unit, set `Environment=ETA_DATA_DIR=/var/lib/eta`
+instead of changing `HOME`. Give the service user write access to that directory.
 
 ## More machines: the daemon
 
@@ -88,7 +117,7 @@ checkout (`bun run host:install`) serves the daemons it was built with.
 
 The daemon only dials out to the main node, which therefore has to be reachable from it (a reverse
 proxy has to upgrade `/machines/connect`). Its data directory is `~/.eta/daemon`, the same root as the
-host, decided by `$HOME` — no switch. How it works: [Machines and daemon](architecture/machines.md).
+default host, decided by the daemon's user home. The primary's selector never moves it. How it works: [Machines and daemon](architecture/machines.md).
 
 ## Memory
 

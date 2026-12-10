@@ -4,6 +4,7 @@ import { run } from "process";
  * that host's own `restore` and `diagnose`, the commands shown beside these buttons, then starts
  * the host again.
  */
+import { canRunRepairArgs } from "@eta/client-contracts/host-launcher";
 import { platform, signal, View } from "nsh";
 import { Button, Label, Modal, row } from "../../components";
 import { showToast } from "../../components/toast";
@@ -43,6 +44,10 @@ const when = (at: number): string =>
  * them, so it goes through the same trampoline the launcher does (`host-launcher.ts`).
  */
 async function host(argv: readonly string[], args: string[]): Promise<string> {
+  if (!canRunRepairArgs(platform.os, args))
+    throw new Error(
+      "This path cannot be passed through cmd.exe. Run the command in PowerShell instead.",
+    );
   const done =
     platform.os === "windows"
       ? await run("cmd.exe", ["/d", "/c", "call", ...argv, ...args], {

@@ -24,8 +24,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { claimHostProfile, PROFILE_ID_FILE } from "./host-profile";
 
 const KEPT = new Set([
+  PROFILE_ID_FILE,
   "backups",
   "logs.sqlite",
   "logs.sqlite-wal",
@@ -70,6 +72,7 @@ export function resetData(
   dataDir: string,
   options: { factory: boolean; now?: Date },
 ): ResetArchive {
+  claimHostProfile(dataDir);
   const backups = join(dataDir, "backups");
   mkdirSync(backups, { recursive: true, mode: 0o700 });
   let at = options.now ?? new Date();

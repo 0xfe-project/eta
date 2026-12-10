@@ -107,6 +107,8 @@ export type HostTunnelOption = boolean | (TunnelConfig & TunnelRunnerOverrides);
 export interface HostOptions {
   /** Everything the host owns: the database, the sessions, the providers config. */
   dataDir: string;
+  /** Persistent identity assigned by the standalone host to an owned, nondefault root. */
+  profileId?: string | undefined;
   /**
    * Check the database before it is used, as after a host that did not stop normally. Otherwise it
    * is checked once a week.
@@ -137,7 +139,7 @@ export interface HostOptions {
   llm?: boolean | LlmOptions;
   /** The model layer, when the caller has its own (a test with scripted answers). */
   models?: AssembleOptions["models"];
-  /** Where the agent's home is, for personas. Defaults to the real one. */
+  /** The user's home for skills and file discovery. Defaults to the real one. */
   home?: string;
   /** The primary's directories (`@eta/places`); a test hands in one with a home of its own. */
   places?: Places;
@@ -472,6 +474,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
       db,
       diagnostics,
       dataDir: options.dataDir,
+      profileId: options.profileId,
       warn,
       ...(options.routines === undefined ? {} : { routines: options.routines }),
       ...(options.tasks === undefined ? {} : { tasks: options.tasks }),
@@ -537,7 +540,6 @@ export async function startHost(options: HostOptions): Promise<Host> {
     const web = createWebRoutes(options.webDir);
     server = await assembleServer({
       dataDir: options.dataDir,
-      configPath: join(options.dataDir, "config.json"),
       port: options.port,
       hostname,
       build: VERSION,

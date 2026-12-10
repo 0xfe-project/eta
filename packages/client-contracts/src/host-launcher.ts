@@ -23,6 +23,18 @@ export interface DesktopHostCommand {
   args: string[];
 }
 
+/** NSH's Windows trampoline invokes CMD's CALL, which interprets these characters.
+ * Use the host's copyable PowerShell command instead of handing such paths to CMD. */
+export function canRunRepairArgs(
+  platform: string,
+  words: readonly string[],
+): boolean {
+  return (
+    platform !== "windows" ||
+    words.every((word) => !/[%!^&|<>()"\r\n]/.test(word))
+  );
+}
+
 const launcherNames: Record<DesktopHostPlatform, string> = {
   linux: "eta-bootstrap",
   macos: "eta-bootstrap",

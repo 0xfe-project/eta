@@ -85,6 +85,7 @@ describe("a POSIX terminal's shell", () => {
       posix({
         env: {
           HOME: "/home/ada",
+          ETA_DATA_DIR: "/Users/Ada/Library/Application Support/Team",
           USER: "ada",
           PATH: "/usr/bin:/bin",
           LANG: "en_US.UTF-8",
@@ -100,6 +101,7 @@ describe("a POSIX terminal's shell", () => {
     );
     expect(shell.env).toEqual({
       HOME: "/home/ada",
+      ETA_DATA_DIR: "/Users/Ada/Library/Application Support/Team",
       USER: "ada",
       PATH: "/usr/bin:/bin",
       LANG: "en_US.UTF-8",
@@ -119,6 +121,8 @@ describe("a Windows terminal's shell", () => {
       platform: "win32",
       env: {
         SystemRoot: "C:\\Windows",
+        ETA_DATA_DIR: "D:\\App Data\\Team",
+        USERPROFILE: "C:\\Users\\Ada",
         Path: "C:\\Program Files\\PowerShell\\7;C:\\Windows\\System32",
         ComSpec: "C:\\Windows\\System32\\cmd.exe",
         ETA_ADMIN_TOKEN: "secret",
@@ -138,6 +142,8 @@ describe("a Windows terminal's shell", () => {
     expect(shell.file).toBe("C:\\Program Files\\PowerShell\\7\\pwsh.exe");
     expect(shell.args).toEqual(["-NoLogo"]);
     expect(shell.env.ETA_ADMIN_TOKEN).toBeUndefined();
+    expect(shell.env.ETA_DATA_DIR).toBe("D:\\App Data\\Team");
+    expect(shell.env.USERPROFILE).toBe("C:\\Users\\Ada");
   });
 
   it("is Windows PowerShell, then Git's sh, then cmd", () => {

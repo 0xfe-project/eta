@@ -151,7 +151,7 @@ function settingsOf(args: Args): Partial<BackupSettings> {
 
 export function dataPlugin(deps: DataPluginDeps, applied: () => void) {
   const { dataDir, db, settings, version } = deps;
-  const program = hostProgram();
+  const program = hostProgram({ dataDir });
   return productPlugin(
     "data",
     ({ wire }) => {

@@ -40,6 +40,7 @@ const node = (
   status,
   projectId: "p",
   workspaceMode: "worktree",
+  worktreeBranch: null,
   parentId: null,
   ...extra,
 });
@@ -104,16 +105,11 @@ describe("the graph", () => {
   });
 
   it("derives a base from one dependency in the same project, at the time it is asked", () => {
-    const base = (
-      tasks: GraphTask[],
-      edges: GraphEdge[],
-    ): ReturnType<TaskGraph["derivedBase"]>["kind"] | string => {
+    const base = (tasks: GraphTask[], edges: GraphEdge[]) => {
       const derived = new TaskGraph(tasks, edges).derivedBase("t1");
-      return derived.kind === "branch" ? derived.branch : derived.kind;
+      return derived.kind === "branch" ? derived.task.number : derived.kind;
     };
-    expect(base([node(1), node(2, "in_review")], [edge(1, 2)])).toBe(
-      "eta/task-2",
-    );
+    expect(base([node(1), node(2, "in_review")], [edge(1, 2)])).toBe(2);
     // Done: its branch is usually merged and gone, so the checkout's HEAD.
     expect(base([node(1), node(2, "done")], [edge(1, 2)])).toBe("head");
     // Two dependencies, another project, a task with no worktree: nothing to derive.

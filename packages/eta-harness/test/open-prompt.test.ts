@@ -76,7 +76,8 @@ describe("the default system prompt", () => {
       storage: new MemoryStorage(),
       models: models as never,
       platform: {
-        home: "/home/u",
+        configDir: "/home/u/.eta",
+        personaDirs: ["/home/u/.eta/persona"],
         cwd: "/work/eta",
         configPath: "/home/u/.eta/config.json",
         memoryTarget: "/work/eta/.eta/MEMORY.md",
@@ -160,7 +161,8 @@ describe("the default system prompt", () => {
       storage: new MemoryStorage(),
       models: models as never,
       platform: {
-        home: "/home/u",
+        configDir: "/home/u/.eta",
+        personaDirs: ["/home/u/.eta/persona"],
         cwd: "/work",
         configPath: "/cfg",
         memoryTarget: "/work/.eta/MEMORY.md",
@@ -359,7 +361,8 @@ describe("the default system prompt", () => {
       cwd: root,
       platform: {
         cwd: root,
-        home: root,
+        configDir: join(root, ".eta"),
+        personaDirs: [join(root, ".eta", "persona")],
         memoryTarget: join(root, "MEMORY.md"),
         memoryExists: false,
       },
@@ -654,7 +657,8 @@ describe("project AGENTS.md reference", () => {
       models: models as never,
       cwd,
       platform: {
-        home: root,
+        configDir: join(root, ".eta"),
+        personaDirs: [join(root, ".eta", "persona")],
         cwd,
         configPath: join(root, "config.json"),
         memoryTarget: join(cwd, ".eta", "MEMORY.md"),
@@ -785,7 +789,8 @@ describe("project AGENTS.md reference", () => {
       cwd,
       runner: { delegate },
       platform: {
-        home: root,
+        configDir: join(root, ".eta"),
+        personaDirs: [join(root, ".eta", "persona")],
         cwd,
         configPath: join(root, "config.json"),
         memoryTarget: join(cwd, ".eta", "MEMORY.md"),

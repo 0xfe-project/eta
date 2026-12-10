@@ -5,7 +5,7 @@
  */
 import type { AuthProviderFor } from "@eta/mcp";
 import type { McpTuning } from "../src/product";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { mcpServerKey } from "@eta/daemon";
 import { createOAuthProvider } from "@eta/mcp";
@@ -131,9 +131,8 @@ function endpoint(
 
 async function signedIn() {
   const dataDir = await tempDir();
-  await mkdir(join(dataDir, ".eta"), { recursive: true });
   await writeFile(
-    join(dataDir, ".eta", "mcp.json"),
+    join(dataDir, "mcp.json"),
     JSON.stringify({ mcpServers: { remote: { url: MCP_URL, auth: "oauth" } } }),
   );
   const tokenFile = join(await tempDir("eta-token-"), "token");

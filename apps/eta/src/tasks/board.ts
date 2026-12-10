@@ -148,6 +148,7 @@ export interface TaskRuns {
 
 export interface TaskBoardDeps {
   db: Database;
+  profileId?: string | undefined;
   tasks: TaskStore;
   runs: TaskRunStore;
   cards: TaskCards;
@@ -174,6 +175,7 @@ const graphTaskOf = (task: TaskRecord): GraphTask => ({
   status: task.status,
   projectId: task.projectId,
   workspaceMode: task.workspaceMode,
+  worktreeBranch: task.worktreeBranch,
   parentId: task.parentId,
 });
 
@@ -329,6 +331,15 @@ export class TaskBoard {
     return this.#graphOf(this.#deps.tasks.list());
   }
 
+  /** A task keeps its recorded branch, including when a pre-profile board is adopted. */
+  branchFor(task: Pick<TaskRecord, "number" | "worktreeBranch">): string {
+    if (task.worktreeBranch !== null) return task.worktreeBranch;
+    const { profileId } = this.#deps;
+    return profileId === undefined
+      ? `eta/task-${task.number}`
+      : `eta/${profileId}/task-${task.number}`;
+  }
+
   /**
    * Where a task's worktree starts: the base it was given, or else what its one dependency makes
    * it (`TaskGraph.derivedBase`), worked out now and not when the task was made. `why` says, for
@@ -338,9 +349,10 @@ export class TaskBoard {
     if (task.baseBranch !== null) return { base: task.baseBranch };
     const derived = this.graph().derivedBase(task.id);
     if (derived.kind !== "branch") return { base: null };
+    const base = this.branchFor(derived.task);
     return {
-      base: derived.branch,
-      why: `it starts at ${derived.branch}, the branch of ${nameOf(derived.task)}, the one task it depends on, which is not done`,
+      base,
+      why: `it starts at ${base}, the branch of ${nameOf(derived.task)}, the one task it depends on, which is not done`,
     };
   }
 
@@ -1188,14 +1200,20 @@ export class TaskBoard {
   /* ---------------------------------------------------------------- drafts */
 
   /**
-   * A base a task names, resolved: `#N` is that task's `eta/task-<N>` branch, so one task can
+   * A base a task names, resolved: `#N` is that task's branch on this board, so one task can
    * build on another. A branch or commit is kept as written; an empty base is none at all.
    */
   #baseOf(base: string): string {
     const trimmed = base.trim();
     if (trimmed === "") return "";
     const mentioned = /^#?(\d+)$/.exec(trimmed);
-    if (mentioned !== null) return `eta/task-${mentioned[1]}`;
+    if (mentioned !== null)
+      return this.branchFor(
+        this.find(trimmed) ?? {
+          number: Number(mentioned[1]),
+          worktreeBranch: null,
+        },
+      );
     return trimmed;
   }
 

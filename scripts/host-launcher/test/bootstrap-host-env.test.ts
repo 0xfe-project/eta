@@ -8,7 +8,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -16,17 +16,31 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 /** The repository root, from this file's directory. */
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
-/** A host that records the environment it was started with, then says it is ready. */
-const standInHost = `#!/bin/sh
-case "$*" in
-  *running*) echo null; exit 0 ;;
-esac
-# Written beside the name and moved into place: the test polls for that name, so it must never see
-# a half-written file.
-env > "$HOME/.host-environment"
-mv "$HOME/.host-environment" "$HOME/host-environment.txt"
-echo '{"port":45999}'
-exec sleep 30
+/** Both builds know the default host, but only a selector-aware build can find or start B. */
+const standInHost = String.raw`
+import { appendFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import process from "node:process";
+const home = process.env.HOME;
+const args = process.argv.slice(2);
+appendFileSync(join(home, "calls"), JSON.stringify(args) + "\n");
+const selected = args[0] === "--data-dir";
+if (selected && process.env.LEGACY_HOST) process.exit(2);
+if (selected) args.splice(0, 2);
+if (args[0] === "running") {
+  const port = selected ? 45002 : 45001;
+  console.log(process.env.ALREADY_RUNNING ? JSON.stringify({ address: "http://127.0.0.1:" + port }) : null);
+  process.exit(0);
+}
+const lines = Object.entries(process.env).map(([k, v]) => k + "=" + v).join("\n");
+writeFileSync(join(home, ".host-environment"), lines);
+renameSync(join(home, ".host-environment"), join(home, "host-environment.txt"));
+console.log(JSON.stringify({port: selected ? 45002 : 45001}));
+const parent = process.ppid;
+setInterval(() => {
+  try { process.kill(parent, 0); } catch { process.exit(0); }
+}, 100).unref();
+setTimeout(() => process.exit(0), 30_000);
 `;
 
 const started = (record: string): Map<string, string> =>
@@ -48,40 +62,7 @@ beforeAll(async () => {
   stubDir = await mkdtemp(join(tmpdir(), "eta-bootstrap-stub-"));
   const src = join(stubDir, "stand-in-host.ts");
   stubExe = join(stubDir, "eta-host.exe");
-  await writeFile(
-    src,
-    `import { renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import process from "node:process";
-
-if (process.argv.slice(2).some((arg) => arg.includes("running"))) {
-  console.log("null");
-  process.exit(0);
-}
-
-const home = process.env.HOME ?? "";
-const tmp = join(home, ".host-environment");
-const finalPath = join(home, "host-environment.txt");
-const lines = Object.entries(process.env)
-  .map(([key, value]) => \`\${key}=\${value ?? ""}\`)
-  .join("\\n");
-writeFileSync(tmp, \`\${lines}\\n\`);
-renameSync(tmp, finalPath);
-console.log('{"port":45999}');
-
-const parent = process.ppid;
-const watch = setInterval(() => {
-  try {
-    process.kill(parent, 0);
-  } catch {
-    clearInterval(watch);
-    process.exit(0);
-  }
-}, 100);
-watch.unref();
-setTimeout(() => process.exit(0), 30_000);
-`,
-  );
+  await writeFile(src, standInHost);
   const built = Bun.spawnSync(
     [process.execPath, "build", "--compile", src, "--outfile", stubExe],
     { stdout: "pipe", stderr: "pipe" },
@@ -128,6 +109,8 @@ async function launch({
   home: string;
   environment: () => Promise<Map<string, string> | undefined>;
   account: () => Promise<string>;
+  exited: Promise<number>;
+  calls: () => Promise<string[][]>;
   stop: () => Promise<void>;
 }> {
   const home = await mkdtemp(join(tmpdir(), "eta-bootstrap-"));
@@ -137,7 +120,11 @@ async function launch({
     await copyFile(stubExe!, join(dir, "eta-host.exe"));
   } else {
     const host = join(dir, "eta-host");
-    await writeFile(host, standInHost);
+    await writeFile(`${host}.ts`, standInHost);
+    await writeFile(
+      host,
+      `#!/bin/sh\nexec '${process.execPath.replaceAll("'", "'\\''")}' "$0.ts" "$@"\n`,
+    );
     await chmod(host, 0o755);
   }
   // Kept, not discarded: when the host never records its environment, these say why.
@@ -164,12 +151,19 @@ async function launch({
 
   return {
     home,
+    exited: child.exited,
+    calls: async () =>
+      (await readFile(join(home, "calls"), "utf8"))
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line) as string[]),
     environment: async () => {
       const path = join(home, "host-environment.txt");
       const deadline = Date.now() + 60_000;
       while (Date.now() < deadline) {
         const text = await readFile(path, "utf8").catch(() => undefined);
         if (text !== undefined) return started(text);
+        if (child.exitCode !== null) break;
         await Bun.sleep(50);
       }
       return undefined;
@@ -181,7 +175,7 @@ async function launch({
       return `stdout: ${out.trim() || "(nothing)"}\nstderr: ${err.trim() || "(nothing)"}`;
     },
     stop: async () => {
-      child.kill();
+      if (child.exitCode === null && child.signalCode === null) child.kill();
       await child.exited;
       await removeWithRetry(home);
     },
@@ -189,6 +183,68 @@ async function launch({
 }
 
 describe("the launcher the packaged app runs", () => {
+  const relative = join("Library", "Application Support", "Eta", "Jo's team");
+  const selected = ["--data-dir", resolve(root, relative)];
+  it.each(["running", "stopped"])(
+    "refuses a legacy host while A is %s instead of opening or starting A",
+    async (state) => {
+      const launcher = await launch({
+        names: {
+          ETA_DATA_DIR: relative,
+          LEGACY_HOST: "1",
+          ...(state === "running" ? { ALREADY_RUNNING: "1" } : {}),
+        },
+      });
+      try {
+        expect(await launcher.exited).toBe(1);
+        expect(await launcher.account()).toContain("supports --data-dir");
+        expect(await launcher.calls()).toEqual([
+          [...selected, "running", "--connection"],
+        ]);
+      } finally {
+        await launcher.stop();
+      }
+    },
+  );
+
+  it.each([true, false])(
+    "opens the running host for an explicit selector: %s",
+    async (explicit) => {
+      const launcher = await launch({
+        names: {
+          ALREADY_RUNNING: "1",
+          ...(explicit ? { ETA_DATA_DIR: relative } : { LEGACY_HOST: "1" }),
+        },
+      });
+      try {
+        expect(await launcher.exited).toBe(0);
+        expect(await launcher.account()).toContain(
+          `http://127.0.0.1:${explicit ? "45002" : "45001"}`,
+        );
+        expect(await launcher.calls()).toEqual([
+          [...(explicit ? selected : []), "running", "--connection"],
+        ]);
+      } finally {
+        await launcher.stop();
+      }
+    },
+  );
+
+  it("starts a stopped B with its absolute selector despite changing the host's cwd", async () => {
+    const launcher = await launch({ names: { ETA_DATA_DIR: relative } });
+    try {
+      expect((await launcher.environment())?.get("ETA_DATA_DIR")).toBe(
+        selected[1],
+      );
+      expect(await launcher.calls()).toEqual([
+        [...selected, "running", "--connection"],
+        [...selected, "--host", "127.0.0.1", "--port", "0"],
+      ]);
+    } finally {
+      await launcher.stop();
+    }
+  }, 60_000);
+
   it("starts the host with the user names macOS left out", async () => {
     const launcher = await launch();
     try {

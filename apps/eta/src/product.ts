@@ -379,12 +379,14 @@ const MOUNT_TIMEOUT_MS = 10_000;
 export function createProduct(options: {
   db: Database;
   dataDir: string;
+  /** Stable identity of an owned custom CLI profile. Default and embedded hosts omit it. */
+  profileId?: string | undefined;
   /** The host's log and its runs' timings; whoever opened it closes it. */
   diagnostics: DiagnosticsStore;
   warn: (message: string) => void;
   /** The interface the host listens on, for the address a new machine is told to dial. */
   hostname?: string | undefined;
-  /** The agent's home, where the user's own persona cards are. Defaults to the real one. */
+  /** The user's home for file discovery. Defaults to the real one. */
   home?: string | undefined;
   /** The primary's directories (`@eta/places`); a test hands in one with a home of its own. */
   places?: Places | undefined;
@@ -979,7 +981,6 @@ export function createProduct(options: {
     db,
     key: secretKey,
     dataDir,
-    home: options.home ?? homedir(),
     agents: () => agents.list().map(({ id, name }) => ({ id, name })),
     // Read when a session opens or the settings page asks; the plugins are made just below.
     pluginSources: ({ agentId }) => later.plugins?.mcpSourcesFor(agentId) ?? [],
@@ -1046,7 +1047,7 @@ export function createProduct(options: {
     defaults: async () => (await running?.defaults()) ?? {},
     hooks: () => later.hooks,
     plugins,
-    home: options.home ?? homedir(),
+    dataDir,
     forward: (action, args) => router.forward(action, args),
     warn,
   });
@@ -1061,6 +1062,7 @@ export function createProduct(options: {
   const attachments = new AttachmentStore(db, dataDir);
   const board = new TaskBoard({
     attachments,
+    profileId: options.profileId,
     db,
     tasks: taskRows,
     runs: runRows,
@@ -1360,6 +1362,7 @@ export function createProduct(options: {
     attachments,
     transport,
     dataDir,
+    profileId: options.profileId,
     hooks: runHooks,
     changed: (touched) => changed(touched),
     usage: taskUsage,
@@ -1384,7 +1387,6 @@ export function createProduct(options: {
   const captain = new CaptainService({
     dataDir,
     db,
-    home: options.home ?? homedir(),
     store: captainStore,
     audit: captainAudit,
     agents,

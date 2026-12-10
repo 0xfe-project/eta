@@ -4,7 +4,7 @@
  */
 import type { ServiceStatus } from "@eta/daemon";
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { findRunningHost, localOrigin, recordRunning } from "../src/running";
 import {
@@ -57,6 +57,54 @@ describe("the app's address", () => {
 });
 
 describe("the app as a service", () => {
+  it("finds the desktop service through an equivalent default path, but not a sibling profile", async () => {
+    const home = await tempDir();
+    const app = fakeApp({ program: "test-host", running: true });
+    servers.push(app.server);
+    const root = `${join(home, ".eta")}${sep}.`;
+    const defaultDir =
+      process.platform === "win32"
+        ? root.toUpperCase().replaceAll("\\", "/")
+        : root;
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `
+      import { takeDesktopShell } from ${JSON.stringify(new URL("../src/upgrade/desktop.ts", import.meta.url).href)};
+      import { canManageProgram, findHostService } from ${JSON.stringify(new URL("../src/upgrade/service.ts", import.meta.url).href)};
+      takeDesktopShell();
+      for (const dir of Bun.argv.slice(1))
+        console.log(JSON.stringify([canManageProgram(dir), (await findHostService(dir))?.program ?? null]));
+    `,
+        defaultDir,
+        join(home, ".eta-other"),
+      ],
+      {
+        env: {
+          ...process.env,
+          HOME: home,
+          USERPROFILE: home,
+          [DESKTOP_SERVICE_ENV]: app.shell.url,
+          [DESKTOP_SERVICE_TOKEN_ENV]: app.shell.token,
+        },
+        stdout: "pipe",
+      },
+    );
+    const output = await new Response(child.stdout).text();
+    expect(await child.exited).toBe(0);
+    expect(
+      output
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+    ).toEqual([
+      [true, "test-host"],
+      [false, null],
+    ]);
+    expect(app.asked.map(({ path }) => path)).toEqual(["/service"]);
+  });
+
   it("is nothing outside the app", async () => {
     takeDesktopShell({});
     expect(await desktopService()).toBeUndefined();
