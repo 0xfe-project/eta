@@ -1122,7 +1122,8 @@ function runTools(
       `Post a comment on this task: a progress note or a question for the user. It is on the ` +
       `task's timeline. It does not end your run; finish_task does. ${COMMENT_ROUTING} You are ` +
       `the executor, so a comment without @ wakes nobody; @mention another agent to ask it ` +
-      `something, and its answer comes back to you. ${ARCHIVED_RULE}`,
+      `something in the task's thread. Do not write a bare @Name here expecting to reach the ` +
+      `linked group — use ask_group for that. ${ARCHIVED_RULE}`,
     parameters: Type.Object({
       body: Type.String({ description: "What to say" }),
       ...commentParameters,
@@ -1252,6 +1253,43 @@ function runTools(
     },
   });
 
+  const askGroup = defineTool({
+    name: "ask_group",
+    label: "ask_group",
+    description:
+      "Ask the task's currently linked group a question mid-task (for decisions or questions that " +
+      "need the group's history; execution details stay on the task). Posts in the linked group " +
+      "quoting this task's number, @-mentions only current members of that group (never you), and " +
+      "wakes them there (conversation_info lists them). Refused when the task has no linked group. " +
+      `A task wakes its group at most ${GROUP_WAKE_BUDGET} times until the user writes again; past ` +
+      "that the question is posted but wakes nobody. After asking, you can keep working or call " +
+      'wait_external with { mode: "event", condition: { kind: "reply" }, ... } to release your ' +
+      "slot and wake when someone replies in the group or comments on the task.",
+    parameters: Type.Object({
+      question: Type.String({
+        description: "What you want to ask the linked group",
+      }),
+      mention: Type.Optional(
+        Type.Array(Type.String(), {
+          description:
+            "Members of the task's linked group to @-mention and wake there, by name: only current members, not you",
+        }),
+      ),
+    }),
+    execute(args) {
+      try {
+        return text(
+          runner.askGroup(workingRun().id, {
+            question: args.question,
+            mention: args.mention,
+          }),
+        );
+      } catch (error) {
+        return failure(error);
+      }
+    },
+  });
+
   const none = (): undefined => undefined;
   return [
     toKernelTool(list, none),
@@ -1260,6 +1298,7 @@ function runTools(
     toKernelTool(update, none),
     toKernelTool(subtask, none),
     toKernelTool(comment, none),
+    toKernelTool(askGroup, none),
     toKernelTool(finish, none),
     ...(runner.waits() ? [toKernelTool(wait, none)] : []),
   ] as KernelTool[];
@@ -1292,7 +1331,7 @@ function waitExternalDescription(): string {
     '"handoff": "Fix what failed, or report for review.", "timeoutMs": 7200000, "onTimeout": "wake" }\n\n' +
     "To wait on eta itself, nothing to probe, use an event watch: " +
     '{ "mode": "event", "condition": …, "handoff", "timeoutMs", "onTimeout" } with condition one of ' +
-    '`{ "kind": "reply", "from"?: "user" | "<agent name>" }` (a new comment on this task; from anyone ' +
+    '`{ "kind": "reply", "from"?: "user" | "<agent name>" }` (a new comment on this task — or, right after ask_group, a reply in the linked group or a comment on this task; from anyone ' +
     'but you when `from` is left out), `{ "kind": "task_status", "task": 12, "status": "done" | ' +
     '"in_review" | "blocked" | "ended" }` (another task gets there; a cancelled one always wakes you) ' +
     'or `{ "kind": "subtasks_done" }` (every subtask of this task is done or cancelled). These wake ' +

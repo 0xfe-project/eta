@@ -1,6 +1,7 @@
 import type { DiagnosticsStatus, ProblemGroup } from "@eta/client-contracts";
 import type { ViewStyle } from "nsh";
 import type { Layout } from "../../../components";
+import type { Bundle } from "./bundle-dialog";
 import { Clipboard, signal, View } from "nsh";
 import { ActionItem, ActionMenu, grow, Header } from "../../../components";
 import { ElementPicking } from "../../../components/element-picker";
@@ -19,6 +20,7 @@ import {
   saveWithDialog,
 } from "../../chat/artifacts/system-save";
 import { emptyStyle, SectionHeader } from "../section";
+import { BundleDialog } from "./bundle-dialog";
 import { DataPage } from "./data";
 import { ExportPage } from "./export";
 import { LogsPage, useLogs } from "./logs";
@@ -89,6 +91,7 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
   /** The run whose timeline is open, over whichever list it was opened from. */
   const run = signal<string | undefined>(undefined);
   const clearing = signal(false);
+  const bundling = signal(false);
   const clearBusy = signal(false);
   const clearProblem = signal("");
   /** Counts what was cleared here: the host's newest ids stay as they were. */
@@ -114,13 +117,23 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
       showToast({ title: problemText(error), tone: "red" });
     }
   }
-  async function exportBundle() {
+  /** A host that lets the user pick what goes in asks; an older one makes its one bundle. */
+  function exportBundle() {
+    if (
+      host.can("diagnostics.bundleSessions") &&
+      host.can("diagnostics.bundleSize")
+    )
+      bundling.set(true);
+    else
+      void host
+        .call<Bundle>("diagnostics", "bundle", {})
+        .then(saveBundle, (error: unknown) => {
+          logProblem(error);
+          showToast({ title: problemText(error), tone: "red" });
+        });
+  }
+  async function saveBundle(bundle: Bundle) {
     try {
-      const bundle = await host.call<{ name: string; text: string }>(
-        "diagnostics",
-        "bundle",
-        {},
-      );
       // A desktop asks where, starting in Downloads; elsewhere the share sheet asks.
       if (await hasSaveDialog()) {
         const path = await saveWithDialog(bundle.name, bundle.text, {
@@ -128,6 +141,7 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
           filters: [{ name: "JSON", extensions: ["json"] }],
         });
         if (path === null) return;
+        bundling.set(false);
         showToast({
           title: uiText("diagnosticsBundleSaved"),
           body: path,
@@ -143,6 +157,7 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
         bundle.name,
         "application/json",
       );
+      bundling.set(false);
       const notice = savedNotice(saved);
       if (notice !== undefined)
         showToast({ title: notice.title, body: notice.detail });
@@ -192,11 +207,7 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
           <PanelMenu
             tall={tall()}
             onReport={() => void copyReport()}
-            onBundle={
-              host.can("diagnostics.bundle")
-                ? () => void exportBundle()
-                : undefined
-            }
+            onBundle={host.can("diagnostics.bundle") ? exportBundle : undefined}
           />
         </SectionHeader>
         <Tabs<Tab>
@@ -223,11 +234,7 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
             onOpen={(next) => tab.set(next)}
             onProblem={narrow}
             onRun={(traceId) => run.set(traceId)}
-            onBundle={
-              host.can("diagnostics.bundle")
-                ? () => void exportBundle()
-                : undefined
-            }
+            onBundle={host.can("diagnostics.bundle") ? exportBundle : undefined}
             onReport={() => void copyReport()}
           />
         </If>
@@ -275,6 +282,13 @@ function Diagnostics(props: { layout: Layout; onBack: () => void }) {
       </If>
       {/* Where a bundle being saved shows its transfer. */}
       {files.writer()}
+      <If when={bundling()}>
+        <BundleDialog
+          phone={phone()}
+          onSave={(bundle) => void saveBundle(bundle)}
+          onClose={() => bundling.set(false)}
+        />
+      </If>
       <If when={clearing()}>
         <ConfirmDialog
           title={uiText("diagnosticsClearTitle")}

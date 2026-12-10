@@ -16,6 +16,7 @@ import type {
   PromptImage,
   RunMessageUsage,
   RunOutcome,
+  RuntimeRelease,
   ThinkingLevel,
 } from "@eta/client-contracts";
 import type { BackgroundWait } from "@eta/daemon";
@@ -130,6 +131,18 @@ export interface SessionPlace {
     machine: MachineRecord,
     settings: SessionSettings,
   ) => Promise<void>;
+  /**
+   * Let a session's idle external runtime process go (a Claude Code, a Codex, an ACP agent),
+   * keeping the session: its journal, its id and the runtime's own conversation stay, and the next
+   * `ensure` with it as `existing` resumes the same context. Refused, with the process kept, while
+   * the runtime still runs tasks in the background for the agent, or anything else is under way
+   * (`RuntimeRelease`). A session on eta's own loop has no process: `none`. Rejects when the
+   * session's machine could not be asked.
+   */
+  release: (
+    sessionId: string,
+    machine: MachineRecord,
+  ) => Promise<RuntimeRelease>;
   /** A machine of this place went out of reach, and why: whatever ran there is lost to us. */
   onLost?: (
     listener: (machineId: string, reason: string) => void,
@@ -442,6 +455,13 @@ export class LocalPlace implements SessionPlace {
       await sessions.thinkingLevel(sessionId, settings.thinkingLevel, {
         fallback: true,
       });
+  }
+
+  release(sessionId: string, _machine: MachineRecord): Promise<RuntimeRelease> {
+    const sessions = this.#sessions;
+    if (sessions === undefined)
+      return Promise.reject(new Error("the session host is not running"));
+    return sessions.release(sessionId);
   }
 
   /**

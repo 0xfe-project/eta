@@ -532,6 +532,98 @@ test("the bundle is saved where the user picks, starting in Downloads, and shown
   );
 });
 
+test("a bundle holds what the user picked: nothing that was said unless they tick it, redacted unless they say not", async () => {
+  const saved: unknown[][] = [];
+  const app = await open(FIXTURE, {
+    ...at("picks"),
+    modules: {
+      "nsh-file-dialogs": {
+        "FileDialogs.available": () => true,
+        "FileDialogs.save": (...args: unknown[]) => {
+          saved.push(args);
+          return "/Users/jo/Desktop/eta-diagnostics.json";
+        },
+      },
+    },
+  });
+  await app.press("label:Save…");
+  await app.waitFor("text:Export diagnostics bundle");
+  const size = () => app.texts().find((text) => text.startsWith("About "));
+  await app.waitUntil(() => size() !== undefined);
+  const before = size();
+  await app.press("label:Show sessions");
+  await app.press("label:Fix the login redirect");
+  // The bundle is made again for the new choice.
+  await app.waitUntil(() => size() !== undefined && size() !== before);
+  await app.press("label:Redact credentials in trajectories");
+  await app.waitFor(
+    "text:Keys and tokens in the trajectories go into the file as they are.",
+  );
+  await app.press("label:Save… >> nth=1");
+  await app.waitFor("text:Diagnostics bundle saved");
+  expect(JSON.parse(String(saved[0]![1]))).toMatchObject({
+    parts: ["system", "log", "runs", "database", "crashReports", "sessionIds"],
+    sessions: ["eta-s1"],
+    redactions: ["home"],
+  });
+  expect(app.shows("text:Export diagnostics bundle")).toBe(false);
+});
+
+test("the trajectories row ticks every session in the range from none or some, clears them from all, and drops a session that leaves the range", async () => {
+  const app = await open(FIXTURE, at("picks"));
+  await app.press("label:Save…");
+  await app.waitFor("text:2 sessions · 6.0 KB");
+  expect(app.shows("label:Fix the login redirect")).toBe(false);
+  await app.press("label:Trajectories");
+  await app.waitFor("text:2 of 2 · 6.0 KB");
+  expect(app.accessibility("label:Trajectories")?.checked).toBe("true");
+  await app.press("label:Show sessions");
+  await app.press("label:Rename the settings page");
+  await app.waitFor("text:1 of 2 · 2.0 KB");
+  expect(app.accessibility("label:Trajectories")?.checked).toBe("mixed");
+  await app.press("label:Trajectories");
+  await app.waitFor("text:2 of 2 · 6.0 KB");
+  await app.press("label:Trajectories");
+  await app.waitFor("text:2 sessions · 6.0 KB");
+  expect(app.accessibility("label:Fix the login redirect")?.checked).toBe(
+    "false",
+  );
+  await app.press("label:Trajectories");
+  await app.waitFor("text:2 of 2 · 6.0 KB");
+  await app.press("label:Last 24 hours");
+  await app.waitFor("text:1 of 1 · 2.0 KB");
+  await app.press("label:Last 3 days");
+  await app.waitFor("text:1 of 2 · 2.0 KB");
+});
+
+test("a bundle's preview shows the text that is saved", async () => {
+  const saved: unknown[][] = [];
+  const app = await open(FIXTURE, {
+    ...at("picks"),
+    modules: {
+      "nsh-file-dialogs": {
+        "FileDialogs.available": () => true,
+        "FileDialogs.save": (...args: unknown[]) => {
+          saved.push(args);
+          return "/Users/jo/Desktop/eta-diagnostics.json";
+        },
+      },
+    },
+  });
+  await app.press("label:Save…");
+  await app.waitUntil(() =>
+    app.texts().some((text) => text.startsWith("About ")),
+  );
+  await app.press("label:Preview");
+  await app.waitUntil(() =>
+    app.texts().some((text) => text.includes('"redactions"')),
+  );
+  const shown = app.texts().find((text) => text.includes('"redactions"'));
+  await app.press("label:Save… >> nth=1");
+  await app.waitFor("text:Diagnostics bundle saved");
+  expect(saved[0]![1]).toBe(shown);
+});
+
 test("a save the user cancels says nothing", async () => {
   let asked = 0;
   const app = await open(FIXTURE, {

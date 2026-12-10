@@ -72,13 +72,16 @@ A disconnect or a refused call is ordinary, so neither is a problem; they are th
 `runTracer` is a session hook that listens to the session's own events, on eta's loop and on external runtimes alike. A run is one trace:
 
 ```text
-invoke_agent              gen_ai.agent.id, gen_ai.conversation.id, eta.runtime, eta.run.status, error.type
-├─ chat <model>           gen_ai.provider.name, gen_ai.usage.*, eta.stop_reason; one per attempt
+invoke_agent              gen_ai.agent.id, session.id, eta.runtime, eta.run.status, error.type
+├─ chat <model>           gen_ai.provider.name, gen_ai.usage.*, gen_ai.response.time_to_first_chunk,
+│                         eta.response.output_tokens_per_second, eta.stop_reason; one per attempt
 ├─ execute_tool <tool>    gen_ai.tool.name, gen_ai.tool.call.id, error.type, process.exit.code
 └─ compaction             eta.compaction.reason, eta.compaction.status
 ```
 
-Spans hold names, times, token counts and outcomes; not what was said, what a tool was given or what it answered. A failure is a kind (`unknown_tool`, `exit` with its status, `tool_error`, the model layer's code), never its words. A tool name that is not shaped like one is `unknown`, since the model writes it. A model call is timed from its request, so the wait for the first token counts; an attempt that was interrupted or retried is a failed span of its own.
+Spans hold names, times, token counts and outcomes; not what was said, what a tool was given or what it answered. A failure is a kind (`unknown_tool`, `exit` with its status, `tool_error`, the model layer's code), never its words. A tool name that is not shaped like one is `unknown`, since the model writes it. A model call is timed from its request, so the wait for the first token counts, and `gen_ai.response.time_to_first_chunk` is the seconds until the first frame of its answer (the first `message:update`, which is the first chunk on eta's loop and on external runtimes alike). The output rate is the output tokens over the time from that frame to the end. An attempt that was interrupted or retried is a failed span of its own.
+
+`session.id` is the session's id, which also names its directory under `sessions/`; it is on the run and on every entry about the run, with `gen_ai.agent.id`. Runs written under the attribute's older name, `gen_ai.conversation.id`, are read under either.
 
 A failed run is also an entry (`source: run`) with its trace id, which is how the panel and a collector go from a log line to the run.
 
@@ -121,21 +124,50 @@ The encoding is written here rather than taken from the OpenTelemetry SDK: the S
 
 Target `diagnostics`. Sections: `settings` (export settings, header names) and `status` (newest ids, errors of the last 24 hours, size, export status). Entries are not state: they are read by calls, a page at a time, and the newest ids say when there is something to read.
 
-| action          | does                                                                                                |
-| --------------- | --------------------------------------------------------------------------------------------------- |
-| `logs`          | entries by level, text or fingerprint, newest first                                                 |
-| `problems`      | grouped warnings and errors                                                                         |
-| `runs`, `trace` | finished runs; one run's spans and entries                                                          |
-| `report`        | build, system, failed plugins, how the host came and went, failed runs, the latest warnings as text |
-| `bundle`        | the diagnostics bundle: a JSON file's name and text, see below                                      |
-| `clear`         | delete every entry and span                                                                         |
-| `setExport`     | change the export; `invalid_endpoint: …` for a bad address                                          |
-| `setHeader`     | set or remove one header; `invalid_header: …`                                                       |
-| `testExport`    | send one entry now                                                                                  |
+| action           | does                                                                                                              |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `logs`           | entries by level, text or fingerprint, newest first                                                               |
+| `problems`       | grouped warnings and errors                                                                                       |
+| `runs`, `trace`  | finished runs; one run's spans and entries                                                                        |
+| `report`         | build, system, failed plugins, how the host came and went, failed runs, the latest warnings as text               |
+| `bundle`         | the diagnostics bundle: a JSON file's name and text, of `parts` since `since`, see below                          |
+| `bundleSessions` | the sessions that ran since `since`, with the size of their trajectory, to pick from                              |
+| `bundleSize`     | the byte size of the bundle `bundle` makes of the same arguments; the export dialog shows it while the user picks |
+| `clear`          | delete every entry and span                                                                                       |
+| `setExport`      | change the export; `invalid_endpoint: …` for a bad address                                                        |
+| `setHeader`      | set or remove one header; `invalid_header: …`                                                                     |
+| `testExport`     | send one entry now                                                                                                |
 
 ## Bundle
 
-`diagnostics.bundle`, and `eta-host diagnose --bundle [file]` with or without a host running (`bundle.ts`), make one JSON file for the user to send where they choose (the section's menu saves it to Downloads): the build and the system, the report, the log's newest 2,000 entries, failed runs, the database's migrations and last check, the backups and reset archives, the space each entry of the data directory takes, the names of the model services and, on macOS, the host's crash reports of the last 14 days. Not the database, conversations, files, `config.json`'s values, keys or tokens; the home directory is written `~`.
+What a bundle holds and takes out, for the people who send one: [Logs & debugging](../logs-and-debugging.md).
+
+`diagnostics.bundle`, and `eta-host diagnose --bundle [file]` with or without a host running (`bundle.ts`), make one JSON file for the user to send where they choose. The user picks what goes in, from the section's export dialog or with `--parts`, `--days` and `--session`, and which redactions to make; the choice is checked once, by `bundleChoiceOf`.
+
+| part           | holds                                                                                                   | picked unless the user says otherwise |
+| -------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `system`       | the build, the system, the names of the model services                                                  | yes                                   |
+| `log`          | the report and the log's newest 2,000 entries of the time range                                         | yes                                   |
+| `runs`         | the newest 100 runs of the time range, each with its spans: times, tokens, cache use, first chunk, rate | yes                                   |
+| `database`     | the database's migrations and last check, the backups and reset archives, the data directory's space    | yes                                   |
+| `crashReports` | on macOS, the host's crash reports of the time range, 5 at most                                         | yes                                   |
+| `sessionIds`   | the session ids on runs and entries; without them every id is `[session]`, in text as well              | yes                                   |
+| `titles`       | the sessions' titles, which can be a conversation's first words                                         | no                                    |
+
+The time range is the last 3 days unless chosen. A trajectory is what was said: a chosen session's `journal.jsonl`, an entry a line. All trajectories take 8 MiB at most, counted in the bytes of each kept line; the newest lines of each are kept, and `cut` says how many older ones are not. Never in a bundle: the database, files other than the chosen journals, or `config.json`'s values.
+
+Two redactions are made unless the user turns them off (`redactions`, or `--keep-credentials` and `--keep-home`):
+
+| redaction     | what it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `credentials` | every string in a trajectory is scrubbed as the log is, and a string in a field whose name ends in `api_key`, `access_key` or `private_key` (`_`, `-` or nothing before `key`), `password`, `passwd`, `secret`, `token`, `authorization` or `cookie` is `[redacted]` whole; with no host running the CLI reads the same secrets itself (the sealed credentials, the model services' keys, the plugins' saved secrets, the access token), all but a plugin setting marked secret only in its manifest and what a running host hands out |
+| `home`        | the home directory is written `~` in every string but the bundle's head                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+
+The log has no such choice: it is scrubbed when it is written, and only the scrubbed text is kept.
+
+A trajectory is read from the end of its journal: the bytes that fit, and a count of the newlines before them. The secrets are read once per bundle. On the host, each piece of a bundle (`system`, `log`, `runs`, `database`, `crashReports`, the trajectories) is kept for a minute in `BundlePieces`, keyed by the time range, the options that change it and, for trajectories, each journal's size and modification time; the data directory's space is measured at most once a minute. A choice changed in the export dialog makes only the pieces it changes. The command line keeps nothing.
+
+With no host running the CLI opens the database read-only, and read-write only when its `-shm` is gone (a copied or restored data directory), which read-only cannot open. A database that does not read is said on stderr and in the bundle's `database.error`; the model services' keys and the shapes of credentials are still taken out.
 
 ## Not covered
 

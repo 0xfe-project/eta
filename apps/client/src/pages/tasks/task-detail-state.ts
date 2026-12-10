@@ -373,6 +373,11 @@ export function createTaskDetailState(props: {
       });
     });
   }
+  function cancelWatch() {
+    void mutate(async () => {
+      await host.call("tasks", "cancelWatch", { taskId: props.id });
+    });
+  }
   return {
     id: props.id,
     activity,
@@ -415,6 +420,7 @@ export function createTaskDetailState(props: {
     submitReview,
     resolveBlock,
     stop,
+    cancelWatch,
     updateFeedback,
   };
 }

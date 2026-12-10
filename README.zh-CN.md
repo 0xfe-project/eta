@@ -236,6 +236,7 @@ eta-host upgrade
 
 - [安装指南（Agent 可执行手册）](INSTALL.md) — 面向 AI Agent 的全平台自动化安装手册（macOS、Windows、Linux、Docker 与移动端）
 - [自托管指南](docs/self-hosting.md) — 启动参数、Token 门禁、反向代理、`eta-daemon` 与版本升级
+- [日志与调试](docs/logs-and-debugging.md) — 日志、运行时间线、诊断包及其去除内容的确切规则、OpenTelemetry 导出
 - [架构总览](docs/architecture/overview.md) — 进程模型、管道协议、数据目录与插件分层
 - [开发指南](docs/development.md) — 仓库结构、Bun / Node 24 环境配置、源码启动与 CI 校验
 - [发布流程](docs/release.md) — 版本打包流水线、校验和、OTA 清单与跨版本升级测试

@@ -733,6 +733,8 @@ export class DaemonNode {
         const { managed } = await this.#service().open(session);
         return { seq: lastSeq(managed) };
       },
+      // Never opens the session: one that is not open has no process to let go.
+      release: ({ session }) => this.#service().release(session),
     };
     return (Object.keys(handlers) as (keyof MachineActionArgs)[]).map(
       (action) =>

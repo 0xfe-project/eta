@@ -2,6 +2,7 @@ import type {
   CompactResult,
   PromptImage,
   PromptInput,
+  RuntimeRelease,
   SessionArgs,
   SessionImage,
   SidebarSession,
@@ -326,6 +327,15 @@ export class SessionsService extends Service implements SessionsApi {
         reason: "this session's runtime runs no background tasks",
       };
     return await managed.stopTask(taskId);
+  }
+
+  /**
+   * Let the session's idle runtime process go, keeping the session open: the next run resumes the
+   * runtime's conversation (`SessionManager.releaseRuntime`). A session that is not open has no
+   * process to let go, and is not opened for this.
+   */
+  release(id: string): Promise<RuntimeRelease> {
+    return this.manager.releaseRuntime(id);
   }
 
   /**

@@ -118,6 +118,61 @@ export interface TaskActor {
   agentId: string | null;
 }
 
+/**
+ * What a `declarative`, `esm`, or `event` watch ran as.
+ */
+export type TaskWatchMode = "declarative" | "esm" | "event";
+
+/** Where a watch stands: waiting (`active`) or one of its endings. */
+export type TaskWatchStatus =
+  | "active"
+  | "woken"
+  | "timed_out"
+  | "failed"
+  | "cancelled";
+
+/** One state transition recorded by a watch. */
+export interface TaskWatchTransitionView {
+  from: string;
+  to: string;
+  label: string | null;
+  at: number;
+}
+
+/** One binding call (`Effect`) observed during the latest watch check. */
+export interface TaskWatchEffectView {
+  name: string;
+  status: "ok" | "failed" | "blocked" | "aborted";
+  ms: number;
+  detail: string;
+}
+
+/** Brief view of an active external wait (`wait_external`), carried on a board card. */
+export interface TaskWatchSummaryView {
+  id: string;
+  summary: string;
+  currentState: string;
+  phaseLabel: string | null;
+  nextCheckAt: number;
+  expiresAt: number;
+  consecutiveFailures: number;
+  lastError: string | null;
+}
+
+/** Full view of an external wait (`wait_external`), carried on a task's detail. */
+export interface TaskWatchDetailView extends TaskWatchSummaryView {
+  mode: TaskWatchMode;
+  status: TaskWatchStatus;
+  handoff: string;
+  history: TaskWatchTransitionView[];
+  lastEffects: TaskWatchEffectView[];
+  /** Brief summary of what the latest probe saw, if any. */
+  lastProbeSummary: string | null;
+  createdAt: number;
+  updatedAt: number;
+  finishedAt: number | null;
+}
+
 /** A task as the board lists it. */
 export interface BoardTaskView {
   id: string;
@@ -160,6 +215,11 @@ export interface BoardTaskView {
    * Run state, beside the status and not instead of it. Absent with none, and from older hosts.
    */
   pending?: RunPendingView;
+  /**
+   * The active external wait (`wait_external`) this task is parked on, if any.
+   * Run state, beside the status and not instead of it. Absent with none, and from older hosts.
+   */
+  activeWatch?: TaskWatchSummaryView;
   /**
    * The tasks it waits for: its first run (and a rerun) starts only once every one is resolved.
    * Absent from a host older than dependencies, which is none.
@@ -331,6 +391,11 @@ export interface BoardTaskDetail extends BoardTaskView {
   children?: TaskRefView[];
   /** Its parent, the parent's parent and so on, the top first: a breadcrumb. */
   ancestors?: TaskRefView[];
+  /**
+   * The active (or latest) external wait (`wait_external`) detail for this task, if any.
+   * Absent when the task has no watch, and from older hosts.
+   */
+  watchDetail?: TaskWatchDetailView;
 }
 
 /**
@@ -781,6 +846,7 @@ export const TASK_ACTIONS = [
   "attach",
   "unattach",
   "attachment",
+  "cancelWatch",
 ] as const;
 export type TaskAction = (typeof TASK_ACTIONS)[number];
 
@@ -1039,6 +1105,8 @@ export interface TaskArgs {
   unattach: { taskId: string; attachmentId: string };
   /** Reads a picture a comment of the task carried, to show it on the timeline. */
   attachment: { taskId: string; attachmentId: string };
+  /** Cancel the task's active external wait (`wait_external`) and wake the executor. */
+  cancelWatch: { taskId: string };
 }
 export interface TaskResults {
   create: { tasks: BoardTaskDetail[] };
@@ -1069,6 +1137,7 @@ export interface TaskResults {
   attach: { attachment: AttachmentView | null };
   unattach: { removed: boolean };
   attachment: { contentType: string; data: string };
+  cancelWatch: { task: BoardTaskDetail };
 }
 export type TaskCall = {
   [A in TaskAction]: Omit<CallFrame, "target" | "action" | "args"> & {

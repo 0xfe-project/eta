@@ -242,7 +242,9 @@ export function RunTimeline(props: {
     root()
       ? runTitle(
           host.agent(attribute("gen_ai.agent.id"))?.name,
-          attribute("gen_ai.conversation.id") ?? props.traceId,
+          attribute("session.id") ??
+            attribute("gen_ai.conversation.id") ??
+            props.traceId,
           attribute("eta.session.title"),
         )
       : uiText("diagnosticsRun");

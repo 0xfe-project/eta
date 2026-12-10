@@ -1,4 +1,4 @@
-import type { RuntimeCompaction } from "@eta/client-contracts";
+import type { RuntimeCompaction, RuntimeRelease } from "@eta/client-contracts";
 import type {
   CompactionSummarizer,
   KernelModels,
@@ -1173,6 +1173,28 @@ export class SessionManager {
     });
     await this.sweeping;
     return released;
+  }
+
+  /**
+   * Let one session's runtime process go now, whatever the idle policy says (a task's run parked
+   * on an external wait, #1285): the session stays open, its journal and its id stay, and its next
+   * run resumes the runtime's conversation. Never while the runtime still runs tasks in the
+   * background for the agent: they live in its process and would die with it. The runtime itself
+   * keeps the process while anything else is under way (`SessionRuntime.release`).
+   */
+  async releaseRuntime(id: string): Promise<RuntimeRelease> {
+    const runtime = this.runtimeOf.get(id);
+    if (runtime?.release === undefined) return { kind: "none" };
+    if (runtime.residency?.().resident === false) return { kind: "none" };
+    const pending = runtime.background?.() ?? 0;
+    if (pending > 0) return { kind: "background", pending };
+    const letGo = await runtime.release().catch((error: unknown) => {
+      this.warn(
+        `[eta-server] could not release the runtime of ${id}: ${String(error)}`,
+      );
+      return false;
+    });
+    return letGo ? { kind: "released" } : { kind: "kept" };
   }
 
   private async disposeSession(managed: ManagedSession): Promise<void> {

@@ -430,15 +430,20 @@ export function checkEventWatch(
     case "reply": {
       const since = condition.since ?? where.createdAt;
       const executor = reader.executor(where.taskId);
-      const replies =
+      const taskReplies = reader
+        .activity(where.taskId)
+        .filter((entry) => entry.createdAt >= since)
+        .map((entry) => replyOfComment(entry, reader.agentName))
+        .filter((reply) => reply !== undefined);
+      const groupReplies =
         condition.group === null
-          ? reader
-              .activity(where.taskId)
-              .filter((entry) => entry.createdAt >= since)
-              .map((entry) => replyOfComment(entry, reader.agentName))
-              .filter((reply) => reply !== undefined)
+          ? []
           : (reader.groupReplies?.(condition.group.conversationId, since) ??
             []);
+      const replies =
+        condition.group === null
+          ? taskReplies
+          : [...taskReplies, ...groupReplies].sort((a, b) => a.at - b.at);
       const met = replies.filter((reply) =>
         replyMatches(condition, reply, executor),
       );

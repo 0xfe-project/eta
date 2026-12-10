@@ -45,7 +45,7 @@ import { relativeTime, useHost } from "../../services/host";
 import { openCommentFiles } from "./comment-files";
 import { useCommentRoute } from "./comment-route";
 import { ActorName } from "./creator";
-import { taskMoment } from "./facts";
+import { activeExternalWait, externalWaitPhase, taskMoment } from "./facts";
 import { confirmRerun } from "./run-confirm";
 import { activeTaskRun, latestExecutorRun } from "./run-log";
 import { statusName, TaskGlyph } from "./status";
@@ -520,6 +520,9 @@ export function TaskFields(detail: {
 
 /** Where the task's latest run stands, in a word or two: its executor's, not a mentioned agent's answer. */
 export function taskRunText(item: BoardTaskDetail) {
+  const extWait = activeExternalWait(item);
+  if (extWait)
+    return uiText("taskExternalWait", { phase: externalWaitPhase(extWait) });
   const last = latestExecutorRun(item);
   if (!last) return uiText("taskNeverRun");
   if (last.status === "queued") return uiText("taskRunQueued");
