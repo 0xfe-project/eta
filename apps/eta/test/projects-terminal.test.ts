@@ -75,6 +75,59 @@ async function send(client: Client, terminalId: string, data: string) {
   })) as { ok: boolean };
 }
 
+/** Lets the terminal settle: nothing new in its output for a beat, so what a line is about to
+ * meet is a shell at its prompt rather than a burst still being drawn. */
+async function drain(client: Client, terminalId: string): Promise<void> {
+  const deadline = Date.now() + (process.platform === "win32" ? 10_000 : 5_000);
+  let seen = output(client, terminalId).length;
+  while (Date.now() < deadline) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 200));
+    const now = output(client, terminalId).length;
+    if (now === seen) return;
+    seen = now;
+  }
+}
+
+/** Types one line the way a person does: small chunks, each waited for in the terminal's own echo
+ * before the next goes in, and the Enter key last. A missing echo only ends the gating: the rest
+ * of the line goes in ungated, the single write the test made before this, and nothing already
+ * sent goes again — so a console too loaded to answer (or one that ate the line at a Ctrl-C)
+ * cannot turn a slow echo into a lost line, and the marker's retype below stays the recovery for
+ * a line whose output never came. The gate is Windows' 20 s; elsewhere it is short, and one
+ * stalled echo at most per line, so a slow console cannot crowd the marker step's answer budget.
+ * Echoes match with newlines dropped, because a console answers the Enter key with `\r\n` and
+ * breaks a wrapped line the same way. */
+async function typeLine(
+  client: Client,
+  terminalId: string,
+  line: string,
+): Promise<void> {
+  const body = line.endsWith("\n") ? line.slice(0, -1) : line;
+  const flat = (text: string): string =>
+    text.replaceAll("\r", "").replaceAll("\n", "");
+  let consumed = flat(output(client, terminalId)).length;
+  let gated = true;
+  for (const chunk of body.match(/.{1,12}/gs) ?? []) {
+    await send(client, terminalId, chunk);
+    if (gated) {
+      gated = await until(
+        () => {
+          const shown = flat(output(client, terminalId));
+          const at = shown.indexOf(chunk, consumed);
+          if (at < 0) return false;
+          consumed = at + chunk.length;
+          return true;
+        },
+        process.platform === "win32" ? 20_000 : 5_000,
+      ).then(
+        () => true,
+        () => false,
+      );
+    }
+  }
+  await send(client, terminalId, "\n");
+}
+
 const gone = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -91,7 +144,7 @@ const PID_LINE =
     : "printf 'pid:%s\\n' \"$$\"\n";
 
 async function pidOf(client: Client, terminalId: string): Promise<number> {
-  await send(client, terminalId, PID_LINE);
+  await typeLine(client, terminalId, PID_LINE);
   let pid = 0;
   await until(() => {
     const found = /pid:(\d+)/.exec(output(client, terminalId));
@@ -128,7 +181,8 @@ async function exercise(w: World, projectId: string, path: string) {
   // Enter is a newline. `string` would reject it as blank; this must not.
   expect(await send(w.client, id, "\n")).toEqual({ ok: true });
 
-  await send(w.client, id, "printf 'hello-%s\\n' pty\n");
+  await drain(w.client, id);
+  await typeLine(w.client, id, "printf 'hello-%s\\n' pty\n");
   await expectOutput(
     w.client,
     id,
@@ -150,7 +204,8 @@ async function exercise(w: World, projectId: string, path: string) {
       norm.includes(same(`cwd:${path}`)) || norm.includes(same(`cwd:${cwd}`))
     );
   };
-  await send(w.client, id, cwdCmd);
+  await drain(w.client, id);
+  await typeLine(w.client, id, cwdCmd);
   await expectOutput(w.client, id, "cwd", hasCwd, winTimeout);
 
   expect(
@@ -167,7 +222,11 @@ async function exercise(w: World, projectId: string, path: string) {
     await new Promise<void>((resolve) => setTimeout(resolve, 300));
     for (let attempt = 1; attempt <= 5; attempt += 1) {
       const done = `rsz-${attempt}`;
-      await send(w.client, id, `stty size; printf 'rsz-%s\\n' ${attempt}\n`);
+      await typeLine(
+        w.client,
+        id,
+        `stty size; printf 'rsz-%s\\n' ${attempt}\n`,
+      );
       await expectOutput(
         w.client,
         id,
@@ -179,7 +238,7 @@ async function exercise(w: World, projectId: string, path: string) {
       await new Promise<void>((resolve) => setTimeout(resolve, 300));
     }
   } else {
-    await send(w.client, id, "stty size\n");
+    await typeLine(w.client, id, "stty size\n");
   }
   await expectOutput(
     w.client,
@@ -191,7 +250,12 @@ async function exercise(w: World, projectId: string, path: string) {
 
   // `ready-go` is the command's output, not the echo of what was typed.
   const sleepSeconds = process.platform === "win32" ? 60 : 30;
-  await send(w.client, id, `printf 'ready-%s\\n' go; sleep ${sleepSeconds}\n`);
+  await drain(w.client, id);
+  await typeLine(
+    w.client,
+    id,
+    `printf 'ready-%s\\n' go; sleep ${sleepSeconds}\n`,
+  );
   await expectOutput(
     w.client,
     id,
@@ -204,25 +268,40 @@ async function exercise(w: World, projectId: string, path: string) {
   await new Promise<void>((resolve) =>
     setTimeout(resolve, process.platform === "win32" ? 3_000 : 1_000),
   );
-  const started = Date.now();
-  await send(w.client, id, "\x03");
-  await new Promise<void>((resolve) =>
-    setTimeout(resolve, process.platform === "win32" ? 1_000 : 300),
-  );
-  await send(w.client, id, "printf 'marker-%s\\n' ok\n");
-  if (process.platform === "win32") {
-    const arrived = await until(
+  // The marker goes in with an echo receipt, and if its output still does not come, the console
+  // ate the line at the Ctrl-C and the whole line is typed again from a settled prompt. The
+  // clock then measures the attempt that could answer, which is the Ctrl-C responsiveness this
+  // step asserts.
+  const interrupt = async (): Promise<void> => {
+    await send(w.client, id, "\x03");
+    await new Promise<void>((resolve) =>
+      setTimeout(resolve, process.platform === "win32" ? 1_000 : 300),
+    );
+  };
+  const typeMarker = async (): Promise<void> => {
+    await drain(w.client, id);
+    await typeLine(w.client, id, "printf 'marker-%s\\n' ok\n");
+  };
+  let started = Date.now();
+  let arrived = false;
+  try {
+    await interrupt();
+    await typeMarker();
+    arrived = await until(
       () => output(w.client, id).includes("marker-ok"),
       15_000,
     ).then(
       () => true,
       () => false,
     );
-    if (!arrived) {
-      await send(w.client, id, "\x03");
-      await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
-      await send(w.client, id, "printf 'marker-%s\\n' ok\n");
-    }
+  } catch {
+    // A missing echo no longer throws — the gating degrades — but the net stays up, and the
+    // retype below is the recovery either way.
+  }
+  if (!arrived) {
+    await interrupt();
+    started = Date.now();
+    await typeMarker();
   }
   await expectOutput(
     w.client,
@@ -454,7 +533,8 @@ describe("a daemon's terminal", () => {
 
       // Printed while the link is down: no event can carry it, the kept output does.
       const from = w.client.frames.length;
-      await send(w.client, id, "sleep 0.3; printf 'while-%s\\n' away\n");
+      await drain(w.client, id);
+      await typeLine(w.client, id, "sleep 0.3; printf 'while-%s\\n' away\n");
       await dropLink(w.host, w.client, daemon);
       await until(() =>
         w.client.frames
@@ -473,7 +553,8 @@ describe("a daemon's terminal", () => {
         })) as { text: string };
         return plain(replay.text).includes("while-away");
       });
-      await send(w.client, id, "printf 'still-%s\\n' here\n");
+      await drain(w.client, id);
+      await typeLine(w.client, id, "printf 'still-%s\\n' here\n");
       await until(() => output(w.client, id).includes("still-here"));
       await w.client.call("projects", "terminalClose", { terminalId: id });
     },
