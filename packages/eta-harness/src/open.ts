@@ -50,7 +50,13 @@ import type { GoalEntry } from "@eta/core/session";
 import type { StorageService } from "@eta/core/storage";
 import type { TSchema } from "typebox";
 import type { EsmSession } from "./esm";
-import type { MemoryExtractionOutcome, MemoryFile, MemoryFs } from "./memory";
+import type {
+  MemoryExtractionOutcome,
+  MemoryFile,
+  MemoryFs,
+  MemorySessionKind,
+  MemorySnapshot,
+} from "./memory";
 import type {
   EtaPromptSection,
   EtaPromptState,
@@ -79,7 +85,13 @@ import {
   SESSION_CONFIG,
   TASKS_STATE,
 } from "./journaling";
-import { extractMemoryAtRunEnd, MemoryCache } from "./memory";
+import {
+  buildMemorySnapshot,
+  diffMemorySnapshots,
+  extractMemoryAtRunEnd,
+  MemoryCache,
+} from "./memory";
+import { MemoryStore } from "./memory-store";
 import { MetricsService } from "./metrics";
 import { agentsFileOf } from "./project";
 import {
@@ -98,6 +110,7 @@ import { convertToLlm } from "./prompts/summaries";
 import { RunPump } from "./pump";
 import { TaskReminderService } from "./reminder";
 import { MODEL_STATE, sessionStateKV } from "./state";
+import { createMemoryTools } from "./tools/memory";
 import { createStepTools } from "./tools/tasks";
 import { toKernelTool } from "./tools/tool";
 import { describeRepair, repairTranscript } from "./transcript-repair";
@@ -214,6 +227,14 @@ export interface SessionMemoryOptions {
   cwd: string;
   /** The agent's home, for the `~/.eta` label. Optional. */
   home?: string | undefined;
+  /** Optional path to the agent-private `MEMORY.md` (follows the agent across projects). */
+  agentMemoryPath?: string | undefined;
+  /** Author label attached to notes written by this session (e.g. agent name). */
+  author?: string | undefined;
+  /** Session kind used to enforce write-time provenance gates. */
+  sessionKind?: MemorySessionKind | undefined;
+  /** Soft-archive extraction removals into `memory/_archive/` (default true). */
+  softArchive?: boolean | undefined;
   /**
    * The one-shot call the extraction makes. Without it memory is read and never
    * written — a session without a model that may spend tokens on notes.
@@ -425,6 +446,55 @@ export async function openSession(
           mcp: options.esm.mcp,
         });
 
+  // Memory caches and stores initialized ahead of tool registration so memory
+  // tools share the exact backing paths and frozen snapshot state.
+  const memory =
+    options.memory === undefined
+      ? undefined
+      : new MemoryCache(
+          options.memory.fs,
+          options.memory.home ?? "",
+          "project",
+        );
+  const initialProjectMemory =
+    memory === undefined ? undefined : await memory.load(options.memory!.cwd);
+  const memoryTarget: MemoryFile | undefined = initialProjectMemory?.target;
+
+  const agentMemoryCache =
+    options.memory?.agentMemoryPath === undefined
+      ? undefined
+      : new MemoryCache(options.memory.fs, options.memory.home ?? "", "agent");
+  const initialAgentMemory =
+    agentMemoryCache === undefined
+      ? undefined
+      : await agentMemoryCache.loadFile(options.memory!.agentMemoryPath!);
+  const agentMemoryTarget: MemoryFile | undefined = initialAgentMemory?.target;
+
+  const projectMemoryStore =
+    options.memory === undefined || memoryTarget === undefined
+      ? undefined
+      : new MemoryStore({
+          fs: options.memory.fs,
+          mainPath: memoryTarget.path,
+          label: memoryTarget.label,
+          scope: "project",
+        });
+  const agentMemoryStore =
+    options.memory === undefined || agentMemoryTarget === undefined
+      ? undefined
+      : new MemoryStore({
+          fs: options.memory.fs,
+          mainPath: agentMemoryTarget.path,
+          label: agentMemoryTarget.label,
+          scope: "agent",
+        });
+
+  let frozenSnapshot: MemorySnapshot | undefined =
+    memory === undefined
+      ? undefined
+      : buildMemorySnapshot(initialProjectMemory, initialAgentMemory);
+  let lastObservedSnapshot: MemorySnapshot | undefined = frozenSnapshot;
+
   const installedTools: HarnessTool<unknown, TSchema, unknown>[] = [
     ...(esm?.tools ?? []),
     ...(createStepTools(kernel.tasks) as HarnessTool<
@@ -432,6 +502,13 @@ export async function openSession(
       TSchema,
       unknown
     >[]),
+    ...(projectMemoryStore === undefined
+      ? []
+      : createMemoryTools({
+          project: projectMemoryStore,
+          agent: agentMemoryStore,
+          author: options.memory?.author,
+        })),
     ...(ask === undefined
       ? []
       : [
@@ -729,6 +806,29 @@ export async function openSession(
     ...(options.runner?.systemPrompt === undefined
       ? {
           systemPrompt: async () => {
+            // Sync any mid-session memory changes as an append-only user message
+            // so the frozen system-prompt prefix stays byte-identical for caching.
+            if (memory !== undefined && lastObservedSnapshot !== undefined) {
+              const latestProject = await memory.load(options.memory!.cwd);
+              const latestAgent =
+                agentMemoryCache === undefined
+                  ? undefined
+                  : await agentMemoryCache.loadFile(
+                      options.memory!.agentMemoryPath!,
+                    );
+              const latest = buildMemorySnapshot(latestProject, latestAgent);
+              const delta = diffMemorySnapshots(lastObservedSnapshot, latest);
+              if (delta !== undefined) {
+                lastObservedSnapshot = latest;
+                runner.adoptTranscript([
+                  {
+                    role: "user",
+                    content: [{ type: "text", text: delta }],
+                    timestamp: Date.now(),
+                  },
+                ]);
+              }
+            }
             // eslint-disable-next-line ts/no-use-before-define -- only read when a prompt is composed, after the assembly below
             const { state } = await refreshPrompt();
             // eslint-disable-next-line ts/no-use-before-define -- only read when a prompt is composed, after the assembly below
@@ -737,18 +837,6 @@ export async function openSession(
         }
       : {}),
   });
-
-  // Memory: one cache per session, so the block is re-read when a file changes and
-  // the extraction writes exactly where the block reads. The cache is the only
-  // reader — a note written a moment ago has to be in the next prompt.
-  const memory =
-    options.memory === undefined
-      ? undefined
-      : new MemoryCache(options.memory.fs, options.memory.home ?? "");
-  const memoryTarget: MemoryFile | undefined =
-    options.memory === undefined
-      ? undefined
-      : (await memory!.load(options.memory.cwd)).target;
 
   // The prompt: composed per request so the adaptive blocks are current, in the
   // order a provider cache wants (stable first). A caller's own runner prompt
@@ -810,7 +898,7 @@ export async function openSession(
     const memoryBlock =
       memory === undefined
         ? await options.memorySource?.()
-        : (await memory.load(options.memory!.cwd)).text;
+        : frozenSnapshot?.text;
     // What the view shows the Context panel: the last blocks a generation used, and
     // the size of what memory said. Both are reads of what already happened, so the
     // frame never waits on I/O.
@@ -833,7 +921,10 @@ export async function openSession(
       ...(platformText.length === 0 ? {} : { platform: platformText }),
       ...(memoryBlock === undefined || memoryBlock.length === 0
         ? {}
-        : { memory: memoryBlock }),
+        : {
+            memory: memoryBlock,
+            ...(memory !== undefined ? { memoryFrozen: true } : {}),
+          }),
     };
   };
   // One refresh, two consumers: the runner composes its system prompt from the state
@@ -874,6 +965,16 @@ export async function openSession(
             {
               fs: memoryOptions.fs,
               target: memoryTarget,
+              ...(agentMemoryTarget === undefined
+                ? {}
+                : { agentTarget: agentMemoryTarget }),
+              ...(memoryOptions.author === undefined
+                ? {}
+                : { author: memoryOptions.author }),
+              ...(memoryOptions.sessionKind === undefined
+                ? {}
+                : { sessionKind: memoryOptions.sessionKind }),
+              softArchive: memoryOptions.softArchive ?? true,
               call: memoryOptions.call!,
               ...(memoryOptions.minTranscriptChars === undefined
                 ? {}
@@ -1025,12 +1126,30 @@ export async function openSession(
     void refreshPrompt();
   });
   // Compaction replaces old tool results with a summary, so mark steps dirty if
-  // tasks exist so the next tool batch carries the live `<current_steps>` forward.
+  // tasks exist and rebuild the frozen memory snapshot (cache is rebuilt anyway).
   const stopCompactionStepSync = kernelOn(kernel.ctx)(
     "compaction:end",
     (event) => {
-      if (event.status === "completed" && kernel.tasks.list().length > 0) {
+      if (event.status !== "completed") return;
+      if (kernel.tasks.list().length > 0) {
         stepsDirty = true;
+      }
+      if (memory !== undefined) {
+        void (async () => {
+          const refreshedProject = await memory.load(options.memory!.cwd);
+          const refreshedAgent =
+            agentMemoryCache === undefined
+              ? undefined
+              : await agentMemoryCache.loadFile(
+                  options.memory!.agentMemoryPath!,
+                );
+          frozenSnapshot = buildMemorySnapshot(
+            refreshedProject,
+            refreshedAgent,
+          );
+          lastObservedSnapshot = frozenSnapshot;
+          await refreshPrompt();
+        })();
       }
     },
   );

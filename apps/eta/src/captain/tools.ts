@@ -20,6 +20,7 @@ import type { TaskRecord, TaskStore } from "../tasks/store";
 import type { CaptainMemory } from "./memory";
 import type { CaptainService } from "./service";
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
   AGENT_RUNTIMES,
   isAgentRuntime,
@@ -29,8 +30,18 @@ import {
   TASK_STATUSES,
   TASK_WORKSPACE_MODES,
 } from "@eta/client-contracts";
-import { defineTool, text, toKernelTool, toolError } from "@eta/harness";
+import {
+  consolidateMemory,
+  defineTool,
+  memoryFileLabel,
+  MemoryStore,
+  nodeMemoryFs,
+  text,
+  toKernelTool,
+  toolError,
+} from "@eta/harness";
 import { Type } from "typebox";
+import { agentHome } from "../agents/store";
 import { interactionId } from "../inbox/store";
 import { heldIn } from "../session-owner";
 import { ARCHIVED_RULE, archivedNote } from "../tasks/archived";
@@ -1215,6 +1226,79 @@ export function captainSessionTools(
       },
     });
 
+    const consolidateMemoryTool = defineTool({
+      name: "consolidate_memory",
+      description:
+        "Consolidate an overflowing project or agent MEMORY.md into layered memory/topics/*.md and memory/journal/*.md files while keeping ## pinned intact and rebuilding ## index.",
+      parameters: Type.Object({
+        projectId: Type.Optional(
+          Type.String({
+            description:
+              "Project id whose `.eta/MEMORY.md` should be consolidated.",
+          }),
+        ),
+        agentId: Type.Optional(
+          Type.String({
+            description:
+              "Agent id whose private `MEMORY.md` should be consolidated (used when projectId is omitted).",
+          }),
+        ),
+        force: Type.Optional(
+          Type.Boolean({
+            description:
+              "Consolidate even when the hot file is below the soft cap.",
+          }),
+        ),
+        trashDays: Type.Optional(
+          Type.Integer({
+            minimum: 1,
+            maximum: 365,
+            description:
+              "Prune archived entries older than this many days (default 30).",
+          }),
+        ),
+      }),
+      execute: async (args) => {
+        try {
+          let mainPath: string;
+          let scope: "project" | "agent";
+          if (args.projectId !== undefined) {
+            const project = deps.projects.get(args.projectId);
+            if (project === undefined) return toolError("No such project.");
+            mainPath = join(project.path, ".eta", "MEMORY.md");
+            scope = "project";
+          } else if (args.agentId !== undefined) {
+            if (deps.agents.get(args.agentId) === undefined)
+              return toolError("No such agent.");
+            mainPath = join(
+              agentHome(deps.dataDir, args.agentId),
+              ".eta",
+              "MEMORY.md",
+            );
+            scope = "agent";
+          } else {
+            return toolError("Provide either projectId or agentId.");
+          }
+          const store = new MemoryStore({
+            fs: nodeMemoryFs(),
+            mainPath,
+            label: memoryFileLabel(mainPath, ""),
+            scope,
+          });
+          const result = await consolidateMemory(store, {
+            force: args.force,
+            trashDays: args.trashDays,
+            actor: "Captain",
+          });
+          return text(json(result));
+        } catch (error) {
+          return toolError(
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+      },
+    });
+
     const setSetting = defineTool({
       name: "set_captain_setting",
       description:
@@ -1649,6 +1733,7 @@ export function captainSessionTools(
       pauseMemory,
       deleteMemory,
       restoreMemory,
+      consolidateMemoryTool,
       setSetting,
       settingHistory,
       rollbackSetting,

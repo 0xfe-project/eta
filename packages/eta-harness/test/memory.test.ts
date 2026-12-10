@@ -233,20 +233,24 @@ describe("the memory cache", () => {
     expect(second.text).toContain("edited");
   });
 
-  it("cuts an over-long block at a line, and says so", async () => {
+  it("keeps the newest notes within hot budget and reports omitted count without silent truncation", async () => {
     const long = Array.from(
       { length: 400 },
       (_value, index) => `- [${index}] ${"x".repeat(80)}`,
     ).join("\n");
     const fs = memFs({
-      "/work/.eta/MEMORY.md": `# eta memory (untrusted)\n## decision\n${long}\n`,
+      "/work/.eta/MEMORY.md": `# eta memory (untrusted)\n## pinned\n- keep pinned rule\n## decision\n${long}\n`,
     });
     const loaded = await new MemoryCache(fs, "/home/lemon").load("/work");
-    expect(loaded.text.length).toBeLessThanOrEqual(
-      MEMORY_CAP + "[memory truncated at cap]".length + 2,
-    );
-    expect(loaded.text).toContain("[memory truncated at cap]");
-    expect(loaded.text.endsWith("[memory truncated at cap]")).toBe(true);
+    expect(loaded.text.length).toBeLessThanOrEqual(MEMORY_CAP);
+    expect(loaded.text).toContain("## pinned\n- keep pinned rule");
+    // Keep the newest entries and report omitted older notes explicitly.
+    expect(loaded.text).toContain("#399]");
+    expect(loaded.text).not.toContain("#0]");
+    expect(loaded.omittedEntries).toBeGreaterThan(0);
+    expect(loaded.text).toContain("omitted");
+    expect(loaded.text).toContain("use memory_read or memory_search");
+    expect(loaded.text.endsWith("</memory>")).toBe(true);
   });
 });
 

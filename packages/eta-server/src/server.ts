@@ -27,6 +27,7 @@ import type {
   PrivateNetworkConfig,
 } from "@eta/client-contracts";
 import type { CompactionSummarizer, KernelModels } from "@eta/core";
+import type { MemorySessionKind } from "@eta/harness";
 import type { ProvidersPluginOptions } from "./bundled/providers";
 import type { RemoteSessions } from "./bundled/sessions";
 import type { SessionManagerOptions } from "./manager";
@@ -130,6 +131,14 @@ export interface AssembleOptions {
   askObserve?: SessionManagerOptions["askObserve"] | undefined;
   /** Whether a session may read, recall or write project/long-term memory. */
   memoryEnabledFor?: SessionManagerOptions["memoryEnabledFor"] | undefined;
+  /** Per-session layered memory metadata (agent-private path, author label, session kind). */
+  memoryContextFor?:
+    | ((meta: SessionMeta) => {
+        agentMemoryPath?: string | undefined;
+        author?: string | undefined;
+        sessionKind?: MemorySessionKind | undefined;
+      })
+    | undefined;
   /** The external agent runtimes sessions may run on (`runtimes.ts`). */
   runtimes?: SessionManagerOptions["runtimes"] | undefined;
   /**
@@ -444,38 +453,48 @@ export async function assembleServer(
     // The project's memory, read and written through the session's own filesystem, and the
     // extraction call it makes at a run boundary. The call is the session's own model: notes
     // that cost tokens are notes the session pays for.
-    memoryFor: (meta) => ({
-      home: options.home ?? homedir(),
-      call: async (systemPrompt, prompt) => {
-        const identity =
-          meta.model === undefined ? undefined : parseModelId(meta.model);
-        const models = modelsOf(meta);
-        const model =
-          identity === undefined
-            ? undefined
-            : models.getModel(identity.provider, identity.modelId);
-        if (model === undefined) {
-          // No model to ask: a throw here is a declined extraction, which is the honest
-          // outcome — inventing notes would be worse.
-          throw new Error(`model_unavailable: ${meta.model ?? "unknown"}`);
-        }
-        const reply = await models.completeSimple(
-          model,
-          {
-            systemPrompt,
-            messages: [
-              {
-                role: "user",
-                content: [{ type: "text", text: prompt }],
-                timestamp: Date.now(),
-              } as never,
-            ],
-          },
-          {},
-        );
-        return messageText(reply);
-      },
-    }),
+    memoryFor: (meta) => {
+      const ctx = options.memoryContextFor?.(meta);
+      return {
+        home: options.home ?? homedir(),
+        ...(ctx?.agentMemoryPath === undefined
+          ? {}
+          : { agentMemoryPath: ctx.agentMemoryPath }),
+        ...(ctx?.author === undefined ? {} : { author: ctx.author }),
+        ...(ctx?.sessionKind === undefined
+          ? {}
+          : { sessionKind: ctx.sessionKind }),
+        call: async (systemPrompt, prompt) => {
+          const identity =
+            meta.model === undefined ? undefined : parseModelId(meta.model);
+          const models = modelsOf(meta);
+          const model =
+            identity === undefined
+              ? undefined
+              : models.getModel(identity.provider, identity.modelId);
+          if (model === undefined) {
+            // No model to ask: a throw here is a declined extraction, which is the honest
+            // outcome — inventing notes would be worse.
+            throw new Error(`model_unavailable: ${meta.model ?? "unknown"}`);
+          }
+          const reply = await models.completeSimple(
+            model,
+            {
+              systemPrompt,
+              messages: [
+                {
+                  role: "user",
+                  content: [{ type: "text", text: prompt }],
+                  timestamp: Date.now(),
+                } as never,
+              ],
+            },
+            {},
+          );
+          return messageText(reply);
+        },
+      };
+    },
     ...(options.compaction === undefined
       ? {}
       : { compaction: options.compaction }),

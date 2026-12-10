@@ -62,7 +62,7 @@ import { AcpService } from "./acp/service";
 import { deleteAgent } from "./agents/delete";
 import { ensureHome } from "./agents/home";
 import { agentsPlugin } from "./agents/plugin";
-import { AgentStore } from "./agents/store";
+import { agentHome, AgentStore } from "./agents/store";
 import { approvalMiddleware } from "./approval-middleware";
 import { loadKey } from "./artifacts/capability";
 import { DEFAULT_LIMITS } from "./artifacts/files";
@@ -168,7 +168,7 @@ import { WebhookTriggerProvider } from "./routines/webhook-triggers";
 import { SearchService } from "./search/service";
 import { loadSecretKey } from "./secret";
 import { combineSessionHooks } from "./session-hooks";
-import { conversationOf, ownerOf, sessionKeyOf } from "./session-owner";
+import { conversationOf, heldIn, ownerOf, sessionKeyOf } from "./session-owner";
 import { SettingStore } from "./settings/store";
 import { skillFilesPlugin } from "./skills/plugin";
 import { SkillFileService } from "./skills/service";
@@ -353,6 +353,12 @@ export interface Product {
   readonly sessionHooks: Required<SessionHooks>;
   /** Whether long-term/project memory is enabled for a session. */
   readonly memoryEnabledFor: (meta: SessionMeta) => boolean;
+  /** Layered memory metadata per session (agent-private path, author name, session kind). */
+  readonly memoryContextFor: (meta: SessionMeta) => {
+    agentMemoryPath?: string | undefined;
+    author?: string | undefined;
+    sessionKind: "conversation" | "task" | "routine" | "captain";
+  };
   /** The versioned base system prompt Captain can manage. */
   readonly baseSystemPromptFor: () => string;
   /** Count a model request that ended; the server tells it for every session it holds. */
@@ -2007,6 +2013,35 @@ export function createProduct(options: {
     },
     sessionHooks,
     memoryEnabledFor: (meta) => captain.memoryEnabled(meta),
+    memoryContextFor: (meta) => {
+      const owner = heldIn(meta.conversationId);
+      const isCaptain =
+        meta.agentId !== undefined &&
+        captain.identity()?.agentId === meta.agentId;
+      const sessionKind =
+        owner === "routine"
+          ? "routine"
+          : owner === "task"
+            ? "task"
+            : isCaptain
+              ? "captain"
+              : "conversation";
+      const agent =
+        meta.agentId === undefined ? undefined : agents.get(meta.agentId);
+      return {
+        ...(meta.agentId === undefined
+          ? {}
+          : {
+              agentMemoryPath: join(
+                agentHome(options.dataDir, meta.agentId),
+                ".eta",
+                "MEMORY.md",
+              ),
+            }),
+        ...(agent === undefined ? {} : { author: agent.name }),
+        sessionKind,
+      };
+    },
     baseSystemPromptFor: () => captain.basePrompt(),
     generated,
     skillDirsFor: (meta) => plugins.skillDirsFor(meta),

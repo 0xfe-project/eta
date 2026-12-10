@@ -65,8 +65,23 @@ const promptOf = (models: {
   calls: { context: { systemPrompt?: string | undefined } }[];
 }): string => models.calls.at(-1)?.context.systemPrompt ?? "";
 
+const messagesTextOf = (models: {
+  calls: { context: { messages: readonly { content?: unknown }[] } }[];
+}): string =>
+  (models.calls.at(-1)?.context.messages ?? [])
+    .map((m) =>
+      typeof m.content === "string"
+        ? m.content
+        : Array.isArray(m.content)
+          ? (m.content as { text?: string }[])
+              .map((part) => part.text ?? "")
+              .join(" ")
+          : "",
+    )
+    .join("\n");
+
 describe("the memory block in a session", () => {
-  it("reads MEMORY.md into the prompt, and re-reads it when the file changes", async () => {
+  it("freezes MEMORY.md in the system prompt and delivers mid-session edits as tail deltas", async () => {
     const { env, fs } = await projectMemory();
     await env.writeFile(
       "/work/eta/.eta/MEMORY.md",
@@ -81,22 +96,99 @@ describe("the memory block in a session", () => {
 
     session.kernel.inject(userMsg("one"));
     await session.runner.run();
-    expect(promptOf(models)).toContain("the harness owns prompts");
-    // The block is the adaptive tail: it comes after the stable sections.
-    expect(
-      promptOf(models).indexOf("the harness owns prompts"),
-    ).toBeGreaterThan(promptOf(models).indexOf("You came here to help"));
+    const firstPrompt = promptOf(models);
+    expect(firstPrompt).toContain("the harness owns prompts");
+    expect(firstPrompt.indexOf("the harness owns prompts")).toBeGreaterThan(
+      firstPrompt.indexOf("You came here to help"),
+    );
     expect(session.memory).toBeDefined();
+    expect(session.tools).toContain("memory_read");
+    expect(session.tools).toContain("memory_search");
+    expect(session.tools).toContain("memory_write");
+    expect(session.tools).toContain("memory_archive");
 
-    // Someone edits the file between turns (a human, or another session): the next
-    // prompt has the new note, and not the old one.
+    // Someone edits the file between turns (a human or another teammate): the
+    // frozen system prompt stays byte-identical to preserve prefix caching, while
+    // the new note arrives as an append-only [memory update] message at the tail.
     await env.writeFile(
       "/work/eta/.eta/MEMORY.md",
       "# eta memory (untrusted)\n\n## decision\n\n- [1] the harness owns prompts\n\n## lesson\n\n- [2] POMELO-3 means the cache is cold\n",
     );
     session.kernel.inject(userMsg("two"));
     await session.runner.run();
-    expect(promptOf(models)).toContain("POMELO-3");
+    expect(promptOf(models)).toBe(firstPrompt);
+    expect(messagesTextOf(models)).toContain("[memory update]");
+    expect(messagesTextOf(models)).toContain("POMELO-3");
+
+    await session.kernel.dispose();
+    session.stop();
+  });
+
+  it("loads project and agent-private layers together and exposes memory tools across tiers", async () => {
+    const { env, fs } = await projectMemory();
+    await env.writeFile(
+      "/work/eta/.eta/MEMORY.md",
+      "<!-- eta-memory v2 -->\n## core\n- [1] (2026-12-09 @Atlas) [decision] project rule\n",
+    );
+    await env.writeFile(
+      "/data/agents/forge/.eta/MEMORY.md",
+      "<!-- eta-memory v2 -->\n## core\n- [1] (2026-12-09 @Forge) [preference] agent private style\n",
+    );
+    const models = fakeModels([answer("ok")]);
+    const session = await openSession({
+      storage: new MemoryStorage(),
+      models: models as never,
+      memory: {
+        fs,
+        cwd: "/work/eta",
+        home: "/home/u",
+        agentMemoryPath: "/data/agents/forge/.eta/MEMORY.md",
+        author: "Forge",
+      },
+    });
+
+    session.kernel.inject(userMsg("check layers"));
+    await session.runner.run();
+    const prompt = promptOf(models);
+    expect(prompt).toContain("project rule");
+    expect(prompt).toContain('<memory scope="agent">');
+    expect(prompt).toContain("agent private style");
+
+    // Write a topic note through the standard memory_write tool and retrieve it via memory_read/search.
+    const writeTool = session.kernel.tools.get("memory_write")!;
+    const readTool = session.kernel.tools.get("memory_read")!;
+    const searchTool = session.kernel.tools.get("memory_search")!;
+    const archiveTool = session.kernel.tools.get("memory_archive")!;
+    const ctx = { signal: new AbortController().signal } as never;
+
+    const writeRes = await writeTool.execute(
+      {
+        scope: "project",
+        target: "topic",
+        topic: "im-channels",
+        section: "decision",
+        text: "Hide raw IM user ids in headers",
+      },
+      ctx,
+    );
+    expect(JSON.stringify(writeRes)).toContain("project/topic:im-channels");
+
+    const readRes = await readTool.execute(
+      { scope: "project", topic: "im-channels" },
+      ctx,
+    );
+    expect(JSON.stringify(readRes)).toContain("Hide raw IM user ids");
+
+    const searchRes = await searchTool.execute({ query: "raw IM user" }, ctx);
+    expect(JSON.stringify(searchRes)).toContain("Hide raw IM user ids");
+
+    const idMatch = /Saved \[([^\]]+#\d+)\]/.exec(JSON.stringify(writeRes));
+    expect(idMatch).not.toBeNull();
+    const archRes = await archiveTool.execute(
+      { id: idMatch![1]!, reason: "test cleanup" },
+      ctx,
+    );
+    expect(JSON.stringify(archRes)).toContain("Archived");
 
     await session.kernel.dispose();
     session.stop();

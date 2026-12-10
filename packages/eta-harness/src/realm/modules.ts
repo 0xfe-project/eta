@@ -677,8 +677,8 @@ export function mountModules(
   }
 
   /**
-   * `eta:{layer}:memory`. Entries are copied into the realm (its own JSON), so
-   * a script never holds a host object whose prototype leads back out.
+   * `eta:{layer}:memory`: exposes layered memory operations into the realm,
+   * deep-copying return values as realm-owned JSON so host prototypes never leak.
    */
   function createMemoryModuleWrapper(
     identifier: string,
@@ -701,15 +701,55 @@ export function mountModules(
       remove: realm.binding("eta.memory.remove", (id: string) =>
         memory.remove(id),
       ),
+      listTopics: realm.wrap(async () => own(await memory.listTopics())),
+      readTopic: realm.wrap(async (slug: string) =>
+        own(await memory.readTopic(slug)),
+      ),
+      search: realm.wrap(
+        async (
+          query: string,
+          options?: { includeArchived?: boolean; limit?: number },
+        ) => own(await memory.search(query, options)),
+      ),
+      getAny: realm.wrap(async (id: string) => own(await memory.getAny(id))),
+      write: realm.binding(
+        "eta.memory.write",
+        async (input: Parameters<MemoryApi["write"]>[0]) =>
+          own(await memory.write(input)),
+        (input) =>
+          `${String(input?.target ?? "core")}/${String(input?.section ?? "")}: ${String(input?.text ?? "").slice(0, 80)}`,
+      ),
+      archive: realm.binding(
+        "eta.memory.archive",
+        async (id: string, reason?: string) =>
+          own(await memory.archive(id, reason)),
+        (id) => String(id),
+      ),
+      restore: realm.binding(
+        "eta.memory.restore",
+        async (id: string) => own(await memory.restore(id)),
+        (id) => String(id),
+      ),
     };
-    // The default export is built inside the realm too, not a host `{}`.
     const bundle = vm.runInContext(
-      "(list, get, add, remove) => ({ list, get, add, remove })",
+      "(list, get, add, remove, listTopics, readTopic, search, getAny, write, archive, restore) => ({ list, get, add, remove, listTopics, readTopic, search, getAny, write, archive, restore })",
       realm.context,
     ) as (...fns: unknown[]) => unknown;
     const exports = {
       ...api,
-      default: bundle(api.list, api.get, api.add, api.remove),
+      default: bundle(
+        api.list,
+        api.get,
+        api.add,
+        api.remove,
+        api.listTopics,
+        api.readTopic,
+        api.search,
+        api.getAny,
+        api.write,
+        api.archive,
+        api.restore,
+      ),
     };
     return new vm.SyntheticModule(
       Object.keys(exports),

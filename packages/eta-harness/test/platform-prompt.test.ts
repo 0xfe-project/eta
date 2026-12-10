@@ -64,14 +64,16 @@ describe("the platform briefing", () => {
   it("points at the memory file when the project already has one", () => {
     const text = renderPlatformBlock({ ...base, memoryExists: true });
     expect(text).toContain("/work/0xts/.eta/MEMORY.md");
-    expect(text).toContain("loaded above as the memory block");
+    expect(text).toContain("frozen snapshot");
+    expect(text).toContain("memory_read");
+    expect(text).toContain("memory_write");
     expect(text).not.toContain("nothing has been remembered");
   });
 
-  it("tells the agent to create .eta/MEMORY.md when the project has none", () => {
+  it("tells the agent how layered memory works when the project has none", () => {
     const text = renderPlatformBlock({ ...base, memoryExists: false });
     expect(text).toContain("nothing has been remembered");
-    expect(text).toContain("create /work/0xts/.eta/");
+    expect(text).toContain("memory_write");
     expect(text).toContain("MEMORY.md");
     // The rule, not just the instruction: the nearest one up the tree is loaded.
     expect(text).toContain("nearest .eta/MEMORY.md up the tree");

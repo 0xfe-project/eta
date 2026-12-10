@@ -13,6 +13,7 @@ import type {
   AskObserver,
   McpSink,
   MemoryExtractionOutcome,
+  MemorySessionKind,
   OpenSession,
   PlatformPromptInfo,
   SessionMemoryOptions,
@@ -270,6 +271,12 @@ export interface SessionMcpWiring {
 /** Where a session's memory is, and how an extraction reaches a model. */
 export interface SessionMemoryWiring {
   home?: string | undefined;
+  /** Optional path to the agent-private `MEMORY.md` file. */
+  agentMemoryPath?: string | undefined;
+  /** Author label attached to notes written by this session. */
+  author?: string | undefined;
+  /** Session kind used to enforce write-time provenance gates. */
+  sessionKind?: MemorySessionKind | undefined;
   call?:
     | ((systemPrompt: string, prompt: string) => Promise<string>)
     | undefined;
@@ -615,6 +622,13 @@ export class SessionManager {
             fs: nodeMemoryFs(),
             cwd: meta.cwd,
             ...(wiring.home === undefined ? {} : { home: wiring.home }),
+            ...(wiring.agentMemoryPath === undefined
+              ? {}
+              : { agentMemoryPath: wiring.agentMemoryPath }),
+            ...(wiring.author === undefined ? {} : { author: wiring.author }),
+            ...(wiring.sessionKind === undefined
+              ? {}
+              : { sessionKind: wiring.sessionKind }),
             ...(wiring.call === undefined ? {} : { call: wiring.call }),
             ...(wiring.onExtraction === undefined
               ? {}
