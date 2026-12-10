@@ -8,6 +8,7 @@ import { MODEL_SOURCES, modelSource } from "@eta/client-contracts";
 import { WireError } from "@eta/client-contracts/wire";
 import { uiText } from "../../../i18n";
 import { problemText } from "../../../services/problem-text";
+import { llmProblemText } from "../../../shared/llm-problem";
 
 // What adding a model source is made of, apart from how it is drawn: the presets (the list and its order), what a new source is called and which of its models
 // start ticked, and the failures in the user's words.
@@ -190,34 +191,7 @@ export function keyNote(kind: ProviderKind): string | undefined {
     : undefined;
 }
 
-const PROBLEMS = {
-  login_expired: "llmProblemLoginExpired",
-  invalid_api_key: "llmProblemInvalidApiKey",
-  login_start_failed: "llmProblemLoginStartFailed",
-  login_timeout: "llmProblemLoginTimeout",
-  device_code_timeout: "llmProblemDeviceCodeTimeout",
-  login_failed: "llmProblemLoginFailed",
-  login_save_failed: "llmProblemLoginSaveFailed",
-  api_key_required: "llmProblemApiKeyRequired",
-  duplicate_api_key: "llmProblemDuplicateApiKey",
-  key_check_unavailable: "llmProblemKeyCheckUnavailable",
-  gateway_unavailable: "llmProblemGatewayUnavailable",
-} as const;
-
-/** A gateway problem (a code and its values) in the user's language. */
-export function llmProblemText(problem: {
-  code: string;
-  message: string;
-  params?: { provider?: string | undefined } | undefined;
-}): string {
-  const key = PROBLEMS[problem.code as keyof typeof PROBLEMS];
-  if (key === undefined)
-    return uiText("llmProblemUnknown", {
-      code: problem.code,
-      message: problem.message,
-    });
-  return uiText(key, { provider: problem.params?.provider ?? "" });
-}
+export { llmProblemText };
 
 /** Any failed call, told the way the host explains it. */
 export function wireErrorText(error: unknown): string {

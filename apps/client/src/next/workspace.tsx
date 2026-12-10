@@ -13,8 +13,10 @@ import { NextSidebar } from "./navigation/sidebar";
 import { AutomationsPage } from "./pages/automations";
 import { NextChatPage } from "./pages/chat/chat-page";
 import { NextInboxPage } from "./pages/inbox/inbox-page";
+import { PluginsPage } from "./pages/plugins";
 import { RouteSlot } from "./pages/slot";
 import { NextTasksPage } from "./pages/tasks/tasks-page";
+import { UsagePage } from "./pages/usage";
 import { KubaiIcon, NextText, SegControl } from "./ui";
 
 export interface NextWorkspaceProps {
@@ -226,12 +228,24 @@ export function NextWorkspace(props: NextWorkspaceProps) {
       <If when={page() === "routines"}>
         <AutomationsPage headerTrailing={headerControls()} />
       </If>
+      <If when={page() === "plugins"}>
+        <View style={{ ...grow, backgroundColor: c().canvas }}>
+          <PluginsPage onSettings={() => navigate("settings")} />
+        </View>
+      </If>
+      <If when={page() === "usage"}>
+        <View style={{ ...grow, backgroundColor: c().canvas }}>
+          <UsagePage onOpenModelServices={() => navigate("settings")} />
+        </View>
+      </If>
       <If
         when={
           page() !== "chat" &&
           page() !== "pending" &&
           page() !== "tasks" &&
-          page() !== "routines"
+          page() !== "routines" &&
+          page() !== "plugins" &&
+          page() !== "usage"
         }
       >
         <View style={{ ...grow, backgroundColor: c().canvas }}>
