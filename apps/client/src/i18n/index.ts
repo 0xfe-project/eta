@@ -27,7 +27,7 @@ const messages = {
   chat: ["Chat", "聊天"],
   tasks: ["Tasks", "任务"],
   memory: ["Memory", "记忆治理"],
-  routines: ["Routines", "定时任务"],
+  routines: ["Automations", "自动化"],
   plugins: ["Plugins", "插件"],
   usage: ["Usage", "用量"],
   pending: ["Pending", "待处理"],

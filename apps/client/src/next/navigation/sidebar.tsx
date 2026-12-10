@@ -262,7 +262,11 @@ export function NextSidebar(props: {
   const c = colors();
   const text = useText();
   const host = useHost();
-  const moreOpen = signal(false);
+  const moreOpen = signal(
+    props.page === "routines" ||
+      props.page === "plugins" ||
+      props.page === "usage",
+  );
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 

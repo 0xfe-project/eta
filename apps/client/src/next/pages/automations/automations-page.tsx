@@ -1,0 +1,675 @@
+import type { RoutinesStatus, RoutineSummary } from "@eta/client-contracts";
+import type { JSX } from "nsh";
+import { signal, View } from "nsh";
+import { uiText } from "../../../i18n";
+import { follow, useHost } from "../../../services/host";
+import {
+  formatRunStamp,
+  partitionRoutines,
+  routineHasFailure,
+  routineHealthBars,
+  routineScheduleSummary,
+  runHeadline,
+} from "../../../shared/routines/automations";
+import {
+  colors,
+  focusRing,
+  grow,
+  isDarkCanvas,
+  row,
+} from "../../../shared/theme";
+import {
+  avatar,
+  nextShadow,
+  radius,
+  space,
+  weight,
+} from "../../../shared/tokens";
+import { CaptainBloomAvatar, KubaiIcon, NextScroll, NextText } from "../../ui";
+import {
+  AutoButton,
+  AutoIconButton,
+  HealthStrip,
+  StatusPill,
+  TogglePill,
+  UnreadSquareDot,
+} from "./automations-controls";
+import { ReportReaderModal } from "./report-reader-modal";
+import { RuleEditorModal } from "./rule-editor-modal";
+
+// design-value: concept v73 .ln-header height is 44px
+const headerHeight = 44;
+// design-value: concept v73 .auto-col max-width is 860px
+const rosterMaxWidth = 860;
+// design-value: concept v73 .auto-col gap is 22px
+const rosterGap = 22;
+// design-value: concept v73 .auto-sec gap is 6px
+const sectionGap = 6;
+// design-value: concept v73 .auto-attn-box padding and gap are 6px
+const attnBoxPad = 6;
+// design-value: concept v73 .auto-attn-card padding is 11px 14px, gap 14px
+const attnCardPadY = 11;
+const attnCardPadX = 14;
+// design-value: concept v73 .auto-attn-card gap is 14px
+const attnCardGap = 14;
+// design-value: concept v73 .auto-row height is 44px, horizontal padding 10px
+const dutyRowHeight = 44;
+const dutyRowPadX = 10;
+// design-value: concept v73 duty-roster fixed column widths
+const cronColWidth = 116;
+// design-value: concept v73 .auto-row-agent width is 82px
+const agentColWidth = 82;
+const lastColWidth = 76;
+// design-value: concept v73 paused section opacity is 0.75
+const pausedOpacity = 0.75;
+
+function AttentionCard(props: {
+  routine: RoutineSummary;
+  onOpen: () => void;
+  onMarkRead: () => void;
+}) {
+  const c = colors();
+  const shadowSet = () =>
+    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const failed = () => routineHasFailure(props.routine);
+  const latest = () => props.routine.runs[0];
+  const summary = () =>
+    latest() ? runHeadline(latest()!) : uiText("noReport");
+
+  return (
+    <View
+      testID={`next-auto-attn-${props.routine.id}`}
+      role="button"
+      accessibilityLabel={props.routine.name}
+      onPress={props.onOpen}
+      hoverStyle={{ boxShadow: [...shadowSet().float] }}
+      focusVisibleStyle={focusRing(c())}
+      style={{
+        ...row,
+        justifyContent: "space-between",
+        gap: attnCardGap,
+        paddingVertical: attnCardPadY,
+        paddingHorizontal: attnCardPadX,
+        borderRadius: radius.lg,
+        backgroundColor: c().canvas,
+        boxShadow: [...shadowSet().btn],
+        cursor: "pointer",
+      }}
+    >
+      <View
+        style={{
+          ...row,
+          alignItems: "flex-start",
+          gap: space[12],
+          flex: 1,
+          minWidth: 0,
+        }}
+      >
+        <View style={{ paddingTop: space[1], flexShrink: 0 }}>
+          <CaptainBloomAvatar size={avatar.md} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+          <View style={{ ...row, gap: space[8], flexWrap: "nowrap" }}>
+            <NextText
+              variant="small"
+              tone="ink"
+              weight={weight.strong}
+              lines={1}
+            >
+              {props.routine.name}
+            </NextText>
+            <StatusPill
+              label={
+                failed()
+                  ? uiText("autoFailedPill")
+                  : uiText("autoNewReportPill")
+              }
+              tone={failed() ? "red" : "blue"}
+            />
+            <If when={latest()}>
+              {(run) => (
+                <NextText variant="caption" tone="faint" mono tabular lines={1}>
+                  {formatRunStamp(run().startedAt)}
+                </NextText>
+              )}
+            </If>
+          </View>
+          <NextText variant="small" tone="mutedInk" lines={1}>
+            {summary()}
+          </NextText>
+        </View>
+      </View>
+
+      <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
+        <AutoButton
+          testID={`next-auto-attn-open-${props.routine.id}`}
+          label={uiText("autoOpen")}
+          variant="secondary"
+          compact
+          onPress={props.onOpen}
+        />
+        <AutoButton
+          testID={`next-auto-attn-read-${props.routine.id}`}
+          label={uiText("autoMarkRead")}
+          variant="quiet"
+          compact
+          onPress={props.onMarkRead}
+        />
+      </View>
+    </View>
+  );
+}
+
+function DutyRow(props: {
+  routine: RoutineSummary;
+  captainOn: boolean;
+  running: boolean;
+  onOpenReport: () => void;
+  onToggle: () => void;
+  onRunNow: () => void;
+  onEdit: () => void;
+}) {
+  const c = colors();
+  const hovered = signal(false);
+  const unread = () =>
+    props.routine.unseenReports > 0 || props.routine.unseenFailures > 0;
+  const failed = () => routineHasFailure(props.routine);
+  const latest = () => props.routine.runs[0];
+  const isRunDisabled = () =>
+    !props.captainOn ||
+    props.running ||
+    props.routine.runs.some((r) => r.status === "running");
+
+  return (
+    <View
+      testID={`next-auto-row-${props.routine.id}`}
+      role="button"
+      accessibilityLabel={props.routine.name}
+      onPress={props.onOpenReport}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
+      hoverStyle={{ backgroundColor: c().selectedSoft }}
+      focusVisibleStyle={focusRing(c(), "inset")}
+      style={{
+        ...row,
+        height: dutyRowHeight,
+        paddingHorizontal: dutyRowPadX,
+        borderRadius: radius.lg,
+        gap: space[12],
+        cursor: "pointer",
+      }}
+    >
+      <TogglePill
+        testID={`next-auto-toggle-${props.routine.id}`}
+        on={props.routine.enabled}
+        label={props.routine.enabled ? uiText("pause") : uiText("resume")}
+        onToggle={props.onToggle}
+      />
+
+      <View style={{ ...row, flex: 1, minWidth: 0, gap: space[8] }}>
+        <NextText variant="small" tone="ink" weight={weight.medium} lines={1}>
+          {props.routine.name}
+        </NextText>
+        <If when={props.routine.enabled && unread()}>
+          <UnreadSquareDot tone={failed() ? "red" : "blue"} />
+        </If>
+      </View>
+
+      <View style={{ width: cronColWidth, flexShrink: 0 }}>
+        <NextText variant="caption" tone="muted" lines={1}>
+          {routineScheduleSummary(props.routine)}
+        </NextText>
+      </View>
+
+      <View
+        style={{ ...row, width: agentColWidth, gap: space[4], flexShrink: 0 }}
+      >
+        <CaptainBloomAvatar size={avatar.sm} />
+        <NextText variant="caption" tone="muted" lines={1}>
+          Captain
+        </NextText>
+      </View>
+
+      <HealthStrip
+        bars={routineHealthBars(props.routine.runs)}
+        label={uiText("autoHealthTooltip")}
+      />
+
+      <View
+        style={{ width: lastColWidth, flexShrink: 0, alignItems: "flex-end" }}
+      >
+        <NextText variant="caption" tone="faint" mono tabular lines={1}>
+          {latest() ? formatRunStamp(latest()!.startedAt) : "—"}
+        </NextText>
+      </View>
+
+      <View
+        style={{
+          ...row,
+          gap: space[2],
+          flexShrink: 0,
+          opacity: hovered() || props.running ? 1 : 0,
+        }}
+      >
+        <AutoButton
+          testID={`next-auto-run-${props.routine.id}`}
+          label={uiText("autoRunNow")}
+          variant="quiet"
+          icon="play"
+          compact
+          disabled={isRunDisabled()}
+          onPress={props.onRunNow}
+        />
+        <AutoIconButton
+          testID={`next-auto-settings-${props.routine.id}`}
+          icon="settings"
+          label={uiText("autoRuleSettings")}
+          onPress={props.onEdit}
+        />
+      </View>
+    </View>
+  );
+}
+
+export function AutomationsPage(props: { headerTrailing?: JSX.Element }) {
+  const host = useHost();
+  const c = colors();
+
+  follow(() => "routines");
+
+  const routines = () => host.list<RoutineSummary>("routines");
+  const status = () => host.section<RoutinesStatus>("routines", "status");
+  const partitioned = () => partitionRoutines(routines());
+
+  const pausedOpen = signal(false);
+  const reportRoutineId = signal<string | null>(null);
+  const reportRunId = signal<string | undefined>(undefined);
+  const editorOpen = signal(false);
+  const editingRoutineId = signal<string | null>(null);
+  const runningIds = signal<Record<string, boolean>>({});
+  const turningCaptainOn = signal(false);
+
+  const reportRoutine = () => {
+    const id = reportRoutineId();
+    if (!id) return null;
+    return routines().find((item) => item.id === id) ?? null;
+  };
+
+  const editingRoutine = () => {
+    const id = editingRoutineId();
+    if (!id) return null;
+    return routines().find((item) => item.id === id) ?? null;
+  };
+
+  const captainOn = () => status()?.captainOn ?? true;
+  const captainPaused = () => Boolean(status() && !status()?.captainOn);
+  const canTurnCaptainOn = () =>
+    status()?.reason === "supervisor_off" && host.can("captain.setSetting");
+
+  function openReport(routine: RoutineSummary, runId?: string) {
+    reportRoutineId.set(routine.id);
+    reportRunId.set(runId);
+    if (routine.unseenReports > 0 || routine.unseenFailures > 0) {
+      void host.action(() =>
+        host.call("routines", "seen", { routineId: routine.id }),
+      );
+    }
+  }
+
+  function markRead(routine: RoutineSummary) {
+    void host.action(() =>
+      host.call("routines", "seen", { routineId: routine.id }),
+    );
+  }
+
+  function toggleRoutine(routine: RoutineSummary) {
+    const nextEnabled = !routine.enabled;
+    void host.optimistic(routine.id, { enabled: nextEnabled }, () =>
+      host.call("routines", "update", {
+        routineId: routine.id,
+        enabled: nextEnabled,
+      }),
+    );
+  }
+
+  async function runNow(routine: RoutineSummary) {
+    if (!captainOn() || runningIds()[routine.id]) return;
+    runningIds.set({ ...runningIds(), [routine.id]: true });
+    const result = await host.action(() =>
+      host.call<{ run: { id: string } }>("routines", "run", {
+        routineId: routine.id,
+      }),
+    );
+    const next = { ...runningIds() };
+    delete next[routine.id];
+    runningIds.set(next);
+    if (result?.run?.id) {
+      openReport(routine, result.run.id);
+    }
+  }
+
+  function openEditor(routine: RoutineSummary | null) {
+    editingRoutineId.set(routine ? routine.id : null);
+    editorOpen.set(true);
+  }
+
+  async function enableCaptain() {
+    if (turningCaptainOn()) return;
+    turningCaptainOn.set(true);
+    await host.action(() =>
+      host.call("captain", "setSetting", { key: "enabled", value: true }),
+    );
+    turningCaptainOn.set(false);
+  }
+
+  return (
+    <View
+      testID="next-automations-page"
+      style={{
+        ...grow,
+        minWidth: 0,
+        backgroundColor: c().canvas,
+        overflow: "hidden",
+      }}
+    >
+      {/* Unified 44px Header */}
+      <View
+        style={{
+          ...row,
+          justifyContent: "space-between",
+          height: headerHeight,
+          paddingHorizontal: space[20],
+          gap: space[12],
+          flexShrink: 0,
+        }}
+      >
+        <View style={{ ...row, gap: space[8], minWidth: 0 }}>
+          <NextText
+            variant="body"
+            tone="ink"
+            weight={weight.bold}
+            tracking="tight"
+            lines={1}
+          >
+            {uiText("autoTitle")}
+          </NextText>
+          <NextText variant="caption" tone="faint" mono tabular lines={1}>
+            {uiText("autoActiveCount", { count: partitioned().active.length })}
+          </NextText>
+        </View>
+        <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
+          <AutoButton
+            testID="next-auto-new-btn"
+            label={uiText("autoNewBtn")}
+            variant="primary"
+            icon="plus"
+            onPress={() => openEditor(null)}
+          />
+          {props.headerTrailing}
+        </View>
+      </View>
+
+      {/* Single-column duty roster */}
+      <NextScroll style={grow} scrollbar={false}>
+        <View
+          style={{
+            paddingTop: space[8],
+            paddingHorizontal: space[24],
+            paddingBottom: space[40],
+            alignItems: "center",
+          }}
+        >
+          <View
+            style={{
+              width: "100%",
+              maxWidth: rosterMaxWidth,
+              gap: rosterGap,
+            }}
+          >
+            {/* Captain Off Notice */}
+            <If when={captainPaused()}>
+              <View
+                style={{
+                  ...row,
+                  justifyContent: "space-between",
+                  gap: space[12],
+                  paddingVertical: space[12],
+                  paddingHorizontal: space[16],
+                  borderRadius: radius.lg,
+                  backgroundColor: c().warningFill,
+                }}
+              >
+                <View style={{ flex: 1, gap: space[2] }}>
+                  <NextText
+                    variant="small"
+                    tone="warningInk"
+                    weight={weight.strong}
+                  >
+                    {uiText("captainIsOffSoRoutinesAre")}
+                  </NextText>
+                  <NextText variant="caption" tone="warningInk">
+                    {status()?.reason === "no_model"
+                      ? uiText("captainHasNoModelChooseOne")
+                      : uiText("turnOnCaptainToResumeRoutines")}
+                  </NextText>
+                </View>
+                <If when={canTurnCaptainOn()}>
+                  <AutoButton
+                    label={uiText("turnCaptainOn")}
+                    variant="secondary"
+                    compact
+                    disabled={turningCaptainOn()}
+                    onPress={() => void enableCaptain()}
+                  />
+                </If>
+              </View>
+            </If>
+
+            {/* Section 1: Needs Attention */}
+            <If when={partitioned().attention.length > 0}>
+              <View
+                testID="next-auto-attention-sec"
+                style={{ gap: sectionGap }}
+              >
+                <View
+                  style={{
+                    ...row,
+                    justifyContent: "space-between",
+                    paddingHorizontal: space[8],
+                  }}
+                >
+                  <NextText
+                    variant="caption"
+                    tone="mutedInk"
+                    weight={weight.strong}
+                  >
+                    {uiText("autoNeedsAttention")}
+                  </NextText>
+                  <NextText variant="caption" tone="faint" mono tabular>
+                    {partitioned().attention.length}
+                  </NextText>
+                </View>
+
+                <View
+                  style={{
+                    backgroundColor: c().surface,
+                    borderRadius: radius.lg,
+                    padding: attnBoxPad,
+                    gap: attnBoxPad,
+                  }}
+                >
+                  <Each of={partitioned().attention} key={(item) => item.id}>
+                    {(item) => (
+                      <AttentionCard
+                        routine={item()}
+                        onOpen={() => openReport(item())}
+                        onMarkRead={() => markRead(item())}
+                      />
+                    )}
+                  </Each>
+                </View>
+              </View>
+            </If>
+
+            {/* Section 2: On Duty */}
+            <View testID="next-auto-active-sec" style={{ gap: sectionGap }}>
+              <View
+                style={{
+                  ...row,
+                  justifyContent: "space-between",
+                  paddingHorizontal: space[8],
+                }}
+              >
+                <NextText
+                  variant="caption"
+                  tone="mutedInk"
+                  weight={weight.strong}
+                >
+                  {uiText("autoOnDuty")}
+                </NextText>
+                <NextText variant="caption" tone="faint" mono tabular>
+                  {partitioned().active.length}
+                </NextText>
+              </View>
+
+              <If
+                when={partitioned().active.length > 0}
+                else={
+                  <View
+                    style={{
+                      backgroundColor: c().surface,
+                      borderRadius: radius.lg,
+                      paddingVertical: space[24],
+                      paddingHorizontal: space[20],
+                      alignItems: "center",
+                      gap: space[8],
+                    }}
+                  >
+                    <NextText variant="small" tone="ink" weight={weight.strong}>
+                      {uiText("autoEmptyTitle")}
+                    </NextText>
+                    <NextText variant="caption" tone="muted">
+                      {uiText("autoEmptyBody")}
+                    </NextText>
+                    <View style={{ paddingTop: space[4] }}>
+                      <AutoButton
+                        label={uiText("autoNewBtn")}
+                        variant="primary"
+                        icon="plus"
+                        onPress={() => openEditor(null)}
+                      />
+                    </View>
+                  </View>
+                }
+              >
+                <View style={{ gap: space[2] }}>
+                  <Each of={partitioned().active} key={(item) => item.id}>
+                    {(item) => (
+                      <DutyRow
+                        routine={item()}
+                        captainOn={captainOn()}
+                        running={Boolean(runningIds()[item().id])}
+                        onOpenReport={() => openReport(item())}
+                        onToggle={() => toggleRoutine(item())}
+                        onRunNow={() => void runNow(item())}
+                        onEdit={() => openEditor(item())}
+                      />
+                    )}
+                  </Each>
+                </View>
+              </If>
+            </View>
+
+            {/* Section 3: Paused (collapsed by default) */}
+            <If when={partitioned().paused.length > 0}>
+              <View testID="next-auto-paused-sec" style={{ gap: sectionGap }}>
+                <View
+                  testID="next-auto-paused-toggle"
+                  role="button"
+                  accessibilityLabel={uiText("autoPaused")}
+                  accessibilityState={{ expanded: pausedOpen() }}
+                  onPress={() => pausedOpen.set(!pausedOpen())}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    alignSelf: "flex-start",
+                    gap: space[4],
+                    paddingHorizontal: space[8],
+                    paddingVertical: space[2],
+                    borderRadius: radius.md,
+                    cursor: "pointer",
+                  }}
+                >
+                  <KubaiIcon
+                    name={pausedOpen() ? "down" : "right"}
+                    sm
+                    tone="muted"
+                  />
+                  <NextText
+                    variant="caption"
+                    tone="muted"
+                    weight={weight.strong}
+                  >
+                    {uiText("autoPaused")}
+                  </NextText>
+                  <NextText variant="caption" tone="faint" mono tabular>
+                    {partitioned().paused.length}
+                  </NextText>
+                </View>
+
+                <If when={pausedOpen()}>
+                  <View style={{ gap: space[2], opacity: pausedOpacity }}>
+                    <Each of={partitioned().paused} key={(item) => item.id}>
+                      {(item) => (
+                        <DutyRow
+                          routine={item()}
+                          captainOn={captainOn()}
+                          running={Boolean(runningIds()[item().id])}
+                          onOpenReport={() => openReport(item())}
+                          onToggle={() => toggleRoutine(item())}
+                          onRunNow={() => void runNow(item())}
+                          onEdit={() => openEditor(item())}
+                        />
+                      )}
+                    </Each>
+                  </View>
+                </If>
+              </View>
+            </If>
+          </View>
+        </View>
+      </NextScroll>
+
+      {/* Modal 1: Pure Report Reader Modal (880px x 80vh) */}
+      <If when={reportRoutine()}>
+        {(routine) => (
+          <ReportReaderModal
+            routine={routine()}
+            initialRunId={reportRunId()}
+            onClose={() => {
+              reportRoutineId.set(null);
+              reportRunId.set(undefined);
+            }}
+          />
+        )}
+      </If>
+
+      {/* Modal 2: Pure Rule Create / Edit Modal (600px) */}
+      <If when={editorOpen()}>
+        <RuleEditorModal
+          routine={editingRoutine()}
+          onClose={() => {
+            editorOpen.set(false);
+            editingRoutineId.set(null);
+          }}
+          onSaved={() => {}}
+          onDeleted={(deletedId) => {
+            if (reportRoutineId() === deletedId) {
+              reportRoutineId.set(null);
+            }
+          }}
+        />
+      </If>
+    </View>
+  );
+}
