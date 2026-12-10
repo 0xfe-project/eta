@@ -925,21 +925,8 @@ export class SessionManager {
         memoryController === undefined
           ? runtime.delegate
           : {
-              run: async (context) => {
+              run: (context) => {
                 memoryController.markRunStart();
-                const delta = await memoryController.syncDelta();
-                const opening =
-                  delta === undefined
-                    ? context.opening
-                    : [
-                        ...context.opening,
-                        {
-                          role: "user" as const,
-                          content: [{ type: "text" as const, text: delta }],
-                          timestamp: Date.now(),
-                        },
-                      ];
-                if (delta !== undefined) void persistBaseline?.();
                 const executeTool: typeof context.executeTool = async (
                   name,
                   input,
@@ -949,11 +936,33 @@ export class SessionManager {
                   memoryController.observeToolCall(name, result);
                   return result;
                 };
-                return await runtime.delegate.run({
-                  ...context,
-                  opening,
-                  executeTool,
-                });
+                // Unprompted runtime turns (empty opening, e.g. background task
+                // notification waking the runtime itself) must enter
+                // `runtime.delegate.run` synchronously so HostTools binds the
+                // active run before the runtime's first MCP tool call lands.
+                if (context.opening.length === 0) {
+                  return runtime.delegate.run({ ...context, executeTool });
+                }
+                return (async () => {
+                  const delta = await memoryController.syncDelta();
+                  const opening =
+                    delta === undefined
+                      ? context.opening
+                      : [
+                          ...context.opening,
+                          {
+                            role: "user" as const,
+                            content: [{ type: "text" as const, text: delta }],
+                            timestamp: Date.now(),
+                          },
+                        ];
+                  if (delta !== undefined) void persistBaseline?.();
+                  return await runtime.delegate.run({
+                    ...context,
+                    opening,
+                    executeTool,
+                  });
+                })();
               },
             };
       // The host's own tools run here too. They reach the session's directory through the
