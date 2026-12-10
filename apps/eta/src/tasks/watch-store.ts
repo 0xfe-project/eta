@@ -16,7 +16,7 @@ import type { Effect } from "@eta/harness";
  */
 import type { Database } from "bun:sqlite";
 
-type TaskWatchMode = "declarative" | "esm";
+type TaskWatchMode = "declarative" | "esm" | "event";
 
 type TaskWatchStatus =
   | "active"

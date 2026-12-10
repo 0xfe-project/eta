@@ -1,5 +1,6 @@
 import type { Effect } from "@eta/harness";
 import type { WatchProbeResult } from "./watch-adapters";
+import type { EventCheck } from "./watch-event";
 /**
  * The host's side of a task's external wait (#1285 stage 2): it checks the watches that are due and
  * ends the ones that are over. Nothing here runs a model; a check is one read-only probe and one
@@ -33,6 +34,7 @@ import type {
   TaskWatchTransition,
 } from "./watch-store";
 import type { WatchMachine, WatchProbeSpec } from "./watch-tree";
+import { eventWatchOf, metPatch } from "./watch-event";
 import { decideWatch, validateWatchMachine } from "./watch-tree";
 
 /** Checks of one machine's watches that may run at once. */
@@ -57,6 +59,15 @@ export interface WatchEnding {
   end: Extract<TaskWatchEnd, "woken" | "timed_out" | "failed">;
 }
 
+/**
+ * Something in eta moved (#1285 H): the event watches it concerns are checked now. `task` is a task
+ * whose status or subtasks changed (its parent, when it has one, is named too); `group_message` is a
+ * message in a group (`ask_group`).
+ */
+export type EtaEvent =
+  | { kind: "task"; taskId: string; parentId: string | null }
+  | { kind: "group_message"; conversationId: string };
+
 /** Something outside said it moved: the watches it concerns are checked now. */
 export type ExternalEvent =
   | { source: "github_pr"; repo: string; number: number }
@@ -68,6 +79,11 @@ export interface WatchSchedulerDeps {
   /** A watch ended by a check; called once for each, after its row says so. */
   ended: (ending: WatchEnding) => void;
   warn: (message: string) => void;
+  /**
+   * One check of an event watch (`mode: "event"`), from what the board says now. Absent: this host
+   * keeps no event watches, and one found ends `failed`.
+   */
+  checkEvent?: ((watch: TaskWatchRecord) => EventCheck) | undefined;
   now?: () => number;
   probesPerMachine?: number;
   probeTimeoutMs?: number;
@@ -124,9 +140,14 @@ export class WatchScheduler {
    */
   start(): number {
     this.#running = true;
-    const active = this.#deps.store.recover().length;
+    const active = this.#deps.store.recover();
+    // An event watch is only told of events while the host is up: what happened while it was down
+    // (or before the watch was kept) is read again now, and a condition already met wakes.
+    const now = this.#now();
+    for (const watch of active)
+      if (watch.mode === "event") this.#deps.store.dueNow(watch.id, now);
     void this.tick();
-    return active;
+    return active.length;
   }
 
   /** Stop checking. Checks under way are let finish (their probes have deadlines). */
@@ -209,6 +230,36 @@ export class WatchScheduler {
     return concerned;
   }
 
+  /**
+   * Something in eta moved: the event watches it may concern are checked now (in a microtask, so
+   * whoever said so has finished its own write first). Returns how many it concerns.
+   */
+  ingestEvent(event: EtaEvent): number {
+    const now = this.#now();
+    let concerned = 0;
+    for (const watch of this.#deps.store.recover()) {
+      if (watch.mode !== "event") continue;
+      let condition;
+      try {
+        condition = eventWatchOf(watch.spec).condition;
+      } catch {
+        continue;
+      }
+      const matches =
+        event.kind === "group_message"
+          ? condition.kind === "reply" &&
+            condition.group?.conversationId === event.conversationId
+          : (condition.kind === "task_status" &&
+              condition.taskId === event.taskId) ||
+            (condition.kind === "subtasks_done" &&
+              (watch.taskId === event.parentId ||
+                watch.taskId === event.taskId));
+      if (matches && this.#deps.store.dueNow(watch.id, now)) concerned++;
+    }
+    if (concerned > 0) queueMicrotask(() => void this.tick());
+    return concerned;
+  }
+
   #arm(): void {
     if (!this.#running) return;
     if (this.#timer !== undefined) clearTimeout(this.#timer);
@@ -252,6 +303,10 @@ export class WatchScheduler {
       return;
     }
     if (watch.nextCheckAt > now) return;
+    if (watch.mode === "event") {
+      this.#checkEvent(watch);
+      return;
+    }
     let machine: WatchMachine;
     try {
       machine = machineOfWatch(watch);
@@ -296,6 +351,37 @@ export class WatchScheduler {
     };
     if (decision.wake) this.#end(watch, "woken", patch);
     else store.checkpoint(watch.id, patch);
+  }
+
+  /**
+   * One check of an event watch: read the board, wake when met. Nothing polls it: until an event
+   * brings it due again, its next check is its expiry.
+   */
+  #checkEvent(watch: TaskWatchRecord): void {
+    const at = this.#now();
+    let check: EventCheck;
+    try {
+      if (this.#deps.checkEvent === undefined)
+        throw new Error("this host does not keep event watches");
+      check = this.#deps.checkEvent(watch);
+    } catch (error) {
+      this.#end(watch, "failed", { lastError: messageOf(error) });
+      return;
+    }
+    if (check.kind === "gone") {
+      this.#end(watch, "failed", { lastError: check.error });
+      return;
+    }
+    const lastResult = { data: check.seen };
+    if (!check.holds) {
+      this.#deps.store.checkpoint(watch.id, {
+        phaseLabel: check.label,
+        lastResult,
+        nextCheckAt: watch.expiresAt,
+      });
+      return;
+    }
+    this.#end(watch, "woken", metPatch(watch, check, at, HISTORY_KEPT));
   }
 
   /** One probe, with a deadline of its own; it never throws. */

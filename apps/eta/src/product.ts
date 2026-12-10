@@ -184,6 +184,11 @@ import { executorOf, TaskStore } from "./tasks/store";
 import { taskSessionTools } from "./tasks/tools";
 import { TaskUsageStore } from "./tasks/usage";
 import { hostGithubToken } from "./tasks/watch-adapters";
+import {
+  checkEventWatch,
+  eventWatchOf,
+  groupRepliesReader,
+} from "./tasks/watch-event";
 import { WatchScheduler } from "./tasks/watch-scheduler";
 import { TaskWatchStore } from "./tasks/watch-store";
 import { adapterProbe } from "./tasks/watch-tree";
@@ -1376,9 +1381,44 @@ export function createProduct(options: {
       transport: machine === undefined ? undefined : () => transport(machine),
     })(spec, options);
   };
+  // Waits on eta's own events (#1285 H) read the board, and are told when it moves.
+  const taskOf = (id: string) => {
+    const task = taskRows.get(id);
+    return task === undefined
+      ? undefined
+      : {
+          id: task.id,
+          number: task.number,
+          title: task.title,
+          status: task.status,
+        };
+  };
+  const agentName = (id: string) => agents.get(id)?.name;
+  const watchEvents = {
+    task: taskOf,
+    subtasks: (id: string) =>
+      board
+        .graph()
+        .childrenOf(id)
+        .map((child) => ({
+          id: child.id,
+          number: child.number,
+          title: child.title,
+          status: child.status,
+        })),
+    activity: (id: string) => board.activity(id),
+    agentName,
+    executor: (id: string) => {
+      const task = taskRows.get(id);
+      return task === undefined ? null : executorOf(task);
+    },
+    groupReplies: groupRepliesReader(db, agentName),
+  };
   const watchScheduler = new WatchScheduler({
     store: watchStore,
     probe: watchProbe,
+    checkEvent: (watch) =>
+      checkEventWatch(eventWatchOf(watch.spec), watch, watchEvents),
     ended: (ending) => later.taskRunner?.wakeFromWatch(ending),
     warn,
   });
@@ -1387,6 +1427,7 @@ export function createProduct(options: {
       store: watchStore,
       probe: watchProbe,
       poke: () => watchScheduler.poke(),
+      events: watchEvents,
     },
     board,
     tasks: taskRows,
@@ -1602,7 +1643,14 @@ export function createProduct(options: {
     captainSupervisor.requestTick();
     triggerHub.captainChanged();
   };
-  board.onChange(() => {
+  board.onChange((change) => {
+    // A task some wait was on is gone: that wait is checked now, and ends.
+    if (change.kind === "removed")
+      watchScheduler.ingestEvent({
+        kind: "task",
+        taskId: change.taskId,
+        parentId: null,
+      });
     captain.refreshAssignments();
     captainSupervisor.requestTick();
     wire?.pushNow("captain");
@@ -1627,6 +1675,11 @@ export function createProduct(options: {
     };
   };
   board.onStatusChange((change) => {
+    watchScheduler.ingestEvent({
+      kind: "task",
+      taskId: change.task.id,
+      parentId: change.task.parentId,
+    });
     const assigneeId = executorOf(change.task);
     const assigneeName =
       assigneeId === null ? null : (agents.get(assigneeId)?.name ?? null);
