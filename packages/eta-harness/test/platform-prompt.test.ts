@@ -254,3 +254,52 @@ describe("the artifact paragraph", () => {
     expect(text).toContain("Artifacts are how you report:");
   });
 });
+
+describe("the wait_external paragraph", () => {
+  const eta = { ...base, memoryExists: true };
+  const runtime = { configPath: base.configPath };
+
+  it("tells both eta and runtime sessions with wait_external to release the slot instead of polling", () => {
+    for (const text of [
+      renderPlatformBlock({
+        ...eta,
+        tools: ["wait_external", "finish_task"],
+      }),
+      renderRuntimePlatformBlock({
+        ...runtime,
+        tools: ["comment_task", "finish_task", "wait_external"],
+      }),
+    ]) {
+      expect(text).toContain("Waiting on external state (`wait_external`):");
+      expect(text).toContain("mcp__eta__wait_external");
+      expect(text).toContain("gh run watch");
+      expect(text).toContain("gh pr checks --watch");
+      expect(text).toContain("`schedule`/timer");
+      expect(text).toContain("`summary`");
+      expect(text).toContain("`watch`");
+      expect(text).toContain("without calling `finish_task`");
+      expect(text).toContain("not an external wait");
+    }
+  });
+
+  it("is left out of sessions without wait_external", () => {
+    for (const text of [
+      renderPlatformBlock(eta),
+      renderPlatformBlock({ ...eta, tools: ["draft_task", "finish_task"] }),
+      renderRuntimePlatformBlock({
+        ...runtime,
+        tools: ["draft_task", "comment_task"],
+      }),
+    ]) {
+      expect(text).not.toContain("wait_external");
+      expect(text).not.toContain("Waiting on external state");
+    }
+  });
+
+  it("is enough on its own for a runtime session to get a block", () => {
+    const text = renderRuntimePlatformBlock({ tools: ["wait_external"] });
+    expect(text.startsWith("<platform>")).toBe(true);
+    expect(text.endsWith("</platform>")).toBe(true);
+    expect(text).toContain("Waiting on external state (`wait_external`):");
+  });
+});
