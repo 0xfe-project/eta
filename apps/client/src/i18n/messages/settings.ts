@@ -513,8 +513,8 @@ export const settingsMessages = {
   taskFollowUp: ["Task follow-up", "任务跟进"],
   reactToResults: ["Review finished tasks", "任务完成后让负责人验收"],
   reactToResultsHint: [
-    "When on, a finished task wakes the agent that made it to review the result and follow up.",
-    "开启后，任务完成时会叫醒创建任务的负责人去验收并跟进。",
+    "When on, a finished task's result in its group @-mentions the agent that made it, who reviews it there and follows up.",
+    "开启后，任务完成时会在群里 @ 创建任务的负责人，由它在群里验收并跟进。",
   ],
   taskDraftTimeout: ["Task drafts", "任务草稿"],
   draftTimeoutEnabled: [

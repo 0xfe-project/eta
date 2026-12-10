@@ -49,6 +49,7 @@ import { Type } from "typebox";
 import { resolveNamed } from "../conversations/routing";
 import { taskOf } from "../session-owner";
 import { ARCHIVED_RULE, archivedNote, archivedSaid } from "./archived";
+import { GROUP_WAKE_BUDGET } from "./group-wake";
 import { executorOf } from "./store";
 
 /** A failure the model can act on, from anything the board refused. */
@@ -1163,7 +1164,11 @@ function runTools(
       "in the summary itself; uncommitted or unpushed work is not delivered. The summary links " +
       "the delivery, says what the user should check, and states any decision they have to make. " +
       "With blocked, say what you need instead. Call it when you are done: a run that stops " +
-      "without it is reminded once, then fails.",
+      "without it is reminded once, then fails. When the task is linked to a group, the result " +
+      "is posted there; notify @-mentions other members of that group in it, who wake in the " +
+      "group with its whole history to look at the result (conversation_info lists them). A task " +
+      `wakes its group at most ${GROUP_WAKE_BUDGET} times until the user writes again; past that ` +
+      "the result is posted but wakes nobody.",
     parameters: Type.Object({
       summary: Type.String({
         description: "What you did, the result, and what to check",
@@ -1174,12 +1179,22 @@ function runTools(
             "in_review (the default) when the work is done; blocked when you cannot go on without the user",
         }),
       ),
+      notify: Type.Optional(
+        Type.Array(Type.String(), {
+          description:
+            "Members of the task's linked group to @-mention in the result and wake there, by name: only current members, not you",
+        }),
+      ),
     }),
     async execute(args) {
       try {
         const run = workingRun();
         const status = args.status ?? "in_review";
-        const said = runner.submit(run.id, { summary: args.summary, status });
+        const said = runner.submit(run.id, {
+          summary: args.summary,
+          status,
+          notify: args.notify,
+        });
         // A soft check: the task is in review either way; the agent hears what is not out yet.
         const note =
           status === "in_review" ? await runner.undelivered(run.id) : undefined;

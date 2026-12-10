@@ -32,9 +32,11 @@ import type { SshTransport } from "@eta/ssh";
  *   `waitsForDeps`). Whether they are resolved is the graph's answer (`graph.ts`), asked through the
  *   board; a comment's wake and a mentioned agent's answer do not wait for them.
  * - **A run ends with `finish_task`.** The executor calls it to say what it did: the task moves to
- *   review (or `blocked`), its summary is a comment, and the same words are posted in the
- *   conversation the task came from, as the agent. A run that goes quiet without it is reminded
- *   once, then fails.
+ *   review (or `blocked`), its summary is a comment, and the same words are posted in the task's
+ *   linked group (else the conversation it came from), as the agent. There the result @-mentions
+ *   the maker (with `tasks.reactToResults` on) and the members `notify` names, who wake in the
+ *   group with its history, within the task's group wake budget (`group-wake.ts`). A run that goes
+ *   quiet without it is reminded once, then fails.
  * - **A comment is always read.** A run that is going gets it as a user message and carries on;
  *   between two turns it waits in the run and goes in with the next. With no run going the comment
  *   is a prompt: it wakes the executor with another run, in the session the task already has, so it
@@ -86,6 +88,12 @@ import { shellQuote } from "@eta/ssh";
 import { externalAgentProjectError } from "../agents/bounds";
 import { explainRunError } from "../agents/model";
 import { mentionKey, sessionKeyOf, taskKey } from "../session-owner";
+import {
+  GROUP_WAKE_BUDGET,
+  groupMembersNamed,
+  groupWakesSpent,
+  linkedGroup,
+} from "./group-wake";
 import { workable } from "./status";
 import { executorOf } from "./store";
 import { prepareWorktree, removeWorktree, undelivered } from "./workspace";
@@ -159,6 +167,19 @@ export interface TaskRunnerDeps {
       awayFrom?: MachineRecord | undefined;
     }) => Promise<SessionHandle>;
     /**
+     * Write a message in an agent's name into a conversation, waking `wake` of the members it
+     * names there (`Engine.postFrom`): how a task's result reaches its group.
+     */
+    postFrom: (input: {
+      conversationId: string;
+      agentId: string;
+      text: string;
+      mentions: readonly string[];
+      wake: readonly string[];
+      data: Record<string, unknown>;
+      wokeData?: Record<string, unknown> | undefined;
+    }) => { message: MessageView; woke: string[] };
+    /**
      * Files that came with a comment, as a session takes them: where it can open them (a line for
      * each), the images among them as image input when its model takes them, and whether there
      * were images it was not shown (`Engine.filesFor`).
@@ -201,6 +222,8 @@ export interface Submission {
   summary: string;
   /** Where the task goes: to review (the work is done) or `blocked` (the user must act). */
   status: Extract<BoardTaskStatus, "in_review" | "blocked">;
+  /** Members of the task's linked group the result @-mentions and wakes, by name or id. */
+  notify?: readonly string[] | undefined;
 }
 
 /**
@@ -956,6 +979,8 @@ export class TaskRunner implements TaskRuns {
     };
     const summary = submission.summary.trim();
     if (summary === "") throw new Error("finish_task needs a summary");
+    // Checked before anything is written: a name that is not the group's refuses the whole call.
+    const notify = this.#notifyOf(task, submission.notify ?? []);
     // The comment is the executor's own words: the run that wrote it does not read it back.
     this.#deps.board.comment(task.id, summary, executor, { deliver: false });
     // A task the executor split into subtasks takes its status from them, not from this run.
@@ -963,18 +988,47 @@ export class TaskRunner implements TaskRuns {
     if (!split)
       this.#deps.board.update(task.id, { status: submission.status }, executor);
     live.reported = true;
-    this.#post(
+    // A mentioned agent's run answers in the thread; only the executor's run reports a result,
+    // and only a result wakes the maker.
+    const maker =
+      run.agentId === null && !split ? this.#makerToWake(task) : undefined;
+    const posted = this.#post(
       task,
       executor,
       summary,
       this.#runArtifacts(task.id, run, executor),
+      [...(maker === undefined ? [] : [maker]), ...notify],
     );
-    // A mentioned agent's run answers in the thread; only the executor's run reports a result.
-    if (run.agentId === null && !split)
-      this.#wakeMaker(task, submission.status, summary);
-    return split
+    const said = split
       ? `Your summary is posted. Task #${task.number} has subtasks, so its status comes from them: it is [${this.#task(task.id).status}].`
       : `Task #${task.number} is now [${submission.status}] and your summary is posted.`;
+    return `${said}${posted}`;
+  }
+
+  /** The members `finish_task`'s `notify` names, checked against the task's linked group. */
+  #notifyOf(task: TaskRecord, names: readonly string[]): string[] {
+    const group = linkedGroup(task, this.#deps.conversations);
+    const members =
+      group === undefined
+        ? []
+        : this.#deps.conversations.participants(group.id).flatMap((member) => {
+            const agent = this.#deps.agents.get(member.agentId);
+            return agent === undefined
+              ? []
+              : [
+                  {
+                    id: agent.id,
+                    name: agent.name,
+                    systemRole: agent.systemRole,
+                  },
+                ];
+          });
+    return groupMembersNamed(
+      names,
+      group,
+      members,
+      this.#executorOf(task) ?? "",
+    );
   }
 
   /**
@@ -1059,60 +1113,105 @@ export class TaskRunner implements TaskRuns {
     return [...byArtifact.values()];
   }
 
-  /** The result goes where the task came from, in the executor's name. */
+  /**
+   * The result goes to the task's linked group (else where the task came from), in the executor's
+   * name. In the group it @-mentions `wake`, who wake there with its history, unless the task has
+   * used its group wakes since the user last wrote: then it mentions them and wakes nobody, and a
+   * notice says so. Returns what to add to the executor's answer.
+   */
   #post(
     task: TaskRecord,
     executor: TaskActor,
     summary: string,
-    artifacts: readonly ArtifactRef[] = [],
-  ): void {
-    const conversationId = task.originConversationId;
-    if (conversationId === null || executor.agentId === null) return;
+    artifacts: readonly ArtifactRef[],
+    wake: readonly string[],
+  ): string {
+    const { conversations, agents, timeline } = this.#deps;
+    const group = linkedGroup(task, conversations);
+    const conversationId = group?.id ?? task.originConversationId;
+    if (conversationId === null || executor.agentId === null) return "";
+    const named = group === undefined ? [] : [...new Set(wake)];
+    const names = named.map((id) => agents.get(id)?.name ?? id);
+    const spent =
+      named.length === 0
+        ? 0
+        : groupWakesSpent(
+            { timeline, tasks: this.#deps.tasks },
+            task.id,
+            conversationId,
+          );
+    const over = spent >= GROUP_WAKE_BUDGET;
     try {
-      const row: MessageView = this.#deps.timeline.append({
+      const { woke } = this.#deps.engine.postFrom({
         conversationId,
-        kind: "message",
-        author: "agent",
         agentId: executor.agentId,
-        text: `#${task.number} ${task.title}\n\n${summary}`,
+        text: [
+          `#${task.number} ${task.title}`,
+          summary,
+          ...(names.length === 0
+            ? []
+            : [names.map((name) => `@${name}`).join(" ")]),
+        ].join("\n\n"),
+        mentions: named,
+        wake: over ? [] : named,
         data: {
           event: "task_result",
           taskId: task.id,
           ...(artifacts.length > 0 ? { artifacts } : {}),
         },
+        wokeData: { taskWake: task.id },
       });
-      this.#deps.changed([row.conversationId]);
+      if (over) {
+        const notice = timeline.system(
+          conversationId,
+          `Task #${task.number} has used its ${GROUP_WAKE_BUDGET} automatic wake-ups of this group since the user last wrote here or on the task: its result is posted but woke nobody (${names.join(", ")}). The next message of the user starts a new budget.`,
+          {
+            event: "task_wake_budget",
+            taskId: task.id,
+            budget: GROUP_WAKE_BUDGET,
+          },
+        );
+        this.#deps.changed([notice.conversationId]);
+        return ` It mentions ${names.join(", ")} but woke nobody: the task has used its ${GROUP_WAKE_BUDGET} automatic wake-ups of the group since the user last wrote.`;
+      }
+      const wokeNames = woke.map((id) => agents.get(id)?.name ?? id);
+      return woke.length === 0
+        ? ""
+        : ` It woke ${wokeNames.join(", ")} in the group, who will answer there.`;
     } catch (error) {
       // A conversation that is gone is not the run's to mourn; the summary is on the task.
       this.#deps.warn(
         `[eta] task ${task.id} could not post its result: ${messageOf(error)}`,
       );
+      return "";
     }
   }
 
   /**
-   * With `tasks.reactToResults` on, the agent that made the task is woken once, in its lane, to
-   * review the result. Nothing it says wakes anyone: its lane's answers are comments that wake nobody,
-   * and only an executor's run reaches here. The user's tasks, the executor's own, Captain's and
-   * tasks with no conversation to come back to are left as they are.
+   * With `tasks.reactToResults` on, the agent that made the task is woken by its result, in the
+   * linked group, to follow it up there with the group's whole history. The user's tasks, the
+   * executor's own, Captain's, an agent that is gone or cannot work in the task's project, and
+   * tasks with no group to come back to are left as they are.
    */
-  #wakeMaker(
-    task: TaskRecord,
-    status: Submission["status"],
-    summary: string,
-  ): void {
-    const { agents } = this.#deps;
+  #makerToWake(task: TaskRecord): string | undefined {
     const makerId = task.createdBy.agentId;
     if (
       this.#deps.reactToResults?.() !== true ||
-      task.originConversationId === null ||
       makerId === null ||
       makerId === this.#executorOf(task) ||
       this.#deps.isCaptain?.(makerId) === true
     )
-      return;
-    const maker = agents.get(makerId);
-    if (maker === undefined) return;
+      return undefined;
+    const group = linkedGroup(task, this.#deps.conversations);
+    if (
+      group === undefined ||
+      !this.#deps.conversations
+        .participants(group.id)
+        .some((member) => member.agentId === makerId)
+    )
+      return undefined;
+    const maker = this.#deps.agents.get(makerId);
+    if (maker === undefined) return undefined;
     const project =
       task.projectId === null
         ? undefined
@@ -1122,17 +1221,8 @@ export class TaskRunner implements TaskRuns {
       externalAgentProjectError(maker, project, this.#deps.machines) !==
         undefined
     )
-      return;
-    const executor = agents.get(this.#executorOf(task) ?? "")?.name;
-    this.consult(
-      task.id,
-      makerId,
-      [
-        `This is not a comment from the user. ${executor ?? "The executor"} finished its work on task #${task.number}, "${task.title}", and you made the task, so the result comes to you first. The user is often away: follow it up yourself.`,
-        `## Result (status: ${status === "blocked" ? "blocked: the user must act" : "in review"})\n\n${summary}`,
-        `## What to do\n\n- Read the work (get_task shows the task and its timeline) and check it against what the task asked.\n- If it is good, say so in the thread; mark the task done if you may.\n- If it is not, comment on the task what is missing: that carries the executor on.\n- Tell the user only what needs their decision. A new task you draft is yours to weigh: each one runs on its own.`,
-      ].join("\n\n"),
-    );
+      return undefined;
+    return makerId;
   }
 
   /* ---------------------------------------------------------------- the queue */
