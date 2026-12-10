@@ -372,7 +372,7 @@ const weixin = (patch: Partial<ChannelView> = {}) =>
   });
 
 test("every platform is offered, each with words in both languages", () => {
-  expect(platforms).toEqual(["telegram", "weixin", "discord"]);
+  expect(platforms).toEqual(["telegram", "weixin", "discord", "feishu"]);
   for (const key of [
     ...Object.values(platformLabel),
     ...Object.values(platformText).flatMap((texts) => Object.values(texts)),
@@ -383,6 +383,10 @@ test("every platform is offered, each with words in both languages", () => {
   }
   expect(clientMessages[platformLabel.weixin]).toEqual(["WeChat", "微信"]);
   expect(clientMessages[platformLabel.discord]).toEqual(["Discord", "Discord"]);
+  expect(clientMessages[platformLabel.feishu]).toEqual([
+    "Feishu / Lark",
+    "飞书 / Lark",
+  ]);
 });
 
 test("a Discord sender is a number of 17 to 20 digits, and nothing else is let in", () => {
@@ -582,4 +586,51 @@ test("names that more than one account has are numbered in order, the others lef
     "Ann",
     "WeChat account 2",
   ]);
+});
+
+test("feishu validates open_id senders and forwards baseUrl and guilds", () => {
+  expect(platforms).toContain("feishu");
+  expect(addSenders([], "ou_1234abcd", "feishu")).toEqual({
+    senders: ["ou_1234abcd"],
+  });
+  expect(addSenders([], "12345", "feishu").problem).toBe(
+    "channelSenderInvalidFeishu",
+  );
+  const added = addArgs({
+    platform: "feishu",
+    name: "Lark",
+    token: "cli_abc:secret12345",
+    baseUrl: "https://open.larksuite.com",
+    senders: ["ou_1234abcd"],
+    target: { kind: "captain" },
+    language: "zh",
+    guilds: true,
+    enabled: true,
+  });
+  expect(added).toMatchObject({
+    platform: "feishu",
+    baseUrl: "https://open.larksuite.com",
+    guilds: true,
+  });
+  const saved = channel({
+    platform: "feishu",
+    baseUrl: "https://open.feishu.cn",
+    guilds: false,
+    allowedSenders: ["ou_1234abcd"],
+  });
+  expect(
+    updateArgs(saved, {
+      name: saved.name,
+      token: "",
+      baseUrl: "https://open.larksuite.com",
+      senders: ["ou_1234abcd"],
+      target: choiceOf(saved.target),
+      language: saved.language,
+      guilds: true,
+    }),
+  ).toEqual({
+    channelId: "c1",
+    baseUrl: "https://open.larksuite.com",
+    guilds: true,
+  });
 });

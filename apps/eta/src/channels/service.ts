@@ -150,7 +150,7 @@ const memberEntry = (
 export type ChannelFetch = (
   url: string,
   init: {
-    method: "GET" | "POST" | "PUT";
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
     headers: Record<string, string>;
     body: string | Uint8Array | undefined;
     signal: AbortSignal;
@@ -540,6 +540,7 @@ export class ChannelService {
         : ask("picture", (token) =>
             adapter.avatar!({
               token,
+              baseUrl: record.baseUrl ?? undefined,
               http,
               senderId,
               maxBytes: MAX_AVATAR_BYTES,
@@ -548,7 +549,12 @@ export class ChannelService {
       adapter.displayName === undefined
         ? undefined
         : ask("name", (token) =>
-            adapter.displayName!({ token, http, senderId }),
+            adapter.displayName!({
+              token,
+              baseUrl: record.baseUrl ?? undefined,
+              http,
+              senderId,
+            }),
           ),
     ]);
     const image =

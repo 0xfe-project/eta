@@ -32,6 +32,7 @@ import type { SiteLimits } from "./artifacts/files";
 import type { ChannelFile } from "./channels/adapter";
 import type { PromptIn } from "./channels/decisions";
 import type { DiscordOptions } from "./channels/discord";
+import type { FeishuOptions } from "./channels/feishu";
 import type { ChannelFetch } from "./channels/service";
 import type { StoredTarget } from "./channels/store";
 import type { RunUsageSink } from "./conversations/places";
@@ -85,6 +86,7 @@ import { CaptainSupervisor } from "./captain/supervisor";
 import { captainSessionTools } from "./captain/tools";
 import { createDecisions } from "./channels/decisions";
 import { createDiscordAdapter } from "./channels/discord";
+import { createFeishuAdapter } from "./channels/feishu";
 import { channelsPlugin } from "./channels/plugin";
 import { ChannelService } from "./channels/service";
 import { ChannelStore } from "./channels/store";
@@ -262,6 +264,8 @@ export interface ChannelsTuning {
   weixin?: { longPollMs?: number | undefined; probeMs?: number | undefined };
   /** The Discord reader: how its Gateway connection is opened, and its waits. */
   discord?: DiscordOptions | undefined;
+  /** The Feishu/Lark reader: how its WebSocket long-connection is opened, and its waits. */
+  feishu?: FeishuOptions | undefined;
   /** The deadline of one request of a WeChat QR login. */
   weixinLoginPollMs?: number | undefined;
   allowPrivateNetwork?: boolean | undefined;
@@ -1585,6 +1589,7 @@ export function createProduct(options: {
       }),
       createWeixinAdapter(options.channels?.weixin),
       createDiscordAdapter(options.channels?.discord),
+      createFeishuAdapter(options.channels?.feishu),
     ],
     group: (id) => {
       const conversation = conversations.get(id);
