@@ -1,4 +1,5 @@
 import type { ArtifactView } from "@eta/client-contracts";
+import type { ContextMenuEvent } from "nsh";
 import type { DayGroup } from "./filter";
 import { Text, View } from "nsh";
 import {
@@ -15,6 +16,7 @@ import { uiText } from "../../../i18n";
 import { clock, useHost } from "../../../services/host";
 import { messageTime } from "../message-time";
 import { highlightParts } from "./filter";
+import { openArtifactInBrowser } from "./preview-url";
 
 /**
  * When, as short as the row's place lets it be: under a Today or Yesterday heading the clock is
@@ -67,12 +69,17 @@ export function ArtifactRow(props: {
     props.onTask && props.artifact.taskId
       ? host.tasks().find((task) => task.id === props.artifact.taskId)
       : undefined;
+  const handleContextMenu = (event: ContextMenuEvent) => {
+    if (!event.modifiers.control && !event.modifiers.platform) return;
+    openArtifactInBrowser(host, props.artifact, version());
+  };
   if (!props.placement)
     return (
       <View
         role="button"
         accessibilityLabel={title()}
         onPress={props.onPress}
+        onContextMenu={handleContextMenu}
         hoverStyle={{ backgroundColor: c().selected }}
         focusVisibleStyle={focusRing(c(), "inset")}
         style={{
@@ -112,6 +119,7 @@ export function ArtifactRow(props: {
         accessibilityLabel={title()}
         accessibilityHint={metadata()}
         onPress={props.onPress}
+        onContextMenu={handleContextMenu}
         focusVisibleStyle={focusRing(c(), "inset")}
         style={{ ...fill, cursor: "pointer" }}
       />
