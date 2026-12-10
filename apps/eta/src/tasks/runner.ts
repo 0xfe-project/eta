@@ -12,6 +12,8 @@ import type {
   TaskActor,
   TaskCommentRoute,
   TaskQueueReason,
+  TaskWatchDetailView,
+  TaskWatchSummaryView,
 } from "@eta/client-contracts";
 import type { SshTransport } from "@eta/ssh";
 /**
@@ -351,7 +353,9 @@ function wakeMessageOf(
         ? `it ran out of time (${clock(watch.expiresAt)}) while still in "${watch.currentState}"`
         : end === "failed"
           ? `ALERT: its checks failed ${watch.consecutiveFailures} times in a row, so the host stopped checking. Last error: ${watch.lastError ?? "unknown"}`
-          : "a comment on the task ended it (the comment is below)";
+          : watch.lastError === "Cancelled by the user."
+            ? "the user cancelled the wait"
+            : "a comment on the task ended it (the comment is below)";
   return [
     `Your external wait on task #${task.number} is over: ${why}.`,
     `## What you waited on\n\n${watch.summary}`,
@@ -367,6 +371,74 @@ function wakeMessageOf(
   ]
     .filter((part) => part !== undefined)
     .join("\n\n");
+}
+
+function probeSummaryOf(watch: TaskWatchRecord): string | null {
+  const result = watch.lastResult;
+  if (result === null) return watch.lastError;
+  if (result.ok === false) {
+    return typeof result.error === "string"
+      ? result.error
+      : (watch.lastError ?? "Probe failed");
+  }
+  const adapter = result.adapter;
+  const data = result.data as Record<string, unknown> | null | undefined;
+  if (adapter === "github_pr" && data && typeof data === "object") {
+    const number = data.number;
+    const state = data.state;
+    const summary = data.summary as Record<string, number> | undefined;
+    const checks = summary
+      ? [
+          summary.pass ? `${summary.pass} pass` : undefined,
+          summary.fail ? `${summary.fail} fail` : undefined,
+          summary.pending ? `${summary.pending} pending` : undefined,
+        ]
+          .filter(Boolean)
+          .join(", ")
+      : "";
+    return `PR #${number} (${state})${checks ? ` · ${checks}` : ""}`;
+  }
+  if (adapter === "http" && data && typeof data === "object") {
+    return `HTTP ${data.status} ${data.url}`;
+  }
+  if (data !== undefined && data !== null) {
+    const text = JSON.stringify(data);
+    return text.length > 200 ? `${text.slice(0, 200)}…` : text;
+  }
+  return watch.lastError;
+}
+
+function watchSummaryOf(watch: TaskWatchRecord): TaskWatchSummaryView {
+  return {
+    id: watch.id,
+    summary: watch.summary,
+    currentState: watch.currentState,
+    phaseLabel: watch.phaseLabel,
+    nextCheckAt: watch.nextCheckAt,
+    expiresAt: watch.expiresAt,
+    consecutiveFailures: watch.consecutiveFailures,
+    lastError: watch.lastError,
+  };
+}
+
+function watchDetailOf(watch: TaskWatchRecord): TaskWatchDetailView {
+  return {
+    ...watchSummaryOf(watch),
+    mode: watch.mode,
+    status: watch.status,
+    handoff: watch.handoff,
+    history: watch.history.map((move) => ({ ...move })),
+    lastEffects: watch.lastEffects.map((effect) => ({
+      name: effect.name,
+      status: effect.status,
+      ms: effect.ms,
+      detail: effect.detail,
+    })),
+    lastProbeSummary: probeSummaryOf(watch),
+    createdAt: watch.createdAt,
+    updatedAt: watch.updatedAt,
+    finishedAt: watch.finishedAt,
+  };
 }
 
 /** What `finish_task` is told. */
@@ -656,6 +728,43 @@ export class TaskRunner implements TaskRuns {
     const taskId = this.#deps.runs.get(runId)?.taskId;
     if (taskId === undefined) return;
     for (const listener of this.#pendingListeners) listener(taskId);
+  }
+
+  /** The active external wait (`wait_external`) this task is parked on, if any. */
+  activeWatchOf(taskId: string): TaskWatchSummaryView | undefined {
+    const watch = this.#deps.watches?.store.activeOf(taskId);
+    return watch === undefined ? undefined : watchSummaryOf(watch);
+  }
+
+  /** The active (or latest) external wait detail for this task, if any. */
+  watchDetailOf(taskId: string): TaskWatchDetailView | undefined {
+    const watch = this.#deps.watches?.store.lastOf(taskId);
+    return watch === undefined ? undefined : watchDetailOf(watch);
+  }
+
+  /** Be told whenever a task's external wait is created, updated, or finished. */
+  onWatch(listener: (taskId: string) => void): () => void {
+    return this.#deps.watches?.store.onChange(listener) ?? (() => undefined);
+  }
+
+  /** Cancel the task's active external wait and wake the executor in its session. */
+  cancelWatch(taskId: string): BoardTaskDetail {
+    const task = this.#task(taskId);
+    const ended = this.#cancelWatch(task.id, "Cancelled by the user.");
+    if (ended === undefined)
+      throw new Error("this task has no active external wait");
+    const system: TaskActor = { kind: "system", agentId: null };
+    this.#deps.board.comment(
+      task.id,
+      `The wait on "${ended.summary}" was cancelled; the executor is woken.`,
+      system,
+      { deliver: false },
+    );
+    if (workable(task.status) && !this.#deps.board.isParent(task.id)) {
+      const text = wakeMessageOf(task, ended, "cancelled");
+      this.#hand({ taskId: task.id, agentId: null }, { text }, true);
+    }
+    return this.#deps.board.detail(task.id)!;
   }
 
   /** Begin taking runs: the queue is looked at now, and every time something changes. */
