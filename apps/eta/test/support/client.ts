@@ -14,7 +14,7 @@ export interface Client {
   close: () => void;
 }
 
-export function frameSummary(frames: readonly ServerFrame[]): string {
+function frameSummary(frames: readonly ServerFrame[]): string {
   if (frames.length === 0) return "no frames received";
   const tail = frames.slice(-10).map((frame) => {
     if (frame.type === "state") return `state(${frame.target})`;
