@@ -133,7 +133,7 @@ test("leaderboard switches all 4 dimensions, sorts columns, and filters rows", a
   await app.waitFor("text:金渐层");
   expect(app.shows("text:Unassigned session")).toBe(true);
 
-  await app.press("label:Routines >> nth=1");
+  await app.press("label:Routines");
   await app.waitFor("text:CI 巡检日报");
 
   await app.press("label:Models");

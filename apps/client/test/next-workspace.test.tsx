@@ -14,10 +14,11 @@ test("NextWorkspace renders Captain card, collapsible More nav, group chats with
   expect(app.texts()).toContain("eta");
   expect(app.texts()).toContain("Swiss Redesign");
 
-  // More nav is collapsed by default, then expands to reveal Routines/Plugins/Usage
-  expect(app.texts()).not.toContain("定时任务");
+  // More nav is collapsed by default, then expands to reveal Automations/Plugins/Usage
+  expect(app.texts()).not.toContain("自动化");
   await app.press("label:更多");
-  await app.waitFor("label:插件");
+  await app.waitFor("label:自动化");
+  expect(app.texts()).toContain("自动化");
   expect(app.texts()).toContain("插件");
 
   // Navigate to Tasks page

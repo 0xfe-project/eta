@@ -20,8 +20,10 @@ const defaultModalWidth = 560;
 export function Modal(props: {
   title: string;
   subtitle?: string;
+  subtitleMono?: boolean;
   width?: number;
   dismissible?: boolean;
+  headerLeading?: JSX.Element;
   headerActions?: JSX.Element;
   footer?: JSX.Element;
   testID?: string;
@@ -109,17 +111,25 @@ export function Modal(props: {
               flexShrink: 0,
             }}
           >
-            <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-              <NextText variant="body" weight={weight.strong} lines={1}>
-                {props.title}
-              </NextText>
-              <If when={props.subtitle}>
-                {(sub) => (
-                  <NextText variant="small" tone="muted" lines={1}>
-                    {sub()}
-                  </NextText>
-                )}
-              </If>
+            <View style={{ ...row, flex: 1, minWidth: 0, gap: space[12] }}>
+              {props.headerLeading}
+              <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                <NextText variant="body" weight={weight.strong} lines={1}>
+                  {props.title}
+                </NextText>
+                <If when={props.subtitle}>
+                  {(sub) => (
+                    <NextText
+                      variant={props.subtitleMono ? "caption" : "small"}
+                      tone="muted"
+                      mono={props.subtitleMono}
+                      lines={1}
+                    >
+                      {sub()}
+                    </NextText>
+                  )}
+                </If>
+              </View>
             </View>
             <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
               {props.headerActions}
@@ -146,6 +156,7 @@ export function Modal(props: {
           </View>
           <NextScroll
             style={{
+              flexGrow: props.panelStyle?.height ? 1 : 0,
               flexShrink: 1,
               minHeight: 0,
               paddingHorizontal: space[20],

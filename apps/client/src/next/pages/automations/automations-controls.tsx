@@ -1,0 +1,331 @@
+import type { ViewStyle } from "nsh";
+import type { HealthBarState } from "../../../shared/routines/automations";
+import type { KubaiIconName } from "../../ui/kubai-icon";
+import { signal, View } from "nsh";
+import { colors, focusRing, isDarkCanvas, row } from "../../../shared/theme";
+import {
+  control,
+  nextShadow,
+  opacity,
+  radius,
+  space,
+  weight,
+} from "../../../shared/tokens";
+import { KubaiIcon, NextText } from "../../ui";
+
+// design-value: concept v73 .toggle is 30x17px with 13px knob
+const toggleWidth = 30;
+// design-value: concept v73 .toggle height is 17px
+const toggleHeight = 17;
+// design-value: concept v73 .toggle-knob is 13px
+const toggleKnobSize = 13;
+
+// design-value: concept v73 .h-bar is 4x11px with 1px radius
+const healthBarWidth = 4;
+// design-value: concept v73 .h-bar height is 11px
+const healthBarHeight = 11;
+const healthBarRadius = 1;
+
+// design-value: concept v73 .dot is 6x6px with 1px radius
+const statusDotSize = 6;
+const statusDotRadius = 1;
+
+// design-value: concept v73 .btn-primary/.btn-secondary vertical padding is 5px, horizontal 10-11px
+const btnPadY = 5;
+const btnPadX = 11;
+const btnSecondaryPadX = 10;
+const btnQuietPadX = 7;
+
+export function TogglePill(props: {
+  on: boolean;
+  label: string;
+  testID?: string;
+  onToggle: () => void;
+}) {
+  const c = colors();
+  return (
+    <View
+      testID={props.testID}
+      role="switch"
+      accessibilityLabel={props.label}
+      accessibilityState={{ checked: props.on }}
+      onPress={() => {
+        props.onToggle();
+      }}
+      focusVisibleStyle={focusRing(c())}
+      style={{
+        ...row,
+        width: toggleWidth,
+        height: toggleHeight,
+        borderRadius: radius.pill,
+        padding: space[2],
+        backgroundColor: props.on ? c().button : c().strong,
+        justifyContent: props.on ? "flex-end" : "flex-start",
+        flexShrink: 0,
+        cursor: "pointer",
+      }}
+    >
+      <View
+        style={{
+          width: toggleKnobSize,
+          height: toggleKnobSize,
+          borderRadius: radius.pill,
+          backgroundColor: c().canvas,
+        }}
+      />
+    </View>
+  );
+}
+
+export function HealthStrip(props: {
+  bars: readonly HealthBarState[];
+  label: string;
+}) {
+  const c = colors();
+  const barColor = (state: HealthBarState) => {
+    switch (state) {
+      case "ok":
+        return c().green;
+      case "fail":
+        return c().red;
+      case "running":
+        return c().blue;
+      case "skip":
+        return c().strong;
+    }
+  };
+  return (
+    <View
+      accessibilityLabel={props.label}
+      style={{ ...row, gap: space[2], flexShrink: 0 }}
+    >
+      <Each of={props.bars} key={(_, index) => String(index)}>
+        {(state) => (
+          <View
+            style={{
+              width: healthBarWidth,
+              height: healthBarHeight,
+              borderRadius: healthBarRadius,
+              backgroundColor: barColor(state()),
+            }}
+          />
+        )}
+      </Each>
+    </View>
+  );
+}
+
+export function UnreadSquareDot(props: { tone: "blue" | "red" }) {
+  const c = colors();
+  return (
+    <View
+      style={{
+        width: statusDotSize,
+        height: statusDotSize,
+        borderRadius: statusDotRadius,
+        backgroundColor: props.tone === "red" ? c().red : c().blue,
+        flexShrink: 0,
+      }}
+    />
+  );
+}
+
+export function StatusPill(props: {
+  label: string;
+  tone: "blue" | "green" | "red" | "warning" | "muted";
+}) {
+  const c = colors();
+  const palette = () => {
+    switch (props.tone) {
+      case "blue":
+        return { bg: c().blueFill, fg: "blue" as const };
+      case "green":
+        return { bg: c().greenFill, fg: "green" as const };
+      case "red":
+        return { bg: c().redFill, fg: "red" as const };
+      case "warning":
+        return { bg: c().warningFill, fg: "warning" as const };
+      case "muted":
+        return { bg: c().selected, fg: "mutedInk" as const };
+    }
+  };
+  return (
+    <View
+      style={{
+        ...row,
+        paddingVertical: space[1],
+        // design-value: concept v73 .pill horizontal padding is 5px
+        paddingHorizontal: 5,
+        borderRadius: radius.sm,
+        backgroundColor: palette().bg,
+        flexShrink: 0,
+      }}
+    >
+      <NextText
+        variant="caption"
+        tone={palette().fg}
+        mono
+        weight={weight.strong}
+        lines={1}
+      >
+        {props.label}
+      </NextText>
+    </View>
+  );
+}
+
+export function AutoButton(props: {
+  label: string;
+  variant: "primary" | "secondary" | "quiet" | "danger";
+  icon?: KubaiIconName;
+  compact?: boolean;
+  disabled?: boolean;
+  testID?: string;
+  style?: ViewStyle;
+  onPress: () => void;
+}) {
+  const c = colors();
+  const hovered = signal(false);
+  const shadowSet = () =>
+    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+
+  const baseStyle = (): ViewStyle => {
+    switch (props.variant) {
+      case "primary":
+        return {
+          paddingVertical: props.compact ? space[4] : btnPadY,
+          paddingHorizontal: props.compact ? space[8] : btnPadX,
+          backgroundColor: c().button,
+          boxShadow: [...shadowSet().primary],
+        };
+      case "secondary":
+        return {
+          paddingVertical: props.compact ? space[2] : btnPadY,
+          paddingHorizontal: props.compact ? space[8] : btnSecondaryPadX,
+          backgroundColor: c().canvas,
+          boxShadow: [...shadowSet().btn],
+        };
+      case "quiet":
+        return {
+          paddingVertical: props.compact ? space[2] : space[4],
+          paddingHorizontal: btnQuietPadX,
+          backgroundColor: "transparent",
+        };
+      case "danger":
+        return {
+          paddingVertical: btnPadY,
+          paddingHorizontal: space[8],
+          backgroundColor: "transparent",
+        };
+    }
+  };
+
+  const hoverBg = (): ViewStyle | undefined => {
+    if (props.disabled) return undefined;
+    switch (props.variant) {
+      case "primary":
+        // design-value: concept v73 .btn-primary:hover opacity is 0.88
+        return { opacity: 0.88 };
+      case "secondary":
+        return { backgroundColor: c().surface };
+      case "quiet":
+        return { backgroundColor: c().selectedSoft };
+      case "danger":
+        return { backgroundColor: c().redFill };
+    }
+  };
+
+  const textTone = () => {
+    switch (props.variant) {
+      case "primary":
+        return "buttonInk" as const;
+      case "secondary":
+        return "ink" as const;
+      case "quiet":
+        return hovered() ? ("ink" as const) : ("muted" as const);
+      case "danger":
+        return "red" as const;
+    }
+  };
+
+  return (
+    <View
+      testID={props.testID}
+      role="button"
+      accessibilityLabel={props.label}
+      accessibilityState={{ disabled: props.disabled }}
+      onPress={() => {
+        if (!props.disabled) props.onPress();
+      }}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
+      hoverStyle={hoverBg()}
+      focusVisibleStyle={focusRing(c())}
+      style={{
+        ...row,
+        gap: space[4],
+        borderRadius: radius.md,
+        flexShrink: 0,
+        cursor: props.disabled ? "default" : "pointer",
+        opacity: props.disabled ? opacity.disabled : 1,
+        ...baseStyle(),
+        ...props.style,
+      }}
+    >
+      <If when={props.icon}>
+        {(name) => (
+          <KubaiIcon name={name()} sm tone={textTone()} hovered={hovered()} />
+        )}
+      </If>
+      <NextText
+        variant={props.compact ? "caption" : "small"}
+        tone={textTone()}
+        weight={
+          props.variant === "primary"
+            ? weight.strong
+            : props.variant === "quiet"
+              ? weight.regular
+              : weight.medium
+        }
+        lines={1}
+      >
+        {props.label}
+      </NextText>
+    </View>
+  );
+}
+
+export function AutoIconButton(props: {
+  icon: KubaiIconName;
+  label: string;
+  testID?: string;
+  onPress: () => void;
+}) {
+  const c = colors();
+  const hovered = signal(false);
+  return (
+    <View
+      testID={props.testID}
+      role="button"
+      accessibilityLabel={props.label}
+      onPress={() => {
+        props.onPress();
+      }}
+      onMouseEnter={() => hovered.set(true)}
+      onMouseLeave={() => hovered.set(false)}
+      hoverStyle={{ backgroundColor: c().selected }}
+      focusVisibleStyle={focusRing(c())}
+      style={{
+        width: control.sm,
+        height: control.sm,
+        borderRadius: radius.md,
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+        cursor: "pointer",
+      }}
+    >
+      <KubaiIcon name={props.icon} sm hovered={hovered()} />
+    </View>
+  );
+}

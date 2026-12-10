@@ -10,6 +10,7 @@ import { link, workspaceLocation } from "../shared/routes";
 import { colors, focusRing, grow, isDarkCanvas, row } from "../shared/theme";
 import { nextShadow, radius, sizes, space, weight } from "../shared/tokens";
 import { NextSidebar } from "./navigation/sidebar";
+import { AutomationsPage } from "./pages/automations";
 import { NextChatPage } from "./pages/chat/chat-page";
 import { NextInboxPage } from "./pages/inbox/inbox-page";
 import { RouteSlot } from "./pages/slot";
@@ -142,6 +143,44 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
+  const headerControls = () => (
+    <View style={{ ...row, gap: space[8] }}>
+      <SegControl
+        testID="next-theme-seg"
+        value={props.theme}
+        options={[
+          { value: "system", label: text("system") },
+          { value: "light", label: text("light") },
+          { value: "dark", label: text("dark") },
+        ]}
+        onChange={props.onTheme}
+      />
+      <View
+        testID="next-switch-legacy-btn"
+        role="button"
+        accessibilityLabel={text("nextBackToLegacy")}
+        onPress={() => props.onUiVersion("legacy")}
+        hoverStyle={{ backgroundColor: c().surface }}
+        focusVisibleStyle={focusRing(c())}
+        style={{
+          ...row,
+          gap: space[4],
+          paddingVertical: space[4],
+          paddingHorizontal: space[12],
+          borderRadius: radius.md,
+          backgroundColor: c().canvas,
+          boxShadow: [...shadowSet().btn],
+          cursor: "pointer",
+        }}
+      >
+        <KubaiIcon name="sliders" sm />
+        <NextText variant="small" weight={weight.medium}>
+          {text("nextBackToLegacy")}
+        </NextText>
+      </View>
+    </View>
+  );
+
   return (
     <View
       testID="next-workspace"
@@ -184,8 +223,16 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           onOpenTaskInChat={openTaskInChat}
         />
       </If>
+      <If when={page() === "routines"}>
+        <AutomationsPage headerTrailing={headerControls()} />
+      </If>
       <If
-        when={page() !== "chat" && page() !== "pending" && page() !== "tasks"}
+        when={
+          page() !== "chat" &&
+          page() !== "pending" &&
+          page() !== "tasks" &&
+          page() !== "routines"
+        }
       >
         <View style={{ ...grow, backgroundColor: c().canvas }}>
           <View
@@ -214,41 +261,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
                 </NextText>
               </View>
             </View>
-            <View style={{ ...row, gap: space[8] }}>
-              <SegControl
-                testID="next-theme-seg"
-                value={props.theme}
-                options={[
-                  { value: "system", label: text("system") },
-                  { value: "light", label: text("light") },
-                  { value: "dark", label: text("dark") },
-                ]}
-                onChange={props.onTheme}
-              />
-              <View
-                testID="next-switch-legacy-btn"
-                role="button"
-                accessibilityLabel={text("nextBackToLegacy")}
-                onPress={() => props.onUiVersion("legacy")}
-                hoverStyle={{ backgroundColor: c().surface }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  gap: space[4],
-                  paddingVertical: space[4],
-                  paddingHorizontal: space[12],
-                  borderRadius: radius.md,
-                  backgroundColor: c().canvas,
-                  boxShadow: [...shadowSet().btn],
-                  cursor: "pointer",
-                }}
-              >
-                <KubaiIcon name="sliders" sm />
-                <NextText variant="small" weight={weight.medium}>
-                  {text("nextBackToLegacy")}
-                </NextText>
-              </View>
-            </View>
+            {headerControls()}
           </View>
           <RouteSlot page={page()} title={pageTitle()} />
         </View>
