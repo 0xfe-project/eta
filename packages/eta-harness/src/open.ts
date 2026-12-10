@@ -720,6 +720,8 @@ export async function openSession(
     await journaling.writeValues([setValue(CACHE_SESSION_ID, cacheSessionId)]);
   }
 
+  let pendingMemoryRefresh: Promise<unknown> | undefined;
+
   const callerFinalizeToolBatch = options.runner?.finalizeToolBatch;
   const runner = new Runner(kernel, {
     // The caller's runner options come first, so an explicit `systemPrompt` or
@@ -755,6 +757,11 @@ export async function openSession(
     ...(options.runner?.systemPrompt === undefined
       ? {
           systemPrompt: async () => {
+            // Wait for any in-flight post-compaction snapshot refresh so the very
+            // first turn after compaction always gets the rebuilt memory prefix.
+            if (pendingMemoryRefresh !== undefined) {
+              await pendingMemoryRefresh;
+            }
             // Sync any mid-session memory changes as an append-only user message
             // so the frozen system-prompt prefix stays byte-identical for caching.
             if (memoryController !== undefined) {
@@ -1065,7 +1072,15 @@ export async function openSession(
         stepsDirty = true;
       }
       if (memoryController !== undefined) {
-        void memoryController.refreshSnapshot().then(() => refreshPrompt());
+        const refresh = memoryController
+          .refreshSnapshot()
+          .then(() => refreshPrompt())
+          .finally(() => {
+            if (pendingMemoryRefresh === refresh) {
+              pendingMemoryRefresh = undefined;
+            }
+          });
+        pendingMemoryRefresh = refresh;
       }
     },
   );

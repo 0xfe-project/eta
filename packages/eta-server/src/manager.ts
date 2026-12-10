@@ -824,6 +824,7 @@ export class SessionManager {
             ...(resumedBaseline === undefined ? {} : { resumedBaseline }),
           });
     let persistBaseline: (() => Promise<void>) | undefined;
+    let pendingMemoryRefresh: Promise<unknown> | undefined;
     let runtimeSession = meta.runtimeSession;
     let setContextSession: ((nativeSessionId: string) => void) | undefined;
     // What the row says ran in the background is from a process before this one: it is lost.
@@ -944,6 +945,9 @@ export class SessionManager {
                   return runtime.delegate.run({ ...context, executeTool });
                 }
                 return (async () => {
+                  if (pendingMemoryRefresh !== undefined) {
+                    await pendingMemoryRefresh;
+                  }
                   const delta = await memoryController.syncDelta();
                   const opening =
                     delta === undefined
@@ -1012,9 +1016,15 @@ export class SessionManager {
         });
         on("compaction:runtime", (event) => {
           if (event.phase === "end" && event.status === "completed") {
-            void memoryController
+            const refresh = memoryController
               .refreshSnapshot()
-              .then(() => persistBaseline?.());
+              .then(() => persistBaseline?.())
+              .finally(() => {
+                if (pendingMemoryRefresh === refresh) {
+                  pendingMemoryRefresh = undefined;
+                }
+              });
+            pendingMemoryRefresh = refresh;
           }
         });
       }

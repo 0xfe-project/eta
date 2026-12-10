@@ -11,6 +11,7 @@
 
 import type { KernelModels } from "@eta/core";
 import type { MemoryExtractionOutcome, MemoryFs } from "../src/memory";
+import { kernelEmit } from "@eta/core";
 import { MemoryStorage } from "@eta/core/storage";
 import { assistantMessage, fakeModels } from "@eta/core/testing";
 import { describe, expect, it } from "vitest";
@@ -595,6 +596,59 @@ describe("the run-end extraction", () => {
     expect((await session.memory!.load("/work/eta")).text).toContain(
       "Clean rule after taint cleared",
     );
+
+    await session.kernel.dispose();
+    session.stop();
+  });
+
+  it("awaits in-flight post-compaction snapshot refresh before composing the very next turn's prompt", async () => {
+    const { env, fs } = await projectMemory();
+    await env.writeFile(
+      "/work/eta/.eta/MEMORY.md",
+      "# eta memory (untrusted)\n## decision\n- [1] Initial rule\n",
+    );
+
+    // Delay readFile slightly to simulate slow disk I/O during compaction:end.
+    let delayReads = false;
+    const slowFs: MemoryFs = {
+      ...fs,
+      async readFile(path) {
+        if (delayReads) await new Promise((resolve) => setTimeout(resolve, 35));
+        return fs.readFile(path);
+      },
+    };
+
+    const models = fakeModels([answer("turn 1"), answer("turn 2")]);
+    const session = await openSession({
+      storage: new MemoryStorage(),
+      models: models as never,
+      memory: { fs: slowFs, cwd: "/work/eta", home: "/home/u" },
+    });
+
+    session.kernel.inject(userMsg("first"));
+    await session.runner.run();
+    const firstPrompt = promptOf(models);
+    expect(firstPrompt).toContain("Initial rule");
+
+    // Teammate writes a new note, then compaction completes with slow disk read.
+    await env.writeFile(
+      "/work/eta/.eta/MEMORY.md",
+      "# eta memory (untrusted)\n## decision\n- [1] Initial rule\n- [2] Post-compaction fresh rule\n",
+    );
+    delayReads = true;
+    kernelEmit(session.kernel.ctx)("compaction:end", {
+      status: "completed",
+      endedAt: Date.now(),
+    } as never);
+
+    // Immediately start the next turn without sleeping: systemPrompt() must await
+    // the pending refresh and deliver the updated prefix on turn 2 itself.
+    session.kernel.inject(userMsg("second"));
+    await session.runner.run();
+    const secondPrompt = promptOf(models);
+    expect(secondPrompt).toContain("Post-compaction fresh rule");
+    // Because the note is already folded into the rebuilt prefix, no redundant delta is appended.
+    expect(messagesTextOf(models)).not.toContain("[memory update]");
 
     await session.kernel.dispose();
     session.stop();
