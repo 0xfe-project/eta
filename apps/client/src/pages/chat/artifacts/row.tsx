@@ -1,5 +1,5 @@
 import type { ArtifactView } from "@eta/client-contracts";
-import type { ContextMenuEvent, openUrl } from "nsh";
+import type { ContextMenuEvent } from "nsh";
 import type { DayGroup } from "./filter";
 import { Text, View } from "nsh";
 import {
@@ -29,17 +29,6 @@ function listTime(at: number, group: DayGroup | null) {
     return `${date.getMonth() + 1}-${String(date.getDate()).padStart(2, "0")}`;
   }
   return messageTime(at, false);
-}
-
-export function handleArtifactContextMenu(
-  event: ContextMenuEvent,
-  host: ReturnType<typeof useHost>,
-  artifact: ArtifactView,
-  version?: number,
-  open?: typeof openUrl,
-): void {
-  if (!event.modifiers.control && !event.modifiers.platform) return;
-  openArtifactInBrowser(host, artifact, version, open);
 }
 
 export function ArtifactRow(props: {
@@ -81,7 +70,8 @@ export function ArtifactRow(props: {
       ? host.tasks().find((task) => task.id === props.artifact.taskId)
       : undefined;
   const handleContextMenu = (event: ContextMenuEvent) => {
-    handleArtifactContextMenu(event, host, props.artifact, version());
+    if (!event.modifiers.control && !event.modifiers.platform) return;
+    openArtifactInBrowser(host, props.artifact, version());
   };
   if (!props.placement)
     return (

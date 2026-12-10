@@ -50,10 +50,9 @@ export function openArtifactInBrowser(
   host: HostClient,
   artifact: ArtifactView,
   version?: number,
-  open: typeof openUrl = openUrl,
 ): void {
   void host.action(async () => {
     const link = await resolveArtifactPreviewUrl(host, artifact, version);
-    if (link) await open(link.href);
+    if (link) await openUrl(link.href);
   });
 }
