@@ -20,6 +20,9 @@ export default {
     // The design tokens (#356): the client moves onto them batch by batch, so most are not
     // imported yet.
     "apps/client/src/components/tokens.ts": ["exports", "types"],
+    "apps/client/src/shared/tokens.ts": ["exports", "types"],
+    "apps/client/src/shared/theme.ts": ["exports", "types"],
+    "apps/client/src/shared/palettes.ts": ["exports", "types"],
     "packages/eta-core/src/types/events.ts": ["types"],
     "packages/eta-harness/src/skills.ts": ["exports"],
     "packages/eta-harness/src/tools/edit.ts": ["exports"],

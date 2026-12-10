@@ -1,0 +1,17 @@
+id: next-radius-limit
+language: tsx
+severity: error
+message: "src/next/ uses Swiss 0–4px radii (radius.sm/md/lg) or radius.pill; avoid larger literal borderRadius values."
+files:
+  - src/next/**
+rule:
+  kind: pair
+  all:
+    - has:
+        field: key
+        regex: ^["']?border((Top|Bottom)(Left|Right))?Radius["']?$
+    - has:
+        field: value
+        kind: number
+        not:
+          regex: ^(0|1|2|3|4|99)$

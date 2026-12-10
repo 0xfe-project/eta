@@ -122,6 +122,19 @@ const messages = {
     "When on, the chat's right edge shows a rail of replies (squares) and your messages (circles); click one to jump to it.",
     "打开后，聊天区右侧显示回复（方块）和你的消息（圆点）。点击即可跳转。",
   ],
+  uiVersion: ["Interface version", "界面版本"],
+  uiVersionHint: [
+    "Switch between the classic desktop interface and the redesigned Next desktop interface. Desktop only.",
+    "在经典旧版与新版桌面界面之间切换，仅桌面端生效。",
+  ],
+  uiVersionNext: ["Next", "新版"],
+  uiVersionLegacy: ["Classic", "经典旧版"],
+  nextGroupsHeader: ["Groups & chats", "群聊与会话"],
+  nextBackToLegacy: ["Switch to Classic UI", "切回经典旧版"],
+  nextPhaseSlotHint: [
+    "This page slot is ready for upcoming Next UI phase PRs.",
+    "该页面槽位已就绪，将在后续阶段 PR 中接入完整视图。",
+  ],
   pickerCopied: ["Copied source location", "已复制源码位置"],
   pickerCopyFailed: ["Could not copy source location", "无法复制源码位置"],
 } as const;

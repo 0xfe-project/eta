@@ -8,7 +8,7 @@ import type { Layout } from "../../components";
 import type { HostAddress } from "../../services/host";
 import type { AppearanceProps } from "./appearance";
 import type { SettingsSection } from "./overview";
-import { signal, View } from "nsh";
+import { platform, signal, View } from "nsh";
 import { useSavedHosts } from "../../app/saved-hosts";
 import {
   Button,
@@ -508,6 +508,11 @@ export function Settings(
               <If when={current() === "Appearance"}>
                 <Appearance
                   phone={phone()}
+                  showUiVersion={
+                    props.layout === "desktop" &&
+                    platform.os !== "ios" &&
+                    platform.os !== "android"
+                  }
                   theme={props.theme}
                   onTheme={props.onTheme}
                   paletteId={props.paletteId}
@@ -519,6 +524,8 @@ export function Settings(
                   chatRail={props.chatRail}
                   onChatRail={props.onChatRail}
                   onFonts={props.onFonts}
+                  uiVersion={props.uiVersion}
+                  onUiVersion={props.onUiVersion}
                 />
               </If>
               <If when={current() === "Hosts"}>

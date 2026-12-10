@@ -1,0 +1,14 @@
+id: next-root-boundary-imports
+language: tsx
+severity: error
+message: "src/next/ root files must not import legacy UI (../ui, ../navigation, ../pages, ../components)."
+files:
+  - src/next/*.ts
+  - src/next/*.tsx
+ignores:
+  - src/next/*/**
+rule:
+  kind: import_statement
+  has:
+    field: source
+    regex: ^["']\.\./(?:ui|navigation|pages|components)(?:/.*)?["']$

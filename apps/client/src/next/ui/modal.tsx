@@ -1,0 +1,177 @@
+import type { JSX, ViewStyle } from "nsh";
+import { cleanup, Overlay, signal, View } from "nsh";
+import { createDismissable } from "../../shared/dismissable";
+import { fade, fadeIn, fadeOut, motion, passing } from "../../shared/motion";
+import { colors, fill, focusRing, isDarkCanvas, row } from "../../shared/theme";
+import {
+  control,
+  layer,
+  nextShadow,
+  radius,
+  space,
+  weight,
+} from "../../shared/tokens";
+import { KubaiIcon } from "./kubai-icon";
+import { NextScroll } from "./scroll";
+import { NextText } from "./text";
+
+const defaultModalWidth = 560;
+
+export function Modal(props: {
+  title: string;
+  subtitle?: string;
+  width?: number;
+  dismissible?: boolean;
+  headerActions?: JSX.Element;
+  footer?: JSX.Element;
+  testID?: string;
+  panelStyle?: ViewStyle;
+  children?: JSX.Element;
+  onClose: () => void;
+}) {
+  const c = colors();
+  const shadowSet = () =>
+    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+
+  const shade = passing();
+  const lift = passing();
+  void shade.play(fade(1, motion.dialogIn.window));
+  void lift.play(fadeIn("below", motion.dialogIn.window));
+
+  const leaving = signal(false);
+  let gone = false;
+  cleanup(() => {
+    gone = true;
+  });
+
+  const close = () => {
+    if (props.dismissible === false || leaving()) return;
+    leaving.set(true);
+    void Promise.all([
+      shade.play(fade(0, motion.dialogOut.window)),
+      lift.play(fadeOut("below", motion.dialogOut.window)),
+    ]).then(() => {
+      if (!gone) props.onClose();
+    });
+  };
+
+  createDismissable({
+    onDismiss: close,
+    enabled: () => props.dismissible !== false && !leaving(),
+  });
+
+  return (
+    <Overlay style={fill}>
+      <View
+        style={{
+          ...fill,
+          zIndex: layer.modal,
+          alignItems: "center",
+          justifyContent: "center",
+          padding: space[24],
+        }}
+      >
+        <View
+          style={{
+            ...fill,
+            backgroundColor: c().scrim,
+            ...shade.style(),
+            pointerEvents: leaving() ? "none" : "auto",
+          }}
+          onPress={props.dismissible === false ? undefined : close}
+        />
+        <View
+          testID={props.testID}
+          role="dialog"
+          accessibilityLabel={props.title}
+          style={{
+            width: props.width ?? defaultModalWidth,
+            maxWidth: "100%",
+            // design-value: concept v73 .modal-dialog max-height is 82vh
+            maxHeight: "82%",
+            backgroundColor: c().canvas,
+            borderRadius: radius.lg,
+            boxShadow: [...shadowSet().float],
+            overflow: "hidden",
+            ...props.panelStyle,
+            ...lift.style(),
+            pointerEvents: leaving() ? "none" : "auto",
+          }}
+        >
+          <View
+            style={{
+              ...row,
+              justifyContent: "space-between",
+              gap: space[12],
+              paddingTop: space[16],
+              paddingHorizontal: space[20],
+              paddingBottom: space[12],
+              flexShrink: 0,
+            }}
+          >
+            <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+              <NextText variant="body" weight={weight.strong} lines={1}>
+                {props.title}
+              </NextText>
+              <If when={props.subtitle}>
+                {(sub) => (
+                  <NextText variant="small" tone="muted" lines={1}>
+                    {sub()}
+                  </NextText>
+                )}
+              </If>
+            </View>
+            <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+              {props.headerActions}
+              <If when={props.dismissible !== false}>
+                <View
+                  role="button"
+                  accessibilityLabel="Close"
+                  onPress={close}
+                  hoverStyle={{ backgroundColor: c().selected }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    width: control.sm,
+                    height: control.sm,
+                    borderRadius: radius.md,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    cursor: "pointer",
+                  }}
+                >
+                  <KubaiIcon name="close" sm />
+                </View>
+              </If>
+            </View>
+          </View>
+          <NextScroll
+            style={{
+              flex: 1,
+              minHeight: 0,
+              paddingHorizontal: space[20],
+              paddingBottom: space[16],
+            }}
+            scrollbar={false}
+          >
+            {props.children}
+          </NextScroll>
+          <If when={props.footer}>
+            <View
+              style={{
+                ...row,
+                justifyContent: "space-between",
+                gap: space[8],
+                paddingVertical: space[12],
+                paddingHorizontal: space[20],
+                backgroundColor: c().surface,
+                flexShrink: 0,
+              }}
+            >
+              {props.footer}
+            </View>
+          </If>
+        </View>
+      </View>
+    </Overlay>
+  );
+}

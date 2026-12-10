@@ -1,7 +1,8 @@
-import type { Flavor, PaletteId } from "../components/palettes";
-import type { ChatWidth, Theme } from "../pages/settings/appearance";
+import type { ChatWidth, Theme, UiVersion } from "../shared/appearance-types";
+import type { Flavor, PaletteId } from "../shared/palettes";
 import { setColorScheme, signal, Storage } from "nsh";
-import { flavors, paletteIds } from "../components/palettes";
+import { flavors, paletteIds } from "../shared/palettes";
+
 const themeKey = "eta.appearance";
 
 const chatWidthKey = "eta.chat.width";
@@ -14,11 +15,23 @@ const paletteKey = "eta.appearance.palette";
 
 const flavorKey = "eta.appearance.flavor";
 
+const uiVersionKey = "eta.appearance.uiVersion";
+
 export function createAppearancePreferences() {
   const theme = signal<Theme>("system");
   const chatRail = signal(false);
   const paletteId = signal<PaletteId>("default");
   const flavor = signal<Flavor>("mocha");
+  const uiVersion = signal<UiVersion>("legacy");
+  void Storage.getItem(uiVersionKey)
+    .then((stored) => {
+      if (stored === "next" || stored === "legacy") uiVersion.set(stored);
+    })
+    .catch(() => {});
+  function changeUiVersion(next: UiVersion) {
+    uiVersion.set(next);
+    void Storage.setItem(uiVersionKey, next).catch(() => {});
+  }
   void Storage.getItem(paletteKey)
     .then((stored) => {
       const id = paletteIds.find((candidate) => candidate === stored);
@@ -102,11 +115,13 @@ export function createAppearancePreferences() {
     chatRail,
     paletteId,
     flavor,
+    uiVersion,
     changeTheme,
     changePalette,
     changeFlavor,
     changeFonts,
     changeChatWidth,
     changeChatRail,
+    changeUiVersion,
   };
 }

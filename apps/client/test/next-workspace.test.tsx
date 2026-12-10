@@ -1,0 +1,37 @@
+import { expect, open, test } from "nsh/test";
+
+const fixture = "./fixtures/next-workspace.tsx";
+
+test("NextWorkspace renders Captain card, collapsible More nav, group chats with unread badge, and modal", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "zh-CN",
+  });
+
+  // Captain card + groups + inbox badge
+  expect(app.texts()).toContain("Captain");
+  expect(app.texts()).toContain("eta");
+  expect(app.texts()).toContain("Swiss Redesign");
+
+  // More nav is collapsed by default, then expands to reveal Routines/Plugins/Usage
+  expect(app.texts()).not.toContain("定时任务");
+  await app.press("label:更多");
+  await app.waitFor("label:插件");
+  expect(app.texts()).toContain("插件");
+
+  // Navigate to Tasks route slot
+  await app.press("label:任务");
+  await app.waitFor("text:next/tasks");
+
+  // Open and close Swiss Modal primitive
+  await app.press("label:Modal");
+  await app.waitFor("label:关闭");
+  await app.press("label:关闭");
+
+  // Collapse and expand sidebar
+  await app.press("id:next-sidebar-collapse-btn");
+  expect(app.texts()).not.toContain("群聊与会话");
+  await app.press("id:next-sidebar-collapse-btn");
+  await app.waitFor("text:群聊与会话");
+});
