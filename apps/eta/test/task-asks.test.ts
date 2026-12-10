@@ -15,24 +15,33 @@ import { world } from "./support/world";
 const onTask = (request: Request): boolean =>
   request.system.includes("In this task you are");
 
-/** The id the brief gives the maker, read from what it was told. */
-const questionIdOf = (request: Request): string =>
-  /\(id ([^)]+)\)/.exec(request.transcript.join("\n"))![1]!;
+/** The id the brief or group post gives the maker, read from what it was told. */
+const questionIdOf = (request: Request): string | undefined =>
+  /\(id ([^)]+)\)/.exec(request.transcript.join("\n"))?.[1];
 
 /**
  * Bea executes and asks which colour; Ada made the task. `maker` is what Ada does when the
- * question reaches her.
+ * question reaches her (in her group session when linked to a group, or in a task consult lane
+ * when unlinked).
  */
 async function room(
   maker: "answer" | "escalate" | "nothing",
-  options: { askTimeoutMs?: number; bySelf?: boolean; on?: boolean } = {},
+  options: {
+    askTimeoutMs?: number;
+    bySelf?: boolean;
+    on?: boolean;
+    /** Create the task without a linked group to exercise the consult fallback path. */
+    unlinked?: boolean;
+    /** Optional earlier user message in the group before the task exists. */
+    groupContext?: string;
+  } = {},
 ) {
   const { models, requests } = scriptedModels((request) => {
-    if (!onTask(request)) return say("ok");
     if (request.agent === "Ada") {
+      const interactionId = questionIdOf(request);
+      if (interactionId === undefined) return say("noted");
       if (request.lastRole === "toolResult" || maker === "nothing")
         return say("done");
-      const interactionId = questionIdOf(request);
       return maker === "answer"
         ? call("answer_task_question", {
             interactionId,
@@ -44,6 +53,7 @@ async function room(
             reason: "it is the user's taste",
           });
     }
+    if (!onTask(request)) return say("ok");
     if (request.lastRole === "toolResult")
       return request.transcript.filter((line) => line.startsWith("toolResult"))
         .length > 1
@@ -70,19 +80,40 @@ async function room(
   const project = await w.project();
   const group = await w.group(project.id, [ada.id, bea.id], "ui");
   await w.watch(group.id);
-  const make = (): BoardTaskDetail =>
-    w.host.product.board.create(
+  if (options.groupContext !== undefined) {
+    const sent = await w.send(group.id, options.groupContext, {
+      mentions: [ada.id],
+    });
+    await w.settled(group.id, sent.replies[0]!.id);
+  }
+  const make = (): BoardTaskDetail => {
+    const actor = {
+      kind: "agent" as const,
+      agentId: options.bySelf === true ? bea.id : ada.id,
+    };
+    const created = w.host.product.board.create(
       {
         title: "Paint it",
         description: "Paint it teal.",
-        status: "todo",
+        status: options.unlinked === true ? "backlog" : "todo",
         conversationId: group.id,
         workspace: "local",
         ...(options.bySelf === true ? {} : { assignee: "Bea" }),
       },
-      { kind: "agent", agentId: options.bySelf === true ? bea.id : ada.id },
+      actor,
     );
-  return { w, ada, bea, task: make(), make, turn, requests };
+    if (options.unlinked === true) {
+      w.host.product.board.link(created.id, null, actor);
+      return w.host.product.board.update(
+        created.id,
+        { status: "todo" },
+        actor,
+        { start: true },
+      );
+    }
+    return created;
+  };
+  return { w, ada, bea, group, task: make(), make, turn, requests };
 }
 
 const rows = (w: World): InteractionView[] =>
@@ -155,23 +186,46 @@ describe("an executor's question on a task", () => {
     expect(notes).toContain("Basis: The description says teal.");
     // The executor was told it, and was not told the user did not answer.
     expect(notes).toContain("Got: teal");
+    // For a group-linked task, the maker wakes inside its group session (not an isolated task consult).
     const asked = r.requests.find(
-      (request) => request.agent === "Ada" && onTask(request),
+      (request) =>
+        request.agent === "Ada" &&
+        !onTask(request) &&
+        questionIdOf(request) !== undefined,
     )!;
+    expect(asked).toBeDefined();
     expect(asked.tools).toEqual(
       expect.arrayContaining([
         "answer_task_question",
         "escalate_task_question",
       ]),
     );
-    expect(asked.transcript.join("\n")).toContain(
-      "When in doubt, send it to the user",
-    );
-    // Only the maker has the two tools.
+    expect(asked.transcript.join("\n")).toContain("escalate_task_question");
+    expect(
+      r.requests.some((request) => request.agent === "Ada" && onTask(request)),
+    ).toBe(false);
+    // The executor does not have the maker question tools.
     const executor = r.requests.find(
       (request) => request.agent === "Bea" && onTask(request),
     )!;
     expect(executor.tools).not.toContain("answer_task_question");
+  });
+
+  it("wakes the maker in the linked group with the group's prior conversation context", async () => {
+    const r = await room("answer", {
+      groupContext: "Brand palette rule: always use teal for headers.",
+    });
+    await until(() => status(r.w, r.task.id) === "in_review");
+    const asked = r.requests.find(
+      (request) =>
+        request.agent === "Ada" &&
+        !onTask(request) &&
+        questionIdOf(request) !== undefined,
+    )!;
+    expect(asked.transcript.join("\n")).toContain(
+      "Brand palette rule: always use teal for headers.",
+    );
+    expect(asked.transcript.join("\n")).toContain("answer_task_question");
   });
 
   it("goes to the user's Inbox when the maker sends it on", async () => {
@@ -211,8 +265,8 @@ describe("an executor's question on a task", () => {
     ).toBe(false);
   });
 
-  it("completes the maker's run without posting trailing prose as a second comment after answer_task_question", async () => {
-    const r = await room("answer");
+  it("completes the maker's consult fallback run without posting trailing prose as a second comment after answer_task_question", async () => {
+    const r = await room("answer", { unlinked: true });
     await until(() => status(r.w, r.task.id) === "in_review");
     const makerRun = () =>
       r.w.host.product.board
@@ -241,8 +295,8 @@ describe("an executor's question on a task", () => {
     expect(timeline(r.w, r.task.id)).not.toContain("done");
   });
 
-  it("completes the maker's run without posting trailing prose as a second comment after escalate_task_question", async () => {
-    const r = await room("escalate");
+  it("completes the maker's consult fallback run without posting trailing prose as a second comment after escalate_task_question", async () => {
+    const r = await room("escalate", { unlinked: true });
     const makerRun = () =>
       r.w.host.product.board
         .detail(r.task.id)

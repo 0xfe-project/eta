@@ -822,6 +822,83 @@ function conversationTools(
     toKernelTool(create, none),
     toKernelTool(update, none),
     toKernelTool(comment, none),
+    ...(deps.asks === undefined
+      ? []
+      : taskQuestionTools(deps.asks, who.agentId)),
+  ] as KernelTool[];
+}
+
+/**
+ * Tools for a task maker to answer or escalate a held executor `ask_user` question.
+ * Shared by group conversation sessions (primary path when the task is linked to a group)
+ * and isolated task consult sessions (fallback for unlinked/non-group tasks).
+ */
+function taskQuestionTools(
+  asks: TaskAsks,
+  agentId: string,
+  onSettled?: () => void,
+): KernelTool[] {
+  const answerQuestion = defineTool({
+    name: "answer_task_question",
+    label: "answer_task_question",
+    description:
+      "Answer, for the user, a question the executor of a task you made asked. Only when the " +
+      "group's history, the task's description, or the project's memory settles it; the question, " +
+      "your answer and your basis are written on the task's timeline for the user to check.",
+    parameters: Type.Object({
+      interactionId: Type.String({ description: "The question's id" }),
+      text: Type.Optional(
+        Type.String({ description: "Your answer, in words" }),
+      ),
+      selections: Type.Optional(
+        Type.Array(Type.String(), {
+          description: "Your answer, as options of the question",
+        }),
+      ),
+      basis: Type.String({
+        description:
+          "One sentence: what in the group, the task, or the memory settles it",
+      }),
+    }),
+    async execute(args) {
+      try {
+        const reply = await asks.answer(agentId, args);
+        onSettled?.();
+        return text(reply);
+      } catch (error) {
+        return failure(error);
+      }
+    },
+  });
+
+  const escalateQuestion = defineTool({
+    name: "escalate_task_question",
+    label: "escalate_task_question",
+    description:
+      "Send a question of the executor of a task you made to the user, and stop. For anything that " +
+      "cannot be undone, spends money, sends something outside, deletes, grants access, is the " +
+      "user's own preference, or that you are not sure of.",
+    parameters: Type.Object({
+      interactionId: Type.String({ description: "The question's id" }),
+      reason: Type.String({
+        description: "Why it needs the user, in a few words",
+      }),
+    }),
+    execute(args) {
+      try {
+        const reply = asks.escalate(agentId, args.interactionId, args.reason);
+        onSettled?.();
+        return text(reply);
+      } catch (error) {
+        return failure(error);
+      }
+    },
+  });
+
+  const none = (): undefined => undefined;
+  return [
+    toKernelTool(answerQuestion, none),
+    toKernelTool(escalateQuestion, none),
   ] as KernelTool[];
 }
 
@@ -870,77 +947,15 @@ function mentionedTools(
     },
   });
 
-  const answerQuestion = defineTool({
-    name: "answer_task_question",
-    label: "answer_task_question",
-    description:
-      "Answer, for the user, a question the executor of a task you made asked. Only when the task's " +
-      "description, the project's memory or an earlier decision settles it; the question, your " +
-      "answer and your basis are written on the task's timeline for the user to check.",
-    parameters: Type.Object({
-      interactionId: Type.String({ description: "The question's id" }),
-      text: Type.Optional(
-        Type.String({ description: "Your answer, in words" }),
-      ),
-      selections: Type.Optional(
-        Type.Array(Type.String(), {
-          description: "Your answer, as options of the question",
-        }),
-      ),
-      basis: Type.String({
-        description:
-          "One sentence: what in the task, the memory or a decision settles it",
-      }),
-    }),
-    async execute(args) {
-      try {
-        const reply = await asks!.answer(who.agentId, args);
-        runner.markReported(who.taskId, who.agentId);
-        return text(reply);
-      } catch (error) {
-        return failure(error);
-      }
-    },
-  });
-
-  const escalateQuestion = defineTool({
-    name: "escalate_task_question",
-    label: "escalate_task_question",
-    description:
-      "Send a question of the executor of a task you made to the user, and stop. For anything that " +
-      "cannot be undone, spends money, sends something outside, deletes, grants access, is the " +
-      "user's own preference, or that you are not sure of.",
-    parameters: Type.Object({
-      interactionId: Type.String({ description: "The question's id" }),
-      reason: Type.String({
-        description: "Why it needs the user, in a few words",
-      }),
-    }),
-    execute(args) {
-      try {
-        const reply = asks!.escalate(
-          who.agentId,
-          args.interactionId,
-          args.reason,
-        );
-        runner.markReported(who.taskId, who.agentId);
-        return text(reply);
-      } catch (error) {
-        return failure(error);
-      }
-    },
-  });
-
   const none = (): undefined => undefined;
   return [
     toKernelTool(list, none),
     toKernelTool(get, none),
     toKernelTool(answer, none),
     ...(who.maker && asks !== undefined
-      ? [
-          toKernelTool(answerQuestion, none),
-          toKernelTool(escalateQuestion, none),
-        ]
+      ? taskQuestionTools(asks, who.agentId, () =>
+          runner.markReported(who.taskId, who.agentId),
+        )
       : []),
   ] as KernelTool[];
 }
