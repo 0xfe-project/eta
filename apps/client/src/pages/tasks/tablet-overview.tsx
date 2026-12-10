@@ -30,6 +30,7 @@ import {
   TitleInPlace,
 } from "./task-overview";
 import { TaskUsageSection } from "./usage-section";
+import { TaskWatchPanel } from "./watch-panel";
 
 /** A task's page on tablet: its properties under the title, the run line and the reply box pinned below. */
 export function TabletOverview(props: {
@@ -135,6 +136,7 @@ export function TabletOverview(props: {
             onTask={props.onTask}
           />
           <Properties item={item()} state={props.state} />
+          <TaskWatchPanel item={item()} state={props.state} compact />
           <If
             when={parent()}
             else={<NeighbourStrip item={item()} tablet onTask={props.onTask} />}

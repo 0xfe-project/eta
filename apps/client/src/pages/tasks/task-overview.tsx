@@ -55,6 +55,7 @@ import { statusName, TaskGlyph } from "./status";
 import { TabletOverview } from "./tablet-overview";
 import { TaskCommentBox, TaskFields, TaskRail } from "./task-fields";
 import { PhoneRunTokens, TaskUsageSection } from "./usage-section";
+import { TaskWatchPanel } from "./watch-panel";
 
 /** How wide the overview's column runs: a parent's and a task's in the side layout, and the
  * page's own. */
@@ -533,6 +534,7 @@ function DesktopOverview(props: {
               props.state.artifact.set({ artifact, version })
             }
           />
+          <TaskWatchPanel item={item()} state={props.state} />
           <RunLine item={item()} state={props.state} />
           <TaskCommentBox state={props.state} />
         </View>
@@ -714,6 +716,11 @@ export function TaskOverview(props: {
               <If when={phone()}>
                 <RunSummary item={item()} state={props.state} />
               </If>
+              <TaskWatchPanel
+                item={item()}
+                state={props.state}
+                compact={phone()}
+              />
               <Prerequisites
                 item={item()}
                 submitting={submitting()}

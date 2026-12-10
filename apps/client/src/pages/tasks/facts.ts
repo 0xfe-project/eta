@@ -1,4 +1,7 @@
-import type { BoardTaskView } from "@eta/client-contracts";
+import type {
+  BoardTaskView,
+  TaskWatchSummaryView,
+} from "@eta/client-contracts";
 import { uiText } from "../../i18n";
 import { clock } from "../../services/host";
 
@@ -78,6 +81,30 @@ export function dependentsOf(task: BoardTaskView, tasks: BoardTaskView[]) {
 
 export function isWaiting(task: BoardTaskView) {
   return task.status === "todo" && !!task.waitingOn?.length;
+}
+
+function isRunActive(status: BoardTaskView["runStatus"]): boolean {
+  return status === "queued" || status === "starting" || status === "running";
+}
+
+export function activeExternalWait(
+  task: BoardTaskView,
+): TaskWatchSummaryView | undefined {
+  if (task.status !== "in_progress") return undefined;
+  if (isRunActive(task.runStatus)) return undefined;
+  return task.activeWatch;
+}
+
+export function externalWaitPhase(watch: TaskWatchSummaryView): string {
+  return watch.phaseLabel?.trim() || watch.currentState;
+}
+
+export function watchFutureTime(at: number, expired?: boolean): string {
+  const diff = at - Date.now();
+  if (diff <= 0) return uiText(expired ? "watchExpired" : "watchDueNow");
+  const minutes = Math.max(1, Math.round(diff / 60_000));
+  if (minutes < 60) return uiText("watchInMinutes", { count: minutes });
+  return uiText("watchInHours", { count: Math.round(minutes / 60) });
 }
 
 /**

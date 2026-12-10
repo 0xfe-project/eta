@@ -276,9 +276,20 @@ const ENDS: readonly TaskWatchEnd[] = [
 
 export class TaskWatchStore {
   readonly #db: Database;
+  readonly #listeners = new Set<(taskId: string) => void>();
 
   constructor(db: Database) {
     this.#db = db;
+  }
+
+  /** Be told whenever a watch of a task is created, updated, or finished. */
+  onChange(listener: (taskId: string) => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  #notify(taskId: string): void {
+    for (const listener of this.#listeners) listener(taskId);
   }
 
   /**
@@ -341,7 +352,9 @@ export class TaskWatchStore {
         );
       throw error;
     }
-    return this.get(id)!;
+    const created = this.get(id)!;
+    this.#notify(input.taskId);
+    return created;
   }
 
   get(id: string): TaskWatchRecord | undefined {
@@ -376,13 +389,17 @@ export class TaskWatchStore {
    * Returns whether it is still active.
    */
   dueNow(id: string, at: number): boolean {
-    return (
+    const changed =
       this.#db
         .query(
           "UPDATE task_watch SET next_check_at = MIN(next_check_at, ?) WHERE id = ? AND status = 'active'",
         )
-        .run(at, id).changes > 0
-    );
+        .run(at, id).changes > 0;
+    if (changed) {
+      const watch = this.get(id);
+      if (watch !== undefined) this.#notify(watch.taskId);
+    }
+    return changed;
   }
 
   /** The task's newest watch, whatever its status. */
@@ -452,7 +469,10 @@ export class TaskWatchStore {
           WHERE id = ? AND status = 'active'`,
       )
       .run(...values, Date.now(), id).changes;
-    return changed === 0 ? undefined : this.get(id);
+    if (changed === 0) return undefined;
+    const updated = this.get(id);
+    if (updated !== undefined) this.#notify(updated.taskId);
+    return updated;
   }
 
   /**
@@ -474,7 +494,10 @@ export class TaskWatchStore {
           WHERE id = ? AND status = 'active'`,
       )
       .run(...values, status, now, now, id).changes;
-    return changed === 0 ? undefined : this.get(id);
+    if (changed === 0) return undefined;
+    const ended = this.get(id);
+    if (ended !== undefined) this.#notify(ended.taskId);
+    return ended;
   }
 
   /** The task's active watch is cancelled, if it has one. Returns it as it ended. */
