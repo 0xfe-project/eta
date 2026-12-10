@@ -1006,9 +1006,13 @@ function runTools(
     description:
       "Say that you are done with this task, or that you cannot go on without the user. The " +
       "summary becomes a comment on the task and is posted in the conversation the task came " +
-      "from, in your name, and the task moves to review for the user to accept. Say what you " +
-      "did, the result (the branch, files, anything to look at) and what the user should check. " +
-      "Call it when you are done: a run that stops without it is reminded once, then fails.",
+      "from, in your name, and the task moves to review for the user to accept. Deliver first: " +
+      "code as a pushed branch with a pull request (in the user's own checkout, commits or " +
+      "changes listed in the summary), anything else as an artifact on the task, a short answer " +
+      "in the summary itself; uncommitted or unpushed work is not delivered. The summary links " +
+      "the delivery, says what the user should check, and states any decision they have to make. " +
+      "With blocked, say what you need instead. Call it when you are done: a run that stops " +
+      "without it is reminded once, then fails.",
     parameters: Type.Object({
       summary: Type.String({
         description: "What you did, the result, and what to check",
@@ -1020,14 +1024,15 @@ function runTools(
         }),
       ),
     }),
-    execute(args) {
+    async execute(args) {
       try {
-        return text(
-          runner.submit(workingRun().id, {
-            summary: args.summary,
-            status: args.status ?? "in_review",
-          }),
-        );
+        const run = workingRun();
+        const status = args.status ?? "in_review";
+        const said = runner.submit(run.id, { summary: args.summary, status });
+        // A soft check: the task is in review either way; the agent hears what is not out yet.
+        const note =
+          status === "in_review" ? await runner.undelivered(run.id) : undefined;
+        return text(note === undefined ? said : `${said}\n\n${note}`);
       } catch (error) {
         return failure(error);
       }
