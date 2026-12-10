@@ -17,6 +17,7 @@ import { TaskActivity } from "./activity";
 import { actorLabel, CreatorChip } from "./creator";
 import { NeighbourStrip, Prerequisites, Subtasks } from "./dependencies";
 import { taskMoment } from "./facts";
+import { confirmRerun } from "./run-confirm";
 import { activeTaskRun, latestExecutorRun } from "./run-log";
 import { Segmented } from "./segmented";
 import { statusName, TaskGlyph, tones } from "./status";
@@ -342,13 +343,15 @@ function Properties(props: { item: BoardTaskDetail; state: TaskDetailState }) {
                         role="button"
                         accessibilityLabel={uiText("rerun")}
                         accessibilityDescription={uiText("startOverHint")}
-                        onPress={() =>
+                        onPress={async () => {
+                          // It forgets the old session: asked first (#790).
+                          if (!(await confirmRerun(host, item().id))) return;
                           void props.state.mutate(async () => {
                             await host.call("tasks", "rerun", {
                               taskId: item().id,
                             });
-                          })
-                        }
+                          });
+                        }}
                         hoverStyle={{ backgroundColor: c().selected }}
                         style={{
                           ...row,

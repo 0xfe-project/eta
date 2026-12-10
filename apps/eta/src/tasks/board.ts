@@ -753,8 +753,9 @@ export class TaskBoard {
    * - nothing is going and the move is to `todo` or `in_progress` of a task an agent works: the
    *   choice is `start` (a first run, or carrying on the one before).
    *
-   * `done` and `cancelled` stop the runs by themselves, a task with subtasks does not run itself,
-   * and a move to where the task already is moves nothing: none of those is a question.
+   * `done` and `cancelled` stop the runs by themselves (`stopsRuns`, with the `causes` naming what
+   * stops), a task with subtasks does not run itself, and a move to where the task already is moves
+   * nothing: none of those is a question.
    */
   moveAnswer(id: string, target: string): TaskMoveAnswer {
     const task = this.#existing(id);
@@ -775,15 +776,15 @@ export class TaskBoard {
     };
     if (status === task.status || this.graph().hasChildren(task.id))
       return plain;
-    if (finished(status)) return { ...plain, stopsRuns: inFlight };
-    if (inFlight) {
-      const causes: TaskMoveCause[] = [];
-      if (state.going) causes.push("run_going");
-      if (state.queued) causes.push("run_queued");
-      if (state.background) causes.push("background");
-      if (state.waiting) causes.push("waiting");
+    const causes: TaskMoveCause[] = [];
+    if (state.going) causes.push("run_going");
+    if (state.queued) causes.push("run_queued");
+    if (state.background) causes.push("background");
+    if (state.waiting) causes.push("waiting");
+    // Said, not asked: the causes name what the move stops.
+    if (finished(status)) return { ...plain, causes, stopsRuns: inFlight };
+    if (inFlight)
       return { ...plain, ambiguous: true, choices: ["stopRun"], causes };
-    }
     if (
       (status === "todo" || status === "in_progress") &&
       executorOf(task) !== null &&

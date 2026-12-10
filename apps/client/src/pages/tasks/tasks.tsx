@@ -32,6 +32,7 @@ import { useLoadState } from "../../services/load-status";
 import { taskDropZones } from "./drag";
 import { PhoneTaskList, TabletTaskList } from "./list";
 import { FilterTrigger, TaskMenu, TaskMenuItem, TaskMenuRule } from "./menu";
+import { confirmMove } from "./run-confirm";
 import { Segmented } from "./segmented";
 import { TaskListSkeleton } from "./skeleton";
 import { TaskGlyph } from "./status";
@@ -65,12 +66,15 @@ export function Tasks(props: {
   const boardDrag = taskDropZones<BoardTaskStatus>((id, status) => {
     const task = host.tasks().find((item) => item.id === id);
     if (task && !task.subtasks && task.status !== status) {
-      // The card lands in its column at once (#380); a refused move puts it back.
-      void host.action(() =>
-        host.optimistic(id, { status }, () =>
-          host.call("tasks", "update", { taskId: id, status }),
-        ),
-      );
+      // What the move does to its runs is asked first, when the host says it is not plain
+      // (#790); then the card lands in its column at once (#380), and a refused move puts it back.
+      void host.action(async () => {
+        const choices = await confirmMove(host, id, status);
+        if (choices === undefined) return;
+        await host.optimistic(id, { status }, () =>
+          host.call("tasks", "update", { taskId: id, status, ...choices }),
+        );
+      });
     }
   });
   const view = signal<keyof typeof taskViews>("Board");
