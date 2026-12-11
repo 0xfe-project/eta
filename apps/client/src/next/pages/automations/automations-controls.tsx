@@ -39,6 +39,7 @@ const btnQuietPadX = 7;
 export function TogglePill(props: {
   on: boolean;
   label: string;
+  disabled?: boolean;
   testID?: string;
   onToggle: () => void;
 }) {
@@ -48,9 +49,9 @@ export function TogglePill(props: {
       testID={props.testID}
       role="switch"
       accessibilityLabel={props.label}
-      accessibilityState={{ checked: props.on }}
+      accessibilityState={{ checked: props.on, disabled: props.disabled }}
       onPress={() => {
-        props.onToggle();
+        if (!props.disabled) props.onToggle();
       }}
       focusVisibleStyle={focusRing(c())}
       style={{
@@ -62,7 +63,8 @@ export function TogglePill(props: {
         backgroundColor: props.on ? c().button : c().strong,
         justifyContent: props.on ? "flex-end" : "flex-start",
         flexShrink: 0,
-        cursor: "pointer",
+        cursor: props.disabled ? "default" : "pointer",
+        opacity: props.disabled ? opacity.disabled : 1,
       }}
     >
       <View

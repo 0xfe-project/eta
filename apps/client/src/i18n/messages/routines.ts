@@ -429,4 +429,15 @@ export const routinesMessages = {
   autoSaveBtn: ["Save changes", "保存修改"],
   autoCreateBtn: ["Create automation", "创建自动化"],
   autoCancelBtn: ["Cancel", "取消"],
+  autoRunningPill: ["Running", "执行中"],
+  autoTriggerErrorPill: ["Trigger error", "触发器异常"],
+  autoTimeInvalid: [
+    "Enter a 24-hour time such as 09:00",
+    "请输入 24 小时制时间，例如 09:00",
+  ],
+  autoCronInvalid: [
+    "Enter a 5-field cron expression, e.g. 0 9 * * *",
+    "请输入 5 段 Cron 表达式，例如 0 9 * * *",
+  ],
+  autoTimezoneLabel: ["Timezone", "时区"],
 } as const;
