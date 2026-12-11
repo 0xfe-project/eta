@@ -7,6 +7,7 @@ import type {
   ModelThinking,
   ThinkingLevel,
 } from "@eta/client-contracts";
+import type { NewAgentStep } from "../../../shared/new-agent-draft";
 import {
   AGENT_RUNTIMES,
   agentThinking,
@@ -20,6 +21,11 @@ import { space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import {
+  clearNewAgentDraft,
+  readNewAgentDraft,
+  writeNewAgentDraft,
+} from "../../../shared/new-agent-draft";
 import {
   askRuntimes,
   BUILTIN_RUNTIME_LABELS,
@@ -46,27 +52,55 @@ export interface AgentEditorProps {
 export function createAgentForm(props: AgentEditorProps) {
   const host = useHost();
   const saved = props.id ? host.agent(props.id) : undefined;
-  const name = signal(saved?.name ?? "");
-  const instructions = signal(saved?.instructions ?? "");
-  const model = signal(saved?.model ?? "");
-  const runtime = signal<AgentRuntime>(saved?.runtime ?? "eta");
-  const persona = signal(
-    saved && !isExternalRuntime(saved.runtime) ? saved.persona : "",
+  const creating = !props.id;
+  const draft = creating ? readNewAgentDraft(host) : undefined;
+  const name = signal(saved?.name ?? draft?.name ?? "");
+  const instructions = signal(saved?.instructions ?? draft?.instructions ?? "");
+  const model = signal(saved?.model ?? draft?.model ?? "");
+  const runtime = signal<AgentRuntime>(
+    saved?.runtime ?? draft?.runtime ?? "eta",
   );
-  const plugins = signal(saved?.plugins ?? []);
-  const machineId = signal<string | null>(saved?.machineId ?? null);
-  const thinking = signal<ThinkingLevel | null>(saved?.thinkingLevel ?? null);
+  const persona = signal(
+    saved && !isExternalRuntime(saved.runtime)
+      ? saved.persona
+      : (draft?.persona ?? ""),
+  );
+  const plugins = signal(saved?.plugins ?? (draft ? [...draft.plugins] : []));
+  const machineId = signal<string | null>(
+    saved?.machineId ?? draft?.machineId ?? null,
+  );
+  const thinking = signal<ThinkingLevel | null>(
+    saved?.thinkingLevel ?? draft?.thinkingLevel ?? null,
+  );
   /** The level the last change of model or runtime cleared, because the new one does not take it. */
   const thinkingCleared = signal<ThinkingLevel | undefined>(undefined);
   const busy = signal(false);
-  const customPersona = signal(false);
+  const customPersona = signal(
+    creating ? (draft?.customPersona ?? false) : false,
+  );
+  const step = signal<NewAgentStep>(creating ? (draft?.step ?? 1) : 1);
   /** The machine's runtimes: undefined while it answers, null when it could not be asked. */
   const installed = signal<AgentRuntimeInfo[] | null | undefined>(undefined);
   /** A retry under way, and why the last one failed. */
   const probing = signal(false);
   const probeError = signal<string | undefined>(undefined);
   const models = useModels();
-  const creating = !props.id;
+  if (creating) {
+    effect(() => {
+      writeNewAgentDraft(host, {
+        name: name(),
+        instructions: instructions(),
+        model: model(),
+        runtime: runtime(),
+        persona: persona(),
+        plugins: [...plugins()],
+        machineId: machineId(),
+        thinkingLevel: thinking(),
+        customPersona: customPersona(),
+        step: step(),
+      });
+    });
+  }
   /** An agent's face is drawn and saved apart from the form: it needs no Save. */
   const avatar = props.id ? createAvatarDraw(props.id) : undefined;
   const phoneEditor = () => props.phone && !creating;
@@ -208,7 +242,9 @@ export function createAgentForm(props: AgentEditorProps) {
     }
   }
   function close() {
-    if (!busy()) props.onClose();
+    if (busy()) return;
+    if (creating) clearNewAgentDraft(host);
+    props.onClose();
   }
   /**
    * The levels an agent on this runtime and model can be set to: an eta model's from its
@@ -331,6 +367,7 @@ export function createAgentForm(props: AgentEditorProps) {
     saved,
     avatar,
     customPersona,
+    step,
     creating,
     phone: props.phone,
     tablet: Boolean(props.tablet),

@@ -210,6 +210,7 @@ export const pluginsMessages = {
   marketNone: ["None", "无"],
   addFromGit: ["Add from git", "从 git 添加"],
   browseMarket: ["Browse the market", "浏览市场"],
+  backToNewAgent: ["Back to New agent", "返回新建智能体"],
   loadingPlugins: ["Loading plugins…", "正在读取插件…"],
   pluginsDidNotLoad: ["Plugins didn't load", "插件没加载出来"],
   adding: ["Adding…", "正在添加…"],

@@ -52,6 +52,7 @@ export function AgentEditor(props: AgentEditorProps) {
     busy,
     creating,
     name,
+    step,
     phoneEditor,
     close,
     save,
@@ -59,7 +60,6 @@ export function AgentEditor(props: AgentEditorProps) {
     saved,
   } = form;
   const tab = signal<AgentTab>("general");
-  const step = signal<1 | 2 | 3>(1);
   const deleting = signal(false);
   const title = () => saved?.name ?? localizedText("New agent", "新建智能体");
   /** Wide editors pin the row under the Instructions and Plugins tabs; the phone lists it after them. */
