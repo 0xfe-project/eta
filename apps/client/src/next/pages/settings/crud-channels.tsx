@@ -16,6 +16,7 @@ import {
   canEnable,
   channelProblem,
   choiceOf,
+  DEFAULT_WEIXIN_BASE_URL,
   editProblem,
   groupOptions,
   languageLabel,
@@ -59,10 +60,14 @@ export function ChannelsSection() {
   const platform = signal<ChannelPlatform>("telegram");
   const language = signal<ChannelLanguage>(startLanguage(formatLocale()));
   const token = signal("");
+  const baseUrl = signal("");
+  const mirror = signal(false);
+  const guilds = signal(false);
   const targetKey = signal("captain");
   const sendersText = signal("");
   const busy = signal(false);
   const error = signal("");
+  const listError = signal("");
 
   const editingChannel = () =>
     editingId() ? channels().find((ch) => ch.id === editingId()) : undefined;
@@ -75,6 +80,9 @@ export function ChannelsSection() {
       platform.set(ch.platform);
       language.set(ch.language);
       token.set("");
+      baseUrl.set(ch.baseUrl ?? "");
+      mirror.set(ch.mirror ?? false);
+      guilds.set(ch.guilds ?? false);
       const chosen = choiceOf(ch.target);
       targetKey.set(chosen.kind === "group" ? `group:${chosen.id}` : "captain");
       sendersText.set(ch.allowedSenders.join(", "));
@@ -84,6 +92,9 @@ export function ChannelsSection() {
       platform.set("telegram");
       language.set(startLanguage(formatLocale()));
       token.set("");
+      baseUrl.set("");
+      mirror.set(false);
+      guilds.set(false);
       targetKey.set("captain");
       sendersText.set("");
     }
@@ -113,9 +124,12 @@ export function ChannelsSection() {
       const form = {
         name: name(),
         token: token(),
+        baseUrl: baseUrl(),
         senders: senderCheck.senders,
         target,
         language: language(),
+        mirror: mirror(),
+        guilds: guilds(),
       };
       const prob = editProblem(current, form);
       if (prob) {
@@ -142,9 +156,12 @@ export function ChannelsSection() {
         platform: platform(),
         name: name(),
         token: token(),
+        baseUrl: baseUrl(),
         senders: senderCheck.senders,
         target,
         language: language(),
+        mirror: mirror(),
+        guilds: guilds(),
         enabled: canEnable(senderCheck.senders),
       };
       const prob = addProblem(form);
@@ -178,15 +195,16 @@ export function ChannelsSection() {
   }
 
   async function toggleChannel(ch: ChannelView, enabled: boolean) {
-    if (busy()) return;
+    if (busy() || !host.can("channels.setEnabled")) return;
     busy.set(true);
+    listError.set("");
     try {
-      await host.call<ChannelResults["update"]>("channels", "update", {
+      await host.call("channels", "setEnabled", {
         channelId: ch.id,
         enabled,
       });
     } catch (cause) {
-      error.set(channelProblem(cause));
+      listError.set(channelProblem(cause));
     } finally {
       busy.set(false);
     }
@@ -195,11 +213,14 @@ export function ChannelsSection() {
   async function deleteChannel(id: string) {
     if (busy()) return;
     busy.set(true);
+    listError.set("");
     try {
       await host.call("channels", "remove", { channelId: id });
       if (editingId() === id) modalOpen.set(false);
     } catch (cause) {
-      error.set(channelProblem(cause));
+      const msg = channelProblem(cause);
+      if (modalOpen()) error.set(msg);
+      else listError.set(msg);
     } finally {
       busy.set(false);
     }
@@ -235,6 +256,7 @@ export function ChannelsSection() {
             label={uiText("channelsAdd")}
             tone="primary"
             icon="plus"
+            disabled={!host.can("channels.add")}
             onPress={() => openModal()}
           />
         }
@@ -280,7 +302,14 @@ export function ChannelsSection() {
                     : lang() === "zh"
                       ? "未设白名单"
                       : "No allowlist";
-                  return `${uiText(platformLabel[ch().platform])} · ${targetName} · ${allowText}`;
+                  return [
+                    uiText(platformLabel[ch().platform]),
+                    targetName,
+                    allowText,
+                    ch().lastError ? `⚠ ${ch().lastError}` : undefined,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
                 })()}
                 trailing={
                   <View style={{ ...row, gap: space[8] }}>
@@ -288,7 +317,11 @@ export function ChannelsSection() {
                       testID={`next-channel-toggle-${ch().id}`}
                       label={ch().name}
                       checked={ch().enabled}
-                      disabled={busy() || !canEnable(ch().allowedSenders)}
+                      disabled={
+                        busy() ||
+                        !host.can("channels.setEnabled") ||
+                        (!ch().enabled && !canEnable(ch().allowedSenders))
+                      }
                       onChange={(next) => void toggleChannel(ch(), next)}
                     />
                     <SetIconButton
@@ -310,6 +343,10 @@ export function ChannelsSection() {
           </Each>
         </If>
       </SetSection>
+
+      <If when={listError()}>
+        {(msg) => <SetStatusBanner tone="red" text={msg()} />}
+      </If>
 
       <If when={modalOpen()}>
         <Modal
@@ -453,6 +490,46 @@ export function ChannelsSection() {
                 onChange={sendersText.set}
               />
             </SetFormField>
+
+            <If when={platform() === "weixin"}>
+              <SetFormField label="Base URL">
+                <SetInput
+                  testID="next-channel-baseurl-input"
+                  label="Base URL"
+                  value={baseUrl()}
+                  placeholder={DEFAULT_WEIXIN_BASE_URL}
+                  mono
+                  onChange={baseUrl.set}
+                />
+              </SetFormField>
+            </If>
+
+            <View style={{ ...row, gap: space[16], alignItems: "center" }}>
+              <SetFormField
+                label={lang() === "zh" ? "同步回复到渠道" : "Mirror replies"}
+                style={{ flex: 1 }}
+                trailing={
+                  <SetToggle
+                    label="Mirror replies"
+                    checked={mirror()}
+                    onChange={mirror.set}
+                  />
+                }
+              />
+              <If when={platform() === "discord"}>
+                <SetFormField
+                  label={lang() === "zh" ? "允许服务器频道" : "Allow guilds"}
+                  style={{ flex: 1 }}
+                  trailing={
+                    <SetToggle
+                      label="Allow guilds"
+                      checked={guilds()}
+                      onChange={guilds.set}
+                    />
+                  }
+                />
+              </If>
+            </View>
 
             <If when={error()}>
               {(msg) => <SetStatusBanner tone="red" text={msg()} />}

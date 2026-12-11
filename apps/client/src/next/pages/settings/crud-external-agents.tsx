@@ -77,6 +77,7 @@ export function ExternalAgentsSection() {
     | { tone: "green" | "warning" | "red"; text: string; detail?: string }
     | undefined
   >(undefined);
+  const listError = signal("");
 
   function openModal(mId?: string, ag?: AcpAgentView) {
     problems.set({});
@@ -195,13 +196,16 @@ export function ExternalAgentsSection() {
   async function deleteAgent(mId: string, id: string) {
     if (busy()) return;
     busy.set(true);
+    listError.set("");
     try {
       await host.call("acp", "delete", { machineId: mId, id });
       if (editing()?.id === id && editing()?.machineId === mId) {
         modalOpen.set(false);
       }
     } catch (cause) {
-      banner.set({ tone: "red", text: problemText(cause) });
+      const msg = problemText(cause);
+      if (modalOpen()) banner.set({ tone: "red", text: msg });
+      else listError.set(msg);
     } finally {
       busy.set(false);
     }
@@ -223,7 +227,7 @@ export function ExternalAgentsSection() {
             label={uiText("acpAddAgent")}
             tone="primary"
             icon="plus"
-            disabled={!host.can("acp.save") && orderedMachines().length === 0}
+            disabled={!host.can("acp.save") || orderedMachines().length === 0}
             onPress={() => openModal()}
           />
         }
@@ -321,6 +325,10 @@ export function ExternalAgentsSection() {
             </SetSection>
           )}
         </Each>
+      </If>
+
+      <If when={listError()}>
+        {(msg) => <SetStatusBanner tone="red" text={msg()} />}
       </If>
 
       <If when={modalOpen()}>

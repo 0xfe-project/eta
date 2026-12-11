@@ -2,7 +2,9 @@ import type {
   AgentRuntimeInfo,
   BoardTaskView,
   ConversationSummary,
+  DiagnosticsSettings,
   DiagnosticsStatus,
+  ExportTest,
   MachineView,
   MarketSettings,
   PrivateNetworkEntryReason,
@@ -28,8 +30,8 @@ import {
   appInfo,
   cleanup,
   Clipboard,
+  colorScheme,
   effect,
-  platform,
   signal,
   untracked,
   View,
@@ -68,10 +70,12 @@ import {
   acpReachable,
   parsePrivateNetworkError,
   validateFontName,
+  validateMarketProxyUrl,
+  validateMarketSourceUrl,
 } from "../../../shared/settings-builders";
-import { Fonts, row } from "../../../shared/theme";
-import { space } from "../../../shared/tokens";
-import { NextText, SegControl, TaskGlyph } from "../../ui";
+import { Fonts, palette, row } from "../../../shared/theme";
+import { border, radius, space } from "../../../shared/tokens";
+import { Modal, NextText, SegControl, TaskGlyph } from "../../ui";
 import {
   SetButton,
   SetInput,
@@ -87,6 +91,7 @@ const fontFieldWidth = 180;
 const minutesInputWidth = 68;
 const sourceNameWidth = 140;
 const proxyFieldWidth = 200;
+const confirmModalWidth = 440;
 const useLang = () => () => (formatLocale().startsWith("zh") ? "zh" : "en");
 
 const paletteLabels: Record<PaletteId, Message> = {
@@ -230,16 +235,54 @@ export function AppearanceSection(props: AppearanceSectionProps) {
                 : "Apply global semantic color palette"
             }
             trailing={
-              <SetSelect
-                testID="next-settings-palette-select"
-                label={text("palette")}
-                value={props.paletteId}
-                options={paletteIds.map((id) => ({
-                  value: id,
-                  label: text(paletteLabels[id]),
-                }))}
-                onChange={props.onPalette}
-              />
+              <View style={{ ...row, gap: space[8] }}>
+                <View style={{ ...row, gap: space[4] }}>
+                  <Each
+                    of={(() => {
+                      const pal = palette(
+                        colorScheme(),
+                        props.paletteId,
+                        props.flavor,
+                      );
+                      return [
+                        pal.canvas,
+                        pal.ink,
+                        pal.blue,
+                        pal.green,
+                        pal.warning,
+                        pal.red,
+                      ] as const;
+                    })()}
+                  >
+                    {(swatch) => (
+                      <View
+                        style={{
+                          width: space[12],
+                          height: space[12],
+                          borderRadius: radius.sm,
+                          borderWidth: border.hair,
+                          borderColor: palette(
+                            colorScheme(),
+                            props.paletteId,
+                            props.flavor,
+                          ).strong,
+                          backgroundColor: swatch(),
+                        }}
+                      />
+                    )}
+                  </Each>
+                </View>
+                <SetSelect
+                  testID="next-settings-palette-select"
+                  label={text("palette")}
+                  value={props.paletteId}
+                  options={paletteIds.map((id) => ({
+                    value: id,
+                    label: text(paletteLabels[id]),
+                  }))}
+                  onChange={props.onPalette}
+                />
+              </View>
             }
           />
           <If when={props.paletteId === "catppuccin"}>
@@ -411,7 +454,6 @@ export function AppearanceSection(props: AppearanceSectionProps) {
 
 export function TasksSection() {
   const host = useHost();
-  const lang = useLang();
   const saving = signal(false);
   const typedMinutes = signal<string | undefined>(undefined);
   const minutesInvalid = signal(false);
@@ -511,63 +553,90 @@ export function TasksSection() {
               />
             }
           />
-          <If when={timeout().enabled}>
-            <SetRow
-              divider
-              title={uiText("draftTimeoutMinutes")}
-              description={uiText(
-                minutesInvalid()
-                  ? "draftTimeoutMinutesInvalid"
-                  : "draftTimeoutMinutesHint",
-                {
-                  min: TASK_DRAFT_TIMEOUT_MINUTES.min,
-                  max: TASK_DRAFT_TIMEOUT_MINUTES.max,
-                },
-              )}
-              trailing={
-                <View style={{ ...row, gap: space[8] }}>
-                  <SetInput
-                    label={uiText("draftTimeoutMinutes")}
-                    value={typedMinutes() ?? String(timeout().minutes)}
-                    mono
-                    invalid={minutesInvalid()}
-                    onChange={typedMinutes.set}
-                    onBlur={() => void commitMinutes()}
-                    onSubmit={() => void commitMinutes()}
-                    style={{ width: minutesInputWidth }}
-                  />
-                  <NextText variant="small" tone="muted">
-                    {uiText("draftTimeoutMinutesUnit")}
-                  </NextText>
-                  <SetSelect
-                    label={uiText("draftTimeoutAction")}
-                    value={timeout().action}
-                    options={TASK_DRAFT_TIMEOUT_ACTIONS.map((a) => ({
-                      value: a,
-                      label: uiText(
-                        a === "accept"
-                          ? "draftTimeoutAccept"
-                          : "draftTimeoutDiscard",
-                      ),
-                    }))}
-                    onChange={(action) => {
-                      if (action !== timeout().action) {
-                        void savePatch({ draftTimeout: { action } });
-                      }
-                    }}
-                  />
-                </View>
-              }
-            />
-          </If>
+          <SetRow
+            divider
+            title={uiText("draftTimeoutMinutes")}
+            description={uiText(
+              minutesInvalid()
+                ? "draftTimeoutMinutesInvalid"
+                : "draftTimeoutMinutesHint",
+              {
+                min: TASK_DRAFT_TIMEOUT_MINUTES.min,
+                max: TASK_DRAFT_TIMEOUT_MINUTES.max,
+              },
+            )}
+            trailing={
+              <View style={{ ...row, gap: space[8] }}>
+                <SetInput
+                  testID="next-tasks-timeout-minutes-input"
+                  label={uiText("draftTimeoutMinutes")}
+                  value={typedMinutes() ?? String(timeout().minutes)}
+                  mono
+                  invalid={minutesInvalid()}
+                  onChange={typedMinutes.set}
+                  onBlur={() => void commitMinutes()}
+                  onSubmit={() => void commitMinutes()}
+                  style={{ width: minutesInputWidth }}
+                />
+                <NextText variant="small" tone="muted">
+                  {uiText("draftTimeoutMinutesUnit")}
+                </NextText>
+              </View>
+            }
+          />
+          <SetRow
+            divider
+            title={uiText("draftTimeoutAction")}
+            description={uiText("draftTimeoutActionHint")}
+            trailing={
+              <SetSelect
+                testID="next-tasks-timeout-action-select"
+                label={uiText("draftTimeoutAction")}
+                value={timeout().action}
+                options={TASK_DRAFT_TIMEOUT_ACTIONS.map((a) => ({
+                  value: a,
+                  label: uiText(
+                    a === "accept"
+                      ? "draftTimeoutAccept"
+                      : "draftTimeoutDiscard",
+                  ),
+                }))}
+                onChange={(action) => {
+                  if (action !== timeout().action) {
+                    void savePatch({ draftTimeout: { action } });
+                  }
+                }}
+              />
+            }
+          />
         </SetSection>
-      </If>
-      <If when={lang() === "zh" && false}>
-        <View />
       </If>
     </View>
   );
 }
+
+const permissionLabels = {
+  notifications: {
+    name: "macPermissionNotifications",
+    use: "macPermissionNotificationsUse",
+  },
+  desktop: {
+    name: "macPermissionDesktop",
+    use: "macPermissionDesktopUse",
+  },
+  documents: {
+    name: "macPermissionDocuments",
+    use: "macPermissionDocumentsUse",
+  },
+  downloads: {
+    name: "macPermissionDownloads",
+    use: "macPermissionDownloadsUse",
+  },
+  localNetwork: {
+    name: "macPermissionLocalNetwork",
+    use: "macPermissionLocalNetworkUse",
+  },
+} as const;
 
 export function NotificationsSection(props: {
   notifications?: {
@@ -576,8 +645,10 @@ export function NotificationsSection(props: {
   };
 }) {
   const lang = useLang();
+  const permissions = onMac ? createPermissionReading() : undefined;
   const allowed = signal<NotificationPermission>("unavailable");
   effect(() => {
+    void permissions?.reading("notifications");
     let active = true;
     void permission()
       .then((value) => {
@@ -595,6 +666,7 @@ export function NotificationsSection(props: {
     } catch {
       allowed.set("unavailable");
     }
+    await permissions?.check();
   }
 
   const hint = () => {
@@ -623,7 +695,7 @@ export function NotificationsSection(props: {
             />
           }
         />
-        <If when={allowed() === "default"}>
+        <If when={!onMac && allowed() === "default"}>
           <SetRow
             divider
             title={uiText("allowNotifications")}
@@ -638,138 +710,87 @@ export function NotificationsSection(props: {
           />
         </If>
       </SetSection>
-    </View>
-  );
-}
 
-const permissionLabels = {
-  notifications: {
-    name: "macPermissionNotifications",
-    use: "macPermissionNotificationsUse",
-  },
-  desktop: {
-    name: "macPermissionDesktop",
-    use: "macPermissionDesktopUse",
-  },
-  documents: {
-    name: "macPermissionDocuments",
-    use: "macPermissionDocumentsUse",
-  },
-  downloads: {
-    name: "macPermissionDownloads",
-    use: "macPermissionDownloadsUse",
-  },
-  localNetwork: {
-    name: "macPermissionLocalNetwork",
-    use: "macPermissionLocalNetworkUse",
-  },
-} as const;
-
-export function PermissionsSection() {
-  const lang = useLang();
-  const permissions = createPermissionReading();
-
-  return (
-    <View testID="next-settings-permissions" style={{ gap: space[24] }}>
-      <If
-        when={onMac}
-        else={
+      <If when={permissions}>
+        {(perms) => (
           <SetSection
-            title={lang() === "zh" ? "系统权限" : "System Permissions"}
+            title={uiText("macPermissions")}
+            trailing={
+              <SetButton
+                label={lang() === "zh" ? "重新检查" : "Check again"}
+                icon="refresh"
+                onPress={() => void perms().check()}
+              />
+            }
           >
+            <Each of={[...macPermissions]} key={(name) => name}>
+              {(name, idx) => {
+                const reading = () => perms().reading(name());
+                const state = () => reading()?.state ?? "unknown";
+                const askable = () =>
+                  (state() === "notDetermined" || state() === "notUsed") &&
+                  requestable(name());
+                return (
+                  <SetRow
+                    divider={idx() > 0}
+                    title={uiText(permissionLabels[name()].name)}
+                    description={uiText(permissionLabels[name()].use)}
+                    trailing={
+                      <View style={{ ...row, gap: space[8] }}>
+                        <SetPill
+                          label={
+                            state() === "granted"
+                              ? uiText("macPermissionGranted")
+                              : state() === "denied"
+                                ? uiText("macPermissionDenied")
+                                : uiText("macPermissionNotAllowed")
+                          }
+                          tone={
+                            state() === "granted"
+                              ? "green"
+                              : state() === "denied"
+                                ? "warning"
+                                : "muted"
+                          }
+                        />
+                        <If when={askable()}>
+                          <SetButton
+                            label={uiText("macPermissionRequest")}
+                            onPress={() => {
+                              void requestPermission(name()).then(() =>
+                                perms().check(),
+                              );
+                            }}
+                          />
+                        </If>
+                        <If
+                          when={state() === "denied" || state() === "unknown"}
+                        >
+                          <SetButton
+                            label={uiText("macPermissionOpenSettings")}
+                            onPress={() => void openPermissionSettings(name())}
+                          />
+                        </If>
+                      </View>
+                    }
+                  />
+                );
+              }}
+            </Each>
             <SetRow
-              title={
-                lang() === "zh"
-                  ? "当前平台无需额外 macOS 权限"
-                  : "No extra macOS permissions required"
-              }
-              description={
-                lang() === "zh"
-                  ? `当前运行平台：${platform.os}`
-                  : `Current platform: ${platform.os}`
-              }
+              divider
+              title={uiText("macPermissionOpenSettings")}
+              description={uiText("macPermissionUnreported")}
               trailing={
-                <SetPill label={lang() === "zh" ? "正常" : "OK"} tone="green" />
+                <SetButton
+                  label={uiText("macPermissionOpenSettings")}
+                  icon="external"
+                  onPress={() => void openPrivacySettings()}
+                />
               }
             />
           </SetSection>
-        }
-      >
-        <SetSection
-          title={uiText("macPermissions")}
-          trailing={
-            <SetButton
-              label={lang() === "zh" ? "重新检查" : "Check again"}
-              icon="refresh"
-              onPress={() => void permissions.check()}
-            />
-          }
-        >
-          <Each of={[...macPermissions]} key={(name) => name}>
-            {(name, idx) => {
-              const reading = () => permissions.reading(name());
-              const state = () => reading()?.state ?? "unknown";
-              const askable = () =>
-                (state() === "notDetermined" || state() === "notUsed") &&
-                requestable(name());
-              return (
-                <SetRow
-                  divider={idx() > 0}
-                  title={uiText(permissionLabels[name()].name)}
-                  description={uiText(permissionLabels[name()].use)}
-                  trailing={
-                    <View style={{ ...row, gap: space[8] }}>
-                      <SetPill
-                        label={
-                          state() === "granted"
-                            ? uiText("macPermissionGranted")
-                            : state() === "denied"
-                              ? uiText("macPermissionDenied")
-                              : uiText("macPermissionNotAllowed")
-                        }
-                        tone={
-                          state() === "granted"
-                            ? "green"
-                            : state() === "denied"
-                              ? "warning"
-                              : "muted"
-                        }
-                      />
-                      <If when={askable()}>
-                        <SetButton
-                          label={uiText("macPermissionRequest")}
-                          onPress={() => {
-                            void requestPermission(name()).then(() =>
-                              permissions.check(),
-                            );
-                          }}
-                        />
-                      </If>
-                      <If when={state() === "denied" || state() === "unknown"}>
-                        <SetButton
-                          label={uiText("macPermissionOpenSettings")}
-                          onPress={() => void openPermissionSettings(name())}
-                        />
-                      </If>
-                    </View>
-                  }
-                />
-              );
-            }}
-          </Each>
-          <SetRow
-            divider
-            title={uiText("macPermissionOpenSettings")}
-            description={uiText("macPermissionUnreported")}
-            trailing={
-              <SetButton
-                label={uiText("macPermissionOpenSettings")}
-                icon="external"
-                onPress={() => void openPrivacySettings()}
-              />
-            }
-          />
-        </SetSection>
+        )}
       </If>
     </View>
   );
@@ -779,10 +800,18 @@ export function DiagnosticsSection() {
   const host = useHost();
   const lang = useLang();
   const status = () => host.section<DiagnosticsStatus>("diagnostics", "status");
+  const diagSettings = () =>
+    host.section<DiagnosticsSettings>("diagnostics", "settings");
   const notice = signal<{ tone: "green" | "red"; text: string } | undefined>(
     undefined,
   );
   const busy = signal(false);
+  const confirmClear = signal(false);
+  const endpointDraft = signal<string | undefined>(undefined);
+  const testingExport = signal(false);
+
+  const exportEndpoint = () =>
+    endpointDraft() ?? diagSettings()?.export.endpoint ?? "";
 
   async function copyReport() {
     if (busy()) return;
@@ -813,11 +842,40 @@ export function DiagnosticsSection() {
         "bundle",
         {},
       );
-      await Clipboard.writeText(bundle.text);
+      let downloaded = false;
+      const browser = globalThis as {
+        document?: {
+          createElement: (tag: string) => {
+            href: string;
+            download: string;
+            click: () => void;
+          };
+        };
+      };
+      if (browser.document && typeof URL !== "undefined") {
+        try {
+          const blob = new Blob([bundle.text], { type: "application/json" });
+          const url = URL.createObjectURL(blob);
+          const a = browser.document.createElement("a");
+          a.href = url;
+          a.download = bundle.name;
+          a.click();
+          URL.revokeObjectURL(url);
+          downloaded = true;
+        } catch {
+          downloaded = false;
+        }
+      }
+      if (!downloaded) {
+        await Clipboard.writeText(bundle.text);
+      }
       notice.set({
         tone: "green",
-        text:
-          lang() === "zh"
+        text: downloaded
+          ? lang() === "zh"
+            ? `已导出诊断包 ${bundle.name}`
+            : `Exported diagnostics bundle ${bundle.name}`
+          : lang() === "zh"
             ? `已生成诊断包 ${bundle.name} 并复制到剪贴板`
             : `Generated diagnostics bundle ${bundle.name} and copied to clipboard`,
       });
@@ -825,6 +883,78 @@ export function DiagnosticsSection() {
       notice.set({ tone: "red", text: problemText(error) });
     } finally {
       busy.set(false);
+    }
+  }
+
+  async function clearDiagnostics() {
+    if (busy()) return;
+    busy.set(true);
+    notice.set(undefined);
+    try {
+      await host.call("diagnostics", "clear", {});
+      confirmClear.set(false);
+      notice.set({
+        tone: "green",
+        text: lang() === "zh" ? "诊断日志已清空" : "Diagnostics logs cleared",
+      });
+    } catch (error) {
+      notice.set({ tone: "red", text: problemText(error) });
+    } finally {
+      busy.set(false);
+    }
+  }
+
+  async function saveExportEndpoint() {
+    if (busy()) return;
+    const endpoint = exportEndpoint().trim();
+    busy.set(true);
+    notice.set(undefined);
+    try {
+      await host.call(
+        "diagnostics",
+        "setExport",
+        endpoint === "" ? { endpoint, enabled: false } : { endpoint },
+      );
+      endpointDraft.set(undefined);
+      notice.set({
+        tone: "green",
+        text:
+          lang() === "zh" ? "遥测导出端点已保存" : "Telemetry endpoint saved",
+      });
+    } catch (error) {
+      notice.set({ tone: "red", text: problemText(error) });
+    } finally {
+      busy.set(false);
+    }
+  }
+
+  async function toggleExportEnabled(enabled: boolean) {
+    if (busy()) return;
+    busy.set(true);
+    notice.set(undefined);
+    try {
+      await host.call("diagnostics", "setExport", { enabled });
+    } catch (error) {
+      notice.set({ tone: "red", text: problemText(error) });
+    } finally {
+      busy.set(false);
+    }
+  }
+
+  async function testTelemetryExport() {
+    if (testingExport() || busy()) return;
+    testingExport.set(true);
+    notice.set(undefined);
+    try {
+      const res = await host.call<ExportTest>("diagnostics", "testExport", {});
+      notice.set({
+        tone: res.ok ? "green" : "red",
+        text: res.ok ? uiText("diagnosticsTestOk") : res.error,
+      });
+    } catch (error) {
+      notice.set({ tone: "red", text: problemText(error) });
+    } finally {
+      testingExport.set(false);
     }
   }
 
@@ -881,14 +1011,126 @@ export function DiagnosticsSection() {
           trailing={
             <SetButton
               label={lang() === "zh" ? "导出诊断包" : "Export Bundle"}
-              disabled={busy() || !host.can("diagnostics.logs")}
+              disabled={busy() || !host.can("diagnostics.bundle")}
               onPress={() => void exportBundle()}
             />
           }
         />
+        <If when={host.can("diagnostics.clear")}>
+          <SetRow
+            divider
+            title={uiText("diagnosticsClearTitle")}
+            description={uiText("diagnosticsClearBody")}
+            trailing={
+              <SetButton
+                testID="next-diagnostics-clear-btn"
+                label={uiText("diagnosticsClearConfirm")}
+                tone="danger"
+                disabled={busy()}
+                onPress={() => confirmClear.set(true)}
+              />
+            }
+          />
+        </If>
       </SetSection>
+
+      <If when={diagSettings() && host.can("diagnostics.setExport")}>
+        <SetSection title={uiText("diagnosticsTelemetry")}>
+          <SetRow
+            title={uiText("diagnosticsEndpoint")}
+            description={uiText("diagnosticsEndpointHint")}
+            trailing={
+              <View style={{ ...row, gap: space[8] }}>
+                <SetInput
+                  label={uiText("diagnosticsEndpoint")}
+                  placeholder="http://localhost:4318"
+                  value={exportEndpoint()}
+                  mono
+                  onChange={endpointDraft.set}
+                  onSubmit={() => void saveExportEndpoint()}
+                  style={{ width: proxyFieldWidth }}
+                />
+                <SetButton
+                  label={uiText("save")}
+                  disabled={busy()}
+                  onPress={() => void saveExportEndpoint()}
+                />
+              </View>
+            }
+          />
+          <SetRow
+            divider
+            title={uiText("diagnosticsEnabled")}
+            description={
+              diagSettings()?.export.endpoint
+                ? uiText("diagnosticsTestHint")
+                : uiText("diagnosticsEnabledHint")
+            }
+            trailing={
+              <View style={{ ...row, gap: space[8] }}>
+                <If
+                  when={
+                    diagSettings()?.export.endpoint &&
+                    host.can("diagnostics.testExport")
+                  }
+                >
+                  <SetButton
+                    label={uiText("diagnosticsTest")}
+                    disabled={testingExport() || busy()}
+                    onPress={() => void testTelemetryExport()}
+                  />
+                </If>
+                <SetToggle
+                  label={uiText("diagnosticsEnabled")}
+                  checked={diagSettings()?.export.enabled ?? false}
+                  disabled={busy() || !diagSettings()?.export.endpoint}
+                  onChange={(on) => void toggleExportEnabled(on)}
+                />
+              </View>
+            }
+          />
+        </SetSection>
+      </If>
+
       <If when={notice()}>
         {(msg) => <SetStatusBanner tone={msg().tone} text={msg().text} />}
+      </If>
+
+      <If when={confirmClear()}>
+        <Modal
+          testID="next-diagnostics-clear-modal"
+          title={uiText("diagnosticsClearTitle")}
+          width={confirmModalWidth}
+          dismissible={!busy()}
+          onClose={() => confirmClear.set(false)}
+          footer={
+            <View
+              style={{
+                ...row,
+                justifyContent: "flex-end",
+                flex: 1,
+                gap: space[8],
+              }}
+            >
+              <SetButton
+                label={uiText("cancel")}
+                disabled={busy()}
+                onPress={() => confirmClear.set(false)}
+              />
+              <SetButton
+                testID="next-diagnostics-clear-confirm"
+                label={uiText("diagnosticsClearConfirm")}
+                tone="danger"
+                disabled={busy()}
+                onPress={() => void clearDiagnostics()}
+              />
+            </View>
+          }
+        >
+          <NextText variant="small" tone="muted">
+            {uiText("diagnosticsClearBody")}
+          </NextText>
+        </Modal>
       </If>
     </View>
   );
@@ -898,17 +1140,60 @@ export function UpdatesSection() {
   const host = useHost();
   const lang = useLang();
   const checking = signal(false);
+  const busy = signal(false);
+  const notice = signal<{ tone: "green" | "red"; text: string } | undefined>(
+    undefined,
+  );
   const check = () => host.upgradeCheck();
+  const status = () => host.upgrade();
   const appVersion = appInfo().version ?? "dev";
 
   async function checkUpdates() {
     if (checking()) return;
     checking.set(true);
+    notice.set(undefined);
     try {
       if (host.can("upgrade.check")) await host.checkUpgrade();
       if (clientUpdatable) await clientUpdate.check();
+    } catch (cause) {
+      notice.set({ tone: "red", text: problemText(cause) });
     } finally {
       checking.set(false);
+    }
+  }
+
+  async function startHostUpgrade() {
+    const latest = check()?.latest;
+    if (busy() || !latest || !host.can("upgrade.start")) return;
+    busy.set(true);
+    notice.set(undefined);
+    try {
+      await host.call("upgrade", "start", { target: latest });
+      notice.set({
+        tone: "green",
+        text:
+          lang() === "zh"
+            ? `已启动宿主更新至 ${latest}`
+            : `Started host upgrade to ${latest}`,
+      });
+    } catch (cause) {
+      notice.set({ tone: "red", text: problemText(cause) });
+    } finally {
+      busy.set(false);
+    }
+  }
+
+  async function setPrerelease(prerelease: boolean) {
+    if (busy() || !host.can("upgrade.setPrerelease")) return;
+    busy.set(true);
+    notice.set(undefined);
+    try {
+      await host.call("upgrade", "setPrerelease", { prerelease });
+      await host.checkUpgrade();
+    } catch (cause) {
+      notice.set({ tone: "red", text: problemText(cause) });
+    } finally {
+      busy.set(false);
     }
   }
 
@@ -929,19 +1214,40 @@ export function UpdatesSection() {
                 {(c) => (
                   <SetPill
                     label={
-                      c().available
+                      status()?.state === "running"
                         ? lang() === "zh"
-                          ? "有新版本"
-                          : "Update available"
-                        : lang() === "zh"
-                          ? "已是最新"
-                          : "Up to date"
+                          ? "更新中…"
+                          : "Updating…"
+                        : c().available
+                          ? lang() === "zh"
+                            ? "有新版本"
+                            : "Update available"
+                          : lang() === "zh"
+                            ? "已是最新"
+                            : "Up to date"
                     }
                     tone={c().available ? "warning" : "green"}
                   />
                 )}
               </If>
+              <If
+                when={
+                  check()?.available &&
+                  check()?.latest &&
+                  host.can("upgrade.start") &&
+                  status()?.state !== "running"
+                }
+              >
+                <SetButton
+                  testID="next-updates-install-host-btn"
+                  label={lang() === "zh" ? "立即更新" : "Update Host"}
+                  tone="primary"
+                  disabled={busy()}
+                  onPress={() => void startHostUpgrade()}
+                />
+              </If>
               <SetButton
+                testID="next-updates-check-btn"
                 label={uiText("checkForUpdates")}
                 icon="refresh"
                 disabled={checking() || !host.can("upgrade.check")}
@@ -953,24 +1259,80 @@ export function UpdatesSection() {
         <SetRow
           divider
           title={lang() === "zh" ? "桌面端版本" : "Client Version"}
-          description={appVersion}
+          description={
+            clientUpdate.offer()
+              ? `${appVersion} → ${clientUpdate.offer()!.version}`
+              : appVersion
+          }
           descriptionMono
           trailing={
-            <SetPill
-              label={
-                clientUpdate.ready()
-                  ? lang() === "zh"
-                    ? "准备就绪"
-                    : "Ready"
-                  : lang() === "zh"
-                    ? "已是最新"
-                    : "Up to date"
-              }
-              tone="green"
-            />
+            <View style={{ ...row, gap: space[8] }}>
+              <SetPill
+                label={
+                  clientUpdate.ready()
+                    ? lang() === "zh"
+                      ? "准备就绪"
+                      : "Ready"
+                    : clientUpdate.offer()
+                      ? lang() === "zh"
+                        ? "有新版本"
+                        : "Update available"
+                      : lang() === "zh"
+                        ? "已是最新"
+                        : "Up to date"
+                }
+                tone={
+                  clientUpdate.offer() && !clientUpdate.ready()
+                    ? "warning"
+                    : "green"
+                }
+              />
+              <If when={clientUpdatable && clientUpdate.offer()}>
+                <SetButton
+                  label={
+                    clientUpdate.ready()
+                      ? uiText("restartToUpdate")
+                      : uiText("downloadUpdate")
+                  }
+                  tone="primary"
+                  disabled={clientUpdate.busy()}
+                  onPress={() => {
+                    if (clientUpdate.ready()) void clientUpdate.restart();
+                    else void clientUpdate.download();
+                  }}
+                />
+              </If>
+            </View>
           }
         />
+        <If when={check() && host.can("upgrade.setPrerelease")}>
+          <SetRow
+            divider
+            title={
+              lang() === "zh"
+                ? "预发布版本（Prerelease）"
+                : "Prerelease Channel"
+            }
+            description={
+              lang() === "zh"
+                ? "开启后将接收测试版宿主发布"
+                : "Receive prerelease host builds when checking for updates"
+            }
+            trailing={
+              <SetToggle
+                label="Prerelease"
+                checked={check()?.prerelease ?? false}
+                disabled={busy() || status()?.state === "running"}
+                onChange={(on) => void setPrerelease(on)}
+              />
+            }
+          />
+        </If>
       </SetSection>
+
+      <If when={notice()}>
+        {(msg) => <SetStatusBanner tone={msg().tone} text={msg().text} />}
+      </If>
     </View>
   );
 }
@@ -986,18 +1348,86 @@ export function PluginsSettingsSection(props: {
   const proxy = signal("");
   const busy = signal(false);
   const error = signal("");
+  const hasKey = signal<boolean | undefined>(undefined);
+  const typedKey = signal("");
 
-  async function callMarket(method: string, args: Record<string, unknown>) {
-    if (busy()) return;
+  const sources = () => settings()?.sources ?? [];
+  const hasComposio = () => sources().some((s) => s.kind === "composio");
+
+  async function callMarket(
+    method: string,
+    args: Record<string, unknown>,
+  ): Promise<boolean> {
+    if (busy()) return false;
     busy.set(true);
     error.set("");
     try {
       const result = await host.call<MarketSettings>("plugins", method, args);
       settings.set(result);
       proxy.set(result.proxy);
+      return true;
     } catch (cause) {
       error.set(problemText(cause));
+      return false;
     } finally {
+      busy.set(false);
+    }
+  }
+
+  async function readComposioKey() {
+    try {
+      const res = await host.call<{ hasKey: boolean }>(
+        "plugins",
+        "composioStatus",
+        {},
+      );
+      if (hasKey() === undefined) hasKey.set(res.hasKey);
+    } catch {
+      // Optional on hosts without composioStatus
+    }
+  }
+
+  async function saveComposioKey() {
+    const clean = typedKey().trim();
+    if (!clean) {
+      error.set(uiText("composioKeyEmpty"));
+      return;
+    }
+    if (busy()) return;
+    busy.set(true);
+    error.set("");
+    try {
+      const res = await host.call<{ hasKey: boolean }>(
+        "plugins",
+        "composioSetKey",
+        { key: clean },
+      );
+      hasKey.set(res.hasKey);
+      typedKey.set("");
+      busy.set(false);
+      await callMarket("marketSettings", {});
+    } catch (cause) {
+      error.set(problemText(cause));
+      busy.set(false);
+    }
+  }
+
+  async function clearComposioKey() {
+    if (busy()) return;
+    busy.set(true);
+    error.set("");
+    try {
+      const res = await host.call<{ hasKey: boolean }>(
+        "plugins",
+        "composioClearKey",
+        {},
+      );
+      hasKey.set(res.hasKey);
+      typedKey.set("");
+      busy.set(false);
+      await callMarket("marketSettings", {});
+    } catch (cause) {
+      error.set(problemText(cause));
       busy.set(false);
     }
   }
@@ -1006,19 +1436,43 @@ export function PluginsSettingsSection(props: {
     host.subscriptionWire();
     untracked(() => {
       if (host.state().status === "open") {
-        void callMarket("marketSettings", {});
+        void callMarket("marketSettings", {}).then((ok) => {
+          if (ok && hasComposio()) void readComposioKey();
+        });
       }
     });
   });
 
-  const sources = () => settings()?.sources ?? [];
-
   async function addSource() {
     const clean = url().trim();
     if (!clean) return;
-    await callMarket("marketAddSource", { url: clean, name: name().trim() });
-    name.set("");
-    url.set("");
+    const problem = validateMarketSourceUrl(
+      clean,
+      sources().map((s) => s.url),
+    );
+    if (problem === "invalid") {
+      error.set(uiText("pluginsSourceInvalid"));
+      return;
+    }
+    if (problem === "duplicate") {
+      error.set(uiText("pluginsSourceDuplicate"));
+      return;
+    }
+    if (
+      await callMarket("marketAddSource", { url: clean, name: name().trim() })
+    ) {
+      name.set("");
+      url.set("");
+    }
+  }
+
+  async function saveProxy() {
+    const clean = proxy().trim();
+    if (!validateMarketProxyUrl(clean)) {
+      error.set(uiText("pluginsProxyInvalid"));
+      return;
+    }
+    await callMarket("marketSetProxy", { proxy: clean });
   }
 
   return (
@@ -1048,14 +1502,21 @@ export function PluginsSettingsSection(props: {
               <SetRow
                 divider={idx() > 0}
                 title={item().name || item().url}
-                description={item().url}
-                descriptionMono
+                description={
+                  item().kind === "composio" && hasKey() === false
+                    ? uiText("composioSourceNeedsKey")
+                    : item().url
+                }
+                descriptionMono={item().kind !== "composio"}
                 trailing={
                   <View style={{ ...row, gap: space[8] }}>
                     <SetToggle
                       label={item().name || item().url}
                       checked={item().enabled}
-                      disabled={busy()}
+                      disabled={
+                        busy() ||
+                        (item().kind === "composio" && hasKey() === false)
+                      }
                       onChange={(enabled) =>
                         void callMarket("marketSetSourceEnabled", {
                           url: item().url,
@@ -1095,7 +1556,10 @@ export function PluginsSettingsSection(props: {
               value={url()}
               placeholder="https://…"
               mono
-              onChange={url.set}
+              onChange={(v) => {
+                url.set(v);
+                error.set("");
+              }}
               onSubmit={() => void addSource()}
               style={{ flex: 1, minWidth: 0 }}
             />
@@ -1108,6 +1572,48 @@ export function PluginsSettingsSection(props: {
         </SetRow>
       </SetSection>
 
+      <If when={hasComposio()}>
+        <SetSection title={uiText("composioKeyTitle")}>
+          <SetRow
+            title={
+              hasKey() ? uiText("composioKeySet") : uiText("composioKeyNone")
+            }
+            trailing={
+              <View style={{ ...row, gap: space[8] }}>
+                <SetInput
+                  label={uiText("composioKeyField")}
+                  placeholder={uiText("composioKeyField")}
+                  value={typedKey()}
+                  masked
+                  mono
+                  onChange={typedKey.set}
+                  onSubmit={() => void saveComposioKey()}
+                  style={{ width: proxyFieldWidth }}
+                />
+                <If when={hasKey()}>
+                  <SetButton
+                    label={uiText("composioKeyClear")}
+                    tone="quiet"
+                    disabled={busy()}
+                    onPress={() => void clearComposioKey()}
+                  />
+                </If>
+                <SetButton
+                  label={
+                    hasKey()
+                      ? uiText("composioKeyReplace")
+                      : uiText("composioKeySave")
+                  }
+                  tone="primary"
+                  disabled={busy()}
+                  onPress={() => void saveComposioKey()}
+                />
+              </View>
+            }
+          />
+        </SetSection>
+      </If>
+
       <SetSection title={uiText("pluginsProxyTitle")}>
         <SetRow
           title={uiText("pluginsProxy")}
@@ -1119,18 +1625,17 @@ export function PluginsSettingsSection(props: {
                 value={proxy()}
                 placeholder="https://mirror.example.com"
                 mono
-                onChange={proxy.set}
-                onSubmit={() =>
-                  void callMarket("marketSetProxy", { proxy: proxy().trim() })
-                }
+                onChange={(v) => {
+                  proxy.set(v);
+                  error.set("");
+                }}
+                onSubmit={() => void saveProxy()}
                 style={{ width: proxyFieldWidth }}
               />
               <SetButton
                 label={uiText("pluginsProxySave")}
                 disabled={busy()}
-                onPress={() =>
-                  void callMarket("marketSetProxy", { proxy: proxy().trim() })
-                }
+                onPress={() => void saveProxy()}
               />
             </View>
           }
@@ -1437,9 +1942,20 @@ export function NetworkSection() {
         </SetRow>
       </SetSection>
 
+      <If when={!editable()}>
+        <SetStatusBanner
+          tone="warning"
+          text={uiText("privateNetworkUnsupported")}
+        />
+      </If>
+
       <If when={problem()}>
         {(msg) => <SetStatusBanner tone="red" text={msg()} />}
       </If>
+
+      <NextText variant="caption" tone="muted">
+        {`${uiText("privateNetworkNote")} ${uiText("privateNetworkApplies")}`}
+      </NextText>
     </View>
   );
 }
@@ -1450,6 +1966,9 @@ export function ArchivedSection() {
   const saving = signal(false);
   const restoredTasks = signal<string[]>([]);
   const restoredConversations = signal<string[]>([]);
+  const deletingTask = signal<BoardTaskView | undefined>(undefined);
+  const deleteBusy = signal(false);
+  const error = signal("");
 
   const days = () => {
     const stored = host.section<TaskBoardSettings>("tasks", "settings");
@@ -1465,10 +1984,14 @@ export function ArchivedSection() {
   async function setDays(value: TaskBoardSettings["archiveAfterDays"]) {
     if (saving() || value === days()) return;
     saving.set(true);
-    await host.action(() =>
-      host.call("tasks", "setSettings", { archiveAfterDays: value }),
-    );
-    saving.set(false);
+    error.set("");
+    try {
+      await host.call("tasks", "setSettings", { archiveAfterDays: value });
+    } catch (cause) {
+      error.set(problemText(cause));
+    } finally {
+      saving.set(false);
+    }
   }
 
   const archivedTasks = () =>
@@ -1483,18 +2006,43 @@ export function ArchivedSection() {
           item.archived && !restoredConversations().includes(item.id),
       );
 
+  const archivedByLabel = (task: BoardTaskView) => {
+    const who = task.archivedBy;
+    if (who === "auto") return uiText("archivedByAuto");
+    if (who === "user" || who == null) return uiText("archivedByUser");
+    return host.agent(who)?.name ?? who;
+  };
+
   function restoreTask(id: string) {
+    error.set("");
     restoredTasks.update((all) => (all.includes(id) ? all : [...all, id]));
     void host
       .optimistic(id, { archivedAt: null }, () =>
         host.call("tasks", "unarchive", { taskId: id }),
       )
-      .catch(() => {
+      .catch((cause) => {
         restoredTasks.update((all) => all.filter((item) => item !== id));
+        error.set(problemText(cause));
       });
   }
 
+  async function confirmDeleteTask() {
+    const task = deletingTask();
+    if (!task || deleteBusy()) return;
+    deleteBusy.set(true);
+    error.set("");
+    try {
+      await host.call("tasks", "delete", { taskId: task.id });
+      deletingTask.set(undefined);
+    } catch (cause) {
+      error.set(problemText(cause));
+    } finally {
+      deleteBusy.set(false);
+    }
+  }
+
   function restoreConversation(id: string) {
+    error.set("");
     restoredConversations.update((all) =>
       all.includes(id) ? all : [...all, id],
     );
@@ -1505,10 +2053,11 @@ export function ArchivedSection() {
           archived: false,
         }),
       )
-      .catch(() => {
+      .catch((cause) => {
         restoredConversations.update((all) =>
           all.filter((item) => item !== id),
         );
+        error.set(problemText(cause));
       });
   }
 
@@ -1553,18 +2102,28 @@ export function ArchivedSection() {
                 divider={idx() > 0}
                 leading={<TaskGlyph status={task().status} />}
                 title={`#${task().number} ${task().title}`}
-                description={new Date(
+                description={`${archivedByLabel(task())} · ${new Date(
                   task().archivedAt ?? task().updatedAt,
                 ).toLocaleDateString(formatLocale(), {
                   month: "short",
                   day: "numeric",
-                })}
+                })}`}
                 trailing={
-                  <SetButton
-                    testID={`next-restore-task-${task().id}`}
-                    label={uiText("restore")}
-                    onPress={() => restoreTask(task().id)}
-                  />
+                  <View style={{ ...row, gap: space[8] }}>
+                    <SetButton
+                      testID={`next-restore-task-${task().id}`}
+                      label={uiText("restore")}
+                      onPress={() => restoreTask(task().id)}
+                    />
+                    <If when={host.can("tasks.delete")}>
+                      <SetButton
+                        testID={`next-delete-archived-task-${task().id}`}
+                        label={uiText("delete")}
+                        tone="danger"
+                        onPress={() => deletingTask.set(task())}
+                      />
+                    </If>
+                  </View>
                 }
               />
             )}
@@ -1600,6 +2159,51 @@ export function ArchivedSection() {
           </Each>
         </If>
       </SetSection>
+
+      <If when={error()}>
+        {(msg) => <SetStatusBanner tone="red" text={msg()} />}
+      </If>
+
+      <If when={deletingTask()}>
+        {(task) => (
+          <Modal
+            testID="next-delete-archived-task-modal"
+            title={uiText("deleteArchivedTaskTitle", {
+              name: `#${task().number} ${task().title}`,
+            })}
+            width={confirmModalWidth}
+            dismissible={!deleteBusy()}
+            onClose={() => deletingTask.set(undefined)}
+            footer={
+              <View
+                style={{
+                  ...row,
+                  justifyContent: "flex-end",
+                  flex: 1,
+                  gap: space[8],
+                }}
+              >
+                <SetButton
+                  label={uiText("cancel")}
+                  disabled={deleteBusy()}
+                  onPress={() => deletingTask.set(undefined)}
+                />
+                <SetButton
+                  testID="next-delete-archived-task-confirm"
+                  label={uiText("delete")}
+                  tone="danger"
+                  disabled={deleteBusy()}
+                  onPress={() => void confirmDeleteTask()}
+                />
+              </View>
+            }
+          >
+            <NextText variant="small" tone="muted">
+              {uiText("deleteArchivedTaskBody")}
+            </NextText>
+          </Modal>
+        )}
+      </If>
     </View>
   );
 }

@@ -66,11 +66,13 @@ export function ModelServicesSection() {
   const headersText = signal("");
   const modelsText = signal("");
   const busy = signal(false);
+  const refreshingSubs = signal(false);
   const testing = signal(false);
   const testResult = signal<
     { tone: "green" | "red"; text: string } | undefined
   >(undefined);
   const error = signal("");
+  const listError = signal("");
 
   const editingProvider = () =>
     editingId() ? providers().find((p) => p.id === editingId()) : undefined;
@@ -203,6 +205,11 @@ export function ModelServicesSection() {
       });
       modalOpen.set(false);
     } catch (cause) {
+      if (cause instanceof Error && cause.message === "config_changed") {
+        void host
+          .call("providers", "reload", undefined, { silent: true })
+          .catch(() => undefined);
+      }
       error.set(problemText(cause));
     } finally {
       busy.set(false);
@@ -214,16 +221,37 @@ export function ModelServicesSection() {
     if (!state || busy()) return;
     busy.set(true);
     error.set("");
+    listError.set("");
     try {
-      await host.call("providers", "remove", {
+      await host.call("providers", "delete", {
         revision: state.revision,
         id,
       });
       if (editingId() === id) modalOpen.set(false);
     } catch (cause) {
-      error.set(problemText(cause));
+      if (cause instanceof Error && cause.message === "config_changed") {
+        void host
+          .call("providers", "reload", undefined, { silent: true })
+          .catch(() => undefined);
+      }
+      const msg = problemText(cause);
+      if (modalOpen()) error.set(msg);
+      else listError.set(msg);
     } finally {
       busy.set(false);
+    }
+  }
+
+  async function refreshSubscriptions() {
+    if (refreshingSubs() || !host.can("llm.refresh")) return;
+    refreshingSubs.set(true);
+    listError.set("");
+    try {
+      await host.call("llm", "refresh", {});
+    } catch (cause) {
+      listError.set(problemText(cause));
+    } finally {
+      refreshingSubs.set(false);
     }
   }
 
@@ -252,6 +280,16 @@ export function ModelServicesSection() {
             lang() === "zh"
               ? `订阅与连接器 · ${llmAccounts().length}`
               : `Subscriptions & Connectors · ${llmAccounts().length}`
+          }
+          trailing={
+            host.can("llm.refresh") ? (
+              <SetButton
+                label={uiText("refreshList")}
+                icon="refresh"
+                disabled={refreshingSubs()}
+                onPress={() => void refreshSubscriptions()}
+              />
+            ) : undefined
           }
         >
           <Each of={llmAccounts()} key={(acc) => acc.id}>
@@ -345,6 +383,10 @@ export function ModelServicesSection() {
           </Each>
         </If>
       </SetSection>
+
+      <If when={listError()}>
+        {(msg) => <SetStatusBanner tone="red" text={msg()} />}
+      </If>
 
       <If when={modalOpen()}>
         <Modal
@@ -451,9 +493,13 @@ export function ModelServicesSection() {
 
             <SetFormField
               label={
-                lang() === "zh"
-                  ? "API Key（留空保持不变）"
-                  : "API Key (leave empty to keep existing)"
+                editingProvider()?.hasApiKey
+                  ? lang() === "zh"
+                    ? "API Key（已配置，留空保持不变）"
+                    : "API Key (configured, leave empty to keep existing)"
+                  : lang() === "zh"
+                    ? "API Key"
+                    : "API Key"
               }
             >
               <SetInput
