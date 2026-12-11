@@ -96,16 +96,6 @@ export function toolInputText(input: unknown): string {
   return typeof input === "string" ? input : JSON.stringify(input, null, 2);
 }
 
-/** Wraps code in a fenced markdown block longer than any backtick run inside it. */
-export function fencedCode(code: string, language: string): string {
-  const longest = Math.max(
-    0,
-    ...(code.match(/`+/g) ?? []).map((run) => run.length),
-  );
-  const fence = "`".repeat(Math.max(3, longest + 1));
-  return `${fence}${language}\n${code.replace(/\n+$/, "")}\n${fence}`;
-}
-
 /** Whether a tool input value is non-empty and worth rendering in the detail modal. */
 export function hasToolInput(input: unknown): boolean {
   if (input === undefined || input === null) return false;

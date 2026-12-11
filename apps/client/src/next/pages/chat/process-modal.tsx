@@ -12,10 +12,10 @@ import { uiText } from "../../../i18n";
 import { followSession, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { ProcessDetails } from "../../../services/process-detail";
+import { fencedCode } from "../../../shared/file-format";
 import { activeReply } from "../../../shared/member-status";
 import { messageTime } from "../../../shared/message-time";
 import {
-  fencedCode,
   formatRunLength,
   hasToolInput,
   savedRunLog,

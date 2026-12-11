@@ -14,8 +14,12 @@ import { Spinner } from "../../components/spinner";
 import { icon, layer, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { ProcessDetails } from "../../services/process-detail";
+import {
+  formatProcessTally,
+  toolTally,
+  toolTitle,
+} from "../../shared/process-helpers";
 import { ToolOutput } from "./run/tool-code";
-import { toolTitle } from "./run/transcript-line";
 
 /** A step's row in a reply's process. */
 const stepRowHeight = 32;
@@ -248,31 +252,11 @@ function TextStep(props: {
   );
 }
 
-/** A reply's tool calls by kind, most first, ties by name. */
-function toolTally(steps: readonly RunBlock[]) {
-  const counts = new Map<string, number>();
-  for (const step of steps) {
-    if (step.type !== "tool") continue;
-    const { name } = toolTitle(step);
-    counts.set(name, (counts.get(name) ?? 0) + 1);
-  }
-  return [...counts]
-    .map(([name, count]) => ({ name, count }))
-    .sort((a, b) =>
-      a.count !== b.count ? b.count - a.count : a.name < b.name ? -1 : 1,
-    );
-}
-
 /** The most kinds a tally line names before the rest becomes "+N more". */
 const tallyKinds = 3;
 /** Wide enough for any tally line, so an unseen one lays out at its own width. */
 const unboundedWidth = 10000; // design-value: a measuring width, never drawn
 
-/**
- * A step count followed by the reply's tool calls by kind, on one line: as
- * many kinds as fit, down to one, and the count alone when none does. Each
- * candidate line is laid out unseen to learn its width.
- */
 export function ProcessTally(props: {
   count: string;
   steps: readonly RunBlock[];
@@ -280,15 +264,14 @@ export function ProcessTally(props: {
   align?: "flex-start" | "flex-end";
 }) {
   const tally = () => toolTally(props.steps);
-  const text = (kinds: number) => {
-    const named = tally().slice(0, kinds);
-    const rest = tally().length - named.length;
-    return [
+  const text = (kinds: number) =>
+    formatProcessTally(
       props.count,
-      ...named.map((kind) => uiText("processToolCount", kind)),
-      ...(rest && kinds ? [uiText("processToolMore", { count: rest })] : []),
-    ].join(" · ");
-  };
+      tally(),
+      kinds,
+      (kind) => uiText("processToolCount", kind),
+      (count) => uiText("processToolMore", { count }),
+    );
   const choices = () =>
     Array.from(
       { length: Math.min(tallyKinds, tally().length) },

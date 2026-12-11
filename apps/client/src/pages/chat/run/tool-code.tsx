@@ -8,33 +8,11 @@ import {
   textFaces,
 } from "../../../components";
 import { codeText } from "../../../components/eta-editor";
-
-/** Tools whose input, given as a string, is a shell command line. */
-const SHELL_TOOLS =
-  /^(?:\$|bash|sh|zsh|shell|terminal|exec|exec_command|command|command_execution|commandexecution|run_command|local_shell)$/i;
-
-/** The language a tool call's input is shown in: JSON for an object, a shell's for a shell tool's
- * command line (by the tool's name: a string has no `command` field for `commandOf` to read), none
- * for other text. */
-function languageOf(name: string, input: unknown): string {
-  if (typeof input !== "string") return "json";
-  return SHELL_TOOLS.test(name) ? "bash" : "";
-}
-
-/** A tool call's input as it reads: an object as JSON indented by 2, text as it is. */
-function inputText(input: unknown): string {
-  return typeof input === "string" ? input : JSON.stringify(input, null, 2);
-}
-
-/** `code` as one fenced code block in `language`: the fence longer than any run of backticks in it. */
-function fenced(code: string, language: string): string {
-  const longest = Math.max(
-    0,
-    ...(code.match(/`+/g) ?? []).map((run) => run.length),
-  );
-  const fence = "`".repeat(Math.max(3, longest + 1));
-  return `${fence}${language}\n${code.replace(/\n+$/, "")}\n${fence}`;
-}
+import { fencedCode } from "../../../shared/file-format";
+import {
+  toolInputLanguage,
+  toolInputText,
+} from "../../../shared/process-helpers";
 
 /**
  * A tool call's input as code: an object as JSON (indented by 2) highlighted as JSON, a command
@@ -60,9 +38,9 @@ export function ToolInput(props: { name: string; input: unknown }) {
         <codeText.View
           variant="small"
           text={{
-            text: fenced(
-              inputText(props.input),
-              languageOf(props.name, props.input),
+            text: fencedCode(
+              toolInputText(props.input),
+              toolInputLanguage(props.name, props.input),
             ),
           }}
         />

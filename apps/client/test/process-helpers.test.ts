@@ -1,7 +1,7 @@
 import type { MessageView, RunBlock } from "@eta/client-contracts";
 import { expect, test } from "nsh/test";
+import { fencedCode } from "../src/shared/file-format";
 import {
-  fencedCode,
   formatProcessTally,
   formatRunLength,
   hasToolInput,

@@ -57,6 +57,10 @@ import { clock, follow, useHost } from "../../services/host";
 import { PictureModes } from "../../services/picture-mode";
 import { problemReason } from "../../services/problem-text";
 import { ProcessDetails } from "../../services/process-detail";
+import {
+  processStepCount,
+  shownProcessSteps,
+} from "../../shared/process-helpers";
 import { Card, Popover } from "../../ui";
 import { subtasksOf, TaskSummary } from "../tasks/status";
 import { Proposal, Question } from "./approvals";
@@ -335,13 +339,11 @@ export function Message(props: {
    * in the window (nobody can tell yet which are the answer), so without them Brief would show
    * nothing written until the end.
    */
-  const shownSteps = () =>
-    brief() ? steps().filter((step) => step.type === "text") : steps();
+  const shownSteps = () => shownProcessSteps(steps(), brief());
   const stepsShown = () =>
     brief() ? shownSteps().length > 0 : !processCollapsed();
   /** The steps a count says: a trace of an insert is not one. */
-  const stepCount = () =>
-    steps().filter((step) => step.type !== "steer").length;
+  const stepCount = () => processStepCount(steps());
   const liveCount = () =>
     stepCount() === 1
       ? uiText("processOneStep")

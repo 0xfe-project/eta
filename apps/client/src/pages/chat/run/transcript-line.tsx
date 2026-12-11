@@ -314,5 +314,3 @@ function TranscriptImages(props: {
     </>
   );
 }
-
-export { toolTitle } from "../../../shared/process-helpers";
