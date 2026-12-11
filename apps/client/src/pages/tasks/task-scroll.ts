@@ -63,7 +63,8 @@ export function createScrollRestore(
   target: () => number | undefined;
   /** The content laid out: aim again at the position while it is pending. */
   onLayout: (scrollTo: (offset: number) => void) => void;
-  /** The area now stands at `offset`; saves it unless a restore is pending. */
+  /** The area now stands at `offset`; saves it, and a restore pending on a
+   * position it has reached ends there. */
   onScroll: (offset: number) => void;
 } {
   let pending = memory.target(id);
@@ -84,7 +85,10 @@ export function createScrollRestore(
         return;
       }
       if (offset >= pending) {
+        // Reaching the position is a read too: the area stands where it was
+        // to be put, and that keeps it fresh in the memory.
         pending = undefined;
+        memory.remember(id, offset);
         return;
       }
       if (offset !== last) {
