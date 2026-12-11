@@ -1,18 +1,12 @@
 import type { MessageView } from "@eta/client-contracts";
-import { captainProposalOf, systemNoticeOf } from "@eta/client-contracts";
 import { View } from "nsh";
 import { colors, Label, row } from "../../components";
 import { space } from "../../components/tokens";
-import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { systemNoticeText } from "../../shared/chat-timeline";
 
-/** A row drawn as a notice: a system row, except Captain's proposals, which stay cards. */
 /** How wide a notice's text runs between its rules. */
 const noticeWidth = 560;
-
-export function isSystemNotice(message: MessageView): boolean {
-  return message.kind === "system" && captainProposalOf(message) === undefined;
-}
 
 /**
  * A system row: something that happened to the conversation, not something said in it. One
@@ -22,44 +16,7 @@ export function isSystemNotice(message: MessageView): boolean {
 export function SystemNotice(props: { item: MessageView; phone: boolean }) {
   const host = useHost();
   const c = colors();
-  const name = (id: string) =>
-    host.agent(id)?.name ?? uiText("taskDeletedAgent");
-  const text = () => {
-    const notice = systemNoticeOf(props.item);
-    switch (notice.kind) {
-      case "stewardChanged":
-        return uiText("systemStewardChanged", {
-          to: name(notice.to),
-          from: name(notice.from),
-        });
-      case "stewardSet":
-        return uiText("systemStewardSet", { to: name(notice.to) });
-      case "stewardCleared":
-        return uiText("systemStewardCleared", { from: name(notice.from) });
-      case "stewardLeft":
-        return uiText("systemStewardLeft", { from: name(notice.from) });
-      case "wakeBudget":
-        return uiText("systemWakeBudget", { budget: notice.budget });
-      case "taskWakeBudget":
-        return notice.taskNumber === null
-          ? uiText("systemTaskWakeBudgetBare", { budget: notice.budget })
-          : uiText("systemTaskWakeBudget", {
-              number: notice.taskNumber,
-              budget: notice.budget,
-            });
-      case "createdByCaptain":
-        return uiText("systemCreatedByCaptain");
-      case "routineReport":
-        return notice.title === null
-          ? uiText("systemRoutineReportUntitled", { name: notice.name })
-          : uiText("systemRoutineReport", {
-              name: notice.name,
-              title: notice.title,
-            });
-      case "text":
-        return notice.text;
-    }
-  };
+  const text = () => systemNoticeText(props.item, (id) => host.agent(id)?.name);
   const rule = () => (
     <View
       style={{
