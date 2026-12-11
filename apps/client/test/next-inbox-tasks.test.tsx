@@ -66,6 +66,35 @@ test("NextTasksPage supports List/Board switching, Display Options, Detail pane,
   expect(app.texts()).toContain(
     "Rebase claude/logs-debugging-polish onto origin/main.",
   );
-  expect(app.texts()).toContain("/tmp/worktree-811");
+  // Shows external wait & subtasks & delete/archive buttons
+  await app.waitFor("id:next-modal-archive");
+  await app.waitFor("id:next-modal-delete");
+  await app.waitFor("id:next-modal-add-subtask-btn");
+  await app.waitFor("id:next-modal-add-dep-btn");
+
+  // Delete confirmation banner
+  await app.press("id:next-modal-delete");
+  await app.waitFor("id:next-modal-delete-confirm");
   await app.press("id:next-modal-close");
+
+  // Detail pane: external wait, artifact preview, and wake: false comment toggle
+  await app.waitFor("id:next-task-pane-external-wait");
+  await app.waitFor("id:next-task-artifact-art-1");
+  await app.press("id:next-task-detail-note-only-btn");
+  expect(app.texts()).toContain("不唤醒任何人");
+  await app.type("id:next-task-detail-comment-input", "Quiet note");
+  await app.press("id:next-task-detail-send-btn");
+  await app.waitFor("text:Quiet note");
+  expect(app.texts()).toContain("仅留言");
+
+  // Create Task modal: full fields present
+  await app.press("id:next-tasks-create-btn");
+  await app.waitFor("id:next-tasks-new-modal");
+  await app.waitFor("id:next-create-assignee-btn");
+  await app.waitFor("id:next-create-conv-btn");
+  await app.waitFor("id:next-create-status-seg");
+  await app.waitFor("id:next-create-workspace-seg");
+  await app.waitFor("id:next-create-parent-btn");
+  await app.waitFor("id:next-create-deps-btn");
+  await app.press("id:next-create-cancel");
 });

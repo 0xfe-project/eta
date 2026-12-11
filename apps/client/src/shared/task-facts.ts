@@ -1,8 +1,14 @@
 import type {
+  AgentView,
+  BoardTaskDetail,
   BoardTaskStatus,
   BoardTaskView,
+  ProjectView,
+  TaskActivityView,
+  TaskWatchDetailView,
   TaskWatchSummaryView,
 } from "@eta/client-contracts";
+import { TASK_STATUSES } from "@eta/client-contracts";
 import { localizedText, uiText } from "../i18n";
 import { clock } from "../services/host";
 import { formatElapsed, taskExecutorId, taskStatusLabel } from "./chat-helpers";
@@ -391,12 +397,15 @@ export function taskWaitingLabel(task: BoardTaskView): string | null {
   return `${localizedText("Waiting", "等待")} #${wait.number}`;
 }
 
-/** Filters active (non-archived) board tasks by tab, showDone, agentId, and search query. */
+export const ALL_TASK_STATUSES: readonly BoardTaskStatus[] = TASK_STATUSES;
+
+/** Filters board tasks by archived state, tab, showDone, agentId, and search query. */
 export function filterBoardTasks(
   tasks: readonly BoardTaskView[],
   opts: {
     filter: TaskFilterTab;
     showDone: boolean;
+    showArchived?: boolean;
     agentId: string;
     query: string;
   },
@@ -404,9 +413,9 @@ export function filterBoardTasks(
   const q = opts.query.trim().toLowerCase();
   return tasks
     .filter((t) => {
-      if (t.archivedAt) return false;
-      if (t.status === "cancelled") return false;
-      if (!opts.showDone && t.status === "done") return false;
+      if (!opts.showArchived && t.archivedAt) return false;
+      if (!opts.showDone && (t.status === "done" || t.status === "cancelled"))
+        return false;
       if (opts.filter !== "all" && t.status !== opts.filter) return false;
       if (opts.agentId && taskExecutorId(t) !== opts.agentId) return false;
       if (q) {
@@ -425,6 +434,7 @@ const LIST_STATUS_ORDER: readonly BoardTaskStatus[] = [
   "todo",
   "backlog",
   "done",
+  "cancelled",
 ];
 
 const BOARD_STATUS_ORDER: readonly BoardTaskStatus[] = [
@@ -512,4 +522,72 @@ export function boardExecutorIds(tasks: readonly BoardTaskView[]): string[] {
     }
   }
   return ids;
+}
+
+/** Filters agents eligible to execute a task in the selected conversation/project. */
+export function eligibleTaskExecutors(
+  agents: readonly AgentView[],
+  conversation: { participants: readonly { agentId: string }[] } | undefined,
+  project: Pick<ProjectView, "machineId" | "ownerAgentId"> | undefined,
+  agentAllowed: (
+    agent: AgentView,
+    project: Pick<ProjectView, "machineId" | "ownerAgentId"> | undefined,
+  ) => boolean,
+): AgentView[] {
+  const allowed = agents.filter((entry) => agentAllowed(entry, project));
+  if (!conversation) return allowed;
+  const members = new Set(
+    conversation.participants.map((member) => member.agentId),
+  );
+  const inGroup = allowed.filter((entry) => members.has(entry.id));
+  return inGroup.length > 0 ? inGroup : allowed;
+}
+
+/** Whether an external watch view represents an active (cancellable) wait. */
+export function isWatchActive(
+  watch: TaskWatchSummaryView | TaskWatchDetailView,
+): boolean {
+  return !("status" in watch) || watch.status === "active";
+}
+
+/** Extracts an artifact reference from a task activity entry, if present. */
+export function extractActivityArtifactRef(ev: TaskActivityView): {
+  artifactId: string;
+  title: string;
+  version?: number;
+} | null {
+  if (
+    ev.kind === "artifact" &&
+    typeof ev.data.artifactId === "string" &&
+    ev.data.artifactId.length > 0
+  ) {
+    return {
+      artifactId: ev.data.artifactId,
+      title:
+        typeof ev.data.title === "string" && ev.data.title.trim()
+          ? ev.data.title.trim()
+          : ev.data.artifactId,
+      version:
+        typeof ev.data.version === "number" ? ev.data.version : undefined,
+    };
+  }
+  return null;
+}
+
+/** Extracts whether a comment activity entry was recorded quietly (`wake: false`). */
+export function isQuietCommentActivity(ev: TaskActivityView): boolean {
+  return ev.kind === "comment" && ev.data.wake === false;
+}
+
+/** Extracts the human-readable block reason from a task's runs or cancelled dependencies. */
+export function taskBlockReason(
+  task: BoardTaskView,
+  detail: BoardTaskDetail | undefined,
+): string {
+  const runs = detail?.runs;
+  const failed = runs ? [...runs].reverse().find((r) => r.error) : undefined;
+  if (failed?.error) return failed.error;
+  const cancelled = task.waitingOn?.find((w) => w.state === "cancelled");
+  if (cancelled) return `#${cancelled.number} ${cancelled.title}`;
+  return "";
 }

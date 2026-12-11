@@ -8,7 +8,18 @@ import { Input } from "nsh/base";
 import { useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
 import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
-import { taskRunTag } from "../../../shared/task-facts";
+import { openArtifactInBrowser } from "../../../shared/preview-url";
+import {
+  activeExternalWait,
+  ALL_TASK_STATUSES,
+  externalWaitPhase,
+  extractActivityArtifactRef,
+  isQuietCommentActivity,
+  isWatchActive,
+  taskBlockReason,
+  taskRunTag,
+  watchFutureTime,
+} from "../../../shared/task-facts";
 import {
   colors,
   focusRing,
@@ -31,7 +42,9 @@ import {
   weight,
 } from "../../../shared/tokens";
 import {
+  ArtifactPreviewModal,
   KubaiIcon,
+  NextMarkdown,
   NextScroll,
   NextText,
   TaskGlyph,
@@ -45,14 +58,6 @@ const composerDockPadding = 96;
 const userBubbleMaxWidth = "86%";
 // design-value: concept v73 task composer font size is 13px
 const composerFontSize = 13;
-
-const statusOrder: readonly BoardTaskStatus[] = [
-  "todo",
-  "in_progress",
-  "in_review",
-  "blocked",
-  "done",
-];
 
 function formatActivityEvent(
   ev: TaskActivityView,
@@ -80,6 +85,10 @@ function formatActivityEvent(
       return `${actorName} run interrupted`;
     case "artifact":
       return `${actorName} published ${String(ev.data.title ?? text("nextArtifacts"))}`;
+    case "archived":
+      return `${actorName} archived task`;
+    case "unarchived":
+      return `${actorName} restored task`;
     default:
       return `${actorName} · ${ev.kind}`;
   }
@@ -88,10 +97,11 @@ function formatActivityEvent(
 /**
  * Right Task Detail pane matching concept v73:
  * - Chat-like thread with zero horizontal dividers
- * - Quiet 1-line summary (inline status picker + executor + live run state)
+ * - Quiet 1-line summary (inline status picker across all 7 statuses + executor + live run state)
  * - Direct `打开` button (jumps to group chat + docked task sidebar)
  * - `详情` button (opens 560px progressive-disclosure Task Detail modal)
- * - In Board view: `canvas` bg + `1px` left border + soft left shadow separating from `surface` lanes
+ * - Markdown rendering via `NextMarkdown`, clickable artifact previews, active external wait status,
+ *   inline title/description editing, and `仅记录不唤醒` (`wake: false`) comment toggle.
  */
 export function NextTaskDetailPane(props: {
   taskId: string;
@@ -99,6 +109,7 @@ export function NextTaskDetailPane(props: {
   onClose: () => void;
   onOpenInChat: (conversationId: string | null, taskId: string) => void;
   onOpenModal: () => void;
+  onSelectTask?: (id: string) => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -106,8 +117,16 @@ export function NextTaskDetailPane(props: {
   const text = useText();
 
   const statusPickerOpen = signal(false);
+  const editingTitle = signal(false);
+  const titleDraft = signal("");
+  const editingDesc = signal(false);
+  const descDraft = signal("");
   const commentText = signal("");
+  const noteOnly = signal(false);
   const sending = signal(false);
+  const previewArtifact = signal<
+    { id: string; title: string; version?: number } | undefined
+  >(undefined);
 
   const target = () => `tasks.${props.taskId}`;
   follow(target);
@@ -132,6 +151,46 @@ export function NextTaskDetailPane(props: {
     );
   }
 
+  async function saveTitle() {
+    const next = titleDraft().trim();
+    editingTitle.set(false);
+    if (!next || next === task()?.title) return;
+    await host.action(() =>
+      host.optimistic(props.taskId, { title: next }, () =>
+        host.call("tasks", "update", {
+          taskId: props.taskId,
+          title: next,
+        }),
+      ),
+    );
+  }
+
+  async function saveDescription() {
+    const next = descDraft().trim();
+    editingDesc.set(false);
+    if (next === (detail()?.description ?? "").trim()) return;
+    await host.action(() =>
+      host.call("tasks", "update", {
+        taskId: props.taskId,
+        description: next,
+      }),
+    );
+  }
+
+  async function cancelWatch() {
+    await host.action(() =>
+      host.call("tasks", "cancelWatch", { taskId: props.taskId }),
+    );
+  }
+
+  async function restoreArchived() {
+    await host.action(() =>
+      host.optimistic(props.taskId, { archivedAt: null }, () =>
+        host.call("tasks", "unarchive", { taskId: props.taskId }),
+      ),
+    );
+  }
+
   async function postComment() {
     const content = commentText().trim();
     if (!content || sending()) return;
@@ -141,6 +200,7 @@ export function NextTaskDetailPane(props: {
       host.call("tasks", "comment", {
         taskId: props.taskId,
         body: content,
+        ...(noteOnly() ? { wake: false } : {}),
       }),
     );
     if (res === undefined) commentText.set(content);
@@ -156,18 +216,8 @@ export function NextTaskDetailPane(props: {
             ? (host.agent(execId())?.name ?? execId()!)
             : text("nextUnassigned");
         const runTag = () => taskRunTag(item());
-        const blockError = () => {
-          const runs = detail()?.runs;
-          const failed = runs
-            ? [...runs].reverse().find((r) => r.error)
-            : undefined;
-          if (failed?.error) return failed.error;
-          const cancelled = item().waitingOn?.find(
-            (w) => w.state === "cancelled",
-          );
-          if (cancelled) return `#${cancelled.number} ${cancelled.title}`;
-          return "";
-        };
+        const blockError = () => taskBlockReason(item(), detail());
+        const watch = () => detail()?.watchDetail ?? activeExternalWait(item());
 
         return (
           <View
@@ -206,14 +256,48 @@ export function NextTaskDetailPane(props: {
                 >
                   {`#${item().number}`}
                 </NextText>
-                <NextText
-                  variant="small"
-                  weight={weight.strong}
-                  lines={1}
-                  style={{ flex: 1, minWidth: 0 }}
+                <If
+                  when={editingTitle()}
+                  else={
+                    <View
+                      role="button"
+                      accessibilityLabel={text("nextEdit")}
+                      onPress={() => {
+                        titleDraft.set(item().title);
+                        editingTitle.set(true);
+                      }}
+                      style={{ flex: 1, minWidth: 0, cursor: "pointer" }}
+                    >
+                      <NextText
+                        variant="small"
+                        weight={weight.strong}
+                        lines={1}
+                        style={{ flex: 1, minWidth: 0 }}
+                      >
+                        {item().title}
+                      </NextText>
+                    </View>
+                  }
                 >
-                  {item().title}
-                </NextText>
+                  <Input
+                    testID="next-task-pane-title-input"
+                    value={titleDraft()}
+                    onChange={({ value }) => titleDraft.set(value)}
+                    onSubmit={() => void saveTitle()}
+                    onBlur={() => void saveTitle()}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      height: control.sm,
+                      paddingHorizontal: space[8],
+                      borderRadius: radius.md,
+                      backgroundColor: c().surface,
+                      fontFamily: fontFamily(fonts().interface, nextSansFont),
+                      fontSize: composerFontSize,
+                      color: c().ink,
+                    }}
+                  />
+                </If>
               </View>
 
               <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
@@ -386,11 +470,31 @@ export function NextTaskDetailPane(props: {
                   </>
                 )}
               </If>
+
+              <If when={item().archivedAt}>
+                <View
+                  role="button"
+                  onPress={() => void restoreArchived()}
+                  hoverStyle={{ backgroundColor: c().selected }}
+                  style={{
+                    paddingVertical: space[1],
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.md,
+                    backgroundColor: c().surface,
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText variant="caption" tone="mutedInk">
+                    {text("nextRestore")}
+                  </NextText>
+                </View>
+              </If>
             </View>
 
-            {/* Inline Status Picker (when toggled) */}
+            {/* Inline Status Picker (all 7 statuses) */}
             <If when={statusPickerOpen()}>
               <View
+                testID="next-task-pane-status-picker"
                 style={{
                   ...row,
                   flexWrap: "wrap",
@@ -403,9 +507,10 @@ export function NextTaskDetailPane(props: {
                   flexShrink: 0,
                 }}
               >
-                <Each of={statusOrder}>
+                <Each of={ALL_TASK_STATUSES}>
                   {(st) => (
                     <View
+                      testID={`next-pane-status-${st()}`}
                       role="button"
                       onPress={() => void updateStatus(st())}
                       hoverStyle={{ backgroundColor: c().selected }}
@@ -448,6 +553,7 @@ export function NextTaskDetailPane(props: {
               scrollbar={false}
             >
               <View style={{ gap: space[12] }}>
+                {/* Blocked alert */}
                 <If when={item().status === "blocked" && blockError()}>
                   <View
                     style={{
@@ -463,11 +569,166 @@ export function NextTaskDetailPane(props: {
                   </View>
                 </If>
 
+                {/* Active External Wait status */}
+                <If when={watch()}>
+                  {(w) => (
+                    <View
+                      testID="next-task-pane-external-wait"
+                      style={{
+                        ...row,
+                        justifyContent: "space-between",
+                        gap: space[8],
+                        paddingVertical: space[8],
+                        paddingHorizontal: space[12],
+                        borderRadius: radius.lg,
+                        backgroundColor: c().warningFill,
+                      }}
+                    >
+                      <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                        <NextText
+                          variant="caption"
+                          tone="warningInk"
+                          weight={weight.strong}
+                        >
+                          {`${text("nextExternalWait")} · ${externalWaitPhase(w())}`}
+                        </NextText>
+                        <NextText variant="caption" tone="warningInk">
+                          {w().summary}
+                        </NextText>
+                        <NextText variant="caption" tone="muted" mono>
+                          {`${text("nextNextCheck")}: ${watchFutureTime(w().nextCheckAt)} · ${text("nextExpires")}: ${watchFutureTime(w().expiresAt, true)}`}
+                        </NextText>
+                      </View>
+                      <If when={isWatchActive(w())}>
+                        <View
+                          testID="next-pane-cancel-watch-btn"
+                          role="button"
+                          onPress={() => void cancelWatch()}
+                          hoverStyle={{ opacity: opacity.hover }}
+                          style={{
+                            paddingVertical: space[4],
+                            paddingHorizontal: space[8],
+                            borderRadius: radius.md,
+                            backgroundColor: c().canvas,
+                            boxShadow: [...shadowSet().btn],
+                            cursor: "pointer",
+                          }}
+                        >
+                          <NextText
+                            variant="caption"
+                            tone="red"
+                            weight={weight.medium}
+                          >
+                            {text("nextCancelWait")}
+                          </NextText>
+                        </View>
+                      </If>
+                    </View>
+                  )}
+                </If>
+
+                {/* Description box (Markdown + inline edit) */}
+                <If when={detail()?.description?.trim() || editingDesc()}>
+                  <View
+                    style={{
+                      paddingVertical: space[8],
+                      paddingHorizontal: space[12],
+                      borderRadius: radius.lg,
+                      backgroundColor: c().surface,
+                      gap: space[4],
+                    }}
+                  >
+                    <If
+                      when={editingDesc()}
+                      else={
+                        <View
+                          role="button"
+                          onPress={() => {
+                            descDraft.set(detail()?.description ?? "");
+                            editingDesc.set(true);
+                          }}
+                          style={{ cursor: "pointer" }}
+                        >
+                          <NextMarkdown
+                            text={{ text: detail()?.description ?? "" }}
+                            variant="small"
+                            selectable
+                          />
+                        </View>
+                      }
+                    >
+                      <View style={{ gap: space[8] }}>
+                        <Input
+                          testID="next-task-pane-desc-input"
+                          value={descDraft()}
+                          onChange={({ value }) => descDraft.set(value)}
+                          multiline
+                          style={{
+                            minHeight: composerDockPadding,
+                            padding: space[8],
+                            borderRadius: radius.md,
+                            backgroundColor: c().canvas,
+                            fontFamily: fontFamily(
+                              fonts().interface,
+                              nextSansFont,
+                            ),
+                            fontSize: composerFontSize,
+                            color: c().ink,
+                          }}
+                        />
+                        <View
+                          style={{
+                            ...row,
+                            justifyContent: "flex-end",
+                            gap: space[8],
+                          }}
+                        >
+                          <View
+                            role="button"
+                            onPress={() => editingDesc.set(false)}
+                            style={{
+                              paddingVertical: space[4],
+                              paddingHorizontal: space[8],
+                              cursor: "pointer",
+                            }}
+                          >
+                            <NextText variant="caption" tone="mutedInk">
+                              {text("nextCancel")}
+                            </NextText>
+                          </View>
+                          <View
+                            role="button"
+                            onPress={() => void saveDescription()}
+                            style={{
+                              paddingVertical: space[4],
+                              paddingHorizontal: space[8],
+                              borderRadius: radius.md,
+                              backgroundColor: c().button,
+                              cursor: "pointer",
+                            }}
+                          >
+                            <NextText
+                              variant="caption"
+                              tone="buttonInk"
+                              weight={weight.strong}
+                            >
+                              {text("nextSave")}
+                            </NextText>
+                          </View>
+                        </View>
+                      </View>
+                    </If>
+                  </View>
+                </If>
+
+                {/* Activity Timeline */}
                 <Each of={activity()} key={(ev) => ev.id}>
                   {(ev) => {
                     const isComment = () => ev().kind === "comment";
                     const isUser = () =>
                       isComment() && ev().actor.kind === "user";
+                    const isQuiet = () => isQuietCommentActivity(ev());
+                    const artRef = () => extractActivityArtifactRef(ev());
                     const actorName = () => {
                       const actor = ev().actor;
                       if (actor.kind === "user") return text("nextYou");
@@ -487,16 +748,82 @@ export function NextTaskDetailPane(props: {
                       <If
                         when={isComment()}
                         else={
-                          <View
-                            style={{
-                              alignItems: "center",
-                              paddingVertical: space[2],
-                            }}
+                          <If
+                            when={artRef()}
+                            else={
+                              <View
+                                style={{
+                                  alignItems: "center",
+                                  paddingVertical: space[2],
+                                }}
+                              >
+                                <NextText variant="caption" tone="faint">
+                                  {`${formatActivityEvent(ev(), actorName(), text)} · ${relativeTime(ev().createdAt)}`}
+                                </NextText>
+                              </View>
+                            }
                           >
-                            <NextText variant="caption" tone="faint">
-                              {`${formatActivityEvent(ev(), actorName(), text)} · ${relativeTime(ev().createdAt)}`}
-                            </NextText>
-                          </View>
+                            {(art) => (
+                              <View
+                                testID={`next-task-artifact-${art().artifactId}`}
+                                role="button"
+                                onPress={() =>
+                                  previewArtifact.set({
+                                    id: art().artifactId,
+                                    title: art().title,
+                                    version: art().version,
+                                  })
+                                }
+                                onContextMenu={() =>
+                                  void host.action(() =>
+                                    openArtifactInBrowser(
+                                      host,
+                                      art().artifactId,
+                                      art().version,
+                                    ),
+                                  )
+                                }
+                                hoverStyle={{
+                                  backgroundColor: c().selectedSoft,
+                                }}
+                                focusVisibleStyle={focusRing(c())}
+                                style={{
+                                  ...row,
+                                  justifyContent: "space-between",
+                                  gap: space[8],
+                                  paddingVertical: space[8],
+                                  paddingHorizontal: space[12],
+                                  borderRadius: radius.lg,
+                                  backgroundColor: c().surface,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <View
+                                  style={{
+                                    ...row,
+                                    gap: space[8],
+                                    flex: 1,
+                                    minWidth: 0,
+                                  }}
+                                >
+                                  <KubaiIcon name="artifact" sm tone="muted" />
+                                  <NextText
+                                    variant="small"
+                                    weight={weight.medium}
+                                    lines={1}
+                                    style={{ flex: 1 }}
+                                  >
+                                    {art().title}
+                                  </NextText>
+                                </View>
+                                <If when={art().version !== undefined}>
+                                  <NextText variant="caption" tone="muted" mono>
+                                    {`v${art().version}`}
+                                  </NextText>
+                                </If>
+                              </View>
+                            )}
+                          </If>
                         }
                       >
                         <If
@@ -521,14 +848,30 @@ export function NextTaskDetailPane(props: {
                                   >
                                     {actorName()}
                                   </NextText>
+                                  <If when={isQuiet()}>
+                                    <View
+                                      style={{
+                                        paddingVertical: space[1],
+                                        paddingHorizontal: space[4],
+                                        borderRadius: radius.sm,
+                                        backgroundColor: c().surface,
+                                      }}
+                                    >
+                                      <NextText variant="caption" tone="muted">
+                                        {text("nextNoteOnlyShort")}
+                                      </NextText>
+                                    </View>
+                                  </If>
                                 </View>
                                 <NextText variant="caption" tone="faint" mono>
                                   {relativeTime(ev().createdAt)}
                                 </NextText>
                               </View>
-                              <NextText variant="small" tone="ink">
-                                {ev().body ?? ""}
-                              </NextText>
+                              <NextMarkdown
+                                text={{ text: ev().body ?? "" }}
+                                variant="small"
+                                selectable
+                              />
                             </View>
                           }
                         >
@@ -540,11 +883,19 @@ export function NextTaskDetailPane(props: {
                                 paddingHorizontal: space[12],
                                 borderRadius: radius.lg,
                                 backgroundColor: c().surface,
+                                gap: space[4],
                               }}
                             >
-                              <NextText variant="small" tone="ink">
-                                {ev().body ?? ""}
-                              </NextText>
+                              <NextMarkdown
+                                text={{ text: ev().body ?? "" }}
+                                variant="small"
+                                selectable
+                              />
+                              <If when={isQuiet()}>
+                                <NextText variant="caption" tone="faint">
+                                  {text("nextNoteOnlyShort")}
+                                </NextText>
+                              </If>
                             </View>
                           </View>
                         </If>
@@ -597,38 +948,79 @@ export function NextTaskDetailPane(props: {
                 />
                 <View style={{ ...row, justifyContent: "space-between" }}>
                   <NextText variant="caption" tone="muted">
-                    {`${text("nextWakeExecutorHint")} ${assigneeName()}`}
+                    {noteOnly()
+                      ? text("nextNoteOnlyHint")
+                      : `${text("nextWakeExecutorHint")} ${assigneeName()}`}
                   </NextText>
-                  <View
-                    testID="next-task-detail-send-btn"
-                    role="button"
-                    accessibilityLabel={text("nextSend")}
-                    onPress={() => void postComment()}
-                    hoverStyle={{ opacity: opacity.hover }}
-                    focusVisibleStyle={focusRing(c())}
-                    style={{
-                      ...row,
-                      gap: space[4],
-                      height: control.sm,
-                      paddingHorizontal: space[8],
-                      borderRadius: radius.md,
-                      backgroundColor: c().button,
-                      boxShadow: [...shadowSet().primary],
-                      cursor: "pointer",
-                    }}
-                  >
-                    <KubaiIcon name="send" sm tone="buttonInk" />
-                    <NextText
-                      variant="caption"
-                      tone="buttonInk"
-                      weight={weight.strong}
+                  <View style={{ ...row, gap: space[4] }}>
+                    <View
+                      testID="next-task-detail-note-only-btn"
+                      role="button"
+                      accessibilityLabel={text("nextNoteOnly")}
+                      accessibilityState={{ checked: noteOnly() }}
+                      onPress={() => noteOnly.set(!noteOnly())}
+                      hoverStyle={{ backgroundColor: c().selectedSoft }}
+                      focusVisibleStyle={focusRing(c())}
+                      style={{
+                        ...row,
+                        height: control.sm,
+                        paddingHorizontal: space[8],
+                        borderRadius: radius.md,
+                        backgroundColor: noteOnly()
+                          ? c().selected
+                          : "transparent",
+                        cursor: "pointer",
+                      }}
                     >
-                      {text("nextSend")}
-                    </NextText>
+                      <NextText
+                        variant="caption"
+                        tone={noteOnly() ? "ink" : "muted"}
+                        weight={noteOnly() ? weight.medium : weight.regular}
+                      >
+                        {text("nextNoteOnly")}
+                      </NextText>
+                    </View>
+                    <View
+                      testID="next-task-detail-send-btn"
+                      role="button"
+                      accessibilityLabel={text("nextSend")}
+                      onPress={() => void postComment()}
+                      hoverStyle={{ opacity: opacity.hover }}
+                      focusVisibleStyle={focusRing(c())}
+                      style={{
+                        ...row,
+                        gap: space[4],
+                        height: control.sm,
+                        paddingHorizontal: space[8],
+                        borderRadius: radius.md,
+                        backgroundColor: c().button,
+                        boxShadow: [...shadowSet().primary],
+                        cursor: "pointer",
+                      }}
+                    >
+                      <KubaiIcon name="send" sm tone="buttonInk" />
+                      <NextText
+                        variant="caption"
+                        tone="buttonInk"
+                        weight={weight.strong}
+                      >
+                        {text("nextSend")}
+                      </NextText>
+                    </View>
                   </View>
                 </View>
               </View>
             </View>
+
+            <If when={previewArtifact()}>
+              {(art) => (
+                <ArtifactPreviewModal
+                  artifact={art()}
+                  version={art().version}
+                  onClose={() => previewArtifact.set(undefined)}
+                />
+              )}
+            </If>
           </View>
         );
       }}

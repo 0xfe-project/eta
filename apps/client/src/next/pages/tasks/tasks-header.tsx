@@ -56,6 +56,8 @@ export function NextTasksHeader(props: {
   onGroupByChange: (g: TaskGroupBy) => void;
   showDone: boolean;
   onShowDoneChange: (v: boolean) => void;
+  showArchived: boolean;
+  onShowArchivedChange: (v: boolean) => void;
   showProps: TaskDisplayProps;
   onToggleProp: (key: keyof TaskDisplayProps) => void;
   displayOpen: boolean;
@@ -411,6 +413,39 @@ export function NextTasksHeader(props: {
                     weight={props.showDone ? weight.medium : weight.regular}
                   >
                     {props.showDone ? text("nextOn") : text("nextOff")}
+                  </NextText>
+                </View>
+              </View>
+
+              {/* Show archived */}
+              <View style={{ ...row, justifyContent: "space-between" }}>
+                <NextText variant="small" tone="mutedInk">
+                  {text("nextShowArchived")}
+                </NextText>
+                <View
+                  testID="next-display-show-archived"
+                  role="button"
+                  accessibilityState={{ checked: props.showArchived }}
+                  onPress={() =>
+                    props.onShowArchivedChange(!props.showArchived)
+                  }
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[8],
+                    borderRadius: radius.md,
+                    backgroundColor: props.showArchived
+                      ? c().selected
+                      : c().surface,
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText
+                    variant="caption"
+                    tone={props.showArchived ? "ink" : "muted"}
+                    weight={props.showArchived ? weight.medium : weight.regular}
+                  >
+                    {props.showArchived ? text("nextOn") : text("nextOff")}
                   </NextText>
                 </View>
               </View>

@@ -1,3 +1,4 @@
+export { ArtifactPreviewModal } from "./artifact-preview-modal";
 export { KubaiIcon } from "./kubai-icon";
 export { NextMarkdown } from "./markdown";
 export { Modal } from "./modal";
