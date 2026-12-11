@@ -76,6 +76,7 @@ import {
 import { requestedTemplate } from "../pages/templates/link";
 import { UsagePage } from "../pages/usage/usage-page";
 import { follow, useHost } from "../services/host";
+import { hasBackLayer, popBackLayer } from "../shared/back-layer";
 import { dismissTop, topDismissable } from "../ui/behaviors";
 import { backAction } from "./back";
 import { showsPhoneHostSetup } from "./workspace-gate";
@@ -366,6 +367,7 @@ export function Workspace(props: {
           overlay: topDismissable(),
           settings: settings(),
           task: taskCovers(),
+          layer: hasBackLayer(),
           phone: phone(),
           page: page(),
           conversation: mobileOpen(),
@@ -380,6 +382,9 @@ export function Workspace(props: {
             break;
           case "close-task":
             closeTask();
+            break;
+          case "close-layer":
+            popBackLayer();
             break;
           case "back-to-list":
             back();

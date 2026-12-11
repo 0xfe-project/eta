@@ -35,6 +35,7 @@ import { uiText } from "../../i18n";
 import { useAgentMentions } from "../../services/agent-mentions";
 import { follow, useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import { registerBackLayer } from "../../shared/back-layer";
 import { DeleteRoutine } from "./delete-routine";
 import { RoutineEditor } from "./editor";
 import { PhoneRoutineRow } from "./history";
@@ -148,6 +149,21 @@ export function Routines(props: {
     report.set(id);
     feedback.set("");
   }
+  registerBackLayer({
+    enabled: () =>
+      Boolean(
+        (!phone() && editing()) ||
+          current() ||
+          (phone() && selected()) ||
+          props.onBack,
+      ),
+    onBack: () => {
+      if (!phone() && editing()) editing.set(null);
+      else if (current()) openReport("");
+      else if (phone() && selected()) select("");
+      else props.onBack?.();
+    },
+  });
 
   async function retry(routineId: string) {
     if (!canRun() || starting()) return;

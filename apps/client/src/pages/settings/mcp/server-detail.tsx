@@ -20,6 +20,7 @@ import { problemText } from "../../../services/problem-text";
 import { openExternalLink } from "../../../shared/browsers";
 
 import { CopyButton } from "../../../ui";
+import { createDismissable } from "../../../ui/behaviors";
 import {
   McpPhoneHeader,
   serverStatus,
@@ -63,6 +64,7 @@ export function McpDetail(props: {
   onBack: () => void;
 }) {
   const host = useHost();
+  createDismissable({ onDismiss: props.onBack });
   const c = colors();
   const login = signal<McpResults["login"]>();
   const callback = signal("");
