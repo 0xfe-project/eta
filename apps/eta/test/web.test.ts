@@ -1,4 +1,5 @@
 import type { KernelTool } from "@eta/core";
+import type { PrivateNetworkAccess } from "@searxng-js/sex-egress";
 /**
  * Reading the web: `web_fetch` against a fixture site on loopback, `web_search` against a fake
  * SearXNG, and the two on an agent's session. Nothing here goes to the internet; the tests that
@@ -7,9 +8,15 @@ import type { KernelTool } from "@eta/core";
 import type { Server } from "bun";
 import { channel } from "node:diagnostics_channel";
 import process from "node:process";
+import { EgressPolicy } from "@searxng-js/sex-egress";
 import { AppError } from "@searxng-js/sex-scrape";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { sliceText, Web } from "../src/web/service";
+import {
+  FAKE_IP_NETWORK,
+  privateNetworkAccessOf,
+  sliceText,
+  Web,
+} from "../src/web/service";
 import { pageText, webSessionTools } from "../src/web/tools";
 import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
@@ -582,6 +589,71 @@ describe("web_fetch and the private-network list", () => {
     expect((await run(fetch, { url: "http://192.0.2.10/" })).text).toMatch(
       /^PRIVATE_NETWORK_BLOCKED: /,
     );
+  });
+
+  it("reaches the range a fake-IP proxy answers from with no list, and still refuses the rest", async () => {
+    // Behind a fake-IP proxy (Clash, mihomo, Surge) every name resolves into 198.18.0.0/15: github.com
+    // came back as 198.18.0.153. Nothing answers on port 9 there, so a fetch let through ends in a
+    // connection failure or a timeout instead of a refusal. No `setPrivateNetwork` here: a host whose
+    // config has no `web.privateNetwork` starts this way.
+    const { web } = makeWeb({ timeoutMs: 1_500 });
+    const fetch = toolsOf(web).get("web_fetch");
+    const through = await run(fetch, { url: "http://198.18.0.1:9/" });
+    expect(through.isError).toBe(true);
+    expect(through.text).not.toMatch(/PRIVATE_NETWORK_BLOCKED/);
+    expect((await run(fetch, { url: "http://10.0.0.1/" })).text).toMatch(
+      /^PRIVATE_NETWORK_BLOCKED: /,
+    );
+    // A list that opens something else keeps the range open, and closing it again does too.
+    web.setPrivateNetwork(privateNetwork(["192.0.2.0/24"]));
+    expect(
+      (await run(fetch, { url: "http://198.18.0.1:9/" })).text,
+    ).not.toMatch(/PRIVATE_NETWORK_BLOCKED/);
+    web.setPrivateNetwork(undefined);
+    expect(
+      (await run(fetch, { url: "http://198.18.0.1:9/" })).text,
+    ).not.toMatch(/PRIVATE_NETWORK_BLOCKED/);
+  });
+
+  it("opens only the fake-IP range when the config opens nothing: names resolved into it pass, real private ones do not", async () => {
+    // What each name resolves to, as a fake-IP proxy's resolver (or a real one) would answer.
+    const answers: Record<string, string> = {
+      "github.com": "198.18.0.153",
+      "last.example": "198.19.255.254",
+      "router.lan": "192.168.2.1",
+      "metadata.example": "169.254.169.254",
+      "self.example": "127.0.0.1",
+    };
+    const verdict = (access: PrivateNetworkAccess, host: string) =>
+      new EgressPolicy({
+        allowPrivateNetwork: access,
+        resolver: async (name) => [answers[name]!],
+      })
+        .resolve(new URL(`https://${host}/`))
+        .then(
+          () => "allowed",
+          (error: unknown) =>
+            (error as { details?: { reason?: string } }).details?.reason,
+        );
+    const closed = privateNetworkAccessOf(undefined);
+    expect(closed.open).toBe(false);
+    expect(await verdict(closed.access, "github.com")).toBe("allowed");
+    expect(await verdict(closed.access, "last.example")).toBe("allowed");
+    expect(await verdict(closed.access, "router.lan")).toBe("private");
+    expect(await verdict(closed.access, "metadata.example")).toBe("never");
+    expect(await verdict(closed.access, "self.example")).toBe("loopback");
+
+    // The user's list adds to the range; listing the range itself does not repeat it.
+    const listed = privateNetworkAccessOf(
+      privateNetwork(["192.168.2.0/24", FAKE_IP_NETWORK]),
+    );
+    expect(listed.access).toEqual({
+      allow: [FAKE_IP_NETWORK, "192.168.2.0/24"],
+      loopback: false,
+    });
+    expect(await verdict(listed.access, "github.com")).toBe("allowed");
+    expect(await verdict(listed.access, "router.lan")).toBe("allowed");
+    expect(await verdict(listed.access, "metadata.example")).toBe("never");
   });
 
   it("never reaches metadata or link-local addresses, even when the list names them", async () => {

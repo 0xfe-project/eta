@@ -1,11 +1,15 @@
 /**
  * The network rules of the WeChat channel. `safeFetch` is replaced by a recorder, so the test sees what the
  * host hands the library: the gateway address the channel was saved with, the headers, the proxy of the
- * environment, and `web.privateNetwork` (closed by default, read again for each request once the user opens it).
+ * environment, and `web.privateNetwork` (closed by default but for the fake-IP range 198.18.0.0/15, read again for
+ * each request once the user opens it).
  * The library's own address checks are not run here: they are the same ones Telegram's tests reach.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { world } from "./support/world";
+
+/** What the host hands the library while the config opens nothing: the range fake-IP proxies answer from. */
+const CLOSED = { allow: ["198.18.0.0/15"], loopback: false };
 
 const sent = vi.hoisted(() => ({
   calls: [] as { url: string; init: Record<string, any> }[],
@@ -104,7 +108,7 @@ describe("the requests of a WeChat channel", () => {
     expect(first!.url).toBe(`${BASE}/ilink/bot/getupdates`);
     expect(first!.init).toMatchObject({
       method: "POST",
-      allowPrivateNetwork: false,
+      allowPrivateNetwork: CLOSED,
       headers: {
         "Content-Type": "application/json",
         AuthorizationType: "ilink_bot_token",
@@ -149,19 +153,19 @@ describe("the requests of a WeChat channel", () => {
       ),
     });
     expect(view.lastError).not.toContain(TOKEN);
-    expect(sent.calls.at(-1)!.init.allowPrivateNetwork).toBe(false);
+    expect(sent.calls.at(-1)!.init.allowPrivateNetwork).toEqual(CLOSED);
 
-    t.w.host.product.setPrivateNetwork({ ...closed, allow: ["198.18.0.0/15"] });
+    t.w.host.product.setPrivateNetwork({ ...closed, allow: ["192.0.2.0/24"] });
     sent.blocked = false;
     await t.login();
     expect(sent.calls.at(-1)!.init.allowPrivateNetwork).toEqual({
-      allow: ["198.18.0.0/15"],
+      allow: ["198.18.0.0/15", "192.0.2.0/24"],
       loopback: false,
     });
 
     t.w.host.product.setPrivateNetwork(undefined);
     await t.login();
-    expect(sent.calls.at(-1)!.init.allowPrivateNetwork).toBe(false);
+    expect(sent.calls.at(-1)!.init.allowPrivateNetwork).toEqual(CLOSED);
   });
 
   it("send the QR login through safeFetch too, to the default gateway, with no bot token", async () => {
@@ -171,7 +175,7 @@ describe("the requests of a WeChat channel", () => {
     expect(qr!.url).toBe(
       "https://ilinkai.weixin.qq.com/ilink/bot/get_bot_qrcode?bot_type=3",
     );
-    expect(qr!.init.allowPrivateNetwork).toBe(false);
+    expect(qr!.init.allowPrivateNetwork).toEqual(CLOSED);
     expect(qr!.init.headers.Authorization).toBeUndefined();
   });
 });

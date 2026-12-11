@@ -6,7 +6,8 @@
  *
  * - **Fetching** goes through sex-egress, whose SSRF guard stays on: loopback, private, link-local
  *   and metadata addresses are refused, and the request is pinned to the address it checked. The
- *   one opening is the config's `web.privateNetwork` (`setPrivateNetwork`): the networks and names
+ *   range fake-IP proxies answer from (`FAKE_IP_NETWORK`) is always open; the other opening is
+ *   the config's `web.privateNetwork` (`setPrivateNetwork`): the networks and names
  *   it lists, and loopback behind its own switch, are allowed and still checked on every hop and
  *   pinned; link-local and metadata addresses never are. The proxy is the one eta's network
  *   settings put in the environment, read at each call, since those settings are applied after
@@ -80,6 +81,16 @@ const CHANNELS = ["scrape", "search", "searxng", "page"].map(
   (name) => `searxng-js:sex:${name}`,
 );
 
+/**
+ * Where fake-IP proxies (Clash, mihomo, Surge and the like) answer every name from: `198.18.0.0/15`, set
+ * aside for benchmarking (RFC 2544) and routed nowhere on the internet. On a machine or network behind such a
+ * proxy every name the proxy carries resolves into it, so refusing it refuses every real site, `github.com`
+ * included. It is always open, with or without `web.privateNetwork`, as in the plugin market's logo fetch
+ * (`isPrivateAddress` in `plugins/logo.ts`). Behind such a proxy this host cannot see where a name really
+ * leads: the proxy resolves it again, and whether that answer is private is the proxy's to judge.
+ */
+export const FAKE_IP_NETWORK = "198.18.0.0/15";
+
 const DEFAULT_TIMEOUT_MS = 30_000;
 /** Results per source when the call does not say (`web_search`'s `limit`). */
 const DEFAULT_RESULTS = 5;
@@ -130,10 +141,12 @@ export class Web {
   private closed = false;
   private warnedUnusable = false;
   /**
-   * What the config opens in private networks: `false`, or one allowlist object for as long as
-   * the config says the same (sex-egress keeps its address cache per object).
+   * What the config opens in private networks, plus the fake-IP range every host opens: one
+   * allowlist object for as long as the config says the same (sex-egress keeps its address cache
+   * per object).
    */
-  private privateNetwork: PrivateNetworkAccess = false;
+  private privateNetwork: PrivateNetworkAccess =
+    privateNetworkAccessOf(undefined).access;
   private privateNetworkKey = JSON.stringify(undefined);
 
   constructor(options: WebOptions) {
@@ -222,7 +235,7 @@ export class Web {
     if (!next.open || config === undefined) {
       if (!first)
         this.options.warn(
-          "[eta] web: private network: closed (web_fetch reaches public addresses only)",
+          `[eta] web: private network: closed (web_fetch reaches public addresses, and ${FAKE_IP_NETWORK} where a fake-IP proxy answers)`,
         );
       return;
     }
@@ -385,6 +398,12 @@ export class Web {
   }
 }
 
+/**
+ * What a fetch may reach under the config's `web.privateNetwork`: always the fake-IP range
+ * (`FAKE_IP_NETWORK`), and the listed entries and loopback when the config opens them. `open` and `key` say
+ * whether the config itself opens anything, so the host's log and its "same config again" check read the
+ * config, not the range every host has.
+ */
 export function privateNetworkAccessOf(
   config: PrivateNetworkConfig | undefined,
 ): { access: PrivateNetworkAccess; key: string; open: boolean } {
@@ -393,12 +412,16 @@ export function privateNetworkAccessOf(
   const key = JSON.stringify(
     open ? { allow: config.allow, loopback: config.loopback } : undefined,
   );
+  const listed = open
+    ? config.allow.filter((entry) => entry !== FAKE_IP_NETWORK)
+    : [];
   return {
     open,
     key,
-    access: open
-      ? { allow: [...config.allow], loopback: config.loopback }
-      : false,
+    access: {
+      allow: [FAKE_IP_NETWORK, ...listed],
+      loopback: open && config.loopback,
+    },
   };
 }
 
