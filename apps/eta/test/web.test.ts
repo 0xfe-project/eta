@@ -12,7 +12,7 @@ import { EgressPolicy } from "@searxng-js/sex-egress";
 import { AppError } from "@searxng-js/sex-scrape";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
-  FAKE_IP_NETWORK,
+  FAKE_IP_NETWORKS,
   privateNetworkAccessOf,
   sliceText,
   Web,
@@ -617,17 +617,24 @@ describe("web_fetch and the private-network list", () => {
 
   it("opens only the fake-IP range when the config opens nothing: names resolved into it pass, real private ones do not", async () => {
     // What each name resolves to, as a fake-IP proxy's resolver (or a real one) would answer.
-    const answers: Record<string, string> = {
-      "github.com": "198.18.0.153",
-      "last.example": "198.19.255.254",
-      "router.lan": "192.168.2.1",
-      "metadata.example": "169.254.169.254",
-      "self.example": "127.0.0.1",
+    const answers: Record<string, string[]> = {
+      "github.com": ["198.18.0.153"],
+      "last.example": ["198.19.255.254"],
+      // A dual-stack name behind an IPv4 and IPv6 fake-IP proxy (sing-box's documented pair): refused if
+      // either answer is.
+      "dual.example": ["198.18.0.43", "2001:2::2b"],
+      "edge6.example": ["2001:2:0:ffff::1"],
+      "next6.example": ["2001:2:1::1"],
+      // mihomo's IPv6 example range is unique-local, where real networks live: it stays a list entry.
+      "ula.example": ["fdfe:dcba:9876::5"],
+      "router.lan": ["192.168.2.1"],
+      "metadata.example": ["169.254.169.254"],
+      "self.example": ["127.0.0.1"],
     };
     const verdict = (access: PrivateNetworkAccess, host: string) =>
       new EgressPolicy({
         allowPrivateNetwork: access,
-        resolver: async (name) => [answers[name]!],
+        resolver: async (name) => answers[name]!,
       })
         .resolve(new URL(`https://${host}/`))
         .then(
@@ -639,20 +646,31 @@ describe("web_fetch and the private-network list", () => {
     expect(closed.open).toBe(false);
     expect(await verdict(closed.access, "github.com")).toBe("allowed");
     expect(await verdict(closed.access, "last.example")).toBe("allowed");
+    expect(await verdict(closed.access, "dual.example")).toBe("allowed");
+    expect(await verdict(closed.access, "edge6.example")).toBe("allowed");
+    expect(await verdict(closed.access, "next6.example")).toBe("private");
+    expect(await verdict(closed.access, "ula.example")).toBe("private");
     expect(await verdict(closed.access, "router.lan")).toBe("private");
     expect(await verdict(closed.access, "metadata.example")).toBe("never");
     expect(await verdict(closed.access, "self.example")).toBe("loopback");
 
-    // The user's list adds to the range; listing the range itself does not repeat it.
+    // The user's list adds to the ranges; listing one of them does not repeat it.
     const listed = privateNetworkAccessOf(
-      privateNetwork(["192.168.2.0/24", FAKE_IP_NETWORK]),
+      privateNetwork(["192.168.2.0/24", "fdfe:dcba:9876::/64", "2001:2::/48"]),
     );
     expect(listed.access).toEqual({
-      allow: [FAKE_IP_NETWORK, "192.168.2.0/24"],
+      allow: [
+        "198.18.0.0/15",
+        "2001:2::/48",
+        "192.168.2.0/24",
+        "fdfe:dcba:9876::/64",
+      ],
       loopback: false,
     });
+    expect(FAKE_IP_NETWORKS).toEqual(["198.18.0.0/15", "2001:2::/48"]);
     expect(await verdict(listed.access, "github.com")).toBe("allowed");
     expect(await verdict(listed.access, "router.lan")).toBe("allowed");
+    expect(await verdict(listed.access, "ula.example")).toBe("allowed");
     expect(await verdict(listed.access, "metadata.example")).toBe("never");
   });
 

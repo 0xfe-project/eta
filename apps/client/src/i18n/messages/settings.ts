@@ -25,8 +25,8 @@ export const settingsMessages = {
     "主机本机上的服务，比如 Ollama 或本地文档站。",
   ],
   privateNetworkNote: [
-    "Cloud metadata and link-local addresses are never allowed. 198.18.0.0/15, where fake-IP proxies (Clash, mihomo, Surge) answer, is always allowed; if your proxy uses another range, add it here. This is not a security boundary: agents can still reach the network from a terminal.",
-    "云元数据和链路本地地址始终不允许。198.18.0.0/15（Clash、mihomo、Surge 等 fake-ip 代理分配的地址）始终允许；代理用的是其他网段时，把它加到这里。这不是安全边界：agent 仍可通过终端访问网络。",
+    "Cloud metadata and link-local addresses are never allowed. 198.18.0.0/15 and 2001:2::/48, where fake-IP proxies (Clash, mihomo, Surge, sing-box) answer, are always allowed; if your proxy uses another range, add it here. This is not a security boundary: agents can still reach the network from a terminal.",
+    "云元数据和链路本地地址始终不允许。198.18.0.0/15 和 2001:2::/48（Clash、mihomo、Surge、sing-box 等 fake-ip 代理分配的地址）始终允许；代理用的是其他网段时，把它加到这里。这不是安全边界：agent 仍可通过终端访问网络。",
   ],
   privateNetworkApplies: [
     "Changes apply to the next fetch, without restarting the host.",

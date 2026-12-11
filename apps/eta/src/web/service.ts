@@ -6,7 +6,7 @@
  *
  * - **Fetching** goes through sex-egress, whose SSRF guard stays on: loopback, private, link-local
  *   and metadata addresses are refused, and the request is pinned to the address it checked. The
- *   range fake-IP proxies answer from (`FAKE_IP_NETWORK`) is always open; the other opening is
+ *   ranges fake-IP proxies answer from (`FAKE_IP_NETWORKS`) are always open; the other opening is
  *   the config's `web.privateNetwork` (`setPrivateNetwork`): the networks and names
  *   it lists, and loopback behind its own switch, are allowed and still checked on every hop and
  *   pinned; link-local and metadata addresses never are. The proxy is the one eta's network
@@ -82,14 +82,20 @@ const CHANNELS = ["scrape", "search", "searxng", "page"].map(
 );
 
 /**
- * Where fake-IP proxies (Clash, mihomo, Surge and the like) answer every name from: `198.18.0.0/15`, set
- * aside for benchmarking (RFC 2544) and routed nowhere on the internet. On a machine or network behind such a
- * proxy every name the proxy carries resolves into it, so refusing it refuses every real site, `github.com`
- * included. It is always open, with or without `web.privateNetwork`, as in the plugin market's logo fetch
- * (`isPrivateAddress` in `plugins/logo.ts`). Behind such a proxy this host cannot see where a name really
- * leads: the proxy resolves it again, and whether that answer is private is the proxy's to judge.
+ * Where fake-IP proxies (Clash, mihomo, Surge, sing-box and the like) answer the names they carry from: the
+ * benchmarking ranges, `198.18.0.0/15` (RFC 2544) and its IPv6 counterpart `2001:2::/48` (RFC 5180, the IPv6
+ * range sing-box's manual pairs with it). Neither is routed on the internet. On a machine or network behind
+ * such a proxy every name resolves into them, so refusing them refuses every real site, `github.com` included;
+ * a name is refused when any of its answers is, so a dual-stack name needs both. They are always open, with or
+ * without `web.privateNetwork`, as in the plugin market's logo fetch (`isPrivateAddress` in `plugins/logo.ts`).
+ * A proxy set to another range (mihomo's IPv6 example `fdfe:dcba:9876::/64` is unique-local, where real
+ * networks live) needs it in the list. Behind such a proxy this host cannot see where a name really leads: the
+ * proxy resolves it again, and whether that answer is private is the proxy's to judge.
  */
-export const FAKE_IP_NETWORK = "198.18.0.0/15";
+export const FAKE_IP_NETWORKS: readonly string[] = [
+  "198.18.0.0/15",
+  "2001:2::/48",
+];
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 /** Results per source when the call does not say (`web_search`'s `limit`). */
@@ -141,7 +147,7 @@ export class Web {
   private closed = false;
   private warnedUnusable = false;
   /**
-   * What the config opens in private networks, plus the fake-IP range every host opens: one
+   * What the config opens in private networks, plus the fake-IP ranges every host opens: one
    * allowlist object for as long as the config says the same (sex-egress keeps its address cache
    * per object).
    */
@@ -235,7 +241,7 @@ export class Web {
     if (!next.open || config === undefined) {
       if (!first)
         this.options.warn(
-          `[eta] web: private network: closed (web_fetch reaches public addresses, and ${FAKE_IP_NETWORK} where a fake-IP proxy answers)`,
+          `[eta] web: private network: closed (web_fetch reaches public addresses, and ${FAKE_IP_NETWORKS.join(", ")} where a fake-IP proxy answers)`,
         );
       return;
     }
@@ -399,10 +405,10 @@ export class Web {
 }
 
 /**
- * What a fetch may reach under the config's `web.privateNetwork`: always the fake-IP range
- * (`FAKE_IP_NETWORK`), and the listed entries and loopback when the config opens them. `open` and `key` say
+ * What a fetch may reach under the config's `web.privateNetwork`: always the fake-IP ranges
+ * (`FAKE_IP_NETWORKS`), and the listed entries and loopback when the config opens them. `open` and `key` say
  * whether the config itself opens anything, so the host's log and its "same config again" check read the
- * config, not the range every host has.
+ * config, not the ranges every host has.
  */
 export function privateNetworkAccessOf(
   config: PrivateNetworkConfig | undefined,
@@ -413,13 +419,13 @@ export function privateNetworkAccessOf(
     open ? { allow: config.allow, loopback: config.loopback } : undefined,
   );
   const listed = open
-    ? config.allow.filter((entry) => entry !== FAKE_IP_NETWORK)
+    ? config.allow.filter((entry) => !FAKE_IP_NETWORKS.includes(entry))
     : [];
   return {
     open,
     key,
     access: {
-      allow: [FAKE_IP_NETWORK, ...listed],
+      allow: [...FAKE_IP_NETWORKS, ...listed],
       loopback: open && config.loopback,
     },
   };

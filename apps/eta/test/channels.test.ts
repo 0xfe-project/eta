@@ -3668,8 +3668,8 @@ describe("web.privateNetwork", () => {
 
   it("refuses a private address by default and lets one through once the list opens it", async () => {
     // 192.0.2.0/24 is a documentation network; nothing listens there, so a request that is let
-    // through ends in a connection failure or a timeout, not in a refusal. (198.18.0.0/15, where a
-    // fake-IP proxy answers from, is open without a list.)
+    // through ends in a connection failure or a timeout, not in a refusal. (198.18.0.0/15 and 2001:2::/48,
+    // where fake-IP proxies answer from, are open without a list.)
     const t = await setup(telegram(), {
       fetch: undefined,
       apiBase: "http://192.0.2.1:9",

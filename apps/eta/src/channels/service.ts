@@ -46,7 +46,7 @@
  *   reader: a press too old to acknowledge would otherwise be read again forever.
  * - **Network.** Requests go through `safeFetch` with the user's proxy and the config's
  *   `web.privateNetwork` (`setPrivateNetwork`): closed until the user opens it in Settings › Network,
- *   but for the range fake-IP proxies answer from (`FAKE_IP_NETWORK`), which is always open.
+ *   but for the ranges fake-IP proxies answer from (`FAKE_IP_NETWORKS`), which are always open.
  *   Nothing the service stores, logs or returns holds the token.
  */
 import type {
@@ -261,7 +261,7 @@ export class ChannelService {
 
   #started = false;
   #stop = new AbortController();
-  /** Closed but for the fake-IP range (`FAKE_IP_NETWORK`) until the config's `setPrivateNetwork`. */
+  /** Closed but for the fake-IP ranges (`FAKE_IP_NETWORKS`) until the config's `setPrivateNetwork`. */
   #privateNetwork: PrivateNetworkAccess =
     privateNetworkAccessOf(undefined).access;
   #privateNetworkKey = JSON.stringify(undefined);
