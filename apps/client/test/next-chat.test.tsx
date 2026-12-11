@@ -19,13 +19,25 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   await app.press("id:next-process-strip");
   await app.waitFor("text:read_file");
 
-  // 3. Recipient selector bar works
+  // 3. Recipient selector bar works (no Everyone toggle)
+  expect(app.texts()).not.toContain("所有人");
   await app.press("id:next-recipient-neon");
-  await app.press("id:next-recipient-all");
+  await app.press("id:next-recipient-neon");
 
-  // 4. Members tab shows rich Neon card (context & running task) + Captain card
+  // 4. Members tab shows rich Neon card (context & running task), Inspect, Action Menu, Invite, and Captain card
   expect(app.texts()).toContain("ctx 38%");
   expect(app.texts()).toContain("#817");
+  await app.press("id:next-member-inspect-neon");
+  await app.waitFor("id:next-member-inspect-modal");
+  await app.press("label:Close");
+  await app.press("id:next-member-menu-neon");
+  await app.waitFor("id:next-member-popover-neon");
+  expect(app.texts()).toContain("停止");
+  await app.press("id:next-member-menu-neon");
+  await app.press("id:next-invite-member-btn");
+  await app.waitFor("id:next-invite-agents-modal");
+  await app.press("id:next-invite-candidate-fable");
+  await app.press("label:Close");
 
   // 5. Tasks tab + Docked Detail
   await app.press("id:next-rtab-tasks");

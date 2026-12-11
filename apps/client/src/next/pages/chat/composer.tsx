@@ -33,7 +33,7 @@ const composerLineHeight = 20;
 
 /**
  * Floating docked desktop Chat composer matching concept v73:
- * - Top recipient selector bar (Winkfold Bloom avatars + `所有人` toggle)
+ * - Top recipient selector bar (Winkfold Bloom avatars)
  * - Elevated tonal composer card with clean send & attach controls (no fabricated stop/extra buttons)
  */
 export function NextComposer(props: {
@@ -78,10 +78,6 @@ export function NextComposer(props: {
     } else {
       selectedIds.set([...current, agentId]);
     }
-  }
-
-  function toggleAll() {
-    selectedIds.set(null);
   }
 
   const recipientNames = () =>
@@ -191,35 +187,6 @@ export function NextComposer(props: {
                 );
               }}
             </Each>
-
-            <View
-              testID="next-recipient-all"
-              role="button"
-              accessibilityLabel={text("nextEveryone")}
-              accessibilityState={{ selected: isAllSelected() }}
-              onPress={toggleAll}
-              hoverStyle={
-                isAllSelected() ? undefined : { backgroundColor: c().selected }
-              }
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                paddingVertical: space[2],
-                paddingHorizontal: space[8],
-                borderRadius: radius.md,
-                backgroundColor: isAllSelected() ? c().canvas : c().surface,
-                boxShadow: isAllSelected() ? [...shadowSet().btn] : undefined,
-                cursor: "pointer",
-              }}
-            >
-              <NextText
-                variant="caption"
-                tone={isAllSelected() ? "ink" : "muted"}
-                weight={isAllSelected() ? weight.strong : weight.medium}
-              >
-                {text("nextEveryone")}
-              </NextText>
-            </View>
           </View>
         </If>
 

@@ -182,7 +182,7 @@ function Fixture() {
     if (!last) return;
     const updated: MessageView = {
       ...last,
-      text: `${last.text ?? ""}Streaming reply chunk. `,
+      text: `${last.text ?? ""}Streaming reply chunk.`,
       thinking: "",
       data: {
         activity: [

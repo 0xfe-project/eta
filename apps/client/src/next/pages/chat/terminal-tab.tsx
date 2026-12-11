@@ -197,7 +197,7 @@ function EmbeddedShell(props: { projectId: string }) {
             });
           }
         }}
-        style={grow}
+        style={{ ...grow, backgroundColor: c().canvas }}
       />
     </View>
   );
