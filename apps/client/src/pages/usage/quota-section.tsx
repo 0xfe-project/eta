@@ -4,7 +4,7 @@ import type {
   UsageSubscription,
 } from "@eta/client-contracts";
 import type { Layout } from "../../components";
-import { LLM_PROVIDER_ID } from "@eta/client-contracts";
+import type { QuotaRowModel } from "../../shared/usage-model";
 import { cleanup, signal, View } from "nsh";
 import { Button, colors, focusRing, Label, row } from "../../components";
 import { touchScreen } from "../../components/menu";
@@ -17,20 +17,9 @@ import {
 } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { buildQuotaCards } from "../../shared/usage-model";
 import { hint, Tooltip } from "../../ui";
-import {
-  chunkRows,
-  elapsedTickPercent,
-  formatResetCountdown,
-  isReadableQuota,
-  isReadableSubscription,
-  pctWidth,
-  quotaTone,
-  quotaWindowLabel,
-  subscriptionMachines,
-  subscriptionTickPercent,
-  subscriptionWindowLabel,
-} from "./format";
+import { chunkRows, pctWidth, quotaTone } from "./format";
 
 const meterHeight = 4;
 
@@ -47,29 +36,6 @@ const textColorKey = {
   warning: "warningInk",
   red: "red",
 } as const;
-
-/**
- * One card, whichever source it came from: a gateway account or a CLI's own sign-in. Only quotas
- * that were read are cards; one that could not be read (signed out, expired, offline, failed) is
- * not shown here at all: its sign-in is fixed in Settings, where it is listed.
- */
-interface QuotaCard {
-  key: string;
-  title: string;
-  plan?: string | undefined;
-  /** The machines it was read on, when there is more than one machine to tell apart. */
-  machines?: string | undefined;
-  filterTarget: string;
-  windows: QuotaRow[];
-}
-
-interface QuotaRow {
-  key: string;
-  label: string;
-  used: number;
-  reset: string;
-  tick: number | null;
-}
 
 export function QuotaSection(props: {
   layout: Layout;
@@ -91,81 +57,17 @@ export function QuotaSection(props: {
   const cols = () =>
     props.layout === "desktop" ? 4 : props.layout === "tablet" ? 2 : 1;
 
-  const gatewayCard = (quota: LlmQuota): QuotaCard => {
-    const allConnections = accounts()?.connections ?? [];
-    const allConnectors = accounts()?.connectors ?? [];
-    const connection = allConnections.find(
-      (item) => item.id === quota.connectionId,
-    );
-    const connector = connection
-      ? allConnectors.find((item) => item.id === connection.connector)
-      : undefined;
-    const baseName =
-      connector?.name ?? connection?.connector ?? quota.connectionId;
-    const peers = connection
-      ? allConnections.filter((item) => item.connector === connection.connector)
-      : [];
-    const ambiguous =
-      connection &&
-      peers.some(
-        (item) => item.id !== connection.id && item.label === connection.label,
-      );
-    const title =
-      connection && peers.length > 1
-        ? `${baseName} · ${connection.label}${ambiguous ? ` (${connection.id})` : ""}`
-        : baseName;
-    const connectorId = connection?.connector;
-    const filterTarget =
-      connectorId && props.knownProviders.includes(connectorId)
-        ? connectorId
-        : props.knownProviders.includes(LLM_PROVIDER_ID)
-          ? LLM_PROVIDER_ID
-          : (connectorId ?? quota.connectionId);
-    return {
-      key: `gateway:${quota.connectionId}`,
-      title,
-      plan: quota.plan ?? connection?.plan,
-      filterTarget,
-      windows: quota.windows.map((window, index) => ({
-        key: `${window.kind}:${index}`,
-        label: quotaWindowLabel(window.kind),
-        used: window.used,
-        reset: formatResetCountdown(window.resetsAt, now()),
-        tick: elapsedTickPercent(window, quota.observedAt),
-      })),
-    };
-  };
-
-  const subscriptionCard = (
-    sub: UsageSubscription,
-    manyMachines: boolean,
-  ): QuotaCard => {
-    return {
-      key: sub.id,
-      title: sub.label,
-      plan: planLabel(sub.plan),
-      machines: manyMachines ? subscriptionMachines(sub) : undefined,
-      filterTarget: sub.runtime,
-      windows: sub.windows.map((window) => ({
-        key: window.id,
-        label: subscriptionWindowLabel(window),
-        used: window.used,
-        reset: formatResetCountdown(window.resetsAt, now()),
-        tick: subscriptionTickPercent(window, now()),
-      })),
-    };
-  };
-
-  const subs = () => (props.subscriptions ?? []).filter(isReadableSubscription);
-  /** More than one machine said something: each card says where it was read. */
-  const manyMachines = () =>
-    new Set(subs().flatMap((sub) => sub.machines.map((m) => m.id))).size > 1;
-  const cards = (): QuotaCard[] => [
-    ...subs().map((sub) => subscriptionCard(sub, manyMachines())),
-    ...quotas().filter(isReadableQuota).map(gatewayCard),
-  ];
+  const model = () =>
+    buildQuotaCards({
+      subscriptions: props.subscriptions,
+      quotas: quotas(),
+      accounts: accounts(),
+      knownProviders: props.knownProviders,
+      nowMs: now(),
+    });
+  const cards = () => model().cards;
   const rows = () => chunkRows(cards(), cols());
-  const reading = () => props.subscriptions === undefined;
+  const reading = () => model().reading;
 
   return (
     <View style={{ gap: space[12] }}>
@@ -295,14 +197,6 @@ export function QuotaSection(props: {
   );
 }
 
-/** A runtime's plan code as a name: `max` → `Max`; a name it already gave stays as it is. */
-function planLabel(plan: string | undefined): string | undefined {
-  if (plan === undefined || plan === "") return undefined;
-  return plan === plan.toLowerCase()
-    ? plan.charAt(0).toUpperCase() + plan.slice(1)
-    : plan;
-}
-
 function QuotaCardHeader(props: { title: string; plan?: string | undefined }) {
   return (
     <View
@@ -334,7 +228,7 @@ function QuotaCardHeader(props: { title: string; plan?: string | undefined }) {
   );
 }
 
-function QuotaWindowRow(props: { row: QuotaRow }) {
+function QuotaWindowRow(props: { row: QuotaRowModel }) {
   const c = colors();
   const tone = () => quotaTone(props.row.used);
   return (

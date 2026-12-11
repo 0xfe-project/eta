@@ -4,6 +4,7 @@ import { View } from "nsh";
 import { colors, Label, row } from "../../components";
 import { space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
+import { computeKpiMetrics } from "../../shared/usage-model";
 import {
   chunkRows,
   formatInt,
@@ -12,15 +13,6 @@ import {
   formatUsd,
 } from "./format";
 
-function percentDelta(current: number, prior: number): number | null {
-  return prior > 0 ? ((current - prior) / prior) * 100 : null;
-}
-
-function cacheHitRate(totals: UsageTotals): number {
-  const denom = totals.input + totals.cacheRead + totals.cacheWrite;
-  return denom > 0 ? (totals.cacheRead / denom) * 100 : 0;
-}
-
 export function KpiStrip(props: {
   layout: Layout;
   window: UsageWindow;
@@ -28,41 +20,8 @@ export function KpiStrip(props: {
   priorTotals: UsageTotals | null;
 }) {
   const c = colors();
-  const hasPrior = () =>
-    (props.window === "24h" || props.window === "7d") &&
-    props.priorTotals !== null;
-
-  const avgCostText = () =>
-    props.totals.requests > 0
-      ? formatUsd(props.totals.cost / props.totals.requests)
-      : "—";
-  const hitRate = () => cacheHitRate(props.totals);
-  const successRate = () =>
-    props.totals.requests > 0
-      ? ((props.totals.requests - props.totals.failed) /
-          props.totals.requests) *
-        100
-      : 100;
-
-  const costDelta = () =>
-    hasPrior()
-      ? percentDelta(props.totals.cost, props.priorTotals!.cost)
-      : null;
-  const tokDelta = () =>
-    hasPrior()
-      ? percentDelta(props.totals.total, props.priorTotals!.total)
-      : null;
-  const hitDelta = () => {
-    if (!hasPrior()) return null;
-    const prev = props.priorTotals!;
-    const prevDenom = prev.input + prev.cacheRead + prev.cacheWrite;
-    if (prev.total <= 0 || prevDenom <= 0) return null;
-    return hitRate() - cacheHitRate(prev);
-  };
-  const reqDelta = () =>
-    hasPrior()
-      ? percentDelta(props.totals.requests, props.priorTotals!.requests)
-      : null;
+  const metrics = () =>
+    computeKpiMetrics(props.window, props.totals, props.priorTotals);
 
   /** No price in the window (subscriptions and gateways report none): no $0.00 cell. */
   const costCell = () =>
@@ -72,9 +31,9 @@ export function KpiStrip(props: {
             key: "cost",
             label: uiText("usageKpiCost"),
             value: formatUsd(props.totals.cost),
-            delta: costDelta(),
+            delta: metrics().costDelta,
             deltaSuffix: "%",
-            sub: uiText("usageKpiAvgPerReq", { cost: avgCostText() }),
+            sub: uiText("usageKpiAvgPerReq", { cost: metrics().avgCostText }),
           },
         ]
       : [];
@@ -85,7 +44,7 @@ export function KpiStrip(props: {
       key: "tokens",
       label: uiText("usageKpiTotalTokens"),
       value: formatTokens(props.totals.total),
-      delta: tokDelta(),
+      delta: metrics().totalDelta,
       deltaSuffix: "%",
       sub: uiText("usageKpiTokenSplit", {
         input: formatTokens(props.totals.input),
@@ -96,8 +55,8 @@ export function KpiStrip(props: {
     {
       key: "cache",
       label: uiText("usageKpiCacheHit"),
-      value: formatPct(hitRate()),
-      delta: hitDelta(),
+      value: formatPct(metrics().hitRate),
+      delta: metrics().hitDelta,
       deltaSuffix: "pp",
       sub: uiText("usageKpiCacheSplit", {
         read: formatTokens(props.totals.cacheRead),
@@ -108,11 +67,11 @@ export function KpiStrip(props: {
       key: "requests",
       label: uiText("usageKpiRequests"),
       value: formatInt(props.totals.requests),
-      delta: reqDelta(),
+      delta: metrics().reqDelta,
       deltaSuffix: "%",
       sub: uiText("usageKpiReqSplit", {
         failed: formatInt(props.totals.failed),
-        rate: formatPct(successRate()),
+        rate: formatPct(metrics().successRate),
       }),
     },
   ];
