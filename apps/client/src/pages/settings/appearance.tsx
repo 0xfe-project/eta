@@ -44,7 +44,6 @@ import { control, icon, space } from "../../components/tokens";
 import { languageChoices, LanguageSettings, uiText, useText } from "../../i18n";
 import { pictureModes, PictureModes } from "../../services/picture-mode";
 import { processDetails, ProcessDetails } from "../../services/process-detail";
-import { validateFontName } from "../../shared/settings-builders";
 import {
   formatBrowserName,
   listInstalledBrowsers,
@@ -52,6 +51,7 @@ import {
   setPreferredBrowser,
   SYSTEM_BROWSER_ID,
 } from "../../shared/browsers";
+import { validateFontName } from "../../shared/settings-builders";
 import {
   checkNativeFontsAvailable,
   listNativeFontFamilies,
