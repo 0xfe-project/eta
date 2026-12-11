@@ -10,14 +10,15 @@ import { formatLocale, uiText } from "../i18n";
 
 /** Extracts the display title of a `task_draft` message. */
 export function draftTitle(message: MessageView): string {
-  const title = message.data.title;
+  const title = message.data?.title;
   if (typeof title === "string" && title.trim()) return title;
-  return message.text.trim() ? message.text : uiText("draftNoTitle");
+  const text = message.text ?? "";
+  return text.trim() ? text : uiText("draftNoTitle");
 }
 
 /** Extracts typed `TaskDraftData` from a `task_draft` message. */
 export function draftData(message: MessageView): TaskDraftData {
-  return message.data as unknown as TaskDraftData;
+  return (message.data ?? {}) as unknown as TaskDraftData;
 }
 
 /** Returns the effective executor agentId for a `BoardTaskView`. */
@@ -33,7 +34,10 @@ export function messageProcessSteps(message: MessageView): {
   summary: string;
   items: { cmd: string; res: string; failed: boolean }[];
 } | null {
-  const blocks = savedSteps(message);
+  const blocks = savedSteps({
+    thinking: message.thinking ?? "",
+    data: message.data ?? {},
+  });
   if (!blocks.length) return null;
   const items: { cmd: string; res: string; failed: boolean }[] = [];
   for (const block of blocks) {
