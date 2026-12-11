@@ -3,7 +3,7 @@ import type { Signal } from "nsh";
 import type { TextViewImage, TextViewLinkPressEvent } from "nsh/base";
 import type { ShownPicture } from "../components/picture-cards";
 import { MAX_PATH_IMAGE_BYTES } from "@eta/client-contracts";
-import { context, Image, platform, signal, View } from "nsh";
+import { computed, context, effect, Image, platform, signal, View } from "nsh";
 import { Label } from "../components/text";
 import { colors } from "../components/theme";
 import { space } from "../components/tokens";
@@ -50,6 +50,12 @@ export function createLocalFiles() {
 export const LocalFiles = context<
   ReturnType<typeof createLocalFiles> | undefined
 >(undefined);
+
+/** Only a connected host's hello can tell us that it lacks path previews. */
+export function pathPreviewSupport(host: NonNullable<ReturnType<typeof Host>>) {
+  if (host.state().status !== "open") return "offline";
+  return host.can("projects.readPath") ? "supported" : "unsupported";
+}
 
 // The pictures, by host, project and path: fetched once and kept, so a reply that is still being
 // written (its blocks drawn again as it grows) shows the same one without asking again. A failure
@@ -119,16 +125,22 @@ function load(
 function useLocalPicture() {
   const host = Host();
   if (!host) return undefined;
+  const support = computed(() => pathPreviewSupport(host));
   return (
     path: string,
     projectId: string | undefined,
     name?: string,
   ): ShownPicture & { problem: () => string | undefined } => {
     const state = (): { src?: string; problem?: string; at?: string } => {
+      if (support() === "unsupported")
+        return { problem: uiText("filePreviewNeedsHostUpdate") };
       const address = host.address();
-      return address
+      const cached = address
         ? entryOf(keyOf(address.origin, projectId, path)).state()
         : {};
+      return support() === "offline" && !cached.src
+        ? { problem: uiText("problemOffline") }
+        : cached;
     };
     const named = name || baseName(path);
     return {
@@ -143,7 +155,8 @@ function useLocalPicture() {
       problem: () => state().problem,
       load: () => {
         const address = host.address();
-        if (address) load(host, address.origin, projectId, path);
+        if (address && support() === "supported")
+          load(host, address.origin, projectId, path);
       },
     };
   };
@@ -230,7 +243,7 @@ export function MarkdownPicture(props: {
   );
   const room = signal(0);
   const failedRemote = signal(false);
-  props.picture?.load();
+  effect(() => props.picture?.load());
   const src = () =>
     props.picture?.src() ?? (props.picture ? undefined : props.image.src);
   const problem = () =>

@@ -73,7 +73,11 @@ test("NextSettingsPage renders 17 sections, live search, UI version toggle, all 
   await app.waitFor("id:next-host-modal");
   await app.press("label:取消");
 
-  // 9. Network & Archived sections
+  // 9. Memory, Network & Archived sections
+  await app.press("id:next-settings-nav-memory");
+  await app.waitFor("id:next-settings-memory");
+  await app.waitFor("id:next-memory-auto-consolidate-toggle");
+
   await app.press("id:next-settings-nav-network");
   await app.waitFor("id:next-settings-network");
   expect(app.texts()).toContain("100.64.0.0/10");
@@ -81,4 +85,7 @@ test("NextSettingsPage renders 17 sections, live search, UI version toggle, all 
   await app.press("id:next-settings-nav-archived");
   await app.waitFor("id:next-settings-archived");
   expect(app.texts()).toContain("#806 Fix Windows setup-nsh action");
+  await app.press("id:next-delete-archived-task-task-806");
+  await app.waitFor("id:next-delete-archived-task-modal");
+  await app.press("label:取消");
 });

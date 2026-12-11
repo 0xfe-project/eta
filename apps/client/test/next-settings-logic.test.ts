@@ -7,12 +7,17 @@ import {
   buildAgentPatch,
   buildProviderSavePayload,
   formatHeaderLines,
+  formatMemoryEntryMeta,
   groupAcpByMachine,
   parseHeaderLines,
   parseModelsCsv,
   parsePrivateNetworkError,
+  primaryWritableProjects,
   uniqueProviderId,
   validateFontName,
+  validateMarketProxyUrl,
+  validateMarketSourceUrl,
+  validateMaxActiveRuns,
 } from "../src/shared/settings-builders";
 import {
   filterSettingsGroups,
@@ -30,6 +35,7 @@ test("SETTINGS_SECTIONS covers all 17 real sections across 3 groups", () => {
   );
   expect(groupedCount).toBe(17);
   expect(findSettingsSection("appearance").legacyKey).toBe("Appearance");
+  expect(findSettingsSection("memory").legacyKey).toBe("Memory");
   expect(findSettingsSection("network").legacyKey).toBe("Network");
   expect(findSettingsSection("archived").legacyKey).toBe("Archived");
 });
@@ -198,4 +204,80 @@ test("settings CRUD builders validate and construct payloads cleanly", () => {
   ).toBe("syntax");
   expect(validateFontName("Geist Variable")).toBe(true);
   expect(validateFontName("bad;font<script>")).toBe(false);
+
+  // Agent patch preserves and updates thinkingLevel
+  const agentWithThinking = buildAgentPatch(
+    {
+      id: "a1",
+      name: "Neon",
+      instructions: "",
+      model: "gpt-5.4",
+      runtime: "eta",
+      plugins: [],
+      persona: "",
+      machineId: null,
+      thinkingLevel: "low",
+    } as never,
+    {
+      name: "Neon",
+      instructions: "",
+      model: "gpt-5.4",
+      runtime: "eta",
+      plugins: [],
+      persona: "",
+      machineId: null,
+      thinkingLevel: "high",
+    },
+  );
+  expect(agentWithThinking).toEqual({ thinkingLevel: "high" });
+
+  // MCP primary writable projects filter
+  const writable = primaryWritableProjects(
+    [
+      { id: "p1", name: "Primary", kind: "primary", status: "online" },
+      { id: "d1", name: "Daemon", kind: "daemon", status: "online" },
+    ] as never,
+    [
+      { id: "proj-b", display: "Beta", machineId: "p1", archived: false },
+      { id: "proj-a", display: "Alpha", machineId: "p1", archived: false },
+      { id: "proj-arch", display: "Old", machineId: "p1", archived: true },
+      { id: "proj-d", display: "Remote", machineId: "d1", archived: false },
+    ] as never,
+  );
+  expect(writable.map((p) => p.id)).toEqual(["proj-a", "proj-b"]);
+
+  // Market URL & proxy validation
+  expect(validateMarketSourceUrl("not-a-url", [])).toBe("invalid");
+  expect(validateMarketSourceUrl("ftp://example.com", [])).toBe("invalid");
+  expect(
+    validateMarketSourceUrl("https://example.com/index.json", [
+      "https://example.com/index.json",
+    ]),
+  ).toBe("duplicate");
+  expect(
+    validateMarketSourceUrl("https://example.com/index.json", []),
+  ).toBeUndefined();
+  expect(validateMarketProxyUrl("")).toBe(true);
+  expect(validateMarketProxyUrl("https://mirror.example.com")).toBe(true);
+  expect(validateMarketProxyUrl("bad-proxy")).toBe(false);
+
+  // Machine max active runs (1..20)
+  expect(validateMaxActiveRuns("1")).toBe(1);
+  expect(validateMaxActiveRuns("20")).toBe(20);
+  expect(validateMaxActiveRuns("0")).toBeUndefined();
+  expect(validateMaxActiveRuns("21")).toBeUndefined();
+  expect(validateMaxActiveRuns("abc")).toBeUndefined();
+
+  // Memory entry metadata formatting
+  expect(
+    formatMemoryEntryMeta({
+      id: "m1",
+      section: "Decisions",
+      topic: "ui",
+      date: "2026-12-11",
+      author: "neon",
+      text: "Use v73 cards",
+      tier: "core",
+    } as never),
+  ).toBe("m1 · Decisions · topic:ui · 2026-12-11 · @neon");
 });

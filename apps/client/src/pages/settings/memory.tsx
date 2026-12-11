@@ -25,6 +25,7 @@ import { ToggleSwitch } from "../../components/toggle-switch";
 import { space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { formatMemoryEntryMeta } from "../../shared/settings-builders";
 import { emptyStyle, SectionHeader } from "./section";
 
 type MemoryTab = "pinned" | "core" | "topics" | "journal" | "archive";
@@ -55,15 +56,7 @@ const TABS: readonly (readonly [MemoryTab, Parameters<typeof uiText>[0]])[] = [
   ["archive", "memoryTabArchive"],
 ];
 
-function entryMeta(entry: MemoryEntryView): string {
-  const parts = [entry.id, entry.section];
-  if (entry.topic) parts.push(`topic:${entry.topic}`);
-  if (entry.month) parts.push(entry.month);
-  if (entry.date) parts.push(entry.date);
-  if (entry.author) parts.push(`@${entry.author}`);
-  if (entry.archiveReason) parts.push(entry.archiveReason);
-  return parts.join(" · ");
-}
+const entryMeta = formatMemoryEntryMeta;
 
 export function MemorySettings(props: { phone?: boolean }) {
   const host = useHost();

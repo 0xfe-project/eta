@@ -21,6 +21,7 @@ import { control, icon } from "../../../components/tokens";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
+import { primaryWritableProjects } from "../../../shared/settings-builders";
 
 import { emptyStyle, EntityRow, SectionHeader } from "../section";
 import { McpDetail } from "./server-detail";
@@ -53,15 +54,11 @@ export function McpSettings(props: { layout: Layout; onBack: () => void }) {
   const server = () => list().find((item) => key(item) === selected());
   // The projects a server can be saved into: this host's machine's own, whose .mcp.json the
   // host writes. Another machine's is its daemon's file, not this one's to edit.
-  const writableProjects = () => {
-    const machines = host.list<MachineView>("machines");
-    const primary = machines.find((item) => item.kind === "primary");
-    if (primary === undefined) return [];
-    return host
-      .list<ProjectView>("projects")
-      .filter((item) => item.machineId === primary.id && !item.archived)
-      .sort((a, b) => a.display.localeCompare(b.display));
-  };
+  const writableProjects = () =>
+    primaryWritableProjects(
+      host.list<MachineView>("machines"),
+      host.list<ProjectView>("projects"),
+    );
   const canEdit = () =>
     host.can("mcp.saveServer") && host.can("mcp.deleteServer");
   const groups = () => {
