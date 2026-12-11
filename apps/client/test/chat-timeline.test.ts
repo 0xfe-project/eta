@@ -4,6 +4,8 @@ import {
   channelMarkOf,
   filterHeldMessages,
   filterTimelineMessages,
+  foldConsecutiveAgentCards,
+  isCardOnlyMessage,
   isHiddenTimelineMessage,
   isSystemNotice,
   systemNoticeText,
@@ -247,4 +249,245 @@ test("keptMessages preserves object identity for unchanged rows", () => {
 
   expect(second[0]).toBe(first[0]);
   expect(second[1]).not.toBe(first[1]);
+});
+
+test("foldConsecutiveAgentCards folds text + N drafts from the same agent", () => {
+  const rows = [
+    msg({ id: "u1", seq: 1, author: "user", text: "Draft three tasks" }),
+    msg({
+      id: "a1",
+      seq: 2,
+      author: "agent",
+      agentId: "neon",
+      text: "Here are the three drafts:",
+    }),
+    msg({
+      id: "d1",
+      seq: 3,
+      author: "agent",
+      agentId: "neon",
+      kind: "task_draft",
+      text: "",
+      data: { title: "Draft 1" },
+    }),
+    msg({
+      id: "d2",
+      seq: 4,
+      author: "agent",
+      agentId: "neon",
+      kind: "task_draft",
+      text: "",
+      data: { title: "Draft 2" },
+    }),
+    msg({
+      id: "d3",
+      seq: 5,
+      author: "agent",
+      agentId: "neon",
+      kind: "task_draft",
+      text: "",
+      data: { title: "Draft 3" },
+    }),
+  ];
+
+  const folded = foldConsecutiveAgentCards(rows);
+  expect(folded).toHaveLength(2);
+  expect(folded[0]?.primary.id).toBe("u1");
+  expect(folded[1]?.primary.id).toBe("a1");
+  expect(folded[1]?.cardOnly).toBe(false);
+  expect(folded[1]?.cardMessages.map((m) => m.id)).toEqual([
+    "a1",
+    "d1",
+    "d2",
+    "d3",
+  ]);
+});
+
+test("foldConsecutiveAgentCards folds text + mixed artifact/task/draft cards", () => {
+  const rows = [
+    msg({
+      id: "a1",
+      seq: 1,
+      author: "agent",
+      agentId: "neon",
+      text: "Built the report and created follow-up tasks:",
+      data: {
+        artifacts: [
+          { id: "ref-1", artifactId: "art-1", title: "Report", version: 1 },
+        ],
+      },
+    }),
+    msg({
+      id: "art-only",
+      seq: 2,
+      author: "agent",
+      agentId: "neon",
+      text: "",
+      data: {
+        artifacts: [
+          { id: "ref-2", artifactId: "art-2", title: "Spec", version: 1 },
+        ],
+      },
+    }),
+    msg({
+      id: "tc1",
+      seq: 3,
+      author: "agent",
+      agentId: "neon",
+      kind: "task_card",
+      text: "Confirmed task",
+      data: { taskId: "task-10" },
+    }),
+    msg({
+      id: "td1",
+      seq: 4,
+      author: "agent",
+      agentId: "neon",
+      kind: "task_draft",
+      text: "",
+      data: { title: "Pending draft" },
+    }),
+  ];
+
+  const folded = foldConsecutiveAgentCards(rows);
+  expect(folded).toHaveLength(1);
+  expect(folded[0]?.primary.id).toBe("a1");
+  expect(folded[0]?.cardOnly).toBe(false);
+  expect(folded[0]?.cardMessages.map((m) => m.id)).toEqual([
+    "a1",
+    "art-only",
+    "tc1",
+    "td1",
+  ]);
+});
+
+test("foldConsecutiveAgentCards groups standalone N drafts without preceding text", () => {
+  const rows = [
+    msg({ id: "u1", seq: 1, author: "user", text: "Go" }),
+    msg({
+      id: "d1",
+      seq: 2,
+      author: "agent",
+      agentId: "gold",
+      kind: "task_draft",
+      text: "",
+      data: { title: "Standalone 1" },
+    }),
+    msg({
+      id: "d2",
+      seq: 3,
+      author: "agent",
+      agentId: "gold",
+      kind: "task_draft",
+      text: "",
+      data: { title: "Standalone 2" },
+    }),
+    msg({
+      id: "d3",
+      seq: 4,
+      author: "agent",
+      agentId: "gold",
+      kind: "task_card",
+      text: "",
+      data: { taskId: "task-20" },
+    }),
+  ];
+
+  const folded = foldConsecutiveAgentCards(rows);
+  expect(folded).toHaveLength(2);
+  expect(folded[1]?.primary.id).toBe("d1");
+  expect(folded[1]?.cardOnly).toBe(true);
+  expect(folded[1]?.cardMessages.map((m) => m.id)).toEqual(["d1", "d2", "d3"]);
+});
+
+test("foldConsecutiveAgentCards does not merge cards across different agents or boundaries", () => {
+  const rows = [
+    msg({
+      id: "neon-text",
+      seq: 1,
+      author: "agent",
+      agentId: "neon",
+      text: "Neon summary",
+    }),
+    msg({
+      id: "gold-draft-1",
+      seq: 2,
+      author: "agent",
+      agentId: "gold",
+      kind: "task_draft",
+      text: "",
+      data: { title: "Gold draft 1" },
+    }),
+    msg({
+      id: "gold-draft-2",
+      seq: 3,
+      author: "agent",
+      agentId: "gold",
+      kind: "task_draft",
+      text: "",
+      data: { title: "Gold draft 2" },
+    }),
+    msg({
+      id: "sys-notice",
+      seq: 4,
+      author: "system",
+      kind: "system",
+      text: "Notice",
+      data: { event: "captain_created" },
+    }),
+    msg({
+      id: "gold-draft-3",
+      seq: 5,
+      author: "agent",
+      agentId: "gold",
+      kind: "task_draft",
+      text: "",
+      data: { title: "Gold draft after notice" },
+    }),
+    msg({
+      id: "captain-dispatch",
+      seq: 6,
+      author: "captain",
+      agentId: null,
+      kind: "message",
+      text: "",
+      data: { captainAssignmentId: "assign-1", taskId: "task-99" },
+    }),
+  ];
+
+  const folded = foldConsecutiveAgentCards(rows);
+  expect(folded.map((g) => g.primary.id)).toEqual([
+    "neon-text",
+    "gold-draft-1",
+    "sys-notice",
+    "gold-draft-3",
+    "captain-dispatch",
+  ]);
+  expect(folded[1]?.cardMessages.map((m) => m.id)).toEqual([
+    "gold-draft-1",
+    "gold-draft-2",
+  ]);
+  expect(folded[3]?.cardMessages.map((m) => m.id)).toEqual(["gold-draft-3"]);
+  expect(folded[4]?.cardOnly).toBe(true);
+});
+
+test("isCardOnlyMessage distinguishes card-only rows from text/process rows", () => {
+  const withProcess = msg({
+    author: "agent",
+    agentId: "neon",
+    text: "",
+    data: {
+      activity: [{ id: "t1", name: "publish_artifact", status: "completed" }],
+      process: [{ type: "tool", id: "t1" }],
+      artifacts: [{ id: "r1", artifactId: "a1", title: "Art" }],
+    },
+  });
+  expect(isCardOnlyMessage(withProcess)).toBe(false);
+
+  const userWithArtifacts = msg({
+    author: "user",
+    text: "",
+    data: { artifacts: [{ id: "r1", artifactId: "a1", title: "Art" }] },
+  });
+  expect(isCardOnlyMessage(userWithArtifacts)).toBe(false);
 });

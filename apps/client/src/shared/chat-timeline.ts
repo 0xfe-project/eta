@@ -4,7 +4,11 @@ import {
   captainProposalOf,
   isCaptainOutcome,
   isHiddenFromQueue,
+  publishedRefs,
+  savedArtifacts,
+  savedSteps,
   systemNoticeOf,
+  uniqueArtifactRefs,
 } from "@eta/client-contracts";
 import { uiText } from "../i18n";
 import { shownRows } from "./history-window";
@@ -149,4 +153,88 @@ export function systemNoticeText(
     case "text":
       return notice.text;
   }
+}
+
+/** A timeline entry whose consecutive same-agent card-only rows are folded into `cardMessages`. */
+export interface FoldedTimelineMessage {
+  primary: MessageView;
+  cardMessages: MessageView[];
+  cardOnly: boolean;
+}
+
+function isAgentOrCaptain(message: Pick<MessageView, "author">): boolean {
+  return message.author === "agent" || message.author === "captain";
+}
+
+function sameAgentAuthor(
+  a: Pick<MessageView, "author" | "agentId">,
+  b: Pick<MessageView, "author" | "agentId">,
+): boolean {
+  if (!isAgentOrCaptain(a) || !isAgentOrCaptain(b)) return false;
+  if (a.author !== b.author) return false;
+  if (a.author === "captain") return a.agentId === b.agentId;
+  return a.agentId !== null && a.agentId === b.agentId;
+}
+
+/**
+ * Whether an agent/captain message is card-only (`task_draft`, `task_card`, Captain dispatch card,
+ * or an artifact-only row with no text, file attachments, or process steps).
+ */
+export function isCardOnlyMessage(message: MessageView): boolean {
+  if (!isAgentOrCaptain(message)) return false;
+  if (message.kind === "task_draft" || message.kind === "task_card") {
+    return true;
+  }
+  if ((message.text ?? "").trim() !== "") return false;
+  const data = message.data ?? {};
+  if (Array.isArray(data.attachments) && data.attachments.length > 0) {
+    return false;
+  }
+  const steps = savedSteps({ thinking: message.thinking ?? "", data });
+  if (steps.length > 0) return false;
+
+  if (
+    message.kind === "message" &&
+    message.author === "captain" &&
+    typeof data.captainAssignmentId === "string" &&
+    typeof data.taskId === "string"
+  ) {
+    return true;
+  }
+
+  const refs = uniqueArtifactRefs([
+    ...savedArtifacts(data),
+    ...publishedRefs(steps),
+  ]);
+  return refs.length > 0;
+}
+
+/**
+ * Folds consecutive card-only messages (`task_draft`, `task_card`, artifact-only) authored by the
+ * same agent onto the immediately preceding message (or card-group) from that same agent.
+ */
+export function foldConsecutiveAgentCards(
+  messages: readonly MessageView[],
+): FoldedTimelineMessage[] {
+  const groups: FoldedTimelineMessage[] = [];
+  for (const message of messages) {
+    const cardOnly = isCardOnlyMessage(message);
+    const prev = groups.at(-1);
+    if (
+      cardOnly &&
+      prev &&
+      !isSystemNotice(prev.primary) &&
+      !channelMarkOf(prev.primary) &&
+      sameAgentAuthor(prev.primary, message)
+    ) {
+      prev.cardMessages.push(message);
+      continue;
+    }
+    groups.push({
+      primary: message,
+      cardMessages: [message],
+      cardOnly,
+    });
+  }
+  return groups;
 }

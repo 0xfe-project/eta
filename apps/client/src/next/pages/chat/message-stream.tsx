@@ -32,6 +32,7 @@ import {
 import {
   channelMarkOf,
   filterTimelineMessages,
+  foldConsecutiveAgentCards,
   isSystemNotice,
   systemNoticeText,
 } from "../../../shared/chat-timeline";
@@ -353,6 +354,7 @@ function AttachmentTile(props: {
 function AgentMessageRow(props: {
   message: MessageView;
   members: MemberView[];
+  hideBody?: boolean;
   mentionRefs: MentionRef[];
   attachments: ResolvedAttachment[];
   onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
@@ -420,6 +422,7 @@ function AgentMessageRow(props: {
       count: stepCount(),
     });
   const showAnswer = () =>
+    !props.hideBody &&
     !active() &&
     props.message.status !== "failed" &&
     ((props.message.text ?? "").trim() !== "" ||
@@ -428,6 +431,7 @@ function AgentMessageRow(props: {
   return (
     <View style={{ gap: space[8] }}>
       <View
+        testID="next-agent-msg-header"
         style={{
           ...row,
           justifyContent: "space-between",
@@ -709,6 +713,7 @@ function AgentMessageRow(props: {
 
       <If when={props.attachments.length > 0}>
         <View
+          testID="next-att-tray"
           style={{
             ...row,
             flexWrap: "wrap",
@@ -825,6 +830,7 @@ export function NextMessageStream(props: {
   };
 
   const visibleMessages = () => filterTimelineMessages(props.messages);
+  const foldedMessages = () => foldConsecutiveAgentCards(visibleMessages());
 
   effect(() => {
     const msgs = visibleMessages();
@@ -924,6 +930,21 @@ export function NextMessageStream(props: {
     return out;
   }
 
+  function resolveGroupAttachments(
+    groupMessages: readonly MessageView[],
+  ): ResolvedAttachment[] {
+    const out: ResolvedAttachment[] = [];
+    const seen = new Set<string>();
+    for (const msg of groupMessages) {
+      for (const att of resolveAttachments(msg)) {
+        if (seen.has(att.key)) continue;
+        seen.add(att.key);
+        out.push(att);
+      }
+    }
+    return out;
+  }
+
   return (
     <NextScroll
       ref={(node) => {
@@ -977,8 +998,9 @@ export function NextMessageStream(props: {
             </View>
           }
         >
-          <Each of={visibleMessages()} key={(m) => m.id}>
-            {(msg) => {
+          <Each of={foldedMessages()} key={(entry) => entry.primary.id}>
+            {(entry) => {
+              const msg = () => entry().primary;
               const isUser = () => msg().author === "user";
               const isNotice = () =>
                 !channelMarkOf(msg()) && isSystemNotice(msg());
@@ -992,8 +1014,11 @@ export function NextMessageStream(props: {
                         <AgentMessageRow
                           message={msg()}
                           members={props.members ?? []}
+                          hideBody={entry().cardOnly}
                           mentionRefs={mentionRefs()}
-                          attachments={resolveAttachments(msg())}
+                          attachments={resolveGroupAttachments(
+                            entry().cardMessages,
+                          )}
                           onOpenArtifact={props.onOpenArtifact}
                           onOpenTask={props.onOpenTask}
                         />
