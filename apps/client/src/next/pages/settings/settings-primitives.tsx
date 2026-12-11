@@ -493,7 +493,12 @@ export function SetInput(props: {
 export function SetSelect<T extends string>(props: {
   label: string;
   value: T;
-  options: readonly { value: T; label: string; disabled?: boolean }[];
+  options: readonly {
+    value: T;
+    label: string;
+    badge?: string;
+    disabled?: boolean;
+  }[];
   onChange: (value: T) => void;
   disabled?: boolean;
   fullWidth?: boolean;
@@ -588,15 +593,27 @@ export function SetSelect<T extends string>(props: {
                   cursor: opt().disabled ? "default" : "pointer",
                 }}
               >
-                <NextText
-                  variant="small"
-                  weight={
-                    opt().value === props.value ? weight.strong : weight.regular
-                  }
-                  lines={1}
-                >
-                  {opt().label}
-                </NextText>
+                <View style={{ ...row, gap: space[4], flex: 1, minWidth: 0 }}>
+                  <NextText
+                    variant="small"
+                    weight={
+                      opt().value === props.value
+                        ? weight.strong
+                        : weight.regular
+                    }
+                    lines={1}
+                    style={{ flexShrink: 1, minWidth: 0 }}
+                  >
+                    {opt().label}
+                  </NextText>
+                  <If when={opt().badge}>
+                    {(badge) => (
+                      <NextText variant="small" tone="muted" lines={1}>
+                        {badge()}
+                      </NextText>
+                    )}
+                  </If>
+                </View>
                 <If when={opt().value === props.value}>
                   <KubaiIcon name="check" sm />
                 </If>

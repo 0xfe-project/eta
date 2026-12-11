@@ -1,6 +1,6 @@
 import type { McpResults, McpServerView } from "@eta/client-contracts";
 import type { Layout } from "../../../components";
-import { openUrl, signal, View } from "nsh";
+import { signal, View } from "nsh";
 import {
   Button,
   colors,
@@ -17,6 +17,7 @@ import { control, space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import { openExternalLink } from "../../../shared/browsers";
 
 import { CopyButton } from "../../../ui";
 import {
@@ -172,7 +173,7 @@ export function McpDetail(props: {
               <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
                 <Button
                   label={uiText("openSignInPage")}
-                  onPress={() => void openUrl(flow().authorizationUrl)}
+                  onPress={() => void openExternalLink(flow().authorizationUrl)}
                 />
                 <CopyButton
                   label={uiText("copyLink")}
@@ -235,7 +236,7 @@ export function McpDetail(props: {
                     },
                   );
                   login.set(result);
-                  await openUrl(result.authorizationUrl);
+                  await openExternalLink(result.authorizationUrl);
                 })
               }
             />

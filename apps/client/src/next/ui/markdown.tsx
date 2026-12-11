@@ -235,7 +235,7 @@ export function NextMarkdown(props: {
         }
         options={{ html: false, streaming: props.streaming }}
         selectable={props.selectable ?? true}
-        links="open"
+        links="report"
         onLinkPress={local.onLinkPress}
         renderImage={(image) => (
           <MarkdownPicture image={image} picture={local.pictureOf(image)} />

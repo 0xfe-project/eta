@@ -1,6 +1,6 @@
 import type { ProjectResults } from "@eta/client-contracts";
 import type { Signal } from "nsh";
-import type { TextViewImage } from "nsh/base";
+import type { TextViewImage, TextViewLinkPressEvent } from "nsh/base";
 import type { ShownPicture } from "../components/picture-cards";
 import { MAX_PATH_IMAGE_BYTES } from "@eta/client-contracts";
 import { context, Image, platform, signal, View } from "nsh";
@@ -9,6 +9,7 @@ import { colors } from "../components/theme";
 import { space } from "../components/tokens";
 import { uiText } from "../i18n";
 import { formatFileSize } from "../pages/chat/files/format";
+import { openLinkOrPickBrowser } from "../shared/browsers";
 import { Host } from "./host";
 import { baseName, imageTarget, linkTarget } from "./local-target";
 import { pictureUrl } from "./pictures";
@@ -158,15 +159,20 @@ export function useShownLocal() {
   const scope = FileScope();
   const picture = useLocalPicture();
   return {
-    onLinkPress: (event: { url: string }) => {
+    onLinkPress: (event: TextViewLinkPressEvent) => {
       const target = linkTarget(event.url);
-      if (target.kind !== "local" || !files) return;
-      const projectId = scope();
-      files.openPath({
-        path: target.path,
-        ...(target.line === undefined ? {} : { line: target.line }),
-        ...(projectId === undefined ? {} : { projectId }),
-      });
+      if (target.kind === "local" && files) {
+        const projectId = scope();
+        files.openPath({
+          path: target.path,
+          ...(target.line === undefined ? {} : { line: target.line }),
+          ...(projectId === undefined ? {} : { projectId }),
+        });
+        return;
+      }
+      if (!event.url.startsWith("#") && target.kind !== "local") {
+        void openLinkOrPickBrowser(event.url, { modifiers: event.modifiers });
+      }
     },
     pictureOf: (image: Pick<TextViewImage, "src" | "alt" | "title">) => {
       const target = imageTarget(image.src);

@@ -98,7 +98,7 @@ export function Markdown(props: {
         selectShown(self, event.text, () => event.text);
         props.onSelectionChange?.(event);
       }}
-      links={props.onLinkPress ? "report" : "open"}
+      links="report"
       onLinkPress={props.onLinkPress ?? local.onLinkPress}
       renderImage={
         props.renderImage ??

@@ -8,7 +8,7 @@ import type {
 import type { ScrollRef } from "nsh";
 import type { TextViewLinkPressEvent } from "nsh/base";
 import type { Layout } from "../../../components";
-import { cleanup, computed, effect, Image, openUrl, signal, View } from "nsh";
+import { cleanup, computed, effect, Image, signal, View } from "nsh";
 import {
   Button,
   colors,
@@ -42,6 +42,7 @@ import {
   parentPath,
 } from "../../../services/local-target";
 import { problemText } from "../../../services/problem-text";
+import { openLinkOrPickBrowser } from "../../../shared/browsers";
 import { CopyButton, Segmented } from "../../../ui";
 import {
   fencedCode,
@@ -619,7 +620,7 @@ function MarkdownPreview(props: {
     // Windows drive letter is a path, not a scheme.
     if (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^[a-z]:/i.test(url)) {
       refused.set(undefined);
-      void openUrl(url);
+      void openLinkOrPickBrowser(url, { modifiers: event.modifiers });
       return;
     }
     const local = linkTarget(url);

@@ -14,7 +14,7 @@ import type { JSX } from "nsh";
 import type { Layout } from "../../components";
 import type { LoadState } from "../../services/load-status";
 import type { PendingKind } from "./pending-row";
-import { cleanup, effect, keymap, openUrl, signal, View } from "nsh";
+import { cleanup, effect, keymap, signal, View } from "nsh";
 import {
   Button,
   Caption,
@@ -37,6 +37,7 @@ import { avatar, border, control, icon, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { CaptainFace } from "../../navigation/captain";
 import { follow, relativeTime, useHost } from "../../services/host";
+import { openExternalLink } from "../../shared/browsers";
 import { Chip } from "../../ui/chip";
 import { routineTime } from "../routines/schedule";
 import { TaskActivity } from "../tasks/activity";
@@ -886,7 +887,9 @@ export function PendingBoard(props: {
                   icon="branch"
                   end="external"
                   tooltip={pull().url}
-                  onPress={() => void host.action(() => openUrl(pull().url))}
+                  onPress={() =>
+                    void host.action(() => openExternalLink(pull().url))
+                  }
                 />
               )}
             </Each>

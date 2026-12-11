@@ -27,9 +27,16 @@ import { canHover, MenuFrame, MenuRule } from "../../components/menu";
 import { flavors, paletteIds } from "../../components/palettes";
 import { ToggleSwitch } from "../../components/toggle-switch";
 import { control, icon, space } from "../../components/tokens";
-import { languageChoices, LanguageSettings, useText } from "../../i18n";
+import { languageChoices, LanguageSettings, uiText, useText } from "../../i18n";
 import { pictureModes, PictureModes } from "../../services/picture-mode";
 import { processDetails, ProcessDetails } from "../../services/process-detail";
+import {
+  formatBrowserName,
+  listInstalledBrowsers,
+  preferredBrowser,
+  setPreferredBrowser,
+  SYSTEM_BROWSER_ID,
+} from "../../shared/browsers";
 import {
   checkNativeFontsAvailable,
   listNativeFontFamilies,
@@ -537,6 +544,17 @@ export function Appearance(
   const language = LanguageSettings();
   const pictures = PictureModes();
   const process = ProcessDetails();
+  const browsers = listInstalledBrowsers();
+  const browserChoices = [SYSTEM_BROWSER_ID, ...browsers.map((b) => b.id)];
+  const selectedBrowserId = () => {
+    const current = preferredBrowser();
+    return browserChoices.includes(current) ? current : SYSTEM_BROWSER_ID;
+  };
+  const browserName = (id: string) => {
+    if (id === SYSTEM_BROWSER_ID) return uiText("browserSystemDefault");
+    const found = browsers.find((b) => b.id === id);
+    return found ? formatBrowserName(found, browsers) : id;
+  };
   return (
     <SmoothScroll style={grow} scrollbar={false}>
       <ChoiceRow
@@ -588,6 +606,45 @@ export function Appearance(
             set={setting().set}
           />
         )}
+      </If>
+      <If when={browsers.length > 0}>
+        <AppearanceRow
+          title={uiText("preferredBrowser")}
+          hint={props.phone ? undefined : uiText("preferredBrowserHint")}
+          phone={props.phone}
+          stack={props.phone}
+        >
+          <ActionMenu
+            label={uiText("preferredBrowser")}
+            value={browserName(selectedBrowserId())}
+            triggerStyle={{
+              width: props.phone ? "100%" : menuWidth,
+              height: props.phone ? space[32] : space[24],
+              paddingLeft: space[12],
+              paddingRight: props.phone ? space[12] : space[8],
+            }}
+          >
+            <ActionItem
+              label={uiText("browserSystemDefault")}
+              checked={selectedBrowserId() === SYSTEM_BROWSER_ID}
+              onSelect={() => setPreferredBrowser(SYSTEM_BROWSER_ID)}
+            />
+            <Each of={browsers}>
+              {(browser) => (
+                <ActionItem
+                  label={formatBrowserName(browser(), browsers)}
+                  detail={
+                    browser().isDefault
+                      ? uiText("browserDefaultBadge")
+                      : undefined
+                  }
+                  checked={selectedBrowserId() === browser().id}
+                  onSelect={() => setPreferredBrowser(browser().id)}
+                />
+              )}
+            </Each>
+          </ActionMenu>
+        </AppearanceRow>
       </If>
       <ChoiceRow
         title={text("chatWidth")}

@@ -1,5 +1,5 @@
 import type { ArtifactResults } from "@eta/client-contracts";
-import { openUrl } from "nsh";
+import { openExternalLink } from "./browsers";
 
 export interface PreviewHostLike {
   address: () => { origin: string } | null;
@@ -38,6 +38,6 @@ export async function openArtifactInBrowser(
 ): Promise<boolean> {
   const url = await resolveArtifactPreviewUrl(host, artifactId, version);
   if (!url) return false;
-  await openUrl(url.href);
+  await openExternalLink(url.href);
   return true;
 }
