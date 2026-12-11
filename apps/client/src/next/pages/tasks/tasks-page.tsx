@@ -1,4 +1,4 @@
-import type { BoardTaskStatus, TaskResults } from "@eta/client-contracts";
+import type { BoardTaskStatus, BoardTaskView } from "@eta/client-contracts";
 import type {
   TaskDisplayProps,
   TaskFilterTab,
@@ -6,7 +6,6 @@ import type {
   TaskViewMode,
 } from "../../../shared/task-facts";
 import { effect, signal, View } from "nsh";
-import { Input } from "nsh/base";
 import { useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import {
@@ -14,174 +13,13 @@ import {
   filterBoardTasks,
   groupBoardTasks,
 } from "../../../shared/task-facts";
-import {
-  colors,
-  fontFamily,
-  Fonts,
-  grow,
-  isDarkCanvas,
-  nextSansFont,
-  row,
-} from "../../../shared/theme";
-import {
-  control,
-  nextShadow,
-  radius,
-  space,
-  weight,
-} from "../../../shared/tokens";
-import { Modal, NextText } from "../../ui";
+import { colors, grow, row } from "../../../shared/theme";
+import { CreateTaskModal } from "./create-task-modal";
 import { NextTaskDetailModal } from "./task-detail-modal";
 import { NextTaskDetailPane } from "./task-detail-pane";
 import { NextTasksBoard } from "./tasks-board";
 import { NextTasksHeader } from "./tasks-header";
 import { NextTasksList } from "./tasks-list";
-
-const descriptionMinHeight = 88;
-// design-value: concept v73 form input font size is 13px
-const inputFontSize = 13;
-
-function CreateTaskModal(props: {
-  initialStatus?: BoardTaskStatus;
-  onClose: () => void;
-  onCreated: (taskId: string) => void;
-}) {
-  const host = useHost();
-  const c = colors();
-  const fonts = Fonts();
-  const text = useText();
-  const title = signal("");
-  const description = signal("");
-  const saving = signal(false);
-
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
-
-  async function submit() {
-    const t = title().trim();
-    if (!t || saving()) return;
-    const defaultAgent = host.agents()[0]?.id ?? "";
-    const defaultConv = host
-      .conversations()
-      .find((item) => item.kind === "group" && !item.archived)?.id;
-    saving.set(true);
-    const created = await host.action(() =>
-      host.call<TaskResults["create"]>("tasks", "create", {
-        tasks: [
-          {
-            title: t,
-            description: description().trim(),
-            assignee: defaultAgent,
-          },
-        ],
-        conversationId: defaultConv,
-        status: props.initialStatus === "backlog" ? "backlog" : "todo",
-      }),
-    );
-    saving.set(false);
-    const first = created?.tasks[0];
-    if (first?.id) {
-      props.onCreated(first.id);
-    } else if (created !== undefined) {
-      props.onClose();
-    }
-  }
-
-  return (
-    <Modal
-      testID="next-tasks-new-modal"
-      title={text("nextNewTask")}
-      onClose={props.onClose}
-      footer={
-        <>
-          <View />
-          <View style={{ ...row, gap: space[8] }}>
-            <View
-              role="button"
-              onPress={props.onClose}
-              hoverStyle={{ backgroundColor: c().selected }}
-              style={{
-                ...row,
-                height: control.md,
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                cursor: "pointer",
-              }}
-            >
-              <NextText variant="small" tone="mutedInk">
-                {text("nextCancel")}
-              </NextText>
-            </View>
-            <View
-              role="button"
-              onPress={() => void submit()}
-              style={{
-                ...row,
-                height: control.md,
-                paddingHorizontal: space[12],
-                borderRadius: radius.md,
-                backgroundColor: c().button,
-                cursor: "pointer",
-              }}
-            >
-              <NextText variant="small" tone="buttonInk" weight={weight.strong}>
-                {text("nextCreate")}
-              </NextText>
-            </View>
-          </View>
-        </>
-      }
-    >
-      <View style={{ gap: space[12] }}>
-        <View style={{ gap: space[4] }}>
-          <NextText variant="caption" tone="muted" weight={weight.medium}>
-            {text("nextTitle")}
-          </NextText>
-          <Input
-            accessibilityLabel={text("nextTitle")}
-            value={title()}
-            onChange={({ value }) => title.set(value)}
-            placeholder={text("nextTaskTitlePlaceholder")}
-            style={{
-              height: control.lg,
-              paddingHorizontal: space[12],
-              borderRadius: radius.md,
-              backgroundColor: c().surface,
-              boxShadow: [...shadowSet().btn],
-              fontFamily: fontFamily(fonts().interface, nextSansFont),
-              fontSize: inputFontSize,
-              color: c().ink,
-              placeholderColor: c().faint,
-            }}
-          />
-        </View>
-        <View style={{ gap: space[4] }}>
-          <NextText variant="caption" tone="muted" weight={weight.medium}>
-            {text("nextDescription")}
-          </NextText>
-          <Input
-            accessibilityLabel={text("nextDescription")}
-            value={description()}
-            onChange={({ value }) => description.set(value)}
-            multiline
-            placeholder={text("nextTaskDescriptionPlaceholder")}
-            style={{
-              minHeight: descriptionMinHeight,
-              padding: space[12],
-              borderRadius: radius.md,
-              backgroundColor: c().surface,
-              boxShadow: [...shadowSet().btn],
-              fontFamily: fontFamily(fonts().interface, nextSansFont),
-              fontSize: inputFontSize,
-              color: c().ink,
-              placeholderColor: c().faint,
-            }}
-          />
-        </View>
-      </View>
-    </Modal>
-  );
-}
 
 /**
  * Linear-style Desktop Tasks page matching concept v73:
@@ -203,6 +41,7 @@ export function NextTasksPage(props: {
   const query = signal("");
   const groupBy = signal<TaskGroupBy>("status");
   const showDone = signal(false);
+  const showArchived = signal(false);
   const showProps = signal<TaskDisplayProps>({
     run: true,
     usage: true,
@@ -212,7 +51,10 @@ export function NextTasksPage(props: {
   const foldedGroups = signal<string[]>([]);
   const selectedTaskId = signal(props.initialTaskId ?? "");
   const detailModalOpen = signal(false);
-  const createModalStatus = signal<BoardTaskStatus | null>(null);
+  const createModalOpts = signal<{
+    status: BoardTaskStatus;
+    parentId?: string;
+  } | null>(null);
 
   let lastInitial = props.initialTaskId ?? "";
   effect(() => {
@@ -223,11 +65,16 @@ export function NextTasksPage(props: {
     }
   });
 
-  const allTasks = () => host.tasks();
+  const allTasks = () =>
+    showArchived()
+      ? [...host.tasks(), ...host.list<BoardTaskView>("tasks", "archived")]
+      : host.tasks();
+
   const visible = () =>
     filterBoardTasks(allTasks(), {
       filter: filter(),
       showDone: showDone(),
+      showArchived: showArchived(),
       agentId: agentFilter(),
       query: query(),
     });
@@ -289,11 +136,13 @@ export function NextTasksPage(props: {
         onGroupByChange={groupBy.set}
         showDone={showDone()}
         onShowDoneChange={showDone.set}
+        showArchived={showArchived()}
+        onShowArchivedChange={showArchived.set}
         showProps={showProps()}
         onToggleProp={toggleProp}
         displayOpen={displayOpen()}
         onDisplayOpenChange={displayOpen.set}
-        onCreateTask={() => createModalStatus.set("todo")}
+        onCreateTask={() => createModalOpts.set({ status: "todo" })}
       />
 
       {/* Workspace: List or Board + Right Task Detail Pane */}
@@ -319,7 +168,7 @@ export function NextTasksPage(props: {
                 selectedTaskId.set(id);
               }}
               showProps={showProps()}
-              onCreateInLane={(st) => createModalStatus.set(st)}
+              onCreateInLane={(st) => createModalOpts.set({ status: st })}
             />
           }
         >
@@ -333,7 +182,9 @@ export function NextTasksPage(props: {
               selectedTaskId.set(id);
             }}
             showProps={showProps()}
-            onCreateInGroup={(st) => createModalStatus.set(st ?? "todo")}
+            onCreateInGroup={(st) =>
+              createModalOpts.set({ status: st ?? "todo" })
+            }
           />
         </If>
 
@@ -345,6 +196,7 @@ export function NextTasksPage(props: {
               onClose={() => selectedTaskId.set("")}
               onOpenInChat={props.onOpenTaskInChat}
               onOpenModal={() => detailModalOpen.set(true)}
+              onSelectTask={(id) => selectedTaskId.set(id)}
             />
           )}
         </If>
@@ -356,17 +208,23 @@ export function NextTasksPage(props: {
           taskId={selectedTaskId()}
           onClose={() => detailModalOpen.set(false)}
           onOpenInChat={props.onOpenTaskInChat}
+          onSelectTask={(id) => selectedTaskId.set(id)}
+          onCreateSubtask={(parentId) =>
+            createModalOpts.set({ status: "todo", parentId })
+          }
+          onDeleted={() => selectedTaskId.set("")}
         />
       </If>
 
       {/* Create Task Modal */}
-      <If when={createModalStatus()}>
-        {(st) => (
+      <If when={createModalOpts()}>
+        {(opts) => (
           <CreateTaskModal
-            initialStatus={st()}
-            onClose={() => createModalStatus.set(null)}
+            initialStatus={opts().status}
+            initialParentId={opts().parentId}
+            onClose={() => createModalOpts.set(null)}
             onCreated={(id) => {
-              createModalStatus.set(null);
+              createModalOpts.set(null);
               selectedTaskId.set(id);
             }}
           />
