@@ -274,7 +274,7 @@ export function MenuFrame(props: {
           <SmoothScroll
             role="menu"
             style={{ maxHeight: room(), flexShrink: 1 }}
-            scrollbar={platform.desktop}
+            scrollbar={false}
           >
             {contentBody(false)}
           </SmoothScroll>
