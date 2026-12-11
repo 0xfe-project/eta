@@ -5,11 +5,11 @@ import type {
   RoutineResults,
   RoutineSchedule,
   RoutineSummary,
-  RoutineTrigger,
   RoutineTriggerMode,
   TriggerCatalogItem,
 } from "@eta/client-contracts";
 import type { RoutineTriggerKind } from "../../../shared/routines/automations";
+import type { TriggerConfigField } from "../../../shared/routines/trigger-config";
 import { HOURLY_STEPS } from "@eta/client-contracts";
 import { effect, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
@@ -18,21 +18,25 @@ import { follow, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import {
   buildRoutineSchedule,
+  buildRoutineTriggerPayload,
   composeBriefWithTarget,
+  effectiveTriggerModeOf,
+  extractTargetGroupFromBrief,
   parseRoutineTriggerKind,
+  scheduleValidationError,
+  triggerAccountOptions,
+  triggerCatalogSources,
+  validatePollingInterval,
+  validateTriggerSelection,
 } from "../../../shared/routines/automations";
 import { upcomingTimes } from "../../../shared/routines/schedule";
 import {
-  buildTriggerConfigPayload,
+  enumSelectionValue,
   initialTriggerConfigState,
   parseTriggerConfigSchema,
   validateTriggerField,
 } from "../../../shared/routines/trigger-config";
-import {
-  providerText,
-  sourceText,
-  triggerNameText,
-} from "../../../shared/routines/trigger-text";
+import { triggerNameText } from "../../../shared/routines/trigger-text";
 import {
   colors,
   focusRing,
@@ -55,7 +59,7 @@ import {
   weight,
 } from "../../../shared/tokens";
 import { CaptainBloomAvatar, Modal, NextText, SegControl } from "../../ui";
-import { AutoButton } from "./automations-controls";
+import { AutoButton, TogglePill } from "./automations-controls";
 
 // design-value: concept v73 Rule Create/Edit Modal width is 600px
 const ruleModalWidth = 600;
@@ -70,13 +74,15 @@ const dayPillHeight = 28;
 // design-value: concept v73 time input width is 92px, cron input width is 140px
 const timeInputWidth = 92;
 const cronInputWidth = 140;
+// design-value: timezone & polling inputs inside schedule/trigger blocks
+const timezoneInputWidth = 152;
+const pollingInputWidth = 96;
+const multilineTriggerFieldHeight = 76;
 // design-value: concept v73 surface-box padding inside modal is 12px 14px
 const boxPadY = 12;
 const boxPadX = 14;
 // design-value: concept v73 surface-box gap inside modal is 10px
 const boxGap = 10;
-
-const MAX_POLL_MINUTES = 7 * 24 * 60;
 
 // Monday..Sunday display order matching v73, mapped to cron weekday numbers (0=Sun..6=Sat).
 const WEEKDAY_PILLS: readonly { day: number; zh: string; en: string }[] = [
@@ -113,6 +119,7 @@ export function RuleEditorModal(props: {
   const name = signal(editing?.name ?? "");
   const brief = signal("");
   const briefDirty = signal(false);
+  const targetDirty = signal(false);
   const triggerKind = signal<RoutineTriggerKind>(
     parseRoutineTriggerKind(editing),
   );
@@ -167,17 +174,28 @@ export function RuleEditorModal(props: {
     existingTrigger?.config ? { ...existingTrigger.config } : {},
   );
   const triggerDrafts = signal<Record<string, string>>({});
+  const triggerTouched = signal<Record<string, boolean>>({});
   const triggerConfigEdited = signal(false);
 
   const busy = signal(false);
   const confirmDelete = signal(false);
   const submitError = signal("");
 
-  // Hydrate brief from `routines.<id>` briefs section when editing.
+  const groups = () =>
+    host
+      .conversations()
+      .filter((item) => item.kind === "group" && !item.archived);
+
+  // Hydrate brief and previously selected target group from `routines.<id>` when editing.
   effect(() => {
     const latestBrief = briefs()[0]?.text;
+    const groupList = groups();
     if (editing && latestBrief !== undefined && !untracked(briefDirty)) {
-      brief.set(latestBrief);
+      const parsed = extractTargetGroupFromBrief(latestBrief, groupList);
+      brief.set(parsed.body);
+      if (!untracked(targetDirty)) {
+        targetGroupId.set(parsed.groupId);
+      }
     }
   });
 
@@ -200,6 +218,18 @@ export function RuleEditorModal(props: {
       triggerConfig(),
     );
 
+  const accountOptions = () =>
+    triggerAccountOptions(selectedCatalogItem(), triggerAccountId());
+
+  const showAccountPicker = () =>
+    (selectedCatalogItem()?.accounts.length ?? 0) > 1 ||
+    Boolean(
+      triggerAccountId() &&
+        !selectedCatalogItem()?.accounts.some(
+          (account) => account.id === triggerAccountId(),
+        ),
+    );
+
   function selectTriggerItem(item: TriggerCatalogItem) {
     triggerProvider.set(item.provider);
     triggerSource.set(item.source);
@@ -217,6 +247,7 @@ export function RuleEditorModal(props: {
     const nextState = initialTriggerConfigState(parsed);
     triggerConfig.set(nextState.config);
     triggerDrafts.set(nextState.drafts);
+    triggerTouched.set({});
     triggerConfigEdited.set(true);
   }
 
@@ -256,6 +287,8 @@ export function RuleEditorModal(props: {
       );
       if (matched) {
         const existingCfg = untracked(triggerConfig);
+        const existingDrafts = untracked(triggerDrafts);
+        const touched = untracked(triggerTouched);
         const fields = parseTriggerConfigSchema(
           matched.provider,
           matched.trigger,
@@ -263,8 +296,20 @@ export function RuleEditorModal(props: {
           existingCfg,
         );
         const reconciled = initialTriggerConfigState(fields, existingCfg);
+        const nextDrafts = { ...reconciled.drafts };
+        for (const [key, value] of Object.entries(existingDrafts)) {
+          if (touched[key] || !Object.hasOwn(nextDrafts, key)) {
+            nextDrafts[key] = value;
+          }
+        }
         triggerConfig.set(reconciled.config);
-        triggerDrafts.set(reconciled.drafts);
+        triggerDrafts.set(nextDrafts);
+        if (!untracked(triggerAccountId) && matched.accounts.length === 1) {
+          triggerAccountId.set(matched.accounts[0]!.id);
+        }
+        if (!untracked(triggerMode) && matched.modes.length > 0) {
+          triggerMode.set(matched.modes[0]!);
+        }
       } else if (!untracked(triggerProvider) && items.length > 0) {
         selectTriggerItem(items[0]!);
       }
@@ -292,6 +337,16 @@ export function RuleEditorModal(props: {
       cron: cron(),
     });
 
+  const scheduleError = () =>
+    usesSchedule()
+      ? scheduleValidationError({
+          kind: freq(),
+          time: time(),
+          days: days(),
+          cron: cron(),
+        })
+      : "";
+
   const nextRunPreview = () => {
     const current = schedule();
     if (!current) return "—";
@@ -299,51 +354,34 @@ export function RuleEditorModal(props: {
     return upcomingTimes(current, timezone(), 2) || "—";
   };
 
-  const effectiveTriggerMode = (): RoutineTriggerMode | null => {
-    const item = selectedCatalogItem();
-    return (
-      triggerMode() ?? (item && item.modes.length === 1 ? item.modes[0]! : null)
+  const effectiveTriggerMode = (): RoutineTriggerMode | null =>
+    effectiveTriggerModeOf(triggerMode(), selectedCatalogItem());
+
+  const showPollingInput = () =>
+    effectiveTriggerMode() === "poll" ||
+    (effectiveTriggerMode() !== "webhook" &&
+      pollingIntervalText().trim() !== "");
+
+  const pollingError = () =>
+    validatePollingInterval(
+      pollingIntervalText(),
+      usesTrigger(),
+      effectiveTriggerMode(),
     );
-  };
 
-  const pollingError = () => {
-    if (!usesTrigger() || effectiveTriggerMode() === "webhook") return "";
-    const raw = pollingIntervalText().trim();
-    if (raw === "") return "";
-    const num = Number(raw);
-    if (!Number.isInteger(num) || num < 1 || num > MAX_POLL_MINUTES) {
-      return uiText("triggerPollingIntervalInvalid");
-    }
-    return "";
-  };
-
-  const triggerValid = () => {
-    if (!usesTrigger()) return true;
-    if (
-      !triggerProvider().trim() ||
-      !triggerSource().trim() ||
-      !triggerSlug().trim()
-    ) {
-      return false;
-    }
-    const item = selectedCatalogItem();
-    if (item && item.accounts.length > 1 && !triggerAccountId()) return false;
-    if (pollingError() !== "") return false;
-    return triggerFields().every(
-      (field) =>
-        validateTriggerField(
-          field,
-          triggerConfig(),
-          triggerDrafts(),
-          triggerProvider(),
-        ) === undefined,
-    );
-  };
-
-  const groups = () =>
-    host
-      .conversations()
-      .filter((item) => item.kind === "group" && !item.archived);
+  const triggerValid = () =>
+    validateTriggerSelection({
+      usesTrigger: usesTrigger(),
+      provider: triggerProvider(),
+      source: triggerSource(),
+      triggerSlug: triggerSlug(),
+      accountId: triggerAccountId(),
+      pollingError: pollingError(),
+      selectedItem: selectedCatalogItem(),
+      fields: triggerFields(),
+      config: triggerConfig(),
+      drafts: triggerDrafts(),
+    });
 
   const selectedGroupName = () =>
     groups().find((g) => g.id === targetGroupId())?.name ?? null;
@@ -351,9 +389,14 @@ export function RuleEditorModal(props: {
   const isRunning = () =>
     Boolean(editing?.runs.some((run) => run.status === "running"));
 
+  const canSaveOp = () =>
+    host.state().ops.length === 0 ||
+    host.can(editing ? "routines.update" : "routines.create");
+
   const valid = () =>
     Boolean(
-      name().trim() &&
+      canSaveOp() &&
+        name().trim() &&
         brief().trim() &&
         timezone().trim() &&
         (!usesSchedule() || schedule()) &&
@@ -371,44 +414,57 @@ export function RuleEditorModal(props: {
     }
   }
 
+  function updateConfigField(key: string, value: unknown) {
+    triggerConfigEdited.set(true);
+    triggerTouched.set({ ...triggerTouched(), [key]: true });
+    const next = { ...triggerConfig() };
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+    triggerConfig.set(next);
+  }
+
+  function updateDraftField(key: string, text: string) {
+    triggerConfigEdited.set(true);
+    triggerTouched.set({ ...triggerTouched(), [key]: true });
+    triggerDrafts.set({ ...triggerDrafts(), [key]: text });
+  }
+
+  function triggerFieldError(field: TriggerConfigField): string {
+    const err = validateTriggerField(
+      field,
+      triggerConfig(),
+      triggerDrafts(),
+      triggerProvider(),
+    );
+    if (!err) return "";
+    const emptyRequired =
+      err === uiText("triggerFieldEnterValue") ||
+      err === uiText("triggerFieldArrayRequired");
+    if (emptyRequired && !triggerTouched()[field.key]) return "";
+    return err;
+  }
+
   async function save() {
     const selectedSchedule = usesSchedule() ? schedule() : null;
     if ((usesSchedule() && !selectedSchedule) || !valid() || busy()) return;
     busy.set(true);
     submitError.set("");
 
-    let nextTrigger: RoutineTrigger | null = null;
-    if (usesTrigger()) {
-      const effectiveMode = effectiveTriggerMode();
-      const pollText = pollingIntervalText().trim();
-      const pollingIntervalMinutes =
-        effectiveMode !== "webhook" && pollText !== ""
-          ? Number(pollText)
-          : null;
-      const savedConfig =
-        existingTrigger !== null &&
-        !triggerConfigEdited() &&
-        existingTrigger.provider === triggerProvider().trim() &&
-        existingTrigger.source === triggerSource().trim() &&
-        existingTrigger.trigger === triggerSlug().trim()
-          ? { ...existingTrigger.config }
-          : undefined;
-      nextTrigger = {
-        provider: triggerProvider().trim(),
-        source: triggerSource().trim(),
-        trigger: triggerSlug().trim(),
-        accountId: triggerAccountId() || null,
-        config:
-          savedConfig ??
-          buildTriggerConfigPayload(
-            triggerFields(),
-            triggerConfig(),
-            triggerDrafts(),
-          ),
-        mode: effectiveMode,
-        pollingIntervalMinutes,
-      };
-    }
+    const nextTrigger = usesTrigger()
+      ? buildRoutineTriggerPayload({
+          provider: triggerProvider(),
+          source: triggerSource(),
+          triggerSlug: triggerSlug(),
+          accountId: triggerAccountId(),
+          effectiveMode: effectiveTriggerMode(),
+          pollingIntervalText: pollingIntervalText(),
+          fields: triggerFields(),
+          config: triggerConfig(),
+          drafts: triggerDrafts(),
+          existingTrigger,
+          configEdited: triggerConfigEdited(),
+        })
+      : null;
 
     const fields: RoutineFields = {
       name: name().trim(),
@@ -456,25 +512,7 @@ export function RuleEditorModal(props: {
     }
   }
 
-  const triggerSources = () => {
-    const seen = new Map<
-      string,
-      { provider: string; source: string; label: string }
-    >();
-    for (const item of catalogTriggers()) {
-      const key = `${item.provider}::${item.source}`;
-      if (!seen.has(key)) {
-        const src = sourceText(item.provider, item.source, item.sourceName);
-        const prov = providerText(item.provider, item.provider);
-        seen.set(key, {
-          provider: item.provider,
-          source: item.source,
-          label: src || prov,
-        });
-      }
-    }
-    return [...seen.values()];
-  };
+  const triggerSources = () => triggerCatalogSources(catalogTriggers());
 
   const eventsForSource = () =>
     catalogTriggers().filter(
@@ -511,7 +549,7 @@ export function RuleEditorModal(props: {
       onClose={props.onClose}
       footer={
         <>
-          <View style={{ ...row, gap: space[8] }}>
+          <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
             <If
               when={Boolean(editing)}
               else={
@@ -531,6 +569,11 @@ export function RuleEditorModal(props: {
                 disabled={busy() || isRunning() || !host.can("routines.delete")}
                 onPress={() => void remove()}
               />
+              <If when={isRunning()}>
+                <NextText variant="caption" tone="warning">
+                  {uiText("deleteRoutineRunning")}
+                </NextText>
+              </If>
             </If>
           </View>
           <View style={{ ...row, gap: space[8] }}>
@@ -699,9 +742,18 @@ export function RuleEditorModal(props: {
                     />
                   </If>
                 </View>
-                <NextText variant="caption" tone="faint" mono>
-                  {timezone()}
-                </NextText>
+                <Input
+                  testID="next-auto-timezone-input"
+                  accessibilityLabel={uiText("autoTimezoneLabel")}
+                  value={timezone()}
+                  placeholder="UTC"
+                  onChange={({ value }) => timezone.set(value)}
+                  focusStyle={{ borderColor: c().strong }}
+                  style={{
+                    ...monoInputStyle(),
+                    width: timezoneInputWidth,
+                  }}
+                />
               </View>
 
               <If when={freq() === "hourly"}>
@@ -785,9 +837,20 @@ export function RuleEditorModal(props: {
                 </View>
               </If>
 
-              <NextText variant="caption" tone="muted" mono>
-                {uiText("autoNextRunPreview", { preview: nextRunPreview() })}
-              </NextText>
+              <If
+                when={scheduleError()}
+                else={
+                  <NextText variant="caption" tone="muted" mono>
+                    {uiText("autoNextRunPreview", {
+                      preview: nextRunPreview(),
+                    })}
+                  </NextText>
+                }
+              >
+                <NextText variant="caption" tone="red">
+                  {scheduleError()}
+                </NextText>
+              </If>
             </View>
           </If>
 
@@ -803,6 +866,30 @@ export function RuleEditorModal(props: {
                 gap: boxGap,
               }}
             >
+              <View
+                style={{
+                  ...row,
+                  justifyContent: "space-between",
+                  gap: space[8],
+                }}
+              >
+                <NextText
+                  variant="caption"
+                  tone="mutedInk"
+                  weight={weight.strong}
+                >
+                  {uiText("eventTrigger")}
+                </NextText>
+                <AutoButton
+                  testID="next-auto-trigger-refresh"
+                  label={uiText("refreshTriggers")}
+                  variant="quiet"
+                  compact
+                  disabled={catalogLoading()}
+                  onPress={() => void loadTriggers(true)}
+                />
+              </View>
+
               <If when={catalogLoading()}>
                 <NextText variant="caption" tone="muted">
                   {uiText("loadingTriggers")}
@@ -810,23 +897,9 @@ export function RuleEditorModal(props: {
               </If>
 
               <If when={!catalogLoading() && catalogError()}>
-                <View
-                  style={{
-                    ...row,
-                    justifyContent: "space-between",
-                    gap: space[8],
-                  }}
-                >
-                  <NextText variant="caption" tone="red" style={{ flex: 1 }}>
-                    {catalogError()}
-                  </NextText>
-                  <AutoButton
-                    label={uiText("refreshTriggers")}
-                    variant="secondary"
-                    compact
-                    onPress={() => void loadTriggers(true)}
-                  />
-                </View>
+                <NextText variant="caption" tone="red">
+                  {catalogError()}
+                </NextText>
               </If>
 
               <If
@@ -836,36 +909,23 @@ export function RuleEditorModal(props: {
                   catalogTriggers().length === 0
                 }
               >
-                <View
-                  style={{
-                    ...row,
-                    justifyContent: "space-between",
-                    gap: space[8],
-                  }}
-                >
-                  <View style={{ flex: 1, gap: space[2] }}>
-                    <NextText
-                      variant="small"
-                      tone="mutedInk"
-                      weight={weight.medium}
-                    >
-                      {uiText("noTriggersAvailable")}
-                    </NextText>
-                    <NextText variant="caption" tone="muted">
-                      {uiText("noTriggersAvailableHint")}
-                    </NextText>
-                  </View>
-                  <AutoButton
-                    label={uiText("refreshTriggers")}
-                    variant="secondary"
-                    compact
-                    onPress={() => void loadTriggers(true)}
-                  />
+                <View style={{ gap: space[2] }}>
+                  <NextText
+                    variant="small"
+                    tone="mutedInk"
+                    weight={weight.medium}
+                  >
+                    {uiText("noTriggersAvailable")}
+                  </NextText>
+                  <NextText variant="caption" tone="muted">
+                    {uiText("noTriggersAvailableHint")}
+                  </NextText>
                 </View>
               </If>
 
               <If when={!catalogLoading() && catalogTriggers().length > 0}>
-                <View style={{ gap: space[8] }}>
+                <View style={{ gap: space[12] }}>
+                  {/* Source Picker */}
                   <View style={{ gap: space[4] }}>
                     <NextText variant="caption" tone="muted">
                       {uiText("autoTriggerProviderLabel")}
@@ -919,6 +979,7 @@ export function RuleEditorModal(props: {
                     </View>
                   </View>
 
+                  {/* Event Type Picker */}
                   <If when={eventsForSource().length > 0}>
                     <View style={{ gap: space[4] }}>
                       <NextText variant="caption" tone="muted">
@@ -977,6 +1038,70 @@ export function RuleEditorModal(props: {
                     </View>
                   </If>
 
+                  {/* Account Picker (when multiple accounts exist) */}
+                  <If when={showAccountPicker()}>
+                    <View
+                      testID="next-auto-trigger-accounts"
+                      style={{ gap: space[4] }}
+                    >
+                      <NextText variant="caption" tone="muted">
+                        {uiText("triggerAccount")}
+                      </NextText>
+                      <View style={{ ...row, gap: space[4], flexWrap: "wrap" }}>
+                        <Each of={accountOptions()} key={(acc) => acc.id}>
+                          {(acc) => {
+                            const active = () =>
+                              triggerAccountId() === acc().id;
+                            return (
+                              <View
+                                role="button"
+                                accessibilityLabel={acc().label}
+                                accessibilityState={{ selected: active() }}
+                                onPress={() => triggerAccountId.set(acc().id)}
+                                focusVisibleStyle={focusRing(c())}
+                                style={{
+                                  height: control.md,
+                                  paddingHorizontal: space[8],
+                                  borderRadius: radius.md,
+                                  backgroundColor: active()
+                                    ? c().button
+                                    : c().canvas,
+                                  boxShadow: active()
+                                    ? undefined
+                                    : [...shadowSet().btn],
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <NextText
+                                  variant="caption"
+                                  tone={active() ? "buttonInk" : "ink"}
+                                  weight={
+                                    active() ? weight.strong : weight.medium
+                                  }
+                                >
+                                  {acc().label}
+                                </NextText>
+                              </View>
+                            );
+                          }}
+                        </Each>
+                      </View>
+                      <If
+                        when={
+                          (selectedCatalogItem()?.accounts.length ?? 0) > 1 &&
+                          !triggerAccountId()
+                        }
+                      >
+                        <NextText variant="caption" tone="red">
+                          {uiText("triggerAccountRequired")}
+                        </NextText>
+                      </If>
+                    </View>
+                  </If>
+
+                  {/* Delivery Mode Picker */}
                   <If
                     when={
                       selectedCatalogItem() &&
@@ -994,6 +1119,7 @@ export function RuleEditorModal(props: {
                         {uiText("triggerDeliveryMode")}
                       </NextText>
                       <SegControl
+                        testID="next-auto-trigger-mode"
                         value={effectiveTriggerMode() ?? "poll"}
                         options={selectedCatalogItem()!.modes.map((m) => ({
                           value: m,
@@ -1002,47 +1128,378 @@ export function RuleEditorModal(props: {
                               ? uiText("triggerModeWebhookShort")
                               : uiText("triggerModePollShort"),
                         }))}
-                        onChange={(mode) => triggerMode.set(mode)}
+                        onChange={(mode) => {
+                          triggerMode.set(mode);
+                          if (mode !== "poll") pollingIntervalText.set("");
+                        }}
                       />
                     </View>
                   </If>
 
+                  {/* Polling Interval Input */}
+                  <If when={showPollingInput()}>
+                    <View
+                      testID="next-auto-trigger-polling"
+                      style={{ gap: space[4] }}
+                    >
+                      <NextText variant="caption" tone="muted">
+                        {triggerProvider() === "file-watch"
+                          ? uiText("triggerFileWatchPollingInterval")
+                          : uiText("triggerPollingInterval")}
+                      </NextText>
+                      <View style={{ ...row, gap: space[8] }}>
+                        <Input
+                          testID="next-auto-polling-input"
+                          accessibilityLabel={uiText("triggerPollingInterval")}
+                          value={pollingIntervalText()}
+                          placeholder={
+                            triggerProvider() === "rss" ||
+                            triggerProvider() === "web-monitor"
+                              ? "15"
+                              : "5"
+                          }
+                          onChange={({ value }) =>
+                            pollingIntervalText.set(value)
+                          }
+                          focusStyle={{ borderColor: c().strong }}
+                          style={{
+                            ...monoInputStyle(),
+                            width: pollingInputWidth,
+                          }}
+                        />
+                        <NextText
+                          variant="caption"
+                          tone={pollingError() ? "red" : "muted"}
+                          style={{ flex: 1 }}
+                        >
+                          {pollingError() ||
+                            (triggerProvider() === "file-watch"
+                              ? uiText("triggerFileWatchPollingHint")
+                              : uiText("triggerPollingIntervalHint"))}
+                        </NextText>
+                      </View>
+                    </View>
+                  </If>
+
+                  {/* Typed Schema-Driven Trigger Config Fields */}
                   <If when={triggerFields().length > 0}>
                     <View style={{ gap: space[8] }}>
                       <Each of={triggerFields()} key={(field) => field.key}>
-                        {(field) => (
-                          <View style={{ gap: space[4] }}>
-                            <NextText variant="caption" tone="mutedInk">
-                              {field().title}
-                              {field().required ? " *" : ""}
-                            </NextText>
-                            <Input
-                              accessibilityLabel={field().title}
-                              value={
-                                triggerDrafts()[field().key] ??
-                                String(triggerConfig()[field().key] ?? "")
+                        {(field) => {
+                          const spec = () => field();
+                          const err = () => triggerFieldError(spec());
+                          const isDraftKind = () =>
+                            spec().kind === "number" ||
+                            spec().kind === "integer" ||
+                            spec().kind === "array" ||
+                            spec().kind === "object";
+                          const fieldTextValue = () => {
+                            if (isDraftKind()) {
+                              if (Object.hasOwn(triggerDrafts(), spec().key)) {
+                                return triggerDrafts()[spec().key] ?? "";
                               }
-                              placeholder={field().placeholder}
-                              onChange={({ value }) => {
-                                triggerConfigEdited.set(true);
-                                triggerDrafts.set({
-                                  ...triggerDrafts(),
-                                  [field().key]: value,
-                                });
-                                triggerConfig.set({
-                                  ...triggerConfig(),
-                                  [field().key]: value,
-                                });
-                              }}
-                              focusStyle={{ borderColor: c().strong }}
-                              style={{
-                                ...inputBaseStyle(),
-                                height: control.md,
-                                paddingHorizontal: space[8],
-                              }}
-                            />
-                          </View>
-                        )}
+                              const val = triggerConfig()[spec().key];
+                              return val !== undefined ? String(val) : "";
+                            }
+                            const val = triggerConfig()[spec().key];
+                            return val !== undefined && val !== null
+                              ? String(val)
+                              : "";
+                          };
+                          return (
+                            <View style={{ gap: space[4] }}>
+                              <If
+                                when={spec().kind === "boolean"}
+                                else={
+                                  <>
+                                    <NextText variant="caption" tone="mutedInk">
+                                      {spec().title}
+                                      {spec().required ? " *" : ""}
+                                    </NextText>
+                                    <If when={spec().description}>
+                                      <NextText variant="caption" tone="muted">
+                                        {spec().description}
+                                      </NextText>
+                                    </If>
+
+                                    <If
+                                      when={spec().kind === "enum"}
+                                      else={
+                                        <If
+                                          when={
+                                            spec().kind === "array" &&
+                                            (spec().arrayOptions?.length ?? 0) >
+                                              0
+                                          }
+                                          else={
+                                            <Input
+                                              accessibilityLabel={spec().title}
+                                              value={fieldTextValue()}
+                                              placeholder={
+                                                spec().placeholder ||
+                                                (spec().kind === "object"
+                                                  ? '{"key": "value"}'
+                                                  : spec().kind === "array"
+                                                    ? spec().arrayItemKind ===
+                                                      "other"
+                                                      ? '["item"]'
+                                                      : "a, b"
+                                                    : "")
+                                              }
+                                              masked={spec().secret}
+                                              multiline={
+                                                spec().multiline ||
+                                                spec().kind === "object"
+                                              }
+                                              onChange={({ value }) => {
+                                                if (isDraftKind()) {
+                                                  updateDraftField(
+                                                    spec().key,
+                                                    value,
+                                                  );
+                                                } else {
+                                                  updateConfigField(
+                                                    spec().key,
+                                                    value,
+                                                  );
+                                                }
+                                              }}
+                                              focusStyle={{
+                                                borderColor: c().strong,
+                                              }}
+                                              style={
+                                                spec().multiline ||
+                                                spec().kind === "object"
+                                                  ? {
+                                                      ...inputBaseStyle(),
+                                                      minHeight:
+                                                        multilineTriggerFieldHeight,
+                                                      paddingVertical: space[8],
+                                                      paddingHorizontal:
+                                                        space[8],
+                                                    }
+                                                  : {
+                                                      ...inputBaseStyle(),
+                                                      height: control.md,
+                                                      paddingHorizontal:
+                                                        space[8],
+                                                    }
+                                              }
+                                            />
+                                          }
+                                        >
+                                          <View
+                                            style={{
+                                              ...row,
+                                              gap: space[4],
+                                              flexWrap: "wrap",
+                                            }}
+                                          >
+                                            <Each
+                                              of={spec().arrayOptions ?? []}
+                                              key={(opt) => opt.value}
+                                            >
+                                              {(opt) => {
+                                                const active = () => {
+                                                  const cur =
+                                                    triggerConfig()[spec().key];
+                                                  return (
+                                                    Array.isArray(cur) &&
+                                                    cur.some((v) =>
+                                                      Object.is(v, opt().raw),
+                                                    )
+                                                  );
+                                                };
+                                                return (
+                                                  <View
+                                                    role="checkbox"
+                                                    accessibilityLabel={`${spec().title}: ${opt().label}`}
+                                                    accessibilityState={{
+                                                      checked: active(),
+                                                    }}
+                                                    onPress={() => {
+                                                      const cur = Array.isArray(
+                                                        triggerConfig()[
+                                                          spec().key
+                                                        ],
+                                                      )
+                                                        ? [
+                                                            ...(triggerConfig()[
+                                                              spec().key
+                                                            ] as unknown[]),
+                                                          ]
+                                                        : [];
+                                                      const idx = cur.findIndex(
+                                                        (v) =>
+                                                          Object.is(
+                                                            v,
+                                                            opt().raw,
+                                                          ),
+                                                      );
+                                                      if (idx >= 0) {
+                                                        cur.splice(idx, 1);
+                                                      } else {
+                                                        cur.push(opt().raw);
+                                                      }
+                                                      updateConfigField(
+                                                        spec().key,
+                                                        cur,
+                                                      );
+                                                    }}
+                                                    focusVisibleStyle={focusRing(
+                                                      c(),
+                                                    )}
+                                                    style={{
+                                                      height: control.sm,
+                                                      paddingHorizontal:
+                                                        space[8],
+                                                      borderRadius: radius.md,
+                                                      backgroundColor: active()
+                                                        ? c().button
+                                                        : c().canvas,
+                                                      boxShadow: active()
+                                                        ? undefined
+                                                        : [...shadowSet().btn],
+                                                      alignItems: "center",
+                                                      justifyContent: "center",
+                                                      cursor: "pointer",
+                                                    }}
+                                                  >
+                                                    <NextText
+                                                      variant="caption"
+                                                      tone={
+                                                        active()
+                                                          ? "buttonInk"
+                                                          : "ink"
+                                                      }
+                                                      weight={
+                                                        active()
+                                                          ? weight.strong
+                                                          : weight.medium
+                                                      }
+                                                    >
+                                                      {opt().label}
+                                                    </NextText>
+                                                  </View>
+                                                );
+                                              }}
+                                            </Each>
+                                          </View>
+                                        </If>
+                                      }
+                                    >
+                                      <View
+                                        style={{
+                                          ...row,
+                                          gap: space[4],
+                                          flexWrap: "wrap",
+                                        }}
+                                      >
+                                        <Each
+                                          of={spec().options}
+                                          key={(opt) => opt.value}
+                                        >
+                                          {(opt) => {
+                                            const selectedVal = () =>
+                                              enumSelectionValue(
+                                                spec(),
+                                                triggerConfig()[spec().key],
+                                              );
+                                            const active = () =>
+                                              selectedVal() === opt().value;
+                                            return (
+                                              <View
+                                                role="button"
+                                                accessibilityLabel={opt().label}
+                                                accessibilityState={{
+                                                  selected: active(),
+                                                }}
+                                                onPress={() =>
+                                                  updateConfigField(
+                                                    spec().key,
+                                                    opt().raw,
+                                                  )
+                                                }
+                                                focusVisibleStyle={focusRing(
+                                                  c(),
+                                                )}
+                                                style={{
+                                                  height: control.sm,
+                                                  paddingHorizontal: space[8],
+                                                  borderRadius: radius.md,
+                                                  backgroundColor: active()
+                                                    ? c().button
+                                                    : c().canvas,
+                                                  boxShadow: active()
+                                                    ? undefined
+                                                    : [...shadowSet().btn],
+                                                  alignItems: "center",
+                                                  justifyContent: "center",
+                                                  cursor: "pointer",
+                                                }}
+                                              >
+                                                <NextText
+                                                  variant="caption"
+                                                  tone={
+                                                    active()
+                                                      ? "buttonInk"
+                                                      : "ink"
+                                                  }
+                                                  weight={
+                                                    active()
+                                                      ? weight.strong
+                                                      : weight.medium
+                                                  }
+                                                >
+                                                  {opt().label}
+                                                </NextText>
+                                              </View>
+                                            );
+                                          }}
+                                        </Each>
+                                      </View>
+                                    </If>
+
+                                    <If when={err()}>
+                                      <NextText variant="caption" tone="red">
+                                        {err()}
+                                      </NextText>
+                                    </If>
+                                  </>
+                                }
+                              >
+                                <View
+                                  style={{
+                                    ...row,
+                                    justifyContent: "space-between",
+                                    gap: space[8],
+                                  }}
+                                >
+                                  <View style={{ flex: 1, gap: space[2] }}>
+                                    <NextText variant="caption" tone="mutedInk">
+                                      {spec().title}
+                                    </NextText>
+                                    <If when={spec().description}>
+                                      <NextText variant="caption" tone="muted">
+                                        {spec().description}
+                                      </NextText>
+                                    </If>
+                                  </View>
+                                  <TogglePill
+                                    on={Boolean(triggerConfig()[spec().key])}
+                                    label={spec().title}
+                                    onToggle={() =>
+                                      updateConfigField(
+                                        spec().key,
+                                        !triggerConfig()[spec().key],
+                                      )
+                                    }
+                                  />
+                                </View>
+                              </If>
+                            </View>
+                          );
+                        }}
                       </Each>
                     </View>
                   </If>
@@ -1089,7 +1546,10 @@ export function RuleEditorModal(props: {
                   role="button"
                   accessibilityLabel={uiText("autoTargetDefaultChat")}
                   accessibilityState={{ selected: targetGroupId() === "" }}
-                  onPress={() => targetGroupId.set("")}
+                  onPress={() => {
+                    targetDirty.set(true);
+                    targetGroupId.set("");
+                  }}
                   focusVisibleStyle={focusRing(c())}
                   style={{
                     height: control.sm,
@@ -1122,7 +1582,10 @@ export function RuleEditorModal(props: {
                         role="button"
                         accessibilityLabel={group().name}
                         accessibilityState={{ selected: active() }}
-                        onPress={() => targetGroupId.set(group().id)}
+                        onPress={() => {
+                          targetDirty.set(true);
+                          targetGroupId.set(group().id);
+                        }}
                         focusVisibleStyle={focusRing(c())}
                         style={{
                           height: control.sm,

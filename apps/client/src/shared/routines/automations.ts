@@ -1,14 +1,24 @@
 import type {
+  ConversationSummary,
   HourlyStep,
   RoutineInfo,
   RoutineSchedule,
+  RoutinesStatus,
   RoutineSummary,
+  RoutineTrigger,
+  RoutineTriggerMode,
   RunListing,
   RunStatus,
   RunView,
+  TriggerCatalogItem,
 } from "@eta/client-contracts";
-import { formatLocale, localizedText } from "../../i18n";
+import type { TriggerConfigField } from "./trigger-config";
+import { formatLocale, localizedText, uiText } from "../../i18n";
 import { clockTime, scheduleLabel, shortDate } from "./schedule";
+import {
+  buildTriggerConfigPayload,
+  validateTriggerField,
+} from "./trigger-config";
 import { providerText, sourceText, triggerNameText } from "./trigger-text";
 
 export type RoutineTriggerKind = "schedule" | "trigger" | "both";
@@ -20,11 +30,21 @@ export interface PartitionedRoutines {
   paused: RoutineSummary[];
 }
 
-export type ReportBlock =
-  | { kind: "heading"; text: string }
-  | { kind: "list"; items: string[] }
-  | { kind: "code"; text: string }
-  | { kind: "paragraph"; text: string };
+export interface TriggerSourceOption {
+  provider: string;
+  source: string;
+  label: string;
+}
+
+export interface TriggerAccountOption {
+  id: string;
+  label: string;
+}
+
+/** Setting key used by `captain.setSetting` to enable Captain's routine supervisor. */
+export const CAPTAIN_SUPERVISOR_SETTING_KEY = "supervisorEnabled";
+
+const MAX_TRIGGER_POLL_MINUTES = 7 * 24 * 60;
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -56,6 +76,35 @@ export function routineHasFailure(routine: RoutineSummary): boolean {
   if (routine.unseenFailures > 0) return true;
   const latest = routine.runs[0];
   return latest?.status === "failed";
+}
+
+/** Whether a routine is currently executing (either locally dispatched or active on host). */
+export function routineIsRunning(
+  routine: Pick<RoutineSummary, "id" | "runs">,
+  localRunningIds?: Readonly<Record<string, boolean>>,
+): boolean {
+  return Boolean(
+    localRunningIds?.[routine.id] ||
+      routine.runs.some((run) => run.status === "running"),
+  );
+}
+
+/** Whether an enabled routine's event trigger is currently in an error state. */
+export function routineTriggerHasError(
+  routine: Pick<RoutineInfo, "enabled" | "trigger">,
+): boolean {
+  return Boolean(routine.enabled && routine.trigger?.status === "error");
+}
+
+/** Human-readable explanation text for why Captain cannot currently run routines. */
+export function captainOffReasonText(status?: RoutinesStatus | null): string {
+  if (status?.reason === "no_model") {
+    return uiText("captainHasNoModelChooseOne");
+  }
+  if (status?.reason === "supervisor_off") {
+    return uiText("captainSupervisorOff");
+  }
+  return uiText("turnOnCaptainToResumeRoutines");
 }
 
 /** Compact human-readable schedule/trigger label for the duty roster column. */
@@ -175,6 +224,15 @@ export function runIsOk(status: RunStatus): boolean {
   return status === "sent" || status === "no_news";
 }
 
+/** The report markdown without a leading heading that only repeats `run.title`. */
+export function reportBody(run: Pick<RunView, "title" | "report">): string {
+  const report = run.report ?? "";
+  const heading = /^#{1,6}\s+(.+)\n*/.exec(report);
+  return heading && heading[1]!.trim() === run.title?.trim()
+    ? report.slice(heading[0].length)
+    : report;
+}
+
 /** Headline summary for attention cards and the report reader title bar. */
 export function runHeadline(
   run: Pick<RunListing, "title" | "status"> & {
@@ -248,77 +306,58 @@ export function buildRoutineSchedule(input: {
   }
 }
 
-/**
- * Lightweight pure markdown block parser for rendering routine reports in Swiss typography
- * without pulling legacy rich-text JSX components into `src/next/`.
- */
-export function parseReportBlocks(markdown: string): ReportBlock[] {
-  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
-  const blocks: ReportBlock[] = [];
-  let paragraphLines: string[] = [];
-  let listItems: string[] = [];
-  let codeLines: string[] = [];
-  let inCode = false;
-
-  const flushParagraph = () => {
-    if (paragraphLines.length > 0) {
-      blocks.push({ kind: "paragraph", text: paragraphLines.join(" ").trim() });
-      paragraphLines = [];
-    }
-  };
-  const flushList = () => {
-    if (listItems.length > 0) {
-      blocks.push({ kind: "list", items: listItems });
-      listItems = [];
-    }
-  };
-
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
-    if (trimmed.startsWith("```")) {
-      if (inCode) {
-        blocks.push({ kind: "code", text: codeLines.join("\n") });
-        codeLines = [];
-        inCode = false;
-      } else {
-        flushParagraph();
-        flushList();
-        inCode = true;
+/** Inline schedule validation hint when the user's schedule input is incomplete or invalid. */
+export function scheduleValidationError(input: {
+  kind: RoutineSchedule["kind"];
+  time: string;
+  days: readonly number[];
+  cron: string;
+}): string {
+  switch (input.kind) {
+    case "daily":
+    case "weekly": {
+      const trimmed = input.time.trim();
+      if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(trimmed)) {
+        return uiText("autoTimeInvalid");
       }
-      continue;
+      return "";
     }
-    if (inCode) {
-      codeLines.push(rawLine);
-      continue;
+    case "cron": {
+      const trimmed = input.cron.trim();
+      if (trimmed.split(/\s+/).filter(Boolean).length !== 5) {
+        return uiText("autoCronInvalid");
+      }
+      return "";
     }
-    if (trimmed === "") {
-      flushParagraph();
-      flushList();
-      continue;
-    }
-    const headingMatch = /^#{1,4}\s+(\S.*)$/.exec(trimmed);
-    if (headingMatch) {
-      flushParagraph();
-      flushList();
-      blocks.push({ kind: "heading", text: headingMatch[1]!.trim() });
-      continue;
-    }
-    const listMatch = /^(?:[-*+]|\d+\.)\s+(\S.*)$/.exec(trimmed);
-    if (listMatch) {
-      flushParagraph();
-      listItems.push(listMatch[1]!.trim());
-      continue;
-    }
-    flushList();
-    paragraphLines.push(trimmed);
+    case "hourly":
+      return "";
   }
+}
 
-  if (inCode && codeLines.length > 0) {
-    blocks.push({ kind: "code", text: codeLines.join("\n") });
+const TARGET_SUFFIX_PATTERNS = [
+  /\n*将汇报结果发送到「([^」]+)」群聊。\s*$/,
+  /\n*Send the summary to group "([^"]+)"\.\s*$/,
+] as const;
+
+/** Extract a previously appended target-group delivery suffix from a brief when editing. */
+export function extractTargetGroupFromBrief(
+  brief: string,
+  groups: readonly Pick<ConversationSummary, "id" | "name">[],
+): { body: string; groupId: string } {
+  for (const pattern of TARGET_SUFFIX_PATTERNS) {
+    const match = pattern.exec(brief);
+    if (match) {
+      const groupName = match[1]!.trim();
+      const found = groups.find((g) => g.name === groupName);
+      if (found) {
+        return {
+          body: brief.slice(0, match.index).trimEnd(),
+          groupId: found.id,
+        };
+      }
+    }
   }
-  flushParagraph();
-  flushList();
-  return blocks;
+  return { body: brief, groupId: "" };
 }
 
 /** Combine brief text with an optional target conversation delivery instruction when creating/editing. */
@@ -326,14 +365,168 @@ export function composeBriefWithTarget(
   brief: string,
   targetGroupName: string | null,
 ): string {
-  const trimmed = brief.trim();
-  if (!targetGroupName) return trimmed;
-  if (trimmed.includes(targetGroupName)) return trimmed;
+  let cleaned = brief.trim();
+  for (const pattern of TARGET_SUFFIX_PATTERNS) {
+    cleaned = cleaned.replace(pattern, "").trimEnd();
+  }
+  if (!targetGroupName) return cleaned;
   const suffix = localizedText(
     `Send the summary to group "${targetGroupName}".`,
     `将汇报结果发送到「${targetGroupName}」群聊。`,
   );
-  return trimmed ? `${trimmed}\n\n${suffix}` : suffix;
+  return cleaned ? `${cleaned}\n\n${suffix}` : suffix;
+}
+
+/** Deduplicated list of trigger sources from the host catalog for the Rule Editor picker. */
+export function triggerCatalogSources(
+  items: readonly TriggerCatalogItem[],
+): TriggerSourceOption[] {
+  const seen = new Map<string, TriggerSourceOption>();
+  for (const item of items) {
+    const key = `${item.provider}::${item.source}`;
+    if (!seen.has(key)) {
+      const src = sourceText(item.provider, item.source, item.sourceName);
+      const prov = providerText(item.provider, item.provider);
+      seen.set(key, {
+        provider: item.provider,
+        source: item.source,
+        label: src || prov,
+      });
+    }
+  }
+  return [...seen.values()];
+}
+
+/** Account picker options for a selected trigger catalog item, preserving an existing saved account. */
+export function triggerAccountOptions(
+  item: TriggerCatalogItem | undefined,
+  currentAccountId: string | null,
+): TriggerAccountOption[] {
+  const list = (item?.accounts ?? []).map((account) => ({
+    id: account.id,
+    label:
+      account.label && account.label !== account.id
+        ? `${account.label} (${account.id})`
+        : account.id,
+  }));
+  if (
+    currentAccountId &&
+    !list.some((account) => account.id === currentAccountId)
+  ) {
+    list.unshift({ id: currentAccountId, label: currentAccountId });
+  }
+  return list;
+}
+
+/** Effective trigger delivery mode given user choice and catalog modes. */
+export function effectiveTriggerModeOf(
+  mode: RoutineTriggerMode | null,
+  item: Pick<TriggerCatalogItem, "modes"> | undefined,
+): RoutineTriggerMode | null {
+  return mode ?? (item && item.modes.length === 1 ? item.modes[0]! : null);
+}
+
+/** Validate optional polling interval text (positive integer minutes within bounds). */
+export function validatePollingInterval(
+  rawText: string,
+  usesTrigger: boolean,
+  effectiveMode: RoutineTriggerMode | null,
+): string {
+  if (!usesTrigger || effectiveMode === "webhook") return "";
+  const raw = rawText.trim();
+  if (raw === "") return "";
+  const num = Number(raw);
+  if (!Number.isInteger(num) || num < 1 || num > MAX_TRIGGER_POLL_MINUTES) {
+    return uiText("triggerPollingIntervalInvalid");
+  }
+  return "";
+}
+
+/** Validate the complete event trigger selection and its schema-driven config fields. */
+export function validateTriggerSelection(input: {
+  usesTrigger: boolean;
+  provider: string;
+  source: string;
+  triggerSlug: string;
+  accountId: string | null;
+  pollingError: string;
+  selectedItem: TriggerCatalogItem | undefined;
+  fields: readonly TriggerConfigField[];
+  config: Record<string, unknown>;
+  drafts: Record<string, string>;
+}): boolean {
+  if (!input.usesTrigger) return true;
+  if (
+    !input.provider.trim() ||
+    !input.source.trim() ||
+    !input.triggerSlug.trim()
+  ) {
+    return false;
+  }
+  if (
+    input.selectedItem &&
+    input.selectedItem.accounts.length > 1 &&
+    !input.accountId
+  ) {
+    return false;
+  }
+  if (input.pollingError !== "") return false;
+  return input.fields.every(
+    (field) =>
+      validateTriggerField(
+        field,
+        input.config,
+        input.drafts,
+        input.provider,
+      ) === undefined,
+  );
+}
+
+/** Build the `RoutineTrigger` wire payload while preserving untouched saved configs on unrelated edits. */
+export function buildRoutineTriggerPayload(input: {
+  provider: string;
+  source: string;
+  triggerSlug: string;
+  accountId: string | null;
+  effectiveMode: RoutineTriggerMode | null;
+  pollingIntervalText: string;
+  fields: readonly TriggerConfigField[];
+  config: Record<string, unknown>;
+  drafts: Record<string, string>;
+  existingTrigger: Pick<
+    RoutineTrigger,
+    "provider" | "source" | "trigger" | "config"
+  > | null;
+  configEdited: boolean;
+}): RoutineTrigger {
+  const provider = input.provider.trim();
+  const source = input.source.trim();
+  const trigger = input.triggerSlug.trim();
+  const pollText = input.pollingIntervalText.trim();
+  const pollingIntervalMinutes =
+    input.effectiveMode !== "webhook" && pollText !== ""
+      ? Number(pollText)
+      : null;
+  const savedConfig =
+    input.existingTrigger !== null &&
+    !input.configEdited &&
+    input.existingTrigger.provider === provider &&
+    input.existingTrigger.source === source &&
+    input.existingTrigger.trigger === trigger
+      ? { ...input.existingTrigger.config }
+      : undefined;
+
+  return {
+    provider,
+    source,
+    trigger,
+    accountId: input.accountId || null,
+    config:
+      savedConfig ??
+      buildTriggerConfigPayload(input.fields, input.config, input.drafts),
+    mode: input.effectiveMode,
+    pollingIntervalMinutes,
+  };
 }
 
 /** Count finished runs or total runs for report modal subtitle. */
