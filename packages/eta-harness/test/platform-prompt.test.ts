@@ -112,6 +112,67 @@ describe("the board rules an eta session reads", () => {
       "- Work that changes files, runs a build or tests, needs the user to accept a result, or takes more than a couple of tool rounds is not chat work, and it is not a step either. Propose it with `draft_task` and let the user confirm it. `create_task` is not a shortcut around that, and neither is a step list: draft first, then create.\n",
     );
   });
+
+  it("omits board-tool guidance when tools omit board tools (e.g. Captain)", () => {
+    const text = renderPlatformBlock({
+      ...base,
+      memoryExists: true,
+      tools: ["esmrun", "control_task", "mention", "web_search"],
+    });
+    expect(text).toContain("`create_step`");
+    expect(text).not.toContain("A step and a task are two different things");
+    for (const token of [
+      "draft_task",
+      "create_task",
+      "update_task",
+      "comment_task",
+      "finish_task",
+      "wake: false",
+    ])
+      expect(text).not.toContain(token);
+  });
+
+  it("gates board-tool guidance to the conversation board tools actually present", () => {
+    const text = renderPlatformBlock({
+      ...base,
+      memoryExists: true,
+      tools: ["draft_task", "create_task", "update_task", "comment_task"],
+    });
+    expect(text).toContain(
+      "- A task lives on the board. It outlives the conversation, the user can see it and confirm it, and it runs in a session of its own. `create_task` puts one there; `update_task` and `comment_task` act on it.\n",
+    );
+    expect(text).toContain("`draft_task`");
+    expect(text).toContain("`wake: false`");
+    expect(text).not.toContain("finish_task");
+  });
+
+  it("omits draft_task and create_task instructions in a task-run toolset", () => {
+    const text = renderPlatformBlock({
+      ...base,
+      memoryExists: true,
+      tools: ["update_task", "comment_task", "finish_task"],
+    });
+    expect(text).toContain(
+      "- A task lives on the board. It outlives the conversation, the user can see it and confirm it, and it runs in a session of its own. `update_task`, `comment_task` and `finish_task` act on it.\n",
+    );
+    expect(text).toContain("`wake: false`");
+    expect(text).not.toContain("draft_task");
+    expect(text).not.toContain("create_task");
+  });
+
+  it("omits the wake: false commenting note when comment_task is absent", () => {
+    const text = renderPlatformBlock({
+      ...base,
+      memoryExists: true,
+      tools: ["draft_task", "create_task"],
+    });
+    expect(text).toContain("`create_task` puts one there.\n");
+    expect(text).toContain("`draft_task`");
+    expect(text).not.toContain("comment_task");
+    expect(text).not.toContain("update_task");
+    expect(text).not.toContain("finish_task");
+    expect(text).not.toContain("wake: false");
+  });
 });
 
 describe("the runtime briefing", () => {

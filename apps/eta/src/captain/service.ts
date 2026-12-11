@@ -54,7 +54,6 @@ import { conversationOf, ownerOf, taskKey } from "../session-owner";
 import { assigneeScopeFor, resolveAssignee } from "../tasks/assignee";
 import { taskCardData } from "../tasks/cards";
 import { isActive } from "../tasks/status";
-import { executorOf } from "../tasks/store";
 import { CAPTAIN_KIND, captainConversations } from "./policy";
 import { CaptainProposals } from "./proposals";
 import { agentProposals, listPersonaCards } from "./propose-agent";
@@ -1403,27 +1402,8 @@ export class CaptainService {
     const actor = { kind: "agent" as const, agentId: captain.agentId };
     switch (input.action) {
       case "continue": {
-        // A normal continuation is a chat instruction, not a task reassignment. In a group the
-        // executor sees who asked and can act on the task in its own session; in Captain's own chat
-        // there is no group to speak in, so the task comment is the only channel.
-        const origin =
-          task.originConversationId === null
-            ? undefined
-            : this.#deps.conversations.get(task.originConversationId);
-        const executor = executorOf(task);
-        if (origin?.kind === "group" && executor !== null) {
-          await this.#deps.engine.send({
-            conversationId: origin.id,
-            text:
-              input.text?.trim() ||
-              `Please continue task #${task.number} "${task.title}".`,
-            author: "captain",
-            agentId: captain.agentId,
-            mentions: [executor],
-            mode: "queue",
-          });
-          return this.#deps.board.detail(task.id)!;
-        }
+        // A normal continuation is a task comment so the board routes directly to the
+        // executor and wakes or steers its task run session without reassigning the task.
         return this.#deps.board.comment(
           task.id,
           input.text?.trim() || "Continue this task.",
