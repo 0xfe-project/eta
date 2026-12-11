@@ -234,7 +234,9 @@ export class WebMonitorTriggerProvider implements TriggerProvider {
   #started = false;
   #stopped = false;
   #stopController = new AbortController();
-  #privateNetwork: PrivateNetworkAccess = false;
+  /** Closed but for the fake-IP ranges (`FAKE_IP_NETWORKS`) until the config's `setPrivateNetwork`. */
+  #privateNetwork: PrivateNetworkAccess =
+    privateNetworkAccessOf(undefined).access;
   #privateNetworkKey = JSON.stringify(undefined);
   #timer: ReturnType<typeof setTimeout> | undefined;
   #generation = 0;

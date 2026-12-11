@@ -209,6 +209,38 @@ describe("web monitor trigger provider unit behavior", () => {
     for (const provider of providers.splice(0)) await provider.stop();
   });
 
+  it("fetches through the range a fake-IP proxy answers from with no private-network list, and refuses other private addresses", async () => {
+    // Nothing answers on port 9 at 198.18.0.1: let through, the fetch fails to connect or times out.
+    const provider = new WebMonitorTriggerProvider({
+      settings: makeMemorySettings(),
+      timeoutMs: 1_500,
+      timer: false,
+      warn: () => undefined,
+    });
+    providers.push(provider);
+    const provision = (url: string) =>
+      provider.provision({
+        routineId: "w-fake-ip",
+        trigger: {
+          provider: "web-monitor",
+          source: "http",
+          trigger: "WEB_CONTENT_CHANGED",
+          config: { url },
+        },
+        enabled: true,
+        existingInstanceId: null,
+      });
+    const through = await provision("http://198.18.0.1:9/page").then(
+      () => "provisioned",
+      (error: unknown) => String(error),
+    );
+    expect(through).not.toBe("provisioned");
+    expect(through).not.toMatch(/private network/i);
+    await expect(provision("http://10.0.0.1:9/page")).rejects.toThrow(
+      /private network/i,
+    );
+  });
+
   it("exposes catalog metadata, filtering, and validates configs in provision()", async () => {
     const provider = new WebMonitorTriggerProvider({
       settings: makeMemorySettings(),
