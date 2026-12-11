@@ -78,7 +78,7 @@ function Fixture() {
       author: "agent",
       agentId: "neon",
       kind: "message",
-      text: "Done — built the Chat column, attachment cards, and all 5 sidebar tabs.",
+      text: "### Summary\n\nDone — **built** the `Chat` column with @Neon:\n\n- Attachment cards\n- All 5 sidebar tabs\n\n> Swiss typography\n\n```ts\nconst ready = true;\n```",
       data: {
         activity: [
           {
@@ -321,6 +321,7 @@ function Fixture() {
         { id: "captain", name: "Captain", systemRole: "captain" } as AgentView,
         { id: "neon", name: "Neon" } as AgentView,
         { id: "gold", name: "Gold" } as AgentView,
+        { id: "fable", name: "Fable", runtime: "eta" } as AgentView,
       ]),
       projects: list([project]),
       machines: list([machine]),

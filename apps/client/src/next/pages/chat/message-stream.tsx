@@ -1,9 +1,12 @@
 import type {
   ArtifactView,
+  AttachmentView,
   BoardTaskView,
+  MemberView,
   MessageView,
   TaskResults,
 } from "@eta/client-contracts";
+import type { MentionRef } from "@eta/client-contracts/composer-markdown";
 import type { ScrollRef, ViewRef } from "nsh";
 import {
   publishedRefs,
@@ -11,6 +14,8 @@ import {
   savedSteps,
   uniqueArtifactRefs,
 } from "@eta/client-contracts";
+import { pasteBlocksOf } from "@eta/client-contracts/composer-draft";
+import { mentionLabel } from "@eta/client-contracts/composer-target";
 import { effect, platform, reduceMotion, signal, View } from "nsh";
 import { useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
@@ -26,7 +31,13 @@ import { openArtifactInBrowser } from "../../../shared/preview-url";
 import { animateFollow } from "../../../shared/scroll-follow";
 import { colors, focusRing, isDarkCanvas, row } from "../../../shared/theme";
 import { nextShadow, radius, space, weight } from "../../../shared/tokens";
-import { KubaiIcon, NextScroll, NextText, WinkfoldAvatar } from "../../ui";
+import {
+  KubaiIcon,
+  NextMarkdown,
+  NextScroll,
+  NextText,
+  WinkfoldAvatar,
+} from "../../ui";
 
 // design-value: concept v73 .chat-col max-width is 780px, bottom padding 136px clears docked composer
 const chatColMaxWidth = 780;
@@ -37,11 +48,16 @@ const attachmentTileBasis = 220;
 const attachmentTileMax = 260;
 // design-value: concept v73 .wf-av is 20px
 const messageAvatarSize = 20;
-// design-value: concept v73 .prose line-height is 22px, user bubble max-width is 80%
-const proseLineHeight = 22;
+// design-value: concept v73 user bubble max-width is 80%
 const userBubbleMaxWidth = "80%";
 // Threshold (px) from the bottom within which the stream stays auto-pinned.
 const scrollPinThreshold = 64;
+
+function attachedFiles(message: MessageView): AttachmentView[] {
+  return Array.isArray(message.data?.attachments)
+    ? (message.data.attachments as AttachmentView[])
+    : [];
+}
 
 interface ResolvedAttachment {
   key: string;
@@ -304,6 +320,7 @@ function AttachmentTile(props: {
 
 function AgentMessageRow(props: {
   message: MessageView;
+  mentionRefs: MentionRef[];
   attachments: ResolvedAttachment[];
   onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
   onOpenTask: (taskId: string) => void;
@@ -431,14 +448,23 @@ function AgentMessageRow(props: {
         )}
       </If>
 
-      <If when={(props.message.text ?? "").trim() !== ""}>
-        <NextText
-          variant="body"
-          tone="ink"
-          style={{ lineHeight: proseLineHeight }}
-        >
-          {props.message.text ?? ""}
-        </NextText>
+      <If
+        when={
+          (props.message.text ?? "").trim() !== "" ||
+          attachedFiles(props.message).length > 0
+        }
+      >
+        <NextMarkdown
+          text={{
+            text: props.message.text ?? "",
+            blocks: pasteBlocksOf(
+              props.message.data ?? {},
+              props.message.text ?? "",
+            ),
+            mentions: props.mentionRefs,
+            files: attachedFiles(props.message),
+          }}
+        />
       </If>
 
       <If when={props.attachments.length > 0}>
@@ -471,6 +497,7 @@ function AgentMessageRow(props: {
  */
 export function NextMessageStream(props: {
   messages: MessageView[];
+  members?: MemberView[];
   onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
   onOpenTask: (taskId: string) => void;
 }) {
@@ -490,6 +517,19 @@ export function NextMessageStream(props: {
     const targetY = Math.max(0, totalHeight - viewportHeight);
     scrollRef.scrollTo({ y: targetY, animated });
   }
+
+  const mentionRefs = (): MentionRef[] => {
+    const members = props.members ?? [];
+    if (members.length === 0) return [];
+    const named = members.map((m) => ({
+      id: m.agentId,
+      name: host.agent(m.agentId)?.name ?? m.agentId,
+    }));
+    return named.map((m) => ({
+      id: m.id,
+      label: mentionLabel(m, named),
+    }));
+  };
 
   effect(() => {
     const msgs = props.messages;
@@ -651,6 +691,7 @@ export function NextMessageStream(props: {
                   else={
                     <AgentMessageRow
                       message={msg()}
+                      mentionRefs={mentionRefs()}
                       attachments={resolveAttachments(msg())}
                       onOpenArtifact={props.onOpenArtifact}
                       onOpenTask={props.onOpenTask}
@@ -672,9 +713,17 @@ export function NextMessageStream(props: {
                         maxWidth: userBubbleMaxWidth,
                       }}
                     >
-                      <NextText variant="body" tone="ink">
-                        {msg().text ?? ""}
-                      </NextText>
+                      <NextMarkdown
+                        text={{
+                          text: msg().text ?? "",
+                          blocks: pasteBlocksOf(
+                            msg().data ?? {},
+                            msg().text ?? "",
+                          ),
+                          mentions: mentionRefs(),
+                          files: attachedFiles(msg()),
+                        }}
+                      />
                     </View>
                   </View>
                 </If>

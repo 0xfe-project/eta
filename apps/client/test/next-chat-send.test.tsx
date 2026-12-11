@@ -27,7 +27,7 @@ test("NextChatPage keeps all prior and new messages visible across first send, s
   expect(app.texts()).toContain("First message in empty chat");
 
   await app.press("id:sim-stream-chunk");
-  await app.waitFor("text:Streaming reply chunk. ");
+  await app.waitFor("text:Streaming reply chunk.");
   expect(app.texts()).toContain("First message in empty chat");
 
   // 4. Send follow-up message while agent reply is present
@@ -38,7 +38,7 @@ test("NextChatPage keeps all prior and new messages visible across first send, s
   // 5. All prior and new messages remain visible and stream is non-empty
   const texts = app.texts();
   expect(texts).toContain("First message in empty chat");
-  expect(texts).toContain("Streaming reply chunk. ");
+  expect(texts).toContain("Streaming reply chunk.");
   expect(texts).toContain("Follow-up message while replying");
   expect(app.shows("id:next-chat-stream")).toBe(true);
 });

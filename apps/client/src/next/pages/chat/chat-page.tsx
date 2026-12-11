@@ -12,6 +12,7 @@ import { effect, signal, View, WebView } from "nsh";
 import { Input } from "nsh/base";
 import { useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
+import { FileScope } from "../../../services/local-files";
 import {
   openArtifactInBrowser,
   resolveArtifactPreviewUrl,
@@ -373,81 +374,89 @@ export function NextChatPage(props: {
   }
 
   return (
-    <View
-      testID="next-chat-page"
-      style={{
-        ...row,
-        ...grow,
-        alignItems: "stretch",
-        backgroundColor: c().canvas,
-      }}
-    >
+    <FileScope.Provider value={() => project()?.id}>
       <View
+        testID="next-chat-page"
         style={{
+          ...row,
           ...grow,
-          position: "relative",
+          alignItems: "stretch",
           backgroundColor: c().canvas,
         }}
       >
-        <NextChatHeader
-          title={conversation()?.name ?? text("chat")}
-          projectPath={project()?.path}
-          machineName={machine()?.name}
-        />
+        <View
+          style={{
+            ...grow,
+            position: "relative",
+            backgroundColor: c().canvas,
+          }}
+        >
+          <NextChatHeader
+            title={conversation()?.name ?? text("chat")}
+            projectPath={project()?.path}
+            machineName={machine()?.name}
+          />
 
-        <NextMessageStream
-          messages={messages()}
+          <NextMessageStream
+            messages={messages()}
+            members={members()}
+            onOpenArtifact={(artifact, version) =>
+              previewArtifact.set({ artifact, version })
+            }
+            onOpenTask={openDockedTask}
+          />
+
+          <NextComposer
+            conversationId={props.conversationId}
+            members={members()}
+            disabled={!props.conversationId || info()?.archived}
+          />
+        </View>
+
+        <NextRightSidebar
+          tab={rightTab()}
+          onTabChange={rightTab.set}
+          conversationId={props.conversationId}
+          conversationName={conversation()?.name ?? text("chat")}
+          isGroup={(info()?.kind ?? conversation()?.kind) === "group"}
+          archived={Boolean(info()?.archived ?? conversation()?.archived)}
+          stewardId={info()?.stewardId ?? conversation()?.stewardId}
+          members={members()}
+          tasks={groupTasks()}
+          artifacts={groupArtifacts()}
+          project={project()}
+          dockedTaskId={dockedTaskId()}
+          onSelectTask={openDockedTask}
+          onOpenFullTask={(taskId) => props.onNavigateTasks(taskId)}
+          onCreateTask={() => creatingTask.set(true)}
           onOpenArtifact={(artifact, version) =>
             previewArtifact.set({ artifact, version })
           }
-          onOpenTask={openDockedTask}
+          onOpenCaptain={props.onNavigateCaptain}
         />
 
-        <NextComposer
-          conversationId={props.conversationId}
-          members={members()}
-          disabled={!props.conversationId || info()?.archived}
-        />
-      </View>
+        <If when={previewArtifact()}>
+          {(item) => (
+            <ArtifactPreviewModal
+              artifact={item().artifact}
+              version={item().version}
+              onClose={() => previewArtifact.set(undefined)}
+            />
+          )}
+        </If>
 
-      <NextRightSidebar
-        tab={rightTab()}
-        onTabChange={rightTab.set}
-        members={members()}
-        tasks={groupTasks()}
-        artifacts={groupArtifacts()}
-        project={project()}
-        dockedTaskId={dockedTaskId()}
-        onSelectTask={openDockedTask}
-        onOpenFullTask={(taskId) => props.onNavigateTasks(taskId)}
-        onCreateTask={() => creatingTask.set(true)}
-        onOpenArtifact={(artifact, version) =>
-          previewArtifact.set({ artifact, version })
-        }
-        onOpenCaptain={props.onNavigateCaptain}
-      />
-
-      <If when={previewArtifact()}>
-        {(item) => (
-          <ArtifactPreviewModal
-            artifact={item().artifact}
-            version={item().version}
-            onClose={() => previewArtifact.set(undefined)}
+        <If when={creatingTask()}>
+          <QuickNewTaskModal
+            conversationId={props.conversationId}
+            projectId={project()?.id}
+            onClose={() => creatingTask.set(false)}
+            onCreated={(taskId) => {
+              creatingTask.set(false);
+              openDockedTask(taskId);
+            }}
           />
-        )}
-      </If>
-
-      <If when={creatingTask()}>
-        <QuickNewTaskModal
-          conversationId={props.conversationId}
-          projectId={project()?.id}
-          onClose={() => creatingTask.set(false)}
-          onCreated={(taskId) => {
-            creatingTask.set(false);
-            openDockedTask(taskId);
-          }}
-        />
-      </If>
-    </View>
+        </If>
+      </View>
+    </FileScope.Provider>
   );
 }

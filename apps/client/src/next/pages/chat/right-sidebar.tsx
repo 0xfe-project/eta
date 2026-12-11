@@ -35,6 +35,11 @@ const tabGap = 14;
 export function NextRightSidebar(props: {
   tab: NextRightTab;
   onTabChange: (tab: NextRightTab) => void;
+  conversationId: string;
+  conversationName: string;
+  isGroup: boolean;
+  archived: boolean;
+  stewardId?: string | null;
   members: MemberView[];
   tasks: BoardTaskView[];
   artifacts: ArtifactView[];
@@ -121,6 +126,12 @@ export function NextRightSidebar(props: {
           >
             <If when={props.tab === "members"}>
               <NextMembersTab
+                conversationId={props.conversationId}
+                conversationName={props.conversationName}
+                isGroup={props.isGroup}
+                archived={props.archived}
+                stewardId={props.stewardId}
+                projectMachineId={props.project?.machineId}
                 members={props.members}
                 tasks={props.tasks}
                 onOpenTask={props.onSelectTask}

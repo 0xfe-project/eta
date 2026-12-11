@@ -1,4 +1,5 @@
 export { KubaiIcon } from "./kubai-icon";
+export { NextMarkdown } from "./markdown";
 export { Modal } from "./modal";
 export { NextScroll } from "./scroll";
 export { SegControl } from "./seg-control";
