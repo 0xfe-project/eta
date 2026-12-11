@@ -512,7 +512,20 @@ function App() {
                                 />
                               </View>
                             </If>
-                            <ClientUpdateNotice />
+                            <If
+                              when={
+                                !(
+                                  showsWorkspace(gate()) &&
+                                  isNextUiActive({
+                                    layout: layout(),
+                                    os: platform.os,
+                                    uiVersion: uiVersion(),
+                                  })
+                                )
+                              }
+                            >
+                              <ClientUpdateNotice />
+                            </If>
                           </SafeArea>
                           <NotificationHost />
                           <ElementPickerOverlay />

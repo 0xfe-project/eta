@@ -3,6 +3,7 @@ import type {
   ConversationSummary,
   RoutineSummary,
 } from "@eta/client-contracts";
+import type { HostAddress } from "../../services/host";
 import type { Page } from "../../shared/routes";
 import type { KubaiIconName } from "../ui/kubai-icon";
 import { signal, View } from "nsh";
@@ -26,6 +27,7 @@ import {
   NextText,
   WinkfoldAvatarStack,
 } from "../ui";
+import { NextHostSwitcher } from "./host-switcher";
 
 // design-value: collapsed desktop rail width for NextSidebar
 const collapsedRailWidth = 56;
@@ -257,7 +259,9 @@ export function NextSidebar(props: {
   onSelectConversation: (id: string) => void;
   onCreateGroup?: () => void;
   onSearch?: () => void;
-  onHostMenu?: () => void;
+  onSwitchHost?: (address: HostAddress) => void;
+  onAddHost: () => void;
+  onManageHosts: () => void;
 }) {
   const c = colors();
   const text = useText();
@@ -312,29 +316,11 @@ export function NextSidebar(props: {
         }}
       >
         <If when={!props.collapsed}>
-          <View
-            testID="next-host-btn"
-            role="button"
-            accessibilityLabel="ETA"
-            onPress={() =>
-              props.onHostMenu ? props.onHostMenu() : props.onNavigate("chat")
-            }
-            hoverStyle={{ backgroundColor: c().selected }}
-            focusVisibleStyle={focusRing(c())}
-            style={{
-              ...row,
-              gap: space[4],
-              paddingVertical: space[4],
-              paddingHorizontal: space[8],
-              borderRadius: radius.md,
-              cursor: "pointer",
-            }}
-          >
-            <NextText variant="body" mono weight={weight.bold} tracking="caps">
-              ETA
-            </NextText>
-            <KubaiIcon name="down" sm tone="muted" />
-          </View>
+          <NextHostSwitcher
+            onSwitchHost={props.onSwitchHost}
+            onAddHost={props.onAddHost}
+            onManageHosts={props.onManageHosts}
+          />
         </If>
         <SidebarIconBtn
           testID="next-sidebar-collapse-btn"
