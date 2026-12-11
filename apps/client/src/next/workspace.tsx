@@ -13,6 +13,7 @@ import { nextShadow, radius, space, weight } from "../shared/tokens";
 import { NextSidebar } from "./navigation/sidebar";
 import { AutomationsPage } from "./pages/automations";
 import { NextChatPage } from "./pages/chat/chat-page";
+import { NextNewConversation } from "./pages/chat/new-conversation";
 import { NextInboxPage } from "./pages/inbox/inbox-page";
 import { PluginsPage } from "./pages/plugins";
 import { NextSettingsPage } from "./pages/settings";
@@ -62,6 +63,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   const dockedTask = signal("");
   const focusedTask = signal("");
   const collapsed = signal(false);
+  const newGroup = signal(false);
 
   // Keep the same host subscriptions active so switching Legacy <-> Next preserves live state.
   follow(() => "agents");
@@ -193,6 +195,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           onToggleCollapse={() => collapsed.set(!collapsed())}
           onNavigate={navigate}
           onSelectConversation={selectConversation}
+          onCreateGroup={() => newGroup.set(true)}
           onHostMenu={props.onConnect}
         />
       </If>
@@ -203,6 +206,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           dockedTaskId={dockedTask()}
           onDockedTaskChange={dockedTask.set}
           onNavigateCaptain={() => navigate("captain")}
+          onNewConversation={() => newGroup.set(true)}
         />
       </If>
       <If when={page() === "pending"}>
@@ -253,6 +257,15 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           onSwitchHost={props.onSwitchHost}
           onNavigatePlugins={() => navigate("plugins")}
           onBack={() => navigate(previousPage())}
+        />
+      </If>
+      <If when={newGroup()}>
+        <NextNewConversation
+          onOpen={(id) => {
+            newGroup.set(false);
+            selectConversation(id);
+          }}
+          onClose={() => newGroup.set(false)}
         />
       </If>
     </View>

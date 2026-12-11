@@ -3,11 +3,11 @@ import { readFile, stat } from "fs/promises";
 import { platform } from "os";
 import { cleanup, mount, signal, Text, View, windowSize } from "nsh";
 import { Button } from "../src/components";
-import { setLocalFileFsForTest } from "../src/components/eta-editor/local-file";
 import { NotificationHost } from "../src/components/notifications";
 import { Composer } from "../src/pages/chat/composer";
 import { resumeComposerOutbox } from "../src/pages/chat/composer-draft";
 import { createHost, Host } from "../src/services/host";
+import { setLocalFileFsForTest } from "../src/shared/local-file";
 
 const PIXEL_PNG = Uint8Array.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49,

@@ -1,8 +1,14 @@
 import type { MemberView } from "@eta/client-contracts";
-import { signal, View } from "nsh";
+import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS } from "@eta/client-contracts";
+import { Picker, signal, View } from "nsh";
 import { Input } from "nsh/base";
 import { useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import {
+  conversationUploads,
+  createUploadQueue,
+} from "../../../services/upload-queue";
+import { readUri } from "../../../shared/local-file";
 import {
   colors,
   focusRing,
@@ -24,6 +30,7 @@ import { KubaiIcon, NextText, WinkfoldAvatar } from "../../ui";
 
 // design-value: concept v73 .composer max-width is 780px, .recip-chip avatar is 16px
 const composerMaxWidth = 780;
+const attachmentLabelMaxWidth = 320;
 const recipientAvatarSize = 16;
 const textareaMinHeight = 24;
 const textareaMaxHeight = 96;
@@ -49,6 +56,73 @@ export function NextComposer(props: {
   const sending = signal(false);
   /** null = default / all members; string[] = explicit selected agentIds */
   const selectedIds = signal<string[] | null>(null);
+
+  // Attachments: files picked with "+" or pasted into the input, uploaded in chunks as
+  // `conversations.attach`; the finished ids go with `send` as `attachments`.
+  const attached = signal<string[]>([]);
+  const labels = signal<Record<string, string>>({});
+  const target = conversationUploads(host, props.conversationId);
+  const uploads = createUploadQueue({
+    onDone: (id) => {
+      // Removed while it was still uploading: take it back off the host.
+      if (!attached().includes(id)) void target.unattach(id).catch(() => {});
+    },
+  });
+  const files = uploads.uploads(host, target);
+
+  const stateOf = (id: string) => uploads.states()[id];
+  const doneIds = () =>
+    attached().filter((id) => stateOf(id)?.state === "done");
+  const busyUploads = () =>
+    attached().some((id) => {
+      const state = stateOf(id)?.state;
+      return state === "uploading" || state === "failed";
+    });
+
+  function addFiles(list: readonly File[]) {
+    for (const file of list) {
+      if (attached().length >= MAX_ATTACHMENTS) break;
+      const id = crypto.randomUUID();
+      attached.update((all) => [...all, id]);
+      labels.update((all) => ({ ...all, [id]: file.name || id }));
+      files.start(id, file);
+    }
+  }
+
+  async function addUris(uris: readonly string[]) {
+    for (const uri of uris) {
+      const read = await readUri(uri, MAX_ATTACHMENT_BYTES).catch(
+        () => undefined,
+      );
+      if (read?.kind === "file") addFiles([read.file]);
+    }
+  }
+
+  async function pick() {
+    if (props.disabled) return;
+    const chosen = await Picker.pickFiles({
+      multiple: true,
+      maxSize: MAX_ATTACHMENT_BYTES,
+    });
+    addFiles(
+      chosen
+        .map((item) => item.file)
+        .filter((file): file is File => file !== undefined),
+    );
+  }
+
+  function remove(id: string) {
+    if (stateOf(id)?.state === "done") void target.unattach(id).catch(() => {});
+    attached.update((all) => all.filter((x) => x !== id));
+    labels.update((all) => {
+      const { [id]: _, ...rest } = all;
+      return rest;
+    });
+    uploads.states.update((all) => {
+      const { [id]: _, ...rest } = all;
+      return rest;
+    });
+  }
 
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
@@ -86,23 +160,41 @@ export function NextComposer(props: {
       .join("、");
 
   const canSend = () =>
-    !props.disabled && !sending() && draft().trim().length > 0;
+    !props.disabled &&
+    !sending() &&
+    !busyUploads() &&
+    (draft().trim().length > 0 || doneIds().length > 0);
 
   async function send() {
     const content = draft().trim();
-    if (!content || sending() || props.disabled) return;
+    const attachments = doneIds();
+    if (
+      (!content && attachments.length === 0) ||
+      sending() ||
+      props.disabled ||
+      busyUploads()
+    )
+      return;
     sending.set(true);
     const mentions = isAllSelected() ? undefined : effectiveRecipients();
+    const carried = attached();
     draft.set("");
+    attached.set([]);
     const result = await host.action(() =>
       host.call("conversations", "send", {
         conversationId: props.conversationId,
         text: content,
         ...(mentions?.length ? { mentions } : {}),
+        ...(attachments.length ? { attachments } : {}),
       }),
     );
     if (result === undefined) {
       draft.set(content);
+      attached.set(carried);
+    } else {
+      // Sent: every upload went with the message, so only the local states go.
+      uploads.clear(host, target, []);
+      labels.set({});
     }
     sending.set(false);
   }
@@ -201,11 +293,98 @@ export function NextComposer(props: {
             gap: space[8],
           }}
         >
+          <If when={attached().length > 0}>
+            <View
+              testID="next-composer-attachments"
+              style={{ ...row, flexWrap: "wrap", gap: space[4] }}
+            >
+              <Each of={attached()} key={(id) => id}>
+                {(id) => {
+                  const state = () => stateOf(id());
+                  const name = () => {
+                    const current = state();
+                    return current?.state === "done"
+                      ? current.attachment.name
+                      : (labels()[id()] ?? id());
+                  };
+                  return (
+                    <View
+                      testID={`next-attachment-${id()}`}
+                      style={{
+                        ...row,
+                        gap: space[4],
+                        paddingVertical: space[2],
+                        paddingLeft: space[8],
+                        paddingRight: space[4],
+                        borderRadius: radius.md,
+                        backgroundColor: c().surface,
+                      }}
+                    >
+                      <NextText
+                        variant="caption"
+                        tone={state()?.state === "failed" ? "red" : "muted"}
+                        lines={2}
+                        style={{ maxWidth: attachmentLabelMaxWidth }}
+                      >
+                        {(() => {
+                          const current = state();
+                          if (current?.state === "uploading")
+                            return `${name()} …`;
+                          if (current?.state === "failed")
+                            return `${name()} — ${current.error}`;
+                          return name();
+                        })()}
+                      </NextText>
+                      <If when={state()?.state === "failed"}>
+                        <View
+                          role="button"
+                          accessibilityLabel={text("nextRetry")}
+                          onPress={() => files.retry(id())}
+                          style={{
+                            width: control.sm,
+                            height: control.sm,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            borderRadius: radius.md,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <KubaiIcon name="refresh" sm tone="muted" />
+                        </View>
+                      </If>
+                      <View
+                        role="button"
+                        accessibilityLabel={text("nextRemoveAttachment")}
+                        onPress={() => remove(id())}
+                        style={{
+                          width: control.sm,
+                          height: control.sm,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          borderRadius: radius.md,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <KubaiIcon name="close" sm tone="muted" />
+                      </View>
+                    </View>
+                  );
+                }}
+              </Each>
+            </View>
+          </If>
+
           <Input
             testID="next-composer-input"
             accessibilityLabel={text("nextMessagePlaceholder")}
             value={draft()}
             onChange={({ value }) => draft.set(value)}
+            onPaste={({ files: pasted, uris }) => {
+              // Pasted pictures and files become attachments; the text (if any)
+              // still inserts as usual.
+              if (pasted.length > 0) addFiles(pasted);
+              else if (uris.length > 0) void addUris(uris);
+            }}
             multiline
             submitBehavior="submit"
             onSubmit={() => void send()}
@@ -238,8 +417,11 @@ export function NextComposer(props: {
           >
             <View style={{ ...row, gap: space[4] }}>
               <View
+                testID="next-composer-attach-btn"
                 role="button"
                 accessibilityLabel={text("nextAttach")}
+                accessibilityState={{ disabled: props.disabled }}
+                onPress={() => void pick()}
                 hoverStyle={{ backgroundColor: c().selected }}
                 focusVisibleStyle={focusRing(c())}
                 style={{
@@ -248,7 +430,8 @@ export function NextComposer(props: {
                   borderRadius: radius.md,
                   alignItems: "center",
                   justifyContent: "center",
-                  cursor: "pointer",
+                  cursor: props.disabled ? "default" : "pointer",
+                  opacity: props.disabled ? opacity.disabled : 1,
                 }}
               >
                 <KubaiIcon name="plus" sm />
