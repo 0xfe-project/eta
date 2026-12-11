@@ -26,6 +26,7 @@ import {
   fontFamily,
   Fonts,
   isDarkCanvas,
+  nextElevation,
   nextSansFont,
   row,
 } from "../../../shared/theme";
@@ -283,7 +284,7 @@ export function NextArtifactsTab(props: {
                   borderRadius: radius.md,
                   backgroundColor: filters().withTask
                     ? c().blueFill
-                    : c().surface,
+                    : nextElevation(c()).recessed,
                   cursor: "pointer",
                 }}
               >
@@ -314,7 +315,9 @@ export function NextArtifactsTab(props: {
                     paddingHorizontal: space[8],
                     borderRadius: radius.md,
                     backgroundColor:
-                      filters().publisher === null ? c().selected : c().surface,
+                      filters().publisher === null
+                        ? nextElevation(c()).cardActive
+                        : nextElevation(c()).recessed,
                     cursor: "pointer",
                   }}
                 >
@@ -347,8 +350,8 @@ export function NextArtifactsTab(props: {
                           paddingHorizontal: space[8],
                           borderRadius: radius.md,
                           backgroundColor: active()
-                            ? c().selected
-                            : c().surface,
+                            ? nextElevation(c()).cardActive
+                            : nextElevation(c()).recessed,
                           cursor: "pointer",
                         }}
                       >

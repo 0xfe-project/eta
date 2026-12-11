@@ -7,13 +7,13 @@ import {
   colors,
   focusRing,
   grow,
+  nextElevation,
   row,
   textFaces,
   textStyle,
 } from "../../../shared/theme";
-import { radius, space, weight } from "../../../shared/tokens";
+import { border, radius, space, weight } from "../../../shared/tokens";
 import { KubaiIcon, NextScroll, NextText } from "../../ui";
-import { useNextShadow } from "./settings-primitives";
 
 // design-value: concept v73 .set-nav width is 236px
 const settingsNavWidth = 236;
@@ -33,7 +33,6 @@ export function SettingsNav(props: {
   badgeOf: (section: SettingsSectionId) => SettingsBadge | undefined;
 }) {
   const c = colors();
-  const shadowSet = useNextShadow();
   const text = useText();
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
   const type = textFaces();
@@ -47,7 +46,9 @@ export function SettingsNav(props: {
       style={{
         width: settingsNavWidth,
         flexShrink: 0,
-        backgroundColor: c().surface,
+        backgroundColor: nextElevation(c()).recessed,
+        borderRightWidth: nextElevation(c()).isDark ? border.hair : 0,
+        borderColor: nextElevation(c()).railBorder,
         paddingVertical: space[12],
         paddingHorizontal: space[8],
         gap: space[12],
@@ -85,8 +86,7 @@ export function SettingsNav(props: {
           height: searchBoxHeight,
           paddingHorizontal: space[8],
           borderRadius: radius.lg,
-          backgroundColor: c().canvas,
-          boxShadow: [...shadowSet().btn],
+          ...nextElevation(c()).cardStyle,
         }}
       >
         <KubaiIcon name="search" sm />
@@ -143,7 +143,7 @@ export function SettingsNav(props: {
                         hoverStyle={
                           isActive()
                             ? undefined
-                            : { backgroundColor: c().selected }
+                            : { backgroundColor: nextElevation(c()).cardHover }
                         }
                         focusVisibleStyle={focusRing(c())}
                         style={{
@@ -153,12 +153,9 @@ export function SettingsNav(props: {
                           paddingVertical: space[8],
                           paddingHorizontal: space[8],
                           borderRadius: radius.md,
-                          backgroundColor: isActive()
-                            ? c().canvas
-                            : "transparent",
-                          boxShadow: isActive()
-                            ? [...shadowSet().btn]
-                            : undefined,
+                          ...(isActive()
+                            ? nextElevation(c()).cardStyle
+                            : { backgroundColor: "transparent" }),
                           cursor: "pointer",
                         }}
                       >

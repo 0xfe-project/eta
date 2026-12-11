@@ -3,8 +3,8 @@ import type { Flavor, PaletteId } from "./palettes";
 import type { DensityName } from "./tokens";
 import { context } from "nsh";
 import inter from "../../assets/InterVariable.woff2";
-import { catppuccin, shared } from "./palettes";
-import { densities, focus } from "./tokens";
+import { catppuccin, mixHex, shared } from "./palettes";
+import { border, densities, focus, nextShadow } from "./tokens";
 
 /** The family name inside every AKRDWGSCNFM file, the whole faces and their common-character cuts
  * alike (`fonts/app-fonts.ts` registers them before the app mounts; scripts/subset-fonts.ts checks
@@ -120,6 +120,155 @@ export function isDarkCanvas(canvasHex: string): boolean {
   const g = Number.parseInt(hex.slice(2, 4), 16);
   const b = Number.parseInt(hex.slice(4, 6), 16);
   return 0.299 * r + 0.587 * g + 0.114 * b < 128;
+}
+
+/** Semantic accent hues for `KubaiIcon` across light and dark modes. */
+export interface NextIconHues {
+  violet: string;
+  teal: string;
+  indigo: string;
+  slate: string;
+  darkSlate: string;
+}
+
+const nextIconHuesLight: NextIconHues = {
+  violet: "#7c3aed",
+  teal: "#0d9488",
+  indigo: "#6366f1",
+  slate: "#64748b",
+  darkSlate: "#475569",
+};
+
+const nextIconHuesDark: NextIconHues = {
+  violet: "#a78bfa",
+  teal: "#2dd4bf",
+  indigo: "#818cf8",
+  slate: "#94a3b8",
+  darkSlate: "#a1a1aa",
+};
+
+/** Returns light-mode or dark-mode legible Kubai semantic icon hues. */
+export function nextIconHues(isDark: boolean): NextIconHues {
+  return isDark ? nextIconHuesDark : nextIconHuesLight;
+}
+
+/**
+ * Multi-step tonal elevation tokens for Next UI (`src/next/`).
+ *
+ * - Light mode keeps every surface, border, and shadow 100% identical to `light` / `nextShadow.light`.
+ * - Dark mode establishes a clear tonal elevation ladder (`canvas` < `recessed` < `card` < `popover` < `cardHover`)
+ *   with crisp subtle 1px borders and deep ambient drop shadows, supporting both the default dark palette
+ *   and custom dark palettes (Catppuccin, Nord, Tokyo Night, etc.).
+ */
+export interface NextElevation {
+  isDark: boolean;
+  canvas: string;
+  recessed: string;
+  card: string;
+  cardHover: string;
+  cardActive: string;
+  popover: string;
+  input: string;
+  cardBorder: string;
+  cardBorderHover: string;
+  surfaceBorder: string;
+  popoverBorder: string;
+  railBorder: string;
+  scrim: string;
+  badgeInk: string;
+  shadow: typeof nextShadow.light | typeof nextShadow.dark;
+  cardStyle: ViewStyle;
+  surfaceStyle: ViewStyle;
+  popoverStyle: ViewStyle;
+}
+
+/** Compute Next UI tonal elevation surfaces, borders, and shadows from the active palette. */
+export function nextElevation(c: typeof light): NextElevation {
+  const isDark = isDarkCanvas(c.canvas);
+  if (!isDark) {
+    const shadow = nextShadow.light;
+    return {
+      isDark: false,
+      canvas: c.canvas,
+      recessed: c.surface,
+      card: c.canvas,
+      cardHover: c.selectedSoft,
+      cardActive: c.selected,
+      popover: c.canvas,
+      input: c.surface,
+      cardBorder: "transparent",
+      cardBorderHover: c.strong,
+      surfaceBorder: "transparent",
+      popoverBorder: "transparent",
+      railBorder: "transparent",
+      scrim: c.scrim,
+      badgeInk: "#ffffff",
+      shadow,
+      cardStyle: {
+        backgroundColor: c.canvas,
+        boxShadow: [...shadow.btn],
+      },
+      surfaceStyle: {
+        backgroundColor: c.surface,
+      },
+      popoverStyle: {
+        backgroundColor: c.canvas,
+        boxShadow: [...shadow.float],
+      },
+    };
+  }
+
+  const isDefaultDark = c.canvas.toLowerCase() === "#0a0a0a";
+  const shadow = nextShadow.dark;
+  const recessed = isDefaultDark ? "#111114" : mixHex(c.ink, c.canvas, 0.05);
+  const card = isDefaultDark ? "#17171b" : mixHex(c.ink, c.canvas, 0.09);
+  const cardHover = isDefaultDark ? "#1f1f26" : mixHex(c.ink, c.canvas, 0.14);
+  const cardActive = isDefaultDark ? "#25252d" : mixHex(c.ink, c.canvas, 0.18);
+  const popover = isDefaultDark ? "#1c1c22" : mixHex(c.ink, c.canvas, 0.12);
+  const input = isDefaultDark ? "#131317" : mixHex(c.ink, c.canvas, 0.06);
+  const cardBorder = isDefaultDark ? "#2a2a32" : c.border;
+  const cardBorderHover = isDefaultDark ? "#3c3c48" : c.strong;
+  const surfaceBorder = isDefaultDark
+    ? "#202027"
+    : mixHex(c.border, c.canvas, 0.65);
+  const popoverBorder = isDefaultDark ? "#32323c" : c.strong;
+  const railBorder = isDefaultDark ? "#1e1e24" : c.border;
+
+  return {
+    isDark: true,
+    canvas: c.canvas,
+    recessed,
+    card,
+    cardHover,
+    cardActive,
+    popover,
+    input,
+    cardBorder,
+    cardBorderHover,
+    surfaceBorder,
+    popoverBorder,
+    railBorder,
+    scrim: "rgba(0, 0, 0, 0.64)",
+    badgeInk: isDefaultDark ? "#0a0a0a" : c.canvas,
+    shadow,
+    cardStyle: {
+      backgroundColor: card,
+      borderWidth: border.hair,
+      borderColor: cardBorder,
+      boxShadow: [...shadow.btn],
+    },
+    surfaceStyle: {
+      backgroundColor: recessed,
+      borderWidth: border.hair,
+      borderColor: surfaceBorder,
+    },
+    popoverStyle: {
+      backgroundColor: popover,
+      borderWidth: border.hair,
+      borderColor: popoverBorder,
+      boxShadow: [...shadow.float],
+    },
+  };
 }
 
 /** The design's keyboard focus, in `ring`: 2px outside the view, or `inset` 1px inside it for a

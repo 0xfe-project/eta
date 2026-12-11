@@ -9,7 +9,7 @@ import {
   toolTally,
   toolTitle,
 } from "../../../shared/process-helpers";
-import { colors, focusRing, row } from "../../../shared/theme";
+import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { layer, radius, space } from "../../../shared/tokens";
 import { KubaiIcon, NextMarkdown, NextScroll, NextText } from "../../ui";
 
@@ -139,7 +139,7 @@ export function NextProcessStep(props: { value: RunBlock }) {
                     position: "sticky",
                     top: 0,
                     zIndex: layer.sticky,
-                    backgroundColor: c().surface,
+                    backgroundColor: nextElevation(c()).recessed,
                   }
                 : {}),
             }}
@@ -241,7 +241,7 @@ function TextStep(props: {
                 position: "sticky",
                 top: 0,
                 zIndex: layer.sticky,
-                backgroundColor: c().surface,
+                backgroundColor: nextElevation(c()).recessed,
               }
             : {}),
         }}

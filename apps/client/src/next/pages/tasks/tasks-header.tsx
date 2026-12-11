@@ -15,7 +15,7 @@ import {
   focusRing,
   fontFamily,
   Fonts,
-  isDarkCanvas,
+  nextElevation,
   nextSansFont,
   row,
 } from "../../../shared/theme";
@@ -23,7 +23,6 @@ import {
   border,
   control,
   layer,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -69,8 +68,7 @@ export function NextTasksHeader(props: {
   const fonts = Fonts();
   const text = useText();
 
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextElevation(c()).shadow;
 
   const activeTasks = () =>
     props.tasks.filter((t) => !t.archivedAt && t.status !== "cancelled");
@@ -228,7 +226,7 @@ export function NextTasksHeader(props: {
             width: searchWidth,
             paddingHorizontal: space[8],
             borderRadius: radius.lg,
-            backgroundColor: c().surface,
+            ...nextElevation(c()).surfaceStyle,
           }}
         >
           <KubaiIcon name="search" sm tone="faint" />
@@ -258,7 +256,7 @@ export function NextTasksHeader(props: {
             accessibilityLabel={text("nextDisplay")}
             accessibilityState={{ expanded: props.displayOpen }}
             onPress={() => props.onDisplayOpenChange(!props.displayOpen)}
-            hoverStyle={{ backgroundColor: c().selected }}
+            hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
             focusVisibleStyle={focusRing(c())}
             style={{
               ...row,
@@ -266,7 +264,9 @@ export function NextTasksHeader(props: {
               height: compactControlHeight,
               paddingHorizontal: space[8],
               borderRadius: radius.lg,
-              backgroundColor: props.displayOpen ? c().selected : c().surface,
+              ...(props.displayOpen
+                ? { backgroundColor: nextElevation(c()).cardActive }
+                : nextElevation(c()).surfaceStyle),
               cursor: "pointer",
             }}
           >
@@ -289,9 +289,8 @@ export function NextTasksHeader(props: {
                 top: popoverTopOffset,
                 width: popoverWidth,
                 zIndex: layer.modal,
-                backgroundColor: c().canvas,
+                ...nextElevation(c()).popoverStyle,
                 borderRadius: radius.lg,
-                boxShadow: [...shadowSet().float],
                 padding: space[12],
                 gap: space[12],
               }}
@@ -311,10 +310,9 @@ export function NextTasksHeader(props: {
                     borderRadius: radius.lg,
                     alignItems: "center",
                     gap: space[4],
-                    backgroundColor:
-                      props.view === "list" ? c().canvas : c().surface,
-                    boxShadow:
-                      props.view === "list" ? [...shadowSet().btn] : [],
+                    ...(props.view === "list"
+                      ? nextElevation(c()).cardStyle
+                      : nextElevation(c()).surfaceStyle),
                     cursor: "pointer",
                   }}
                 >
@@ -346,10 +344,9 @@ export function NextTasksHeader(props: {
                     borderRadius: radius.lg,
                     alignItems: "center",
                     gap: space[4],
-                    backgroundColor:
-                      props.view === "board" ? c().canvas : c().surface,
-                    boxShadow:
-                      props.view === "board" ? [...shadowSet().btn] : [],
+                    ...(props.view === "board"
+                      ? nextElevation(c()).cardStyle
+                      : nextElevation(c()).surfaceStyle),
                     cursor: "pointer",
                   }}
                 >
@@ -402,8 +399,8 @@ export function NextTasksHeader(props: {
                     paddingHorizontal: space[8],
                     borderRadius: radius.md,
                     backgroundColor: props.showDone
-                      ? c().selected
-                      : c().surface,
+                      ? nextElevation(c()).cardActive
+                      : nextElevation(c()).recessed,
                     cursor: "pointer",
                   }}
                 >
@@ -435,8 +432,8 @@ export function NextTasksHeader(props: {
                     paddingHorizontal: space[8],
                     borderRadius: radius.md,
                     backgroundColor: props.showArchived
-                      ? c().selected
-                      : c().surface,
+                      ? nextElevation(c()).cardActive
+                      : nextElevation(c()).recessed,
                     cursor: "pointer",
                   }}
                 >
@@ -487,8 +484,8 @@ export function NextTasksHeader(props: {
                             paddingHorizontal: space[8],
                             borderRadius: radius.md,
                             backgroundColor: active()
-                              ? c().selected
-                              : c().surface,
+                              ? nextElevation(c()).cardActive
+                              : nextElevation(c()).recessed,
                             cursor: "pointer",
                           }}
                         >

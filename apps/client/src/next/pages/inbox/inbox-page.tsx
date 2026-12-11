@@ -21,6 +21,7 @@ import {
   focusRing,
   grow,
   isDarkCanvas,
+  nextElevation,
   row,
 } from "../../../shared/theme";
 import {
@@ -64,9 +65,6 @@ function InboxListRow(props: {
   const c = colors();
   const text = useText();
   const hovered = signal(false);
-
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
   const pill = () => pillSpec(props.item, text);
 
   return (
@@ -84,12 +82,13 @@ function InboxListRow(props: {
         paddingHorizontal: itemPadX,
         borderRadius: radius.lg,
         gap: space[4],
-        backgroundColor: props.active
-          ? c().canvas
-          : hovered()
-            ? c().selectedSoft
-            : "transparent",
-        boxShadow: props.active ? [...shadowSet().btn] : [],
+        ...(props.active
+          ? nextElevation(c()).cardStyle
+          : {
+              backgroundColor: hovered()
+                ? nextElevation(c()).cardHover
+                : "transparent",
+            }),
         cursor: "pointer",
       }}
     >
@@ -138,7 +137,7 @@ function InboxListRow(props: {
               onPress={() => {
                 props.onOpenTarget();
               }}
-              hoverStyle={{ backgroundColor: c().canvas }}
+              hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
@@ -146,8 +145,7 @@ function InboxListRow(props: {
                 paddingVertical: space[2],
                 paddingHorizontal: space[4],
                 borderRadius: radius.md,
-                backgroundColor: c().surface,
-                boxShadow: [...shadowSet().btn],
+                ...nextElevation(c()).cardStyle,
                 cursor: "pointer",
               }}
             >
@@ -279,9 +277,12 @@ export function NextInboxPage(props: {
         style={{
           width: listColumnWidth,
           flexShrink: 0,
-          backgroundColor: c().surface,
+          backgroundColor: nextElevation(c()).recessed,
           borderLeftWidth: border.hair,
-          borderColor: c().border,
+          borderRightWidth: nextElevation(c()).isDark ? border.hair : 0,
+          borderColor: nextElevation(c()).isDark
+            ? nextElevation(c()).railBorder
+            : c().border,
           padding: listPadding,
           gap: space[8],
         }}

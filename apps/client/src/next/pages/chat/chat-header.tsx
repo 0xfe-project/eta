@@ -1,5 +1,5 @@
 import { View } from "nsh";
-import { colors, row } from "../../../shared/theme";
+import { colors, nextElevation, row } from "../../../shared/theme";
 import { radius, space, weight } from "../../../shared/tokens";
 import { KubaiIcon, NextText } from "../../ui";
 
@@ -49,7 +49,7 @@ export function NextChatHeader(props: {
                 paddingVertical: space[2],
                 paddingHorizontal: space[8],
                 borderRadius: radius.sm,
-                backgroundColor: c().surface,
+                ...nextElevation(c()).surfaceStyle,
                 maxWidth: pathChipMaxWidth,
                 flexShrink: 1,
               }}
@@ -71,7 +71,7 @@ export function NextChatHeader(props: {
                 paddingVertical: space[2],
                 paddingHorizontal: space[8],
                 borderRadius: radius.sm,
-                backgroundColor: c().surface,
+                ...nextElevation(c()).surfaceStyle,
                 flexShrink: 0,
               }}
             >

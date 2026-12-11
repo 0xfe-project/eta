@@ -21,6 +21,7 @@ import {
   fontFamily,
   Fonts,
   monoFontFamily,
+  nextElevation,
   nextSansFont,
   row,
   textFaces,
@@ -117,7 +118,7 @@ function buildStyles(
       borderColor: c.ink,
     },
     codeBlock: {
-      backgroundColor: c.surface,
+      backgroundColor: nextElevation(c).recessed,
       borderWidth: 1,
       borderColor: c.border,
       borderRadius: radius.md,

@@ -34,6 +34,7 @@ import {
   focusRing,
   grow,
   isDarkCanvas,
+  nextElevation,
   nextMonoFont,
   nextSansFont,
   row,
@@ -552,9 +553,11 @@ export function InstalledScene(props: {
         style={{
           width: listWidth,
           flexShrink: 0,
-          backgroundColor: c().surface,
+          backgroundColor: nextElevation(c()).recessed,
           borderRightWidth: 1,
-          borderColor: c().border,
+          borderColor: nextElevation(c()).isDark
+            ? nextElevation(c()).railBorder
+            : c().border,
           padding: space[12],
           gap: space[8],
         }}
@@ -565,8 +568,7 @@ export function InstalledScene(props: {
             height: control.md,
             paddingHorizontal: space[8],
             borderRadius: radius.lg,
-            backgroundColor: c().canvas,
-            boxShadow: [...shadowSet().btn],
+            ...nextElevation(c()).cardStyle,
             gap: space[8],
           }}
         >
@@ -612,14 +614,15 @@ export function InstalledScene(props: {
                         focusable
                         accessibilityLabel={uiText("browseMarket")}
                         onPress={props.onOpenMarket}
-                        hoverStyle={{ backgroundColor: c().selected }}
+                        hoverStyle={{
+                          backgroundColor: nextElevation(c()).cardHover,
+                        }}
                         focusVisibleStyle={focusRing(c())}
                         style={{
                           paddingVertical: space[4],
                           paddingHorizontal: space[12],
                           borderRadius: radius.md,
-                          backgroundColor: c().canvas,
-                          boxShadow: [...shadowSet().btn],
+                          ...nextElevation(c()).cardStyle,
                           cursor: "pointer",
                         }}
                       >
@@ -632,14 +635,15 @@ export function InstalledScene(props: {
                         focusable
                         accessibilityLabel={uiText("addFromGit")}
                         onPress={props.onAddGit}
-                        hoverStyle={{ backgroundColor: c().selected }}
+                        hoverStyle={{
+                          backgroundColor: nextElevation(c()).cardHover,
+                        }}
                         focusVisibleStyle={focusRing(c())}
                         style={{
                           paddingVertical: space[4],
                           paddingHorizontal: space[12],
                           borderRadius: radius.md,
-                          backgroundColor: c().canvas,
-                          boxShadow: [...shadowSet().btn],
+                          ...nextElevation(c()).cardStyle,
                           cursor: "pointer",
                         }}
                       >
@@ -1085,7 +1089,9 @@ export function InstalledScene(props: {
                           onPress={() =>
                             warningsExpanded.set(!warningsExpanded())
                           }
-                          hoverStyle={{ backgroundColor: c().surface }}
+                          hoverStyle={{
+                            backgroundColor: nextElevation(c()).cardHover,
+                          }}
                           focusVisibleStyle={focusRing(c())}
                           style={{
                             paddingVertical: space[2],
@@ -1717,12 +1723,9 @@ export function InstalledScene(props: {
                                     paddingLeft: space[4],
                                     paddingRight: space[8],
                                     borderRadius: radius.md,
-                                    backgroundColor: assigned()
-                                      ? c().canvas
-                                      : c().surface,
-                                    boxShadow: assigned()
-                                      ? [...shadowSet().btn]
-                                      : undefined,
+                                    ...(assigned()
+                                      ? nextElevation(c()).cardStyle
+                                      : nextElevation(c()).surfaceStyle),
                                     opacity:
                                       agentPending() === ag().id
                                         ? opacity.disabled
@@ -1998,7 +2001,7 @@ export function InstalledScene(props: {
                             paddingVertical: space[4],
                             paddingHorizontal: space[12],
                             borderRadius: radius.md,
-                            backgroundColor: c().surface,
+                            ...nextElevation(c()).cardStyle,
                             opacity: composioBusy() ? opacity.disabled : 1,
                             cursor: "pointer",
                           }}

@@ -16,17 +16,10 @@ import {
   colors,
   focusRing,
   grow,
-  isDarkCanvas,
+  nextElevation,
   row,
 } from "../../../shared/theme";
-import {
-  avatar,
-  border,
-  nextShadow,
-  radius,
-  space,
-  weight,
-} from "../../../shared/tokens";
+import { avatar, border, radius, space, weight } from "../../../shared/tokens";
 import {
   KubaiIcon,
   NextScroll,
@@ -49,9 +42,7 @@ function BoardCard(props: {
 }) {
   const c = colors();
   const text = useText();
-
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const el = () => nextElevation(c());
 
   const execId = () => taskExecutorId(props.task);
   const run = () => taskRunTag(props.task);
@@ -69,18 +60,26 @@ function BoardCard(props: {
       accessibilityLabel={`#${props.task.number} ${props.task.title}`}
       accessibilityState={{ selected: props.active }}
       onPress={props.onSelect}
-      hoverStyle={{ boxShadow: [...shadowSet().float] }}
+      hoverStyle={{
+        backgroundColor: el().isDark ? el().cardHover : c().canvas,
+        ...(el().isDark ? { borderColor: el().cardBorderHover } : {}),
+        boxShadow: [...el().shadow.float],
+      }}
       focusVisibleStyle={focusRing(c())}
       style={{
         width: "100%",
-        backgroundColor: c().canvas,
+        backgroundColor: el().card,
         borderRadius: radius.lg,
         paddingVertical: space[12],
         paddingHorizontal: space[12],
         gap: space[8],
-        borderWidth: props.active ? border.hair : 0,
-        borderColor: props.active ? c().strong : "transparent",
-        boxShadow: props.active ? [...shadowSet().float] : [...shadowSet().btn],
+        borderWidth: props.active || el().isDark ? border.hair : 0,
+        borderColor: props.active
+          ? el().isDark
+            ? el().cardBorderHover
+            : c().strong
+          : el().cardBorder,
+        boxShadow: props.active ? [...el().shadow.float] : [...el().shadow.btn],
         cursor: "pointer",
       }}
     >
@@ -146,7 +145,9 @@ function BoardCard(props: {
                   paddingVertical: space[1],
                   paddingHorizontal: space[8],
                   borderRadius: radius.md,
-                  backgroundColor: c().surface,
+                  backgroundColor: el().isDark
+                    ? el().cardActive
+                    : el().recessed,
                 }}
               >
                 <NextText variant="caption" tone="muted" mono>
@@ -161,7 +162,7 @@ function BoardCard(props: {
                 paddingVertical: space[1],
                 paddingHorizontal: space[8],
                 borderRadius: radius.md,
-                backgroundColor: c().surface,
+                backgroundColor: el().isDark ? el().cardActive : el().recessed,
               }}
             >
               <NextText variant="caption" tone="muted" mono>
@@ -227,7 +228,7 @@ export function NextTasksBoard(props: {
               width: laneWidth,
               flexShrink: 0,
               maxHeight: "100%",
-              backgroundColor: c().surface,
+              ...nextElevation(c()).surfaceStyle,
               borderRadius: radius.lg,
               padding: space[8],
               gap: space[8],

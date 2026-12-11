@@ -29,7 +29,7 @@ import {
   runKinds,
   transcriptTiming,
 } from "../../../shared/run-timing";
-import { colors, focusRing, row } from "../../../shared/theme";
+import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { radius, space, weight } from "../../../shared/tokens";
 import {
   KubaiIcon,
@@ -192,7 +192,7 @@ export function NextProcessModal(props: {
                 gap: space[8],
                 padding: space[12],
                 borderRadius: radius.md,
-                backgroundColor: c().surface,
+                ...nextElevation(c()).surfaceStyle,
               }}
             >
               <View
@@ -269,7 +269,7 @@ export function NextProcessModal(props: {
                   <View
                     style={{
                       borderRadius: radius.md,
-                      backgroundColor: c().surface,
+                      ...nextElevation(c()).surfaceStyle,
                       overflow: "hidden",
                     }}
                   >
@@ -390,7 +390,7 @@ export function NextProcessModal(props: {
                   <View
                     style={{
                       borderRadius: radius.md,
-                      backgroundColor: c().surface,
+                      ...nextElevation(c()).surfaceStyle,
                       overflow: "hidden",
                     }}
                   >

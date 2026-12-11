@@ -15,6 +15,7 @@ import {
   fontFamily,
   Fonts,
   isDarkCanvas,
+  nextElevation,
   nextSansFont,
   row,
 } from "../../../shared/theme";
@@ -142,7 +143,7 @@ function CodePreviewModal(props: {
           <View
             testID="next-code-viewer"
             style={{
-              backgroundColor: c().surface,
+              ...nextElevation(c()).surfaceStyle,
               borderRadius: radius.lg,
               paddingVertical: space[12],
             }}

@@ -4,7 +4,7 @@ import { Input } from "nsh/base";
 import { useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
-import { colors, focusRing, row } from "../../../shared/theme";
+import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
   avatar,
   control,
@@ -96,7 +96,7 @@ export function NextNewConversation(props: {
               height: control.md,
               paddingHorizontal: space[12],
               borderRadius: radius.md,
-              backgroundColor: c().surface,
+              ...nextElevation(c()).cardStyle,
               ...row,
               cursor: "pointer",
             }}
@@ -171,7 +171,9 @@ export function NextNewConversation(props: {
                           paddingVertical: space[8],
                           paddingHorizontal: space[12],
                           borderRadius: radius.md,
-                          backgroundColor: active() ? c().canvas : c().surface,
+                          ...(active()
+                            ? nextElevation(c()).cardStyle
+                            : nextElevation(c()).surfaceStyle),
                           cursor: "pointer",
                         }}
                       >
@@ -235,7 +237,9 @@ export function NextNewConversation(props: {
                         paddingLeft: space[4],
                         paddingRight: space[8],
                         borderRadius: radius.md,
-                        backgroundColor: active() ? c().canvas : c().surface,
+                        ...(active()
+                          ? nextElevation(c()).cardStyle
+                          : nextElevation(c()).surfaceStyle),
                         cursor: "pointer",
                       }}
                     >
@@ -277,7 +281,13 @@ export function NextNewConversation(props: {
                 height: control.md,
                 paddingHorizontal: space[8],
                 borderRadius: radius.md,
-                backgroundColor: c().surface,
+                backgroundColor: nextElevation(c()).input,
+                ...(nextElevation(c()).isDark
+                  ? {
+                      borderWidth: 1,
+                      borderColor: nextElevation(c()).cardBorder,
+                    }
+                  : {}),
                 color: c().ink,
                 placeholderColor: c().faint,
               }}

@@ -26,11 +26,10 @@ import {
   filterRegularMembers,
   memberStatus,
 } from "../../../shared/member-status";
-import { colors, focusRing, isDarkCanvas, row } from "../../../shared/theme";
+import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
   control,
   layer,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -220,7 +219,7 @@ function MemberInspectModal(props: {
               style={{
                 padding: space[16],
                 borderRadius: radius.md,
-                backgroundColor: c().surface,
+                ...nextElevation(c()).surfaceStyle,
                 alignItems: "center",
               }}
             >
@@ -237,7 +236,7 @@ function MemberInspectModal(props: {
               gap: space[12],
               padding: space[12],
               borderRadius: radius.md,
-              backgroundColor: c().surface,
+              ...nextElevation(c()).surfaceStyle,
             }}
           >
             <View style={{ gap: space[2], minWidth: 0 }}>
@@ -281,7 +280,7 @@ function MemberInspectModal(props: {
                         paddingVertical: space[4],
                         paddingHorizontal: space[8],
                         borderRadius: radius.sm,
-                        backgroundColor: c().surface,
+                        ...nextElevation(c()).surfaceStyle,
                       }}
                     >
                       <View
@@ -326,7 +325,7 @@ function MemberInspectModal(props: {
                           style={{
                             padding: space[12],
                             borderRadius: radius.md,
-                            backgroundColor: c().surface,
+                            ...nextElevation(c()).surfaceStyle,
                           }}
                         >
                           <NextMarkdown
@@ -346,7 +345,7 @@ function MemberInspectModal(props: {
                             paddingVertical: space[4],
                             paddingHorizontal: space[8],
                             borderRadius: radius.sm,
-                            backgroundColor: c().surface,
+                            ...nextElevation(c()).surfaceStyle,
                           }}
                         >
                           <NextText
@@ -531,7 +530,9 @@ function InviteAgentsModal(props: {
                     paddingVertical: space[8],
                     paddingHorizontal: space[12],
                     borderRadius: radius.md,
-                    backgroundColor: checked() ? c().selected : c().surface,
+                    backgroundColor: checked()
+                      ? nextElevation(c()).cardActive
+                      : nextElevation(c()).recessed,
                     opacity: disabled() ? opacity.disabled : 1,
                     cursor: disabled() ? "default" : "pointer",
                   }}
@@ -678,9 +679,6 @@ function MemberCard(props: {
   const text = useText();
   const stepsOpen = signal(false);
   const compacting = signal(false);
-
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
   const sessionTarget = () =>
     props.member.sessionId ? `sessions.${props.member.sessionId}` : undefined;
@@ -865,9 +863,8 @@ function MemberCard(props: {
                   top: menuTopOffset,
                   width: menuWidth,
                   zIndex: layer.modal,
-                  backgroundColor: c().canvas,
+                  ...nextElevation(c()).popoverStyle,
                   borderRadius: radius.lg,
-                  boxShadow: [...shadowSet().float],
                   padding: space[4],
                   gap: space[2],
                 }}
@@ -948,7 +945,7 @@ function MemberCard(props: {
                   paddingVertical: space[1],
                   paddingHorizontal: space[4],
                   borderRadius: radius.sm,
-                  backgroundColor: c().surface,
+                  ...nextElevation(c()).surfaceStyle,
                   cursor: "pointer",
                 }}
               >
@@ -1063,7 +1060,7 @@ function MemberCard(props: {
                     paddingVertical: space[4],
                     paddingHorizontal: space[8],
                     borderRadius: radius.sm,
-                    backgroundColor: c().surface,
+                    ...nextElevation(c()).surfaceStyle,
                     cursor: "pointer",
                   }}
                 >

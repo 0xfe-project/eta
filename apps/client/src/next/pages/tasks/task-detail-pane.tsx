@@ -27,6 +27,7 @@ import {
   Fonts,
   grow,
   isDarkCanvas,
+  nextElevation,
   nextSansFont,
   row,
 } from "../../../shared/theme";
@@ -291,7 +292,7 @@ export function NextTaskDetailPane(props: {
                       height: control.sm,
                       paddingHorizontal: space[8],
                       borderRadius: radius.md,
-                      backgroundColor: c().surface,
+                      backgroundColor: nextElevation(c()).input,
                       fontFamily: fontFamily(fonts().interface, nextSansFont),
                       fontSize: composerFontSize,
                       color: c().ink,
@@ -480,7 +481,7 @@ export function NextTaskDetailPane(props: {
                     paddingVertical: space[1],
                     paddingHorizontal: space[8],
                     borderRadius: radius.md,
-                    backgroundColor: c().surface,
+                    ...nextElevation(c()).surfaceStyle,
                     cursor: "pointer",
                   }}
                 >
@@ -503,7 +504,7 @@ export function NextTaskDetailPane(props: {
                   marginBottom: space[8],
                   padding: space[8],
                   borderRadius: radius.md,
-                  backgroundColor: c().surface,
+                  ...nextElevation(c()).surfaceStyle,
                   flexShrink: 0,
                 }}
               >
@@ -513,15 +514,16 @@ export function NextTaskDetailPane(props: {
                       testID={`next-pane-status-${st()}`}
                       role="button"
                       onPress={() => void updateStatus(st())}
-                      hoverStyle={{ backgroundColor: c().selected }}
+                      hoverStyle={{
+                        backgroundColor: nextElevation(c()).cardHover,
+                      }}
                       style={{
                         paddingVertical: space[2],
                         paddingHorizontal: space[8],
                         borderRadius: radius.sm,
-                        backgroundColor:
-                          item().status === st() ? c().canvas : "transparent",
-                        boxShadow:
-                          item().status === st() ? [...shadowSet().btn] : [],
+                        ...(item().status === st()
+                          ? nextElevation(c()).cardStyle
+                          : { backgroundColor: "transparent" }),
                         cursor: "pointer",
                       }}
                     >
@@ -634,7 +636,7 @@ export function NextTaskDetailPane(props: {
                       paddingVertical: space[8],
                       paddingHorizontal: space[12],
                       borderRadius: radius.lg,
-                      backgroundColor: c().surface,
+                      ...nextElevation(c()).surfaceStyle,
                       gap: space[4],
                     }}
                   >
@@ -794,7 +796,7 @@ export function NextTaskDetailPane(props: {
                                   paddingVertical: space[8],
                                   paddingHorizontal: space[12],
                                   borderRadius: radius.lg,
-                                  backgroundColor: c().surface,
+                                  ...nextElevation(c()).surfaceStyle,
                                   cursor: "pointer",
                                 }}
                               >
@@ -854,7 +856,7 @@ export function NextTaskDetailPane(props: {
                                         paddingVertical: space[1],
                                         paddingHorizontal: space[4],
                                         borderRadius: radius.sm,
-                                        backgroundColor: c().surface,
+                                        ...nextElevation(c()).surfaceStyle,
                                       }}
                                     >
                                       <NextText variant="caption" tone="muted">
@@ -882,7 +884,7 @@ export function NextTaskDetailPane(props: {
                                 paddingVertical: space[8],
                                 paddingHorizontal: space[12],
                                 borderRadius: radius.lg,
-                                backgroundColor: c().surface,
+                                ...nextElevation(c()).surfaceStyle,
                                 gap: space[4],
                               }}
                             >
@@ -921,9 +923,8 @@ export function NextTaskDetailPane(props: {
             >
               <View
                 style={{
-                  backgroundColor: c().canvas,
+                  ...nextElevation(c()).popoverStyle,
                   borderRadius: radius.lg,
-                  boxShadow: [...shadowSet().float],
                   paddingVertical: space[8],
                   paddingHorizontal: space[12],
                   gap: space[8],

@@ -23,6 +23,7 @@ import {
   Fonts,
   grow,
   isDarkCanvas,
+  nextElevation,
   nextSansFont,
   row,
 } from "../../../shared/theme";
@@ -30,6 +31,7 @@ import {
   control,
   icon,
   nextShadow,
+  opacity,
   radius,
   space,
   weight,
@@ -144,8 +146,13 @@ function QuickNewTaskModal(props: {
               height: control.lg,
               paddingHorizontal: space[12],
               borderRadius: radius.md,
-              backgroundColor: c().surface,
-              boxShadow: [...shadowSet().btn],
+              backgroundColor: nextElevation(c()).input,
+              ...(nextElevation(c()).isDark
+                ? {
+                    borderWidth: 1,
+                    borderColor: nextElevation(c()).cardBorder,
+                  }
+                : { boxShadow: [...shadowSet().btn] }),
               fontFamily: fontFamily(fonts().interface, nextSansFont),
               fontSize: inputFontSize,
               color: c().ink,
@@ -167,8 +174,13 @@ function QuickNewTaskModal(props: {
               minHeight: descriptionMinHeight,
               padding: space[12],
               borderRadius: radius.md,
-              backgroundColor: c().surface,
-              boxShadow: [...shadowSet().btn],
+              backgroundColor: nextElevation(c()).input,
+              ...(nextElevation(c()).isDark
+                ? {
+                    borderWidth: 1,
+                    borderColor: nextElevation(c()).cardBorder,
+                  }
+                : { boxShadow: [...shadowSet().btn] }),
               fontFamily: fontFamily(fonts().interface, nextSansFont),
               fontSize: inputFontSize,
               color: c().ink,
@@ -330,7 +342,7 @@ export function NextChatPage(props: {
                     role="button"
                     accessibilityLabel={text("newConversation")}
                     onPress={() => props.onNewConversation?.()}
-                    hoverStyle={{ backgroundColor: c().selected }}
+                    hoverStyle={{ opacity: opacity.hover }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       ...row,

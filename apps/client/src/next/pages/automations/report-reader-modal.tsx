@@ -18,7 +18,7 @@ import {
   runStartedByLabel,
   triggerTargetLabel,
 } from "../../../shared/routines/schedule";
-import { colors, row } from "../../../shared/theme";
+import { colors, nextElevation, row } from "../../../shared/theme";
 import { avatar, radius, space, weight } from "../../../shared/tokens";
 import {
   CaptainBloomAvatar,
@@ -156,7 +156,7 @@ export function ReportReaderModal(props: {
                 paddingVertical: reportDocPadY,
                 paddingHorizontal: reportDocPadX,
                 borderRadius: radius.lg,
-                backgroundColor: c().surface,
+                ...nextElevation(c()).surfaceStyle,
                 alignItems: "center",
                 justifyContent: "center",
               }}
@@ -177,7 +177,7 @@ export function ReportReaderModal(props: {
                   paddingVertical: reportDocPadY,
                   paddingHorizontal: reportDocPadX,
                   borderRadius: radius.lg,
-                  backgroundColor: c().surface,
+                  ...nextElevation(c()).surfaceStyle,
                   gap: space[12],
                 }}
               >

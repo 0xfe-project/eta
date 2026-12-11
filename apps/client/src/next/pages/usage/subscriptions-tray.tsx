@@ -7,7 +7,7 @@ import type { QuotaCardModel } from "../../../shared/usage-model";
 import { cleanup, signal, View } from "nsh";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
-import { colors, focusRing, row } from "../../../shared/theme";
+import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { border, opacity, radius, space, weight } from "../../../shared/tokens";
 import { chunkRows, pctWidth, quotaTone } from "../../../shared/usage-format";
 import { buildQuotaCards } from "../../../shared/usage-model";
@@ -100,13 +100,13 @@ export function SubscriptionsTray(props: {
                   focusable
                   accessibilityLabel={uiText("usageQuotaEmptyAction")}
                   onPress={props.onOpenModelServices}
-                  hoverStyle={{ backgroundColor: c().selected }}
+                  hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
                   focusVisibleStyle={focusRing(c())}
                   style={{
                     paddingVertical: space[4],
                     paddingHorizontal: space[12],
                     borderRadius: radius.md,
-                    backgroundColor: c().canvas,
+                    ...nextElevation(c()).cardStyle,
                     cursor: "pointer",
                   }}
                 >
@@ -121,7 +121,7 @@ export function SubscriptionsTray(props: {
       >
         <View
           style={{
-            backgroundColor: c().surface,
+            ...nextElevation(c()).surfaceStyle,
             borderRadius: radius.lg,
             padding: space[8],
             gap: space[8],
