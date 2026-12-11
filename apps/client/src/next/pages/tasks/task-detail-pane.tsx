@@ -292,7 +292,7 @@ export function NextTaskDetailPane(props: {
                       height: control.sm,
                       paddingHorizontal: space[8],
                       borderRadius: radius.md,
-                      backgroundColor: c().surface,
+                      backgroundColor: nextElevation(c()).input,
                       fontFamily: fontFamily(fonts().interface, nextSansFont),
                       fontSize: composerFontSize,
                       color: c().ink,
@@ -481,7 +481,7 @@ export function NextTaskDetailPane(props: {
                     paddingVertical: space[1],
                     paddingHorizontal: space[8],
                     borderRadius: radius.md,
-                    backgroundColor: c().surface,
+                    ...nextElevation(c()).surfaceStyle,
                     cursor: "pointer",
                   }}
                 >
@@ -796,7 +796,7 @@ export function NextTaskDetailPane(props: {
                                   paddingVertical: space[8],
                                   paddingHorizontal: space[12],
                                   borderRadius: radius.lg,
-                                  backgroundColor: c().surface,
+                                  ...nextElevation(c()).surfaceStyle,
                                   cursor: "pointer",
                                 }}
                               >
@@ -856,7 +856,7 @@ export function NextTaskDetailPane(props: {
                                         paddingVertical: space[1],
                                         paddingHorizontal: space[4],
                                         borderRadius: radius.sm,
-                                        backgroundColor: c().surface,
+                                        ...nextElevation(c()).surfaceStyle,
                                       }}
                                     >
                                       <NextText variant="caption" tone="muted">

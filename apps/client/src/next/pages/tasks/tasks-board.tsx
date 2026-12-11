@@ -145,7 +145,9 @@ function BoardCard(props: {
                   paddingVertical: space[1],
                   paddingHorizontal: space[8],
                   borderRadius: radius.md,
-                  backgroundColor: el().isDark ? el().cardActive : c().surface,
+                  backgroundColor: el().isDark
+                    ? el().cardActive
+                    : el().recessed,
                 }}
               >
                 <NextText variant="caption" tone="muted" mono>
@@ -160,7 +162,7 @@ function BoardCard(props: {
                 paddingVertical: space[1],
                 paddingHorizontal: space[8],
                 borderRadius: radius.md,
-                backgroundColor: el().isDark ? el().cardActive : c().surface,
+                backgroundColor: el().isDark ? el().cardActive : el().recessed,
               }}
             >
               <NextText variant="caption" tone="muted" mono>

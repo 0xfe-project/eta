@@ -6,7 +6,7 @@ import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { validateMaxActiveRuns } from "../../../shared/settings-builders";
-import { colors, row } from "../../../shared/theme";
+import { colors, nextElevation, row } from "../../../shared/theme";
 import { radius, space } from "../../../shared/tokens";
 import { Modal, NextText } from "../../ui";
 import {
@@ -524,7 +524,7 @@ export function MachinesSection() {
                   </NextText>
                   <View
                     style={{
-                      backgroundColor: c().surface,
+                      ...nextElevation(c()).surfaceStyle,
                       borderRadius: radius.md,
                       padding: space[12],
                     }}

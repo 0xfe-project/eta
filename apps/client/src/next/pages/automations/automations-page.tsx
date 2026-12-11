@@ -530,7 +530,7 @@ export function AutomationsPage(props: { headerTrailing?: JSX.Element }) {
             <If when={routines().length === 0 && listLoad.shown() === "error"}>
               <View
                 style={{
-                  backgroundColor: c().surface,
+                  ...nextElevation(c()).surfaceStyle,
                   borderRadius: radius.lg,
                   paddingVertical: space[24],
                   paddingHorizontal: space[20],

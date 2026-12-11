@@ -1089,7 +1089,9 @@ export function InstalledScene(props: {
                           onPress={() =>
                             warningsExpanded.set(!warningsExpanded())
                           }
-                          hoverStyle={{ backgroundColor: c().surface }}
+                          hoverStyle={{
+                            backgroundColor: nextElevation(c()).cardHover,
+                          }}
                           focusVisibleStyle={focusRing(c())}
                           style={{
                             paddingVertical: space[2],
@@ -1721,12 +1723,9 @@ export function InstalledScene(props: {
                                     paddingLeft: space[4],
                                     paddingRight: space[8],
                                     borderRadius: radius.md,
-                                    backgroundColor: assigned()
-                                      ? c().canvas
-                                      : c().surface,
-                                    boxShadow: assigned()
-                                      ? [...shadowSet().btn]
-                                      : undefined,
+                                    ...(assigned()
+                                      ? nextElevation(c()).cardStyle
+                                      : nextElevation(c()).surfaceStyle),
                                     opacity:
                                       agentPending() === ag().id
                                         ? opacity.disabled
@@ -2002,7 +2001,7 @@ export function InstalledScene(props: {
                             paddingVertical: space[4],
                             paddingHorizontal: space[12],
                             borderRadius: radius.md,
-                            backgroundColor: c().surface,
+                            ...nextElevation(c()).cardStyle,
                             opacity: composioBusy() ? opacity.disabled : 1,
                             cursor: "pointer",
                           }}

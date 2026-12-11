@@ -23,6 +23,7 @@ import {
   Fonts,
   grow,
   isDarkCanvas,
+  nextElevation,
   nextSansFont,
   row,
 } from "../../../shared/theme";
@@ -145,8 +146,13 @@ function QuickNewTaskModal(props: {
               height: control.lg,
               paddingHorizontal: space[12],
               borderRadius: radius.md,
-              backgroundColor: c().surface,
-              boxShadow: [...shadowSet().btn],
+              backgroundColor: nextElevation(c()).input,
+              ...(nextElevation(c()).isDark
+                ? {
+                    borderWidth: 1,
+                    borderColor: nextElevation(c()).cardBorder,
+                  }
+                : { boxShadow: [...shadowSet().btn] }),
               fontFamily: fontFamily(fonts().interface, nextSansFont),
               fontSize: inputFontSize,
               color: c().ink,
@@ -168,8 +174,13 @@ function QuickNewTaskModal(props: {
               minHeight: descriptionMinHeight,
               padding: space[12],
               borderRadius: radius.md,
-              backgroundColor: c().surface,
-              boxShadow: [...shadowSet().btn],
+              backgroundColor: nextElevation(c()).input,
+              ...(nextElevation(c()).isDark
+                ? {
+                    borderWidth: 1,
+                    borderColor: nextElevation(c()).cardBorder,
+                  }
+                : { boxShadow: [...shadowSet().btn] }),
               fontFamily: fontFamily(fonts().interface, nextSansFont),
               fontSize: inputFontSize,
               color: c().ink,

@@ -683,7 +683,7 @@ export function SetStatusBanner(props: {
       case "red":
         return c().redFill;
       default:
-        return c().surface;
+        return nextElevation(c()).recessed;
     }
   };
   const fg = () => {

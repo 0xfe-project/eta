@@ -213,7 +213,7 @@ export function NextTasksList(props: {
                                 backgroundColor: active()
                                   ? nextElevation(c()).isDark
                                     ? nextElevation(c()).card
-                                    : c().surface
+                                    : nextElevation(c()).recessed
                                   : "transparent",
                                 ...(active() && nextElevation(c()).isDark
                                   ? {

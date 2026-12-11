@@ -399,8 +399,8 @@ export function NextTasksHeader(props: {
                     paddingHorizontal: space[8],
                     borderRadius: radius.md,
                     backgroundColor: props.showDone
-                      ? c().selected
-                      : c().surface,
+                      ? nextElevation(c()).cardActive
+                      : nextElevation(c()).recessed,
                     cursor: "pointer",
                   }}
                 >
@@ -432,8 +432,8 @@ export function NextTasksHeader(props: {
                     paddingHorizontal: space[8],
                     borderRadius: radius.md,
                     backgroundColor: props.showArchived
-                      ? c().selected
-                      : c().surface,
+                      ? nextElevation(c()).cardActive
+                      : nextElevation(c()).recessed,
                     cursor: "pointer",
                   }}
                 >
@@ -484,8 +484,8 @@ export function NextTasksHeader(props: {
                             paddingHorizontal: space[8],
                             borderRadius: radius.md,
                             backgroundColor: active()
-                              ? c().selected
-                              : c().surface,
+                              ? nextElevation(c()).cardActive
+                              : nextElevation(c()).recessed,
                             cursor: "pointer",
                           }}
                         >

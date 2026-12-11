@@ -611,7 +611,7 @@ function AgentMessageRow(props: {
                 hoverStyle={
                   props.message.status === "stopping" || stopping()
                     ? undefined
-                    : { backgroundColor: c().surface }
+                    : { backgroundColor: nextElevation(c()).cardHover }
                 }
                 focusVisibleStyle={focusRing(c())}
                 style={{

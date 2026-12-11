@@ -613,7 +613,7 @@ export function NextInboxPreview(props: {
                 role="button"
                 accessibilityLabel={text("nextTasksPageBtn")}
                 onPress={() => props.onOpenTaskPage(tid())}
-                hoverStyle={{ backgroundColor: c().surface }}
+                hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
                 focusVisibleStyle={focusRing(c())}
                 style={{
                   ...row,
@@ -787,7 +787,9 @@ export function NextInboxPreview(props: {
                               ),
                             )
                           }
-                          hoverStyle={{ backgroundColor: c().surface }}
+                          hoverStyle={{
+                            backgroundColor: nextElevation(c()).cardHover,
+                          }}
                           focusVisibleStyle={focusRing(c())}
                           style={{
                             ...row,
@@ -797,8 +799,8 @@ export function NextInboxPreview(props: {
                             paddingHorizontal: space[12],
                             borderRadius: radius.lg,
                             backgroundColor: active()
-                              ? c().surface
-                              : c().canvas,
+                              ? nextElevation(c()).cardActive
+                              : nextElevation(c()).card,
                             borderWidth: active() ? border.thick : border.hair,
                             borderColor: active() ? c().ink : "transparent",
                             boxShadow: active() ? [] : [...shadowSet().btn],
@@ -856,7 +858,9 @@ export function NextInboxPreview(props: {
                   }}
                   onPress={() => void answerQuestion({ kind: "none" }, "skip")}
                   hoverStyle={
-                    busy() ? undefined : { backgroundColor: c().surface }
+                    busy()
+                      ? undefined
+                      : { backgroundColor: nextElevation(c()).cardHover }
                   }
                   focusVisibleStyle={focusRing(c())}
                   style={{
@@ -1009,7 +1013,9 @@ export function NextInboxPreview(props: {
                         onPress={() =>
                           void host.action(() => openUrl(pull().url))
                         }
-                        hoverStyle={{ backgroundColor: c().surface }}
+                        hoverStyle={{
+                          backgroundColor: nextElevation(c()).cardHover,
+                        }}
                         focusVisibleStyle={focusRing(c())}
                         style={{
                           ...row,
@@ -1046,7 +1052,9 @@ export function NextInboxPreview(props: {
                             version: art().version,
                           })
                         }
-                        hoverStyle={{ backgroundColor: c().surface }}
+                        hoverStyle={{
+                          backgroundColor: nextElevation(c()).cardHover,
+                        }}
                         focusVisibleStyle={focusRing(c())}
                         style={{
                           ...row,
@@ -1076,7 +1084,7 @@ export function NextInboxPreview(props: {
                     paddingVertical: space[12],
                     paddingHorizontal: space[12],
                     borderRadius: radius.lg,
-                    backgroundColor: c().surface,
+                    ...nextElevation(c()).surfaceStyle,
                     gap: space[8],
                   }}
                 >
@@ -1222,7 +1230,9 @@ export function NextInboxPreview(props: {
                       }}
                       onPress={() => void sendTaskComment()}
                       hoverStyle={
-                        busy() ? undefined : { backgroundColor: c().surface }
+                        busy()
+                          ? undefined
+                          : { backgroundColor: nextElevation(c()).cardHover }
                       }
                       focusVisibleStyle={focusRing(c())}
                       style={{
@@ -1263,7 +1273,9 @@ export function NextInboxPreview(props: {
                           if (!busy()) rerunConfirm.set(true);
                         }}
                         hoverStyle={
-                          busy() ? undefined : { backgroundColor: c().surface }
+                          busy()
+                            ? undefined
+                            : { backgroundColor: nextElevation(c()).cardHover }
                         }
                         focusVisibleStyle={focusRing(c())}
                         style={{
@@ -1322,7 +1334,9 @@ export function NextInboxPreview(props: {
                           hoverStyle={
                             busy()
                               ? undefined
-                              : { backgroundColor: c().surface }
+                              : {
+                                  backgroundColor: nextElevation(c()).cardHover,
+                                }
                           }
                           focusVisibleStyle={focusRing(c())}
                           style={{
@@ -1402,7 +1416,7 @@ export function NextInboxPreview(props: {
                     paddingVertical: space[12],
                     paddingHorizontal: space[12],
                     borderRadius: radius.lg,
-                    backgroundColor: c().surface,
+                    ...nextElevation(c()).surfaceStyle,
                     gap: space[8],
                   }}
                 >
@@ -1537,7 +1551,7 @@ export function NextInboxPreview(props: {
                       paddingVertical: space[12],
                       paddingHorizontal: space[12],
                       borderRadius: radius.lg,
-                      backgroundColor: c().surface,
+                      ...nextElevation(c()).surfaceStyle,
                     }}
                   >
                     <NextMarkdown
@@ -1560,7 +1574,9 @@ export function NextInboxPreview(props: {
                       <View
                         role="button"
                         onPress={() => props.onOpenRoutines()}
-                        hoverStyle={{ backgroundColor: c().surface }}
+                        hoverStyle={{
+                          backgroundColor: nextElevation(c()).cardHover,
+                        }}
                         style={{
                           ...row,
                           gap: space[8],
@@ -1675,7 +1691,7 @@ export function NextInboxPreview(props: {
               <View
                 role="button"
                 onPress={() => doneConfirm.set(undefined)}
-                hoverStyle={{ backgroundColor: c().surface }}
+                hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
                 style={{
                   ...row,
                   height: control.md,
@@ -1741,7 +1757,7 @@ export function NextInboxPreview(props: {
               <View
                 role="button"
                 onPress={() => rerunConfirm.set(false)}
-                hoverStyle={{ backgroundColor: c().surface }}
+                hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
                 style={{
                   ...row,
                   height: control.md,

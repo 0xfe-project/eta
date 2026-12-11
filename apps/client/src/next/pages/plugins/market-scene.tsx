@@ -467,7 +467,7 @@ export function MarketScene(props: {
                   focusable
                   accessibilityLabel={uiText("retry")}
                   onPress={() => void props.onReload()}
-                  hoverStyle={{ backgroundColor: c().surface }}
+                  hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
                   focusVisibleStyle={focusRing(c())}
                   style={{
                     paddingVertical: space[4],
@@ -512,7 +512,7 @@ export function MarketScene(props: {
                   paddingVertical: space[8],
                   paddingHorizontal: space[12],
                   borderRadius: radius.lg,
-                  backgroundColor: c().surface,
+                  ...nextElevation(c()).surfaceStyle,
                 }}
               >
                 <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
@@ -559,7 +559,7 @@ export function MarketScene(props: {
               <View
                 style={{
                   padding: space[32],
-                  backgroundColor: c().surface,
+                  ...nextElevation(c()).surfaceStyle,
                   borderRadius: radius.lg,
                   alignItems: "center",
                   gap: space[8],
@@ -977,7 +977,9 @@ export function MarketScene(props: {
                     focusable
                     accessibilityLabel={uiText("marketShowMore")}
                     onPress={() => limit.update((n) => n + initialLimit)}
-                    hoverStyle={{ backgroundColor: c().surface }}
+                    hoverStyle={{
+                      backgroundColor: nextElevation(c()).cardHover,
+                    }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       paddingVertical: space[4],
