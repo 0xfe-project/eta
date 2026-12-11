@@ -98,11 +98,13 @@ test("persists chosen sort mode across sessions and opens docked task detail", a
     "Review auth flow",
   ]);
 
-  // Open docked task detail (no "Open" jump button to Tasks page)
+  // Open docked task detail (no "Open" jump button to Tasks page, no "Mark done" button above reply input)
   await app.press("id:next-task-row-task-2");
   await app.waitFor("id:next-docked-task-detail");
+  await app.waitFor("id:next-docked-reply-input");
   expect(app.texts()).toContain("Bo：Ready for review.");
   expect(app.texts()).not.toContain("Open");
+  expect(app.texts()).not.toContain("Mark done");
 
   await app.press("id:next-docked-task-back");
   await app.waitFor("id:next-task-row-task-2");
