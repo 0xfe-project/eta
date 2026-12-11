@@ -456,64 +456,31 @@ function DockedTaskDetail(props: { taskId: string; onBack: () => void }) {
               </View>
             </If>
 
-            <If
-              when={
-                item().status === "in_review" || item().status === "blocked"
-              }
-            >
+            <If when={item().status === "blocked"}>
               <View style={{ ...row, gap: space[8] }}>
-                <If
-                  when={item().status === "in_review"}
-                  else={
-                    <View
-                      role="button"
-                      onPress={() => void updateStatus("in_progress")}
-                      focusVisibleStyle={focusRing(c())}
-                      style={{
-                        ...row,
-                        flex: 1,
-                        justifyContent: "center",
-                        gap: space[4],
-                        height: control.md,
-                        borderRadius: radius.md,
-                        backgroundColor: c().button,
-                        cursor: "pointer",
-                      }}
-                    >
-                      <NextText
-                        variant="caption"
-                        tone="buttonInk"
-                        weight={weight.strong}
-                      >
-                        {text("nextRetry")}
-                      </NextText>
-                    </View>
-                  }
+                <View
+                  role="button"
+                  onPress={() => void updateStatus("in_progress")}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    ...row,
+                    flex: 1,
+                    justifyContent: "center",
+                    gap: space[4],
+                    height: control.md,
+                    borderRadius: radius.md,
+                    backgroundColor: c().button,
+                    cursor: "pointer",
+                  }}
                 >
-                  <View
-                    role="button"
-                    onPress={() => void updateStatus("done")}
-                    focusVisibleStyle={focusRing(c())}
-                    style={{
-                      ...row,
-                      flex: 1,
-                      justifyContent: "center",
-                      gap: space[4],
-                      height: control.md,
-                      borderRadius: radius.md,
-                      backgroundColor: c().button,
-                      cursor: "pointer",
-                    }}
+                  <NextText
+                    variant="caption"
+                    tone="buttonInk"
+                    weight={weight.strong}
                   >
-                    <NextText
-                      variant="caption"
-                      tone="buttonInk"
-                      weight={weight.strong}
-                    >
-                      {text("nextMarkDone")}
-                    </NextText>
-                  </View>
-                </If>
+                    {text("nextRetry")}
+                  </NextText>
+                </View>
               </View>
             </If>
 
