@@ -88,7 +88,7 @@ function Fixture() {
       "agents.delete",
       "agents.runtimes",
       "providers.save",
-      "providers.remove",
+      "providers.delete",
       "providers.check",
       "providers.setPrivateNetwork",
       "acp.save",
@@ -99,11 +99,22 @@ function Fixture() {
       "mcp.deleteServer",
       "channels.add",
       "channels.update",
+      "channels.setEnabled",
       "channels.remove",
       "machines.enroll",
+      "machines.rename",
+      "machines.setMaxActiveRuns",
+      "machines.removePreview",
       "machines.remove",
       "tasks.setSettings",
       "tasks.unarchive",
+      "tasks.delete",
+      "memory.setSettings",
+      "memory.inspect",
+      "memory.consolidate",
+      "diagnostics.logs",
+      "diagnostics.bundle",
+      "diagnostics.clear",
     ],
     targets: {
       ...s.targets,
@@ -206,6 +217,13 @@ function Fixture() {
       },
       conversations: list([]),
       projects: list([]),
+      memory: {
+        sections: {
+          settings: { autoConsolidate: true, trashDays: 30 },
+        },
+        revisions: {},
+        version: 0,
+      },
     },
   }));
   host.address.set({ origin: "http://127.0.0.1:4242" });
@@ -216,6 +234,29 @@ function Fixture() {
     if (target === "machines" && action === "enroll") {
       return {
         command: "eta daemon join http://127.0.0.1:4242 --token eta_pair_test",
+      };
+    }
+    if (target === "machines" && action === "removePreview") {
+      return {
+        agents: [],
+        projects: [],
+        conversations: [],
+        activeRuns: 0,
+        activeReplies: 0,
+      };
+    }
+    if (target === "memory" && action === "inspect") {
+      return {
+        overview: {
+          hotChars: 120,
+          hotCap: 4000,
+          needsConsolidation: false,
+          pinned: ["Keep PRs small"],
+          core: [],
+          topics: [],
+          journalMonths: [],
+          archivedCount: 0,
+        },
       };
     }
     if (target === "providers" && action === "check") {

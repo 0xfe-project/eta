@@ -14,6 +14,10 @@ import { ToggleSwitch } from "../../components/toggle-switch";
 import { control, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import {
+  validateMarketProxyUrl,
+  validateMarketSourceUrl,
+} from "../../shared/settings-builders";
 import { clearMarketCache } from "../plugins/market";
 
 /** How wide the source and proxy fields grow, and the hint above the proxy. */
@@ -25,16 +29,12 @@ function sourceProblem(
   address: string,
   sources: readonly MarketSource[],
 ): string | undefined {
-  let url: URL;
-  try {
-    url = new URL(address);
-  } catch {
-    return uiText("pluginsSourceInvalid");
-  }
-  if (url.protocol !== "https:" && url.protocol !== "http:")
-    return uiText("pluginsSourceInvalid");
-  if (sources.some((item) => item.url === address))
-    return uiText("pluginsSourceDuplicate");
+  const issue = validateMarketSourceUrl(
+    address,
+    sources.map((item) => item.url),
+  );
+  if (issue === "invalid") return uiText("pluginsSourceInvalid");
+  if (issue === "duplicate") return uiText("pluginsSourceDuplicate");
   return undefined;
 }
 
@@ -139,7 +139,7 @@ export function PluginSettings(props: { phone?: boolean }) {
   }
   async function saveProxy() {
     const clean = proxy().trim();
-    if (clean !== "" && !/^https?:\/\/[^\s/]+/i.test(clean)) {
+    if (!validateMarketProxyUrl(clean)) {
       proxyProblem.set(uiText("pluginsProxyInvalid"));
       return;
     }

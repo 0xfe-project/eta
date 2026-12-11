@@ -1,19 +1,33 @@
 import type {
+  ComposioPluginView,
+  PluginAgentLevel,
+  PluginAuditView,
   PluginFieldView,
   PluginResults,
+  PluginToolkitView,
   PluginValue,
   PluginView,
 } from "@eta/client-contracts";
-import { effect, signal, untracked, View } from "nsh";
+import type { InstalledComposioItem } from "../../../shared/plugins-logic";
+import { Clipboard, effect, openUrl, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { formatLocale, uiText } from "../../../i18n";
-import { useHost } from "../../../services/host";
+import { relativeTime, useHost } from "../../../services/host";
 import {
-  fieldIssueText,
+  buildConfigurePayload,
+  effectiveFieldValue,
+  filterComposioItems,
   groupInstalledPlugins,
+  hasPendingConfigChanges,
   installedPluginStateMeta,
+  linkAndOpenComposio,
+  messageOfError,
+  missingPluginEnvs,
+  pluginConfigText,
   pluginSourceExcerpt,
   pluginWarnings,
+  resolveFieldError,
+  validateNumericFieldInput,
 } from "../../../shared/plugins-logic";
 import {
   colors,
@@ -37,11 +51,13 @@ import {
 } from "../../../shared/tokens";
 import {
   KubaiIcon,
+  Modal,
   NextScroll,
   NextText,
   TonalCard,
   WinkfoldAvatar,
 } from "../../ui";
+import { PluginServersCard } from "./plugin-servers-card";
 
 // design-value: concept v73 .tonal-list width is 312px, .detail-col max-width is 680px
 const listWidth = 312;
@@ -50,6 +66,11 @@ const detailMaxWidth = 680;
 const toggleWidth = 30; // design-value: concept v73 .toggle is 30x17
 const toggleHeight = 17; // design-value: concept v73 .toggle is 30x17
 const toggleKnobSize = 13; // design-value: concept v73 .toggle-knob is 13px
+// design-value: confirmation dialog width
+const confirmModalWidth = 432;
+
+const COMPOSIO_PREFIX = "composio:";
+const composioKey = (slug: string) => `${COMPOSIO_PREFIX}${slug}`;
 
 const pillPalette = {
   red: { bg: "redFill", fg: "red" },
@@ -62,6 +83,7 @@ export function InstalledScene(props: {
   selectedName: string;
   onSelect: (name: string) => void;
   onOpenMarket: () => void;
+  onAddGit: () => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -74,40 +96,194 @@ export function InstalledScene(props: {
   const plugins = () => host.list<PluginView>("plugins");
   const groups = () => groupInstalledPlugins(plugins(), query());
 
-  const selectedPlugin = () => {
+  // Connected / added Composio toolkits
+  const composioItems = signal<InstalledComposioItem[]>([]);
+  const composioManage = signal(false);
+  const composioPlugins = signal<ComposioPluginView[]>([]);
+  const composioError = signal("");
+  const composioBusy = signal(false);
+  const disconnectingComposio = signal<InstalledComposioItem | undefined>(
+    undefined,
+  );
+
+  const filteredComposio = () => filterComposioItems(composioItems(), query());
+  const composioViewOf = (slug: string) =>
+    composioPlugins().find((one) => one.slug === slug);
+
+  async function refreshComposioPlugins() {
+    const answer = await host
+      .call<PluginResults["composioPlugins"]>(
+        "plugins",
+        "composioPlugins",
+        {},
+        { silent: true },
+      )
+      .catch(() => undefined);
+    if (Array.isArray(answer?.plugins)) composioPlugins.set(answer.plugins);
+  }
+
+  async function refreshComposioConnected() {
+    const [connAnswer, addedAnswer] = await Promise.all([
+      host
+        .call<PluginResults["composioConnected"]>(
+          "plugins",
+          "composioConnected",
+          {},
+          { silent: true },
+        )
+        .catch(() => undefined),
+      host
+        .call<PluginResults["composioAdded"]>(
+          "plugins",
+          "composioAdded",
+          {},
+          { silent: true },
+        )
+        .catch(() => undefined),
+    ]);
+    const connected =
+      connAnswer === undefined || connAnswer.status === "error"
+        ? composioItems()
+            .filter((one) => one.added !== true)
+            .map((one) => one.slug)
+        : connAnswer.status === "ready" && Array.isArray(connAnswer.slugs)
+          ? connAnswer.slugs
+          : [];
+    const added = (
+      Array.isArray(addedAnswer?.slugs)
+        ? addedAnswer.slugs
+        : composioItems()
+            .filter((one) => one.added === true)
+            .map((one) => one.slug)
+    ).filter((slug) => !connected.includes(slug));
+
+    if (connected.length + added.length === 0) {
+      composioItems.set([]);
+      return;
+    }
+
+    const [status, kept] = await Promise.all([
+      host
+        .call<PluginResults["composioStatus"]>(
+          "plugins",
+          "composioStatus",
+          {},
+          { silent: true },
+        )
+        .catch(() => undefined),
+      host
+        .call<PluginResults["composioToolkits"]>(
+          "plugins",
+          "composioToolkits",
+          { slugs: [...connected, ...added] },
+          { silent: true },
+        )
+        .catch(() => undefined),
+    ]);
+    if (status) composioManage.set(status.enabled === true);
+    const known = new Map(
+      (Array.isArray(kept?.toolkits) ? kept.toolkits : []).map((t) => [
+        t.slug,
+        t,
+      ]),
+    );
+    const previous = new Map(composioItems().map((one) => [one.slug, one]));
+    composioItems.set(
+      [...connected, ...added].map((slug) => ({
+        slug,
+        name: known.get(slug)?.name ?? previous.get(slug)?.name ?? slug,
+        description:
+          known.get(slug)?.description ?? previous.get(slug)?.description ?? "",
+        ...(added.includes(slug) ? { added: true } : {}),
+      })),
+    );
+  }
+
+  effect(() => {
+    host.subscriptionWire();
+    untracked(() => {
+      void refreshComposioConnected();
+      void refreshComposioPlugins();
+    });
+  });
+
+  effect(() => {
+    const pushed = host.section<PluginToolkitView[]>("plugins", "toolkits");
+    if (Array.isArray(pushed)) {
+      composioPlugins.set(pushed.filter((one) => one.provider === "composio"));
+    }
+  });
+
+  const selectedComposio = (): InstalledComposioItem | undefined => {
+    if (!props.selectedName.startsWith(COMPOSIO_PREFIX)) return undefined;
+    const slug = props.selectedName.slice(COMPOSIO_PREFIX.length);
+    return composioItems().find((one) => one.slug === slug);
+  };
+
+  const selectedPlugin = (): PluginView | undefined => {
+    if (selectedComposio()) return undefined;
     const all = plugins();
     if (all.length === 0) return undefined;
     return all.find((p) => p.name === props.selectedName) ?? all[0];
   };
 
   effect(() => {
+    if (selectedComposio()) return;
     const current = selectedPlugin();
     if (current && current.name !== props.selectedName) {
       untracked(() => props.onSelect(current.name));
+    } else if (!current && composioItems().length > 0 && !props.selectedName) {
+      untracked(() => props.onSelect(composioKey(composioItems()[0]!.slug)));
     }
   });
 
   // Inline config drafts reset whenever selected plugin changes
   const fieldDrafts = signal<Record<string, PluginValue | null>>({});
+  const numberInputs = signal<Record<string, string>>({});
   const fieldIssues = signal<PluginResults["configure"]["issues"]>([]);
   const configSaving = signal(false);
+  const accessBusy = signal(false);
   const configNote = signal("");
+  const configError = signal("");
   const warningsExpanded = signal(false);
   const togglePending = signal<string>("");
   const agentPending = signal<string>("");
   const updating = signal(false);
+  const removeTarget = signal<string>("");
   const removing = signal(false);
+  const copiedSource = signal("");
 
   effect(() => {
     const name = selectedPlugin()?.name ?? "";
     void name;
     untracked(() => {
       fieldDrafts.set({});
+      numberInputs.set({});
       fieldIssues.set([]);
       configNote.set("");
+      configError.set("");
       warningsExpanded.set(false);
+      copiedSource.set("");
     });
   });
+
+  const setDraft = (key: string, value: PluginValue | null) => {
+    fieldDrafts.update((prev) => ({ ...prev, [key]: value }));
+    fieldIssues.update((prev) => prev.filter((i) => i.field !== key));
+    configNote.set("");
+    configError.set("");
+  };
+
+  const clearDraft = (key: string) => {
+    fieldDrafts.update((prev) => {
+      if (!Object.hasOwn(prev, key)) return prev;
+      const { [key]: _, ...rest } = prev;
+      return rest;
+    });
+    fieldIssues.update((prev) => prev.filter((i) => i.field !== key));
+    configNote.set("");
+    configError.set("");
+  };
 
   async function toggleEnabled(item: PluginView) {
     if (togglePending() === item.name) return;
@@ -124,24 +300,148 @@ export function InstalledScene(props: {
     }
   }
 
+  async function toggleComposioEnabled(view: ComposioPluginView) {
+    if (togglePending() === view.name) return;
+    togglePending.set(view.name);
+    composioError.set("");
+    try {
+      await host.action(() =>
+        host.call("plugins", "setEnabled", {
+          name: view.name,
+          enabled: !view.enabled,
+        }),
+      );
+      await refreshComposioPlugins();
+    } finally {
+      if (togglePending() === view.name) togglePending.set("");
+    }
+  }
+
+  async function reconnectComposio(slug: string) {
+    if (composioBusy()) return;
+    composioBusy.set(true);
+    composioError.set("");
+    try {
+      await linkAndOpenComposio(host, openUrl, slug);
+    } catch (err) {
+      composioError.set(messageOfError(err));
+    } finally {
+      composioBusy.set(false);
+    }
+  }
+
+  async function confirmDisconnectComposio(item: InstalledComposioItem) {
+    if (composioBusy()) return;
+    composioBusy.set(true);
+    composioError.set("");
+    try {
+      const done = await host.call<PluginResults["composioDisconnect"]>(
+        "plugins",
+        "composioDisconnect",
+        { slug: item.slug },
+      );
+      if (done.status === "ready") {
+        composioItems.update((all) => all.filter((o) => o.slug !== item.slug));
+        disconnectingComposio.set(undefined);
+        if (props.selectedName === composioKey(item.slug)) props.onSelect("");
+        void refreshComposioConnected();
+        void refreshComposioPlugins();
+      } else {
+        composioError.set(uiText("composioDisconnectFailed"));
+      }
+    } catch (err) {
+      composioError.set(messageOfError(err));
+    } finally {
+      composioBusy.set(false);
+    }
+  }
+
+  async function removeAddedComposio(slug: string) {
+    if (composioBusy()) return;
+    composioBusy.set(true);
+    composioError.set("");
+    try {
+      await host.call<PluginResults["composioRemove"]>(
+        "plugins",
+        "composioRemove",
+        { slug },
+      );
+      composioItems.update((all) => all.filter((o) => o.slug !== slug));
+      if (props.selectedName === composioKey(slug)) props.onSelect("");
+      void refreshComposioPlugins();
+    } catch (err) {
+      composioError.set(messageOfError(err));
+    } finally {
+      composioBusy.set(false);
+    }
+  }
+
+  async function setFieldLevel(
+    pluginName: string,
+    field: PluginFieldView,
+    level: PluginAgentLevel,
+  ) {
+    if (configSaving() || accessBusy() || !field.levels.includes(level)) return;
+    accessBusy.set(true);
+    try {
+      await host.action(() =>
+        host.call("plugins", "setLevel", {
+          name: pluginName,
+          field: field.name,
+          level,
+        }),
+      );
+    } finally {
+      accessBusy.set(false);
+    }
+  }
+
   async function saveConfig(item: PluginView) {
-    if (configSaving()) return;
-    const drafts = fieldDrafts();
-    if (Object.keys(drafts).length === 0) return;
+    if (configSaving() || accessBusy()) return;
+    const hasNumericIssue = item.fields.some(
+      (f) =>
+        Object.hasOwn(numberInputs(), f.name) &&
+        validateNumericFieldInput(f, numberInputs()[f.name]) !== "",
+    );
+    if (hasNumericIssue) return;
+    if (!hasPendingConfigChanges(item.fields, fieldDrafts(), numberInputs()))
+      return;
+
     configSaving.set(true);
     configNote.set("");
+    configError.set("");
     try {
+      const payload = buildConfigurePayload(
+        item.fields,
+        fieldDrafts(),
+        numberInputs(),
+      );
       const result = await host.action(() =>
         host.call<PluginResults["configure"]>("plugins", "configure", {
           name: item.name,
-          values: drafts,
+          values: payload,
         }),
       );
       if (result) {
         fieldIssues.set(result.issues);
         if (result.issues.length === 0) {
           fieldDrafts.set({});
-          configNote.set(isZh() ? "已保存" : "Saved");
+          numberInputs.set({});
+          if (result.state === "ready") {
+            configNote.set(isZh() ? "已保存" : "Saved");
+          } else {
+            const missingEnvs = missingPluginEnvs(item);
+            if (missingEnvs.length > 0) {
+              const names = missingEnvs
+                .map((e) =>
+                  item.servers.length > 1 ? `${e.server}: ${e.name}` : e.name,
+                )
+                .join(", ");
+              configError.set(uiText("configureMissingEnv", { names }));
+            } else {
+              configNote.set(isZh() ? "已保存" : "Saved");
+            }
+          }
         }
       }
     } finally {
@@ -177,39 +477,70 @@ export function InstalledScene(props: {
     }
   }
 
-  async function removeGitPlugin(name: string) {
-    if (removing()) return;
+  async function confirmRemovePlugin() {
+    const name = removeTarget();
+    if (!name || removing()) return;
     removing.set(true);
     try {
       await host.action(() => host.call("plugins", "remove", { name }));
       if (props.selectedName === name) props.onSelect("");
+      removeTarget.set("");
     } finally {
       removing.set(false);
     }
   }
 
-  const fieldValue = (field: PluginFieldView): string => {
-    const drafts = fieldDrafts();
-    if (Object.hasOwn(drafts, field.name)) {
-      const v = drafts[field.name];
-      return v === null || v === undefined ? "" : String(v);
-    }
-    if (field.value !== null && field.value !== undefined) {
-      return String(field.value);
-    }
-    return "";
-  };
-
-  const fieldErrorText = (field: PluginFieldView): string => {
-    const submitted = fieldIssues().find((i) => i.field === field.name);
-    if (submitted) return fieldIssueText(field, submitted);
-    if (field.issue && !Object.hasOwn(fieldDrafts(), field.name)) {
-      return fieldIssueText(field, field.issue);
-    }
-    return "";
-  };
-
   const memberAgents = () => host.agents().filter((agent) => !agent.systemRole);
+
+  const auditReadsFor = (pluginName: string) =>
+    host
+      .list<PluginAuditView>("plugins", "audit")
+      .filter((entry) => entry.plugin === pluginName)
+      .slice()
+      .sort((a, b) => b.at - a.at)
+      .slice(0, 10);
+
+  const renderToggle = (opts: {
+    testID?: string;
+    label: string;
+    checked: boolean;
+    disabled?: boolean;
+    onPress: () => void;
+  }) => (
+    <View
+      testID={opts.testID}
+      role="switch"
+      focusable
+      accessibilityLabel={opts.label}
+      accessibilityState={{ checked: opts.checked }}
+      onPress={opts.onPress}
+      focusVisibleStyle={focusRing(c())}
+      style={{
+        ...row,
+        width: toggleWidth,
+        height: toggleHeight,
+        borderRadius: radius.pill,
+        padding: space[2],
+        backgroundColor: opts.checked ? c().button : c().strong,
+        justifyContent: opts.checked ? "flex-end" : "flex-start",
+        opacity: opts.disabled ? opacity.disabled : 1,
+        cursor: "pointer",
+        flexShrink: 0,
+      }}
+    >
+      <View
+        style={{
+          width: toggleKnobSize,
+          height: toggleKnobSize,
+          borderRadius: radius.pill,
+          backgroundColor: c().canvas,
+        }}
+      />
+    </View>
+  );
+
+  const hasAnyListItems = () =>
+    groups().length > 0 || filteredComposio().length > 0;
 
   return (
     <View
@@ -264,7 +595,7 @@ export function InstalledScene(props: {
         <NextScroll style={grow} scrollbar={false}>
           <View style={{ gap: space[4], paddingBottom: space[12] }}>
             <If
-              when={groups().length > 0}
+              when={hasAnyListItems()}
               else={
                 <View style={{ padding: space[12], gap: space[8] }}>
                   <NextText variant="small" tone="muted">
@@ -275,7 +606,7 @@ export function InstalledScene(props: {
                       : uiText("noPluginsYet")}
                   </NextText>
                   <If when={!query().trim()}>
-                    <View style={row}>
+                    <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
                       <View
                         role="button"
                         focusable
@@ -294,6 +625,26 @@ export function InstalledScene(props: {
                       >
                         <NextText variant="small" weight={weight.medium}>
                           {uiText("browseMarket")}
+                        </NextText>
+                      </View>
+                      <View
+                        role="button"
+                        focusable
+                        accessibilityLabel={uiText("addFromGit")}
+                        onPress={props.onAddGit}
+                        hoverStyle={{ backgroundColor: c().selected }}
+                        focusVisibleStyle={focusRing(c())}
+                        style={{
+                          paddingVertical: space[4],
+                          paddingHorizontal: space[12],
+                          borderRadius: radius.md,
+                          backgroundColor: c().canvas,
+                          boxShadow: [...shadowSet().btn],
+                          cursor: "pointer",
+                        }}
+                      >
+                        <NextText variant="small" weight={weight.medium}>
+                          {uiText("addFromGit")}
                         </NextText>
                       </View>
                     </View>
@@ -393,6 +744,126 @@ export function InstalledScene(props: {
                   </View>
                 )}
               </Each>
+
+              {/* Connected / Added Composio Toolkits */}
+              <If when={filteredComposio().length > 0}>
+                <View
+                  testID="next-composio-installed-group"
+                  style={{ gap: space[4], marginBottom: space[8] }}
+                >
+                  <NextText
+                    variant="caption"
+                    tone="faint"
+                    weight={weight.strong}
+                    style={{
+                      paddingHorizontal: space[8],
+                      paddingTop: space[4],
+                    }}
+                  >
+                    {uiText("composioGroup", {
+                      count: filteredComposio().length,
+                    })}
+                  </NextText>
+                  <Each of={filteredComposio()} key={(item) => item.slug}>
+                    {(item) => {
+                      const active = () =>
+                        selectedComposio()?.slug === item().slug;
+                      const view = () => composioViewOf(item().slug);
+                      const failed = () => view()?.state === "error";
+                      const disabled = () => view()?.enabled === false;
+                      const pill = () =>
+                        failed()
+                          ? {
+                              label: uiText("composioUnavailable"),
+                              ...pillPalette.red,
+                            }
+                          : disabled()
+                            ? {
+                                label: isZh() ? "已停用" : "Disabled",
+                                ...pillPalette.muted,
+                              }
+                            : item().added === true
+                              ? {
+                                  label: uiText("composioAdded"),
+                                  ...pillPalette.green,
+                                }
+                              : {
+                                  label: uiText("composioConnected"),
+                                  ...pillPalette.green,
+                                };
+                      return (
+                        <View
+                          testID={`next-composio-item:${item().slug}`}
+                          role="button"
+                          focusable
+                          accessibilityLabel={item().name}
+                          accessibilityState={{ selected: active() }}
+                          onPress={() =>
+                            props.onSelect(composioKey(item().slug))
+                          }
+                          hoverStyle={
+                            active()
+                              ? undefined
+                              : { backgroundColor: c().selectedSoft }
+                          }
+                          focusVisibleStyle={focusRing(c(), "inset")}
+                          style={{
+                            paddingVertical: space[8],
+                            paddingHorizontal: space[12],
+                            borderRadius: radius.lg,
+                            backgroundColor: active()
+                              ? c().canvas
+                              : "transparent",
+                            boxShadow: active()
+                              ? [...shadowSet().btn]
+                              : undefined,
+                            gap: space[4],
+                            cursor: "pointer",
+                          }}
+                        >
+                          <View
+                            style={{
+                              ...row,
+                              justifyContent: "space-between",
+                              gap: space[8],
+                            }}
+                          >
+                            <NextText
+                              variant="small"
+                              weight={weight.strong}
+                              lines={1}
+                              style={{ flex: 1, minWidth: 0 }}
+                            >
+                              {item().name}
+                            </NextText>
+                            <View
+                              style={{
+                                paddingHorizontal: space[4],
+                                paddingVertical: space[1],
+                                borderRadius: radius.sm,
+                                backgroundColor: c()[pill().bg],
+                                flexShrink: 0,
+                              }}
+                            >
+                              <NextText
+                                variant="caption"
+                                tone={pill().fg}
+                                weight={weight.strong}
+                                mono
+                              >
+                                {pill().label}
+                              </NextText>
+                            </View>
+                          </View>
+                          <NextText variant="caption" tone="muted" lines={1}>
+                            {item().description || `Composio · ${item().slug}`}
+                          </NextText>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </View>
+              </If>
             </If>
           </View>
         </NextScroll>
@@ -404,28 +875,1035 @@ export function InstalledScene(props: {
         scrollbar={false}
       >
         <If
-          when={selectedPlugin()}
+          when={selectedComposio()}
           else={
-            <View style={{ padding: space[32] }}>
-              <NextText variant="small" tone="muted">
-                {isZh() ? "选择一个已安装插件查看详情" : "Select a plugin"}
-              </NextText>
-            </View>
+            <If
+              when={selectedPlugin()}
+              else={
+                <View style={{ padding: space[32] }}>
+                  <NextText variant="small" tone="muted">
+                    {isZh() ? "选择一个已安装插件查看详情" : "Select a plugin"}
+                  </NextText>
+                </View>
+              }
+            >
+              {(pl) => {
+                const meta = () => installedPluginStateMeta(pl());
+                const warnings = () => pluginWarnings(pl());
+                const sourceInfo = () => pluginSourceExcerpt(pl().source);
+                const bannerColors = () => pillPalette[meta().tone];
+                const reads = () => auditReadsFor(pl().name);
+                const canSave = () =>
+                  !configSaving() &&
+                  !accessBusy() &&
+                  !pl().fields.some(
+                    (f) =>
+                      Object.hasOwn(numberInputs(), f.name) &&
+                      validateNumericFieldInput(f, numberInputs()[f.name]) !==
+                        "",
+                  ) &&
+                  hasPendingConfigChanges(
+                    pl().fields,
+                    fieldDrafts(),
+                    numberInputs(),
+                  );
+
+                return (
+                  <View
+                    testID={`next-plugin-detail:${pl().name}`}
+                    style={{
+                      paddingVertical: space[24],
+                      paddingHorizontal: space[32],
+                      maxWidth: detailMaxWidth,
+                      width: "100%",
+                      gap: space[16],
+                    }}
+                  >
+                    {/* Title + Source Copy + Git Actions + Enable Switch */}
+                    <View
+                      style={{
+                        ...row,
+                        justifyContent: "space-between",
+                        gap: space[12],
+                      }}
+                    >
+                      <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                        <View style={{ ...row, gap: space[8] }}>
+                          <NextText
+                            variant="title"
+                            weight={weight.bold}
+                            lines={1}
+                          >
+                            {pl().name}
+                          </NextText>
+                          <If when={pl().version}>
+                            {(ver) => (
+                              <NextText variant="caption" tone="faint" mono>
+                                {`v${ver()}`}
+                              </NextText>
+                            )}
+                          </If>
+                        </View>
+                        <View style={{ ...row, gap: space[4], minWidth: 0 }}>
+                          <NextText
+                            variant="caption"
+                            tone="faint"
+                            mono
+                            lines={1}
+                            style={{ flexShrink: 1, minWidth: 0 }}
+                          >
+                            {sourceInfo().label}
+                          </NextText>
+                          <View
+                            testID={`next-plugin-copy-source:${pl().name}`}
+                            role="button"
+                            focusable
+                            accessibilityLabel={
+                              copiedSource() === sourceInfo().clipboard
+                                ? isZh()
+                                  ? "已复制来源"
+                                  : "Source copied"
+                                : isZh()
+                                  ? "复制来源"
+                                  : "Copy source"
+                            }
+                            onPress={() => {
+                              const value = sourceInfo().clipboard;
+                              void host.action(async () => {
+                                await Clipboard.writeText(value);
+                                copiedSource.set(value);
+                              });
+                            }}
+                            hoverStyle={{ backgroundColor: c().selectedSoft }}
+                            focusVisibleStyle={focusRing(c())}
+                            style={{
+                              padding: space[2],
+                              borderRadius: radius.sm,
+                              cursor: "pointer",
+                              flexShrink: 0,
+                            }}
+                          >
+                            <KubaiIcon
+                              name={
+                                copiedSource() === sourceInfo().clipboard
+                                  ? "check"
+                                  : "link"
+                              }
+                              sm
+                              tone="muted"
+                            />
+                          </View>
+                        </View>
+                      </View>
+
+                      <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
+                        <If when={pl().source.kind === "git"}>
+                          <View
+                            testID={`next-plugin-update:${pl().name}`}
+                            role="button"
+                            focusable
+                            accessibilityLabel={uiText("update")}
+                            onPress={() => void updateGitPlugin(pl().name)}
+                            hoverStyle={{ backgroundColor: c().selectedSoft }}
+                            focusVisibleStyle={focusRing(c())}
+                            style={{
+                              paddingVertical: space[4],
+                              paddingHorizontal: space[8],
+                              borderRadius: radius.md,
+                              opacity: updating() ? opacity.disabled : 1,
+                              cursor: "pointer",
+                            }}
+                          >
+                            <NextText variant="caption" tone="muted">
+                              {updating()
+                                ? uiText("updating")
+                                : uiText("update")}
+                            </NextText>
+                          </View>
+                          <View
+                            testID={`next-plugin-remove:${pl().name}`}
+                            role="button"
+                            focusable
+                            accessibilityLabel={uiText("remove2")}
+                            onPress={() => removeTarget.set(pl().name)}
+                            hoverStyle={{ backgroundColor: c().redFill }}
+                            focusVisibleStyle={focusRing(c())}
+                            style={{
+                              paddingVertical: space[4],
+                              paddingHorizontal: space[8],
+                              borderRadius: radius.md,
+                              opacity: removing() ? opacity.disabled : 1,
+                              cursor: "pointer",
+                            }}
+                          >
+                            <NextText variant="caption" tone="red">
+                              {uiText("remove2")}
+                            </NextText>
+                          </View>
+                        </If>
+
+                        <If when={!pl().problem}>
+                          {renderToggle({
+                            testID: `next-plugin-toggle:${pl().name}`,
+                            label: uiText("pluginSwitchFor", {
+                              name: pl().name,
+                            }),
+                            checked: pl().enabled,
+                            disabled: togglePending() === pl().name,
+                            onPress: () => void toggleEnabled(pl()),
+                          })}
+                        </If>
+                      </View>
+                    </View>
+
+                    {/* Status Banner */}
+                    <View
+                      style={{
+                        ...row,
+                        justifyContent: "space-between",
+                        gap: space[12],
+                        paddingVertical: space[8],
+                        paddingHorizontal: space[12],
+                        borderRadius: radius.lg,
+                        backgroundColor: c()[bannerColors().bg],
+                      }}
+                    >
+                      <NextText
+                        variant="small"
+                        tone={bannerColors().fg}
+                        style={{ flex: 1, minWidth: 0 }}
+                      >
+                        {`${meta().label} · ${meta().reason}`}
+                      </NextText>
+                      <If when={warnings().length > 0}>
+                        <View
+                          role="button"
+                          focusable
+                          accessibilityLabel={
+                            isZh() ? "查看警告详情" : "View warnings"
+                          }
+                          onPress={() =>
+                            warningsExpanded.set(!warningsExpanded())
+                          }
+                          hoverStyle={{ backgroundColor: c().surface }}
+                          focusVisibleStyle={focusRing(c())}
+                          style={{
+                            paddingVertical: space[2],
+                            paddingHorizontal: space[8],
+                            borderRadius: radius.md,
+                            backgroundColor: c().canvas,
+                            boxShadow: [...shadowSet().btn],
+                            flexShrink: 0,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <NextText variant="caption" weight={weight.medium}>
+                            {warningsExpanded()
+                              ? isZh()
+                                ? "收起日志"
+                                : "Hide"
+                              : isZh()
+                                ? "查看错误日志"
+                                : "Details"}
+                          </NextText>
+                        </View>
+                      </If>
+                    </View>
+
+                    <If when={warningsExpanded() && warnings().length > 0}>
+                      <TonalCard
+                        variant="surface"
+                        style={{ padding: space[12], gap: space[4] }}
+                      >
+                        <Each of={warnings()} key={(w) => w.text}>
+                          {(w) => (
+                            <NextText
+                              variant="caption"
+                              tone={w().blocking ? "red" : "mutedInk"}
+                              mono
+                            >
+                              {w().text}
+                            </NextText>
+                          )}
+                        </Each>
+                      </TonalCard>
+                    </If>
+
+                    {/* Description */}
+                    <If when={pl().description}>
+                      <NextText variant="small" tone="mutedInk">
+                        {pl().description}
+                      </NextText>
+                    </If>
+
+                    {/* Typed Inline Configuration Fields */}
+                    <If when={pl().fields.length > 0}>
+                      <TonalCard
+                        testID={`next-plugin-config-card:${pl().name}`}
+                        variant="surface"
+                        style={{ padding: space[12], gap: space[12] }}
+                      >
+                        <View
+                          style={{
+                            ...row,
+                            justifyContent: "space-between",
+                            gap: space[8],
+                          }}
+                        >
+                          <NextText variant="small" weight={weight.strong}>
+                            {isZh() ? "连接配置" : "Configuration"}
+                          </NextText>
+                          <If when={configNote()}>
+                            <NextText variant="caption" tone="green">
+                              {configNote()}
+                            </NextText>
+                          </If>
+                        </View>
+
+                        <Each of={pl().fields} key={(f) => f.name}>
+                          {(field) => {
+                            const val = () =>
+                              effectiveFieldValue(field(), fieldDrafts());
+                            const err = () =>
+                              resolveFieldError(
+                                field(),
+                                fieldDrafts(),
+                                numberInputs(),
+                                fieldIssues(),
+                              );
+                            return (
+                              <View style={{ gap: space[4] }}>
+                                {/* Boolean field renders inline title + switch */}
+                                <If
+                                  when={field().type === "boolean"}
+                                  else={
+                                    <>
+                                      <View style={{ ...row, gap: space[4] }}>
+                                        <NextText
+                                          variant="caption"
+                                          tone="mutedInk"
+                                          weight={weight.medium}
+                                        >
+                                          {field().title}
+                                        </NextText>
+                                        <NextText
+                                          variant="caption"
+                                          tone={
+                                            field().required ? "red" : "faint"
+                                          }
+                                        >
+                                          {field().required
+                                            ? "*"
+                                            : pluginConfigText("optional")}
+                                        </NextText>
+                                      </View>
+                                      <If when={field().description}>
+                                        <NextText
+                                          variant="caption"
+                                          tone="muted"
+                                        >
+                                          {field().description}
+                                        </NextText>
+                                      </If>
+
+                                      {/* Select field (single or multi) */}
+                                      <If
+                                        when={field().type === "select"}
+                                        else={
+                                          /* String / Secret / Number input */
+                                          <View
+                                            style={{
+                                              height: control.md,
+                                              paddingHorizontal: space[8],
+                                              borderRadius: radius.md,
+                                              backgroundColor: c().canvas,
+                                              boxShadow: [...shadowSet().btn],
+                                              justifyContent: "center",
+                                            }}
+                                          >
+                                            <Input
+                                              testID={`next-plugin-field:${field().name}`}
+                                              accessibilityLabel={field().title}
+                                              placeholder={
+                                                field().secret &&
+                                                field().set &&
+                                                !Object.hasOwn(
+                                                  fieldDrafts(),
+                                                  field().name,
+                                                )
+                                                  ? uiText("valueSaved")
+                                                  : field().name
+                                              }
+                                              masked={field().secret}
+                                              value={
+                                                field().type === "number" &&
+                                                Object.hasOwn(
+                                                  numberInputs(),
+                                                  field().name,
+                                                )
+                                                  ? (numberInputs()[
+                                                      field().name
+                                                    ] ?? "")
+                                                  : val() === null ||
+                                                      val() === undefined
+                                                    ? ""
+                                                    : String(val())
+                                              }
+                                              onChange={({ value }) => {
+                                                if (field().type === "number") {
+                                                  numberInputs.update(
+                                                    (prev) => ({
+                                                      ...prev,
+                                                      [field().name]: value,
+                                                    }),
+                                                  );
+                                                  fieldIssues.update((prev) =>
+                                                    prev.filter(
+                                                      (i) =>
+                                                        i.field !==
+                                                        field().name,
+                                                    ),
+                                                  );
+                                                  configNote.set("");
+                                                  configError.set("");
+                                                } else if (
+                                                  field().secret &&
+                                                  value === ""
+                                                ) {
+                                                  // Backspacing a secret keeps the saved secret intact.
+                                                  clearDraft(field().name);
+                                                } else {
+                                                  setDraft(
+                                                    field().name,
+                                                    value === "" ? null : value,
+                                                  );
+                                                }
+                                              }}
+                                              style={{
+                                                ...textStyle(type("small")),
+                                                fontFamily: nextMonoFont,
+                                                color: c().ink,
+                                                placeholderColor: c().faint,
+                                              }}
+                                            />
+                                          </View>
+                                        }
+                                      >
+                                        {() => {
+                                          const spec = () =>
+                                            field() as Extract<
+                                              PluginFieldView,
+                                              { type: "select" }
+                                            >;
+                                          const selectedValues =
+                                            (): string[] => {
+                                              const v = val();
+                                              if (Array.isArray(v))
+                                                return v.map(String);
+                                              return typeof v === "string" && v
+                                                ? [v]
+                                                : [];
+                                            };
+                                          return (
+                                            <View
+                                              style={{
+                                                ...row,
+                                                flexWrap: "wrap",
+                                                gap: space[4],
+                                              }}
+                                            >
+                                              <Each
+                                                of={spec().options}
+                                                key={(opt) => opt.value}
+                                              >
+                                                {(opt) => {
+                                                  const picked = () =>
+                                                    selectedValues().includes(
+                                                      opt().value,
+                                                    );
+                                                  return (
+                                                    <View
+                                                      testID={`next-plugin-select:${field().name}:${opt().value}`}
+                                                      role="button"
+                                                      focusable
+                                                      accessibilityLabel={
+                                                        opt().label
+                                                      }
+                                                      accessibilityState={{
+                                                        selected: picked(),
+                                                      }}
+                                                      onPress={() => {
+                                                        if (spec().multiple) {
+                                                          const cur =
+                                                            selectedValues();
+                                                          setDraft(
+                                                            spec().name,
+                                                            cur.includes(
+                                                              opt().value,
+                                                            )
+                                                              ? cur.filter(
+                                                                  (x) =>
+                                                                    x !==
+                                                                    opt().value,
+                                                                )
+                                                              : [
+                                                                  ...cur,
+                                                                  opt().value,
+                                                                ],
+                                                          );
+                                                        } else {
+                                                          setDraft(
+                                                            spec().name,
+                                                            opt().value,
+                                                          );
+                                                        }
+                                                      }}
+                                                      hoverStyle={
+                                                        picked()
+                                                          ? undefined
+                                                          : {
+                                                              backgroundColor:
+                                                                c().selected,
+                                                            }
+                                                      }
+                                                      focusVisibleStyle={focusRing(
+                                                        c(),
+                                                      )}
+                                                      style={{
+                                                        paddingVertical:
+                                                          space[4],
+                                                        paddingHorizontal:
+                                                          space[8],
+                                                        borderRadius: radius.md,
+                                                        backgroundColor:
+                                                          picked()
+                                                            ? c().button
+                                                            : c().canvas,
+                                                        boxShadow: picked()
+                                                          ? undefined
+                                                          : [
+                                                              ...shadowSet()
+                                                                .btn,
+                                                            ],
+                                                        cursor: "pointer",
+                                                      }}
+                                                    >
+                                                      <NextText
+                                                        variant="caption"
+                                                        tone={
+                                                          picked()
+                                                            ? "buttonInk"
+                                                            : "ink"
+                                                        }
+                                                        weight={
+                                                          picked()
+                                                            ? weight.strong
+                                                            : weight.medium
+                                                        }
+                                                      >
+                                                        {opt().label}
+                                                      </NextText>
+                                                    </View>
+                                                  );
+                                                }}
+                                              </Each>
+                                              <If
+                                                when={
+                                                  !field().required &&
+                                                  selectedValues().length > 0
+                                                }
+                                              >
+                                                <View
+                                                  role="button"
+                                                  focusable
+                                                  accessibilityLabel={uiText(
+                                                    "clear",
+                                                  )}
+                                                  onPress={() =>
+                                                    setDraft(field().name, null)
+                                                  }
+                                                  style={{
+                                                    paddingVertical: space[4],
+                                                    paddingHorizontal: space[8],
+                                                    cursor: "pointer",
+                                                  }}
+                                                >
+                                                  <NextText
+                                                    variant="caption"
+                                                    tone="muted"
+                                                  >
+                                                    {uiText("clear")}
+                                                  </NextText>
+                                                </View>
+                                              </If>
+                                            </View>
+                                          );
+                                        }}
+                                      </If>
+                                    </>
+                                  }
+                                >
+                                  <View
+                                    style={{
+                                      ...row,
+                                      justifyContent: "space-between",
+                                      gap: space[12],
+                                      paddingVertical: space[2],
+                                    }}
+                                  >
+                                    <View
+                                      style={{
+                                        flex: 1,
+                                        minWidth: 0,
+                                        gap: space[2],
+                                      }}
+                                    >
+                                      <NextText
+                                        variant="caption"
+                                        tone="mutedInk"
+                                        weight={weight.medium}
+                                      >
+                                        {field().title}
+                                      </NextText>
+                                      <If when={field().description}>
+                                        <NextText
+                                          variant="caption"
+                                          tone="muted"
+                                        >
+                                          {field().description}
+                                        </NextText>
+                                      </If>
+                                    </View>
+                                    {renderToggle({
+                                      testID: `next-plugin-bool:${field().name}`,
+                                      label: field().title,
+                                      checked: val() === true,
+                                      disabled: configSaving(),
+                                      onPress: () =>
+                                        setDraft(field().name, val() !== true),
+                                    })}
+                                  </View>
+                                </If>
+
+                                {/* Secret agent access level & Clear saved */}
+                                <If when={field().secret}>
+                                  <View
+                                    style={{
+                                      ...row,
+                                      gap: space[8],
+                                      flexWrap: "wrap",
+                                      alignItems: "center",
+                                    }}
+                                  >
+                                    <NextText variant="caption" tone="muted">
+                                      {pluginConfigText("access")}
+                                    </NextText>
+                                    <If
+                                      when={
+                                        field().levels.length > 1 &&
+                                        host.can("plugins.setLevel")
+                                      }
+                                      else={
+                                        <NextText
+                                          variant="caption"
+                                          tone="faint"
+                                        >
+                                          {pluginConfigText(field().level)}
+                                        </NextText>
+                                      }
+                                    >
+                                      <View
+                                        style={{
+                                          ...row,
+                                          gap: space[4],
+                                          flexWrap: "wrap",
+                                        }}
+                                      >
+                                        <Each
+                                          of={field().levels}
+                                          key={(lvl) => lvl}
+                                        >
+                                          {(lvl) => {
+                                            const activeLvl = () =>
+                                              field().level === lvl();
+                                            return (
+                                              <View
+                                                testID={`next-plugin-level:${field().name}:${lvl()}`}
+                                                role="button"
+                                                focusable
+                                                accessibilityLabel={pluginConfigText(
+                                                  lvl(),
+                                                )}
+                                                accessibilityState={{
+                                                  selected: activeLvl(),
+                                                }}
+                                                onPress={() =>
+                                                  void setFieldLevel(
+                                                    pl().name,
+                                                    field(),
+                                                    lvl(),
+                                                  )
+                                                }
+                                                style={{
+                                                  paddingVertical: space[1],
+                                                  paddingHorizontal: space[8],
+                                                  borderRadius: radius.sm,
+                                                  backgroundColor: activeLvl()
+                                                    ? c().selected
+                                                    : c().canvas,
+                                                  opacity: accessBusy()
+                                                    ? opacity.disabled
+                                                    : 1,
+                                                  cursor: "pointer",
+                                                }}
+                                              >
+                                                <NextText
+                                                  variant="caption"
+                                                  tone={
+                                                    activeLvl()
+                                                      ? "ink"
+                                                      : "muted"
+                                                  }
+                                                  weight={
+                                                    activeLvl()
+                                                      ? weight.strong
+                                                      : weight.medium
+                                                  }
+                                                >
+                                                  {pluginConfigText(lvl())}
+                                                </NextText>
+                                              </View>
+                                            );
+                                          }}
+                                        </Each>
+                                      </View>
+                                    </If>
+
+                                    <If
+                                      when={
+                                        !field().required &&
+                                        field().set &&
+                                        !Object.hasOwn(
+                                          fieldDrafts(),
+                                          field().name,
+                                        )
+                                      }
+                                    >
+                                      <View
+                                        testID={`next-plugin-clear-secret:${field().name}`}
+                                        role="button"
+                                        focusable
+                                        accessibilityLabel={uiText(
+                                          "clearSaved",
+                                          { title: field().title },
+                                        )}
+                                        onPress={() =>
+                                          setDraft(field().name, null)
+                                        }
+                                        style={{ cursor: "pointer" }}
+                                      >
+                                        <NextText variant="caption" tone="red">
+                                          {uiText("clearSaved", {
+                                            title: field().title,
+                                          })}
+                                        </NextText>
+                                      </View>
+                                    </If>
+                                  </View>
+                                </If>
+
+                                <If when={err()}>
+                                  <NextText variant="caption" tone="red">
+                                    {err()}
+                                  </NextText>
+                                </If>
+                              </View>
+                            );
+                          }}
+                        </Each>
+
+                        <If when={configError()}>
+                          <NextText variant="caption" tone="red">
+                            {configError()}
+                          </NextText>
+                        </If>
+
+                        <View
+                          style={{
+                            ...row,
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            gap: space[12],
+                          }}
+                        >
+                          <NextText
+                            variant="caption"
+                            tone="faint"
+                            style={{ flex: 1, minWidth: 0 }}
+                          >
+                            {pluginConfigText("encrypted")}
+                          </NextText>
+                          <View
+                            testID={`next-plugin-save-config:${pl().name}`}
+                            role="button"
+                            focusable
+                            accessibilityLabel={isZh() ? "保存配置" : "Save"}
+                            onPress={() => void saveConfig(pl())}
+                            hoverStyle={
+                              canSave() ? { opacity: opacity.muted } : undefined
+                            }
+                            focusVisibleStyle={focusRing(c())}
+                            style={{
+                              paddingVertical: space[4],
+                              paddingHorizontal: space[12],
+                              borderRadius: radius.md,
+                              backgroundColor: c().button,
+                              opacity: canSave() ? 1 : opacity.disabled,
+                              cursor: canSave() ? "pointer" : "default",
+                              flexShrink: 0,
+                            }}
+                          >
+                            <NextText
+                              variant="small"
+                              tone="buttonInk"
+                              weight={weight.strong}
+                            >
+                              {isZh() ? "保存配置" : "Save"}
+                            </NextText>
+                          </View>
+                        </View>
+                      </TonalCard>
+                    </If>
+
+                    {/* Per-Agent Permission Toggles */}
+                    <If when={!pl().problem && memberAgents().length > 0}>
+                      <TonalCard
+                        variant="surface"
+                        style={{ padding: space[12], gap: space[8] }}
+                      >
+                        <NextText variant="small" weight={weight.strong}>
+                          {isZh()
+                            ? "哪些智能体使用此插件"
+                            : "Agents using this plugin"}
+                        </NextText>
+                        <View
+                          style={{ ...row, flexWrap: "wrap", gap: space[8] }}
+                        >
+                          <Each of={memberAgents()} key={(ag) => ag.id}>
+                            {(ag) => {
+                              const assigned = () =>
+                                (ag().plugins ?? []).includes(pl().name) ||
+                                pl().agents.some((a) => a.id === ag().id);
+                              return (
+                                <View
+                                  testID={`next-plugin-agent-chip:${ag().id}`}
+                                  role="button"
+                                  focusable
+                                  accessibilityLabel={ag().name}
+                                  accessibilityState={{ selected: assigned() }}
+                                  onPress={() =>
+                                    void toggleAgentPlugin(ag().id, pl().name)
+                                  }
+                                  hoverStyle={
+                                    assigned()
+                                      ? undefined
+                                      : { backgroundColor: c().selected }
+                                  }
+                                  focusVisibleStyle={focusRing(c())}
+                                  style={{
+                                    ...row,
+                                    gap: space[4],
+                                    paddingVertical: space[4],
+                                    paddingLeft: space[4],
+                                    paddingRight: space[8],
+                                    borderRadius: radius.md,
+                                    backgroundColor: assigned()
+                                      ? c().canvas
+                                      : c().surface,
+                                    boxShadow: assigned()
+                                      ? [...shadowSet().btn]
+                                      : undefined,
+                                    opacity:
+                                      agentPending() === ag().id
+                                        ? opacity.disabled
+                                        : 1,
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  <WinkfoldAvatar
+                                    seed={ag().name}
+                                    size={avatar.sm}
+                                  />
+                                  <NextText
+                                    variant="caption"
+                                    tone={assigned() ? "ink" : "muted"}
+                                    weight={
+                                      assigned() ? weight.strong : weight.medium
+                                    }
+                                  >
+                                    {ag().name}
+                                  </NextText>
+                                </View>
+                              );
+                            }}
+                          </Each>
+                        </View>
+                      </TonalCard>
+                    </If>
+
+                    {/* MCP Servers Inspection, Test Connection, OAuth & Missing Env */}
+                    <PluginServersCard item={pl()} />
+
+                    {/* Bundled Skills */}
+                    <If when={pl().skills.length > 0}>
+                      <View style={{ gap: space[8] }}>
+                        <View
+                          style={{
+                            ...row,
+                            justifyContent: "space-between",
+                            paddingHorizontal: space[2],
+                          }}
+                        >
+                          <NextText
+                            variant="small"
+                            tone="mutedInk"
+                            weight={weight.strong}
+                          >
+                            {uiText("pluginSkillsHeading")}
+                          </NextText>
+                          <NextText variant="caption" tone="faint" mono tabular>
+                            {pl().skills.length}
+                          </NextText>
+                        </View>
+                        <TonalCard
+                          variant="surface"
+                          style={{ padding: space[8], gap: space[4] }}
+                        >
+                          <Each of={pl().skills} key={(s) => s.name}>
+                            {(skill) => (
+                              <TonalCard
+                                variant="elevated"
+                                style={{ padding: space[8], gap: space[2] }}
+                              >
+                                <NextText
+                                  variant="small"
+                                  weight={weight.strong}
+                                  mono
+                                >
+                                  {skill().name}
+                                </NextText>
+                                <If when={skill().description}>
+                                  <NextText
+                                    variant="caption"
+                                    tone="muted"
+                                    lines={2}
+                                  >
+                                    {skill().description}
+                                  </NextText>
+                                </If>
+                              </TonalCard>
+                            )}
+                          </Each>
+                        </TonalCard>
+                      </View>
+                    </If>
+
+                    {/* Bundled Agents */}
+                    <If when={(pl().bundledAgents?.length ?? 0) > 0}>
+                      <View style={{ gap: space[8] }}>
+                        <NextText
+                          variant="small"
+                          tone="mutedInk"
+                          weight={weight.strong}
+                        >
+                          {uiText("pluginBundledAgents")}
+                        </NextText>
+                        <TonalCard
+                          variant="surface"
+                          style={{ padding: space[8], gap: space[4] }}
+                        >
+                          <Each of={pl().bundledAgents ?? []} key={(a) => a.id}>
+                            {(agent) => (
+                              <TonalCard
+                                variant="elevated"
+                                style={{ padding: space[8], gap: space[2] }}
+                              >
+                                <NextText
+                                  variant="small"
+                                  weight={weight.strong}
+                                >
+                                  {agent().name}
+                                </NextText>
+                                <If when={agent().description}>
+                                  <NextText variant="caption" tone="muted">
+                                    {agent().description}
+                                  </NextText>
+                                </If>
+                              </TonalCard>
+                            )}
+                          </Each>
+                        </TonalCard>
+                      </View>
+                    </If>
+
+                    {/* Recent Audit Reads */}
+                    <If when={reads().length > 0}>
+                      <View style={{ gap: space[8] }}>
+                        <NextText
+                          variant="small"
+                          tone="mutedInk"
+                          weight={weight.strong}
+                        >
+                          {isZh() ? "最近读取记录" : "Recent reads"}
+                        </NextText>
+                        <TonalCard
+                          variant="surface"
+                          style={{ padding: space[8], gap: space[4] }}
+                        >
+                          <Each of={reads()} key={(entry) => entry.id}>
+                            {(entry) => (
+                              <View
+                                style={{
+                                  ...row,
+                                  justifyContent: "space-between",
+                                  gap: space[8],
+                                  paddingVertical: space[4],
+                                  paddingHorizontal: space[8],
+                                  borderRadius: radius.md,
+                                  backgroundColor: c().canvas,
+                                }}
+                              >
+                                <NextText
+                                  variant="caption"
+                                  tone="mutedInk"
+                                  lines={1}
+                                  style={{ flex: 1, minWidth: 0 }}
+                                >
+                                  {`${entry().agentName ?? (isZh() ? "已删除智能体" : "Deleted agent")} · ${entry().field}`}
+                                </NextText>
+                                <NextText variant="caption" tone="faint" mono>
+                                  {relativeTime(entry().at)}
+                                </NextText>
+                              </View>
+                            )}
+                          </Each>
+                        </TonalCard>
+                      </View>
+                    </If>
+                  </View>
+                );
+              }}
+            </If>
           }
         >
-          {(pl) => {
-            const meta = () => installedPluginStateMeta(pl());
-            const warnings = () => pluginWarnings(pl());
-            const sourceInfo = () => pluginSourceExcerpt(pl().source);
-            const provides = () => [
-              ...pl().skills.map((s) => s.name),
-              ...pl().servers.map((s) => `mcp:${s.name}`),
-            ];
-            const bannerColors = () => pillPalette[meta().tone];
-
+          {(comp) => {
+            const view = () => composioViewOf(comp().slug);
+            const failed = () => view()?.state === "error";
+            const bannerTone = () =>
+              failed() ? pillPalette.red : pillPalette.green;
             return (
               <View
-                testID={`next-plugin-detail:${pl().name}`}
+                testID={`next-composio-detail:${comp().slug}`}
                 style={{
                   paddingVertical: space[24],
                   paddingHorizontal: space[32],
@@ -434,7 +1912,6 @@ export function InstalledScene(props: {
                   gap: space[16],
                 }}
               >
-                {/* Title + Toggle + Git actions */}
                 <View
                   style={{
                     ...row,
@@ -443,468 +1920,295 @@ export function InstalledScene(props: {
                   }}
                 >
                   <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                    <View style={{ ...row, gap: space[8] }}>
-                      <NextText variant="title" weight={weight.bold} lines={1}>
-                        {pl().name}
-                      </NextText>
-                      <If when={pl().version}>
-                        {(ver) => (
-                          <NextText variant="caption" tone="faint" mono>
-                            {`v${ver()}`}
-                          </NextText>
-                        )}
-                      </If>
-                    </View>
-                    <NextText variant="caption" tone="faint" mono lines={1}>
-                      {sourceInfo().label}
+                    <NextText variant="title" weight={weight.bold} lines={1}>
+                      {comp().name}
+                    </NextText>
+                    <NextText variant="caption" tone="faint" mono>
+                      {`Composio · @composio/${comp().slug}`}
                     </NextText>
                   </View>
-
-                  <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
-                    <If when={pl().source.kind === "git"}>
-                      <View
-                        role="button"
-                        focusable
-                        accessibilityLabel={uiText("update")}
-                        onPress={() => void updateGitPlugin(pl().name)}
-                        hoverStyle={{ backgroundColor: c().selectedSoft }}
-                        focusVisibleStyle={focusRing(c())}
-                        style={{
-                          paddingVertical: space[4],
-                          paddingHorizontal: space[8],
-                          borderRadius: radius.md,
-                          opacity: updating() ? opacity.disabled : 1,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <NextText variant="caption" tone="muted">
-                          {updating() ? uiText("updating") : uiText("update")}
-                        </NextText>
-                      </View>
-                      <View
-                        role="button"
-                        focusable
-                        accessibilityLabel={uiText("remove2")}
-                        onPress={() => void removeGitPlugin(pl().name)}
-                        hoverStyle={{ backgroundColor: c().redFill }}
-                        focusVisibleStyle={focusRing(c())}
-                        style={{
-                          paddingVertical: space[4],
-                          paddingHorizontal: space[8],
-                          borderRadius: radius.md,
-                          opacity: removing() ? opacity.disabled : 1,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <NextText variant="caption" tone="red">
-                          {uiText("remove2")}
-                        </NextText>
-                      </View>
-                    </If>
-
-                    <If when={!pl().problem}>
-                      <View
-                        testID={`next-plugin-toggle:${pl().name}`}
-                        role="switch"
-                        focusable
-                        accessibilityLabel={uiText("pluginSwitchFor", {
-                          name: pl().name,
-                        })}
-                        accessibilityState={{ checked: pl().enabled }}
-                        onPress={() => void toggleEnabled(pl())}
-                        focusVisibleStyle={focusRing(c())}
-                        style={{
-                          ...row,
-                          width: toggleWidth,
-                          height: toggleHeight,
-                          borderRadius: radius.pill,
-                          padding: space[2],
-                          backgroundColor: pl().enabled
-                            ? c().button
-                            : c().strong,
-                          justifyContent: pl().enabled
-                            ? "flex-end"
-                            : "flex-start",
-                          opacity:
-                            togglePending() === pl().name
-                              ? opacity.disabled
-                              : 1,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <View
-                          style={{
-                            width: toggleKnobSize,
-                            height: toggleKnobSize,
-                            borderRadius: radius.pill,
-                            backgroundColor: c().canvas,
-                          }}
-                        />
-                      </View>
-                    </If>
-                  </View>
+                  <If when={view()?.state === "ready"}>
+                    {() =>
+                      renderToggle({
+                        testID: `next-composio-toggle:${comp().slug}`,
+                        label: uiText("composioPluginSwitch", {
+                          name: view()!.name,
+                        }),
+                        checked: view()!.enabled,
+                        disabled: togglePending() === view()!.name,
+                        onPress: () => void toggleComposioEnabled(view()!),
+                      })
+                    }
+                  </If>
                 </View>
 
-                {/* Status Banner */}
                 <View
                   style={{
                     ...row,
-                    justifyContent: "space-between",
-                    gap: space[12],
                     paddingVertical: space[8],
                     paddingHorizontal: space[12],
                     borderRadius: radius.lg,
-                    backgroundColor: c()[bannerColors().bg],
+                    backgroundColor: c()[bannerTone().bg],
                   }}
                 >
-                  <NextText
-                    variant="small"
-                    tone={bannerColors().fg}
-                    style={{ flex: 1, minWidth: 0 }}
-                  >
-                    {`${meta().label} · ${meta().reason}`}
+                  <NextText variant="small" tone={bannerTone().fg}>
+                    {failed()
+                      ? `${uiText("composioUnavailable")} · ${uiText("composioPluginError")}`
+                      : comp().added === true
+                        ? uiText("composioAdded")
+                        : uiText("composioConnected")}
                   </NextText>
-                  <If when={warnings().length > 0}>
+                </View>
+
+                <If when={comp().description}>
+                  <NextText variant="small" tone="mutedInk">
+                    {comp().description}
+                  </NextText>
+                </If>
+
+                <If when={composioError()}>
+                  <View
+                    style={{
+                      paddingVertical: space[8],
+                      paddingHorizontal: space[12],
+                      borderRadius: radius.lg,
+                      backgroundColor: c().redFill,
+                    }}
+                  >
+                    <NextText variant="small" tone="red">
+                      {composioError()}
+                    </NextText>
+                  </View>
+                </If>
+
+                <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
+                  <If
+                    when={comp().added === true}
+                    else={
+                      <If when={composioManage()}>
+                        <View
+                          testID={`next-composio-reconnect:${comp().slug}`}
+                          role="button"
+                          focusable
+                          accessibilityLabel={uiText("composioReconnect")}
+                          onPress={() => void reconnectComposio(comp().slug)}
+                          hoverStyle={{ backgroundColor: c().selected }}
+                          focusVisibleStyle={focusRing(c())}
+                          style={{
+                            paddingVertical: space[4],
+                            paddingHorizontal: space[12],
+                            borderRadius: radius.md,
+                            backgroundColor: c().surface,
+                            opacity: composioBusy() ? opacity.disabled : 1,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <NextText variant="small" weight={weight.medium}>
+                            {uiText("composioReconnect")}
+                          </NextText>
+                        </View>
+                        <View
+                          testID={`next-composio-disconnect:${comp().slug}`}
+                          role="button"
+                          focusable
+                          accessibilityLabel={uiText("composioDisconnect")}
+                          onPress={() => disconnectingComposio.set(comp())}
+                          hoverStyle={{ backgroundColor: c().redFill }}
+                          focusVisibleStyle={focusRing(c())}
+                          style={{
+                            paddingVertical: space[4],
+                            paddingHorizontal: space[12],
+                            borderRadius: radius.md,
+                            opacity: composioBusy() ? opacity.disabled : 1,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <NextText variant="small" tone="red">
+                            {uiText("composioDisconnect")}
+                          </NextText>
+                        </View>
+                      </If>
+                    }
+                  >
                     <View
+                      testID={`next-composio-remove:${comp().slug}`}
                       role="button"
                       focusable
-                      accessibilityLabel={
-                        isZh() ? "查看警告详情" : "View warnings"
-                      }
-                      onPress={() => warningsExpanded.set(!warningsExpanded())}
-                      hoverStyle={{ backgroundColor: c().surface }}
+                      accessibilityLabel={uiText("composioRemove")}
+                      onPress={() => void removeAddedComposio(comp().slug)}
+                      hoverStyle={{ backgroundColor: c().redFill }}
                       focusVisibleStyle={focusRing(c())}
                       style={{
-                        paddingVertical: space[2],
-                        paddingHorizontal: space[8],
+                        paddingVertical: space[4],
+                        paddingHorizontal: space[12],
                         borderRadius: radius.md,
-                        backgroundColor: c().canvas,
-                        boxShadow: [...shadowSet().btn],
-                        flexShrink: 0,
+                        opacity: composioBusy() ? opacity.disabled : 1,
                         cursor: "pointer",
                       }}
                     >
-                      <NextText variant="caption" weight={weight.medium}>
-                        {warningsExpanded()
-                          ? isZh()
-                            ? "收起日志"
-                            : "Hide"
-                          : isZh()
-                            ? "查看错误日志"
-                            : "Details"}
+                      <NextText variant="small" tone="red">
+                        {uiText("composioRemove")}
                       </NextText>
                     </View>
                   </If>
                 </View>
-
-                <If when={warningsExpanded() && warnings().length > 0}>
-                  <TonalCard
-                    variant="surface"
-                    style={{ padding: space[12], gap: space[4] }}
-                  >
-                    <Each of={warnings()} key={(w) => w.text}>
-                      {(w) => (
-                        <NextText
-                          variant="caption"
-                          tone={w().blocking ? "red" : "mutedInk"}
-                          mono
-                        >
-                          {w().text}
-                        </NextText>
-                      )}
-                    </Each>
-                  </TonalCard>
-                </If>
-
-                {/* Description */}
-                <If when={pl().description}>
-                  <NextText variant="small" tone="mutedInk">
-                    {pl().description}
-                  </NextText>
-                </If>
-
-                {/* Inline Configuration Fields */}
-                <If when={pl().fields.length > 0}>
-                  <TonalCard
-                    variant="surface"
-                    style={{ padding: space[12], gap: space[12] }}
-                  >
-                    <View
-                      style={{
-                        ...row,
-                        justifyContent: "space-between",
-                        gap: space[8],
-                      }}
-                    >
-                      <NextText variant="small" weight={weight.strong}>
-                        {isZh() ? "连接配置" : "Configuration"}
-                      </NextText>
-                      <If when={configNote()}>
-                        <NextText variant="caption" tone="green">
-                          {configNote()}
-                        </NextText>
-                      </If>
-                    </View>
-
-                    <Each of={pl().fields} key={(f) => f.name}>
-                      {(field) => {
-                        const err = () => fieldErrorText(field());
-                        return (
-                          <View style={{ gap: space[4] }}>
-                            <View style={{ ...row, gap: space[4] }}>
-                              <NextText
-                                variant="caption"
-                                tone="mutedInk"
-                                weight={weight.medium}
-                              >
-                                {field().title}
-                              </NextText>
-                              <If when={field().required}>
-                                <NextText variant="caption" tone="red">
-                                  *
-                                </NextText>
-                              </If>
-                            </View>
-                            <View style={{ ...row, gap: space[8] }}>
-                              <View
-                                style={{
-                                  flex: 1,
-                                  minWidth: 0,
-                                  height: control.md,
-                                  paddingHorizontal: space[8],
-                                  borderRadius: radius.md,
-                                  backgroundColor: c().canvas,
-                                  boxShadow: [...shadowSet().btn],
-                                  justifyContent: "center",
-                                }}
-                              >
-                                <Input
-                                  accessibilityLabel={field().title}
-                                  placeholder={
-                                    field().secret && field().set
-                                      ? "••••••••"
-                                      : field().name
-                                  }
-                                  masked={field().secret}
-                                  value={fieldValue(field())}
-                                  onChange={({ value }) =>
-                                    fieldDrafts.update((prev) => ({
-                                      ...prev,
-                                      [field().name]: value || null,
-                                    }))
-                                  }
-                                  style={{
-                                    ...textStyle(type("small")),
-                                    fontFamily: nextMonoFont,
-                                    color: c().ink,
-                                    placeholderColor: c().faint,
-                                  }}
-                                />
-                              </View>
-                            </View>
-                            <If when={err()}>
-                              <NextText variant="caption" tone="red">
-                                {err()}
-                              </NextText>
-                            </If>
-                          </View>
-                        );
-                      }}
-                    </Each>
-
-                    <View style={{ ...row, justifyContent: "flex-end" }}>
-                      <View
-                        role="button"
-                        focusable
-                        accessibilityLabel={isZh() ? "保存配置" : "Save"}
-                        onPress={() => void saveConfig(pl())}
-                        hoverStyle={{ opacity: opacity.muted }}
-                        focusVisibleStyle={focusRing(c())}
-                        style={{
-                          paddingVertical: space[4],
-                          paddingHorizontal: space[12],
-                          borderRadius: radius.md,
-                          backgroundColor: c().button,
-                          opacity:
-                            configSaving() ||
-                            Object.keys(fieldDrafts()).length === 0
-                              ? opacity.disabled
-                              : 1,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <NextText
-                          variant="small"
-                          tone="buttonInk"
-                          weight={weight.strong}
-                        >
-                          {isZh() ? "保存配置" : "Save"}
-                        </NextText>
-                      </View>
-                    </View>
-                  </TonalCard>
-                </If>
-
-                {/* Per-Agent Permission Toggles */}
-                <If when={!pl().problem && memberAgents().length > 0}>
-                  <TonalCard
-                    variant="surface"
-                    style={{ padding: space[12], gap: space[8] }}
-                  >
-                    <NextText variant="small" weight={weight.strong}>
-                      {isZh()
-                        ? "哪些智能体使用此插件"
-                        : "Agents using this plugin"}
-                    </NextText>
-                    <View style={{ ...row, flexWrap: "wrap", gap: space[8] }}>
-                      <Each of={memberAgents()} key={(ag) => ag.id}>
-                        {(ag) => {
-                          const assigned = () =>
-                            (ag().plugins ?? []).includes(pl().name) ||
-                            pl().agents.some((a) => a.id === ag().id);
-                          return (
-                            <View
-                              testID={`next-plugin-agent-chip:${ag().id}`}
-                              role="button"
-                              focusable
-                              accessibilityLabel={ag().name}
-                              accessibilityState={{ selected: assigned() }}
-                              onPress={() =>
-                                void toggleAgentPlugin(ag().id, pl().name)
-                              }
-                              hoverStyle={
-                                assigned()
-                                  ? undefined
-                                  : { backgroundColor: c().selected }
-                              }
-                              focusVisibleStyle={focusRing(c())}
-                              style={{
-                                ...row,
-                                gap: space[4],
-                                paddingVertical: space[4],
-                                paddingLeft: space[4],
-                                paddingRight: space[8],
-                                borderRadius: radius.md,
-                                backgroundColor: assigned()
-                                  ? c().canvas
-                                  : c().surface,
-                                boxShadow: assigned()
-                                  ? [...shadowSet().btn]
-                                  : undefined,
-                                opacity:
-                                  agentPending() === ag().id
-                                    ? opacity.disabled
-                                    : 1,
-                                cursor: "pointer",
-                              }}
-                            >
-                              <WinkfoldAvatar
-                                seed={ag().name}
-                                size={avatar.sm}
-                              />
-                              <NextText
-                                variant="caption"
-                                tone={assigned() ? "ink" : "muted"}
-                                weight={
-                                  assigned() ? weight.strong : weight.medium
-                                }
-                              >
-                                {ag().name}
-                              </NextText>
-                            </View>
-                          );
-                        }}
-                      </Each>
-                    </View>
-                  </TonalCard>
-                </If>
-
-                {/* Provided Tools & Skills */}
-                <If when={provides().length > 0}>
-                  <View style={{ gap: space[8] }}>
-                    <View
-                      style={{
-                        ...row,
-                        justifyContent: "space-between",
-                        paddingHorizontal: space[2],
-                      }}
-                    >
-                      <NextText
-                        variant="small"
-                        tone="mutedInk"
-                        weight={weight.strong}
-                      >
-                        {isZh() ? "提供的工具与技能" : "Tools & Skills"}
-                      </NextText>
-                      <NextText variant="caption" tone="faint" mono tabular>
-                        {provides().length}
-                      </NextText>
-                    </View>
-                    <View style={{ ...row, flexWrap: "wrap", gap: space[8] }}>
-                      <Each of={provides()} key={(item) => item}>
-                        {(item) => (
-                          <View
-                            style={{
-                              paddingHorizontal: space[8],
-                              paddingVertical: space[2],
-                              borderRadius: radius.sm,
-                              backgroundColor: c().selected,
-                            }}
-                          >
-                            <NextText
-                              variant="caption"
-                              tone="mutedInk"
-                              weight={weight.medium}
-                              mono
-                            >
-                              {item()}
-                            </NextText>
-                          </View>
-                        )}
-                      </Each>
-                    </View>
-                  </View>
-                </If>
-
-                {/* Bundled Agents */}
-                <If when={(pl().bundledAgents?.length ?? 0) > 0}>
-                  <View style={{ gap: space[8] }}>
-                    <NextText
-                      variant="small"
-                      tone="mutedInk"
-                      weight={weight.strong}
-                    >
-                      {uiText("pluginBundledAgents")}
-                    </NextText>
-                    <TonalCard
-                      variant="surface"
-                      style={{ padding: space[8], gap: space[4] }}
-                    >
-                      <Each of={pl().bundledAgents ?? []} key={(a) => a.id}>
-                        {(agent) => (
-                          <TonalCard
-                            variant="elevated"
-                            style={{ padding: space[8], gap: space[2] }}
-                          >
-                            <NextText variant="small" weight={weight.strong}>
-                              {agent().name}
-                            </NextText>
-                            <If when={agent().description}>
-                              <NextText variant="caption" tone="muted">
-                                {agent().description}
-                              </NextText>
-                            </If>
-                          </TonalCard>
-                        )}
-                      </Each>
-                    </TonalCard>
-                  </View>
-                </If>
               </View>
             );
           }}
         </If>
       </NextScroll>
+
+      {/* Remove Git Plugin Confirmation Modal */}
+      <If when={removeTarget()}>
+        {(name) => (
+          <Modal
+            testID="next-plugin-remove-modal"
+            title={uiText("removePluginTitle", { name: name() })}
+            width={confirmModalWidth}
+            onClose={() => {
+              if (!removing()) removeTarget.set("");
+            }}
+            footer={
+              <View
+                style={{
+                  ...row,
+                  flex: 1,
+                  justifyContent: "flex-end",
+                  gap: space[8],
+                }}
+              >
+                <View
+                  role="button"
+                  focusable
+                  accessibilityLabel={uiText("cancel")}
+                  onPress={() => {
+                    if (!removing()) removeTarget.set("");
+                  }}
+                  hoverStyle={{ backgroundColor: c().selectedSoft }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[12],
+                    borderRadius: radius.md,
+                    backgroundColor: c().canvas,
+                    boxShadow: [...shadowSet().btn],
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText variant="small" weight={weight.medium}>
+                    {uiText("cancel")}
+                  </NextText>
+                </View>
+                <View
+                  testID="next-plugin-remove-confirm"
+                  role="button"
+                  focusable
+                  accessibilityLabel={uiText("remove2")}
+                  onPress={() => void confirmRemovePlugin()}
+                  hoverStyle={{ opacity: opacity.muted }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[12],
+                    borderRadius: radius.md,
+                    backgroundColor: c().red,
+                    opacity: removing() ? opacity.disabled : 1,
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText
+                    variant="small"
+                    tone="buttonInk"
+                    weight={weight.strong}
+                  >
+                    {uiText("remove2")}
+                  </NextText>
+                </View>
+              </View>
+            }
+          >
+            <NextText variant="small" tone="muted">
+              {uiText("removePluginDescription")}
+            </NextText>
+          </Modal>
+        )}
+      </If>
+
+      {/* Disconnect Composio Confirmation Modal */}
+      <If when={disconnectingComposio()}>
+        {(item) => (
+          <Modal
+            testID="next-composio-disconnect-modal"
+            title={uiText("composioDisconnectTitle", { name: item().name })}
+            width={confirmModalWidth}
+            onClose={() => {
+              if (!composioBusy()) disconnectingComposio.set(undefined);
+            }}
+            footer={
+              <View
+                style={{
+                  ...row,
+                  flex: 1,
+                  justifyContent: "flex-end",
+                  gap: space[8],
+                }}
+              >
+                <View
+                  role="button"
+                  focusable
+                  accessibilityLabel={uiText("cancel")}
+                  onPress={() => {
+                    if (!composioBusy()) disconnectingComposio.set(undefined);
+                  }}
+                  hoverStyle={{ backgroundColor: c().selectedSoft }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[12],
+                    borderRadius: radius.md,
+                    backgroundColor: c().canvas,
+                    boxShadow: [...shadowSet().btn],
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText variant="small" weight={weight.medium}>
+                    {uiText("cancel")}
+                  </NextText>
+                </View>
+                <View
+                  testID="next-composio-disconnect-confirm"
+                  role="button"
+                  focusable
+                  accessibilityLabel={uiText("composioDisconnectConfirm")}
+                  onPress={() => void confirmDisconnectComposio(item())}
+                  hoverStyle={{ opacity: opacity.muted }}
+                  focusVisibleStyle={focusRing(c())}
+                  style={{
+                    paddingVertical: space[4],
+                    paddingHorizontal: space[12],
+                    borderRadius: radius.md,
+                    backgroundColor: c().red,
+                    opacity: composioBusy() ? opacity.disabled : 1,
+                    cursor: "pointer",
+                  }}
+                >
+                  <NextText
+                    variant="small"
+                    tone="buttonInk"
+                    weight={weight.strong}
+                  >
+                    {uiText("composioDisconnectConfirm")}
+                  </NextText>
+                </View>
+              </View>
+            }
+          >
+            <NextText variant="small" tone="muted">
+              {uiText("composioDisconnectBody", { name: item().name })}
+            </NextText>
+          </Modal>
+        )}
+      </If>
     </View>
   );
 }

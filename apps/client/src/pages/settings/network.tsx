@@ -17,6 +17,7 @@ import { control, space } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
+import { parsePrivateNetworkError } from "../../shared/settings-builders";
 import { SectionHeader } from "./section";
 
 /** Why an entry has no effect, in the reader's language. */
@@ -67,9 +68,7 @@ export function NetworkSettings(props: { phone?: boolean }) {
       });
       return true;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      const refused = /invalid_private_network: (\w+) /.exec(message);
-      const reason = refused?.[1] as PrivateNetworkEntryReason | undefined;
+      const reason = parsePrivateNetworkError(error);
       problem.set(
         reason !== undefined && reason in entryProblem
           ? sentence(uiText(entryProblem[reason]))
