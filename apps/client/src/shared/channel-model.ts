@@ -321,7 +321,7 @@ function sameNames(
   );
 }
 
-export interface AddForm extends EditForm {
+interface AddForm extends EditForm {
   enabled: boolean;
 }
 
@@ -364,7 +364,7 @@ export function addArgs(form: AddForm): ChannelArgs["add"] {
   };
 }
 
-export interface EditForm {
+interface EditForm {
   platform: ChannelPlatformDescriptor;
   config?: Readonly<Record<string, string>>;
   name: string;

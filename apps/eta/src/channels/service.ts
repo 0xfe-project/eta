@@ -119,6 +119,9 @@ const MAX_TOAST = 200;
 /** The longest description a command in a platform's menu has (Telegram: 256). */
 const MAX_COMMAND_DESCRIPTION = 256;
 
+/** HTTP path prefix for inbound channel webhooks (`/webhooks/channels/:channelId`). */
+export const CHANNEL_WEBHOOK_PREFIX = "/webhooks/channels/";
+
 /**
  * The bot's command menu. `/start`, which a platform sends when a person first opens the bot, answers like `/help`.
  * A platform with no buttons also has `/accept` and `/discard`, the way to decide a task draft there,
@@ -885,6 +888,56 @@ export class ChannelService {
     await Promise.allSettled(
       [...this.#readers.values()].map((reader) => this.#step(reader)),
     );
+  }
+
+  /**
+   * Route an inbound HTTP webhook request (`/webhooks/channels/:channelId`) to the active
+   * channel session's optional `webhook` hook. Returns `undefined` for unrelated paths.
+   */
+  async route(request: Request): Promise<Response | undefined> {
+    const pathname = new URL(request.url).pathname;
+    if (!pathname.startsWith(CHANNEL_WEBHOOK_PREFIX)) return undefined;
+    const rawId = pathname.slice(CHANNEL_WEBHOOK_PREFIX.length);
+    if (rawId === "" || rawId.includes("/"))
+      return new Response("Not found", {
+        status: 404,
+        headers: { "cache-control": "no-store" },
+      });
+    let channelId: string;
+    try {
+      channelId = decodeURIComponent(rawId);
+    } catch {
+      return new Response("Bad request", {
+        status: 400,
+        headers: { "cache-control": "no-store" },
+      });
+    }
+    const reader = this.#readers.get(channelId);
+    const handler = reader?.session?.webhook;
+    if (handler === undefined)
+      return new Response("Channel webhook not active", {
+        status: 404,
+        headers: { "cache-control": "no-store" },
+      });
+    try {
+      const response = await handler(request);
+      if (!(response instanceof Response))
+        return new Response("Invalid webhook response", {
+          status: 502,
+          headers: { "cache-control": "no-store" },
+        });
+      return response;
+    } catch (error) {
+      const token = this.#store.token(channelId);
+      const message = error instanceof Error ? error.message : String(error);
+      this.#options.warn(
+        `[eta] channel ${channelId} webhook: ${token === undefined ? message : scrub(message, token)}`,
+      );
+      return new Response("Webhook handler failed", {
+        status: 502,
+        headers: { "cache-control": "no-store" },
+      });
+    }
   }
 
   /** A reader for each enabled channel, and none for the others. */
