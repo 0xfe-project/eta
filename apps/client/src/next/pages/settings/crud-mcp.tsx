@@ -1,21 +1,23 @@
 import type {
+  MachineView,
   McpDraft,
   McpDraftProblems,
   McpFileScope,
   McpFileServer,
   McpFileView,
   McpServerView,
-  ProjectView,
 } from "@eta/client-contracts";
 import {
   checkMcpDraft,
   emptyMcpDraft,
   mcpDraftOf,
+  mcpNameTaken,
 } from "@eta/client-contracts";
 import { effect, signal, untracked, View } from "nsh";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import { primaryWritableProjects } from "../../../shared/settings-builders";
 import { row } from "../../../shared/theme";
 import { space } from "../../../shared/tokens";
 import { Modal, SegControl } from "../../ui";
@@ -52,13 +54,19 @@ export function McpServersSection() {
 
   const liveServers = () => host.list<McpServerView>("mcp");
   const projects = () =>
-    host.projects().filter((p: ProjectView) => !p.machineId);
+    primaryWritableProjects(
+      host.list<MachineView>("machines"),
+      host.projects(),
+    );
+  const canEdit = () =>
+    host.can("mcp.saveServer") && host.can("mcp.deleteServer");
 
   const selectedScopeKey = signal("global");
   const fileView = signal<McpFileView | undefined>(undefined);
   const reading = signal(false);
   const busy = signal(false);
   const error = signal("");
+  const listError = signal("");
 
   const modalOpen = signal(false);
   const editingName = signal<string | undefined>(undefined);
@@ -132,11 +140,27 @@ export function McpServersSection() {
     return key ? uiText(key, { line: p.line ?? "" }) : p.key;
   }
 
+  const configuredServers = () => fileView()?.servers ?? [];
+
   async function saveServer() {
     if (busy()) return;
     const checked = checkMcpDraft(draft());
     if (!checked.ok) {
       problems.set(checked.problems);
+      return;
+    }
+    const existingNames =
+      modalScopeKey() === selectedScopeKey()
+        ? configuredServers()
+            .map((s) => s.name)
+            .filter((n) => n !== editingName())
+        : [];
+    if (mcpNameTaken(checked.server.name, existingNames)) {
+      error.set(
+        lang() === "zh"
+          ? `已存在名为 "${checked.server.name}" 的 MCP 服务器`
+          : `An MCP server named "${checked.server.name}" already exists`,
+      );
       return;
     }
     problems.set({});
@@ -160,6 +184,7 @@ export function McpServersSection() {
   async function toggleServer(server: McpFileServer, enabled: boolean) {
     if (busy()) return;
     busy.set(true);
+    listError.set("");
     try {
       const checked = checkMcpDraft({
         ...mcpDraftOf(server),
@@ -174,7 +199,7 @@ export function McpServersSection() {
         await loadScope(selectedScopeKey());
       }
     } catch (cause) {
-      error.set(problemText(cause));
+      listError.set(problemText(cause));
     } finally {
       busy.set(false);
     }
@@ -183,6 +208,7 @@ export function McpServersSection() {
   async function deleteServer(name: string) {
     if (busy()) return;
     busy.set(true);
+    listError.set("");
     try {
       await host.call("mcp", "deleteServer", {
         scope: scopeFromKey(selectedScopeKey()),
@@ -191,13 +217,14 @@ export function McpServersSection() {
       if (editingName() === name) modalOpen.set(false);
       await loadScope(selectedScopeKey());
     } catch (cause) {
-      error.set(problemText(cause));
+      const msg = problemText(cause);
+      if (modalOpen()) error.set(msg);
+      else listError.set(msg);
     } finally {
       busy.set(false);
     }
   }
 
-  const configuredServers = () => fileView()?.servers ?? [];
   const scopeOptions = () => [
     {
       value: "global",
@@ -227,6 +254,7 @@ export function McpServersSection() {
             label={uiText("mcpAddServer")}
             tone="primary"
             icon="plus"
+            disabled={!canEdit()}
             onPress={() => openModal()}
           />
         }
@@ -348,6 +376,10 @@ export function McpServersSection() {
             )}
           </Each>
         </SetSection>
+      </If>
+
+      <If when={listError()}>
+        {(msg) => <SetStatusBanner tone="red" text={msg()} />}
       </If>
 
       <If when={modalOpen()}>

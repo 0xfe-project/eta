@@ -5,6 +5,7 @@ import { normalizeHostOrigin, useSavedHosts } from "../../../app/saved-hosts";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
+import { validateMaxActiveRuns } from "../../../shared/settings-builders";
 import { colors, row } from "../../../shared/theme";
 import { radius, space } from "../../../shared/tokens";
 import { Modal, NextText } from "../../ui";
@@ -39,6 +40,100 @@ export function MachinesSection() {
   const busy = signal(false);
   const copied = signal(false);
   const error = signal("");
+  const listError = signal("");
+
+  const editingMachine = signal<MachineView | undefined>(undefined);
+  const editName = signal("");
+  const editMaxRuns = signal("");
+  const editError = signal("");
+
+  const removingMachine = signal<MachineView | undefined>(undefined);
+  const removePreview = signal<MachineResults["removePreview"] | undefined>(
+    undefined,
+  );
+  const removeLoading = signal(false);
+  const removeError = signal("");
+
+  function openEditMachine(mc: MachineView) {
+    editingMachine.set(mc);
+    editName.set(mc.name);
+    editMaxRuns.set(String(mc.maxActiveRuns ?? 4));
+    editError.set("");
+  }
+
+  async function saveMachineEdit() {
+    const mc = editingMachine();
+    if (!mc || busy()) return;
+    const nextName = editName().trim();
+    if (!nextName) {
+      editError.set(
+        lang() === "zh" ? "机器名称不能为空" : "Machine name is required",
+      );
+      return;
+    }
+    const nextRuns = validateMaxActiveRuns(editMaxRuns());
+    if (nextRuns === undefined) {
+      editError.set(
+        lang() === "zh"
+          ? "最大并发任务数需为 1–20 之间的整数"
+          : "Maximum task runs must be an integer between 1 and 20",
+      );
+      return;
+    }
+    busy.set(true);
+    editError.set("");
+    try {
+      if (nextName !== mc.name && host.can("machines.rename")) {
+        await host.call("machines", "rename", {
+          machineId: mc.id,
+          name: nextName,
+        });
+      }
+      if (
+        nextRuns !== mc.maxActiveRuns &&
+        host.can("machines.setMaxActiveRuns")
+      ) {
+        await host.call("machines", "setMaxActiveRuns", {
+          machineId: mc.id,
+          maxActiveRuns: nextRuns,
+        });
+      }
+      editingMachine.set(undefined);
+    } catch (cause) {
+      editError.set(problemText(cause));
+    } finally {
+      busy.set(false);
+    }
+  }
+
+  async function openRemoveMachine(mc: MachineView) {
+    removingMachine.set(mc);
+    removePreview.set(undefined);
+    removeError.set("");
+    if (!host.can("machines.removePreview")) {
+      removeLoading.set(false);
+      return;
+    }
+    removeLoading.set(true);
+    try {
+      const preview = await host.call<MachineResults["removePreview"]>(
+        "machines",
+        "removePreview",
+        { machineId: mc.id },
+      );
+      if (removingMachine()?.id === mc.id) {
+        removePreview.set(preview);
+      }
+    } catch (cause) {
+      if (removingMachine()?.id === mc.id) {
+        removeError.set(problemText(cause));
+      }
+    } finally {
+      if (removingMachine()?.id === mc.id) {
+        removeLoading.set(false);
+      }
+    }
+  }
 
   function openModal() {
     name.set("");
@@ -74,10 +169,15 @@ export function MachinesSection() {
   async function removeMachine(id: string) {
     if (busy()) return;
     busy.set(true);
+    listError.set("");
+    removeError.set("");
     try {
       await host.call("machines", "remove", { machineId: id });
+      removingMachine.set(undefined);
     } catch (cause) {
-      error.set(problemText(cause));
+      const msg = problemText(cause);
+      if (removingMachine()) removeError.set(msg);
+      else listError.set(msg);
     } finally {
       busy.set(false);
     }
@@ -166,12 +266,29 @@ export function MachinesSection() {
                           ? "离线"
                           : "offline"}
                     </NextText>
-                    <If when={mc().kind !== "primary"}>
+                    <If
+                      when={
+                        host.can("machines.rename") ||
+                        host.can("machines.setMaxActiveRuns")
+                      }
+                    >
+                      <SetIconButton
+                        testID={`next-machine-edit-${mc().id}`}
+                        icon="pencil"
+                        label={uiText("edit")}
+                        onPress={() => openEditMachine(mc())}
+                      />
+                    </If>
+                    <If
+                      when={
+                        mc().kind !== "primary" && host.can("machines.remove")
+                      }
+                    >
                       <SetIconButton
                         testID={`next-machine-remove-${mc().id}`}
                         icon="close"
                         label={lang() === "zh" ? "移除机器" : "Remove machine"}
-                        onPress={() => void removeMachine(mc().id)}
+                        onPress={() => void openRemoveMachine(mc())}
                       />
                     </If>
                   </View>
@@ -181,6 +298,145 @@ export function MachinesSection() {
           </Each>
         </If>
       </SetSection>
+
+      <If when={listError()}>
+        {(msg) => <SetStatusBanner tone="red" text={msg()} />}
+      </If>
+
+      <If when={editingMachine()}>
+        {(mc) => (
+          <Modal
+            testID="next-machine-edit-modal"
+            title={uiText("machineRenameTitle", { name: mc().name })}
+            width={hostModalWidth}
+            dismissible={!busy()}
+            onClose={() => editingMachine.set(undefined)}
+            footer={
+              <View
+                style={{
+                  ...row,
+                  justifyContent: "flex-end",
+                  flex: 1,
+                  gap: space[8],
+                }}
+              >
+                <SetButton
+                  label={uiText("cancel")}
+                  disabled={busy()}
+                  onPress={() => editingMachine.set(undefined)}
+                />
+                <SetButton
+                  testID="next-machine-edit-save"
+                  label={uiText("save")}
+                  tone="primary"
+                  disabled={busy()}
+                  onPress={() => void saveMachineEdit()}
+                />
+              </View>
+            }
+          >
+            <View style={{ gap: space[12] }}>
+              <SetFormField label={uiText("machineName")}>
+                <SetInput
+                  testID="next-machine-rename-input"
+                  label={uiText("machineName")}
+                  value={editName()}
+                  onChange={editName.set}
+                />
+              </SetFormField>
+              <SetFormField
+                label={uiText("maximumTaskRuns")}
+                hint={uiText("machineRunsField")}
+              >
+                <SetInput
+                  testID="next-machine-max-runs-input"
+                  label={uiText("maximumTaskRuns")}
+                  value={editMaxRuns()}
+                  mono
+                  onChange={editMaxRuns.set}
+                />
+              </SetFormField>
+              <If when={editError()}>
+                {(msg) => <SetStatusBanner tone="red" text={msg()} />}
+              </If>
+            </View>
+          </Modal>
+        )}
+      </If>
+
+      <If when={removingMachine()}>
+        {(mc) => (
+          <Modal
+            testID="next-machine-remove-modal"
+            title={uiText("removeMachine2")}
+            width={hostModalWidth}
+            dismissible={!busy()}
+            onClose={() => removingMachine.set(undefined)}
+            footer={
+              <View
+                style={{
+                  ...row,
+                  justifyContent: "flex-end",
+                  flex: 1,
+                  gap: space[8],
+                }}
+              >
+                <SetButton
+                  label={uiText("cancel")}
+                  disabled={busy()}
+                  onPress={() => removingMachine.set(undefined)}
+                />
+                <SetButton
+                  testID="next-machine-remove-confirm"
+                  label={lang() === "zh" ? "移除机器" : "Remove machine"}
+                  tone="danger"
+                  disabled={busy() || removeLoading()}
+                  onPress={() => void removeMachine(mc().id)}
+                />
+              </View>
+            }
+          >
+            <View style={{ gap: space[12] }}>
+              <NextText variant="small" tone="muted">
+                {uiText("removeMachineWarning", { name: mc().name })}
+              </NextText>
+              <If when={removeLoading()}>
+                <NextText variant="small" tone="muted">
+                  {uiText("removeMachineLoading")}
+                </NextText>
+              </If>
+              <If when={!removeLoading()}>
+                <If when={removePreview()}>
+                  {(p) => (
+                    <SetStatusBanner
+                      tone={
+                        p().agents.length ||
+                        p().projects.length ||
+                        p().activeRuns
+                          ? "warning"
+                          : "muted"
+                      }
+                      text={
+                        p().agents.length ||
+                        p().projects.length ||
+                        p().conversations.length ||
+                        p().activeRuns
+                          ? lang() === "zh"
+                            ? `影响范围：${p().agents.length} 个智能体 · ${p().projects.length} 个项目 · ${p().conversations.length} 个会话 · ${p().activeRuns} 个运行中任务`
+                            : `Affected: ${p().agents.length} agents · ${p().projects.length} projects · ${p().conversations.length} chats · ${p().activeRuns} active runs`
+                          : uiText("removeMachineNoDependents")
+                      }
+                    />
+                  )}
+                </If>
+              </If>
+              <If when={removeError()}>
+                {(msg) => <SetStatusBanner tone="red" text={msg()} />}
+              </If>
+            </View>
+          </Modal>
+        )}
+      </If>
 
       <If when={modalOpen()}>
         <Modal
@@ -326,6 +582,14 @@ export function HostsSection(props: {
     const origin = activeAddress()?.origin;
     return origin ? (normalizeHostOrigin(origin) ?? origin) : undefined;
   };
+  const activeConnected = () => host.state().status === "open";
+  const activeUnsaved = () => {
+    const origin = activeOrigin();
+    if (!origin) return undefined;
+    return savedHosts.hosts().some((item) => item.origin === origin)
+      ? undefined
+      : activeAddress();
+  };
   const hosts = () => savedHosts.hosts();
 
   const modalOpen = signal(false);
@@ -333,6 +597,22 @@ export function HostsSection(props: {
   const originInput = signal("");
   const tokenInput = signal("");
   const error = signal("");
+
+  const renamingOrigin = signal<string | undefined>(undefined);
+  const renameDraft = signal("");
+
+  function openRename(origin: string) {
+    renamingOrigin.set(origin);
+    renameDraft.set(savedHosts.displayName(origin));
+  }
+
+  function saveRename() {
+    const origin = renamingOrigin();
+    const next = renameDraft().trim();
+    if (!origin || !next) return;
+    savedHosts.rename(origin, next);
+    renamingOrigin.set(undefined);
+  }
 
   function openModal() {
     alias.set("");
@@ -384,6 +664,40 @@ export function HostsSection(props: {
         }
       />
 
+      <If when={activeUnsaved()}>
+        {(addr) => (
+          <SetSection
+            title={
+              lang() === "zh" ? "当前连接（未保存）" : "Current Host (Unsaved)"
+            }
+          >
+            <SetRow
+              title={savedHosts.displayName(addr().origin)}
+              titleBadge={
+                <SetPill
+                  label={
+                    activeConnected()
+                      ? uiText("hostCurrent")
+                      : uiText("hostReconnecting")
+                  }
+                  tone={activeConnected() ? "green" : "warning"}
+                />
+              }
+              description={addr().origin}
+              descriptionMono
+              trailing={
+                <SetButton
+                  testID="next-host-save-current-btn"
+                  label={uiText("save")}
+                  tone="primary"
+                  onPress={() => savedHosts.remember(addr())}
+                />
+              }
+            />
+          </SetSection>
+        )}
+      </If>
+
       <SetSection
         title={
           lang() === "zh"
@@ -419,8 +733,14 @@ export function HostsSection(props: {
                   description={h().origin}
                   descriptionMono
                   trailing={
-                    <If when={!isCurrent()}>
-                      <View style={{ ...row, gap: space[8] }}>
+                    <View style={{ ...row, gap: space[8] }}>
+                      <SetIconButton
+                        testID={`next-host-rename-${idx()}`}
+                        icon="pencil"
+                        label={lang() === "zh" ? "重命名" : "Rename"}
+                        onPress={() => openRename(h().origin)}
+                      />
+                      <If when={!isCurrent()}>
                         <SetButton
                           label={lang() === "zh" ? "切换" : "Switch"}
                           onPress={() => {
@@ -438,8 +758,8 @@ export function HostsSection(props: {
                           label={lang() === "zh" ? "移除" : "Remove"}
                           onPress={() => savedHosts.remove(h().origin)}
                         />
-                      </View>
-                    </If>
+                      </If>
+                    </View>
                   }
                 />
               );
@@ -447,6 +767,47 @@ export function HostsSection(props: {
           </Each>
         </If>
       </SetSection>
+
+      <If when={renamingOrigin()}>
+        <Modal
+          testID="next-host-rename-modal"
+          title={lang() === "zh" ? "重命名主机" : "Rename Host"}
+          width={hostModalWidth}
+          onClose={() => renamingOrigin.set(undefined)}
+          footer={
+            <View
+              style={{
+                ...row,
+                justifyContent: "flex-end",
+                flex: 1,
+                gap: space[8],
+              }}
+            >
+              <SetButton
+                label={uiText("cancel")}
+                onPress={() => renamingOrigin.set(undefined)}
+              />
+              <SetButton
+                testID="next-host-rename-save"
+                label={uiText("save")}
+                tone="primary"
+                disabled={!renameDraft().trim()}
+                onPress={saveRename}
+              />
+            </View>
+          }
+        >
+          <SetFormField label={lang() === "zh" ? "别名" : "Alias"}>
+            <SetInput
+              testID="next-host-rename-input"
+              label="Alias"
+              value={renameDraft()}
+              onChange={renameDraft.set}
+              onSubmit={saveRename}
+            />
+          </SetFormField>
+        </Modal>
+      </If>
 
       <If when={modalOpen()}>
         <Modal

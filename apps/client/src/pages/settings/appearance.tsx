@@ -30,6 +30,7 @@ import { control, icon, space } from "../../components/tokens";
 import { languageChoices, LanguageSettings, uiText, useText } from "../../i18n";
 import { pictureModes, PictureModes } from "../../services/picture-mode";
 import { processDetails, ProcessDetails } from "../../services/process-detail";
+import { validateFontName } from "../../shared/settings-builders";
 import {
   formatBrowserName,
   listInstalledBrowsers,
@@ -322,7 +323,7 @@ export function FontRow(props: {
 
   function commit() {
     const value = draft().trim();
-    if (!/^[\p{L}\p{N}\p{M} ._-]{0,64}$/u.test(value)) {
+    if (!validateFontName(value)) {
       invalid.set(true);
       return;
     }
