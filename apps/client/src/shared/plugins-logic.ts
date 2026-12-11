@@ -6,6 +6,9 @@ import type {
   MarketEntry,
   PluginFieldView,
   PluginResults,
+  PluginServerView,
+  PluginTestResult,
+  PluginValue,
   PluginView,
 } from "@eta/client-contracts";
 import type { useHost } from "../services/host";
@@ -53,7 +56,7 @@ const luminance = (hex: string): number => {
 export const avatarInk = (fill: string): string =>
   luminance(fill) > 0.179 ? "#000000" : "#FFFFFF";
 
-export function fieldIssueText(
+function fieldIssueText(
   field: Pick<PluginFieldView, "type">,
   issue: FieldIssue,
 ): string {
@@ -309,7 +312,7 @@ export function groupInstalledPlugins(
 
 /** What a search looks through, lower-cased once per item, not on every key. */
 const haystacks = new WeakMap<object, string>();
-export function marketHaystack(item: object, parts: () => string[]): string {
+function marketHaystack(item: object, parts: () => string[]): string {
   let text = haystacks.get(item);
   if (text === undefined) {
     text = parts().join(" ").toLowerCase();
@@ -318,11 +321,9 @@ export function marketHaystack(item: object, parts: () => string[]): string {
   return text;
 }
 
-export const marketEntryKey = (item: MarketEntry) =>
-  `${item.source}\n${item.name}`;
+const marketEntryKey = (item: MarketEntry) => `${item.source}\n${item.name}`;
 
-export const composioToolkitKey = (item: ComposioToolkit) =>
-  `composio\n${item.slug}`;
+const composioToolkitKey = (item: ComposioToolkit) => `composio\n${item.slug}`;
 
 export function composioAuthLabel(auth: ComposioAuth): string {
   return auth === "api_key"
@@ -398,4 +399,440 @@ export async function linkAndOpenComposio(
         : error;
     });
   await open(link.redirectUrl);
+}
+
+// ---------------------------------------------------------------------------
+// Header & Env Helpers (shared between Legacy and Next UI)
+// ---------------------------------------------------------------------------
+
+/** Names whose value is a credential: the "secret" toggle starts on for these. */
+const SECRET_NAME = /authorization|key|token|secret|auth|cookie|password/i;
+export const looksSecret = (name: string): boolean => SECRET_NAME.test(name);
+
+export const secretLabel = (name: string): string =>
+  name.trim() === ""
+    ? uiText("headerSecret")
+    : uiText("headerSecretFor", { name: name.trim() });
+
+export const plainOkLabel = (name: string): string =>
+  name.trim() === ""
+    ? uiText("headerPlainOk")
+    : uiText("headerPlainOkFor", { name: name.trim() });
+
+export const hasHeader = (names: readonly string[], name: string): boolean =>
+  names.some((one) => one.toLowerCase() === name.toLowerCase());
+
+export const defaultHeaderRow = () => ({
+  name: "Authorization",
+  value: "",
+  secret: true,
+  bearer: true,
+});
+
+export const customHeaderRow = () => ({
+  name: "",
+  value: "",
+  secret: false,
+  bearer: false,
+});
+
+export const headerValue = (value: string, bearer: boolean): string | null =>
+  value === "" ? null : bearer ? `Bearer ${value}` : value;
+
+export const incompleteHeaderOrEnvRow = (row: {
+  name: string;
+  value: string;
+  saved: boolean;
+}): boolean => row.name.trim() === "" || (row.value === "" && !row.saved);
+
+// ---------------------------------------------------------------------------
+// Plugin Config Field Validation & Payload Helpers
+// ---------------------------------------------------------------------------
+
+const pluginConfigCopy = {
+  fields: [
+    "Fill in the fields this plugin declares. These values go to its MCP servers.",
+    "填写插件声明的字段。这些值会提供给插件的 MCP 服务器。",
+  ],
+  required: ["Required", "必填"],
+  optional: ["(optional)", "（选填）"],
+  access: ["Agent access", "智能体访问权限"],
+  none: ["None (plugin process only)", "无（仅插件进程）"],
+  read: ["Read", "读取"],
+  file: ["File", "文件"],
+  value: ["Value", "值"],
+  encrypted: [
+    "The configuration is stored encrypted on the host, and secrets are not shown again.",
+    "配置在主机上加密保存，密钥不会再次显示。",
+  ],
+  missing: [
+    "Something required is missing: it will still need configuring.",
+    "仍有必填项缺失，插件还需要配置。",
+  ],
+  blank: ["Select a value", "请选择"],
+} as const;
+
+export function pluginConfigText(key: keyof typeof pluginConfigCopy): string {
+  return pluginConfigCopy[key][formatLocale().startsWith("zh") ? 1 : 0];
+}
+
+export function effectiveFieldValue(
+  field: PluginFieldView,
+  drafts: Record<string, PluginValue | null>,
+): PluginValue | null {
+  if (Object.hasOwn(drafts, field.name)) return drafts[field.name] ?? null;
+  return field.value ?? field.default ?? null;
+}
+
+export function validateNumericFieldInput(
+  field: PluginFieldView,
+  rawInput: string | undefined,
+): string {
+  if (field.type !== "number" || rawInput === undefined) return "";
+  const trimmed = rawInput.trim();
+  if (!trimmed) return field.required ? uiText("pluginFieldRequired") : "";
+  const value = Number(trimmed);
+  if (!Number.isFinite(value)) return uiText("pluginNumberRequired");
+  if (field.int && !Number.isInteger(value))
+    return uiText("pluginWholeNumberRequired");
+  if (field.min !== undefined && value < field.min)
+    return uiText("pluginBelowMinimum", { value: field.min });
+  if (field.max !== undefined && value > field.max)
+    return uiText("pluginAboveMaximum", { value: field.max });
+  return "";
+}
+
+function unsavedRequiredBooleanFields(
+  fields: readonly PluginFieldView[],
+  drafts: Record<string, PluginValue | null>,
+): PluginFieldView[] {
+  return fields.filter(
+    (field) =>
+      field.type === "boolean" &&
+      field.required &&
+      !field.set &&
+      field.value === null &&
+      field.default === undefined &&
+      !Object.hasOwn(drafts, field.name),
+  );
+}
+
+export function missingPluginEnvs(
+  item: PluginView,
+): { server: string; name: string; key: string }[] {
+  return item.servers.flatMap((server) =>
+    (server.missingEnv ?? []).map((name) => ({
+      server: server.name,
+      name,
+      key: `${server.name}\n${name}`,
+    })),
+  );
+}
+
+export function buildConfigurePayload(
+  fields: readonly PluginFieldView[],
+  drafts: Record<string, PluginValue | null>,
+  numberInputs: Record<string, string>,
+): Record<string, PluginValue | null> {
+  const payload: Record<string, PluginValue | null> = { ...drafts };
+  for (const [key, raw] of Object.entries(numberInputs)) {
+    payload[key] = raw.trim() ? Number(raw.trim()) : null;
+  }
+  for (const field of unsavedRequiredBooleanFields(fields, drafts)) {
+    payload[field.name] = false;
+  }
+  return payload;
+}
+
+export function hasPendingConfigChanges(
+  fields: readonly PluginFieldView[],
+  drafts: Record<string, PluginValue | null>,
+  numberInputs: Record<string, string>,
+): boolean {
+  return (
+    Object.keys(drafts).length > 0 ||
+    Object.keys(numberInputs).length > 0 ||
+    unsavedRequiredBooleanFields(fields, drafts).length > 0
+  );
+}
+
+export function resolveFieldError(
+  field: PluginFieldView,
+  drafts: Record<string, PluginValue | null>,
+  numberInputs: Record<string, string>,
+  submittedIssues: readonly FieldIssue[],
+): string {
+  const numeric = Object.hasOwn(numberInputs, field.name)
+    ? validateNumericFieldInput(field, numberInputs[field.name])
+    : "";
+  if (numeric) return numeric;
+  const submitted = submittedIssues.find((issue) => issue.field === field.name);
+  if (submitted) return fieldIssueText(field, submitted);
+  if (
+    field.issue &&
+    !Object.hasOwn(drafts, field.name) &&
+    !Object.hasOwn(numberInputs, field.name)
+  ) {
+    return fieldIssueText(field, field.issue);
+  }
+  return "";
+}
+
+// ---------------------------------------------------------------------------
+// MCP Server Inspection & Test Helpers
+// ---------------------------------------------------------------------------
+
+const REQUEST_MADE = new Set<PluginTestResult["status"]>([
+  "ok",
+  "needs_login",
+  "failed",
+]);
+
+export const testResultHasTiming = (result: PluginTestResult): boolean =>
+  REQUEST_MADE.has(result.status);
+
+export function testResultLabel(result: PluginTestResult): string {
+  if (result.status === "ok") return uiText("testOk");
+  if (result.status === "needs_login") return uiText("testNeedsLogin");
+  if (result.status === "needs_setup") return uiText("serverNeedsSetup");
+  if (result.status === "off") return uiText("testOff");
+  return uiText("testFailed");
+}
+
+export function serverNeedsLogin(
+  server: PluginServerView,
+  testResult?: PluginTestResult,
+): boolean {
+  return (
+    server.login === "needs_login" ||
+    server.login === "expired" ||
+    testResult?.status === "needs_login"
+  );
+}
+
+const COMMIT_HASH_RE = /[0-9a-f]{40}/g;
+
+export function formatServerIdentity(
+  name: string | null,
+  version: string | null,
+): { text: string; full: string } {
+  const full = [name, version].filter(Boolean).join(" ");
+  let rest = version ?? "";
+  if (name) {
+    for (const lead of [`${name}/`, `${name} `, `${name}@`]) {
+      if (rest.startsWith(lead)) rest = rest.slice(lead.length);
+    }
+  }
+  rest = rest.replace(COMMIT_HASH_RE, (hash) => hash.slice(0, 7));
+  return { text: [name, rest].filter(Boolean).join(" "), full };
+}
+
+export function formatServerCount(
+  key: "countTool" | "countResource" | "countPrompt",
+  n: number | null | undefined,
+): string {
+  if (n == null) return "–";
+  return n === 1
+    ? uiText(`${key}1` as never, { n: "1" })
+    : uiText(`${key}s` as never, { n: String(n) });
+}
+
+export function serverStatusBadge(
+  item: PluginView,
+  server: PluginServerView,
+  testResult?: PluginTestResult,
+  testedAt?: number,
+): { text: string; tone: "ink" | "red" | "muted" | "green" | "warningInk" } {
+  const time = new Date(testedAt ?? 0).toLocaleTimeString();
+  if (item.state === "needs_config" || server.problem) {
+    return { text: uiText("serverNeedsSetup"), tone: "warningInk" };
+  }
+  if (
+    server.cursorServer === true &&
+    server.cursorSignedIn !== true &&
+    server.login !== "signed_in"
+  ) {
+    return { text: uiText("cursorNeedsLogin"), tone: "warningInk" };
+  }
+  if (server.login === "expired") {
+    return { text: uiText("serverExpired"), tone: "red" };
+  }
+  if (
+    server.login === "signed_in" &&
+    testResult?.requiredHeader !== undefined
+  ) {
+    return {
+      text: uiText("serverSavedNotAccepted", {
+        header: testResult.requiredHeader,
+      }),
+      tone: "warningInk",
+    };
+  }
+  if (server.login === "signed_in") {
+    return { text: uiText("serverSignedIn"), tone: "green" };
+  }
+  if (serverNeedsLogin(server, testResult)) {
+    return { text: uiText("serverNeedsLogin"), tone: "warningInk" };
+  }
+  if (testResult?.status === "ok") {
+    return { text: uiText("lastTestOk", { time }), tone: "green" };
+  }
+  if (testResult !== undefined && testResult.status !== "off") {
+    return { text: uiText("lastTestFailed", { time }), tone: "red" };
+  }
+  return { text: uiText("serverNotChecked"), tone: "muted" };
+}
+
+// ---------------------------------------------------------------------------
+// Market Catalog, Shelf Filtering & Composio Helpers
+// ---------------------------------------------------------------------------
+
+export type MarketShelfItem =
+  | { kind: "composio"; key: string; toolkit: ComposioToolkit }
+  | { kind: "git"; key: string; entry: MarketEntry };
+
+export function buildMarketShelfItems(
+  catalog: MarketCatalog | undefined,
+): MarketShelfItem[] {
+  const sources = catalog?.sources ?? [];
+  const items: MarketShelfItem[] = [];
+  for (const src of sources) {
+    for (const tk of src.toolkits ?? []) {
+      items.push({
+        kind: "composio",
+        key: composioToolkitKey(tk),
+        toolkit: tk,
+      });
+    }
+    for (const entry of src.entries ?? []) {
+      items.push({
+        kind: "git",
+        key: marketEntryKey(entry),
+        entry,
+      });
+    }
+  }
+  return items;
+}
+
+export function filterMarketShelfItems(
+  items: readonly MarketShelfItem[],
+  sourceFilter: string,
+  query: string,
+): MarketShelfItem[] {
+  const q = query.trim().toLowerCase();
+  return items.filter((item) => {
+    if (item.kind === "composio") {
+      const tk = item.toolkit;
+      if (sourceFilter !== "__all__" && tk.sourceName !== sourceFilter)
+        return false;
+      if (!q) return true;
+      return marketHaystack(tk, () => [
+        tk.name,
+        tk.description,
+        tk.sourceName,
+        ...tk.categories,
+      ]).includes(q);
+    }
+    const entry = item.entry;
+    if (sourceFilter !== "__all__" && entry.sourceName !== sourceFilter)
+      return false;
+    if (!q) return true;
+    return marketHaystack(entry, () => [
+      entry.name,
+      entry.description,
+      entry.author,
+      entry.sourceName,
+    ]).includes(q);
+  });
+}
+
+export function mergeMarketCatalog(
+  kept: MarketCatalog,
+  previous: MarketCatalog | undefined,
+  preserveBefore = true,
+): MarketCatalog {
+  const before = preserveBefore ? previous : undefined;
+  return {
+    ...kept,
+    sources: kept.sources.map((item) => {
+      const shown = before?.sources.find(
+        (one) => one.source.url === item.source.url,
+      );
+      return shown &&
+        (shown.entries !== null || shown.toolkits != null) &&
+        item.entries === null &&
+        item.toolkits == null
+        ? shown
+        : item;
+    }),
+  };
+}
+
+export function replaceMarketCatalogSource(
+  current: MarketCatalog,
+  updated: MarketCatalog,
+  url: string,
+): MarketCatalog {
+  const one = updated.sources.find((s) => s.source.url === url);
+  if (!one) return current;
+  return {
+    ...current,
+    proxy: updated.proxy,
+    sources: current.sources.map((s) => (s.source.url === url ? one : s)),
+  };
+}
+
+export function marketCatalogDiagnostics(catalog: MarketCatalog | undefined) {
+  const sources = catalog?.sources ?? [];
+  return {
+    failed: sources.filter((s) => s.error !== null),
+    stale: sources.filter((s) => s.stale != null),
+    composioNotes: sources.filter(
+      (s) => s.status === "needs_key" || s.status === "key_rejected",
+    ),
+    skipped: sources.flatMap((s) =>
+      s.rejected.map((one) => ({
+        ...one,
+        from: s.source.name || s.source.url,
+      })),
+    ),
+  };
+}
+
+export function marketEntryMarker(entry: MarketEntry): string {
+  if (entry.unsupported !== null) return uiText("marketUnsupported");
+  if (entry.installed === "this") return uiText("marketInstalled");
+  if (entry.installed === "other") return uiText("marketNameTaken");
+  return "";
+}
+
+export function composioAddErrorText(
+  status: PluginResults["composioAdd"]["status"],
+): string {
+  if (status === "needs_key") return uiText("composioNeedsKey");
+  if (status === "key_rejected") return uiText("composioKeyRejected");
+  return uiText("composioAddFailed");
+}
+
+// ---------------------------------------------------------------------------
+// Installed Composio Connected Item Helpers
+// ---------------------------------------------------------------------------
+
+export interface InstalledComposioItem {
+  slug: string;
+  name: string;
+  description: string;
+  added?: boolean;
+}
+
+export function filterComposioItems(
+  items: readonly InstalledComposioItem[],
+  query: string,
+): InstalledComposioItem[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...items];
+  return items.filter((item) =>
+    `${item.name} ${item.slug} ${item.description}`.toLowerCase().includes(q),
+  );
 }
