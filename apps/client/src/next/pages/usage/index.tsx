@@ -1,14 +1,7 @@
-import type {
-  UsageQueryResult,
-  UsageSections,
-  UsageSubscription,
-  UsageSubscriptionsResult,
-  UsageWindow,
-} from "@eta/client-contracts";
-import type { UsageMetric } from "./daily-trend";
-import { effect, signal, untracked, View } from "nsh";
-import { formatLocale, uiText, useText } from "../../../i18n";
-import { follow, useHost } from "../../../services/host";
+import type { UsageChartMetric } from "../../../shared/usage-model";
+import { USAGE_WINDOWS } from "@eta/client-contracts";
+import { signal, View } from "nsh";
+import { uiText, useText } from "../../../i18n";
 import { colors, focusRing, grow, row } from "../../../shared/theme";
 import {
   control,
@@ -17,11 +10,18 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
+import { useUsageController } from "../../../shared/usage-controller";
 import {
-  EMPTY_USAGE_TOTALS,
-  fallbackReportFromSections,
-} from "../../../shared/usage-format";
-import { KubaiIcon, NextScroll, NextText, SegControl } from "../../ui";
+  formatWindowLabel,
+  resolveEffectiveMetric,
+} from "../../../shared/usage-model";
+import {
+  KubaiIcon,
+  NextScroll,
+  NextText,
+  SegControl,
+  TonalCard,
+} from "../../ui";
 import { DailyTrendCard } from "./daily-trend";
 import { UsageKpiStrip } from "./kpi-strip";
 import { UsageLeaderboards } from "./leaderboards";
@@ -32,120 +32,46 @@ const headerHeight = 44;
 const usageMaxWidth = 960;
 
 export function UsagePage(props: { onOpenModelServices: () => void }) {
-  const host = useHost();
   const c = colors();
   const text = useText();
-  const isZh = () => formatLocale().startsWith("zh");
 
-  follow(() => "usage");
-  follow(() => "routines");
+  const {
+    activeWindow,
+    report,
+    activeReport,
+    loading,
+    error,
+    subscriptions,
+    refreshing,
+    providerName,
+    knownProviders,
+    refresh,
+    retry,
+  } = useUsageController({
+    defaultWindow: "7d",
+    ignoreProviderFilter: true,
+  });
 
-  const activeWindow = signal<UsageWindow>("7d");
-  const metric = signal<UsageMetric>("cost");
-  const report = signal<UsageQueryResult | null>(null);
-  const refreshing = signal(false);
-  const reloadNonce = signal(0);
-  let requestSeq = 0;
-
-  const subscriptions = signal<UsageSubscription[] | undefined>(undefined);
-  let subscriptionsSeq = 0;
-
-  const readSubscriptions = async (fresh: boolean): Promise<void> => {
-    if (!host.can("usage.subscriptions")) {
-      subscriptions.set([]);
-      return;
-    }
-    const seq = ++subscriptionsSeq;
-    try {
-      const result = await host.call<UsageSubscriptionsResult>(
-        "usage",
-        "subscriptions",
-        { fresh },
-      );
-      if (seq === subscriptionsSeq) subscriptions.set(result.subscriptions);
-    } catch {
-      if (seq === subscriptionsSeq)
-        subscriptions.set(untracked(subscriptions) ?? []);
-    }
+  const chosenMetric = signal<UsageChartMetric>("cost");
+  const metricToggled = signal(false);
+  const effectiveMetric = () =>
+    resolveEffectiveMetric(
+      chosenMetric(),
+      activeReport().totals,
+      metricToggled(),
+    );
+  const onMetricChange = (next: UsageChartMetric) => {
+    metricToggled.set(true);
+    chosenMetric.set(next);
   };
 
-  effect(() => {
-    if (host.state().status === "open")
-      void untracked(() => readSubscriptions(false));
-  });
-
-  effect(() => {
-    const status = host.state().status;
-    const canQuery = host.can("usage.query");
-    const usageVersion = host.state().targets.usage?.version;
-    const window = activeWindow();
-    const _nonce = reloadNonce();
-    void usageVersion;
-    void _nonce;
-
-    if (canQuery && status === "open") {
-      const seq = ++requestSeq;
-      void host
-        .call<UsageQueryResult>(
-          "usage",
-          "query",
-          { window, provider: null },
-          { silent: true },
-        )
-        .then((next) => {
-          if (seq === requestSeq) report.set(next);
-        })
-        .catch(() => {});
-      return;
-    }
-
-    const sections = host.state().targets.usage?.sections as
-      | Partial<UsageSections>
-      | undefined;
-    const current = untracked(report);
-    if (!canQuery || !current) {
-      report.set(
-        fallbackReportFromSections(window, "all", sections, Date.now()),
-      );
-    }
-  });
-
-  const activeReport = (): UsageQueryResult =>
-    report() ?? {
-      window: activeWindow(),
-      provider: null,
-      asOf: Date.now(),
-      totals: EMPTY_USAGE_TOTALS,
-      priorTotals: null,
-      days: [],
-      models: [],
-      providers: [],
-      agents: [],
-      routines: [],
-    };
-
-  async function refresh() {
-    if (refreshing()) return;
-    refreshing.set(true);
-    try {
-      await Promise.all([
-        host.can("llm.refresh")
-          ? host.action(() => host.call("llm", "refresh", {}))
-          : undefined,
-        readSubscriptions(true),
-      ]);
-      reloadNonce.update((n) => n + 1);
-    } finally {
-      refreshing.set(false);
-    }
-  }
-
   const rangeOptions = () =>
-    [
-      { value: "24h" as const, label: isZh() ? "24 小时" : "24h" },
-      { value: "7d" as const, label: isZh() ? "近 7 天" : "7d" },
-      { value: "30d" as const, label: isZh() ? "近 30 天" : "30d" },
-    ] as const;
+    USAGE_WINDOWS.map((win) => ({
+      value: win,
+      label: formatWindowLabel(win),
+    }));
+
+  const isInitialLoading = () => loading() && report() === null;
 
   return (
     <View
@@ -168,6 +94,11 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
           <NextText variant="body" weight={weight.strong} tracking="tight">
             {text("usage")}
           </NextText>
+          <If when={loading() && report() !== null}>
+            <NextText variant="caption" tone="faint">
+              {uiText("usageLoading")}
+            </NextText>
+          </If>
         </View>
         <View style={{ ...row, gap: space[8] }}>
           <SegControl
@@ -181,6 +112,7 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
             role="button"
             focusable
             accessibilityLabel={uiText("usageRefreshQuota")}
+            accessibilityState={{ busy: refreshing() }}
             onPress={() => void refresh()}
             hoverStyle={{ backgroundColor: c().selected }}
             focusVisibleStyle={focusRing(c())}
@@ -214,8 +146,68 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
         >
           <SubscriptionsTray
             subscriptions={subscriptions()}
+            knownProviders={knownProviders()}
             onOpenModelServices={props.onOpenModelServices}
           />
+
+          <If when={error() !== null}>
+            <TonalCard
+              testID="next-usage-error"
+              variant="surface"
+              style={{
+                ...row,
+                justifyContent: "space-between",
+                paddingVertical: space[12],
+                paddingHorizontal: space[16],
+                gap: space[12],
+              }}
+            >
+              <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
+                <NextText variant="small" weight={weight.strong} tone="red">
+                  {uiText("usageLoadError")}
+                </NextText>
+                <NextText variant="caption" tone="muted" lines={2}>
+                  {error() ?? ""}
+                </NextText>
+              </View>
+              <View
+                testID="next-usage-retry-btn"
+                role="button"
+                focusable
+                accessibilityLabel={uiText("usageRetry")}
+                onPress={retry}
+                hoverStyle={{ backgroundColor: c().selected }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  paddingVertical: space[4],
+                  paddingHorizontal: space[12],
+                  borderRadius: radius.md,
+                  backgroundColor: c().canvas,
+                  flexShrink: 0,
+                  cursor: "pointer",
+                }}
+              >
+                <NextText variant="small" weight={weight.medium}>
+                  {uiText("usageRetry")}
+                </NextText>
+              </View>
+            </TonalCard>
+          </If>
+
+          <If when={isInitialLoading()}>
+            <TonalCard
+              testID="next-usage-loading"
+              variant="surface"
+              style={{
+                paddingVertical: space[16],
+                paddingHorizontal: space[20],
+              }}
+            >
+              <NextText variant="small" tone="muted">
+                {uiText("usageLoading")}
+              </NextText>
+            </TonalCard>
+          </If>
 
           <UsageKpiStrip
             window={activeWindow()}
@@ -227,11 +219,17 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
             window={activeWindow()}
             days={activeReport().days}
             asOf={activeReport().asOf}
-            metric={metric()}
-            onMetric={metric.set}
+            metric={effectiveMetric()}
+            loading={isInitialLoading()}
+            onMetric={onMetricChange}
           />
 
-          <UsageLeaderboards report={activeReport()} metric={metric()} />
+          <UsageLeaderboards
+            report={activeReport()}
+            metric={effectiveMetric()}
+            loading={isInitialLoading()}
+            providerName={providerName}
+          />
         </View>
       </NextScroll>
     </View>
