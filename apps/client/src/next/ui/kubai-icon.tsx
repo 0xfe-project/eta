@@ -1,4 +1,4 @@
-import type { light } from "../../shared/theme";
+import type { light, NextIconHues } from "../../shared/theme";
 import appWindowIcon from "kubai-icons/duotone/icons/app-window";
 import archiveIcon from "kubai-icons/duotone/icons/archive";
 import bellIcon from "kubai-icons/duotone/icons/bell";
@@ -39,7 +39,7 @@ import xIcon from "kubai-icons/line/icons/x";
 import { lineIconMarkup } from "kubai-icons/runtime";
 import { Image, reduceMotion, signal, View } from "nsh";
 import { mixHex } from "../../shared/palettes";
-import { colors, isDarkCanvas } from "../../shared/theme";
+import { colors, nextElevation, nextIconHues } from "../../shared/theme";
 import { icon } from "../../shared/tokens";
 
 interface KubaiMove {
@@ -61,25 +61,15 @@ interface KubaiIconData {
   moves?: Record<string, KubaiMove>;
 }
 
-type SemanticHue = { token: keyof typeof light } | { hex: string };
+type SemanticHue =
+  | { token: keyof typeof light }
+  | { accent: keyof NextIconHues };
 
 interface KubaiSpec {
   kind: "duo" | "line";
   data: KubaiIconData;
   hue: SemanticHue;
 }
-
-// Semantic accent hues from concept v73 KUBAI_SPEC
-// design-value: Kubai semantic icon hues from concept v73
-const violetHue = "#7c3aed";
-// design-value: Kubai semantic icon hues from concept v73
-const tealHue = "#0d9488";
-// design-value: Kubai semantic icon hues from concept v73
-const indigoHue = "#6366f1";
-// design-value: Kubai semantic icon hues from concept v73
-const slateHue = "#64748b";
-// design-value: Kubai semantic icon hues from concept v73
-const darkSlateHue = "#475569";
 
 const KUBAI_SPECS = {
   file: {
@@ -105,12 +95,12 @@ const KUBAI_SPECS = {
   routines: {
     kind: "duo",
     data: clockIcon as KubaiIconData,
-    hue: { hex: violetHue },
+    hue: { accent: "violet" },
   },
   plugins: {
     kind: "duo",
     data: puzzleIcon as KubaiIconData,
-    hue: { hex: tealHue },
+    hue: { accent: "teal" },
   },
   plus: {
     kind: "line",
@@ -120,7 +110,7 @@ const KUBAI_SPECS = {
   settings: {
     kind: "duo",
     data: settingsIcon as KubaiIconData,
-    hue: { hex: slateHue },
+    hue: { accent: "slate" },
   },
   folder: {
     kind: "duo",
@@ -155,7 +145,7 @@ const KUBAI_SPECS = {
   context: {
     kind: "duo",
     data: usersIcon as KubaiIconData,
-    hue: { hex: indigoHue },
+    hue: { accent: "indigo" },
   },
   bell: {
     kind: "duo",
@@ -217,7 +207,7 @@ const KUBAI_SPECS = {
   archive: {
     kind: "duo",
     data: archiveIcon as KubaiIconData,
-    hue: { hex: slateHue },
+    hue: { accent: "slate" },
   },
   warning: {
     kind: "duo",
@@ -232,17 +222,17 @@ const KUBAI_SPECS = {
   terminal: {
     kind: "duo",
     data: terminalIcon as KubaiIconData,
-    hue: { hex: darkSlateHue },
+    hue: { accent: "darkSlate" },
   },
   pencil: {
     kind: "duo",
     data: pencilIcon as KubaiIconData,
-    hue: { hex: slateHue },
+    hue: { accent: "slate" },
   },
   sliders: {
     kind: "duo",
     data: slidersIcon as KubaiIconData,
-    hue: { hex: slateHue },
+    hue: { accent: "slate" },
   },
   funnel: {
     kind: "duo",
@@ -375,19 +365,21 @@ export function KubaiIcon(props: {
   const src = () => {
     const spec = KUBAI_SPECS[props.name];
     const pal = c();
-    const dark = isDarkCanvas(pal.canvas);
+    const el = nextElevation(pal);
+    const dark = el.isDark;
+    const accents = nextIconHues(dark);
     const primary =
       props.color ??
       (props.tone
         ? pal[props.tone]
         : "token" in spec.hue
           ? pal[spec.hue.token]
-          : spec.hue.hex);
-    // Match concept v73 --kd-b: 36% mix over #ffffff in light, 34% mix over #141414 in dark
+          : accents[spec.hue.accent]);
+    // Match concept v73 --kd-b in light mode (36% over #ffffff); use lifted card base + 42% in dark mode for crisp legibility
     const secondary = mixHex(
       primary,
-      dark ? "#141414" : "#ffffff",
-      dark ? 0.34 : 0.36,
+      dark ? el.card : "#ffffff",
+      dark ? 0.42 : 0.36,
     );
     const vb =
       spec.data.viewBox ?? (spec.kind === "line" ? "0 0 24 24" : "0 0 16 16");

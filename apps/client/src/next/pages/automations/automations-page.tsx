@@ -21,16 +21,10 @@ import {
   colors,
   focusRing,
   grow,
-  isDarkCanvas,
+  nextElevation,
   row,
 } from "../../../shared/theme";
-import {
-  avatar,
-  nextShadow,
-  radius,
-  space,
-  weight,
-} from "../../../shared/tokens";
+import { avatar, radius, space, weight } from "../../../shared/tokens";
 import { CaptainBloomAvatar, KubaiIcon, NextScroll, NextText } from "../../ui";
 import {
   AutoButton,
@@ -75,8 +69,6 @@ function AttentionCard(props: {
   onMarkRead: () => void;
 }) {
   const c = colors();
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
   const failed = () => routineHasFailure(props.routine);
   const latest = () => props.routine.runs[0];
   const summary = () =>
@@ -88,7 +80,12 @@ function AttentionCard(props: {
       role="button"
       accessibilityLabel={props.routine.name}
       onPress={props.onOpen}
-      hoverStyle={{ boxShadow: [...shadowSet().float] }}
+      hoverStyle={{
+        backgroundColor: nextElevation(c()).isDark
+          ? nextElevation(c()).cardHover
+          : c().canvas,
+        boxShadow: [...nextElevation(c()).shadow.float],
+      }}
       focusVisibleStyle={focusRing(c())}
       style={{
         ...row,
@@ -97,8 +94,7 @@ function AttentionCard(props: {
         paddingVertical: attnCardPadY,
         paddingHorizontal: attnCardPadX,
         borderRadius: radius.lg,
-        backgroundColor: c().canvas,
-        boxShadow: [...shadowSet().btn],
+        ...nextElevation(c()).cardStyle,
         cursor: "pointer",
       }}
     >
@@ -589,7 +585,7 @@ export function AutomationsPage(props: { headerTrailing?: JSX.Element }) {
 
                   <View
                     style={{
-                      backgroundColor: c().surface,
+                      ...nextElevation(c()).surfaceStyle,
                       borderRadius: radius.lg,
                       padding: attnBoxPad,
                       gap: attnBoxPad,
@@ -634,7 +630,7 @@ export function AutomationsPage(props: { headerTrailing?: JSX.Element }) {
                   else={
                     <View
                       style={{
-                        backgroundColor: c().surface,
+                        ...nextElevation(c()).surfaceStyle,
                         borderRadius: radius.lg,
                         paddingVertical: space[24],
                         paddingHorizontal: space[20],

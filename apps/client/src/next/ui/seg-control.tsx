@@ -1,7 +1,7 @@
 import type { ViewStyle } from "nsh";
 import { View } from "nsh";
-import { colors, focusRing, isDarkCanvas, row } from "../../shared/theme";
-import { nextShadow, radius, space, weight } from "../../shared/tokens";
+import { colors, focusRing, nextElevation, row } from "../../shared/theme";
+import { radius, space, weight } from "../../shared/tokens";
 import { NextText } from "./text";
 
 export interface SegOption<T extends string | number = string> {
@@ -24,8 +24,7 @@ export function SegControl<T extends string | number = string>(props: {
   style?: ViewStyle;
 }) {
   const c = colors();
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const el = () => nextElevation(c());
 
   return (
     <View
@@ -34,7 +33,7 @@ export function SegControl<T extends string | number = string>(props: {
       style={{
         ...row,
         alignSelf: "flex-start",
-        backgroundColor: c().surface,
+        ...el().surfaceStyle,
         padding: space[2],
         borderRadius: radius.lg,
         gap: space[2],
@@ -52,7 +51,7 @@ export function SegControl<T extends string | number = string>(props: {
               accessibilityState={{ selected: active() }}
               onPress={() => props.onChange(opt().value)}
               hoverStyle={
-                active() ? undefined : { backgroundColor: c().selectedSoft }
+                active() ? undefined : { backgroundColor: el().cardHover }
               }
               focusVisibleStyle={focusRing(c(), "inset")}
               style={{
@@ -61,8 +60,9 @@ export function SegControl<T extends string | number = string>(props: {
                 paddingHorizontal: segItemPadX,
                 borderRadius: radius.md,
                 gap: space[4],
-                backgroundColor: active() ? c().canvas : "transparent",
-                boxShadow: active() ? [...shadowSet().btn] : undefined,
+                ...(active()
+                  ? el().cardStyle
+                  : { backgroundColor: "transparent" }),
                 cursor: "pointer",
               }}
             >

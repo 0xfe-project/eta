@@ -19,8 +19,8 @@ import { useText } from "../i18n";
 import { follow, useHost } from "../services/host";
 import { link, workspaceLocation } from "../shared/routes";
 import { rememberPlace } from "../shared/search/recent";
-import { colors, focusRing, grow, isDarkCanvas, row } from "../shared/theme";
-import { nextShadow, radius, space, weight } from "../shared/tokens";
+import { colors, focusRing, grow, nextElevation, row } from "../shared/theme";
+import { radius, space, weight } from "../shared/tokens";
 import { NextClientUpdateNotice } from "./navigation/client-update-notice";
 import { NextReconnectingBanner } from "./navigation/reconnecting-banner";
 import { NextSearchPalette } from "./navigation/search-palette";
@@ -215,9 +215,6 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     }
   }
 
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
-
   const headerControls = () => (
     <View style={{ ...row, gap: space[8] }}>
       <SegControl
@@ -235,7 +232,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
         role="button"
         accessibilityLabel={text("nextBackToLegacy")}
         onPress={() => props.onUiVersion("legacy")}
-        hoverStyle={{ backgroundColor: c().surface }}
+        hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
         focusVisibleStyle={focusRing(c())}
         style={{
           ...row,
@@ -243,8 +240,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           paddingVertical: space[4],
           paddingHorizontal: space[12],
           borderRadius: radius.md,
-          backgroundColor: c().canvas,
-          boxShadow: [...shadowSet().btn],
+          ...nextElevation(c()).cardStyle,
           cursor: "pointer",
         }}
       >

@@ -30,6 +30,7 @@ import {
   control,
   icon,
   nextShadow,
+  opacity,
   radius,
   space,
   weight,
@@ -330,7 +331,7 @@ export function NextChatPage(props: {
                     role="button"
                     accessibilityLabel={text("newConversation")}
                     onPress={() => props.onNewConversation?.()}
-                    hoverStyle={{ backgroundColor: c().selected }}
+                    hoverStyle={{ opacity: opacity.hover }}
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       ...row,

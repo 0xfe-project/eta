@@ -1,7 +1,7 @@
 import type { UsageTotals, UsageWindow } from "@eta/client-contracts";
 import { View } from "nsh";
 import { uiText } from "../../../i18n";
-import { colors, row } from "../../../shared/theme";
+import { colors, nextElevation, row } from "../../../shared/theme";
 import { radius, space, weight } from "../../../shared/tokens";
 import {
   formatInt,
@@ -101,7 +101,7 @@ export function UsageKpiStrip(props: {
               flex: 1,
               flexBasis: 0,
               minWidth: 0,
-              backgroundColor: c().surface,
+              ...nextElevation(c()).surfaceStyle,
               borderRadius: radius.lg,
               paddingVertical: space[12],
               paddingHorizontal: space[16],

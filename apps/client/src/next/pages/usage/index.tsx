@@ -2,7 +2,13 @@ import type { UsageChartMetric } from "../../../shared/usage-model";
 import { USAGE_WINDOWS } from "@eta/client-contracts";
 import { signal, View } from "nsh";
 import { uiText, useText } from "../../../i18n";
-import { colors, focusRing, grow, row } from "../../../shared/theme";
+import {
+  colors,
+  focusRing,
+  grow,
+  nextElevation,
+  row,
+} from "../../../shared/theme";
 import {
   control,
   opacity,
@@ -176,13 +182,13 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
                 focusable
                 accessibilityLabel={uiText("usageRetry")}
                 onPress={retry}
-                hoverStyle={{ backgroundColor: c().selected }}
+                hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
                 focusVisibleStyle={focusRing(c())}
                 style={{
                   paddingVertical: space[4],
                   paddingHorizontal: space[12],
                   borderRadius: radius.md,
-                  backgroundColor: c().canvas,
+                  ...nextElevation(c()).cardStyle,
                   flexShrink: 0,
                   cursor: "pointer",
                 }}

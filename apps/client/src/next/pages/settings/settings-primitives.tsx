@@ -6,8 +6,8 @@ import {
   colors,
   focusRing,
   Fonts,
-  isDarkCanvas,
   monoFontFamily,
+  nextElevation,
   row,
   textFaces,
   textStyle,
@@ -16,7 +16,6 @@ import {
   border,
   control,
   layer,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -37,11 +36,6 @@ const formInputHeight = 32;
 const formTextareaMinHeight = 76;
 const selectMinWidth = 148;
 const pillPadX = 6;
-
-export function useNextShadow() {
-  const c = colors();
-  return () => (isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light);
-}
 
 /**
  * Grouped settings section: quiet uppercase/medium header + tonal `surface` card.
@@ -70,7 +64,7 @@ export function SetSection(props: {
       </View>
       <View
         style={{
-          backgroundColor: c().surface,
+          ...nextElevation(c()).surfaceStyle,
           borderRadius: radius.lg,
           overflow: "hidden",
         }}
@@ -305,7 +299,7 @@ export function SetButton(props: {
   style?: ViewStyle;
 }) {
   const c = colors();
-  const shadowSet = useNextShadow();
+  const el = () => nextElevation(c());
   const tone = () => props.tone ?? "secondary";
   const bg = () => {
     switch (tone()) {
@@ -316,7 +310,7 @@ export function SetButton(props: {
       case "quiet":
         return "transparent";
       default:
-        return c().canvas;
+        return el().card;
     }
   };
   const textTone = () => {
@@ -332,8 +326,8 @@ export function SetButton(props: {
     }
   };
   const boxShadow = () => {
-    if (tone() === "primary") return [...shadowSet().primary];
-    if (tone() === "secondary") return [...shadowSet().btn];
+    if (tone() === "primary") return [...el().shadow.primary];
+    if (tone() === "secondary") return [...el().shadow.btn];
     return undefined;
   };
 
@@ -355,7 +349,7 @@ export function SetButton(props: {
                   ? c().button
                   : tone() === "danger"
                     ? c().redFill
-                    : c().selected,
+                    : el().cardHover,
               opacity: tone() === "primary" ? opacity.hover : 1,
             }
       }
@@ -367,6 +361,9 @@ export function SetButton(props: {
         paddingHorizontal: space[12],
         borderRadius: radius.md,
         backgroundColor: bg(),
+        ...(tone() === "secondary" && el().isDark
+          ? { borderWidth: border.hair, borderColor: el().cardBorder }
+          : {}),
         boxShadow: boxShadow(),
         opacity: props.disabled ? opacity.disabled : 1,
         cursor: props.disabled ? "default" : "pointer",
@@ -468,7 +465,9 @@ export function SetInput(props: {
         ...textStyle(type("small")),
         ...(font() ? { fontFamily: font() } : {}),
         color: c().ink,
-        backgroundColor: c().canvas,
+        backgroundColor: nextElevation(c()).isDark
+          ? nextElevation(c()).input
+          : c().canvas,
         borderWidth: border.hair,
         borderColor: props.invalid ? c().red : c().border,
         borderRadius: radius.md,
@@ -505,7 +504,7 @@ export function SetSelect<T extends string>(props: {
   testID?: string;
 }) {
   const c = colors();
-  const shadowSet = useNextShadow();
+  const el = () => nextElevation(c());
   const open = signal(false);
   const currentLabel = () =>
     props.options.find((opt) => opt.value === props.value)?.label ??
@@ -527,7 +526,7 @@ export function SetSelect<T extends string>(props: {
           if (!props.disabled) open.set(!open());
         }}
         hoverStyle={
-          props.disabled ? undefined : { backgroundColor: c().selected }
+          props.disabled ? undefined : { backgroundColor: el().cardHover }
         }
         focusVisibleStyle={focusRing(c())}
         style={{
@@ -537,8 +536,7 @@ export function SetSelect<T extends string>(props: {
           height: control.md,
           paddingHorizontal: space[12],
           borderRadius: radius.md,
-          backgroundColor: c().canvas,
-          boxShadow: [...shadowSet().btn],
+          ...el().cardStyle,
           opacity: props.disabled ? opacity.disabled : 1,
           cursor: props.disabled ? "default" : "pointer",
         }}
@@ -553,11 +551,10 @@ export function SetSelect<T extends string>(props: {
         <View
           style={{
             marginTop: space[4],
-            backgroundColor: c().canvas,
+            ...el().popoverStyle,
             borderRadius: radius.md,
             borderWidth: border.hair,
-            borderColor: c().border,
-            boxShadow: [...shadowSet().float],
+            borderColor: el().isDark ? el().popoverBorder : c().border,
             padding: space[4],
             gap: space[2],
             zIndex: layer.sticky,
@@ -578,7 +575,9 @@ export function SetSelect<T extends string>(props: {
                   open.set(false);
                 }}
                 hoverStyle={
-                  opt().disabled ? undefined : { backgroundColor: c().selected }
+                  opt().disabled
+                    ? undefined
+                    : { backgroundColor: el().cardHover }
                 }
                 style={{
                   ...row,
@@ -588,7 +587,9 @@ export function SetSelect<T extends string>(props: {
                   paddingHorizontal: space[8],
                   borderRadius: radius.sm,
                   backgroundColor:
-                    opt().value === props.value ? c().surface : "transparent",
+                    opt().value === props.value
+                      ? el().cardActive
+                      : "transparent",
                   opacity: opt().disabled ? opacity.disabled : 1,
                   cursor: opt().disabled ? "default" : "pointer",
                 }}

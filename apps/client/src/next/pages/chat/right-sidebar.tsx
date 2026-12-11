@@ -6,8 +6,14 @@ import type {
 } from "@eta/client-contracts";
 import { View } from "nsh";
 import { useText } from "../../../i18n";
-import { colors, focusRing, grow, row } from "../../../shared/theme";
-import { space, weight } from "../../../shared/tokens";
+import {
+  colors,
+  focusRing,
+  grow,
+  nextElevation,
+  row,
+} from "../../../shared/theme";
+import { border, space, weight } from "../../../shared/tokens";
 import { NextScroll, NextText } from "../../ui";
 import { NextArtifactsTab } from "./artifacts-tab";
 import { NextFilesTab } from "./files-tab";
@@ -68,7 +74,9 @@ export function NextRightSidebar(props: {
       style={{
         width: drawerWidth,
         flexShrink: 0,
-        backgroundColor: c().surface,
+        backgroundColor: nextElevation(c()).recessed,
+        borderLeftWidth: nextElevation(c()).isDark ? border.hair : 0,
+        borderColor: nextElevation(c()).railBorder,
         overflow: "hidden",
       }}
     >
@@ -100,7 +108,7 @@ export function NextRightSidebar(props: {
               >
                 <NextText
                   variant="small"
-                  tone={active() ? "ink" : "faint"}
+                  tone={active() ? "ink" : "muted"}
                   weight={active() ? weight.bold : weight.medium}
                 >
                   {tab().label}

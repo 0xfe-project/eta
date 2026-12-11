@@ -42,6 +42,7 @@ import {
   Fonts,
   grow,
   isDarkCanvas,
+  nextElevation,
   nextSansFont,
   row,
 } from "../../../shared/theme";
@@ -974,7 +975,7 @@ export function NextInboxPreview(props: {
                       paddingVertical: space[12],
                       paddingHorizontal: space[12],
                       borderRadius: radius.lg,
-                      backgroundColor: c().surface,
+                      ...nextElevation(c()).surfaceStyle,
                       gap: space[8],
                     }}
                   >

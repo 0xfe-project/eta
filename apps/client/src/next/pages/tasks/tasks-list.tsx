@@ -10,7 +10,13 @@ import {
   taskRunTag,
   taskWaitingLabel,
 } from "../../../shared/task-facts";
-import { colors, focusRing, grow, row } from "../../../shared/theme";
+import {
+  colors,
+  focusRing,
+  grow,
+  nextElevation,
+  row,
+} from "../../../shared/theme";
 import { avatar, radius, space, weight } from "../../../shared/tokens";
 import {
   KubaiIcon,
@@ -194,8 +200,8 @@ export function NextTasksList(props: {
                               onPress={() => props.onSelectTask(t().id)}
                               hoverStyle={{
                                 backgroundColor: active()
-                                  ? c().surface
-                                  : c().selectedSoft,
+                                  ? nextElevation(c()).cardActive
+                                  : nextElevation(c()).cardHover,
                               }}
                               focusVisibleStyle={focusRing(c(), "inset")}
                               style={{
@@ -205,8 +211,17 @@ export function NextTasksList(props: {
                                 gap: space[8],
                                 borderRadius: radius.lg,
                                 backgroundColor: active()
-                                  ? c().surface
+                                  ? nextElevation(c()).isDark
+                                    ? nextElevation(c()).card
+                                    : c().surface
                                   : "transparent",
+                                ...(active() && nextElevation(c()).isDark
+                                  ? {
+                                      borderWidth: 1,
+                                      borderColor: nextElevation(c())
+                                        .cardBorder,
+                                    }
+                                  : {}),
                                 cursor: "pointer",
                               }}
                             >
@@ -253,7 +268,7 @@ export function NextTasksList(props: {
                                         paddingVertical: space[1],
                                         paddingHorizontal: space[8],
                                         borderRadius: radius.md,
-                                        backgroundColor: c().surface,
+                                        ...nextElevation(c()).surfaceStyle,
                                       }}
                                     >
                                       <NextText
@@ -274,7 +289,7 @@ export function NextTasksList(props: {
                                         paddingVertical: space[1],
                                         paddingHorizontal: space[8],
                                         borderRadius: radius.md,
-                                        backgroundColor: c().surface,
+                                        ...nextElevation(c()).surfaceStyle,
                                       }}
                                     >
                                       <NextText

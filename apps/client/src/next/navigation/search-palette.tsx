@@ -34,7 +34,7 @@ import {
   focusRing,
   fontFamily,
   Fonts,
-  isDarkCanvas,
+  nextElevation,
   nextSansFont,
   row,
 } from "../../shared/theme";
@@ -42,7 +42,6 @@ import {
   control,
   icon,
   layer,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -440,8 +439,6 @@ export function NextSearchPalette(
   const host = useHost();
   const c = colors();
   const fonts = Fonts();
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
   follow(() => "artifacts");
   const search = messageSearchOf(host, {
@@ -642,7 +639,7 @@ export function NextSearchPalette(
           testID="next-search-palette-backdrop"
           style={{
             ...fill,
-            backgroundColor: c().scrim,
+            backgroundColor: nextElevation(c()).scrim,
             ...shade.style(),
             pointerEvents: leaving() ? "none" : "auto",
           }}
@@ -656,9 +653,8 @@ export function NextSearchPalette(
           style={{
             width: paletteWidth,
             maxWidth: "100%",
-            backgroundColor: c().canvas,
+            ...nextElevation(c()).popoverStyle,
             borderRadius: radius.lg,
-            boxShadow: [...shadowSet().float],
             overflow: "hidden",
             ...lift.style(),
             pointerEvents: leaving() ? "none" : "auto",
@@ -727,7 +723,7 @@ export function NextSearchPalette(
                 paddingVertical: space[2],
                 paddingHorizontal: space[4],
                 borderRadius: radius.sm,
-                backgroundColor: c().surface,
+                ...nextElevation(c()).surfaceStyle,
               }}
             >
               <NextText variant="caption" tone="muted" mono>
@@ -746,7 +742,7 @@ export function NextSearchPalette(
               paddingHorizontal: space[12],
               borderBottomWidth: 1,
               borderColor: c().border,
-              backgroundColor: c().surface,
+              backgroundColor: nextElevation(c()).recessed,
             }}
           >
             <Each of={scopeChips} key={(chip) => chip.scope}>
@@ -762,15 +758,16 @@ export function NextSearchPalette(
                     hoverStyle={
                       active()
                         ? undefined
-                        : { backgroundColor: c().selectedSoft }
+                        : { backgroundColor: nextElevation(c()).cardHover }
                     }
                     focusVisibleStyle={focusRing(c())}
                     style={{
                       paddingVertical: space[2],
                       paddingHorizontal: space[8],
                       borderRadius: radius.sm,
-                      backgroundColor: active() ? c().canvas : "transparent",
-                      boxShadow: active() ? [...shadowSet().btn] : undefined,
+                      ...(active()
+                        ? nextElevation(c()).cardStyle
+                        : { backgroundColor: "transparent" }),
                       cursor: "pointer",
                     }}
                   >
@@ -970,7 +967,7 @@ export function NextSearchPalette(
               paddingHorizontal: space[16],
               borderTopWidth: 1,
               borderColor: c().border,
-              backgroundColor: c().surface,
+              backgroundColor: nextElevation(c()).recessed,
             }}
           >
             <NextText variant="caption" tone="muted" mono>

@@ -11,6 +11,7 @@ import {
   colors,
   focusRing,
   grow,
+  nextElevation,
   nextSansFont,
   row,
   textFaces,
@@ -211,7 +212,7 @@ export function PluginsPage(props: { onSettings: () => void }) {
                 height: marketSearchHeight,
                 paddingHorizontal: space[8],
                 borderRadius: radius.lg,
-                backgroundColor: c().surface,
+                ...nextElevation(c()).surfaceStyle,
                 gap: space[4],
               }}
             >

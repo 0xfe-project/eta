@@ -26,11 +26,10 @@ import {
   filterRegularMembers,
   memberStatus,
 } from "../../../shared/member-status";
-import { colors, focusRing, isDarkCanvas, row } from "../../../shared/theme";
+import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
   control,
   layer,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -679,9 +678,6 @@ function MemberCard(props: {
   const stepsOpen = signal(false);
   const compacting = signal(false);
 
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
-
   const sessionTarget = () =>
     props.member.sessionId ? `sessions.${props.member.sessionId}` : undefined;
   followSession(() => props.member.sessionId ?? undefined);
@@ -865,9 +861,8 @@ function MemberCard(props: {
                   top: menuTopOffset,
                   width: menuWidth,
                   zIndex: layer.modal,
-                  backgroundColor: c().canvas,
+                  ...nextElevation(c()).popoverStyle,
                   borderRadius: radius.lg,
-                  boxShadow: [...shadowSet().float],
                   padding: space[4],
                   gap: space[2],
                 }}

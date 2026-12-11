@@ -29,6 +29,7 @@ import {
   focusRing,
   grow,
   isDarkCanvas,
+  nextElevation,
   row,
 } from "../../../shared/theme";
 import {
@@ -739,15 +740,18 @@ export function MarketScene(props: {
                             accessibilityLabel={name()}
                             onPress={openPreview}
                             hoverStyle={{
-                              backgroundColor: c().canvas,
-                              boxShadow: [...shadowSet().float],
+                              ...nextElevation(c()).cardStyle,
+                              backgroundColor: nextElevation(c()).isDark
+                                ? nextElevation(c()).cardHover
+                                : c().canvas,
+                              boxShadow: [...nextElevation(c()).shadow.float],
                             }}
                             focusVisibleStyle={focusRing(c())}
                             style={{
                               flex: 1,
                               flexBasis: 0,
                               minWidth: 0,
-                              backgroundColor: c().surface,
+                              ...nextElevation(c()).surfaceStyle,
                               borderRadius: radius.lg,
                               padding: space[16],
                               justifyContent: "space-between",
@@ -777,8 +781,7 @@ export function MarketScene(props: {
                                       width: logoSize,
                                       height: logoSize,
                                       borderRadius: radius.lg,
-                                      backgroundColor: c().canvas,
-                                      boxShadow: [...shadowSet().btn],
+                                      ...nextElevation(c()).cardStyle,
                                       alignItems: "center",
                                       justifyContent: "center",
                                       flexShrink: 0,
