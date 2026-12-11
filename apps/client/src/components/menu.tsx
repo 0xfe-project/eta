@@ -46,8 +46,9 @@ export type MenuEngine = "menu" | "popover" | "sheet";
 export function menuEngine(
   presentation: MenuPresentation,
   desktop: boolean = platform.desktop,
+  native: boolean = true,
 ): MenuEngine {
-  if (presentation === "popup") return desktop ? "menu" : "popover";
+  if (presentation === "popup") return desktop && native ? "menu" : "popover";
   return "sheet";
 }
 
@@ -136,6 +137,17 @@ export function MenuFrame(props: {
   open?: boolean;
   /** The trigger opens nothing. */
   disabled?: boolean;
+  /**
+   * Use NSH's native `Menu` for desktop popups (default `true`). Set `false`
+   * when the popup hosts interactive controls (such as a search field) or a
+   * virtualized list that should not mount inside a Win32 native menu popup.
+   */
+  native?: boolean;
+  /**
+   * Wrap popup/sheet children in `SmoothScroll` (default `true`). Set `false`
+   * when children manage their own virtualized scroll container (e.g. `List`).
+   */
+  scroll?: boolean;
   onOpenChange?: (open: boolean) => void;
   /** What the menu says while it has no options to choose (one muted line): pass it only then. */
   empty?: string;
@@ -144,7 +156,13 @@ export function MenuFrame(props: {
   const c = colors();
   const layout = Screen();
   const sheet = () => menuPresentation(layout()) === "sheet";
-  const engine = () => menuEngine(menuPresentation(layout()));
+  const engine = () =>
+    menuEngine(
+      menuPresentation(layout()),
+      platform.desktop,
+      props.native ?? true,
+    );
+  const scrollable = () => props.scroll ?? true;
   const own = signal(false);
   const opened = () => !props.disabled && (props.open ?? own());
   const change = (next: boolean) => {
@@ -245,13 +263,22 @@ export function MenuFrame(props: {
         popupEndingStyle={rise().ending}
         trigger={props.trigger}
       >
-        <SmoothScroll
-          role="menu"
-          style={{ maxHeight: room(), flexShrink: 1 }}
-          scrollbar={false}
+        <If
+          when={scrollable()}
+          else={
+            <View role="menu" style={{ maxHeight: room(), flexShrink: 1 }}>
+              {contentBody(false)}
+            </View>
+          }
         >
-          {contentBody(false)}
-        </SmoothScroll>
+          <SmoothScroll
+            role="menu"
+            style={{ maxHeight: room(), flexShrink: 1 }}
+            scrollbar={platform.desktop}
+          >
+            {contentBody(false)}
+          </SmoothScroll>
+        </If>
       </Popover>
     </MenuHost.Provider>
   );
@@ -275,9 +302,22 @@ export function MenuFrame(props: {
           popupStyle={{ ...sheetStyle(), maxHeight: sheetMaxHeight }}
           backdropStyle={{ backgroundColor: c().sheetScrim }}
         >
-          <SmoothScroll role="menu" style={{ flexShrink: 1 }} scrollbar={false}>
-            {contentBody(false)}
-          </SmoothScroll>
+          <If
+            when={scrollable()}
+            else={
+              <View role="menu" style={{ flexShrink: 1 }}>
+                {contentBody(false)}
+              </View>
+            }
+          >
+            <SmoothScroll
+              role="menu"
+              style={{ flexShrink: 1 }}
+              scrollbar={false}
+            >
+              {contentBody(false)}
+            </SmoothScroll>
+          </If>
         </Sheet>
       </MenuHost.Provider>
     </>
