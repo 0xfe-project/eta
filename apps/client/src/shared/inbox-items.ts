@@ -1,10 +1,23 @@
 import type {
   BoardTaskView,
   CaptainOperationView,
+  InboxResponse,
   InteractionView,
+  RoutineSchedule,
   RoutineSummary,
+  RoutineTrigger,
+  TaskActivityView,
+  TaskMoveAnswer,
+  TaskRunChoices,
 } from "@eta/client-contracts";
 import { taskExecutorId } from "./chat-helpers";
+import {
+  formatTriggerConfigSummary,
+  scheduleFor,
+  scheduleLabel,
+  triggerModeLabel,
+  triggerTargetLabel,
+} from "./routines/schedule";
 import { taskNeedsUserAttention } from "./task-facts";
 
 export type InboxFilterGroup = "all" | "question" | "task" | "other";
@@ -58,6 +71,62 @@ export type NextInboxItem =
   | BlockedInboxItem
   | ProposalInboxItem
   | RoutineInboxItem;
+
+/** A GitHub pull request link extracted from task comments or summaries. */
+export interface InboxPullRequestLink {
+  url: string;
+  number: number;
+}
+
+/** Known localized i18n keys for Captain proposal fields. */
+type ProposalFieldKey =
+  | "proposalDirectory"
+  | "proposalMembers"
+  | "proposalSteward"
+  | "proposalPurpose"
+  | "proposalPersona"
+  | "proposalModel"
+  | "proposalRuntime"
+  | "proposalWhen"
+  | "proposalSchedule"
+  | "proposalTrigger"
+  | "proposalTimezone"
+  | "proposalBrief";
+
+export interface ProposalFieldRow {
+  /** Localized i18n key when the field is a known Captain proposal field. */
+  key: ProposalFieldKey | null;
+  /** Raw payload key for unknown/generic operation kinds. */
+  rawKey?: string;
+  value: string;
+  mono?: boolean;
+}
+
+export type ProposalKindKey =
+  | "proposalNewGroup"
+  | "proposalNewAgent"
+  | "proposalNewRoutine";
+
+const pullPattern = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/g;
+
+/** The newest report (`sent`) or failure (`failed`) a routine has for the user. */
+export function latestAttentionRun(
+  routine: RoutineSummary,
+): RoutineSummary["runs"][number] | undefined {
+  return routine.runs.find(
+    (run) => run.status === "sent" || run.status === "failed",
+  );
+}
+
+/** Recent `sent` or `failed` runs of a routine, newest first. */
+export function recentAttentionRuns(
+  routine: RoutineSummary,
+  limit = 3,
+): RoutineSummary["runs"][number][] {
+  return routine.runs
+    .filter((run) => run.status === "sent" || run.status === "failed")
+    .slice(0, limit);
+}
 
 /**
  * Aggregates all 5 real pending sources (agent questions, in-review tasks, blocked tasks,
@@ -124,7 +193,7 @@ export function buildInboxItems(sources: {
 
   for (const routine of sources.routines) {
     if (!routine.unseenFailures && !routine.unseenReports) continue;
-    const latestRun = routine.runs[0];
+    const latestRun = latestAttentionRun(routine);
     items.push({
       id: `r:${routine.id}`,
       group: "other",
@@ -150,4 +219,387 @@ export function filterInboxItems(
 ): NextInboxItem[] {
   if (filter === "all") return [...items];
   return items.filter((item) => item.group === filter);
+}
+
+/** Counts inbox items per filter group (`all`, `question`, `task`, `other`). */
+export function countInboxGroups(
+  items: readonly NextInboxItem[],
+): Record<InboxFilterGroup, number> {
+  const counts: Record<InboxFilterGroup, number> = {
+    all: items.length,
+    question: 0,
+    task: 0,
+    other: 0,
+  };
+  for (const item of items) {
+    counts[item.group] += 1;
+  }
+  return counts;
+}
+
+/**
+ * Resolves which inbox item should be selected, preserving in-place selection
+ * when the previously selected item is resolved and disappears from the list.
+ */
+export function resolveInboxSelection(
+  list: readonly NextInboxItem[],
+  selectedId: string,
+  lastIndex: number,
+): { selected: NextInboxItem | undefined; nextIndex: number } {
+  if (!list.length) return { selected: undefined, nextIndex: 0 };
+  if (selectedId) {
+    const exactIndex = list.findIndex((item) => item.id === selectedId);
+    if (exactIndex >= 0) {
+      return { selected: list[exactIndex], nextIndex: exactIndex };
+    }
+    const fallbackIndex = Math.max(0, Math.min(lastIndex, list.length - 1));
+    return { selected: list[fallbackIndex], nextIndex: fallbackIndex };
+  }
+  return { selected: list[0], nextIndex: 0 };
+}
+
+/**
+ * Toggles an option in a question's selection list.
+ * Supports unselecting in single-choice mode so users can switch to a freeform answer.
+ */
+export function toggleQuestionOption(
+  current: readonly string[],
+  option: string,
+  multi: boolean,
+): string[] {
+  if (current.includes(option)) {
+    return current.filter((item) => item !== option);
+  }
+  return multi ? [...current, option] : [option];
+}
+
+/**
+ * Builds the `InboxResponse` payload for an agent question:
+ * - If one or more options are selected, sends `selection` with optional `comment`.
+ * - Otherwise, if freeform text is non-empty, sends `freeform`.
+ * - Returns `null` when neither options nor freeform text are provided.
+ */
+export function buildQuestionResponse(
+  selections: readonly string[],
+  freeformText: string,
+): InboxResponse | null {
+  const trimmed = freeformText.trim();
+  if (selections.length > 0) {
+    return {
+      kind: "selection",
+      selections: [...selections],
+      comment: trimmed || undefined,
+    };
+  }
+  if (trimmed) {
+    return { kind: "freeform", text: trimmed };
+  }
+  return null;
+}
+
+/**
+ * Finds the executor's `finish_task` summary comment: the executor's last comment
+ * before the latest status move into `task.status` (or its newest comment when no
+ * such move is on the timeline).
+ */
+export function extractTaskSummaryComment(
+  activity: readonly TaskActivityView[],
+  task: BoardTaskView,
+): TaskActivityView | undefined {
+  const executorId = taskExecutorId(task);
+  let movedIndex = -1;
+  for (let i = activity.length - 1; i >= 0; i -= 1) {
+    const entry = activity[i]!;
+    if (entry.kind === "status" && entry.data.to === task.status) {
+      movedIndex = i;
+      break;
+    }
+  }
+  const isExecutorComment = (entry: TaskActivityView) =>
+    entry.kind === "comment" &&
+    entry.actor.kind === "agent" &&
+    (executorId === null || entry.actor.agentId === executorId) &&
+    !!entry.body?.trim();
+
+  if (movedIndex >= 0) {
+    for (let i = movedIndex - 1; i >= 0; i -= 1) {
+      if (isExecutorComment(activity[i]!)) return activity[i];
+    }
+  }
+  for (let i = activity.length - 1; i >= 0; i -= 1) {
+    if (isExecutorComment(activity[i]!)) return activity[i];
+  }
+  return undefined;
+}
+
+/** Recent comments and artifact publications on a task, excluding the summary comment. */
+export function extractRecentTaskActivity(
+  activity: readonly TaskActivityView[],
+  summaryId?: string,
+  limit = 3,
+): TaskActivityView[] {
+  return activity
+    .filter(
+      (entry) =>
+        (entry.kind === "comment" || entry.kind === "artifact") &&
+        entry.id !== summaryId,
+    )
+    .slice(-limit);
+}
+
+/** GitHub pull requests named in a task's words, deduplicated in order of first mention. */
+export function extractPullRequests(
+  texts: readonly (string | null | undefined)[],
+): InboxPullRequestLink[] {
+  const seen = new Map<string, number>();
+  for (const text of texts) {
+    for (const match of (text ?? "").matchAll(pullPattern)) {
+      const url = match[0];
+      if (!seen.has(url)) seen.set(url, Number(match[1]));
+    }
+  }
+  return [...seen].map(([url, number]) => ({ url, number }));
+}
+
+/** Whether a blocked task is waiting on a cancelled prerequisite task. */
+export function isTaskWaitingOnCancelled(task: BoardTaskView): boolean {
+  if (task.status !== "blocked") return false;
+  const fromDeps = (task.dependsOn ?? []).some(
+    (edge) => edge.status === "cancelled" || edge.state === "cancelled",
+  );
+  if (fromDeps) return true;
+  return (task.waitingOn ?? []).some((edge) => edge.state === "cancelled");
+}
+
+/** Human-readable display title for a Captain operation proposal. */
+export function proposalDisplayTitle(op: CaptainOperationView): string {
+  const raw = op.payload.name ?? op.payload.title;
+  if (typeof raw === "string" && raw.trim()) return raw.trim();
+  return op.kind.replaceAll("_", " ");
+}
+
+/** Maps known Captain proposal kinds to their localized i18n key. */
+export function proposalKindKey(kind: string): ProposalKindKey | null {
+  switch (kind) {
+    case "create_group":
+      return "proposalNewGroup";
+    case "create_agent":
+      return "proposalNewAgent";
+    case "create_routine":
+      return "proposalNewRoutine";
+    default:
+      return null;
+  }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asRoutineSchedule(value: unknown): RoutineSchedule | null {
+  if (!isPlainRecord(value) || typeof value.kind !== "string") return null;
+  switch (value.kind) {
+    case "daily":
+      return typeof value.time === "string"
+        ? { kind: "daily", time: value.time }
+        : null;
+    case "weekly":
+      return typeof value.time === "string" && Array.isArray(value.days)
+        ? {
+            kind: "weekly",
+            time: value.time,
+            days: value.days.filter(
+              (day): day is number => typeof day === "number",
+            ),
+          }
+        : null;
+    case "hourly":
+      return typeof value.every === "number"
+        ? ({ kind: "hourly", every: value.every } as RoutineSchedule)
+        : null;
+    case "cron":
+      return typeof value.cron === "string"
+        ? { kind: "cron", cron: value.cron }
+        : null;
+    default:
+      return null;
+  }
+}
+
+function asRoutineTrigger(value: unknown): RoutineTrigger | null {
+  if (!isPlainRecord(value)) return null;
+  if (
+    typeof value.provider !== "string" ||
+    typeof value.source !== "string" ||
+    typeof value.trigger !== "string"
+  ) {
+    return null;
+  }
+  return {
+    provider: value.provider,
+    source: value.source,
+    trigger: value.trigger,
+    accountId: typeof value.accountId === "string" ? value.accountId : null,
+    config: isPlainRecord(value.config) ? value.config : undefined,
+    mode: value.mode === "webhook" || value.mode === "poll" ? value.mode : null,
+    pollingIntervalMinutes:
+      typeof value.pollingIntervalMinutes === "number"
+        ? value.pollingIntervalMinutes
+        : null,
+  };
+}
+
+function formatProposalTrigger(trigger: RoutineTrigger): string {
+  const parts = [triggerTargetLabel(trigger)];
+  const mode = triggerModeLabel(trigger.mode, trigger.pollingIntervalMinutes);
+  if (mode) parts.push(mode);
+  if (trigger.accountId) parts.push(trigger.accountId);
+  const configSummary = formatTriggerConfigSummary(trigger.config);
+  if (configSummary) parts.push(configSummary);
+  return parts.join(" · ");
+}
+
+/**
+ * Extracts structured, human-readable fields for a Captain proposal (`create_group`,
+ * `create_agent`, `create_routine`), resolving agent IDs and formatting schedules/triggers.
+ * Falls back to filtered payload rows for unknown operation kinds.
+ */
+export function extractProposalFields(
+  op: CaptainOperationView,
+  resolveAgentName: (id: string) => string | undefined,
+): ProposalFieldRow[] {
+  const payload = op.payload;
+  const str = (key: string) =>
+    typeof payload[key] === "string" ? (payload[key] as string).trim() : "";
+  const names = (ids: unknown) =>
+    Array.isArray(ids)
+      ? ids
+          .map((id) => resolveAgentName(String(id)) ?? String(id))
+          .filter(Boolean)
+          .join(", ")
+      : "";
+
+  const pushKnown = (
+    rows: ProposalFieldRow[],
+    key: ProposalFieldKey,
+    value: string,
+    mono?: boolean,
+  ) => {
+    if (value.trim()) rows.push({ key, value: value.trim(), mono });
+  };
+
+  const rows: ProposalFieldRow[] = [];
+  switch (op.kind) {
+    case "create_group":
+      pushKnown(
+        rows,
+        "proposalDirectory",
+        str("path") || str("projectName"),
+        true,
+      );
+      pushKnown(rows, "proposalMembers", names(payload.memberIds));
+      pushKnown(
+        rows,
+        "proposalSteward",
+        payload.stewardId ? names([payload.stewardId]) : "",
+      );
+      return rows;
+    case "create_agent": {
+      pushKnown(rows, "proposalPurpose", str("purpose"));
+      const runtime = str("runtime");
+      if (!runtime || runtime === "eta") {
+        pushKnown(rows, "proposalPersona", str("persona"));
+      }
+      pushKnown(rows, "proposalModel", str("model"), true);
+      pushKnown(rows, "proposalRuntime", runtime, true);
+      return rows;
+    }
+    case "create_routine": {
+      const schedule = asRoutineSchedule(payload.schedule);
+      const trigger = asRoutineTrigger(payload.trigger);
+      const timezone = str("timezone");
+      const scheduleValue = schedule
+        ? timezone
+          ? scheduleFor(schedule, timezone)
+          : scheduleLabel(schedule)
+        : "";
+      const triggerValue = trigger ? formatProposalTrigger(trigger) : "";
+      const whenText =
+        str("scheduleText") ||
+        [scheduleValue, triggerValue].filter(Boolean).join(" + ");
+      pushKnown(rows, "proposalWhen", whenText);
+      if (scheduleValue && scheduleValue !== whenText) {
+        pushKnown(rows, "proposalSchedule", scheduleValue);
+      }
+      if (triggerValue && triggerValue !== whenText) {
+        pushKnown(rows, "proposalTrigger", triggerValue);
+      }
+      pushKnown(rows, "proposalTimezone", timezone, true);
+      pushKnown(rows, "proposalBrief", str("brief"));
+      return rows;
+    }
+    default: {
+      for (const [k, v] of Object.entries(payload)) {
+        if (
+          v === null ||
+          v === undefined ||
+          k === "originConversationId" ||
+          k === "messageId" ||
+          k === "description" ||
+          k === "reason" ||
+          k === "name" ||
+          k === "title"
+        ) {
+          continue;
+        }
+        const val = Array.isArray(v)
+          ? v.join(", ")
+          : typeof v === "object"
+            ? JSON.stringify(v)
+            : String(v);
+        if (!val.trim()) continue;
+        rows.push({
+          key: null,
+          rawKey: k,
+          value: val,
+          mono: k === "path" || k === "dir" || k === "projectPath",
+        });
+      }
+      return rows.slice(0, 6);
+    }
+  }
+}
+
+/** Whether moving a task requires user confirmation before proceeding. */
+export function taskMoveNeedsConfirm(answer: TaskMoveAnswer): boolean {
+  return answer.ambiguous || answer.stopsRuns;
+}
+
+/** Pure choice descriptor for ambiguous task status moves. */
+export interface TaskMoveOption {
+  key: "start" | "only" | "keep" | "stop";
+  continuesRun?: boolean;
+  choices: TaskRunChoices;
+}
+
+/** Computes selectable options from a host `tasks.moveAnswer` response. */
+export function taskMoveOptions(answer: TaskMoveAnswer): TaskMoveOption[] {
+  const { choices, causes } = answer;
+  if (choices.includes("start")) {
+    return [
+      {
+        key: "start",
+        continuesRun: causes.includes("run_would_continue"),
+        choices: { start: true },
+      },
+      { key: "only", choices: {} },
+    ];
+  }
+  if (choices.includes("stopRun")) {
+    return [
+      { key: "keep", choices: {} },
+      { key: "stop", choices: { stopRun: true } },
+    ];
+  }
+  return [];
 }
