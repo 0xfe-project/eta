@@ -29,6 +29,7 @@ import {
   RunLine,
   TitleInPlace,
 } from "./task-overview";
+import { taskScrollTracking } from "./task-scroll";
 import { TaskUsageSection } from "./usage-section";
 import { TaskWatchPanel } from "./watch-panel";
 
@@ -54,10 +55,12 @@ export function TabletOverview(props: {
   const item = () => props.item;
   const parent = () => !!item().children?.length;
   const creator = () => actorLabel(item().createdBy, host.agent);
+  const track = taskScrollTracking(() => item().id);
   return (
     <View style={grow}>
-      <SmoothScroll style={grow} scrollbar={false}>
+      <SmoothScroll {...track.scroll} style={grow} scrollbar={false}>
         <View
+          {...track.content}
           style={{
             paddingHorizontal: space[20],
             paddingTop: space[16],
