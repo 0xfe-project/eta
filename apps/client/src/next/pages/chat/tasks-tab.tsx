@@ -4,15 +4,29 @@ import type {
   BoardTaskView,
   TaskActivityView,
 } from "@eta/client-contracts";
+import type { TaskPanelSort } from "../../../shared/panel-sort";
+import type { TreeRow } from "../../../shared/panel-tree";
 import { signal, View } from "nsh";
 import { Input } from "nsh/base";
-import { useText } from "../../../i18n";
+import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
 import {
   taskExecutorId,
   taskRunBadge,
   taskStatusLabel,
 } from "../../../shared/chat-helpers";
+import { setTaskPanelSort, taskPanelSort } from "../../../shared/panel-sort";
+import {
+  isTaskClosed,
+  latestChange,
+  needingYou,
+  setParentOpen,
+  sortTaskRoots,
+  taskPanelFolded,
+  taskPanelSections,
+  taskRoots,
+  treeRows,
+} from "../../../shared/panel-tree";
 import {
   colors,
   focusRing,
@@ -24,26 +38,21 @@ import {
 } from "../../../shared/theme";
 import {
   control,
+  layer,
   nextShadow,
   opacity,
   radius,
   space,
   weight,
 } from "../../../shared/tokens";
-import {
-  KubaiIcon,
-  NextText,
-  SegControl,
-  TaskGlyph,
-  WinkfoldAvatar,
-} from "../../ui";
-
-type TaskFilter = "active" | "in_progress" | "in_review" | "blocked";
+import { KubaiIcon, NextText, TaskGlyph, WinkfoldAvatar } from "../../ui";
 
 const rowAvatarSize = 16;
 // design-value: concept v73 .rs-row-2 line 2 indents 20px to align under title after 14px TaskGlyph + 6px gap
 const rowIndent = 20;
 const replyFontSize = 12;
+const sortMenuMinWidth = 160;
+const chevronButtonSize = 18;
 
 const statusOrder: readonly BoardTaskStatus[] = [
   "todo",
@@ -53,11 +62,7 @@ const statusOrder: readonly BoardTaskStatus[] = [
   "done",
 ];
 
-function DockedTaskDetail(props: {
-  taskId: string;
-  onBack: () => void;
-  onOpenFull: (taskId: string) => void;
-}) {
+function DockedTaskDetail(props: { taskId: string; onBack: () => void }) {
   const host = useHost();
   const c = colors();
   const fonts = Fonts();
@@ -169,32 +174,9 @@ function DockedTaskDetail(props: {
                 </NextText>
               </View>
 
-              <View style={{ ...row, gap: space[8] }}>
-                <NextText variant="caption" tone="muted" mono>
-                  {`#${item().number}`}
-                </NextText>
-                <View
-                  testID="next-docked-task-open"
-                  role="button"
-                  accessibilityLabel={text("nextOpen")}
-                  onPress={() => props.onOpenFull(item().id)}
-                  hoverStyle={{ backgroundColor: c().selected }}
-                  focusVisibleStyle={focusRing(c())}
-                  style={{
-                    ...row,
-                    gap: space[4],
-                    paddingVertical: space[2],
-                    paddingHorizontal: space[8],
-                    borderRadius: radius.md,
-                    cursor: "pointer",
-                  }}
-                >
-                  <NextText variant="caption" tone="ink" weight={weight.medium}>
-                    {text("nextOpen")}
-                  </NextText>
-                  <KubaiIcon name="external" sm />
-                </View>
-              </View>
+              <NextText variant="caption" tone="muted" mono>
+                {`#${item().number}`}
+              </NextText>
             </View>
 
             <View
@@ -588,38 +570,198 @@ function DockedTaskDetail(props: {
   );
 }
 
+function TaskTreeRow(props: {
+  entry: TreeRow;
+  allTasks: BoardTaskView[];
+  timeFirst?: boolean;
+  muted?: boolean;
+  onSelectTask: (taskId: string) => void;
+}) {
+  const host = useHost();
+  const c = colors();
+  const text = useText();
+  const t = () => props.entry.task;
+  const badge = () => taskRunBadge(t());
+  const execId = () => taskExecutorId(t());
+  const assigneeName = () =>
+    execId()
+      ? (host.agent(execId())?.name ?? execId()!)
+      : text("nextUnassigned");
+  const subText = () =>
+    t().subtasks?.total ? `${t().subtasks!.done}/${t().subtasks!.total}` : "";
+  const changedAt = () => latestChange(t(), props.allTasks);
+  const needingCount = () =>
+    props.entry.parent && !props.entry.open
+      ? needingYou(t(), props.allTasks)
+      : 0;
+  const isChild = () => props.entry.depth > 0;
+
+  return (
+    <View
+      testID={`next-task-row-${t().id}`}
+      role="button"
+      accessibilityLabel={`#${t().number} ${t().title}`}
+      onPress={() => props.onSelectTask(t().id)}
+      hoverStyle={{ backgroundColor: c().selectedSoft }}
+      focusVisibleStyle={focusRing(c(), "inset")}
+      style={{
+        paddingVertical: isChild() ? space[4] : space[8],
+        paddingLeft: space[8] + props.entry.depth * space[16],
+        paddingRight: space[8],
+        borderRadius: radius.md,
+        gap: space[2],
+        opacity: props.muted ? opacity.muted : 1,
+        cursor: "pointer",
+      }}
+    >
+      <View style={{ ...row, gap: space[4] }}>
+        <If when={props.entry.parent}>
+          <View
+            testID={`next-task-toggle-${t().id}`}
+            role="button"
+            accessibilityLabel={uiText(
+              props.entry.open ? "subtasksHide" : "subtasksShow",
+              { title: t().title },
+            )}
+            accessibilityState={{ expanded: props.entry.open }}
+            onPress={() => setParentOpen(t().id, !props.entry.open)}
+            hoverStyle={{ backgroundColor: c().selected }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              width: chevronButtonSize,
+              height: chevronButtonSize,
+              borderRadius: radius.sm,
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0,
+              cursor: "pointer",
+            }}
+          >
+            <KubaiIcon name={props.entry.open ? "down" : "right"} sm />
+          </View>
+        </If>
+        <TaskGlyph status={t().status} />
+        <NextText variant="caption" tone="faint" mono>
+          {`#${t().number}`}
+        </NextText>
+        <NextText
+          variant={isChild() ? "caption" : "small"}
+          weight={isChild() ? weight.regular : weight.medium}
+          lines={1}
+          style={{ flex: 1 }}
+        >
+          {t().title}
+        </NextText>
+        <If when={execId()}>
+          {(aid) => (
+            <WinkfoldAvatar seed={aid()} size={rowAvatarSize} shape="circle" />
+          )}
+        </If>
+      </View>
+
+      <View
+        style={{
+          ...row,
+          gap: space[8],
+          paddingLeft:
+            rowIndent + (props.entry.parent ? chevronButtonSize + space[4] : 0),
+        }}
+      >
+        <If when={props.timeFirst}>
+          <NextText variant="caption" tone="mutedInk">
+            {relativeTime(changedAt())}
+          </NextText>
+          <NextText variant="caption" tone="faint">
+            ·
+          </NextText>
+        </If>
+        <If
+          when={badge()}
+          else={
+            <NextText variant="caption" tone="muted">
+              {assigneeName()}
+            </NextText>
+          }
+        >
+          {(b) => (
+            <View
+              style={{
+                paddingHorizontal: space[4],
+                borderRadius: radius.sm,
+                backgroundColor: b().live ? c().greenFill : c().warningFill,
+              }}
+            >
+              <NextText
+                variant="caption"
+                tone={b().live ? "green" : "warningInk"}
+                mono
+              >
+                {b().label}
+              </NextText>
+            </View>
+          )}
+        </If>
+        <If when={needingCount() > 0}>
+          <NextText variant="caption" tone="warningInk">
+            {uiText("subtasksNeedYou", { count: needingCount() })}
+          </NextText>
+        </If>
+        <If when={subText()}>
+          {(st) => (
+            <NextText variant="caption" tone="faint" mono>
+              {st()}
+            </NextText>
+          )}
+        </If>
+        <If when={!props.timeFirst}>
+          <NextText
+            variant="caption"
+            tone="faint"
+            style={{ marginLeft: "auto" }}
+          >
+            {relativeTime(changedAt())}
+          </NextText>
+        </If>
+      </View>
+    </View>
+  );
+}
+
 /**
- * Right-sidebar Tasks tab + Docked Detail matching concept v73:
- * - Status filter SegControl + `+` button
- * - Borderless flat 2-line rows (`TaskGlyph + #number title + avatar`, `run/assignee + subtasks + time`)
- * - Collapsed `已完成` section
- * - Docked detail with collapsed `详情 ▸`, timeline, inline reply box, and crisp `打开` jump button
+ * Right-sidebar Tasks tab + Docked Detail:
+ * - 2-mode sort menu (`needs` [default] / `updated`) + `+ New` button
+ * - Borderless flat tonal rows with parent/subtask tree folding
+ * - Collapsed `Completed` & `Cancelled` sections
+ * - Docked detail with collapsed `Details ▸`, timeline, and inline reply box
  */
 export function NextTasksTab(props: {
   tasks: BoardTaskView[];
   dockedTaskId: string;
   onSelectTask: (taskId: string) => void;
-  onOpenFullTask: (taskId: string) => void;
   onCreateTask: () => void;
 }) {
   const host = useHost();
   const c = colors();
   const text = useText();
-  const filter = signal<TaskFilter>("active");
-  const showDone = signal(false);
+  const sortOpen = signal(false);
+  const openFolded = signal<BoardTaskStatus[]>([]);
+
+  const shadowSet = () =>
+    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+
+  const sortLabel = (sort: TaskPanelSort) =>
+    sort === "needs" ? uiText("tasksSortNeedsYou") : uiText("tasksSortUpdated");
 
   const visibleTasks = () => props.tasks.filter((t) => !t.archivedAt);
-
-  const activeTasks = () => {
-    const f = filter();
-    return visibleTasks().filter((t) => {
-      if (f === "active")
-        return t.status !== "done" && t.status !== "cancelled";
-      return t.status === f;
-    });
-  };
-
-  const doneTasks = () => visibleTasks().filter((t) => t.status === "done");
+  const allTasks = () => (host.tasks().length ? host.tasks() : props.tasks);
+  const tree = () => taskRoots(visibleTasks(), allTasks());
+  const roots = () => sortTaskRoots(tree().roots, allTasks());
+  const openUpdatedRows = () =>
+    treeRows(
+      roots().filter((t) => !isTaskClosed(t)),
+      tree().revealed,
+      allTasks(),
+    );
 
   return (
     <View testID="next-tab-tasks" style={{ gap: space[8] }}>
@@ -633,19 +775,40 @@ export function NextTasksTab(props: {
                 justifyContent: "space-between",
                 gap: space[8],
                 paddingHorizontal: space[2],
+                position: "relative",
+                zIndex: layer.modal,
               }}
             >
-              <SegControl<TaskFilter>
-                testID="next-tasks-filter"
-                value={filter()}
-                options={[
-                  { value: "active", label: text("nextActive") },
-                  { value: "in_progress", label: text("nextInProgress") },
-                  { value: "in_review", label: text("nextReviewShort") },
-                  { value: "blocked", label: text("nextBlocked") },
-                ]}
-                onChange={filter.set}
-              />
+              <View
+                testID="next-tasks-sort-btn"
+                role="button"
+                accessibilityLabel={uiText("tasksSortBy")}
+                accessibilityState={{ expanded: sortOpen() }}
+                onPress={() => sortOpen.set(!sortOpen())}
+                hoverStyle={{ backgroundColor: c().selected }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  gap: space[4],
+                  height: control.sm,
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.md,
+                  cursor: "pointer",
+                  minWidth: 0,
+                }}
+              >
+                <KubaiIcon name="sliders" sm />
+                <NextText
+                  variant="caption"
+                  tone="ink"
+                  weight={weight.medium}
+                  lines={1}
+                >
+                  {sortLabel(taskPanelSort())}
+                </NextText>
+                <KubaiIcon name="down" sm />
+              </View>
+
               <View
                 testID="next-tasks-new-btn"
                 role="button"
@@ -654,208 +817,216 @@ export function NextTasksTab(props: {
                 hoverStyle={{ backgroundColor: c().selected }}
                 focusVisibleStyle={focusRing(c())}
                 style={{
-                  width: control.sm,
+                  ...row,
+                  gap: space[4],
                   height: control.sm,
+                  paddingHorizontal: space[8],
                   borderRadius: radius.md,
-                  alignItems: "center",
-                  justifyContent: "center",
                   cursor: "pointer",
                   flexShrink: 0,
                 }}
               >
                 <KubaiIcon name="plus" sm />
+                <NextText variant="caption" tone="ink" weight={weight.medium}>
+                  {text("nextNew")}
+                </NextText>
               </View>
-            </View>
 
-            <View style={{ gap: space[1] }}>
-              <If
-                when={activeTasks().length > 0}
-                else={
-                  <View
-                    style={{ paddingVertical: space[24], alignItems: "center" }}
-                  >
-                    <NextText variant="caption" tone="muted">
-                      {text("nextNoTasks")}
-                    </NextText>
-                  </View>
-                }
-              >
-                <Each of={activeTasks()} key={(t) => t.id}>
-                  {(t) => {
-                    const badge = () => taskRunBadge(t());
-                    const execId = () => taskExecutorId(t());
-                    const assigneeName = () =>
-                      execId()
-                        ? (host.agent(execId())?.name ?? execId()!)
-                        : text("nextUnassigned");
-                    const subText = () =>
-                      t().subtasks?.total
-                        ? `${t().subtasks!.done}/${t().subtasks!.total}`
-                        : "";
-                    return (
-                      <View
-                        testID={`next-task-row-${t().id}`}
-                        role="button"
-                        accessibilityLabel={`#${t().number} ${t().title}`}
-                        onPress={() => props.onSelectTask(t().id)}
-                        hoverStyle={{ backgroundColor: c().selectedSoft }}
-                        focusVisibleStyle={focusRing(c(), "inset")}
-                        style={{
-                          paddingVertical: space[8],
-                          paddingHorizontal: space[8],
-                          borderRadius: radius.md,
-                          gap: space[2],
-                          cursor: "pointer",
-                        }}
-                      >
-                        <View style={{ ...row, gap: space[8] }}>
-                          <TaskGlyph status={t().status} />
-                          <NextText variant="caption" tone="faint" mono>
-                            {`#${t().number}`}
-                          </NextText>
-                          <NextText
-                            variant="small"
-                            weight={weight.medium}
-                            lines={1}
-                            style={{ flex: 1 }}
-                          >
-                            {t().title}
-                          </NextText>
-                          <If when={execId()}>
-                            {(aid) => (
-                              <WinkfoldAvatar
-                                seed={aid()}
-                                size={rowAvatarSize}
-                                shape="circle"
-                              />
-                            )}
-                          </If>
-                        </View>
-
+              <If when={sortOpen()}>
+                <View
+                  testID="next-tasks-sort-menu"
+                  style={{
+                    position: "absolute",
+                    top: control.sm + space[4],
+                    left: space[2],
+                    minWidth: sortMenuMinWidth,
+                    padding: space[4],
+                    borderRadius: radius.lg,
+                    backgroundColor: c().canvas,
+                    boxShadow: [...shadowSet().float],
+                    gap: space[2],
+                    zIndex: layer.modal,
+                  }}
+                >
+                  <Each of={["needs", "updated"] as const}>
+                    {(opt) => {
+                      const active = () => taskPanelSort() === opt();
+                      return (
                         <View
+                          testID={`next-tasks-sort-${opt()}`}
+                          role="button"
+                          accessibilityLabel={sortLabel(opt())}
+                          accessibilityState={{ selected: active() }}
+                          onPress={() => {
+                            setTaskPanelSort(opt());
+                            sortOpen.set(false);
+                          }}
+                          hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          focusVisibleStyle={focusRing(c())}
                           style={{
                             ...row,
+                            justifyContent: "space-between",
                             gap: space[8],
-                            paddingLeft: rowIndent,
+                            height: control.md,
+                            paddingHorizontal: space[8],
+                            borderRadius: radius.md,
+                            backgroundColor: active()
+                              ? c().selected
+                              : "transparent",
+                            cursor: "pointer",
                           }}
                         >
-                          <If
-                            when={badge()}
-                            else={
-                              <NextText variant="caption" tone="muted">
-                                {assigneeName()}
-                              </NextText>
-                            }
-                          >
-                            {(b) => (
-                              <View
-                                style={{
-                                  paddingHorizontal: space[4],
-                                  borderRadius: radius.sm,
-                                  backgroundColor: b().live
-                                    ? c().greenFill
-                                    : c().warningFill,
-                                }}
-                              >
-                                <NextText
-                                  variant="caption"
-                                  tone={b().live ? "green" : "warningInk"}
-                                  mono
-                                >
-                                  {b().label}
-                                </NextText>
-                              </View>
-                            )}
-                          </If>
-                          <If when={subText()}>
-                            {(st) => (
-                              <NextText variant="caption" tone="faint" mono>
-                                {st()}
-                              </NextText>
-                            )}
-                          </If>
                           <NextText
                             variant="caption"
-                            tone="faint"
-                            style={{ marginLeft: "auto" }}
+                            tone={active() ? "ink" : "mutedInk"}
+                            weight={active() ? weight.strong : weight.medium}
                           >
-                            {relativeTime(t().updatedAt)}
+                            {sortLabel(opt())}
                           </NextText>
+                          <If when={active()}>
+                            <KubaiIcon name="check" sm />
+                          </If>
                         </View>
-                      </View>
-                    );
-                  }}
-                </Each>
+                      );
+                    }}
+                  </Each>
+                </View>
               </If>
             </View>
 
-            <If when={filter() === "active" && doneTasks().length > 0}>
-              <View style={{ gap: space[2] }}>
+            <If
+              when={visibleTasks().length > 0}
+              else={
                 <View
-                  testID="next-tasks-done-toggle"
-                  role="button"
-                  accessibilityState={{ expanded: showDone() }}
-                  onPress={() => showDone.set(!showDone())}
-                  hoverStyle={{ backgroundColor: c().selectedSoft }}
-                  focusVisibleStyle={focusRing(c(), "inset")}
-                  style={{
-                    ...row,
-                    justifyContent: "space-between",
-                    paddingTop: space[8],
-                    paddingHorizontal: space[8],
-                    paddingBottom: space[2],
-                    borderRadius: radius.md,
-                    cursor: "pointer",
-                  }}
+                  style={{ paddingVertical: space[24], alignItems: "center" }}
                 >
-                  <NextText
-                    variant="caption"
-                    tone="muted"
-                    weight={weight.medium}
-                  >
-                    {`${text("nextDone")} (${doneTasks().length})`}
-                  </NextText>
                   <NextText variant="caption" tone="muted">
-                    {showDone() ? "▾" : "▸"}
+                    {text("nextNoTasks")}
                   </NextText>
                 </View>
+              }
+            >
+              <If when={taskPanelSort() === "updated"}>
+                <View style={{ gap: space[1] }}>
+                  <Each of={openUpdatedRows()} key={(entry) => entry.task.id}>
+                    {(entry) => (
+                      <TaskTreeRow
+                        entry={entry()}
+                        allTasks={allTasks()}
+                        timeFirst
+                        onSelectTask={props.onSelectTask}
+                      />
+                    )}
+                  </Each>
+                </View>
+              </If>
 
-                <If when={showDone()}>
-                  <View style={{ gap: space[1] }}>
-                    <Each of={doneTasks()} key={(t) => t.id}>
-                      {(t) => (
+              <Each of={taskPanelSort() === "needs" ? taskPanelSections : []}>
+                {(section) => {
+                  const sectionItems = () =>
+                    roots().filter((t) =>
+                      (section()[1] as readonly BoardTaskStatus[]).includes(
+                        t.status,
+                      ),
+                    );
+                  const rows = () =>
+                    treeRows(sectionItems(), tree().revealed, allTasks());
+                  return (
+                    <If when={sectionItems().length > 0}>
+                      <View style={{ gap: space[1] }}>
+                        <NextText
+                          variant="caption"
+                          tone="muted"
+                          weight={weight.medium}
+                          style={{
+                            paddingTop: space[4],
+                            paddingHorizontal: space[8],
+                            paddingBottom: space[2],
+                          }}
+                        >
+                          {`${uiText(section()[0])} ${sectionItems().length}`}
+                        </NextText>
+                        <Each of={rows()} key={(entry) => entry.task.id}>
+                          {(entry) => (
+                            <TaskTreeRow
+                              entry={entry()}
+                              allTasks={allTasks()}
+                              onSelectTask={props.onSelectTask}
+                            />
+                          )}
+                        </Each>
+                      </View>
+                    </If>
+                  );
+                }}
+              </Each>
+
+              <Each of={taskPanelFolded}>
+                {(group) => {
+                  const items = () =>
+                    roots().filter((t) => t.status === group()[0]);
+                  const expanded = () => openFolded().includes(group()[0]);
+                  const rows = () =>
+                    expanded()
+                      ? treeRows(items(), tree().revealed, allTasks())
+                      : [];
+                  return (
+                    <If when={items().length > 0}>
+                      <View style={{ gap: space[2] }}>
                         <View
+                          testID={`next-tasks-${group()[0]}-toggle`}
                           role="button"
-                          onPress={() => props.onSelectTask(t().id)}
+                          accessibilityState={{ expanded: expanded() }}
+                          onPress={() =>
+                            openFolded.set(
+                              expanded()
+                                ? openFolded().filter((s) => s !== group()[0])
+                                : [...openFolded(), group()[0]],
+                            )
+                          }
                           hoverStyle={{ backgroundColor: c().selectedSoft }}
                           focusVisibleStyle={focusRing(c(), "inset")}
                           style={{
                             ...row,
-                            gap: space[8],
-                            paddingVertical: space[4],
+                            gap: space[4],
+                            paddingTop: space[8],
                             paddingHorizontal: space[8],
+                            paddingBottom: space[2],
                             borderRadius: radius.md,
-                            opacity: opacity.muted,
                             cursor: "pointer",
                           }}
                         >
-                          <TaskGlyph status={t().status} />
-                          <NextText variant="caption" tone="faint" mono>
-                            {`#${t().number}`}
-                          </NextText>
+                          <KubaiIcon name={expanded() ? "down" : "right"} sm />
+                          <TaskGlyph status={group()[0]} />
                           <NextText
                             variant="caption"
-                            lines={1}
-                            style={{ flex: 1 }}
+                            tone="muted"
+                            weight={weight.medium}
                           >
-                            {t().title}
+                            {uiText(group()[1], { count: items().length })}
                           </NextText>
                         </View>
-                      )}
-                    </Each>
-                  </View>
-                </If>
-              </View>
+
+                        <If when={expanded()}>
+                          <View style={{ gap: space[1] }}>
+                            <Each of={rows()} key={(entry) => entry.task.id}>
+                              {(entry) => (
+                                <TaskTreeRow
+                                  entry={entry()}
+                                  allTasks={allTasks()}
+                                  timeFirst={taskPanelSort() === "updated"}
+                                  muted
+                                  onSelectTask={props.onSelectTask}
+                                />
+                              )}
+                            </Each>
+                          </View>
+                        </If>
+                      </View>
+                    </If>
+                  );
+                }}
+              </Each>
             </If>
           </>
         }
@@ -864,7 +1035,6 @@ export function NextTasksTab(props: {
           <DockedTaskDetail
             taskId={id()}
             onBack={() => props.onSelectTask("")}
-            onOpenFull={props.onOpenFullTask}
           />
         )}
       </If>

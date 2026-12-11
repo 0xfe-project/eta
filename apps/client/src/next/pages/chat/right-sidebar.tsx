@@ -46,7 +46,6 @@ export function NextRightSidebar(props: {
   project?: ProjectView;
   dockedTaskId: string;
   onSelectTask: (taskId: string) => void;
-  onOpenFullTask: (taskId: string) => void;
   onCreateTask: () => void;
   onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
   onOpenCaptain: () => void;
@@ -143,7 +142,6 @@ export function NextRightSidebar(props: {
                 tasks={props.tasks}
                 dockedTaskId={props.dockedTaskId}
                 onSelectTask={props.onSelectTask}
-                onOpenFullTask={props.onOpenFullTask}
                 onCreateTask={props.onCreateTask}
               />
             </If>

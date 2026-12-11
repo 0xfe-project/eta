@@ -153,14 +153,7 @@ export function TaskStatus(props: { task: BoardTaskView }) {
   );
 }
 
-/** A parent's subtasks, oldest first, each as one coloured segment. */
-export function subtasksOf(tasks: BoardTaskView[], parent: BoardTaskView) {
-  return tasks
-    .filter(
-      (task) => task.parentId === parent.id && task.status !== "cancelled",
-    )
-    .sort((a, b) => a.number - b.number);
-}
+export { subtasksOf } from "../../shared/panel-tree";
 
 const segmentTones = {
   backlog: "border",

@@ -37,6 +37,12 @@ import {
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { useLoadState } from "../../services/load-status";
+import {
+  needingYou,
+  setParentOpen,
+  taskRoots,
+  treeRows,
+} from "../../shared/panel-tree";
 import { Badge } from "../../ui";
 import { statusName, TaskGlyph } from "../tasks/status";
 import { ArtifactBrowser } from "./artifacts/conversation-artifacts";
@@ -45,7 +51,6 @@ import { ConversationFiles } from "./files/conversation-files";
 import { memberStatus } from "./member-status";
 import { messageTime } from "./message-time";
 import { SubtaskProgress, SubtaskToggle } from "./panel-tasks";
-import { needingYou, setParentOpen, taskRoots, treeRows } from "./panel-tree";
 import { ViewAll } from "./section-heading";
 
 /**

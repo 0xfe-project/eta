@@ -223,7 +223,6 @@ function Fixture() {
           </View>
           <NextChatPage
             conversationId="conv-eta"
-            onNavigateTasks={() => {}}
             onNavigateCaptain={() => {}}
           />
         </View>
