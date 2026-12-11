@@ -87,7 +87,7 @@ export class SearchService {
     this.#reader = new SearchIndexReader(
       options.indexPath,
       options.main,
-      undefined,
+      options.clock === undefined ? undefined : () => this.#clock.now(),
       options.openIndex,
       () => this.#damaged(),
       () => this.#claimSuspect(),
