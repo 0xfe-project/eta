@@ -21,7 +21,11 @@ import {
   taskExecutorId,
   taskStatusLabel,
 } from "../../../shared/chat-helpers";
-import { activeReply, memberStatus } from "../../../shared/member-status";
+import {
+  activeReply,
+  filterRegularMembers,
+  memberStatus,
+} from "../../../shared/member-status";
 import { colors, focusRing, isDarkCanvas, row } from "../../../shared/theme";
 import {
   control,
@@ -1130,6 +1134,12 @@ export function NextMembersTab(props: {
   const inviting = signal(false);
   const removingAgentId = signal<string | undefined>(undefined);
 
+  const regularMembers = () =>
+    filterRegularMembers(props.members, {
+      captainAgentId: host.captain()?.id,
+      agents: host.agents(),
+    });
+  const captainWorking = () => host.captain()?.status === "working";
   const captainConv = () => host.captainConversation();
   const captainLastReply = () => {
     const at = captainConv()?.lastMessageAt;
@@ -1159,10 +1169,10 @@ export function NextMembersTab(props: {
       >
         <NextText variant="caption" tone="muted">
           {uiText(
-            props.members.length === 1
+            regularMembers().length === 1
               ? "oneConversationMember"
               : "conversationMembers",
-            { count: props.members.length },
+            { count: regularMembers().length },
           )}
         </NextText>
         <If when={props.isGroup && !props.archived}>
@@ -1193,12 +1203,12 @@ export function NextMembersTab(props: {
         </If>
       </View>
 
-      <Each of={props.members} key={(m) => m.agentId}>
+      <Each of={regularMembers()} key={(m) => m.agentId}>
         {(mem) => (
           <MemberCard
             conversationId={props.conversationId}
             member={mem()}
-            memberCount={props.members.length}
+            memberCount={regularMembers().length}
             isGroup={props.isGroup}
             archived={props.archived}
             stewardId={props.stewardId}
@@ -1226,18 +1236,35 @@ export function NextMembersTab(props: {
             <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
               <View style={{ ...row, gap: space[4] }}>
                 <NextText variant="small" weight={weight.strong}>
-                  Captain
+                  {text("captain")}
                 </NextText>
                 <View
                   style={{
+                    ...row,
+                    gap: space[4],
                     paddingVertical: space[1],
                     paddingHorizontal: space[4],
                     borderRadius: radius.sm,
-                    backgroundColor: c().selected,
+                    backgroundColor: captainWorking()
+                      ? c().blueFill
+                      : c().selected,
                   }}
                 >
-                  <NextText variant="caption" tone="mutedInk">
-                    {text("idle")}
+                  <If when={captainWorking()}>
+                    <View
+                      style={{
+                        width: dotSize,
+                        height: dotSize,
+                        borderRadius: radius.pill,
+                        backgroundColor: c().blue,
+                      }}
+                    />
+                  </If>
+                  <NextText
+                    variant="caption"
+                    tone={captainWorking() ? "blue" : "mutedInk"}
+                  >
+                    {text(captainWorking() ? "working" : "idle")}
                   </NextText>
                 </View>
               </View>
@@ -1292,7 +1319,7 @@ export function NextMembersTab(props: {
             conversationId={props.conversationId}
             conversationName={props.conversationName}
             agentId={agentId()}
-            memberCount={props.members.length}
+            memberCount={regularMembers().length}
             onClose={() => removingAgentId.set(undefined)}
           />
         )}

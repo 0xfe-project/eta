@@ -1,15 +1,29 @@
+import type { AgentView, ArtifactView } from "@eta/client-contracts";
 import type { HostAddress } from "../services/host";
 import type { ChatWidth, Theme, UiVersion } from "../shared/appearance-types";
 import type { Flavor, PaletteId } from "../shared/palettes";
 import type { Page } from "../shared/routes";
 import type { SettingsSectionId } from "../shared/settings-sections";
 import type { Layout } from "../shared/theme";
-import { cleanup, effect, platform, signal, UrlScheme, View } from "nsh";
+import type { NextActionId } from "./navigation/search-palette";
+import {
+  cleanup,
+  effect,
+  keymap,
+  platform,
+  signal,
+  UrlScheme,
+  View,
+} from "nsh";
 import { useText } from "../i18n";
 import { follow, useHost } from "../services/host";
 import { link, workspaceLocation } from "../shared/routes";
+import { rememberPlace } from "../shared/search/recent";
 import { colors, focusRing, grow, isDarkCanvas, row } from "../shared/theme";
 import { nextShadow, radius, space, weight } from "../shared/tokens";
+import { NextClientUpdateNotice } from "./navigation/client-update-notice";
+import { NextReconnectingBanner } from "./navigation/reconnecting-banner";
+import { NextSearchPalette } from "./navigation/search-palette";
 import { NextSidebar } from "./navigation/sidebar";
 import { AutomationsPage } from "./pages/automations";
 import { NextChatPage } from "./pages/chat/chat-page";
@@ -19,7 +33,7 @@ import { PluginsPage } from "./pages/plugins";
 import { NextSettingsPage } from "./pages/settings";
 import { NextTasksPage } from "./pages/tasks/tasks-page";
 import { UsagePage } from "./pages/usage";
-import { KubaiIcon, NextText, SegControl } from "./ui";
+import { ArtifactPreviewModal, KubaiIcon, NextText, SegControl } from "./ui";
 
 export interface NextWorkspaceProps {
   layout: Layout;
@@ -49,7 +63,8 @@ export interface NextWorkspaceProps {
 /**
  * Desktop-only redesigned workspace shell (`src/next/`).
  * Shares the same host subscriptions, URL location, and appearance preferences
- * as legacy `Workspace`, hosting all 7 desktop pages with zero placeholder routes.
+ * as legacy `Workspace`, hosting all 7 desktop pages with global Cmd/Ctrl+K
+ * quick switcher, host switcher, reconnecting banner, and client update notice.
  */
 export function NextWorkspace(props: NextWorkspaceProps) {
   const host = useHost();
@@ -64,6 +79,15 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   const focusedTask = signal("");
   const collapsed = signal(false);
   const newGroup = signal(false);
+  const searching = signal(false);
+  const previewArtifact = signal<ArtifactView | undefined>(undefined);
+
+  // Global keyboard shortcuts: Cmd/Ctrl+K quick switcher, Cmd/Ctrl+B / Cmd/Ctrl+\ sidebar collapse.
+  keymap.bind("mod+k", () => searching.set(!searching()), { when: "always" });
+  keymap.bind("mod+b", () => collapsed.set(!collapsed()), {
+    when: "notEditing",
+  });
+  keymap.bind("mod+\\", () => collapsed.set(!collapsed()), { when: "always" });
 
   // Keep the same host subscriptions active so switching Legacy <-> Next preserves live state.
   follow(() => "agents");
@@ -112,6 +136,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   }
 
   function selectConversation(id: string) {
+    rememberPlace("group", id);
     dockedTask.set("");
     conversation.set(id);
     page.set("chat");
@@ -119,6 +144,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   }
 
   function openTaskInChat(conversationId: string | null, taskId: string) {
+    rememberPlace("task", taskId);
     if (conversationId) conversation.set(conversationId);
     dockedTask.set(taskId);
     page.set("chat");
@@ -126,9 +152,67 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   }
 
   function openTaskPage(taskId?: string) {
-    if (taskId) focusedTask.set(taskId);
+    if (taskId) {
+      rememberPlace("task", taskId);
+      focusedTask.set(taskId);
+    }
     page.set("tasks");
     link("tasks");
+  }
+
+  function openAgent(agent: AgentView) {
+    const group = host
+      .conversations()
+      .filter(
+        (item) =>
+          item.kind === "group" &&
+          !item.archived &&
+          item.participants.some((person) => person.agentId === agent.id),
+      )
+      .sort(
+        (a, b) =>
+          Math.max(b.lastMessageAt ?? 0, b.updatedAt) -
+          Math.max(a.lastMessageAt ?? 0, a.updatedAt),
+      )[0];
+    if (group) selectConversation(group.id);
+    else navigate("chat");
+  }
+
+  function runAction(id: NextActionId) {
+    switch (id) {
+      case "go-captain":
+        navigate("captain");
+        break;
+      case "go-pending":
+        navigate("pending");
+        break;
+      case "go-tasks":
+      case "new-task":
+        openTaskPage();
+        break;
+      case "go-routines":
+        navigate("routines");
+        break;
+      case "go-plugins":
+        navigate("plugins");
+        break;
+      case "go-usage":
+        navigate("usage");
+        break;
+      case "new-group":
+        navigate("chat");
+        break;
+      case "switch-host":
+        openSettings("hosts");
+        break;
+      case "settings":
+      case "appearance":
+        openSettings("appearance");
+        break;
+      case "machines":
+        openSettings("machines");
+        break;
+    }
   }
 
   const shadowSet = () =>
@@ -181,83 +265,124 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     <View
       testID="next-workspace"
       style={{
-        ...row,
         ...grow,
-        alignItems: "stretch",
         backgroundColor: c().canvas,
       }}
     >
-      <If when={page() !== "settings"}>
-        <NextSidebar
-          page={page()}
-          selectedConversation={conversation()}
-          collapsed={collapsed()}
-          onToggleCollapse={() => collapsed.set(!collapsed())}
-          onNavigate={navigate}
-          onSelectConversation={selectConversation}
-          onCreateGroup={() => newGroup.set(true)}
-          onHostMenu={props.onConnect}
+      <If when={host.disconnected()}>
+        <NextReconnectingBanner
+          onReconnect={() => host.reconnect()}
+          onConnect={props.onConnect}
         />
       </If>
 
-      <If when={page() === "chat" || page() === "captain"}>
-        <NextChatPage
-          conversationId={activeChatConversation()}
-          dockedTaskId={dockedTask()}
-          onDockedTaskChange={dockedTask.set}
-          onNavigateCaptain={() => navigate("captain")}
-          onNewConversation={() => newGroup.set(true)}
+      <View
+        style={{
+          ...row,
+          ...grow,
+          alignItems: "stretch",
+          minHeight: 0,
+        }}
+      >
+        <If when={page() !== "settings"}>
+          <NextSidebar
+            page={page()}
+            selectedConversation={conversation()}
+            collapsed={collapsed()}
+            onToggleCollapse={() => collapsed.set(!collapsed())}
+            onNavigate={navigate}
+            onSelectConversation={selectConversation}
+            onCreateGroup={() => newGroup.set(true)}
+            onSearch={() => searching.set(true)}
+            onSwitchHost={props.onSwitchHost}
+            onAddHost={props.onConnect}
+            onManageHosts={() => openSettings("hosts")}
+          />
+        </If>
+
+        <If when={page() === "chat" || page() === "captain"}>
+          <NextChatPage
+            conversationId={activeChatConversation()}
+            dockedTaskId={dockedTask()}
+            onDockedTaskChange={dockedTask.set}
+            onNavigateCaptain={() => navigate("captain")}
+            onNewConversation={() => newGroup.set(true)}
+          />
+        </If>
+        <If when={page() === "pending"}>
+          <NextInboxPage
+            onOpenTaskInChat={openTaskInChat}
+            onOpenConversation={selectConversation}
+            onOpenTaskPage={openTaskPage}
+            onOpenRoutines={() => navigate("routines")}
+          />
+        </If>
+        <If when={page() === "tasks"}>
+          <NextTasksPage
+            initialTaskId={focusedTask()}
+            onOpenTaskInChat={openTaskInChat}
+          />
+        </If>
+        <If when={page() === "routines"}>
+          <AutomationsPage headerTrailing={headerControls()} />
+        </If>
+        <If when={page() === "plugins"}>
+          <View style={{ ...grow, backgroundColor: c().canvas }}>
+            <PluginsPage onSettings={() => openSettings("plugins")} />
+          </View>
+        </If>
+        <If when={page() === "usage"}>
+          <View style={{ ...grow, backgroundColor: c().canvas }}>
+            <UsagePage onOpenModelServices={() => openSettings("models")} />
+          </View>
+        </If>
+        <If when={page() === "settings"}>
+          <NextSettingsPage
+            initialSection={settingsSection()}
+            theme={props.theme}
+            onTheme={props.onTheme}
+            paletteId={props.paletteId}
+            onPalette={props.onPalette}
+            flavor={props.flavor}
+            onFlavor={props.onFlavor}
+            chatWidth={props.chatWidth}
+            onChatWidth={props.onChatWidth}
+            chatRail={props.chatRail}
+            onChatRail={props.onChatRail}
+            onFonts={props.onFonts}
+            uiVersion={props.uiVersion}
+            onUiVersion={props.onUiVersion}
+            notifications={props.notifications}
+            onConnect={props.onConnect}
+            onSwitchHost={props.onSwitchHost}
+            onNavigatePlugins={() => navigate("plugins")}
+            onBack={() => navigate(previousPage())}
+          />
+        </If>
+      </View>
+
+      <NextClientUpdateNotice />
+
+      <If when={searching()}>
+        <NextSearchPalette
+          onClose={() => searching.set(false)}
+          onGroup={selectConversation}
+          onTask={openTaskPage}
+          onMessage={(conversationId) => selectConversation(conversationId)}
+          onAgent={openAgent}
+          onArtifact={previewArtifact.set}
+          onAction={runAction}
+          onCreateTask={() => openTaskPage()}
         />
       </If>
-      <If when={page() === "pending"}>
-        <NextInboxPage
-          onOpenTaskInChat={openTaskInChat}
-          onOpenConversation={selectConversation}
-          onOpenTaskPage={openTaskPage}
-          onOpenRoutines={() => navigate("routines")}
-        />
-      </If>
-      <If when={page() === "tasks"}>
-        <NextTasksPage
-          initialTaskId={focusedTask()}
-          onOpenTaskInChat={openTaskInChat}
-        />
-      </If>
-      <If when={page() === "routines"}>
-        <AutomationsPage headerTrailing={headerControls()} />
-      </If>
-      <If when={page() === "plugins"}>
-        <View style={{ ...grow, backgroundColor: c().canvas }}>
-          <PluginsPage onSettings={() => openSettings("plugins")} />
-        </View>
-      </If>
-      <If when={page() === "usage"}>
-        <View style={{ ...grow, backgroundColor: c().canvas }}>
-          <UsagePage onOpenModelServices={() => openSettings("models")} />
-        </View>
-      </If>
-      <If when={page() === "settings"}>
-        <NextSettingsPage
-          initialSection={settingsSection()}
-          theme={props.theme}
-          onTheme={props.onTheme}
-          paletteId={props.paletteId}
-          onPalette={props.onPalette}
-          flavor={props.flavor}
-          onFlavor={props.onFlavor}
-          chatWidth={props.chatWidth}
-          onChatWidth={props.onChatWidth}
-          chatRail={props.chatRail}
-          onChatRail={props.onChatRail}
-          onFonts={props.onFonts}
-          uiVersion={props.uiVersion}
-          onUiVersion={props.onUiVersion}
-          notifications={props.notifications}
-          onConnect={props.onConnect}
-          onSwitchHost={props.onSwitchHost}
-          onNavigatePlugins={() => navigate("plugins")}
-          onBack={() => navigate(previousPage())}
-        />
+
+      <If when={previewArtifact()}>
+        {(artifact) => (
+          <ArtifactPreviewModal
+            artifact={artifact()}
+            onClose={() => previewArtifact.set(undefined)}
+          />
+        )}
       </If>
       <If when={newGroup()}>
         <NextNewConversation
