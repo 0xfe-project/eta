@@ -22,7 +22,7 @@ export function createAppearancePreferences() {
   const chatRail = signal(false);
   const paletteId = signal<PaletteId>("default");
   const flavor = signal<Flavor>("mocha");
-  const uiVersion = signal<UiVersion>("next");
+  const uiVersion = signal<UiVersion>("legacy");
   void Storage.getItem(uiVersionKey)
     .then((stored) => {
       if (stored === "next" || stored === "legacy") uiVersion.set(stored);
