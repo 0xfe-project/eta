@@ -206,6 +206,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           dockedTaskId={dockedTask()}
           onDockedTaskChange={dockedTask.set}
           onNavigateCaptain={() => navigate("captain")}
+          onNewConversation={() => newGroup.set(true)}
         />
       </If>
       <If when={page() === "pending"}>

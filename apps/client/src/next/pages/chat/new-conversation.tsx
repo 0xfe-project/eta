@@ -6,6 +6,7 @@ import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { colors, focusRing, row } from "../../../shared/theme";
 import {
+  avatar,
   control,
   opacity,
   radius,
@@ -21,6 +22,7 @@ import {
 } from "../../ui";
 
 const modalWidth = 520;
+const dialogBodyMaxHeight = 420;
 
 /**
  * The Next UI's "new conversation" dialog: pick a project and one or more agents,
@@ -127,7 +129,7 @@ export function NextNewConversation(props: {
         </View>
       }
     >
-      <NextScroll style={{ maxHeight: 420 }} scrollbar={false}>
+      <NextScroll style={{ maxHeight: dialogBodyMaxHeight }} scrollbar={false}>
         <View style={{ gap: space[12] }}>
           <View style={{ gap: space[4] }}>
             <NextText
@@ -239,7 +241,7 @@ export function NextNewConversation(props: {
                     >
                       <WinkfoldAvatar
                         seed={agent().id}
-                        size={16}
+                        size={avatar.sm}
                         shape="circle"
                       />
                       <NextText

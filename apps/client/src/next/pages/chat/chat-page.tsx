@@ -15,6 +15,7 @@ import { follow, useHost } from "../../../services/host";
 import { FileScope } from "../../../services/local-files";
 import {
   colors,
+  focusRing,
   fontFamily,
   Fonts,
   grow,
@@ -24,12 +25,13 @@ import {
 } from "../../../shared/theme";
 import {
   control,
+  icon,
   nextShadow,
   radius,
   space,
   weight,
 } from "../../../shared/tokens";
-import { ArtifactPreviewModal, Modal, NextText } from "../../ui";
+import { ArtifactPreviewModal, KubaiIcon, Modal, NextText } from "../../ui";
 import { NextChatHeader } from "./chat-header";
 import { NextComposer } from "./composer";
 import { NextMessageStream } from "./message-stream";
@@ -186,6 +188,7 @@ export function NextChatPage(props: {
   dockedTaskId?: string;
   onDockedTaskChange?: (taskId: string) => void;
   onNavigateCaptain: () => void;
+  onNewConversation?: () => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -294,26 +297,78 @@ export function NextChatPage(props: {
             backgroundColor: c().canvas,
           }}
         >
-          <NextChatHeader
-            title={conversation()?.name ?? text("chat")}
-            projectPath={project()?.path}
-            machineName={machine()?.name}
-          />
-
-          <NextMessageStream
-            messages={messages()}
-            members={members()}
-            onOpenArtifact={(artifact, version) =>
-              previewArtifact.set({ artifact, version })
+          <If
+            when={props.conversationId}
+            else={
+              <View
+                testID="next-chat-empty"
+                style={{
+                  ...grow,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: space[8],
+                  padding: space[32],
+                }}
+              >
+                <KubaiIcon name="chat" size={icon.xl} tone="muted" />
+                <NextText variant="body" weight={weight.strong}>
+                  {text("nextNoConversationSelected")}
+                </NextText>
+                <NextText variant="small" tone="muted">
+                  {text("nextPickOrCreateConversation")}
+                </NextText>
+                <If when={props.onNewConversation}>
+                  <View
+                    testID="next-chat-empty-new-btn"
+                    role="button"
+                    accessibilityLabel={text("newConversation")}
+                    onPress={() => props.onNewConversation?.()}
+                    hoverStyle={{ backgroundColor: c().selected }}
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      ...row,
+                      gap: space[4],
+                      height: control.md,
+                      paddingHorizontal: space[12],
+                      borderRadius: radius.md,
+                      backgroundColor: c().button,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <KubaiIcon name="plus" sm tone="buttonInk" />
+                    <NextText
+                      variant="small"
+                      tone="buttonInk"
+                      weight={weight.strong}
+                    >
+                      {text("newConversation")}
+                    </NextText>
+                  </View>
+                </If>
+              </View>
             }
-            onOpenTask={openDockedTask}
-          />
+          >
+            <NextChatHeader
+              title={conversation()?.name ?? text("chat")}
+              projectPath={project()?.path}
+              machineName={machine()?.name}
+            />
 
-          <NextComposer
-            conversationId={props.conversationId}
-            members={members()}
-            disabled={!props.conversationId || info()?.archived}
-          />
+            <NextMessageStream
+              messages={messages()}
+              members={members()}
+              onOpenArtifact={(artifact, version) =>
+                previewArtifact.set({ artifact, version })
+              }
+              onOpenTask={openDockedTask}
+            />
+
+            <NextComposer
+              conversationId={props.conversationId}
+              members={members()}
+              disabled={!props.conversationId || info()?.archived}
+            />
+          </If>
         </View>
 
         <NextRightSidebar

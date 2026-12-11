@@ -172,6 +172,11 @@ const messages = {
   ],
   nextAgents: ["Agents", "智能体"],
   nextConversationName: ["Name (optional)", "名称（可选）"],
+  nextNoConversationSelected: ["No conversation selected", "未选择对话"],
+  nextPickOrCreateConversation: [
+    "Pick one from the sidebar, or start a new one",
+    "从左侧选一个对话，或新建一个",
+  ],
   nextUnknown: ["Unknown", "未知"],
   nextOpenInBrowser: ["Open in browser", "在浏览器中打开"],
   nextOpen: ["Open", "打开"],

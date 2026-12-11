@@ -30,6 +30,7 @@ import { KubaiIcon, NextText, WinkfoldAvatar } from "../../ui";
 
 // design-value: concept v73 .composer max-width is 780px, .recip-chip avatar is 16px
 const composerMaxWidth = 780;
+const attachmentLabelMaxWidth = 320;
 const recipientAvatarSize = 16;
 const textareaMinHeight = 24;
 const textareaMaxHeight = 96;
@@ -322,8 +323,8 @@ export function NextComposer(props: {
                       <NextText
                         variant="caption"
                         tone={state()?.state === "failed" ? "red" : "muted"}
-                        lines={1}
-                        style={{ maxWidth: 160 }}
+                        lines={2}
+                        style={{ maxWidth: attachmentLabelMaxWidth }}
                       >
                         {(() => {
                           const current = state();
