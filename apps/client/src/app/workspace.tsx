@@ -140,6 +140,7 @@ export function Workspace(props: {
   const desktopRail = () => props.layout === "desktop" && collapsed();
   const narrowChat = () => desktopRail() && props.chatWidth === "standard";
   const settings = signal<SettingsSection | undefined>(start.settings);
+  const settingsAgent = signal<string | undefined>(undefined);
   const conversationWidth = () =>
     props.chatWidth === "extra-narrow"
       ? 600
@@ -209,9 +210,10 @@ export function Workspace(props: {
     mobileOpen.set(shown);
   }
   const newGroup = signal(false);
-  /** Where the Plugins page should open (tab and/or specific plugin). */
+  /** Where the Plugins page should open (tab, specific plugin, or return path). */
   const pluginsIntent = signal<
-    { tab?: PluginsTab; plugin?: string } | undefined
+    | { tab?: PluginsTab; plugin?: string; returnToNewAgent?: boolean }
+    | undefined
   >(undefined);
   /** The template gallery, open on a template id ("" for none in particular). */
   const templateGallery = signal<string | undefined>(undefined);
@@ -421,14 +423,16 @@ export function Workspace(props: {
   }
   /** The section Settings goes back off the page under it with. */
   let leavingSettings: SettingsSection = "Agents";
-  function showSettings(section: SettingsSection = "Agents") {
+  function showSettings(section: SettingsSection = "Agents", agent?: string) {
     if (phone() && !settings()) void settingsPush.enter();
+    settingsAgent.set(agent);
     settings.set(section);
     link("settings");
   }
   /** Settings closes the way its own close does, off the page under it. */
   function closeSettings(section: SettingsSection) {
     leavingSettings = section;
+    settingsAgent.set(undefined);
     settings.set(undefined);
     if (phone() && page() === "chat" && !conversation()) {
       navigate("more");
@@ -442,9 +446,17 @@ export function Workspace(props: {
     const id = await openAgentChat(host, agent);
     if (id) open(id);
   }
-  function openPlugins(intent?: { tab?: PluginsTab; plugin?: string }) {
+  function openPlugins(intent?: {
+    tab?: PluginsTab;
+    plugin?: string;
+    returnToNewAgent?: boolean;
+  }) {
     navigate("plugins");
     pluginsIntent.set(intent);
+  }
+  function returnToNewAgent() {
+    pluginsIntent.set(undefined);
+    showSettings("Agents", "new");
   }
   let openingCaptain = false;
   /** Why Captain's conversation did not open: shown in its pane, with Retry. */
@@ -821,13 +833,18 @@ export function Workspace(props: {
               initialPlugin={pluginsIntent()?.plugin}
               onSettings={() => showSettings("Plugins")}
               onImportAgent={openPluginAgent}
+              onReturnToNewAgent={
+                pluginsIntent()?.returnToNewAgent ? returnToNewAgent : undefined
+              }
               onBack={
-                phone()
-                  ? () => {
-                      navigate("more");
-                      step("start");
-                    }
-                  : undefined
+                pluginsIntent()?.returnToNewAgent
+                  ? returnToNewAgent
+                  : phone()
+                    ? () => {
+                        navigate("more");
+                        step("start");
+                      }
+                    : undefined
               }
             />
           </If>
@@ -905,6 +922,7 @@ export function Workspace(props: {
             >
               <Settings
                 initial={section()}
+                initialAgent={settingsAgent()}
                 layout={props.layout}
                 theme={props.theme}
                 onTheme={props.onTheme}
@@ -932,9 +950,12 @@ export function Workspace(props: {
                   templateDraft.set(undefined);
                   templateGallery.set("");
                 }}
-                onOpenMarket={() => {
+                onOpenMarket={(context) => {
                   closeSettings(section());
-                  openPlugins({ tab: "Market" });
+                  openPlugins({
+                    tab: "Market",
+                    returnToNewAgent: context?.returnToNewAgent,
+                  });
                 }}
                 onOpenPlugins={(plugin) => {
                   closeSettings(section());

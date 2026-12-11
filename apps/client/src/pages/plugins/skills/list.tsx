@@ -50,6 +50,7 @@ export function Skills(props: {
   layout: Layout;
   tabs: () => JSX.Element;
   onBack?: () => void;
+  onReturnToNewAgent?: () => void;
   onSettings: () => void;
 }) {
   const host = useHost();
@@ -598,6 +599,14 @@ export function Skills(props: {
             <Header title={uiText("plugins")} layout={props.layout}>
               <If when={!showing()}>
                 <View style={{ ...row, gap: space[12] }}>
+                  <If when={props.onReturnToNewAgent}>
+                    <Button
+                      label={uiText("backToNewAgent")}
+                      icon="back"
+                      size={control.sm}
+                      onPress={() => props.onReturnToNewAgent?.()}
+                    />
+                  </If>
                   {deviceMenu(160)}
                   <PluginSettingsButton
                     layout={props.layout}

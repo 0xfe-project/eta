@@ -98,6 +98,7 @@ export function Market(props: {
   layout: Layout;
   tabs: () => JSX.Element;
   onBack?: () => void;
+  onReturnToNewAgent?: () => void;
   /** Opens Settings on the plugin sources and Composio API key. */
   onSettings: () => void;
   /** Opens an address in the browser; the system's by default. */
@@ -801,6 +802,14 @@ export function Market(props: {
         onBack={phone() ? props.onBack : undefined}
       >
         <View style={{ ...row, gap: space[12] }}>
+          <If when={!phone() && props.onReturnToNewAgent}>
+            <Button
+              label={uiText("backToNewAgent")}
+              icon="back"
+              size={control.sm}
+              onPress={() => props.onReturnToNewAgent?.()}
+            />
+          </If>
           {/* Like the refresh button beside it, small and ghost on every layout. */}
           <PluginSettingsButton layout="desktop" onPress={props.onSettings} />
           <Button

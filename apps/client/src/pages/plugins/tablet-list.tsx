@@ -25,6 +25,7 @@ export function PluginTablet(props: {
   items: PluginView[];
   current?: PluginView;
   tabs: JSX.Element;
+  onBack?: () => void;
   onSelect: (name: string) => void;
   onRefresh: () => Promise<void>;
   onSettings: () => void;
@@ -50,6 +51,7 @@ export function PluginTablet(props: {
           count={props.items.length}
           layout="tablet"
           background="canvas"
+          onBack={props.onBack}
         >
           <PluginSettingsButton layout="tablet" onPress={props.onSettings} />
           <Button

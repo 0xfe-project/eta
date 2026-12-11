@@ -72,6 +72,8 @@ export function Plugins(props: {
   initialTab?: PluginsTab;
   initialPlugin?: string;
   onImportAgent?: (pluginName: string, agent: PluginBundledAgentView) => void;
+  /** Return to the in-progress New Agent dialog when opened from it. */
+  onReturnToNewAgent?: () => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -373,6 +375,14 @@ export function Plugins(props: {
                 <If when={!phone() && tab() === "Plugins"}>
                   <Header title={uiText("plugins")} layout={props.layout}>
                     <View style={{ ...row, gap: space[12] }}>
+                      <If when={props.onReturnToNewAgent}>
+                        <Button
+                          label={uiText("backToNewAgent")}
+                          icon="back"
+                          size={control.sm}
+                          onPress={() => props.onReturnToNewAgent?.()}
+                        />
+                      </If>
                       <PluginSettingsButton
                         layout={props.layout}
                         onPress={props.onSettings}
@@ -407,6 +417,7 @@ export function Plugins(props: {
                         <Market
                           layout={props.layout}
                           onBack={props.onBack}
+                          onReturnToNewAgent={props.onReturnToNewAgent}
                           onSettings={props.onSettings}
                           open={props.open}
                           tabs={() => tabs(props.layout === "tablet")}
@@ -416,6 +427,7 @@ export function Plugins(props: {
                       <Skills
                         layout={props.layout}
                         onBack={props.onBack}
+                        onReturnToNewAgent={props.onReturnToNewAgent}
                         onSettings={props.onSettings}
                         tabs={() => tabs(props.layout === "tablet")}
                       />
@@ -473,6 +485,7 @@ export function Plugins(props: {
           items={list()}
           current={detail()}
           tabs={tabs(true)}
+          onBack={props.onReturnToNewAgent}
           onSelect={selected.set}
           onRefresh={refreshPlugins}
           onSettings={props.onSettings}
