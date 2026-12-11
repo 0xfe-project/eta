@@ -29,6 +29,12 @@ import {
   taskExecutorId,
   taskStatusLabel,
 } from "../../../shared/chat-helpers";
+import {
+  channelMarkOf,
+  filterTimelineMessages,
+  isSystemNotice,
+  systemNoticeText,
+} from "../../../shared/chat-timeline";
 import { activeReply } from "../../../shared/member-status";
 import { messageTime } from "../../../shared/message-time";
 import { openArtifactInBrowser } from "../../../shared/preview-url";
@@ -76,6 +82,8 @@ const userBubbleMaxWidth = "80%";
 const scrollPinThreshold = 64;
 // Height (px) of the live process scroll window, matching legacy ProcessWindow.
 const processWindowHeight = 176;
+// design-value: centered system notice max width matching legacy noticeWidth (560px)
+const noticeMaxWidth = 560;
 
 function attachedFiles(message: MessageView): AttachmentView[] {
   return Array.isArray(message.data?.attachments)
@@ -733,6 +741,49 @@ function AgentMessageRow(props: {
   );
 }
 
+function SystemNoticeRow(props: { message: MessageView }) {
+  const host = useHost();
+  const c = colors();
+  const notice = () =>
+    systemNoticeText(props.message, (id) => host.agent(id)?.name);
+
+  const rule = () => (
+    <View
+      style={{
+        flex: 1,
+        minWidth: space[16],
+        height: space[1],
+        backgroundColor: c().border,
+      }}
+    />
+  );
+
+  return (
+    <View
+      testID="next-system-notice"
+      style={{
+        ...row,
+        alignSelf: "stretch",
+        alignItems: "center",
+        gap: space[12],
+        paddingVertical: space[4],
+      }}
+    >
+      {rule()}
+      <View selectable style={{ flexShrink: 1, maxWidth: noticeMaxWidth }}>
+        <NextText
+          variant="caption"
+          tone="muted"
+          style={{ textAlign: "center" }}
+        >
+          {notice()}
+        </NextText>
+      </View>
+      {rule()}
+    </View>
+  );
+}
+
 /**
  * Desktop Chat message stream with centered 780px column, compact expandable process strip,
  * and equal-height horizontal attachment cards at message tail.
@@ -773,8 +824,10 @@ export function NextMessageStream(props: {
     }));
   };
 
+  const visibleMessages = () => filterTimelineMessages(props.messages);
+
   effect(() => {
-    const msgs = props.messages;
+    const msgs = visibleMessages();
     if (msgs.length === 0) {
       pinned = true;
       hasInitialScrolled = false;
@@ -881,7 +934,7 @@ export function NextMessageStream(props: {
       scrollEventThrottle={16}
       onLayout={(event) => {
         viewportHeight = event.bounds.size.height;
-        if (pinned && props.messages.length > 0 && contentInnerHeight > 0) {
+        if (pinned && visibleMessages().length > 0 && contentInnerHeight > 0) {
           scrollToBottom(false);
           hasInitialScrolled = true;
         }
@@ -901,7 +954,7 @@ export function NextMessageStream(props: {
       <View
         onLayout={(event) => {
           contentInnerHeight = event.bounds.size.height;
-          if (!pinned || props.messages.length === 0) return;
+          if (!pinned || visibleMessages().length === 0) return;
           scrollToBottom(hasInitialScrolled && animateFollow(reduceMotion()));
           if (viewportHeight > 0) {
             hasInitialScrolled = true;
@@ -915,7 +968,7 @@ export function NextMessageStream(props: {
         }}
       >
         <If
-          when={props.messages.length > 0}
+          when={visibleMessages().length > 0}
           else={
             <View style={{ paddingVertical: space[48], alignItems: "center" }}>
               <NextText variant="small" tone="muted">
@@ -924,51 +977,60 @@ export function NextMessageStream(props: {
             </View>
           }
         >
-          <Each of={props.messages} key={(m) => m.id}>
+          <Each of={visibleMessages()} key={(m) => m.id}>
             {(msg) => {
               const isUser = () => msg().author === "user";
+              const isNotice = () =>
+                !channelMarkOf(msg()) && isSystemNotice(msg());
               return (
                 <If
-                  when={isUser()}
+                  when={isNotice()}
                   else={
-                    <AgentMessageRow
-                      message={msg()}
-                      members={props.members ?? []}
-                      mentionRefs={mentionRefs()}
-                      attachments={resolveAttachments(msg())}
-                      onOpenArtifact={props.onOpenArtifact}
-                      onOpenTask={props.onOpenTask}
-                    />
+                    <If
+                      when={isUser()}
+                      else={
+                        <AgentMessageRow
+                          message={msg()}
+                          members={props.members ?? []}
+                          mentionRefs={mentionRefs()}
+                          attachments={resolveAttachments(msg())}
+                          onOpenArtifact={props.onOpenArtifact}
+                          onOpenTask={props.onOpenTask}
+                        />
+                      }
+                    >
+                      <View
+                        style={{
+                          ...row,
+                          justifyContent: "flex-end",
+                        }}
+                      >
+                        <View
+                          style={{
+                            backgroundColor: c().surface,
+                            paddingVertical: space[8],
+                            paddingHorizontal: space[12],
+                            borderRadius: radius.lg,
+                            maxWidth: userBubbleMaxWidth,
+                          }}
+                        >
+                          <NextMarkdown
+                            text={{
+                              text: msg().text ?? "",
+                              blocks: pasteBlocksOf(
+                                msg().data ?? {},
+                                msg().text ?? "",
+                              ),
+                              mentions: mentionRefs(),
+                              files: attachedFiles(msg()),
+                            }}
+                          />
+                        </View>
+                      </View>
+                    </If>
                   }
                 >
-                  <View
-                    style={{
-                      ...row,
-                      justifyContent: "flex-end",
-                    }}
-                  >
-                    <View
-                      style={{
-                        backgroundColor: c().surface,
-                        paddingVertical: space[8],
-                        paddingHorizontal: space[12],
-                        borderRadius: radius.lg,
-                        maxWidth: userBubbleMaxWidth,
-                      }}
-                    >
-                      <NextMarkdown
-                        text={{
-                          text: msg().text ?? "",
-                          blocks: pasteBlocksOf(
-                            msg().data ?? {},
-                            msg().text ?? "",
-                          ),
-                          mentions: mentionRefs(),
-                          files: attachedFiles(msg()),
-                        }}
-                      />
-                    </View>
-                  </View>
+                  <SystemNoticeRow message={msg()} />
                 </If>
               );
             }}

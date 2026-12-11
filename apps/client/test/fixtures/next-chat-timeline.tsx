@@ -1,0 +1,244 @@
+import type {
+  AgentView,
+  ConversationSummary,
+  MemberView,
+  MessageView,
+} from "@eta/client-contracts";
+import { mount, signal } from "nsh";
+import { NextChatPage } from "../../src/next/pages/chat/chat-page";
+import { createHost, Host } from "../../src/services/host";
+import { palette, Palette } from "../../src/shared/theme";
+
+const now = Date.now();
+
+function Fixture() {
+  const host = createHost();
+  const theme = signal<"light" | "dark">("light");
+
+  const conv: ConversationSummary = {
+    id: "conv-1",
+    projectId: "proj-1",
+    kind: "group",
+    name: "Design",
+    archived: false,
+    stewardId: "neon",
+    participants: [
+      {
+        agentId: "neon",
+        sessionId: "sess-neon",
+        lastSeq: 6,
+        status: "idle",
+      },
+    ],
+    lastSeq: 6,
+    readSeq: 6,
+    unread: 0,
+    preview: "Ready",
+    lastMessageAt: now,
+    createdAt: now - 60_000,
+    updatedAt: now,
+  };
+
+  const heldMessage: MessageView = {
+    id: "m-held",
+    conversationId: "conv-1",
+    seq: 5,
+    author: "user",
+    agentId: null,
+    kind: "message",
+    text: "HELD_USER_MESSAGE_SHOULD_NOT_SHOW",
+    thinking: "",
+    status: "done",
+    revision: 1,
+    mentions: ["neon"],
+    rootMessageId: null,
+    replyToId: null,
+    data: { held: true },
+    createdAt: now - 5_000,
+    updatedAt: now - 5_000,
+  };
+
+  const messages: MessageView[] = [
+    {
+      id: "m-created",
+      conversationId: "conv-1",
+      seq: 1,
+      author: "system",
+      agentId: null,
+      kind: "system",
+      text: "Created by Captain.",
+      thinking: "",
+      status: "done",
+      revision: 1,
+      mentions: [],
+      rootMessageId: null,
+      replyToId: null,
+      data: { event: "captain_created" },
+      createdAt: now - 50_000,
+      updatedAt: now - 50_000,
+    },
+    {
+      id: "m-steward",
+      conversationId: "conv-1",
+      seq: 2,
+      author: "system",
+      agentId: null,
+      kind: "system",
+      text: "Neon is now the steward.",
+      thinking: "",
+      status: "done",
+      revision: 1,
+      mentions: [],
+      rootMessageId: null,
+      replyToId: null,
+      data: { event: "steward", to: "neon" },
+      createdAt: now - 40_000,
+      updatedAt: now - 40_000,
+    },
+    {
+      id: "m-outcome",
+      conversationId: "conv-1",
+      seq: 3,
+      author: "system",
+      agentId: null,
+      kind: "message",
+      text: "HIDDEN_CAPTAIN_OUTCOME_CONTEXT",
+      thinking: "",
+      status: "done",
+      revision: 1,
+      mentions: [],
+      rootMessageId: null,
+      replyToId: null,
+      data: {
+        captainOutcome: {
+          operationId: "op-1",
+          kind: "create_group",
+          status: "confirmed",
+        },
+      },
+      createdAt: now - 30_000,
+      updatedAt: now - 30_000,
+    },
+    {
+      id: "m-user",
+      conversationId: "conv-1",
+      seq: 4,
+      author: "user",
+      agentId: null,
+      kind: "message",
+      text: "Hello Neon",
+      thinking: "",
+      status: "done",
+      revision: 1,
+      mentions: [],
+      rootMessageId: null,
+      replyToId: null,
+      data: {},
+      createdAt: now - 20_000,
+      updatedAt: now - 20_000,
+    },
+    heldMessage,
+    {
+      id: "m-held-reply",
+      conversationId: "conv-1",
+      seq: 6,
+      author: "agent",
+      agentId: "neon",
+      kind: "message",
+      text: "HELD_AGENT_REPLY_SHOULD_NOT_SHOW",
+      thinking: "",
+      status: "queued",
+      revision: 1,
+      mentions: [],
+      rootMessageId: "m-held",
+      replyToId: "m-held",
+      data: {},
+      createdAt: now - 4_000,
+      updatedAt: now - 4_000,
+    },
+    {
+      id: "m-agent",
+      conversationId: "conv-1",
+      seq: 7,
+      author: "agent",
+      agentId: "neon",
+      kind: "message",
+      text: "Hi! Ready to help.",
+      thinking: "",
+      status: "done",
+      revision: 1,
+      mentions: [],
+      rootMessageId: "m-user",
+      replyToId: "m-user",
+      data: {},
+      createdAt: now - 1_000,
+      updatedAt: now - 1_000,
+    },
+  ];
+
+  const members: MemberView[] = [
+    {
+      agentId: "neon",
+      sessionId: "sess-neon",
+      status: "idle",
+      lastSeq: 7,
+    },
+  ];
+
+  const agents: AgentView[] = [
+    {
+      id: "neon",
+      name: "Neon",
+    } as AgentView,
+  ];
+
+  const list = <T,>(items: T[]) => ({
+    sections: { list: items },
+    revisions: {},
+    version: 0,
+  });
+
+  host.state.update((s) => ({
+    ...s,
+    status: "open",
+    targets: {
+      ...s.targets,
+      conversations: list([conv]),
+      agents: list(agents),
+      tasks: list([]),
+      artifacts: list([]),
+      machines: list([]),
+      "conversations.conv-1": {
+        sections: {
+          info: {
+            id: "conv-1",
+            kind: "group",
+            name: "Design",
+            archived: false,
+            stewardId: "neon",
+          },
+          timeline: {
+            messages,
+            held: [heldMessage],
+            hasMore: false,
+          },
+          members: list(members),
+        },
+        revisions: {},
+        version: 1,
+      },
+    },
+  }));
+
+  const c = () => palette(theme() === "dark" ? "dark" : "light");
+
+  return (
+    <Host.Provider value={host}>
+      <Palette.Provider value={c}>
+        <NextChatPage conversationId="conv-1" onNavigateCaptain={() => {}} />
+      </Palette.Provider>
+    </Host.Provider>
+  );
+}
+
+mount(() => <Fixture />);

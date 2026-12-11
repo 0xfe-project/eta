@@ -13,6 +13,9 @@ import { Input } from "nsh/base";
 import { useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { FileScope } from "../../../services/local-files";
+import { visibleTimelineRows } from "../../../shared/chat-timeline";
+import { latestWindow } from "../../../shared/history-window";
+import { keptMessages } from "../../../shared/kept-messages";
 import {
   colors,
   fontFamily,
@@ -242,11 +245,15 @@ export function NextChatPage(props: {
       : undefined;
   };
 
+  const keep = keptMessages();
   const messages = (): MessageView[] => {
     const t = target();
     if (!t) return [];
     const timeline = host.section<TimelineSection>(t, "timeline");
-    return timeline?.messages ?? [];
+    if (!timeline) return [];
+    return keep(
+      visibleTimelineRows(latestWindow, timeline.messages, timeline.held ?? []),
+    );
   };
 
   const members = (): MemberView[] => {
