@@ -2107,6 +2107,7 @@ export function createProduct(options: {
         (await artifactRoutes(request)) ??
         (await attachmentRoutes(request)) ??
         (await webhookTriggers.route(request)) ??
+        (await channels.route(request)) ??
         upgradeRoutes(request, dataDir)
       );
     },

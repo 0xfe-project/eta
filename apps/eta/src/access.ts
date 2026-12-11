@@ -39,6 +39,7 @@ import {
   LINK_PATH,
   WELL_KNOWN_HOST_PATH,
 } from "@eta/client-contracts";
+import { CHANNEL_WEBHOOK_PREFIX } from "./channels/service";
 
 import { MCP_CALLBACK_PATH } from "./mcp/path";
 
@@ -163,13 +164,19 @@ function askedFor(request: Request): { host: string; origin: string } {
  * sandboxed iframe sends no cookie) and its public share (a secret token, for people who are not
  * the user), the return of an MCP server's OAuth sign-in (the browser comes back from the
  * provider, a site that holds no cookie of ours; the route completes only a sign-in this host is
- * waiting for, found by its unguessable `state`), and inbound webhook deliveries (`POST /hooks/<token>`,
- * authenticated by their own secret URL token and optional header/HMAC signature).
+ * waiting for, found by its unguessable `state`), inbound webhook deliveries (`POST /hooks/<token>`,
+ * authenticated by their own secret URL token and optional header/HMAC signature), and channel
+ * adapter webhooks (`/webhooks/channels/<channelId>`, authenticated by each platform's own
+ * signature verification).
  * They are exempt from the token gate for that reason and no other: everything else, the app's
  * own `/artifacts/` downloads included, stays behind it.
  */
 function carriesOwnCapability(request: Request, pathname: string): boolean {
-  if (pathname.startsWith("/hooks/")) return true;
+  if (
+    pathname.startsWith("/hooks/") ||
+    pathname.startsWith(CHANNEL_WEBHOOK_PREFIX)
+  )
+    return true;
   return (
     (request.method === "GET" || request.method === "HEAD") &&
     (pathname.startsWith("/preview/") ||

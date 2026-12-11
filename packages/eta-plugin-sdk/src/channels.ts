@@ -147,6 +147,11 @@ export interface ChannelPluginSession {
    * out. A send to a sender it says false for throws `ChannelSenderNotReachableError`.
    */
   canReach?: ((to: string) => boolean) | undefined;
+  /**
+   * Optional inbound HTTP webhook handler routed by `eta-host` at
+   * `/webhooks/channels/:channelId`. Outbound polling and WebSocket adapters omit this.
+   */
+  webhook?: ((request: Request) => Promise<Response>) | undefined;
 }
 
 interface ChannelHttpResponse {

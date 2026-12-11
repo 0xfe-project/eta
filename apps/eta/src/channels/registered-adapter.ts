@@ -256,6 +256,12 @@ function safeSession(
     safe.sendFile = guarded(session, session.sendFile, "sending a file");
   if (session.canReach)
     safe.canReach = (to) => pluginValue(() => session.canReach!(to));
+  if (session.webhook)
+    safe.webhook = guarded(
+      session,
+      session.webhook,
+      "handling an inbound webhook",
+    );
   if (close) safe.close = close;
   return safe;
 }
