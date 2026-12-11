@@ -10,7 +10,7 @@ export const runKinds = {
   shell: { label: "runCommands", color: "#e96832" }, // design-value: chart colour
   tool: { label: "runTools", color: "#8874af" }, // design-value: chart colour
 } as const;
-type RunKind = keyof typeof runKinds;
+export type RunKind = keyof typeof runKinds;
 
 interface Interval {
   kind: RunKind;
@@ -169,7 +169,7 @@ export function transcriptTiming(
     });
     reached = end;
   }
-  return { segments, totals, blocksByKind };
+  return { segments, totals, blocksByKind, elapsed };
 }
 
 export function runDuration(ms: number) {

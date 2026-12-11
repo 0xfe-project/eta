@@ -16,8 +16,10 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   // 2. Message stream shows user & agent messages, process strip, artifact & draft tiles
   expect(app.texts()).toContain("Swiss Redesign Prototype");
   expect(app.texts()).toContain("Polish dark mode shadows");
-  await app.press("id:next-process-strip");
+  await app.press("id:next-process-strip >> nth=0");
+  await app.waitFor("id:next-process-modal");
   await app.waitFor("text:read_file");
+  await app.press("label:Close");
 
   // 3. Recipient selector bar works (no Everyone toggle)
   expect(app.texts()).not.toContain("所有人");
