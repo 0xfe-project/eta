@@ -202,7 +202,6 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           conversationId={activeChatConversation()}
           dockedTaskId={dockedTask()}
           onDockedTaskChange={dockedTask.set}
-          onNavigateTasks={openTaskPage}
           onNavigateCaptain={() => navigate("captain")}
         />
       </If>

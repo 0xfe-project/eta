@@ -1,7 +1,42 @@
-import type { BoardTaskView } from "@eta/client-contracts";
+import type { BoardTaskStatus, BoardTaskView } from "@eta/client-contracts";
 import { signal } from "nsh";
-import { foldNext } from "../../components/motion";
-import { subtasksOf } from "../tasks/status";
+import { foldNext } from "./motion";
+
+/** Whether a task is in a closed terminal state (done or cancelled). */
+export function isTaskClosed(task: BoardTaskView): boolean {
+  return task.status === "done" || task.status === "cancelled";
+}
+
+/** Open task sections when sorted by what needs you first. */
+export const taskPanelSections = [
+  ["taskNeedsYou", ["in_review", "blocked"]],
+  ["taskSectionGoing", ["in_progress"]],
+  ["taskSectionWaiting", ["todo", "backlog"]],
+] as const satisfies readonly (readonly [
+  "taskNeedsYou" | "taskSectionGoing" | "taskSectionWaiting",
+  readonly BoardTaskStatus[],
+])[];
+
+/** Folded terminal task sections at the bottom of the Tasks tab. */
+export const taskPanelFolded = [
+  ["done", "taskCompletedCount"],
+  ["cancelled", "taskCancelledCount"],
+] as const satisfies readonly (readonly [
+  BoardTaskStatus,
+  "taskCompletedCount" | "taskCancelledCount",
+])[];
+
+/** A parent's subtasks, oldest first, excluding cancelled ones. */
+export function subtasksOf(
+  tasks: BoardTaskView[],
+  parent: BoardTaskView,
+): BoardTaskView[] {
+  return tasks
+    .filter(
+      (task) => task.parentId === parent.id && task.status !== "cancelled",
+    )
+    .sort((a, b) => a.number - b.number);
+}
 
 /**
  * The parents opened in the Context and Tasks tabs, shared by both and kept for as long as the
@@ -64,6 +99,17 @@ export function latestChange(task: BoardTaskView, all: BoardTaskView[]) {
     task.updatedAt,
     ...descendants(task, all).map((child) => child.updatedAt),
   );
+}
+
+/** Sort root tasks by their latest change (including subtasks), newest first. */
+export function sortTaskRoots(
+  roots: BoardTaskView[],
+  all: BoardTaskView[],
+): BoardTaskView[] {
+  return roots
+    .map((task) => ({ task, at: latestChange(task, all) }))
+    .sort((a, b) => b.at - a.at)
+    .map((entry) => entry.task);
 }
 
 /**

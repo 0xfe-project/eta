@@ -185,7 +185,6 @@ export function NextChatPage(props: {
   conversationId: string;
   dockedTaskId?: string;
   onDockedTaskChange?: (taskId: string) => void;
-  onNavigateTasks: (taskId?: string) => void;
   onNavigateCaptain: () => void;
 }) {
   const host = useHost();
@@ -331,7 +330,6 @@ export function NextChatPage(props: {
           project={project()}
           dockedTaskId={dockedTaskId()}
           onSelectTask={openDockedTask}
-          onOpenFullTask={(taskId) => props.onNavigateTasks(taskId)}
           onCreateTask={() => creatingTask.set(true)}
           onOpenArtifact={(artifact, version) =>
             previewArtifact.set({ artifact, version })
