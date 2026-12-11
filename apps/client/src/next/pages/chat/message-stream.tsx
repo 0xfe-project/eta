@@ -4,14 +4,14 @@ import type {
   MessageView,
   TaskResults,
 } from "@eta/client-contracts";
-import type { ViewRef } from "nsh";
+import type { ScrollRef, ViewRef } from "nsh";
 import {
   publishedRefs,
   savedArtifacts,
   savedSteps,
   uniqueArtifactRefs,
 } from "@eta/client-contracts";
-import { effect, platform, signal, View } from "nsh";
+import { effect, platform, reduceMotion, signal, View } from "nsh";
 import { useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import {
@@ -23,6 +23,7 @@ import {
 } from "../../../shared/chat-helpers";
 import { messageTime } from "../../../shared/message-time";
 import { openArtifactInBrowser } from "../../../shared/preview-url";
+import { animateFollow } from "../../../shared/scroll-follow";
 import { colors, focusRing, isDarkCanvas, row } from "../../../shared/theme";
 import { nextShadow, radius, space, weight } from "../../../shared/tokens";
 import { KubaiIcon, NextScroll, NextText, WinkfoldAvatar } from "../../ui";
@@ -39,6 +40,8 @@ const messageAvatarSize = 20;
 // design-value: concept v73 .prose line-height is 22px, user bubble max-width is 80%
 const proseLineHeight = 22;
 const userBubbleMaxWidth = "80%";
+// Threshold (px) from the bottom within which the stream stays auto-pinned.
+const scrollPinThreshold = 64;
 
 interface ResolvedAttachment {
   key: string;
@@ -428,13 +431,13 @@ function AgentMessageRow(props: {
         )}
       </If>
 
-      <If when={props.message.text.trim() !== ""}>
+      <If when={(props.message.text ?? "").trim() !== ""}>
         <NextText
           variant="body"
           tone="ink"
           style={{ lineHeight: proseLineHeight }}
         >
-          {props.message.text}
+          {props.message.text ?? ""}
         </NextText>
       </If>
 
@@ -474,21 +477,45 @@ export function NextMessageStream(props: {
   const host = useHost();
   const c = colors();
   const text = useText();
-  let bottomAnchor: ViewRef | undefined;
+  let scrollRef: ScrollRef | undefined;
+  let pinned = true;
+  let viewportHeight = 0;
+  let contentInnerHeight = 0;
+  let hasInitialScrolled = false;
+  let lastCount = 0;
+
+  function scrollToBottom(animated: boolean) {
+    if (!scrollRef || viewportHeight <= 0 || contentInnerHeight <= 0) return;
+    const totalHeight = space[12] + contentInnerHeight + chatBottomPad;
+    const targetY = Math.max(0, totalHeight - viewportHeight);
+    scrollRef.scrollTo({ y: targetY, animated });
+  }
 
   effect(() => {
-    void props.messages.length;
-    setTimeout(() => {
-      bottomAnchor?.reveal({ vertical: "end", animated: false });
-    }, 0);
+    const msgs = props.messages;
+    if (msgs.length === 0) {
+      pinned = true;
+      hasInitialScrolled = false;
+      lastCount = 0;
+      return;
+    }
+    if (msgs.length > lastCount) {
+      const newest = msgs[msgs.length - 1];
+      if (newest?.author === "user") {
+        pinned = true;
+        scrollToBottom(hasInitialScrolled && animateFollow(reduceMotion()));
+      }
+    }
+    lastCount = msgs.length;
   });
 
   function resolveAttachments(message: MessageView): ResolvedAttachment[] {
     const out: ResolvedAttachment[] = [];
+    const data = message.data ?? {};
 
     const refs = uniqueArtifactRefs([
-      ...savedArtifacts(message.data),
-      ...publishedRefs(savedSteps(message)),
+      ...savedArtifacts(data),
+      ...publishedRefs(savedSteps({ thinking: message.thinking ?? "", data })),
     ]);
     for (const ref of refs) {
       const artifact = host.artifacts().find((a) => a.id === ref.artifactId);
@@ -512,14 +539,13 @@ export function NextMessageStream(props: {
       });
     }
 
-    const taskId =
-      typeof message.data.taskId === "string" ? message.data.taskId : undefined;
+    const taskId = typeof data.taskId === "string" ? data.taskId : undefined;
     if (
       taskId &&
       (message.kind === "task_card" ||
         (message.kind === "message" &&
           message.author === "captain" &&
-          typeof message.data.captainAssignmentId === "string"))
+          typeof data.captainAssignmentId === "string"))
     ) {
       const task = host.tasks().find((t) => t.id === taskId);
       if (task) {
@@ -565,19 +591,44 @@ export function NextMessageStream(props: {
 
   return (
     <NextScroll
+      ref={(node) => {
+        scrollRef = node ?? undefined;
+      }}
       testID="next-chat-stream"
       style={{ flex: 1, minHeight: 0 }}
+      scrollEventThrottle={16}
+      onLayout={(event) => {
+        viewportHeight = event.bounds.size.height;
+        if (pinned && props.messages.length > 0 && contentInnerHeight > 0) {
+          scrollToBottom(false);
+          hasInitialScrolled = true;
+        }
+      }}
+      onScroll={(event) => {
+        viewportHeight = event.size.height;
+        pinned =
+          event.contentSize.height - event.offset.y - event.size.height <
+          scrollPinThreshold;
+      }}
       contentStyle={{
         paddingTop: space[12],
         paddingHorizontal: space[20],
         paddingBottom: chatBottomPad,
-        alignItems: "center",
       }}
     >
       <View
+        onLayout={(event) => {
+          contentInnerHeight = event.bounds.size.height;
+          if (!pinned || props.messages.length === 0) return;
+          scrollToBottom(hasInitialScrolled && animateFollow(reduceMotion()));
+          if (viewportHeight > 0) {
+            hasInitialScrolled = true;
+          }
+        }}
         style={{
           width: "100%",
           maxWidth: chatColMaxWidth,
+          alignSelf: "center",
           gap: space[20],
         }}
       >
@@ -622,7 +673,7 @@ export function NextMessageStream(props: {
                       }}
                     >
                       <NextText variant="body" tone="ink">
-                        {msg().text}
+                        {msg().text ?? ""}
                       </NextText>
                     </View>
                   </View>
@@ -631,12 +682,6 @@ export function NextMessageStream(props: {
             }}
           </Each>
         </If>
-        <View
-          ref={(node) => {
-            bottomAnchor = node ?? undefined;
-          }}
-          style={{ height: space[1] }}
-        />
       </View>
     </NextScroll>
   );
