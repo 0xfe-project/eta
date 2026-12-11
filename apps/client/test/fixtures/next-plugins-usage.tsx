@@ -79,6 +79,59 @@ const pluginsFixture: PluginView[] = [
         value: null,
         agent: "none",
         level: "none",
+        levels: ["none", "read"],
+        issue: null,
+      },
+      {
+        name: "AUTO_LABEL",
+        title: "Auto-label PRs",
+        description: "Automatically apply size labels",
+        type: "boolean",
+        secret: false,
+        required: false,
+        set: true,
+        value: true,
+        default: true,
+        agent: "none",
+        level: "none",
+        levels: ["none"],
+        issue: null,
+      },
+      {
+        name: "MAX_FILES",
+        title: "Max Diff Files",
+        description: "Maximum files per review",
+        type: "number",
+        int: true,
+        min: 1,
+        max: 200,
+        secret: false,
+        required: false,
+        set: true,
+        value: 40,
+        default: 40,
+        agent: "none",
+        level: "none",
+        levels: ["none"],
+        issue: null,
+      },
+      {
+        name: "REVIEW_STYLE",
+        title: "Review Style",
+        description: "Tone of review feedback",
+        type: "select",
+        multiple: false,
+        options: [
+          { value: "concise", label: "Concise" },
+          { value: "thorough", label: "Thorough" },
+        ],
+        secret: false,
+        required: false,
+        set: true,
+        value: "concise",
+        default: "concise",
+        agent: "none",
+        level: "none",
         levels: ["none"],
         issue: null,
       },
@@ -450,7 +503,7 @@ function Fixture() {
   host.state.update((s) => ({
     ...s,
     status: "open",
-    ops: ["usage.query", "usage.subscriptions"],
+    ops: ["usage.query", "usage.subscriptions", "plugins.setLevel"],
     targets: {
       ...s.targets,
       conversations: list([conv("eta", "eta")]),
@@ -476,7 +529,9 @@ function Fixture() {
     },
   }));
   host.address.set({ origin: "http://example.invalid" });
+  const calls: { target: string; method: string; args: unknown }[] = [];
   host.call = async <T,>(target: string, method: string, args: unknown) => {
+    calls.push({ target, method, args });
     if (target === "plugins" && method === "marketCatalog") {
       return catalogFixture as T;
     }
@@ -488,6 +543,65 @@ function Fixture() {
     }
     if (target === "plugins" && method === "composioAdded") {
       return { status: "ready", slugs: [] } as T;
+    }
+    if (target === "plugins" && method === "composioStatus") {
+      return { enabled: true, configured: true } as T;
+    }
+    if (target === "plugins" && method === "composioToolkits") {
+      return {
+        toolkits: [
+          {
+            slug: "slack",
+            name: "Slack",
+            description: "Send messages and read channels via Composio OAuth.",
+          },
+        ],
+      } as T;
+    }
+    if (target === "plugins" && method === "composioPlugins") {
+      return {
+        plugins: [
+          {
+            slug: "slack",
+            name: "@composio/slack",
+            provider: "composio",
+            enabled: true,
+            state: "ready",
+          },
+        ],
+      } as T;
+    }
+    if (target === "plugins" && method === "configure") {
+      return { state: "ready", issues: [] } as T;
+    }
+    if (target === "plugins" && method === "testServer") {
+      return {
+        status: "ok",
+        ms: 42,
+        serverName: "github-mcp-server",
+        serverVersion: "1.4.2",
+        toolCount: 2,
+        resourceCount: 0,
+        promptCount: 0,
+        tools: [
+          {
+            name: "list_pull_requests",
+            description: "List open pull requests in a repository",
+            params: ["owner", "repo"],
+          },
+          {
+            name: "get_pull_request",
+            description: "Fetch pull request metadata and diff",
+            params: ["owner", "repo", "number"],
+          },
+        ],
+      } as T;
+    }
+    if (target === "plugins" && method === "composioAdd") {
+      return { status: "ready" } as T;
+    }
+    if (target === "plugins" && method === "composioDisconnect") {
+      return { status: "ready" } as T;
     }
     if (target === "usage" && method === "subscriptions") {
       return subscriptionsFixture as T;
