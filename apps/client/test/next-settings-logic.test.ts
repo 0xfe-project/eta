@@ -47,8 +47,26 @@ test("filterSettingsGroups filters live by id, translated label, and keywords", 
   expect(all.length).toBe(3);
 });
 
-test("desktop default uiVersion is 'next' while phone/tablet stay unconditionally on legacy UI", () => {
+test("desktop default uiVersion is 'legacy', supports opt-in to 'next', while phone/tablet stay unconditionally on legacy UI", () => {
   const prefs = createAppearancePreferences();
+  expect(prefs.uiVersion()).toBe("legacy");
+
+  expect(
+    isNextUiActive({
+      layout: "desktop",
+      os: "web",
+      uiVersion: prefs.uiVersion(),
+    }),
+  ).toBe(false);
+  expect(
+    isNextUiActive({
+      layout: "desktop",
+      os: "macos",
+      uiVersion: prefs.uiVersion(),
+    }),
+  ).toBe(false);
+
+  prefs.changeUiVersion("next");
   expect(prefs.uiVersion()).toBe("next");
 
   expect(
