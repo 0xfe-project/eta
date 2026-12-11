@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 const fixture = "./fixtures/next-inbox-tasks.tsx";
 
-test("NextInboxPage previews all 5 variants and jumps to Chat with docked task", async () => {
+test("NextInboxPage previews all 5 variants, supports full actions, and jumps to Chat with docked task", async () => {
   const app = await open(fixture, {
     width: 1280,
     height: 800,
@@ -13,12 +13,45 @@ test("NextInboxPage previews all 5 variants and jumps to Chat with docked task",
   await app.press("id:next-nav-pending");
   await app.waitFor("id:next-inbox-page");
 
-  // All 5 variants are present in the list
+  // All 5 variants are present in the list with total count badge
   expect(app.texts()).toContain("Split PR #1329 into a minimal PR?");
   expect(app.texts()).toContain("Upgrade nsh-file-dialogs to 0.9.0");
   expect(app.texts()).toContain("Windows signing verification failed");
   expect(app.texts()).toContain("nsh-file-dialogs");
   expect(app.texts()).toContain("Nightly Dependency Audit");
+
+  // Variant 1: Question shows SourceContext, Skip button, and submits selection + comment
+  await app.waitFor("id:next-inbox-question-source");
+  expect(app.texts()).toContain("Should we split PR #1329?");
+  await app.waitFor("id:next-inbox-skip-question");
+  await app.press("id:next-inbox-opt-Ask author to split");
+  await app.type("id:next-inbox-reply-input", "Keep PRs small");
+  await app.press("id:next-inbox-submit-answer");
+  await app.waitFor("id:next-inbox-review-controls");
+
+  // Variant 2: In Review task shows executor summary, PR #1398 chip, and clickable artifact
+  await app.waitFor("id:next-inbox-task-summary");
+  await app.waitFor("id:next-inbox-pr-1398");
+  await app.waitFor("id:next-inbox-artifact-art-1");
+
+  // Variant 3: Blocked task opens rerun confirmation modal
+  await app.press("id:next-inbox-row-t:task-814");
+  await app.waitFor("id:next-inbox-blocked-controls");
+  await app.press("id:next-inbox-rerun");
+  await app.waitFor("id:next-inbox-rerun-confirm-modal");
+  await app.press("id:next-inbox-rerun-confirm-submit");
+
+  // Variant 4: Captain proposal renders structured fields with resolved agent names
+  await app.press("id:next-inbox-row-p:op-1");
+  await app.waitFor("id:next-inbox-proposal-controls");
+  expect(app.texts()).toContain("Neon, Hydrogen");
+  expect(app.texts()).toContain("~/Developer/nsh-file-dialogs");
+
+  // Variant 5: Routine alert renders full Markdown report from routines.<id>
+  await app.press("id:next-inbox-row-r:r-1");
+  await app.waitFor("id:next-inbox-routine-controls");
+  await app.waitFor("id:next-inbox-routine-report");
+  expect(app.texts()).toContain("2 outdated lockfile entries");
 
   // Select the In Review task item and click 打开 -> jumps to Chat with docked task
   await app.press("id:next-inbox-row-t:task-810");

@@ -319,7 +319,7 @@ function Fixture() {
       questionId: "tool-1",
       agentId: "neon",
       conversationId: "conv-eta",
-      replyId: null,
+      replyId: "msg-2",
       prompt: "Split PR #1329 into a minimal PR?",
       context: "PR #1329 touches 108 files across runner and TUI.",
       options: ["Ask author to split", "Review as-is"],
@@ -341,7 +341,9 @@ function Fixture() {
       requiresApproval: true,
       payload: {
         name: "nsh-file-dialogs",
-        dir: "~/Developer/nsh-file-dialogs",
+        path: "~/Developer/nsh-file-dialogs",
+        memberIds: ["neon", "hydrogen"],
+        stewardId: "neon",
         originConversationId: "conv-eta",
       },
       result: null,
@@ -364,7 +366,39 @@ function Fixture() {
       unseenFailures: 1,
       createdAt: twentyMinsAgo,
       updatedAt: twentyMinsAgo,
-      runs: [],
+      runs: [
+        {
+          id: "rrun-1",
+          routineId: "r-1",
+          sessionId: null,
+          startedBy: "schedule",
+          status: "failed",
+          startedAt: twentyMinsAgo,
+          finishedAt: twentyMinsAgo + 60_000,
+          title: "2 outdated lockfile entries",
+        },
+      ],
+    },
+  ];
+
+  const activity810: TaskActivityView[] = [
+    {
+      id: "ev-810-1",
+      kind: "comment",
+      runId: null,
+      actor: { kind: "agent", agentId: "hydrogen" },
+      body: "Upgraded `nsh-file-dialogs` to 0.9.0 in https://github.com/0xfe-project/eta/pull/1398.",
+      data: {},
+      createdAt: fiveMinsAgo - 90_000,
+    },
+    {
+      id: "ev-810-2",
+      kind: "status",
+      runId: null,
+      actor: { kind: "agent", agentId: "hydrogen" },
+      body: null,
+      data: { from: "in_progress", to: "in_review" },
+      createdAt: fiveMinsAgo - 60_000,
     },
   ];
 
@@ -379,6 +413,18 @@ function Fixture() {
       inbox: list(pendingQuestions),
       tasks: list([taskInProgress, taskInReview, taskBlocked, taskDone]),
       routines: list(routines),
+      artifacts: list([
+        {
+          id: "art-1",
+          title: "rebase-report.md",
+          publisherAgentId: "hydrogen",
+          taskId: "task-810",
+          conversationId: "conv-eta",
+          versions: 1,
+          createdAt: fiveMinsAgo,
+          updatedAt: fiveMinsAgo,
+        },
+      ]),
       captain: {
         sections: { operations: captainOps },
         revisions: {},
@@ -387,7 +433,46 @@ function Fixture() {
       "conversations.conv-eta": {
         sections: {
           info: conv,
-          timeline: { messages: [] },
+          timeline: {
+            messages: [
+              {
+                id: "msg-1",
+                conversationId: "conv-eta",
+                seq: 1,
+                kind: "message",
+                author: "user",
+                agentId: null,
+                text: "Should we split PR #1329?",
+                thinking: "",
+                status: "done",
+                revision: 1,
+                mentions: [],
+                rootMessageId: null,
+                replyToId: null,
+                data: {},
+                createdAt: fiveMinsAgo - 30_000,
+                updatedAt: fiveMinsAgo - 30_000,
+              },
+              {
+                id: "msg-2",
+                conversationId: "conv-eta",
+                seq: 2,
+                kind: "message",
+                author: "agent",
+                agentId: "neon",
+                text: "Before reviewing, please choose how to handle #1329.",
+                thinking: "",
+                status: "waiting_for_input",
+                revision: 1,
+                mentions: [],
+                rootMessageId: "msg-1",
+                replyToId: "msg-1",
+                data: {},
+                createdAt: fiveMinsAgo,
+                updatedAt: fiveMinsAgo,
+              },
+            ],
+          },
           members: [],
         },
         revisions: {},
@@ -399,7 +484,27 @@ function Fixture() {
         version: 0,
       },
       "tasks.task-810": {
-        sections: { task: detail810, activity: [] },
+        sections: { task: detail810, activity: activity810 },
+        revisions: {},
+        version: 0,
+      },
+      "routines.r-1": {
+        sections: {
+          runs: [
+            {
+              id: "rrun-1",
+              routineId: "r-1",
+              startedBy: "schedule",
+              status: "failed",
+              startedAt: twentyMinsAgo,
+              finishedAt: twentyMinsAgo + 60_000,
+              title: "2 outdated lockfile entries",
+              report: "Found outdated lockfile entries in `bun.lock`.",
+              error: "audit exited with code 1",
+              seenAt: null,
+            },
+          ],
+        },
         revisions: {},
         version: 0,
       },
@@ -475,6 +580,33 @@ function Fixture() {
     }
     if (target === "artifacts" && action === "preview") {
       return { url: "/preview/art-1" } as never;
+    }
+    if (target === "inbox" && action === "answer") {
+      host.state.update((s) => ({
+        ...s,
+        targets: { ...s.targets, inbox: list([]) },
+      }));
+      return { ok: true } as never;
+    }
+    if (target === "captain" && action === "decideOperation") {
+      host.state.update((s) => ({
+        ...s,
+        targets: {
+          ...s.targets,
+          captain: { sections: { operations: [] }, revisions: {}, version: 1 },
+        },
+      }));
+      return { ok: true } as never;
+    }
+    if (target === "routines" && action === "seen") {
+      host.state.update((s) => ({
+        ...s,
+        targets: { ...s.targets, routines: list([]) },
+      }));
+      return { ok: true } as never;
+    }
+    if (target === "tasks" && action === "rerun") {
+      return { ok: true } as never;
     }
     return origCall(target, action, args);
   }) as typeof host.call;

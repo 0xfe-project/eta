@@ -38,6 +38,11 @@ import { uiText } from "../../i18n";
 import { CaptainFace } from "../../navigation/captain";
 import { follow, relativeTime, useHost } from "../../services/host";
 import { openExternalLink } from "../../shared/browsers";
+import {
+  extractPullRequests,
+  latestAttentionRun,
+  proposalDisplayTitle,
+} from "../../shared/inbox-items";
 import { Chip } from "../../ui/chip";
 import { routineTime } from "../routines/schedule";
 import { TaskActivity } from "../tasks/activity";
@@ -65,8 +70,6 @@ const replyMaxWidth = 672;
 const recentCount = 3;
 /** The lines of a conversation message a question's context shows. */
 const sourceLines = 4;
-/** A GitHub pull request's address; its number is the group. */
-const pullPattern = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/g;
 
 /** One thing that waits for the user, as the list column shows it. */
 type Entry =
@@ -81,19 +84,6 @@ const kinds: [PendingKind, Parameters<typeof uiText>[0]][] = [
   ["task", "pendingFilterReviews"],
   ["routine", "pendingFilterReports"],
 ];
-
-/** The newest report or failure a routine has for the user. */
-function latestRun(routine: RoutineSummary) {
-  return routine.runs.find(
-    (run) => run.status === "sent" || run.status === "failed",
-  );
-}
-
-function proposalTitle(op: CaptainOperationView) {
-  return String(
-    op.payload.title ?? op.payload.name ?? op.kind.replaceAll("_", " "),
-  );
-}
 
 /**
  * The Pending page on a desktop and a tablet: what waits for the user listed by kind on the left,
@@ -152,7 +142,7 @@ export function PendingBoard(props: {
       (props.reports ?? []).map((routine) => ({
         kind: "routine" as const,
         key: pendingKey("routine", routine.id),
-        at: latestRun(routine)?.startedAt ?? routine.updatedAt,
+        at: latestAttentionRun(routine)?.startedAt ?? routine.updatedAt,
         routine,
       })),
     ),
@@ -380,7 +370,7 @@ export function PendingBoard(props: {
       case "proposal":
         return (
           <PendingRow
-            title={proposalTitle(entry.op)}
+            title={proposalDisplayTitle(entry.op)}
             detail={source(
               host.captain()?.name ?? "Captain",
               conversationName(
@@ -692,7 +682,9 @@ export function PendingBoard(props: {
         )
         .slice(-recentCount);
     const pulls = () =>
-      pullRequests([summary(), ...comments()].map((entry) => entry?.body));
+      extractPullRequests(
+        [summary(), ...comments()].map((entry) => entry?.body),
+      );
     const artifacts = () => {
       const list = host.section<ArtifactView[]>("artifacts", "list") ?? [];
       return (full()?.artifacts ?? []).flatMap((ref) => {
@@ -955,7 +947,7 @@ export function PendingBoard(props: {
     const routine = view.routine;
     const target = `routines.${routine.id}`;
     follow(() => target);
-    const latest = latestRun(routine);
+    const latest = latestAttentionRun(routine);
     const run = () =>
       host.list<RunView>(target, "runs").find((item) => item.id === latest?.id);
     const recent = routine.runs
@@ -1137,15 +1129,4 @@ export function PendingBoard(props: {
       </View>
     );
   }
-}
-
-/** GitHub pull requests named in a task's words, each once, in the order first named. */
-function pullRequests(texts: (string | null | undefined)[]) {
-  const seen = new Map<string, number>();
-  for (const text of texts)
-    for (const match of (text ?? "").matchAll(pullPattern)) {
-      const url = match[0];
-      if (!seen.has(url)) seen.set(url, Number(match[1]));
-    }
-  return [...seen].map(([url, number]) => ({ url, number }));
 }
