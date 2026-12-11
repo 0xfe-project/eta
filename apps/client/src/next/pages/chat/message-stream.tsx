@@ -5,11 +5,14 @@ import type {
   MemberView,
   MessageView,
   TaskResults,
+  TranscriptSection,
+  ViewCore,
 } from "@eta/client-contracts";
 import type { MentionRef } from "@eta/client-contracts/composer-markdown";
 import type { ScrollRef, ViewRef } from "nsh";
 import {
   publishedRefs,
+  replyRunBlocks,
   savedArtifacts,
   savedSteps,
   uniqueArtifactRefs,
@@ -17,20 +20,32 @@ import {
 import { pasteBlocksOf } from "@eta/client-contracts/composer-draft";
 import { mentionLabel } from "@eta/client-contracts/composer-target";
 import { effect, platform, reduceMotion, signal, View } from "nsh";
-import { useText } from "../../../i18n";
-import { useHost } from "../../../services/host";
+import { uiText, useText } from "../../../i18n";
+import { follow, useHost } from "../../../services/host";
+import { ProcessDetails } from "../../../services/process-detail";
 import {
   draftData,
   draftTitle,
-  messageProcessSteps,
   taskExecutorId,
   taskStatusLabel,
 } from "../../../shared/chat-helpers";
+import { activeReply } from "../../../shared/member-status";
 import { messageTime } from "../../../shared/message-time";
 import { openArtifactInBrowser } from "../../../shared/preview-url";
+import {
+  processStepCount,
+  shownProcessSteps,
+} from "../../../shared/process-helpers";
 import { animateFollow } from "../../../shared/scroll-follow";
 import { colors, focusRing, isDarkCanvas, row } from "../../../shared/theme";
-import { nextShadow, radius, space, weight } from "../../../shared/tokens";
+import {
+  control,
+  nextShadow,
+  opacity,
+  radius,
+  space,
+  weight,
+} from "../../../shared/tokens";
 import {
   KubaiIcon,
   NextMarkdown,
@@ -38,6 +53,13 @@ import {
   NextText,
   WinkfoldAvatar,
 } from "../../ui";
+import { NextProcessModal } from "./process-modal";
+import {
+  NextProcessStep,
+  NextProcessTally,
+  NextProcessWindow,
+  NextSpinner,
+} from "./process-step";
 
 // design-value: concept v73 .chat-col max-width is 780px, bottom padding 136px clears docked composer
 const chatColMaxWidth = 780;
@@ -52,6 +74,8 @@ const messageAvatarSize = 20;
 const userBubbleMaxWidth = "80%";
 // Threshold (px) from the bottom within which the stream stays auto-pinned.
 const scrollPinThreshold = 64;
+// Height (px) of the live process scroll window, matching legacy ProcessWindow.
+const processWindowHeight = 176;
 
 function attachedFiles(message: MessageView): AttachmentView[] {
   return Array.isArray(message.data?.attachments)
@@ -320,6 +344,7 @@ function AttachmentTile(props: {
 
 function AgentMessageRow(props: {
   message: MessageView;
+  members: MemberView[];
   mentionRefs: MentionRef[];
   attachments: ResolvedAttachment[];
   onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
@@ -328,7 +353,21 @@ function AgentMessageRow(props: {
   const host = useHost();
   const c = colors();
   const text = useText();
-  const stepsOpen = signal(false);
+  const processDetail = ProcessDetails();
+  const processOpen = signal(false);
+  const processCollapsed = signal(false);
+  const stopping = signal(false);
+
+  let previousId: string | undefined;
+  effect(() => {
+    const id = props.message.id;
+    if (id !== previousId) {
+      processOpen.set(false);
+      processCollapsed.set(false);
+      stopping.set(false);
+    }
+    previousId = id;
+  });
 
   const agent = () => host.agent(props.message.agentId);
   const senderName = () =>
@@ -338,7 +377,45 @@ function AgentMessageRow(props: {
     props.message.author === "captain"
       ? "captain"
       : (props.message.agentId ?? senderName());
-  const processInfo = () => messageProcessSteps(props.message);
+
+  const brief = () => processDetail.detail() === "brief";
+  const active = () => activeReply(props.message.status);
+  const memberSession = () =>
+    props.members.find((m) => m.agentId === props.message.agentId)?.sessionId;
+  const liveTarget = () =>
+    active() && memberSession() ? `sessions.${memberSession()}` : undefined;
+  follow(liveTarget);
+
+  const steps = () => {
+    const id = liveTarget();
+    if (!id)
+      return savedSteps({
+        thinking: props.message.thinking ?? "",
+        data: props.message.data ?? {},
+      });
+    return replyRunBlocks(
+      props.message,
+      host.section<TranscriptSection>(id, "transcript")?.messages ?? [],
+      host.section<ViewCore>(id, "core")?.streaming,
+    );
+  };
+  const shownSteps = () => shownProcessSteps(steps(), brief());
+  const stepsShown = () =>
+    brief() ? shownSteps().length > 0 : !processCollapsed();
+  const stepCount = () => processStepCount(steps());
+  const liveCount = () =>
+    stepCount() === 1
+      ? uiText("processOneStep")
+      : uiText("processSteps", { length: stepCount() });
+  const finishedCount = () =>
+    uiText(stepCount() === 1 ? "oneProcessStep" : "processStepCount", {
+      count: stepCount(),
+    });
+  const showAnswer = () =>
+    !active() &&
+    props.message.status !== "failed" &&
+    ((props.message.text ?? "").trim() !== "" ||
+      attachedFiles(props.message).length > 0);
 
   return (
     <View style={{ gap: space[8] }}>
@@ -374,20 +451,21 @@ function AgentMessageRow(props: {
         </NextText>
       </View>
 
-      <If when={processInfo()}>
-        {(proc) => (
-          <View style={{ gap: space[4] }}>
+      <If
+        when={active()}
+        else={
+          <If when={stepCount() > 0}>
             <View
               testID="next-process-strip"
               role="button"
-              accessibilityLabel={text("nextProcess")}
-              accessibilityState={{ expanded: stepsOpen() }}
-              onPress={() => stepsOpen.set(!stepsOpen())}
+              accessibilityLabel={uiText("thinkingProcess")}
+              onPress={() => processOpen.set(true)}
               hoverStyle={{ backgroundColor: c().selected }}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
                 justifyContent: "space-between",
+                gap: space[8],
                 paddingVertical: space[8],
                 paddingHorizontal: space[12],
                 borderRadius: radius.md,
@@ -395,65 +473,219 @@ function AgentMessageRow(props: {
                 cursor: "pointer",
               }}
             >
-              <View style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}>
+              <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
                 <KubaiIcon name="check" sm />
-                <NextText variant="small" tone="mutedInk" lines={1}>
-                  {`${text("nextProcess")} · ${proc().count}${proc().summary ? ` · ${proc().summary}` : ""}`}
+                <NextText variant="small" tone="mutedInk">
+                  {uiText("thinkingProcess")}
                 </NextText>
               </View>
-              <KubaiIcon name={stepsOpen() ? "down" : "right"} sm />
-            </View>
-
-            <If when={stepsOpen()}>
-              <View
-                style={{
-                  gap: space[4],
-                  paddingVertical: space[8],
-                  paddingHorizontal: space[12],
-                  borderRadius: radius.md,
-                  backgroundColor: c().surface,
-                }}
+              <If
+                when={brief()}
+                else={
+                  <>
+                    <View style={{ flex: 1 }} />
+                    <NextText variant="caption" tone="muted" tabular>
+                      {finishedCount()}
+                    </NextText>
+                  </>
+                }
               >
-                <Each of={proc().items}>
-                  {(step) => (
-                    <View
-                      style={{
-                        ...row,
-                        justifyContent: "space-between",
-                        gap: space[12],
-                      }}
-                    >
-                      <NextText
-                        variant="caption"
-                        tone="mutedInk"
-                        mono
-                        lines={1}
-                        style={{ flex: 1 }}
-                      >
-                        {step().cmd}
-                      </NextText>
-                      <NextText
-                        variant="caption"
-                        tone={step().failed ? "red" : "green"}
-                        mono
-                      >
-                        {step().res}
-                      </NextText>
-                    </View>
+                <NextProcessTally
+                  count={finishedCount()}
+                  steps={steps()}
+                  align="flex-end"
+                  line={(t) => (
+                    <NextText variant="caption" tone="muted" lines={1}>
+                      {t}
+                    </NextText>
                   )}
-                </Each>
-              </View>
-            </If>
-          </View>
-        )}
-      </If>
-
-      <If
-        when={
-          (props.message.text ?? "").trim() !== "" ||
-          attachedFiles(props.message).length > 0
+                />
+              </If>
+              <KubaiIcon name="right" sm />
+            </View>
+          </If>
         }
       >
+        <View style={{ gap: space[4] }}>
+          <View
+            testID="next-process-window"
+            style={{
+              borderRadius: radius.md,
+              backgroundColor: c().surface,
+              overflow: "hidden",
+            }}
+          >
+            <View
+              style={{
+                ...row,
+                alignItems: "stretch",
+                height: control.sm + space[4],
+                paddingLeft: space[12],
+                justifyContent: "space-between",
+                backgroundColor: c().selected,
+              }}
+            >
+              <View
+                role={brief() ? undefined : "button"}
+                accessibilityLabel={uiText("thinkingProcess")}
+                accessibilityState={
+                  brief() ? undefined : { expanded: !processCollapsed() }
+                }
+                onPress={
+                  brief()
+                    ? undefined
+                    : () => processCollapsed.set(!processCollapsed())
+                }
+                style={{
+                  ...row,
+                  gap: space[8],
+                  paddingRight: space[8],
+                  flex: 1,
+                  minWidth: 0,
+                  cursor: brief() ? undefined : "pointer",
+                }}
+              >
+                <If when={!brief()}>
+                  <KubaiIcon name={processCollapsed() ? "right" : "down"} sm />
+                </If>
+                <NextSpinner />
+                <If
+                  when={brief() && stepCount() > 0}
+                  else={
+                    <NextText variant="caption" tone="mutedInk" lines={1}>
+                      {stepCount()
+                        ? liveCount()
+                        : props.message.status === "queued"
+                          ? uiText("queued")
+                          : props.message.status === "stopping"
+                            ? uiText("stopping")
+                            : uiText("working")}
+                    </NextText>
+                  }
+                >
+                  <NextProcessTally
+                    count={liveCount()}
+                    steps={steps()}
+                    line={(t) => (
+                      <NextText variant="caption" tone="mutedInk" lines={1}>
+                        {t}
+                      </NextText>
+                    )}
+                  />
+                </If>
+              </View>
+              <View
+                testID="next-process-stop-btn"
+                role="button"
+                accessibilityLabel={uiText("stop")}
+                accessibilityState={{
+                  disabled: props.message.status === "stopping" || stopping(),
+                }}
+                onPress={
+                  props.message.status === "stopping" || stopping()
+                    ? undefined
+                    : () => {
+                        stopping.set(true);
+                        void host
+                          .action(() =>
+                            host.call("conversations", "stop", {
+                              conversationId: props.message.conversationId,
+                              messageId: props.message.id,
+                            }),
+                          )
+                          .then((result) => {
+                            if (result === undefined) stopping.set(false);
+                          });
+                      }
+                }
+                hoverStyle={
+                  props.message.status === "stopping" || stopping()
+                    ? undefined
+                    : { backgroundColor: c().surface }
+                }
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  paddingHorizontal: space[12],
+                  opacity:
+                    props.message.status === "stopping" || stopping()
+                      ? opacity.disabled
+                      : 1,
+                  cursor:
+                    props.message.status === "stopping" || stopping()
+                      ? "default"
+                      : "pointer",
+                }}
+              >
+                <NextText
+                  variant="caption"
+                  tone="mutedInk"
+                  weight={weight.strong}
+                >
+                  {uiText("stop")}
+                </NextText>
+              </View>
+            </View>
+
+            <If
+              when={brief()}
+              else={
+                <If when={stepsShown()}>
+                  <NextProcessWindow height={processWindowHeight}>
+                    <Each of={steps()} key={(step) => step.id}>
+                      {(step) => <NextProcessStep value={step()} />}
+                    </Each>
+                  </NextProcessWindow>
+                </If>
+              }
+            >
+              <Each of={shownSteps()} key={(step) => step.id}>
+                {(step) => <NextProcessStep value={step()} />}
+              </Each>
+            </If>
+          </View>
+
+          <View
+            style={{
+              ...row,
+              justifyContent: "flex-end",
+              paddingRight: space[4],
+              opacity: stepCount() ? 1 : 0,
+            }}
+          >
+            <View
+              testID="next-process-view-more"
+              role={stepCount() ? "button" : undefined}
+              accessibilityLabel={uiText("processViewMore")}
+              onPress={stepCount() ? () => processOpen.set(true) : undefined}
+              hoverStyle={stepCount() ? { opacity: opacity.muted } : undefined}
+              focusVisibleStyle={stepCount() ? focusRing(c()) : undefined}
+              style={{ cursor: stepCount() ? "pointer" : undefined }}
+            >
+              <NextText variant="caption" tone="muted">
+                {uiText("processViewMore")}
+              </NextText>
+            </View>
+          </View>
+        </View>
+      </If>
+
+      <If when={props.message.status === "failed"}>
+        <View
+          style={{
+            paddingVertical: space[8],
+            paddingHorizontal: space[12],
+            borderRadius: radius.md,
+            backgroundColor: c().redFill,
+          }}
+        >
+          <NextText variant="small" tone="red">
+            {props.message.text || uiText("runGenericFailure")}
+          </NextText>
+        </View>
+      </If>
+
+      <If when={showAnswer()}>
         <NextMarkdown
           text={{
             text: props.message.text ?? "",
@@ -486,6 +718,16 @@ function AgentMessageRow(props: {
             )}
           </Each>
         </View>
+      </If>
+
+      <If when={processOpen()}>
+        <NextProcessModal
+          reply={props.message}
+          session={memberSession()}
+          senderName={senderName()}
+          avatarSeed={avatarSeed()}
+          onClose={() => processOpen.set(false)}
+        />
       </If>
     </View>
   );
@@ -691,6 +933,7 @@ export function NextMessageStream(props: {
                   else={
                     <AgentMessageRow
                       message={msg()}
+                      members={props.members ?? []}
                       mentionRefs={mentionRefs()}
                       attachments={resolveAttachments(msg())}
                       onOpenArtifact={props.onOpenArtifact}

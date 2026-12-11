@@ -5,7 +5,7 @@ import type {
   MessageView,
   TaskDraftData,
 } from "@eta/client-contracts";
-import { displayContext, savedSteps } from "@eta/client-contracts";
+import { displayContext } from "@eta/client-contracts";
 import { formatLocale, uiText } from "../i18n";
 
 /** Extracts the display title of a `task_draft` message. */
@@ -26,51 +26,6 @@ export function taskExecutorId(task: BoardTaskView): string | null {
   if (task.assigneeAgentId) return task.assigneeAgentId;
   if (task.createdBy.kind === "agent") return task.createdBy.agentId;
   return null;
-}
-
-/** Extracts the step summary list from a message's saved process steps. */
-export function messageProcessSteps(message: MessageView): {
-  count: number;
-  summary: string;
-  items: { cmd: string; res: string; failed: boolean }[];
-} | null {
-  const blocks = savedSteps({
-    thinking: message.thinking ?? "",
-    data: message.data ?? {},
-  });
-  if (!blocks.length) return null;
-  const items: { cmd: string; res: string; failed: boolean }[] = [];
-  for (const block of blocks) {
-    if (block.type === "tool") {
-      const res =
-        block.status === "failed"
-          ? "failed"
-          : block.status === "running"
-            ? "running"
-            : "ok";
-      items.push({
-        cmd: block.name,
-        res,
-        failed: block.status === "failed",
-      });
-    } else if (block.type === "thinking") {
-      const preview = (block.text ?? "").trim().split("\n")[0]?.slice(0, 64);
-      if (preview) {
-        items.push({
-          cmd: preview,
-          res: "ok",
-          failed: false,
-        });
-      }
-    }
-  }
-  if (!items.length) return null;
-  const lastTitle = items.at(-1)?.cmd ?? "";
-  return {
-    count: items.length,
-    summary: lastTitle,
-    items,
-  };
 }
 
 /** Computes context window percentage (0–100) from a `ContextReading`, or null if unavailable. */

@@ -1,9 +1,4 @@
-import type {
-  LogBlock,
-  RunImage,
-  SessionImage,
-  ToolBlock,
-} from "@eta/client-contracts";
+import type { LogBlock, RunImage, SessionImage } from "@eta/client-contracts";
 import type { Signal } from "nsh";
 import type { ShownPicture } from "../../../components/picture-cards";
 import { fullOutputOf } from "@eta/client-contracts/tool-shape";
@@ -22,7 +17,7 @@ import { space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { PictureModes } from "../../../services/picture-mode";
-import { toolDescription } from "./run-timing";
+import { toolTitle } from "../../../shared/process-helpers";
 import { ToolInput, ToolOutput } from "./tool-code";
 
 /** A step's row in a run's transcript. */
@@ -320,28 +315,4 @@ function TranscriptImages(props: {
   );
 }
 
-export function toolTitle(tool: ToolBlock) {
-  if (
-    tool.name === "esmrun" &&
-    tool.details &&
-    typeof tool.details === "object" &&
-    "effects" in tool.details &&
-    Array.isArray(tool.details.effects)
-  ) {
-    const actions = tool.details.effects.filter(
-      (effect) =>
-        effect &&
-        typeof effect.name === "string" &&
-        ["view", "search", "edit"].includes(effect.name) &&
-        typeof effect.detail === "string",
-    );
-    if (actions.length === 1) {
-      const action = actions[0]!;
-      return {
-        name: String(action.name),
-        detail: toolDescription(action.detail),
-      };
-    }
-  }
-  return { name: tool.name, detail: toolDescription(tool.input) };
-}
+export { toolTitle } from "../../../shared/process-helpers";
