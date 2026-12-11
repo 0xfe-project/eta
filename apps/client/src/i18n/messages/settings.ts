@@ -740,4 +740,12 @@ export const settingsMessages = {
   memoryRestoredToast: ["Restored note.", "已恢复该条记忆。"],
   memoryAutoOn: ["Auto", "自动"],
   memoryAutoOff: ["Manual", "手动"],
+  preferredBrowser: ["Preferred browser", "默认浏览器"],
+  preferredBrowserHint: [
+    "Browser used when opening external links on this device",
+    "在此设备上打开外部链接时使用的浏览器",
+  ],
+  browserSystemDefault: ["System default", "系统默认"],
+  browserDefaultBadge: ["Default", "默认"],
+  browserOpenWith: ["Open with…", "使用其他浏览器打开…"],
 } as const;

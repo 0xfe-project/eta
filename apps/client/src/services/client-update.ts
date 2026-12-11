@@ -4,7 +4,7 @@ import type {
   ShellInfo,
   UpdateProgress,
 } from "nsh/updater";
-import { openUrl, platform, signal, Storage } from "nsh";
+import { platform, signal, Storage } from "nsh";
 import {
   checkForPackage,
   checkForUpdate,
@@ -16,6 +16,7 @@ import {
 } from "nsh/updater";
 import { startProgress } from "../components/progress-notification";
 import { uiText } from "../i18n";
+import { openExternalLink } from "../shared/browsers";
 import { flatpakBundleUrl, isFlatpak } from "./flatpak";
 import { problemText } from "./problem-text";
 
@@ -161,7 +162,7 @@ export function createClientUpdate(options: { flatpak?: boolean } = {}) {
     if (current.kind === "app" && !current.update.canInstall) {
       // Android's APK: the system downloads and installs it.
       try {
-        const { opened } = await openUrl(current.update.url);
+        const { opened } = await openExternalLink(current.update.url);
         if (!opened) failure.set(uiText("appUpdateNotOpened"));
       } catch (error) {
         failure.set(describe(error));

@@ -6,9 +6,10 @@ import type {
   PluginResults,
 } from "@eta/client-contracts";
 import type { MarketPreviewTarget } from "./market-preview-modal";
-import { effect, openUrl, signal, untracked, View } from "nsh";
+import { effect, signal, untracked, View } from "nsh";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { openExternalLink } from "../../../shared/browsers";
 import {
   avatarFill,
   avatarInitial,
@@ -159,7 +160,7 @@ export function MarketScene(props: {
     busy.set(true);
     actionError.set("");
     try {
-      await linkAndOpenComposio(host, openUrl, toolkit.slug);
+      await linkAndOpenComposio(host, openExternalLink, toolkit.slug);
       void refreshComposioState();
     } catch (err) {
       actionError.set(messageOfError(err));

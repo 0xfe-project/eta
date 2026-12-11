@@ -1,6 +1,6 @@
 import type { ArtifactResults, ArtifactView } from "@eta/client-contracts";
 import type { useHost } from "../../../services/host";
-import { openUrl } from "nsh";
+import { openExternalLink } from "../../../shared/browsers";
 
 type HostClient = ReturnType<typeof useHost>;
 
@@ -53,6 +53,6 @@ export function openArtifactInBrowser(
 ): void {
   void host.action(async () => {
     const link = await resolveArtifactPreviewUrl(host, artifact, version);
-    if (link) await openUrl(link.href);
+    if (link) await openExternalLink(link.href);
   });
 }

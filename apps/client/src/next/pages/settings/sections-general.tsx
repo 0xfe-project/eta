@@ -62,6 +62,13 @@ import {
   askPermission,
   permission,
 } from "../../../services/system-notifications";
+import {
+  formatBrowserName,
+  listInstalledBrowsers,
+  preferredBrowser,
+  setPreferredBrowser,
+  SYSTEM_BROWSER_ID,
+} from "../../../shared/browsers";
 import { flavors, paletteIds } from "../../../shared/palettes";
 import {
   acpMachines,
@@ -155,6 +162,17 @@ export function AppearanceSection(props: AppearanceSectionProps) {
   const pictures = PictureModes();
   const process = ProcessDetails();
   const fonts = Fonts();
+  const browsers = listInstalledBrowsers();
+  const browserValue = () => {
+    const current = preferredBrowser();
+    if (
+      current === SYSTEM_BROWSER_ID ||
+      browsers.some((b) => b.id === current)
+    ) {
+      return current;
+    }
+    return SYSTEM_BROWSER_ID;
+  };
 
   const ifaceDraft = signal(fonts().interface);
   const ifaceInvalid = signal(false);
@@ -289,6 +307,34 @@ export function AppearanceSection(props: AppearanceSectionProps) {
                 }
               />
             )}
+          </If>
+          <If when={browsers.length > 0}>
+            <SetRow
+              divider
+              title={uiText("preferredBrowser")}
+              description={uiText("preferredBrowserHint")}
+              trailing={
+                <SetSelect
+                  testID="next-settings-browser-select"
+                  label={uiText("preferredBrowser")}
+                  value={browserValue()}
+                  options={[
+                    {
+                      value: SYSTEM_BROWSER_ID,
+                      label: uiText("browserSystemDefault"),
+                    },
+                    ...browsers.map((browser) => ({
+                      value: browser.id,
+                      label: formatBrowserName(browser, browsers),
+                      ...(browser.isDefault
+                        ? { badge: uiText("browserDefaultBadge") }
+                        : {}),
+                    })),
+                  ]}
+                  onChange={setPreferredBrowser}
+                />
+              }
+            />
           </If>
         </View>
       </SetSection>

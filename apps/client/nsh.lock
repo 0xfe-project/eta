@@ -2,6 +2,14 @@
   "version": 2,
   "packages": [
     {
+      "name": "nsh-browsers",
+      "version": "0.1.0",
+      "source": "git+https://github.com/AkaraChen/nsh-browsers?tag=v0.1.0",
+      "commit": "116c1eca2762eb8ff14340875b244d9de5c08a7d",
+      "dir": "github.com/AkaraChen/nsh-browsers/0.1.0",
+      "module": "nsh-browsers"
+    },
+    {
       "name": "nsh-directories",
       "version": "0.3.0",
       "source": "git+https://github.com/AkaraChen/nsh-directories?tag=v0.3.0",
