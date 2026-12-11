@@ -29,6 +29,7 @@ import {
 } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
+import { registerBackLayer } from "../../shared/back-layer";
 import { ComposioConnected } from "./composio-connected";
 import { AddPlugin, ConfigurePlugin, sheetEdge } from "./configure";
 import { pluginText } from "./labels";
@@ -132,6 +133,13 @@ export function Plugins(props: {
   const detail = () =>
     list().find((item) => item.name === selected()) ??
     (tabletPlugins() ? list()[0] : undefined);
+  registerBackLayer({
+    enabled: () => Boolean((phone() && detail()) || props.onBack),
+    onBack: () => {
+      if (phone() && detail()) selected.set("");
+      else props.onBack?.();
+    },
+  });
   const needsConfig = () =>
     list().filter((item) => item.state === "needs_config");
   const installed = () =>

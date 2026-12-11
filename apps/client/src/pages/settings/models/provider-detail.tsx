@@ -41,6 +41,7 @@ import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { Tabs } from "../../../ui";
+import { createDismissable } from "../../../ui/behaviors";
 import { LetterBox, PaneBack, SectionHeader, WarningLine } from "../section";
 import { saveErrorText } from "./add-source-model";
 import { logoKey, useSourceLogos } from "./logos";
@@ -92,6 +93,7 @@ export function ProviderDetail(props: {
   onClose: () => void;
 }) {
   const host = useHost();
+  createDismissable({ onDismiss: props.onClose });
   const logo = useSourceLogos();
   const c = colors();
   const fonts = Fonts();

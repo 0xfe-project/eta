@@ -44,6 +44,7 @@ import {
   treeRows,
 } from "../../shared/panel-tree";
 import { Badge } from "../../ui";
+import { createDismissable } from "../../ui/behaviors";
 import { statusName, TaskGlyph } from "../tasks/status";
 import { ArtifactBrowser } from "./artifacts/conversation-artifacts";
 import { RECENT, recentArtifacts } from "./artifacts/filter";
@@ -291,6 +292,7 @@ export function PhoneConversationInfo(props: {
   );
 
   function AllFiles() {
+    createDismissable({ onDismiss: () => filesOpen.set(false) });
     return (
       <View style={grow}>
         <View
@@ -334,6 +336,7 @@ export function PhoneConversationInfo(props: {
   }
 
   function AllArtifacts() {
+    createDismissable({ onDismiss: () => allArtifacts.set(false) });
     return (
       <View style={grow}>
         <View

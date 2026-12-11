@@ -681,6 +681,17 @@ export function Settings(
         width={settingsDialogWidth}
         height={phone() ? "100%" : settingsDialogHeight}
         modalFocus
+        onEscape={
+          phone()
+            ? () => {
+                if (section()) {
+                  section.set(undefined);
+                  return true;
+                }
+                return false;
+              }
+            : undefined
+        }
         onClose={props.onClose}
       >
         <If
