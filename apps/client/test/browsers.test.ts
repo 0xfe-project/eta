@@ -70,6 +70,28 @@ test("openExternalLink routes explicit browser through openUrlWith on desktop", 
   expect(defaultCalls).toEqual([]);
 });
 
+test("openExternalLink routes non-http schemes like x-apple.systempreferences to openUrl", async () => {
+  const defaultCalls: string[] = [];
+  const res = await openExternalLink(
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+    {
+      browserId: "zen-stable",
+      os: "macos",
+      openWith: () => {
+        throw new Error("should not call openWith for non-http scheme");
+      },
+      openDefault: async (url) => {
+        defaultCalls.push(url);
+        return { opened: true };
+      },
+    },
+  );
+  expect(res).toEqual({ opened: true });
+  expect(defaultCalls).toEqual([
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+  ]);
+});
+
 test("openExternalLink falls back to openUrl on ERR_NSH_BROWSERS_NOT_INSTALLED and ERR_NSH_BROWSERS_UNKNOWN_ID", async () => {
   for (const code of [
     "ERR_NSH_BROWSERS_NOT_INSTALLED",
