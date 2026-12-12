@@ -341,7 +341,10 @@ export function NextFilesTab(props: { project?: ProjectView }) {
   });
 
   return (
-    <View testID="next-tab-files" style={{ gap: space[8] }}>
+    <View
+      testID="next-tab-files"
+      style={{ width: "100%", minWidth: 0, gap: space[8] }}
+    >
       <If
         when={props.project}
         else={
@@ -357,6 +360,8 @@ export function NextFilesTab(props: { project?: ProjectView }) {
             <View
               style={{
                 ...row,
+                width: "100%",
+                minWidth: 0,
                 gap: space[8],
                 paddingHorizontal: space[2],
               }}
@@ -456,7 +461,7 @@ export function NextFilesTab(props: { project?: ProjectView }) {
                 />
               }
             >
-              <View style={{ gap: space[1] }}>
+              <View style={{ width: "100%", minWidth: 0, gap: space[1] }}>
                 <Each of={visibleNodes()} key={(n) => n.path}>
                   {(node) => {
                     const isOpen = () => !!expanded()[node().path];
@@ -487,6 +492,8 @@ export function NextFilesTab(props: { project?: ProjectView }) {
                         focusVisibleStyle={focusRing(c(), "inset")}
                         style={{
                           ...row,
+                          width: "100%",
+                          minWidth: 0,
                           height: treeRowHeight,
                           paddingLeft: node().depth * indentStep + space[4],
                           paddingRight: space[8],
@@ -548,7 +555,7 @@ export function NextFilesTab(props: { project?: ProjectView }) {
                           variant="small"
                           weight={node().dir ? weight.medium : weight.regular}
                           lines={1}
-                          style={{ flex: 1 }}
+                          style={{ flex: 1, minWidth: 0 }}
                         >
                           {node().name}
                         </NextText>

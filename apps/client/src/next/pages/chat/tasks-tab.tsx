@@ -705,7 +705,10 @@ export function NextTasksTab(props: {
     );
 
   return (
-    <View testID="next-tab-tasks" style={{ gap: space[8] }}>
+    <View
+      testID="next-tab-tasks"
+      style={{ width: "100%", minWidth: 0, gap: space[8] }}
+    >
       <If
         when={props.dockedTaskId}
         else={
