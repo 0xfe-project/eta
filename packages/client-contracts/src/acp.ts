@@ -80,5 +80,29 @@ export const ACP_ACTIONS = [
 ] as const;
 export type AcpAction = (typeof ACP_ACTIONS)[number];
 
+export interface AcpArgs {
+  refresh: { machineId?: string };
+  save: {
+    machineId?: string;
+    agent: AcpAgentConfig;
+    previousId?: string;
+  };
+  deletePreview: { machineId?: string; id: string };
+  delete: {
+    machineId?: string;
+    id: string;
+    deleteAgents?: boolean;
+  };
+  test: { machineId?: string; agent: AcpAgentConfig };
+}
+
+export interface AcpResults {
+  refresh: AcpMachineList;
+  save: AcpAgentView;
+  deletePreview: AcpDeletePreview;
+  delete: AcpDeleteResult;
+  test: AcpTestResult;
+}
+
 /** What an ACP agent's id has to look like. */
 export const ACP_AGENT_ID = /^[a-z0-9][a-z0-9-]*$/;

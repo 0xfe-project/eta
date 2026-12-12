@@ -4,8 +4,6 @@ import type {
   McpDraftProblems,
   McpFileScope,
   McpFileServer,
-  McpFileView,
-  McpServerView,
 } from "@eta/client-contracts";
 import {
   checkMcpDraft,
@@ -13,10 +11,14 @@ import {
   mcpDraftOf,
   mcpNameTaken,
 } from "@eta/client-contracts";
-import { effect, signal, untracked, View } from "nsh";
+import { signal, View } from "nsh";
+import { mcpApi } from "../../../api/domains/mcp";
+import { useTransport } from "../../../api/transport";
 import { formatLocale, uiText } from "../../../i18n";
+import { useMutation } from "../../../query/use-mutation";
+import { useQuery } from "../../../query/use-query";
+import { useSubscription } from "../../../query/use-subscription";
 import { useHost } from "../../../services/host";
-import { useLoadState } from "../../../services/load-status";
 import { problemText } from "../../../services/problem-text";
 import { primaryWritableProjects } from "../../../shared/settings-builders";
 import { row } from "../../../shared/theme";
@@ -51,10 +53,11 @@ const mcpProblemMessages: Record<string, Parameters<typeof uiText>[0]> = {
 
 export function McpServersSection() {
   const host = useHost();
+  const transport = useTransport();
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
 
-  const mcpLoad = useLoadState({ targets: () => ["mcp"] });
-  const liveServers = () => host.list<McpServerView>("mcp");
+  const mcpSub = useSubscription(() => mcpApi.subscriptions.servers());
+  const liveServers = () => mcpSub.data() ?? [];
   const projects = () =>
     primaryWritableProjects(
       host.list<MachineView>("machines"),
@@ -64,9 +67,6 @@ export function McpServersSection() {
     host.can("mcp.saveServer") && host.can("mcp.deleteServer");
 
   const selectedScopeKey = signal("global");
-  const fileView = signal<McpFileView | undefined>(undefined);
-  const reading = signal(false);
-  const busy = signal(false);
   const error = signal("");
   const listError = signal("");
 
@@ -88,28 +88,20 @@ export function McpServersSection() {
     return `${proj?.display ?? key} (.mcp.json)`;
   };
 
-  async function loadScope(key: string) {
-    if (!host.can("mcp.servers")) return;
-    reading.set(true);
-    try {
-      const res = await host.call<McpFileView>("mcp", "servers", {
-        scope: scopeFromKey(key),
-      });
-      if (selectedScopeKey() === key) fileView.set(res);
-    } catch {
-      if (selectedScopeKey() === key) fileView.set(undefined);
-    } finally {
-      reading.set(false);
-    }
-  }
-
-  effect(() => {
-    const key = selectedScopeKey();
-    host.subscriptionWire();
-    untracked(() => {
-      if (host.state().status === "open") void loadScope(key);
-    });
-  });
+  const fileQuery = useQuery(() =>
+    mcpApi.queries.servers(transport, scopeFromKey(selectedScopeKey()), {
+      enabled: host.can("mcp.servers"),
+    }),
+  );
+  const saveMutation = useMutation(() =>
+    mcpApi.mutations.saveServer(transport, "inline"),
+  );
+  const deleteMutation = useMutation(() =>
+    mcpApi.mutations.deleteServer(transport, "inline"),
+  );
+  // Disabled `skipToken` queries keep `isPending() === true` in query-core v5.
+  const reading = () => host.can("mcp.servers") && fileQuery.isPending();
+  const busy = () => saveMutation.isPending() || deleteMutation.isPending();
 
   function openModal(server?: McpFileServer) {
     problems.set({});
@@ -142,7 +134,7 @@ export function McpServersSection() {
     return key ? uiText(key, { line: p.line ?? "" }) : p.key;
   }
 
-  const configuredServers = () => fileView()?.servers ?? [];
+  const configuredServers = () => fileQuery.data()?.servers ?? [];
 
   async function saveServer() {
     if (busy()) return;
@@ -166,26 +158,21 @@ export function McpServersSection() {
       return;
     }
     problems.set({});
-    busy.set(true);
     error.set("");
     try {
-      await host.call("mcp", "saveServer", {
+      await saveMutation.mutateAsync({
         scope: scopeFromKey(modalScopeKey()),
         server: checked.server,
         ...(editingName() ? { previousName: editingName() } : {}),
       });
       modalOpen.set(false);
-      await loadScope(selectedScopeKey());
     } catch (cause) {
       error.set(problemText(cause));
-    } finally {
-      busy.set(false);
     }
   }
 
   async function toggleServer(server: McpFileServer, enabled: boolean) {
     if (busy()) return;
-    busy.set(true);
     listError.set("");
     try {
       const checked = checkMcpDraft({
@@ -193,37 +180,30 @@ export function McpServersSection() {
         disabled: !enabled,
       });
       if (checked.ok) {
-        await host.call("mcp", "saveServer", {
+        await saveMutation.mutateAsync({
           scope: scopeFromKey(selectedScopeKey()),
           server: checked.server,
           previousName: server.name,
         });
-        await loadScope(selectedScopeKey());
       }
     } catch (cause) {
       listError.set(problemText(cause));
-    } finally {
-      busy.set(false);
     }
   }
 
   async function deleteServer(name: string) {
     if (busy()) return;
-    busy.set(true);
     listError.set("");
     try {
-      await host.call("mcp", "deleteServer", {
+      await deleteMutation.mutateAsync({
         scope: scopeFromKey(selectedScopeKey()),
         name,
       });
       if (editingName() === name) modalOpen.set(false);
-      await loadScope(selectedScopeKey());
     } catch (cause) {
       const msg = problemText(cause);
       if (modalOpen()) error.set(msg);
       else listError.set(msg);
-    } finally {
-      busy.set(false);
     }
   }
 
@@ -280,8 +260,8 @@ export function McpServersSection() {
             <NextEmptyState
               testID="next-settings-mcp-empty"
               size="card"
-              load={mcpLoad}
-              status={reading() ? "loading" : mcpLoad.shown()}
+              load={mcpSub}
+              status={reading() ? "loading" : mcpSub.shown()}
               loading={
                 <NextListSkeleton
                   label={uiText("loadingEllipsis")}

@@ -109,3 +109,31 @@ export type SkillFileRequest = {
   };
 }[keyof SkillFileArgs];
 export type SkillFileResult = SkillFileResults[keyof SkillFileResults];
+
+export const SKILL_ACTIONS = [
+  "list",
+  "open",
+  "directory",
+  "read",
+  "close",
+  "create",
+  "save",
+  "planDelete",
+  "delete",
+] as const;
+
+export type SkillAction = (typeof SKILL_ACTIONS)[number];
+
+export type SkillArgs = {
+  [A in SkillAction]: {
+    target: SkillTarget;
+    input: SkillFileArgs[A];
+  };
+};
+
+export type SkillResults = {
+  [A in SkillAction]: {
+    target: SkillTarget;
+    result: SkillFileResults[A];
+  };
+};

@@ -1145,6 +1145,7 @@ export const CONVERSATION_ACTIONS = [
   "attach",
   "unattach",
   "attachment",
+  "resetContext",
   "search",
 ] as const;
 export type ConversationAction = (typeof CONVERSATION_ACTIONS)[number];
@@ -1232,6 +1233,8 @@ export interface ConversationArgs {
   unattach: { conversationId: string; attachmentId: string };
   /** Reads a sent image attachment of the conversation, to show it in the transcript. */
   attachment: { conversationId: string; attachmentId: string };
+  /** Drops the conversation's active model context so the next turn starts fresh. */
+  resetContext: { conversationId: string };
   /** One reply (`messageId`), or every reply in flight in the conversation. */
   stop: { conversationId: string; messageId?: string };
   /** Moves the user's read mark forward to `seq` (never back, never past the newest row). */
@@ -1321,6 +1324,7 @@ export interface ConversationResults {
   attach: { attachment: AttachmentView | null };
   unattach: { removed: boolean };
   attachment: { contentType: string; data: string };
+  resetContext: { cleared: number };
 }
 export type ConversationCall = {
   [A in ConversationAction]: Omit<CallFrame, "target" | "action" | "args"> & {

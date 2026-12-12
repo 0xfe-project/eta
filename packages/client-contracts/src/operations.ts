@@ -1,7 +1,21 @@
 /** Bundled operation vocabulary. The generic wire package accepts arbitrary plugin actions. */
 
-import type { CallFrame } from "@eta/client-wire-proto";
-import type { JsonValue, Task, TaskStatus, ThinkingLevel } from "./data";
+import type { CallFrame, StateSnapshot } from "@eta/client-wire-proto";
+import type {
+  GoalState,
+  JsonValue,
+  StoredTask,
+  Task,
+  TaskStatus,
+  ThinkingLevel,
+} from "./data";
+import type {
+  NetworkConfig,
+  PrivateNetworkConfig,
+  SessionHistoryResult,
+  SessionImage,
+} from "./types";
+import type { WebSearchConfig } from "./web-search";
 
 /** The actions this target has. One list, so the wire and the plugin cannot disagree. */
 export const SESSION_ACTIONS = [
@@ -331,3 +345,86 @@ export type ProviderCall = {
     args: ProviderArgs[A];
   };
 }[ProviderAction];
+
+/** Hit returned by `sessions.search` (distinct from conversation `SearchHit` in `src/search.ts`). */
+export interface SessionSearchHit {
+  session: string;
+  entryId: string;
+  seq: number;
+  snippet: string;
+}
+
+/** Result of `sessions.stopTask`. */
+export type SessionTaskStopResult =
+  | { stopped: true }
+  | { stopped: false; reason: string };
+
+export interface SessionResults {
+  create: { session: string };
+  delete: { removed: boolean };
+  focus: undefined;
+  resync: { session: string; state: StateSnapshot };
+  prompt: { session: string; queued: true };
+  abort: undefined;
+  rename: { session: string; title: string | null };
+  pin: { session: string; pinned: boolean };
+  archive: { session: string; archived: boolean };
+  fork: { session: string };
+  compact: CompactResult;
+  history: SessionHistoryResult;
+  image: SessionImage;
+  search: { query: string; hits: SessionSearchHit[] };
+  goal: {
+    session: string;
+    action: "set" | "pause" | "resume" | "clear";
+    goal: GoalState | null;
+  };
+  taskCreate: { task: StoredTask };
+  taskUpdate: { task: StoredTask };
+  taskSet: { task: StoredTask };
+  taskRemove: { removed: boolean };
+  stateDelete: { session: string; key: string };
+  answer: { answered: boolean };
+  askAbort: { aborted: boolean };
+  modelSet: { model: string; thinkingLevel: ThinkingLevel };
+  thinkingLevel: { session: string; level: ThinkingLevel };
+  queueRemove: {
+    entryId: string;
+    outcome: "cancelled" | "already_consumed" | "not_found";
+  };
+  stopTask: SessionTaskStopResult;
+}
+
+export interface ProviderResults {
+  readBalance: ProviderBalance;
+  save: { revision: string };
+  delete: { revision: string };
+  setNetwork: { revision: string; network: NetworkConfig | null };
+  setPrivateNetwork: {
+    revision: string;
+    privateNetwork: PrivateNetworkConfig | null;
+  };
+  setWebSearch: { revision: string; webSearch: WebSearchConfig | null };
+  reload: { revision: string };
+  refresh: ProviderRefreshResult;
+  check: ProviderCheckResult;
+  logos: ProviderLogosResult;
+  discover: ProviderDiscoverResult;
+}
+
+export const BILLING_ACTIONS = [
+  "readSourceSummaries",
+  "startSourceSummaries",
+] as const;
+
+export type BillingAction = (typeof BILLING_ACTIONS)[number];
+
+export interface BillingArgs {
+  readSourceSummaries: Record<string, never>;
+  startSourceSummaries: SourceSummariesVisit;
+}
+
+export interface BillingResults {
+  readSourceSummaries: SourceSummaries;
+  startSourceSummaries: undefined;
+}
