@@ -3,10 +3,10 @@
   "packages": [
     {
       "name": "nsh-browsers",
-      "version": "0.1.0",
-      "source": "git+https://github.com/AkaraChen/nsh-browsers?tag=v0.1.0",
-      "commit": "116c1eca2762eb8ff14340875b244d9de5c08a7d",
-      "dir": "github.com/AkaraChen/nsh-browsers/0.1.0",
+      "version": "0.1.1",
+      "source": "git+https://github.com/AkaraChen/nsh-browsers?tag=v0.1.1",
+      "commit": "c06a041b24b6a54e66e03d9c202f05943f166683",
+      "dir": "github.com/AkaraChen/nsh-browsers/0.1.1",
       "module": "nsh-browsers"
     },
     {
