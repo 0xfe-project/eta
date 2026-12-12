@@ -1,5 +1,6 @@
 import type {
   AgentView,
+  BoardTaskView,
   ConversationSummary,
   MemberView,
   MessageView,
@@ -188,9 +189,39 @@ function Fixture() {
       mentions: [],
       rootMessageId: "m-user",
       replyToId: "m-user",
-      data: {},
+      data: {
+        activity: [
+          {
+            id: "call-create-task",
+            name: "mcp__eta__create_task",
+            input: { title: "Implement non-approval task cards" },
+            output:
+              'Created task #901 "Implement non-approval task cards", executed by Neon.',
+            details: { id: "task-901", number: 901 },
+            status: "completed",
+          },
+        ],
+      },
       createdAt: now - 1_000,
       updatedAt: now - 1_000,
+    },
+    {
+      id: "m-agent-task-card",
+      conversationId: "conv-1",
+      seq: 7.5,
+      author: "agent",
+      agentId: "neon",
+      kind: "task_card",
+      text: "",
+      thinking: "",
+      status: "done",
+      revision: 1,
+      mentions: [],
+      rootMessageId: "m-user",
+      replyToId: "m-user",
+      data: { taskId: "task-901" },
+      createdAt: now - 700,
+      updatedAt: now - 700,
     },
     {
       id: "m-user-2",
@@ -254,6 +285,25 @@ function Fixture() {
     },
   ];
 
+  const tasks: BoardTaskView[] = [
+    {
+      id: "task-901",
+      number: 901,
+      projectId: "proj-1",
+      conversationId: "conv-1",
+      title: "Implement non-approval task cards",
+      description: "Render clean task cards under create_task messages.",
+      status: "in_progress",
+      runStatus: "idle",
+      assigneeAgentId: "neon",
+      createdBy: { kind: "agent", agentId: "neon" },
+      comments: 0,
+      dependsOn: [],
+      createdAt: now - 1_000,
+      updatedAt: now - 1_000,
+    } as unknown as BoardTaskView,
+  ];
+
   const members: MemberView[] = [
     {
       agentId: "neon",
@@ -283,7 +333,20 @@ function Fixture() {
       ...s.targets,
       conversations: list([conv]),
       agents: list(agents),
-      tasks: list([]),
+      tasks: list(tasks),
+      "tasks.task-901": {
+        sections: {
+          task: {
+            ...tasks[0],
+            runs: [],
+            subtasks: [],
+            dependsOnDetails: [],
+          },
+          activity: [],
+        },
+        revisions: {},
+        version: 1,
+      },
       artifacts: list([]),
       machines: list([]),
       "conversations.conv-1": {

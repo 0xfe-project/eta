@@ -51,3 +51,27 @@ test("NextChatPage renders visible system notices in reader's locale (zh-CN)", a
   expect(app.shows("text:待确认")).toBe(true);
   expect(app.shows("text:工作中")).toBe(true);
 });
+
+test("NextChatPage renders non-approval task card under create_task message and opens task detail", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+  });
+
+  expect(app.count("id:next-att-tile-task")).toBe(1);
+  expect(app.shows("text:#901")).toBe(true);
+  expect(app.shows("text:In progress")).toBe(true);
+  expect(app.shows("text:Implement non-approval task cards")).toBe(true);
+  expect(app.shows("text:Neon")).toBe(true);
+
+  // Non-approval task card has zero Confirm / Discard buttons (only the 1 draft card has them)
+  expect(app.count("id:next-att-tile-draft")).toBe(1);
+  expect(app.count("id:next-draft-confirm-btn")).toBe(1);
+  expect(app.count("id:next-draft-reject-btn")).toBe(1);
+
+  // Clicking the task card opens it in the docked sidebar
+  await app.press("id:next-att-tile-task");
+  await app.waitFor("id:next-docked-task-detail");
+  expect(app.shows("id:next-docked-task-detail")).toBe(true);
+});
