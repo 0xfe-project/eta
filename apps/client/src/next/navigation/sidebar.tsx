@@ -479,8 +479,18 @@ export function NextSidebar(props: {
             </If>
           </View>
         </View>
-        <NextScroll style={grow} scrollbar={false}>
-          <View style={{ gap: space[4], paddingVertical: space[2] }}>
+        <NextScroll
+          style={{ ...grow, marginHorizontal: -space[8] }}
+          scrollbar={false}
+        >
+          <View
+            style={{
+              gap: space[4],
+              paddingHorizontal: space[8],
+              paddingTop: space[4],
+              paddingBottom: space[8],
+            }}
+          >
             <Each of={groups()} key={(item) => item.id}>
               {(group) => (
                 <GroupChatRow
