@@ -54,8 +54,14 @@ import {
 import { validateFontName } from "../../shared/settings-builders";
 import {
   checkNativeFontsAvailable,
-  listNativeFontFamilies,
-} from "./system-fonts";
+  enumerateSystemFontFamilies,
+  filterFontFamilies,
+  localFontAccess,
+  localFontFamilies,
+  normalizeFontFamilies,
+} from "../../shared/system-fonts";
+
+export { localFontFamilies, normalizeFontFamilies };
 
 /** A choice's menu and a typed value, beside their label off phones. */
 const menuWidth = 160;
@@ -254,41 +260,6 @@ function ChoiceRow<T extends string>(props: {
   );
 }
 
-/** A font family on this machine, as the browser's Local Font Access reports it. */
-interface LocalFont {
-  family: string;
-}
-
-/**
- * The browser's Local Font Access, where it exists (Chromium browsers; the
- * native webviews, Firefox and Safari don't have it), else undefined. Listing
- * this machine's fonts has to happen where they are, so the browser is the
- * only one to ask, never the host: on a remote page the two are not the same
- * machine. In a browser the global object is its window, so the API hangs off
- * `globalThis` there, and is nowhere on the native engines.
- */
-function localFontAccess(): (() => Promise<LocalFont[]>) | undefined {
-  const browser = globalThis as {
-    queryLocalFonts?: () => Promise<LocalFont[]>;
-  };
-  const query = browser.queryLocalFonts;
-  return typeof query === "function" ? query.bind(globalThis) : undefined;
-}
-
-/** Normalizes font family names: trims whitespace, drops blanks, deduplicates, and sorts. */
-export function normalizeFontFamilies(names: readonly string[]): string[] {
-  const cleaned = names
-    .filter((name): name is string => typeof name === "string")
-    .map((name) => name.trim())
-    .filter(Boolean);
-  return [...new Set(cleaned)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-}
-
-/** The families a Local Font Access answer holds: one of each, by name. */
-export function localFontFamilies(fonts: LocalFont[]): string[] {
-  return normalizeFontFamilies(fonts.map((font) => font.family));
-}
-
 export function FontRow(props: {
   kind: "interface" | "mono";
   phone: boolean;
@@ -335,13 +306,7 @@ export function FontRow(props: {
   let openRequest = 0;
 
   /** The families the search keeps: a case-insensitive substring of the name. */
-  const matched = () => {
-    const all = families() ?? [];
-    const needle = search().trim().toLowerCase();
-    return needle
-      ? all.filter((family) => family.toLowerCase().includes(needle))
-      : all;
-  };
+  const matched = () => filterFontFamilies(families() ?? [], search());
   const rowHeight = () =>
     props.phone ? fontSheetRowHeight : touchScreen ? touchRow : fontRowHeight;
   const listHeight = () =>
@@ -379,18 +344,10 @@ export function FontRow(props: {
     }
     listing.set(true);
     try {
-      let found: string[] = [];
-      if (nativeAvailable()) {
-        try {
-          found = normalizeFontFamilies(await listNativeFontFamilies());
-        } catch {
-          found = [];
-        }
-      }
-      if (!found.length && query) {
-        found = localFontFamilies(await query());
-      }
-      if (!found.length) throw new Error("no families listed");
+      const found = await enumerateSystemFontFamilies({
+        nativeAvailable: nativeAvailable(),
+        queryLocalFonts: query,
+      });
       if (!mounted || request !== openRequest) return;
       families.set(found);
       // Yield a turn before opening the controlled popover so populating
