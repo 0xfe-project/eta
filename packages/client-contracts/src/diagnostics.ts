@@ -208,3 +208,58 @@ export interface BundleSession {
   /** The size of its trajectory on disk. */
   bytes: number;
 }
+
+export const DIAGNOSTICS_ACTIONS = [
+  "logs",
+  "sources",
+  "problems",
+  "runs",
+  "trace",
+  "report",
+  "bundle",
+  "bundleSize",
+  "bundleSessions",
+  "clear",
+  "setExport",
+  "setHeader",
+  "testExport",
+] as const;
+
+export type DiagnosticsAction = (typeof DIAGNOSTICS_ACTIONS)[number];
+
+export interface DiagnosticBundle {
+  name: string;
+  text: string;
+}
+
+export interface DiagnosticsArgs {
+  logs: LogQuery;
+  sources: Record<string, never>;
+  problems: Record<string, never>;
+  runs: { before?: number; limit?: number };
+  trace: { traceId: string };
+  report: Record<string, never>;
+  bundle: Partial<BundleChoice>;
+  bundleSize: Partial<BundleChoice>;
+  bundleSessions: { since: number };
+  clear: Record<string, never>;
+  setExport: Partial<ExportSettings>;
+  setHeader: { name: string; value: string | null };
+  testExport: Record<string, never>;
+}
+
+export interface DiagnosticsResults {
+  logs: LogPage;
+  sources: string[];
+  problems: ProblemGroup[];
+  runs: RunPage;
+  trace: TraceDetail;
+  report: { text: string };
+  bundle: DiagnosticBundle;
+  bundleSize: { bytes: number };
+  bundleSessions: BundleSession[];
+  clear: Record<string, never>;
+  setExport: ExportSettings;
+  setHeader: { headers: string[] };
+  testExport: ExportTest;
+}

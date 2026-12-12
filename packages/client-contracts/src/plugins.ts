@@ -21,6 +21,9 @@ export const PLUGIN_ACTIONS = [
   "setEnabled",
   "setHeaders",
   "setTokenHeader",
+  "testServer",
+  "loginServer",
+  "logoutServer",
   "cursorLoginStart",
   "cursorLoginStatus",
   "cursorLoginCancel",
@@ -29,6 +32,28 @@ export const PLUGIN_ACTIONS = [
   "update",
   "remove",
   "recheck",
+  "logo",
+  "logosCached",
+  "marketSettings",
+  "marketAddSource",
+  "marketRemoveSource",
+  "marketSetSourceEnabled",
+  "marketSetProxy",
+  "marketCatalog",
+  "marketClearCache",
+  "marketPreview",
+  "marketInstall",
+  "composioSetKey",
+  "composioClearKey",
+  "composioStatus",
+  "composioConnected",
+  "composioToolkits",
+  "composioLink",
+  "composioDisconnect",
+  "composioAdd",
+  "composioRemove",
+  "composioAdded",
+  "composioPlugins",
 ] as const;
 export type PluginAction = (typeof PLUGIN_ACTIONS)[number];
 
@@ -271,6 +296,7 @@ export interface PluginArgs {
   logo: {
     own?: string | null;
     homepage?: string | null;
+    origin?: string | null;
     plugin?: string | null;
     /** A market entry in a GitHub repository: its own logo is read from its manifest there (repo, ref, path). */
     repo?: string | null;
@@ -279,6 +305,16 @@ export interface PluginArgs {
     /** A Composio toolkit's slug: the host looks up the logo address in its own list, and fetches it over https only. */
     composio?: string | null;
   };
+  logosCached: PluginLogosCachedArgs;
+  marketSettings: Record<string, never>;
+  marketAddSource: { url: string; name?: string };
+  marketRemoveSource: { url: string };
+  marketSetSourceEnabled: { url: string; enabled?: boolean };
+  marketSetProxy: { proxy?: string };
+  marketCatalog: { mode?: "cached" | "refresh"; source?: string };
+  marketClearCache: Record<string, never>;
+  marketPreview: { name: string; source: string };
+  marketInstall: { name: string; source: string; sha: string };
   /** Keep the Composio API key, sealed. It is never sent back: `composioStatus` only says that one is set. */
   composioSetKey: { key: string };
   composioClearKey: Record<string, never>;
@@ -378,6 +414,17 @@ export interface PluginResults {
   testServer: PluginTestResult;
   loginServer: { pendingId: string; authorizationUrl: string };
   logoutServer: { name: string; server: string };
+  logo: PluginLogoResult;
+  logosCached: PluginLogosCachedResult;
+  marketSettings: MarketSettings;
+  marketAddSource: MarketSettings;
+  marketRemoveSource: MarketSettings;
+  marketSetSourceEnabled: MarketSettings;
+  marketSetProxy: MarketSettings;
+  marketCatalog: MarketCatalog;
+  marketClearCache: { cleared: number; icons: number };
+  marketPreview: MarketPreview;
+  marketInstall: { name: string };
   add: { name: string };
   update: { names: string[] };
   remove: { name: string };

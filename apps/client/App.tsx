@@ -66,6 +66,7 @@ import {
   takeTemplateFromPage,
   templateLinkId,
 } from "./src/pages/templates/link";
+import { QueryProvider } from "./src/query/provider";
 import {
   AttachmentFiles,
   createAttachmentFiles,
@@ -356,65 +357,96 @@ function App() {
     <LanguageSettings.Provider value={language}>
       <ElementPicking.Provider value={elementPicker}>
         <Host.Provider value={host}>
-          <SavedHosts.Provider value={savedHosts}>
-            <PictureModes.Provider value={pictureMode}>
-              <ProcessDetails.Provider value={processDetail}>
-                <AttachmentFiles.Provider value={attachmentFiles}>
-                  <LocalFiles.Provider value={localFiles}>
-                    <Palette.Provider value={c}>
-                      <Fonts.Provider value={fonts}>
-                        <Screen.Provider value={layout}>
-                          <SafeArea
-                            testID="app-safe-area"
-                            style={{ backgroundColor: c().canvas }}
-                          >
-                            <If
-                              when={showsWorkspace(gate())}
-                              else={
+          <QueryProvider host={host}>
+            <SavedHosts.Provider value={savedHosts}>
+              <PictureModes.Provider value={pictureMode}>
+                <ProcessDetails.Provider value={processDetail}>
+                  <AttachmentFiles.Provider value={attachmentFiles}>
+                    <LocalFiles.Provider value={localFiles}>
+                      <Palette.Provider value={c}>
+                        <Fonts.Provider value={fonts}>
+                          <Screen.Provider value={layout}>
+                            <SafeArea
+                              testID="app-safe-area"
+                              style={{ backgroundColor: c().canvas }}
+                            >
+                              <If
+                                when={showsWorkspace(gate())}
+                                else={
+                                  <If
+                                    when={
+                                      loadingWebWorkspace() ||
+                                      !workspaceSettled()
+                                    }
+                                    else={
+                                      <Connection
+                                        initial={
+                                          offeredAddress() ??
+                                          (canReturnToWorkspace(gate())
+                                            ? null
+                                            : host.address())
+                                        }
+                                        layout={layout()}
+                                        resuming={startingLocal()}
+                                        openingWeb={openingWeb()}
+                                        choosingHost={forcedConnect()}
+                                        activeOrigin={host.address()?.origin}
+                                        activeConnected={
+                                          host.hasConnected() &&
+                                          host.state().status === "open"
+                                        }
+                                        onCancel={
+                                          canReturnToWorkspace(gate())
+                                            ? cancelConnection
+                                            : undefined
+                                        }
+                                        onConnect={connect}
+                                      />
+                                    }
+                                  >
+                                    <Revealed>
+                                      <WorkspaceSkeleton layout={layout()} />
+                                    </Revealed>
+                                  </If>
+                                }
+                              >
                                 <If
-                                  when={
-                                    loadingWebWorkspace() || !workspaceSettled()
-                                  }
+                                  when={isNextUiActive({
+                                    layout: layout(),
+                                    os: platform.os,
+                                    uiVersion: uiVersion(),
+                                  })}
                                   else={
-                                    <Connection
-                                      initial={
-                                        offeredAddress() ??
-                                        (canReturnToWorkspace(gate())
-                                          ? null
-                                          : host.address())
-                                      }
+                                    <Workspace
                                       layout={layout()}
-                                      resuming={startingLocal()}
-                                      openingWeb={openingWeb()}
-                                      choosingHost={forcedConnect()}
-                                      activeOrigin={host.address()?.origin}
-                                      activeConnected={
-                                        host.hasConnected() &&
-                                        host.state().status === "open"
+                                      theme={theme()}
+                                      onTheme={changeTheme}
+                                      paletteId={paletteId()}
+                                      onPalette={changePalette}
+                                      flavor={flavor()}
+                                      onFlavor={changeFlavor}
+                                      chatWidth={chatWidth()}
+                                      onChatWidth={changeChatWidth}
+                                      chatRail={chatRail()}
+                                      onChatRail={changeChatRail}
+                                      onFonts={changeFonts}
+                                      uiVersion={uiVersion()}
+                                      onUiVersion={changeUiVersion}
+                                      notifications={{
+                                        enabled: () => notifications.enabled(),
+                                        changeEnabled:
+                                          notifications.changeEnabled,
+                                      }}
+                                      onConnect={openConnection}
+                                      onSwitchHost={switchHost}
+                                      phoneSetupDismissedFor={dismissedPhoneSetup()}
+                                      onDismissPhoneSetup={(origin) =>
+                                        dismissedPhoneSetup.set(origin)
                                       }
-                                      onCancel={
-                                        canReturnToWorkspace(gate())
-                                          ? cancelConnection
-                                          : undefined
-                                      }
-                                      onConnect={connect}
                                     />
                                   }
                                 >
-                                  <Revealed>
-                                    <WorkspaceSkeleton layout={layout()} />
-                                  </Revealed>
-                                </If>
-                              }
-                            >
-                              <If
-                                when={isNextUiActive({
-                                  layout: layout(),
-                                  os: platform.os,
-                                  uiVersion: uiVersion(),
-                                })}
-                                else={
-                                  <Workspace
+                                  <NextWorkspace
                                     layout={layout()}
                                     theme={theme()}
                                     onTheme={changeTheme}
@@ -429,6 +461,8 @@ function App() {
                                     onFonts={changeFonts}
                                     uiVersion={uiVersion()}
                                     onUiVersion={changeUiVersion}
+                                    iconVariant={iconVariant()}
+                                    onIconVariant={changeIconVariant}
                                     notifications={{
                                       enabled: () => notifications.enabled(),
                                       changeEnabled:
@@ -441,108 +475,83 @@ function App() {
                                       dismissedPhoneSetup.set(origin)
                                     }
                                   />
+                                </If>
+                              </If>
+                              <If when={!forcedConnect()}>
+                                <HostRestartScreen onConnect={openConnection} />
+                              </If>
+                              <ClientUpdateScreen />
+                              <If
+                                when={
+                                  isDesktopPlatform &&
+                                  host.hasConnected() &&
+                                  !dismissCompatibility() &&
+                                  desktopTooOld(applicationVersion)
                                 }
                               >
-                                <NextWorkspace
-                                  layout={layout()}
-                                  theme={theme()}
-                                  onTheme={changeTheme}
-                                  paletteId={paletteId()}
-                                  onPalette={changePalette}
-                                  flavor={flavor()}
-                                  onFlavor={changeFlavor}
-                                  chatWidth={chatWidth()}
-                                  onChatWidth={changeChatWidth}
-                                  chatRail={chatRail()}
-                                  onChatRail={changeChatRail}
-                                  onFonts={changeFonts}
-                                  uiVersion={uiVersion()}
-                                  onUiVersion={changeUiVersion}
-                                  iconVariant={iconVariant()}
-                                  onIconVariant={changeIconVariant}
-                                  notifications={{
-                                    enabled: () => notifications.enabled(),
-                                    changeEnabled: notifications.changeEnabled,
+                                <View
+                                  role="alert"
+                                  style={{
+                                    ...row,
+                                    flexShrink: 0,
+                                    minHeight: space[40],
+                                    paddingLeft: space[16],
+                                    paddingRight: space[4],
+                                    borderTopWidth: 1,
+                                    borderColor: c().border,
+                                    backgroundColor: c().canvas,
+                                    gap: space[8],
                                   }}
-                                  onConnect={openConnection}
-                                  onSwitchHost={switchHost}
-                                  phoneSetupDismissedFor={dismissedPhoneSetup()}
-                                  onDismissPhoneSetup={(origin) =>
-                                    dismissedPhoneSetup.set(origin)
-                                  }
-                                />
+                                >
+                                  <Label style={{ flex: 1 }}>
+                                    {uiText("thisHostNeedsTheEtaDesktop", {
+                                      MIN_DESKTOP,
+                                      applicationVersion,
+                                    })}
+                                  </Label>
+                                  <Button
+                                    label={uiText(
+                                      "dismissCompatibilityWarning",
+                                    )}
+                                    icon="close"
+                                    iconOnly
+                                    size={control.lg}
+                                    iconSize={icon.md}
+                                    tone="ghost"
+                                    onPress={() =>
+                                      dismissCompatibility.set(true)
+                                    }
+                                  />
+                                </View>
                               </If>
-                            </If>
-                            <If when={!forcedConnect()}>
-                              <HostRestartScreen onConnect={openConnection} />
-                            </If>
-                            <ClientUpdateScreen />
-                            <If
-                              when={
-                                isDesktopPlatform &&
-                                host.hasConnected() &&
-                                !dismissCompatibility() &&
-                                desktopTooOld(applicationVersion)
-                              }
-                            >
-                              <View
-                                role="alert"
-                                style={{
-                                  ...row,
-                                  flexShrink: 0,
-                                  minHeight: space[40],
-                                  paddingLeft: space[16],
-                                  paddingRight: space[4],
-                                  borderTopWidth: 1,
-                                  borderColor: c().border,
-                                  backgroundColor: c().canvas,
-                                  gap: space[8],
-                                }}
+                              <If
+                                when={
+                                  !(
+                                    showsWorkspace(gate()) &&
+                                    isNextUiActive({
+                                      layout: layout(),
+                                      os: platform.os,
+                                      uiVersion: uiVersion(),
+                                    })
+                                  )
+                                }
                               >
-                                <Label style={{ flex: 1 }}>
-                                  {uiText("thisHostNeedsTheEtaDesktop", {
-                                    MIN_DESKTOP,
-                                    applicationVersion,
-                                  })}
-                                </Label>
-                                <Button
-                                  label={uiText("dismissCompatibilityWarning")}
-                                  icon="close"
-                                  iconOnly
-                                  size={control.lg}
-                                  iconSize={icon.md}
-                                  tone="ghost"
-                                  onPress={() => dismissCompatibility.set(true)}
-                                />
-                              </View>
-                            </If>
-                            <If
-                              when={
-                                !(
-                                  showsWorkspace(gate()) &&
-                                  isNextUiActive({
-                                    layout: layout(),
-                                    os: platform.os,
-                                    uiVersion: uiVersion(),
-                                  })
-                                )
-                              }
-                            >
-                              <ClientUpdateNotice />
-                            </If>
-                          </SafeArea>
-                          <NotificationHost />
-                          <ElementPickerOverlay />
-                          {attachmentFiles.writer()}
-                          <LocalFileViewer layout={layout()} />
-                        </Screen.Provider>
-                      </Fonts.Provider>
-                    </Palette.Provider>
-                  </LocalFiles.Provider>
-                </AttachmentFiles.Provider>
-              </ProcessDetails.Provider>
-            </PictureModes.Provider>
-          </SavedHosts.Provider>
+                                <ClientUpdateNotice />
+                              </If>
+                            </SafeArea>
+                            <NotificationHost />
+                            <ElementPickerOverlay />
+                            {attachmentFiles.writer()}
+                            <LocalFileViewer layout={layout()} />
+                          </Screen.Provider>
+                        </Fonts.Provider>
+                      </Palette.Provider>
+                    </LocalFiles.Provider>
+                  </AttachmentFiles.Provider>
+                </ProcessDetails.Provider>
+              </PictureModes.Provider>
+            </SavedHosts.Provider>
+          </QueryProvider>
         </Host.Provider>
       </ElementPicking.Provider>
     </LanguageSettings.Provider>

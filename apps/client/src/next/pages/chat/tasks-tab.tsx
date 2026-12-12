@@ -1,9 +1,7 @@
 import type {
-  BoardTaskDetail,
   BoardTaskStatus,
   BoardTaskView,
   MessageView,
-  TaskActivityView,
   TaskDependencyView,
   TaskRunView,
 } from "@eta/client-contracts";
@@ -11,8 +9,12 @@ import type { TaskPanelSort } from "../../../shared/panel-sort";
 import type { TreeRow } from "../../../shared/panel-tree";
 import { signal, View } from "nsh";
 import { Input } from "nsh/base";
+import { tasksApi } from "../../../api/domains/tasks";
+import { useTransport } from "../../../api/transport";
 import { uiText, useText } from "../../../i18n";
-import { follow, relativeTime, useHost } from "../../../services/host";
+import { useMutation } from "../../../query/use-mutation";
+import { useSubscription } from "../../../query/use-subscription";
+import { relativeTime, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import {
   taskExecutorId,
@@ -150,6 +152,7 @@ function DockedTaskDetail(props: {
   onSelectTask: (taskId: string) => void;
 }) {
   const host = useHost();
+  const transport = useTransport();
   const c = colors();
   const fonts = Fonts();
   const text = useText();
@@ -166,102 +169,89 @@ function DockedTaskDetail(props: {
   >(undefined);
   const inspectingRun = signal<TaskRunView | undefined>(undefined);
 
-  const target = () => `tasks.${props.taskId}`;
-  follow(target);
-
-  const detail = () =>
-    host.section<BoardTaskDetail>(target(), "task") ??
-    host.section<BoardTaskDetail>(target(), "detail");
+  const taskLoad = useSubscription(() =>
+    tasksApi.subscriptions.detail(props.taskId),
+  );
+  const detail = () => taskLoad.data()?.detail;
   const summary = () => host.tasks().find((t) => t.id === props.taskId);
-  const taskLoad = useLoadState({
-    targets: () => [target()],
-    ready: () => Boolean(detail()),
-  });
-  const activity = () => host.list<TaskActivityView>(target(), "activity");
+  const activity = () => taskLoad.data()?.activity ?? [];
+
+  const updateMutation = useMutation(() =>
+    tasksApi.mutations.update(transport),
+  );
+  const rerunMutation = useMutation(() => tasksApi.mutations.rerun(transport));
+  const interruptMutation = useMutation(() =>
+    tasksApi.mutations.interrupt(transport),
+  );
+  const archiveMutation = useMutation(() =>
+    tasksApi.mutations.archive(transport),
+  );
+  const unarchiveMutation = useMutation(() =>
+    tasksApi.mutations.unarchive(transport),
+  );
+  const deleteMutation = useMutation(() =>
+    tasksApi.mutations.remove(transport),
+  );
+  const cancelWatchMutation = useMutation(() =>
+    tasksApi.mutations.cancelWatch(transport),
+  );
 
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
-  async function updateStatus(nextStatus: BoardTaskStatus) {
+  function updateStatus(nextStatus: BoardTaskStatus) {
     statusPickerOpen.set(false);
-    await host.action(() =>
-      host.optimistic(props.taskId, { status: nextStatus }, () =>
-        host.call("tasks", "update", {
-          taskId: props.taskId,
-          status: nextStatus,
-        }),
-      ),
-    );
+    updateMutation.mutate({ taskId: props.taskId, status: nextStatus });
   }
 
-  async function saveEdit() {
+  function saveEdit() {
     const title = editTitle().trim();
     const description = editDesc().trim();
     if (!title) return;
     editingOpen.set(false);
-    await host.action(() =>
-      host.optimistic(props.taskId, { title }, () =>
-        host.call("tasks", "update", {
-          taskId: props.taskId,
-          title,
-          description,
-        }),
-      ),
-    );
+    updateMutation.mutate({ taskId: props.taskId, title, description });
   }
 
-  async function rerunTask() {
+  function rerunTask() {
     actionsOpen.set(false);
-    await host.action(() =>
-      host.call("tasks", "rerun", { taskId: props.taskId }),
-    );
+    rerunMutation.mutate({ taskId: props.taskId });
   }
 
-  async function interruptTask(runId?: string) {
+  function interruptTask(runId?: string) {
     actionsOpen.set(false);
-    await host.action(() =>
-      host.call("tasks", "interrupt", {
-        taskId: props.taskId,
-        ...(runId ? { runId } : {}),
-      }),
-    );
+    if (!runId) return;
+    interruptMutation.mutate({ taskId: props.taskId, runId });
   }
 
   async function toggleArchive(archived: boolean) {
     actionsOpen.set(false);
     if (archived) {
-      await host.action(() =>
-        host.optimistic(props.taskId, { archivedAt: null }, () =>
-          host.call("tasks", "unarchive", { taskId: props.taskId }),
-        ),
-      );
+      unarchiveMutation.mutate({ taskId: props.taskId });
       return;
     }
-    await host.action(() =>
-      host.optimistic(props.taskId, { archivedAt: Date.now() }, () =>
-        host.call("tasks", "archive", {
-          taskId: props.taskId,
-          stopRuns: false,
-        }),
-      ),
-    );
-    props.onBack();
+    try {
+      await archiveMutation.mutateAsync({
+        taskId: props.taskId,
+        stopRuns: false,
+      });
+      props.onBack();
+    } catch {
+      // Global errorPolicy routes wire/server failures through MutationCache.
+    }
   }
 
   async function deleteTask() {
-    const res = await host.action(() =>
-      host.call("tasks", "delete", { taskId: props.taskId }),
-    );
-    if (res !== undefined) {
+    try {
+      await deleteMutation.mutateAsync({ taskId: props.taskId });
       confirmDelete.set(false);
       props.onBack();
+    } catch {
+      // Global errorPolicy routes wire/server failures through MutationCache.
     }
   }
 
-  async function cancelWatch() {
-    await host.action(() =>
-      host.call("tasks", "cancelWatch", { taskId: props.taskId }),
-    );
+  function cancelWatch() {
+    cancelWatchMutation.mutate({ taskId: props.taskId });
   }
 
   return (

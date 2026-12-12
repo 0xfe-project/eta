@@ -1,10 +1,9 @@
-import type {
-  ProjectDirectoryListing,
-  ProjectResults,
-  ProjectView,
-} from "@eta/client-contracts";
+import type { ProjectView } from "@eta/client-contracts";
 import type { ViewRef } from "nsh";
-import { cleanup, computed, effect, signal, View } from "nsh";
+import { computed, effect, signal, untracked, View } from "nsh";
+import { projectsApi } from "../../../api/domains/projects";
+import { queryKeys } from "../../../api/keys";
+import { useTransport } from "../../../api/transport";
 import {
   Button,
   colors,
@@ -28,7 +27,8 @@ import {
   space,
 } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
-import { useHost } from "../../../services/host";
+import { useQueryClient } from "../../../query/client";
+import { useQuery } from "../../../query/use-query";
 import { problemText } from "../../../services/problem-text";
 import { directoryCrumbs, parentDirectory } from "./format";
 
@@ -40,63 +40,33 @@ export function ConversationFiles(props: {
   phone: boolean;
   onOpenFile: (path: string) => void;
 }) {
-  const host = useHost();
+  const transport = useTransport();
+  const getClient = useQueryClient();
   const c = colors();
   const type = textFaces();
   const currentPath = signal("");
   const query = signal("");
-  const listing = signal<ProjectDirectoryListing | undefined>(undefined);
-  const loading = signal(true);
-  const error = signal<unknown>(undefined);
-  const revision = signal(0);
-  const cache = new Map<string, ProjectDirectoryListing>();
   let searchInput: ViewRef | undefined;
 
   // The project row is one object in the host snapshot, replaced on every push.
   // The id string is not, so a push does not list the directory again.
   const projectId = computed(() => props.project.id);
-  let lastProjectId = "";
+  let lastProjectId = untracked(projectId);
   effect(() => {
     const id = projectId();
     if (id !== lastProjectId) {
       lastProjectId = id;
-      cache.clear();
       currentPath.set("");
       query.set("");
     }
-    const dir = currentPath();
-    void revision();
-    const cacheKey = `${id}:${dir}`;
-    const cached = cache.get(cacheKey);
-    if (cached) {
-      listing.set(cached);
-      loading.set(false);
-      error.set(undefined);
-      return;
-    }
-    let active = true;
-    cleanup(() => {
-      active = false;
-    });
-    loading.set(true);
-    error.set(undefined);
-    void host
-      .call<ProjectResults["directory"]>("projects", "directory", {
-        projectId: id,
-        ...(dir ? { path: dir } : {}),
-      })
-      .then((result) => {
-        if (!active) return;
-        cache.set(cacheKey, result);
-        listing.set(result);
-        loading.set(false);
-      })
-      .catch((cause: unknown) => {
-        if (!active) return;
-        error.set(cause);
-        loading.set(false);
-      });
   });
+
+  const dirQuery = useQuery(() =>
+    projectsApi.queries.directory(transport, projectId(), currentPath()),
+  );
+  const listing = () => dirQuery.data();
+  const loading = () => dirQuery.isPending();
+  const error = () => dirQuery.error();
 
   function openDirectory(path: string) {
     query.set("");
@@ -104,8 +74,9 @@ export function ConversationFiles(props: {
   }
 
   function refresh() {
-    cache.clear();
-    revision.set(revision() + 1);
+    void untracked(getClient).invalidateQueries({
+      queryKey: queryKeys.projects.directory(projectId(), currentPath()),
+    });
   }
 
   const normalizedQuery = () => query().trim().toLowerCase();

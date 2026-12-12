@@ -88,3 +88,38 @@ export interface MemoryConsolidateResultView {
   prunedArchive: number;
   indexLines: number;
 }
+
+export const MEMORY_ACTIONS = [
+  "setSettings",
+  "inspect",
+  "consolidate",
+  "archive",
+  "restore",
+] as const;
+
+export type MemoryAction = (typeof MEMORY_ACTIONS)[number];
+
+export type MemoryTargetArgs =
+  | { scope: "project"; projectId: string }
+  | { scope: "agent"; agentId: string };
+
+export interface MemoryArgs {
+  setSettings: Partial<MemoryGovernanceSettings>;
+  inspect: MemoryTargetArgs & {
+    topic?: string;
+    month?: string;
+    query?: string;
+    includeArchived?: boolean;
+  };
+  consolidate: MemoryTargetArgs & { force?: boolean };
+  archive: MemoryTargetArgs & { id: string; reason?: string };
+  restore: MemoryTargetArgs & { id: string };
+}
+
+export interface MemoryResults {
+  setSettings: { settings: MemoryGovernanceSettings };
+  inspect: MemoryInspectResult;
+  consolidate: MemoryConsolidateResultView;
+  archive: { entry: MemoryEntryView };
+  restore: { entry: MemoryEntryView };
+}

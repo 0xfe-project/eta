@@ -30,6 +30,7 @@ export * from "./plugins";
 export * from "./product";
 export * from "./providers";
 export * from "./routines";
+export type * from "./rpc";
 export * from "./run";
 export * from "./search";
 export * from "./skill-files";

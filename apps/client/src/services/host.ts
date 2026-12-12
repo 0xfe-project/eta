@@ -227,6 +227,18 @@ export function createHost(options: HostOptions = {}) {
     active = now;
   });
 
+  const attachedEffects = signal<readonly (() => void)[]>([]);
+  effect(() => {
+    for (const run of attachedEffects()) run();
+  });
+  function attachEffect(run: () => void) {
+    untracked(() => {
+      attachedEffects.update((list) =>
+        list.includes(run) ? list : [...list, run],
+      );
+    });
+  }
+
   /**
    * Opens the wire to `next`, or closes it. `keepWorkspace` is for the app reconnecting to the
    * host it already shows (waking up, or Retry after the retries gave up): the user did not ask
@@ -472,6 +484,7 @@ export function createHost(options: HostOptions = {}) {
     onEvent: (target: string, listener: (event: WireEvent) => void) =>
       wire?.onEvent(target, listener) ?? (() => {}),
     action,
+    attachEffect,
     optimistic,
     upgrade: upgrades.status,
     upgradeUnreachable: upgrades.unreachable,

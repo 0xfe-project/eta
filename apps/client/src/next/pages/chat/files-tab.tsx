@@ -1,17 +1,17 @@
 import type {
   ProjectDirectoryListing,
-  ProjectFileContent,
-  ProjectResults,
   ProjectView,
 } from "@eta/client-contracts";
 import type { EmptyStatus } from "../../../shared/pending";
-import { cleanup, computed, effect, Image, signal, View } from "nsh";
+import { computed, effect, Image, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
+import { projectsApi } from "../../../api/domains/projects";
+import { useTransport } from "../../../api/transport";
 import { useText } from "../../../i18n";
-import { useHost } from "../../../services/host";
+import { useQueryClient } from "../../../query/client";
+import { useQuery } from "../../../query/use-query";
 import { problemText } from "../../../services/problem-text";
 import { fileIconUrl, formatFileSize } from "../../../shared/file-format";
-import { settled } from "../../../shared/pending";
 import {
   colors,
   focusRing,
@@ -66,38 +66,18 @@ function CodePreviewModal(props: {
   size?: number;
   onClose: () => void;
 }) {
-  const host = useHost();
+  const transport = useTransport();
   const c = colors();
   const text = useText();
-  const content = signal<ProjectFileContent | undefined>(undefined);
-  const loading = signal(true);
-  const error = signal("");
-
-  effect(() => {
-    const projectId = props.projectId;
-    const path = props.path;
-    let active = true;
-    cleanup(() => {
-      active = false;
-    });
-    loading.set(true);
-    error.set("");
-    void host
-      .call<ProjectResults["readFile"]>("projects", "readFile", {
-        projectId,
-        path,
-      })
-      .then((res) => {
-        if (!active) return;
-        content.set(res);
-        loading.set(false);
-      })
-      .catch((cause: unknown) => {
-        if (!active) return;
-        error.set(cause instanceof Error ? cause.message : String(cause));
-        loading.set(false);
-      });
-  });
+  const fileQuery = useQuery(() =>
+    projectsApi.queries.readFile(transport, props.projectId, props.path),
+  );
+  const content = () => fileQuery.data();
+  const loading = () => fileQuery.isPending();
+  const error = () => {
+    const err = fileQuery.error();
+    return err ? (err instanceof Error ? err.message : String(err)) : "";
+  };
 
   const lines = (): string[] => {
     const file = content();
@@ -198,6 +178,13 @@ function CodePreviewModal(props: {
   );
 }
 
+function sortEntries(entries: ProjectDirectoryListing["entries"]) {
+  return [...entries].sort((a, b) => {
+    if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+}
+
 /**
  * Right-sidebar Files tab matching concept v73:
  * - Modern IDE expandable file tree with 1px indent guides, chevrons, and `vscode-material-icon-theme` icons
@@ -206,19 +193,16 @@ function CodePreviewModal(props: {
  * - Line-numbered Code Preview Modal (`780px × 72vh`)
  */
 export function NextFilesTab(props: { project?: ProjectView }) {
-  const host = useHost();
+  const transport = useTransport();
+  const getClient = useQueryClient();
   const c = colors();
   const fonts = Fonts();
   const text = useText();
   const query = signal("");
   const expanded = signal<Record<string, boolean>>({});
-  const dirCache = signal<Record<string, ProjectDirectoryListing["entries"]>>(
-    {},
-  );
-  const loadingRoot = signal(false);
-  const rootError = signal<unknown>(undefined);
-  const retryingRoot = signal(false);
-  const rootSettled = settled(() => !loadingRoot());
+  const subDirCache = signal<
+    Record<string, ProjectDirectoryListing["entries"]>
+  >({});
   const previewFile = signal<{ path: string; size?: number } | undefined>(
     undefined,
   );
@@ -227,40 +211,31 @@ export function NextFilesTab(props: { project?: ProjectView }) {
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
   const projectId = computed(() => props.project?.id ?? "");
+  const rootQuery = useQuery(() =>
+    projectsApi.queries.directory(transport, projectId(), ""),
+  );
 
-  function loadDirectory(id: string, dirPath: string) {
-    if (!id) return;
-    const key = dirPath;
-    if (dirCache()[key]) return;
-    if (dirPath === "") {
-      loadingRoot.set(true);
-      rootError.set(undefined);
-    }
-    void host
-      .call<ProjectResults["directory"]>("projects", "directory", {
-        projectId: id,
-        ...(dirPath ? { path: dirPath } : {}),
-      })
-      .then((res: ProjectDirectoryListing) => {
+  const dirCache = computed<Record<string, ProjectDirectoryListing["entries"]>>(
+    () => {
+      const rootData = rootQuery.data();
+      const subs = subDirCache();
+      if (!rootData) return subs;
+      return { "": sortEntries(rootData.entries), ...subs };
+    },
+  );
+
+  function loadSubdirectory(id: string, dirPath: string) {
+    if (!id || !dirPath || subDirCache()[dirPath]) return;
+    void untracked(getClient)
+      .fetchQuery(projectsApi.queries.directory(transport, id, dirPath))
+      .then((res) => {
         if (projectId() !== id) return;
-        const sorted = [...res.entries].sort((a, b) => {
-          if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
-          return a.name.localeCompare(b.name);
-        });
-        dirCache.update((prev) => ({ ...prev, [key]: sorted }));
-        if (dirPath === "") {
-          loadingRoot.set(false);
-          retryingRoot.set(false);
-          rootError.set(undefined);
-        }
+        subDirCache.update((prev) => ({
+          ...prev,
+          [dirPath]: sortEntries(res.entries),
+        }));
       })
-      .catch((cause: unknown) => {
-        if (dirPath === "") {
-          loadingRoot.set(false);
-          retryingRoot.set(false);
-          rootError.set(cause);
-        }
-      });
+      .catch(() => {});
   }
 
   let lastProjectId = "";
@@ -268,13 +243,10 @@ export function NextFilesTab(props: { project?: ProjectView }) {
     const id = projectId();
     if (id === lastProjectId) return;
     lastProjectId = id;
-    dirCache.set({});
+    subDirCache.set({});
     expanded.set({});
     query.set("");
-    rootError.set(undefined);
-    retryingRoot.set(false);
     previewFile.set(undefined);
-    if (id) loadDirectory(id, "");
   });
 
   function toggleDir(path: string) {
@@ -283,7 +255,7 @@ export function NextFilesTab(props: { project?: ProjectView }) {
       expanded.update(({ [path]: _removed, ...rest }) => rest);
     } else {
       expanded.update((prev) => ({ ...prev, [path]: true }));
-      loadDirectory(projectId(), path);
+      loadSubdirectory(projectId(), path);
     }
   }
 
@@ -355,7 +327,7 @@ export function NextFilesTab(props: { project?: ProjectView }) {
           </View>
         }
       >
-        {(proj) => (
+        {() => (
           <>
             <View
               style={{
@@ -431,9 +403,9 @@ export function NextFilesTab(props: { project?: ProjectView }) {
                   status={
                     (query().trim()
                       ? "empty"
-                      : !rootSettled()
+                      : rootQuery.settledStatus() === "loading"
                         ? "loading"
-                        : rootError()
+                        : rootQuery.isError()
                           ? "error"
                           : "empty") satisfies EmptyStatus
                   }
@@ -446,13 +418,12 @@ export function NextFilesTab(props: { project?: ProjectView }) {
                   }
                   error={{
                     title: text("nextFilesLoadFailed"),
-                    description: rootError()
-                      ? problemText(rootError())
+                    description: rootQuery.error()
+                      ? problemText(rootQuery.error())
                       : undefined,
-                    retrying: retryingRoot(),
+                    retrying: rootQuery.isFetching(),
                     retry: () => {
-                      retryingRoot.set(true);
-                      loadDirectory(proj().id, "");
+                      void rootQuery.refetch();
                     },
                   }}
                   empty={{
@@ -569,7 +540,7 @@ export function NextFilesTab(props: { project?: ProjectView }) {
             <If when={previewFile()}>
               {(file) => (
                 <CodePreviewModal
-                  projectId={proj().id}
+                  projectId={projectId()}
                   path={file().path}
                   size={file().size}
                   onClose={() => previewFile.set(undefined)}
