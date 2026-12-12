@@ -119,6 +119,7 @@ function App() {
     paletteId,
     flavor,
     uiVersion,
+    iconVariant,
     changeTheme,
     changePalette,
     changeFlavor,
@@ -126,6 +127,7 @@ function App() {
     changeChatWidth,
     changeChatRail,
     changeUiVersion,
+    changeIconVariant,
   } = createAppearancePreferences();
   const layout = (): Layout =>
     windowSize().width < 600
@@ -456,6 +458,8 @@ function App() {
                                   onFonts={changeFonts}
                                   uiVersion={uiVersion()}
                                   onUiVersion={changeUiVersion}
+                                  iconVariant={iconVariant()}
+                                  onIconVariant={changeIconVariant}
                                   notifications={{
                                     enabled: () => notifications.enabled(),
                                     changeEnabled: notifications.changeEnabled,

@@ -1,4 +1,9 @@
-import type { ChatWidth, Theme, UiVersion } from "../shared/appearance-types";
+import type {
+  ChatWidth,
+  IconVariant,
+  Theme,
+  UiVersion,
+} from "../shared/appearance-types";
 import type { Flavor, PaletteId } from "../shared/palettes";
 import { setColorScheme, signal, Storage } from "nsh";
 import { flavors, paletteIds } from "../shared/palettes";
@@ -17,12 +22,47 @@ const flavorKey = "eta.appearance.flavor";
 
 const uiVersionKey = "eta.appearance.uiVersion";
 
+const iconVariantKey = "eta.appearance.iconVariant";
+
+const activeIconVariant = signal<IconVariant>("colorful");
+
+/** Reactive accessor for the active Next UI icon variant, readable by `KubaiIcon` without prop drilling. */
+export function iconVariantPreference(): IconVariant {
+  return activeIconVariant();
+}
+
+/** Update the shared reactive icon variant signal directly (used by preferences & workspace sync). */
+export function setActiveIconVariant(next: IconVariant): void {
+  activeIconVariant.set(next);
+}
+
+function isIconVariant(value: string | null | undefined): value is IconVariant {
+  return value === "colorful" || value === "duotone" || value === "mono";
+}
+
 export function createAppearancePreferences() {
   const theme = signal<Theme>("system");
   const chatRail = signal(false);
   const paletteId = signal<PaletteId>("default");
   const flavor = signal<Flavor>("mocha");
   const uiVersion = signal<UiVersion>("legacy");
+  const iconVariant = signal<IconVariant>("colorful");
+  let iconVariantChanged = false;
+  activeIconVariant.set("colorful");
+  void Storage.getItem(iconVariantKey)
+    .then((stored) => {
+      if (!iconVariantChanged && isIconVariant(stored)) {
+        iconVariant.set(stored);
+        activeIconVariant.set(stored);
+      }
+    })
+    .catch(() => {});
+  function changeIconVariant(next: IconVariant) {
+    iconVariantChanged = true;
+    iconVariant.set(next);
+    activeIconVariant.set(next);
+    void Storage.setItem(iconVariantKey, next).catch(() => {});
+  }
   void Storage.getItem(uiVersionKey)
     .then((stored) => {
       if (stored === "next" || stored === "legacy") uiVersion.set(stored);
@@ -116,6 +156,7 @@ export function createAppearancePreferences() {
     paletteId,
     flavor,
     uiVersion,
+    iconVariant,
     changeTheme,
     changePalette,
     changeFlavor,
@@ -123,5 +164,6 @@ export function createAppearancePreferences() {
     changeChatWidth,
     changeChatRail,
     changeUiVersion,
+    changeIconVariant,
   };
 }

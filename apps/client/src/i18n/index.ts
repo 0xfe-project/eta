@@ -129,6 +129,14 @@ const messages = {
   ],
   uiVersionNext: ["Next", "新版"],
   uiVersionLegacy: ["Classic", "经典旧版"],
+  iconVariant: ["Icon style", "图标风格"],
+  iconVariantHint: [
+    "Choose between colorful duotone, monochrome duotone, or pure monochrome line icons.",
+    "在多彩双色、单色双色或纯单色线性图标之间切换。",
+  ],
+  iconVariantColorful: ["Colorful", "多彩双色"],
+  iconVariantDuotone: ["Duotone", "单色双色"],
+  iconVariantMono: ["Monochrome", "纯单色"],
   nextGroupsHeader: ["Groups & chats", "群聊与会话"],
   nextBackToLegacy: ["Switch to Classic UI", "切回经典旧版"],
   nextPhaseSlotHint: [

@@ -9,10 +9,18 @@ test("NextSettingsPage renders 17 sections, live search, UI version toggle, all 
     locale: "zh-CN",
   });
 
-  // 1. Settings sidebar & Appearance section (with UI version toggle)
+  // 1. Settings sidebar & Appearance section (with UI version & icon style toggles)
   await app.waitFor("id:next-settings-nav");
   await app.waitFor("id:next-settings-appearance");
   await app.waitFor("id:next-settings-ui-version-seg");
+  await app.waitFor("id:next-settings-icon-variant-seg");
+  expect(app.texts()).toContain("图标风格");
+  expect(app.texts()).toContain("多彩双色");
+  expect(app.texts()).toContain("单色双色");
+  expect(app.texts()).toContain("纯单色");
+  await app.press("label:单色双色");
+  await app.press("label:纯单色");
+  await app.press("label:多彩双色");
   expect(app.texts()).toContain("团队与能力");
   expect(app.texts()).toContain("工作流与设备");
   expect(app.texts()).toContain("应用与系统");
