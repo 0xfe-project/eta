@@ -84,7 +84,6 @@ import {
   acpMachines,
   acpReachable,
   parsePrivateNetworkError,
-  validateFontName,
   validateMarketProxyUrl,
   validateMarketSourceUrl,
 } from "../../../shared/settings-builders";
@@ -104,6 +103,7 @@ import {
   SegControl,
   TaskGlyph,
 } from "../../ui";
+import { NextFontPicker } from "./next-font-picker";
 import {
   SetButton,
   SetInput,
@@ -115,7 +115,6 @@ import {
   SetToggle,
 } from "./settings-primitives";
 
-const fontFieldWidth = 180;
 const minutesInputWidth = 68;
 const sourceNameWidth = 140;
 const proxyFieldWidth = 200;
@@ -202,28 +201,14 @@ export function AppearanceSection(props: AppearanceSectionProps) {
     return SYSTEM_BROWSER_ID;
   };
 
-  const ifaceDraft = signal(fonts().interface);
   const ifaceInvalid = signal(false);
-  const monoDraft = signal(fonts().mono);
+  const ifaceUnavailable = signal(false);
   const monoInvalid = signal(false);
+  const monoUnavailable = signal(false);
 
-  effect(() => {
-    ifaceDraft.set(fonts().interface);
-    monoDraft.set(fonts().mono);
-  });
-
-  function commitFont(kind: "interface" | "mono") {
-    const draft = kind === "interface" ? ifaceDraft : monoDraft;
-    const invalid = kind === "interface" ? ifaceInvalid : monoInvalid;
-    const value = draft().trim();
-    if (!validateFontName(value)) {
-      invalid.set(true);
-      return;
-    }
-    invalid.set(false);
-    draft.set(value);
-    if (value !== fonts()[kind]) {
-      props.onFonts({ ...fonts(), [kind]: value });
+  function updateFont(kind: "interface" | "mono", family: string) {
+    if (family !== fonts()[kind]) {
+      props.onFonts({ ...fonts(), [kind]: family });
     }
   }
 
@@ -494,21 +479,19 @@ export function AppearanceSection(props: AppearanceSectionProps) {
         <SetRow
           title={text("interfaceFont")}
           description={
-            ifaceInvalid() ? text("invalidFont") : text("interfaceFontHint")
+            ifaceInvalid()
+              ? text("invalidFont")
+              : ifaceUnavailable()
+                ? text("fontListUnavailable")
+                : text("interfaceFontHint")
           }
           trailing={
-            <SetInput
-              label={text("interfaceFont")}
-              value={ifaceDraft()}
-              placeholder="Geist Variable / Eta Sans"
-              invalid={ifaceInvalid()}
-              onChange={(v) => {
-                ifaceDraft.set(v);
-                ifaceInvalid.set(false);
-              }}
-              onBlur={() => commitFont("interface")}
-              onSubmit={() => commitFont("interface")}
-              style={{ width: fontFieldWidth }}
+            <NextFontPicker
+              kind="interface"
+              value={fonts().interface}
+              onChange={(family) => updateFont("interface", family)}
+              onInvalidChange={(next) => ifaceInvalid.set(next)}
+              onUnavailableChange={(next) => ifaceUnavailable.set(next)}
             />
           }
         />
@@ -516,22 +499,19 @@ export function AppearanceSection(props: AppearanceSectionProps) {
           divider
           title={text("monoFont")}
           description={
-            monoInvalid() ? text("invalidFont") : text("monoFontHint")
+            monoInvalid()
+              ? text("invalidFont")
+              : monoUnavailable()
+                ? text("fontListUnavailable")
+                : text("monoFontHint")
           }
           trailing={
-            <SetInput
-              label={text("monoFont")}
-              value={monoDraft()}
-              placeholder={text("sameAsInterface")}
-              mono
-              invalid={monoInvalid()}
-              onChange={(v) => {
-                monoDraft.set(v);
-                monoInvalid.set(false);
-              }}
-              onBlur={() => commitFont("mono")}
-              onSubmit={() => commitFont("mono")}
-              style={{ width: fontFieldWidth }}
+            <NextFontPicker
+              kind="mono"
+              value={fonts().mono}
+              onChange={(family) => updateFont("mono", family)}
+              onInvalidChange={(next) => monoInvalid.set(next)}
+              onUnavailableChange={(next) => monoUnavailable.set(next)}
             />
           }
         />
