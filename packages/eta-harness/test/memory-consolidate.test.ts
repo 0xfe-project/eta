@@ -86,7 +86,7 @@ describe("consolidateMemory and migrateMemoryToV2", () => {
         "# eta memory (untrusted)\r\n## decision\r\n- [1] Keep original\r\n";
       const backupPath = `${mainPath}.v1.bak`;
       await fs.writeFile(backupPath, original);
-      await fs.writeFile(mainPath, original + "- [2] Added later\r\n");
+      await fs.writeFile(mainPath, `${original}- [2] Added later\r\n`);
       const store = new MemoryStore({
         fs,
         mainPath,
