@@ -154,3 +154,25 @@ test("222 steps render a visible, non-overflowing proportional progress bar", as
   expect(active!.width).toBeGreaterThan(0);
   expect(done!.width + active!.width).toBeLessThanOrEqual(track!.width + 1);
 });
+
+test("member cards exclude in_review and blocked tasks and cap in_progress tasks to 3", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+  });
+
+  await app.waitFor("id:next-member-card-executor");
+  await app.press("id:test-load-member-tasks");
+  await app.waitFor("text:In-progress task 1");
+
+  const texts = app.texts();
+  expect(texts).toContain("In-progress task 1");
+  expect(texts).toContain("In-progress task 2");
+  expect(texts).toContain("In-progress task 3");
+  expect(texts).not.toContain("In-progress task 4");
+  expect(texts).not.toContain("In-progress task 5");
+  expect(texts).not.toContain("Review task excluded");
+  expect(texts).not.toContain("Second review task excluded");
+  expect(texts).not.toContain("Blocked task excluded");
+});
