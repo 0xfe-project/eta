@@ -1823,6 +1823,7 @@ export function createProduct(options: {
 
   const taskAsks = new TaskAsks({
     tasks: taskRows,
+    timeline,
     runs: runRows,
     agents,
     board,
