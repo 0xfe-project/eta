@@ -15,6 +15,7 @@ import {
 import { signal, View } from "nsh";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { useLoadState } from "../../../services/load-status";
 import { problemText } from "../../../services/problem-text";
 import {
   acpMachines,
@@ -23,7 +24,7 @@ import {
 } from "../../../shared/settings-builders";
 import { row } from "../../../shared/theme";
 import { space } from "../../../shared/tokens";
-import { Modal, NextText } from "../../ui";
+import { Modal, NextEmptyState, NextListSkeleton, NextText } from "../../ui";
 import {
   SetButton,
   SetFormField,
@@ -55,6 +56,7 @@ export function ExternalAgentsSection() {
   const text = useText();
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
 
+  const acpLoad = useLoadState({ targets: () => ["acp"] });
   const machines = () => host.list<MachineView>("machines");
   const lists = () =>
     host.section<Record<string, AcpMachineList>>("acp", "machines") ?? {};
@@ -237,7 +239,19 @@ export function ExternalAgentsSection() {
         when={groups().length}
         else={
           <SetSection title={text("externalAgents")}>
-            <SetRow description={uiText("settingsNoExternalAgents")} />
+            <NextEmptyState
+              testID="next-settings-acp-empty"
+              size="card"
+              load={acpLoad}
+              loading={
+                <NextListSkeleton
+                  label={uiText("loadingAgents")}
+                  compact
+                  rows={3}
+                />
+              }
+              empty={{ title: uiText("settingsNoExternalAgents") }}
+            />
           </SetSection>
         }
       >

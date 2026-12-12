@@ -6,14 +6,16 @@ import type {
   TaskViewMode,
 } from "../../../shared/task-facts";
 import { effect, signal, View } from "nsh";
-import { useText } from "../../../i18n";
+import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { useLoadState } from "../../../services/load-status";
 import {
   buildBoardColumns,
   filterBoardTasks,
   groupBoardTasks,
 } from "../../../shared/task-facts";
 import { colors, grow, row } from "../../../shared/theme";
+import { NextCardSkeleton, NextEmptyState } from "../../ui";
 import { CreateTaskModal } from "./create-task-modal";
 import { NextTaskDetailModal } from "./task-detail-modal";
 import { NextTaskDetailPane } from "./task-detail-pane";
@@ -34,6 +36,7 @@ export function NextTasksPage(props: {
   const host = useHost();
   const c = colors();
   const text = useText();
+  const tasksLoad = useLoadState({ targets: () => ["tasks"] });
 
   const view = signal<TaskViewMode>("list");
   const filter = signal<TaskFilterTab>("all");
@@ -160,16 +163,34 @@ export function NextTasksPage(props: {
         <If
           when={view() === "list"}
           else={
-            <NextTasksBoard
-              columns={columns()}
-              selectedTaskId={selectedTaskId()}
-              onSelectTask={(id) => {
-                displayOpen.set(false);
-                selectedTaskId.set(id);
-              }}
-              showProps={showProps()}
-              onCreateInLane={(st) => createModalOpts.set({ status: st })}
-            />
+            <If
+              when={allTasks().length > 0 || tasksLoad.shown() === "empty"}
+              else={
+                <NextEmptyState
+                  testID="next-tasks-board-empty"
+                  size="page"
+                  load={tasksLoad}
+                  loading={
+                    <NextCardSkeleton
+                      label={uiText("loadingTasks")}
+                      count={3}
+                    />
+                  }
+                  empty={{ title: text("nextNoTasks") }}
+                />
+              }
+            >
+              <NextTasksBoard
+                columns={columns()}
+                selectedTaskId={selectedTaskId()}
+                onSelectTask={(id) => {
+                  displayOpen.set(false);
+                  selectedTaskId.set(id);
+                }}
+                showProps={showProps()}
+                onCreateInLane={(st) => createModalOpts.set({ status: st })}
+              />
+            </If>
           }
         >
           <NextTasksList
@@ -182,6 +203,8 @@ export function NextTasksPage(props: {
               selectedTaskId.set(id);
             }}
             showProps={showProps()}
+            load={tasksLoad}
+            hasAnyTasks={allTasks().length > 0}
             onCreateInGroup={(st) =>
               createModalOpts.set({ status: st ?? "todo" })
             }

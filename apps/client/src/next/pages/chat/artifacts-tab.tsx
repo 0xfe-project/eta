@@ -9,6 +9,7 @@ import { platform, signal, View } from "nsh";
 import { Input } from "nsh/base";
 import { useText } from "../../../i18n";
 import { relativeTime, useHost } from "../../../services/host";
+import { useLoadState } from "../../../services/load-status";
 import {
   applyFilters,
   cleared,
@@ -38,7 +39,14 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextPopover, NextText, SegControl } from "../../ui";
+import {
+  KubaiIcon,
+  NextEmptyState,
+  NextListSkeleton,
+  NextPopover,
+  NextText,
+  SegControl,
+} from "../../ui";
 
 // design-value: concept v73 .rs-popover width is 236px, .rs-filter-dot is 5px, row line 2 indent 20px
 const popoverWidth = 236;
@@ -64,6 +72,7 @@ export function NextArtifactsTab(props: {
   const text = useText();
   const filters = signal<ArtifactFilters>(defaultFilters);
   const filterOpen = signal(false);
+  const artifactsLoad = useLoadState({ targets: () => ["artifacts"] });
 
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
@@ -435,11 +444,33 @@ export function NextArtifactsTab(props: {
       <If
         when={grouped().length > 0}
         else={
-          <View style={{ paddingVertical: space[24], alignItems: "center" }}>
-            <NextText variant="caption" tone="muted">
-              {text("nextNoArtifacts")}
-            </NextText>
-          </View>
+          <NextEmptyState
+            testID="next-artifacts-tab-empty"
+            size="card"
+            load={artifactsLoad}
+            status={
+              props.artifacts.length > 0 ? "empty" : artifactsLoad.shown()
+            }
+            loading={
+              <NextListSkeleton
+                label={text("nextLoadingArtifacts")}
+                compact
+                rows={4}
+              />
+            }
+            empty={{
+              title: text("nextNoArtifacts"),
+              actions:
+                props.artifacts.length > 0
+                  ? [
+                      {
+                        label: text("nextReset"),
+                        onPress: () => filters.set(cleared(filters())),
+                      },
+                    ]
+                  : undefined,
+            }}
+          />
         }
       >
         <View style={{ gap: space[4] }}>

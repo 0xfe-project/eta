@@ -12,6 +12,7 @@ import { computed, effect, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
+import { useLoadState } from "../../../services/load-status";
 import { FileScope } from "../../../services/local-files";
 import {
   visibleQueueMessages,
@@ -236,6 +237,9 @@ export function NextChatPage(props: {
   follow(target);
   follow(() => "artifacts");
   follow(() => "machines");
+  const convLoad = useLoadState({
+    targets: () => (target() ? [target()!] : []),
+  });
 
   let lastConv = props.conversationId;
   effect(() => {
@@ -450,6 +454,7 @@ export function NextChatPage(props: {
               conversationId={props.conversationId}
               messages={messages()}
               members={members()}
+              load={convLoad}
               onOpenArtifact={(artifact, version) =>
                 previewArtifact.set({ artifact, version })
               }

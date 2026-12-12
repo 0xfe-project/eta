@@ -7,10 +7,11 @@ import type {
 } from "@eta/client-contracts";
 import type { MarketPreviewTarget } from "./market-preview-modal";
 import { cleanup, effect, lifecycle, signal, untracked, View } from "nsh";
-import { formatLocale, uiText } from "../../../i18n";
+import { formatLocale, uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
 import { openExternalLink } from "../../../shared/browsers";
+import { settled } from "../../../shared/pending";
 import {
   avatarFill,
   avatarInitial,
@@ -40,7 +41,13 @@ import {
   weight,
 } from "../../../shared/tokens";
 import { chunkRows } from "../../../shared/usage-format";
-import { Modal, NextScroll, NextText } from "../../ui";
+import {
+  Modal,
+  NextCardSkeleton,
+  NextEmptyState,
+  NextScroll,
+  NextText,
+} from "../../ui";
 import { MarketPreviewModal } from "./market-preview-modal";
 
 // design-value: concept v73 .mkt-col max-width is 1120px, 4-column shelf, 32px monogram logo
@@ -57,6 +64,7 @@ const POLL_LIMIT = 60;
 export function MarketScene(props: {
   catalog: MarketCatalog | undefined;
   loading: boolean;
+  error?: unknown;
   query: string;
   onReload: () => Promise<void>;
   onClearCache: () => Promise<void>;
@@ -65,7 +73,9 @@ export function MarketScene(props: {
 }) {
   const host = useHost();
   const c = colors();
+  const text = useText();
   const isZh = () => formatLocale().startsWith("zh");
+  const marketSettled = settled(() => !props.loading);
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
@@ -556,51 +566,51 @@ export function MarketScene(props: {
           <If
             when={visibleItems().length > 0}
             else={
-              <View
-                style={{
-                  padding: space[32],
-                  ...nextElevation(c()).surfaceStyle,
-                  borderRadius: radius.lg,
-                  alignItems: "center",
-                  gap: space[8],
+              <NextEmptyState
+                testID="next-market-empty"
+                size="page"
+                status={
+                  props.query.trim()
+                    ? "empty"
+                    : !marketSettled()
+                      ? "loading"
+                      : props.error
+                        ? "error"
+                        : "empty"
+                }
+                loading={
+                  <NextCardSkeleton
+                    label={uiText("loadingPlugins")}
+                    count={4}
+                  />
+                }
+                error={{
+                  title: uiText("marketSourceDidNotLoad", {
+                    name: isZh() ? "插件商城" : "Market",
+                  }),
+                  description: props.error
+                    ? problemText(props.error)
+                    : undefined,
+                  retry: () => void props.onReload(),
+                  retrying: props.loading,
                 }}
-              >
-                <NextText variant="small" tone="muted">
-                  {props.loading
-                    ? isZh()
-                      ? "正在加载插件商城…"
-                      : "Loading market catalog…"
-                    : props.query.trim()
-                      ? uiText("marketNothingFound", {
-                          query: props.query.trim(),
-                        })
-                      : isZh()
-                        ? "暂无可展示的商城插件"
-                        : "No market plugins available"}
-                </NextText>
-                <If when={!props.loading && !props.query.trim()}>
-                  <View
-                    role="button"
-                    focusable
-                    accessibilityLabel={uiText("openPluginSettings")}
-                    onPress={props.onSettings}
-                    hoverStyle={{ backgroundColor: c().selected }}
-                    focusVisibleStyle={focusRing(c())}
-                    style={{
-                      paddingVertical: space[4],
-                      paddingHorizontal: space[12],
-                      borderRadius: radius.md,
-                      backgroundColor: c().canvas,
-                      boxShadow: [...shadowSet().btn],
-                      cursor: "pointer",
-                    }}
-                  >
-                    <NextText variant="small" weight={weight.medium}>
-                      {uiText("openPluginSettings")}
-                    </NextText>
-                  </View>
-                </If>
-              </View>
+                empty={{
+                  icon: "plugins",
+                  title: props.query.trim()
+                    ? uiText("marketNothingFound", {
+                        query: props.query.trim(),
+                      })
+                    : text("nextNoMarketPlugins"),
+                  actions: !props.query.trim()
+                    ? [
+                        {
+                          label: uiText("openPluginSettings"),
+                          onPress: props.onSettings,
+                        },
+                      ]
+                    : undefined,
+                }}
+              />
             }
           >
             <View style={{ gap: space[12] }}>

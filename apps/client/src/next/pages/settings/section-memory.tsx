@@ -10,11 +10,12 @@ import { MEMORY_TRASH_DAYS } from "@eta/client-contracts";
 import { effect, signal, View } from "nsh";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { useLoadState } from "../../../services/load-status";
 import { problemText } from "../../../services/problem-text";
 import { formatMemoryEntryMeta } from "../../../shared/settings-builders";
 import { row } from "../../../shared/theme";
 import { space } from "../../../shared/tokens";
-import { SegControl } from "../../ui";
+import { NextEmptyState, NextListSkeleton, SegControl } from "../../ui";
 import {
   SetButton,
   SetInput,
@@ -49,6 +50,10 @@ export function MemorySection() {
   const host = useHost();
   const text = useText();
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
+  const memoryLoad = useLoadState({
+    targets: () => ["memory"],
+    op: "memory.setSettings",
+  });
 
   const saving = signal(false);
   const consolidating = signal(false);
@@ -484,7 +489,21 @@ export function MemorySection() {
         <SetSection title={uiText("memoryExplorer")}>
           <If
             when={targets().length > 0}
-            else={<SetRow description={uiText("memoryNoTargets")} />}
+            else={
+              <NextEmptyState
+                testID="next-settings-memory-empty"
+                size="card"
+                load={memoryLoad}
+                loading={
+                  <NextListSkeleton
+                    label={text("nextLoadingSettings")}
+                    compact
+                    rows={3}
+                  />
+                }
+                empty={{ title: uiText("memoryNoTargets") }}
+              />
+            }
           >
             <SetRow
               title={uiText("memoryScopeTarget")}

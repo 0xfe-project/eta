@@ -4,11 +4,14 @@ import type {
   ProjectResults,
   ProjectView,
 } from "@eta/client-contracts";
+import type { EmptyStatus } from "../../../shared/pending";
 import { cleanup, computed, effect, Image, signal, View } from "nsh";
 import { Input } from "nsh/base";
 import { useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { problemText } from "../../../services/problem-text";
 import { fileIconUrl, formatFileSize } from "../../../shared/file-format";
+import { settled } from "../../../shared/pending";
 import {
   colors,
   focusRing,
@@ -26,7 +29,15 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, Modal, NextScroll, NextText } from "../../ui";
+import {
+  KubaiIcon,
+  Modal,
+  NextDetailSkeleton,
+  NextEmptyState,
+  NextListSkeleton,
+  NextScroll,
+  NextText,
+} from "../../ui";
 
 // design-value: concept v73 IDE file tree row height 26px, indent 14px, chevron 14px, icon 15px, modal 780px
 const treeRowHeight = 26;
@@ -122,22 +133,22 @@ function CodePreviewModal(props: {
     >
       <If
         when={!loading()}
-        else={
-          <View style={{ paddingVertical: space[24], alignItems: "center" }}>
-            <NextText variant="small" tone="muted">
-              {text("nextLoading")}
-            </NextText>
-          </View>
-        }
+        else={<NextDetailSkeleton label={text("nextLoading")} />}
       >
         <If
           when={!error()}
           else={
-            <View style={{ paddingVertical: space[24] }}>
-              <NextText variant="small" tone="red">
-                {error()}
-              </NextText>
-            </View>
+            <NextEmptyState
+              testID="next-code-preview-error"
+              size="card"
+              status="error"
+              loading={null}
+              error={{
+                title: text("nextFilesLoadFailed"),
+                description: error(),
+              }}
+              empty={{ title: "" }}
+            />
           }
         >
           <View
@@ -205,6 +216,9 @@ export function NextFilesTab(props: { project?: ProjectView }) {
     {},
   );
   const loadingRoot = signal(false);
+  const rootError = signal<unknown>(undefined);
+  const retryingRoot = signal(false);
+  const rootSettled = settled(() => !loadingRoot());
   const previewFile = signal<{ path: string; size?: number } | undefined>(
     undefined,
   );
@@ -218,7 +232,10 @@ export function NextFilesTab(props: { project?: ProjectView }) {
     if (!id) return;
     const key = dirPath;
     if (dirCache()[key]) return;
-    if (dirPath === "") loadingRoot.set(true);
+    if (dirPath === "") {
+      loadingRoot.set(true);
+      rootError.set(undefined);
+    }
     void host
       .call<ProjectResults["directory"]>("projects", "directory", {
         projectId: id,
@@ -231,10 +248,18 @@ export function NextFilesTab(props: { project?: ProjectView }) {
           return a.name.localeCompare(b.name);
         });
         dirCache.update((prev) => ({ ...prev, [key]: sorted }));
-        if (dirPath === "") loadingRoot.set(false);
+        if (dirPath === "") {
+          loadingRoot.set(false);
+          retryingRoot.set(false);
+          rootError.set(undefined);
+        }
       })
-      .catch(() => {
-        if (dirPath === "") loadingRoot.set(false);
+      .catch((cause: unknown) => {
+        if (dirPath === "") {
+          loadingRoot.set(false);
+          retryingRoot.set(false);
+          rootError.set(cause);
+        }
       });
   }
 
@@ -246,6 +271,8 @@ export function NextFilesTab(props: { project?: ProjectView }) {
     dirCache.set({});
     expanded.set({});
     query.set("");
+    rootError.set(undefined);
+    retryingRoot.set(false);
     previewFile.set(undefined);
     if (id) loadDirectory(id, "");
   });
@@ -391,15 +418,42 @@ export function NextFilesTab(props: { project?: ProjectView }) {
             </View>
 
             <If
-              when={!loadingRoot() || visibleNodes().length > 0}
+              when={visibleNodes().length > 0}
               else={
-                <View
-                  style={{ paddingVertical: space[24], alignItems: "center" }}
-                >
-                  <NextText variant="caption" tone="muted">
-                    {text("nextLoading")}
-                  </NextText>
-                </View>
+                <NextEmptyState
+                  testID="next-files-tab-empty"
+                  size="card"
+                  status={
+                    (query().trim()
+                      ? "empty"
+                      : !rootSettled()
+                        ? "loading"
+                        : rootError()
+                          ? "error"
+                          : "empty") satisfies EmptyStatus
+                  }
+                  loading={
+                    <NextListSkeleton
+                      label={text("nextLoadingFiles")}
+                      compact
+                      rows={5}
+                    />
+                  }
+                  error={{
+                    title: text("nextFilesLoadFailed"),
+                    description: rootError()
+                      ? problemText(rootError())
+                      : undefined,
+                    retrying: retryingRoot(),
+                    retry: () => {
+                      retryingRoot.set(true);
+                      loadDirectory(proj().id, "");
+                    },
+                  }}
+                  empty={{
+                    title: text("nextNoFiles"),
+                  }}
+                />
               }
             >
               <View style={{ gap: space[1] }}>

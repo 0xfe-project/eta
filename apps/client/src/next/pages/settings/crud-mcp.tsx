@@ -16,11 +16,12 @@ import {
 import { effect, signal, untracked, View } from "nsh";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { useLoadState } from "../../../services/load-status";
 import { problemText } from "../../../services/problem-text";
 import { primaryWritableProjects } from "../../../shared/settings-builders";
 import { row } from "../../../shared/theme";
 import { space } from "../../../shared/tokens";
-import { Modal, SegControl } from "../../ui";
+import { Modal, NextEmptyState, NextListSkeleton, SegControl } from "../../ui";
 import {
   SetButton,
   SetFormField,
@@ -52,6 +53,7 @@ export function McpServersSection() {
   const host = useHost();
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
 
+  const mcpLoad = useLoadState({ targets: () => ["mcp"] });
   const liveServers = () => host.list<McpServerView>("mcp");
   const projects = () =>
     primaryWritableProjects(
@@ -275,14 +277,24 @@ export function McpServersSection() {
         <If
           when={configuredServers().length}
           else={
-            <SetRow
-              description={
-                reading()
-                  ? uiText("loadingEllipsis")
-                  : lang() === "zh"
-                    ? "该作用域暂无已配置的 MCP 服务器"
-                    : "No MCP servers configured in this scope"
+            <NextEmptyState
+              testID="next-settings-mcp-empty"
+              size="card"
+              load={mcpLoad}
+              status={reading() ? "loading" : mcpLoad.shown()}
+              loading={
+                <NextListSkeleton
+                  label={uiText("loadingEllipsis")}
+                  compact
+                  rows={3}
+                />
               }
+              empty={{
+                title:
+                  lang() === "zh"
+                    ? "该作用域暂无已配置的 MCP 服务器"
+                    : "No MCP servers configured in this scope",
+              }}
             />
           }
         >

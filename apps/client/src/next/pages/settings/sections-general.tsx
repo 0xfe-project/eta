@@ -45,6 +45,7 @@ import {
 } from "../../../i18n";
 import { clientUpdatable, clientUpdate } from "../../../services/client-update";
 import { useHost } from "../../../services/host";
+import { useLoadState } from "../../../services/load-status";
 import {
   createPermissionReading,
   macPermissions,
@@ -82,7 +83,14 @@ import {
 } from "../../../shared/settings-builders";
 import { Fonts, palette, row } from "../../../shared/theme";
 import { border, radius, space } from "../../../shared/tokens";
-import { Modal, NextText, SegControl, TaskGlyph } from "../../ui";
+import {
+  Modal,
+  NextEmptyState,
+  NextListSkeleton,
+  NextText,
+  SegControl,
+  TaskGlyph,
+} from "../../ui";
 import {
   SetButton,
   SetInput,
@@ -1387,6 +1395,7 @@ export function PluginsSettingsSection(props: {
   onNavigatePlugins?: () => void;
 }) {
   const host = useHost();
+  const pluginsLoad = useLoadState({ targets: () => ["plugins"] });
   const lang = useLang();
   const settings = signal<MarketSettings | undefined>(undefined);
   const name = signal("");
@@ -1537,9 +1546,21 @@ export function PluginsSettingsSection(props: {
         <If
           when={sources().length}
           else={
-            <SetRow
-              title={uiText("pluginsNoSources")}
-              description={uiText("pluginsSourcesHint")}
+            <NextEmptyState
+              testID="next-settings-plugins-empty"
+              size="card"
+              load={pluginsLoad}
+              loading={
+                <NextListSkeleton
+                  label={uiText("loadingPluginSources")}
+                  compact
+                  rows={2}
+                />
+              }
+              empty={{
+                title: uiText("pluginsNoSources"),
+                description: uiText("pluginsSourcesHint"),
+              }}
             />
           }
         >

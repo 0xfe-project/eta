@@ -10,6 +10,7 @@ import type {
 } from "@eta/client-contracts";
 import type { MentionRef } from "@eta/client-contracts/composer-markdown";
 import type { JSX, ListRef, ViewRef } from "nsh";
+import type { LoadState } from "../../../services/load-status";
 import {
   publishedRefs,
   replyRunBlocks,
@@ -54,7 +55,14 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextMarkdown, NextText, WinkfoldAvatar } from "../../ui";
+import {
+  KubaiIcon,
+  NextEmptyState,
+  NextMarkdown,
+  NextMessagesSkeleton,
+  NextText,
+  WinkfoldAvatar,
+} from "../../ui";
 import { NextCaptainReview } from "./captain-review";
 import { NextInsertedAdditions, NextInsertTrigger } from "./insert-message";
 import { NextProcessModal } from "./process-modal";
@@ -801,6 +809,7 @@ export function NextMessageStream(props: {
   conversationId?: string;
   messages: MessageView[];
   members?: MemberView[];
+  load?: LoadState;
   onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
   onOpenTask: (taskId: string) => void;
   onPending?: (focus?: string) => void;
@@ -990,11 +999,18 @@ export function NextMessageStream(props: {
         gap: space[20],
       }}
       empty={() => (
-        <View style={{ paddingVertical: space[48], alignItems: "center" }}>
-          <NextText variant="small" tone="muted">
-            {text("nextNoMessagesYet")}
-          </NextText>
-        </View>
+        <NextEmptyState
+          testID="next-chat-messages-empty"
+          size="page"
+          load={props.load}
+          loading={
+            <NextMessagesSkeleton label={uiText("loadingConversation")} />
+          }
+          empty={{
+            icon: "chat",
+            title: text("nextNoMessagesYet"),
+          }}
+        />
       )}
     >
       {(entry) => {

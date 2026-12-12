@@ -6,8 +6,9 @@ import type {
 } from "@eta/client-contracts";
 import type { TargetChoice } from "../../../shared/channel-model";
 import { signal, View } from "nsh";
-import { formatLocale, uiText } from "../../../i18n";
+import { formatLocale, uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { useLoadState } from "../../../services/load-status";
 import {
   addArgs,
   addProblem,
@@ -29,7 +30,7 @@ import {
 } from "../../../shared/channel-model";
 import { row } from "../../../shared/theme";
 import { space } from "../../../shared/tokens";
-import { Modal } from "../../ui";
+import { Modal, NextEmptyState, NextListSkeleton } from "../../ui";
 import {
   SetButton,
   SetFormField,
@@ -48,8 +49,10 @@ const modalWidth = 520;
 
 export function ChannelsSection() {
   const host = useHost();
+  const text = useText();
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
 
+  const channelsLoad = useLoadState({ targets: () => ["channels"] });
   const channels = () => host.list<ChannelView>("channels");
   const groups = (current?: ChannelView) =>
     groupOptions(host.conversations(), current?.target);
@@ -272,12 +275,23 @@ export function ChannelsSection() {
         <If
           when={channels().length}
           else={
-            <SetRow
-              description={
-                lang() === "zh"
-                  ? "暂无已配置的聊天渠道"
-                  : "No chat channels configured yet"
+            <NextEmptyState
+              testID="next-settings-channels-empty"
+              size="card"
+              load={channelsLoad}
+              loading={
+                <NextListSkeleton
+                  label={text("nextLoadingSettings")}
+                  compact
+                  rows={3}
+                />
               }
+              empty={{
+                title:
+                  lang() === "zh"
+                    ? "暂无已配置的聊天渠道"
+                    : "No chat channels configured yet",
+              }}
             />
           }
         >

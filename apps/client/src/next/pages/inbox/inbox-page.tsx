@@ -20,23 +20,16 @@ import {
   colors,
   focusRing,
   grow,
-  isDarkCanvas,
   nextElevation,
   row,
 } from "../../../shared/theme";
-import {
-  avatar,
-  border,
-  control,
-  nextShadow,
-  opacity,
-  radius,
-  space,
-  weight,
-} from "../../../shared/tokens";
+import { avatar, border, radius, space, weight } from "../../../shared/tokens";
 import {
   CaptainBloomAvatar,
   KubaiIcon,
+  NextDetailSkeleton,
+  NextEmptyState,
+  NextListSkeleton,
   NextScroll,
   NextText,
   SegControl,
@@ -204,9 +197,6 @@ export function NextInboxPage(props: {
   follow(() => "routines");
   const load = useLoadState({ targets: () => ["inbox", "tasks"] });
 
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
-
   const allItems = () =>
     buildInboxItems({
       pending: host.pending(),
@@ -263,8 +253,6 @@ export function NextInboxPage(props: {
       props.onOpenRoutines();
     }
   }
-
-  const emptyStatus = () => (allItems().length > 0 ? "empty" : load.shown());
 
   return (
     <View
@@ -366,48 +354,38 @@ export function NextInboxPage(props: {
             <If
               when={filtered().length > 0}
               else={
-                <View
-                  style={{
-                    paddingVertical: space[32],
-                    paddingHorizontal: space[12],
-                    alignItems: "center",
-                    gap: space[8],
+                <NextEmptyState
+                  testID="next-inbox-list-empty"
+                  size="card"
+                  load={load}
+                  status={allItems().length > 0 ? "empty" : load.shown()}
+                  loading={
+                    <NextListSkeleton
+                      label={uiText("loadingPending")}
+                      compact
+                      rows={4}
+                    />
+                  }
+                  empty={{
+                    title:
+                      allItems().length > 0
+                        ? uiText("pendingNoneOfKind")
+                        : text("nextInboxAllDone"),
+                    actions:
+                      allItems().length > 0 && filter() !== "all"
+                        ? [
+                            {
+                              label: text("nextAll"),
+                              testID: "next-inbox-reset-filter",
+                              onPress: () => {
+                                filter.set("all");
+                                selectedId.set("");
+                              },
+                            },
+                          ]
+                        : undefined,
                   }}
-                >
-                  <NextText variant="small" tone="muted">
-                    {allItems().length > 0
-                      ? uiText("pendingNoneOfKind")
-                      : emptyStatus() === "loading"
-                        ? uiText("loadingPending")
-                        : emptyStatus() === "error"
-                          ? uiText("pendingDidNotLoad")
-                          : text("nextInboxAllDone")}
-                  </NextText>
-                  <If when={allItems().length > 0 && filter() !== "all"}>
-                    <View
-                      testID="next-inbox-reset-filter"
-                      role="button"
-                      onPress={() => {
-                        filter.set("all");
-                        selectedId.set("");
-                      }}
-                      hoverStyle={{ backgroundColor: c().canvas }}
-                      focusVisibleStyle={focusRing(c())}
-                      style={{
-                        paddingVertical: space[4],
-                        paddingHorizontal: space[12],
-                        borderRadius: radius.md,
-                        backgroundColor: c().canvas,
-                        boxShadow: [...shadowSet().btn],
-                        cursor: "pointer",
-                      }}
-                    >
-                      <NextText variant="caption" weight={weight.medium}>
-                        {text("nextAll")}
-                      </NextText>
-                    </View>
-                  </If>
-                </View>
+                />
               }
             >
               <Each of={filtered()} key={(it) => it.id}>
@@ -435,64 +413,32 @@ export function NextInboxPage(props: {
             style={{
               ...grow,
               backgroundColor: c().canvas,
-              alignItems: "center",
-              justifyContent: "center",
-              padding: space[24],
-              gap: space[8],
             }}
           >
-            <If when={emptyStatus() === "error"}>
-              <KubaiIcon name="warning" />
-            </If>
-            <NextText variant="body" weight={weight.medium} tone="mutedInk">
-              {allItems().length > 0
-                ? uiText("pendingNoneOfKind")
-                : emptyStatus() === "loading"
-                  ? uiText("loadingPending")
-                  : emptyStatus() === "error"
-                    ? uiText("pendingDidNotLoad")
-                    : uiText("pendingAllDone")}
-            </NextText>
-            <If when={emptyStatus() === "error" && load.why()}>
-              <NextText variant="small" tone="muted">
-                {load.why()}
-              </NextText>
-            </If>
-            <If when={allItems().length === 0 && emptyStatus() === "empty"}>
-              <NextText variant="small" tone="muted">
-                {uiText("pendingAllDoneDescription")}
-              </NextText>
-            </If>
-            <If when={emptyStatus() === "error"}>
-              <View
-                testID="next-inbox-retry-btn"
-                role="button"
-                accessibilityState={{ busy: load.retrying() }}
-                onPress={() => load.retry()}
-                hoverStyle={{ opacity: opacity.hover }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  gap: space[4],
-                  height: control.md,
-                  paddingHorizontal: space[12],
-                  marginTop: space[4],
-                  borderRadius: radius.md,
-                  backgroundColor: c().button,
-                  boxShadow: [...shadowSet().primary],
-                  cursor: "pointer",
-                }}
-              >
-                <KubaiIcon name="refresh" sm tone="buttonInk" />
-                <NextText
-                  variant="small"
-                  tone="buttonInk"
-                  weight={weight.strong}
-                >
-                  {uiText("retry")}
-                </NextText>
-              </View>
-            </If>
+            <NextEmptyState
+              testID="next-inbox-empty-state"
+              size="page"
+              load={load}
+              status={allItems().length > 0 ? "empty" : load.shown()}
+              loading={<NextDetailSkeleton label={uiText("loadingPending")} />}
+              error={{
+                title: uiText("pendingDidNotLoad"),
+                description: load.why(),
+                retry: () => load.retry(),
+                retrying: load.retrying(),
+              }}
+              empty={{
+                icon: "bell",
+                title:
+                  allItems().length > 0
+                    ? uiText("pendingNoneOfKind")
+                    : uiText("pendingAllDone"),
+                description:
+                  allItems().length === 0
+                    ? uiText("pendingAllDoneDescription")
+                    : undefined,
+              }}
+            />
           </View>
         }
       >
