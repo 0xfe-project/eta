@@ -6,6 +6,7 @@ import type {
   Theme,
   UiVersion,
 } from "../shared/appearance-types";
+import type { ChatFocusTarget } from "../shared/chat-decisions";
 import type { Flavor, PaletteId } from "../shared/palettes";
 import type { Page } from "../shared/routes";
 import type { SettingsSectionId } from "../shared/settings-sections";
@@ -88,6 +89,8 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   const conversation = signal(start.conversation);
   const dockedTask = signal("");
   const focusedTask = signal("");
+  const chatFocus = signal<ChatFocusTarget | undefined>(undefined);
+  let chatFocusToken = 0;
   const collapsed = signal(false);
   const newGroup = signal(false);
   const searching = signal(false);
@@ -151,9 +154,26 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     link("settings");
   }
 
-  function selectConversation(id: string) {
-    rememberPlace("group", id);
+  function selectConversation(
+    id: string,
+    focus?: { messageId?: string; seq?: number; cardKey?: string },
+  ) {
     dockedTask.set("");
+    if (focus) {
+      chatFocusToken += 1;
+      chatFocus.set({ conversationId: id, ...focus, token: chatFocusToken });
+    } else {
+      chatFocus.set(undefined);
+    }
+    const isCaptain =
+      id === host.captainConversation()?.id ||
+      host.conversation(id)?.kind === "captain";
+    if (isCaptain) {
+      page.set("captain");
+      link("captain");
+      return;
+    }
+    rememberPlace("group", id);
     conversation.set(id);
     page.set("chat");
     link("chat", id);
@@ -324,6 +344,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
             conversationId={activeChatConversation()}
             chatWidth={props.chatWidth}
             dockedTaskId={dockedTask()}
+            focusMessage={chatFocus()}
             onDockedTaskChange={dockedTask.set}
             onNavigateCaptain={() => navigate("captain")}
             onNewConversation={() => newGroup.set(true)}
