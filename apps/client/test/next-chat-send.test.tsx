@@ -92,3 +92,36 @@ test("NextChatPage handles 10+ consecutive sends, active streaming process toggl
   await app.waitFor("text:Sent in short conv");
   expect(app.texts()).toContain("Sent in short conv");
 });
+
+test("NextComposer supports Markdown list continuation, attach button, and draft persistence via shared eta-editor", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+  });
+
+  expect(app.shows("id:next-composer-attach-btn")).toBe(true);
+
+  // Type a markdown list item and press Enter: richText continues the list instead of submitting
+  await app.type("id:next-composer-input", "- first item");
+  await app.keyboard.press("enter");
+  await app.type("id:next-composer-input", "second item");
+
+  // Draft is persisted to Storage under eta.composer.v2.*
+  await app.waitUntil(() =>
+    Object.keys(app.storage()).some((k) => k.startsWith("eta.composer.v2.")),
+  );
+  const draftKey = Object.keys(app.storage()).find((k) =>
+    k.startsWith("eta.composer.v2."),
+  )!;
+  expect(app.storage()[draftKey]).toContain("first item");
+  expect(app.storage()[draftKey]).toContain("second item");
+
+  // Send the list message and verify it lands in the stream
+  await app.press("id:next-composer-send-btn");
+  await app.waitUntil(() =>
+    app
+      .texts()
+      .some((t) => t.includes("first item") && t.includes("second item")),
+  );
+});

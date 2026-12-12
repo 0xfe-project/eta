@@ -1,5 +1,10 @@
 import type { Layout } from "./src/components";
+import type {
+  OnboardingFlow,
+  OnboardingStep,
+} from "./src/pages/onboarding/record";
 import type { HostAddress } from "./src/services/host";
+import type { Theme, UiVersion } from "./src/shared/appearance-types";
 import { parseConnectLink } from "@eta/client-contracts/connect-link";
 import { desktopTooOld, MIN_DESKTOP } from "@eta/client-contracts/desktop";
 import {
@@ -47,6 +52,7 @@ import {
   completeAppFonts,
   loadAppFonts,
 } from "./src/components/fonts/app-fonts";
+import { useModels } from "./src/components/model-select";
 import { NotificationHost } from "./src/components/notifications";
 import { settled } from "./src/components/pending";
 import { control, icon, space } from "./src/components/tokens";
@@ -61,6 +67,13 @@ import {
   isDesktopPlatform,
   startLocalHost,
 } from "./src/pages/connection/local-host";
+import { Onboard } from "./src/pages/onboarding";
+import {
+  fullOnboarding,
+  onboardingSteps,
+  readOnboarded,
+  saveOnboarded,
+} from "./src/pages/onboarding/record";
 import {
   requestedTemplate,
   takeTemplateFromPage,
@@ -77,6 +90,7 @@ import {
   createHost,
   defaultAddress,
   Host,
+  useHost,
 } from "./src/services/host";
 import { createLocalFiles, LocalFiles } from "./src/services/local-files";
 import { createPictureMode, PictureModes } from "./src/services/picture-mode";
@@ -86,6 +100,7 @@ import {
 } from "./src/services/process-detail";
 import { createNotificationPreference } from "./src/services/system-notifications";
 import { isNextUiActive } from "./src/shared/appearance-types";
+import { link, workspaceLocation } from "./src/shared/routes";
 
 function pairingAddress(
   url: string | null | undefined,
@@ -98,6 +113,94 @@ function pairingAddress(
   } catch {
     return undefined;
   }
+}
+
+function AppOnboarding(props: {
+  layout: Layout;
+  theme: Theme;
+  onTheme: (mode: Theme) => void;
+  uiVersion: UiVersion;
+  onUiVersion: (version: UiVersion) => void;
+}) {
+  const host = useHost();
+  const models = useModels();
+  const start = workspaceLocation();
+  const phone = () => props.layout === "phone";
+  const availableSteps = () =>
+    onboardingSteps.filter((step) => step !== "appearance" || !phone());
+  const setup = signal<OnboardingFlow | undefined>(
+    start.page === "onboard"
+      ? { ...fullOnboarding, steps: availableSteps() }
+      : undefined,
+  );
+  const onboarded = signal<OnboardingStep[] | undefined | null>(null);
+  void readOnboarded().then(onboarded.set);
+  let checkedSetup = false;
+  function leaveSetup() {
+    saveOnboarded();
+    setup.set(undefined);
+    link("chat");
+  }
+  if (platform.os === "web") {
+    cleanup(
+      UrlScheme.on("change", () => {
+        const next = workspaceLocation();
+        setup.set(
+          next.page === "onboard"
+            ? { ...fullOnboarding, steps: availableSteps() }
+            : undefined,
+        );
+      }),
+    );
+  }
+  effect(() => {
+    const record = onboarded();
+    const providers = host.section("providers", "config");
+    if (
+      !checkedSetup &&
+      record !== null &&
+      providers &&
+      host.state().targets.agents &&
+      (!host.can("llm.refresh") || host.state().targets.llm) &&
+      host.state().status === "open"
+    ) {
+      checkedSetup = true;
+      const agentsSetUp =
+        host.people().length > 0 ||
+        host.conversations().some((item) => item.kind === "group");
+      const steps = availableSteps();
+      const missing: Record<OnboardingStep, boolean> = {
+        appearance: !phone(),
+        model: !models().length,
+        agents: !agentsSetUp,
+      };
+      const handled = record ?? (agentsSetUp ? onboardingSteps : []);
+      const pending = steps.filter(
+        (step) => !handled.includes(step) && missing[step],
+      );
+      if (start.page === "chat" && !phone() && pending.length)
+        setup.set({
+          steps: pending,
+          welcome: pending.length === steps.length,
+        });
+    }
+  });
+  return (
+    <If when={setup()}>
+      {(flow) => (
+        <Onboard
+          phone={phone()}
+          steps={flow().steps}
+          welcome={flow().welcome}
+          uiVersion={props.uiVersion}
+          onUiVersion={props.onUiVersion}
+          theme={props.theme}
+          onTheme={props.onTheme}
+          onClose={leaveSetup}
+        />
+      )}
+    </If>
+  );
 }
 
 function App() {
@@ -443,6 +546,7 @@ function App() {
                                       onDismissPhoneSetup={(origin) =>
                                         dismissedPhoneSetup.set(origin)
                                       }
+                                      onboardingManaged
                                     />
                                   }
                                 >
@@ -476,6 +580,13 @@ function App() {
                                     }
                                   />
                                 </If>
+                                <AppOnboarding
+                                  layout={layout()}
+                                  theme={theme()}
+                                  onTheme={changeTheme}
+                                  uiVersion={uiVersion()}
+                                  onUiVersion={changeUiVersion}
+                                />
                               </If>
                               <If when={!forcedConnect()}>
                                 <HostRestartScreen onConnect={openConnection} />

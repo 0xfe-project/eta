@@ -467,7 +467,9 @@ export function NextChatPage(props: {
 
             <NextComposer
               conversationId={props.conversationId}
+              name={conversation()?.name ?? text("chat")}
               chatWidth={props.chatWidth}
+              writing={members().some((m) => m.status === "working")}
               members={members()}
               steward={info()?.stewardId ?? conversation()?.stewardId}
               group={

@@ -1,6 +1,7 @@
 import type { AgentView, ProviderSummary } from "@eta/client-contracts";
 import type { Layout } from "../../src/components";
 import { colorScheme, mount, Storage, windowSize } from "nsh";
+import { createAppearancePreferences } from "../../src/app/appearance-preferences";
 import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
 import { Workspace } from "../../src/app/workspace";
 import { palette, Palette, Screen } from "../../src/components";
@@ -22,9 +23,10 @@ const source: ProviderSummary = {
   models: [{ id: "deepseek-chat", name: "DeepSeek Chat" }],
 };
 
-function Fixture(props: { setup: HostSetup }) {
+function Fixture(props: { setup: HostSetup; withAppearance: boolean }) {
   const host = createHost();
   const savedHosts = createSavedHosts({ syncLegacy: false });
+  const appearance = createAppearancePreferences();
   createLanguagePreference();
   const layout = (): Layout =>
     windowSize().width < 600
@@ -91,8 +93,8 @@ function Fixture(props: { setup: HostSetup }) {
           <Screen.Provider value={layout}>
             <Workspace
               layout={layout()}
-              theme="system"
-              onTheme={noop}
+              theme={props.withAppearance ? appearance.theme() : "system"}
+              onTheme={props.withAppearance ? appearance.changeTheme : noop}
               paletteId="default"
               onPalette={noop}
               flavor="mocha"
@@ -102,6 +104,12 @@ function Fixture(props: { setup: HostSetup }) {
               chatRail={false}
               onChatRail={noop}
               onFonts={noop}
+              uiVersion={
+                props.withAppearance ? appearance.uiVersion() : undefined
+              }
+              onUiVersion={
+                props.withAppearance ? appearance.changeUiVersion : undefined
+              }
               onConnect={noop}
             />
           </Screen.Provider>
@@ -111,6 +119,14 @@ function Fixture(props: { setup: HostSetup }) {
   );
 }
 
-void Storage.getItem("host").then((setup) =>
-  mount(() => <Fixture setup={(setup ?? "fresh") as HostSetup} />),
+void Promise.all([
+  Storage.getItem("host"),
+  Storage.getItem("withAppearance"),
+]).then(([setup, withAppearance]) =>
+  mount(() => (
+    <Fixture
+      setup={(setup ?? "fresh") as HostSetup}
+      withAppearance={withAppearance === "1"}
+    />
+  )),
 );

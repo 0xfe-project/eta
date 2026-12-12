@@ -39,9 +39,18 @@ test("NextWorkspace renders Captain card, collapsible More nav, real Plugins & S
   await app.press("id:next-settings-back-btn");
   await app.waitFor("id:next-plugins-page");
 
-  // Collapse and expand sidebar
+  // Collapse sidebar: section header hides, but collapsed group list and new group button stay usable
   await app.press("id:next-sidebar-collapse-btn");
   expect(app.texts()).not.toContain("群聊与会话");
+  expect(app.shows("id:next-sidebar-collapsed-new-group-btn")).toBe(true);
+  expect(app.shows("id:next-conv-row-eta")).toBe(true);
+  expect(app.shows("id:next-conv-row-design")).toBe(true);
+
+  // Clicking a collapsed group switches to chat
+  await app.press("id:next-conv-row-design");
+  await app.waitFor("id:next-chat-page");
+
+  // Expand sidebar again
   await app.press("id:next-sidebar-collapse-btn");
   await app.waitFor("text:群聊与会话");
 });

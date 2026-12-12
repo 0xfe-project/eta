@@ -264,6 +264,12 @@ export function openComposerDraft(origin: string, conversationId: string) {
   return draft;
 }
 
+function matchesOrigin(host: Host, origin: string) {
+  const current = host.address()?.origin;
+  if (current !== undefined) return current === origin;
+  return origin === "" || origin === "local";
+}
+
 export async function drainOutbox(
   store: ReturnType<typeof openComposerDraft>,
   host: Host,
@@ -275,14 +281,14 @@ export async function drainOutbox(
   if (
     !ready() ||
     busy() ||
-    host.address()?.origin !== origin ||
+    !matchesOrigin(host, origin) ||
     host.state().status !== "open" ||
     !outgoing().some((item) => !item.failure)
   )
     return;
   async function deliver(message: Outgoing) {
     for (let attempt = 1; ; attempt++) {
-      if (host.address()?.origin !== origin) return;
+      if (!matchesOrigin(host, origin)) return;
       try {
         const sent = await host.call<ConversationResults["send"]>(
           "conversations",
@@ -334,10 +340,7 @@ export async function drainOutbox(
   }
   busy.set(true);
   try {
-    while (
-      host.address()?.origin === origin &&
-      host.state().status === "open"
-    ) {
+    while (matchesOrigin(host, origin) && host.state().status === "open") {
       const next = outgoing().find((item) => !item.failure);
       if (!next) break;
       await store.flushed();

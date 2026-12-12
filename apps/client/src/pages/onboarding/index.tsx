@@ -1,4 +1,5 @@
 import type { ProvidersView } from "@eta/client-contracts";
+import type { Theme, UiVersion } from "../../shared/appearance-types";
 import type { Persona } from "./persona-step";
 import type { OnboardingStep } from "./record";
 import { cleanup, effect, signal, View } from "nsh";
@@ -23,6 +24,7 @@ import { follow, useHost } from "../../services/host";
 import { problemText } from "../../services/problem-text";
 import { AddSource } from "../settings/models/add-source";
 import { ProviderDetail } from "../settings/models/provider-detail";
+import { AppearanceStep } from "./appearance-step";
 import { PersonaStep } from "./persona-step";
 import { WelcomeStep } from "./welcome";
 
@@ -49,8 +51,13 @@ function listText(items: string[]) {
   });
 }
 
-/** The screen each step is on: 0 is the welcome, 3 the agents ready. */
-const screenOf: Record<OnboardingStep, number> = { model: 1, agents: 2 };
+/** The screen each step is on: 0 is the welcome, 4 the agents ready. */
+const screenOf: Record<OnboardingStep, number> = {
+  appearance: 1,
+  model: 2,
+  agents: 3,
+};
+const completeScreen = 4;
 
 export function Onboard(props: {
   phone: boolean;
@@ -58,14 +65,31 @@ export function Onboard(props: {
   steps: readonly OnboardingStep[];
   /** Whether the welcome comes before the first step. */
   welcome: boolean;
+  uiVersion?: UiVersion;
+  onUiVersion?: (version: UiVersion) => void;
+  theme?: Theme;
+  onTheme?: (mode: Theme) => void;
   onClose: () => void;
 }) {
   const host = useHost();
   const c = colors();
   const screens = props.steps.map((name) => screenOf[name]);
   const step = signal(props.welcome ? 0 : (screens[0] ?? 0));
+  /** The screen before this one among the steps asked; undefined on the first. */
+  const previous = () => {
+    const idx = screens.indexOf(step());
+    return idx > 0 ? screens[idx - 1] : undefined;
+  };
   /** The screen after this one among the steps asked; undefined on the last. */
   const following = () => screens[screens.indexOf(step()) + 1];
+  function closeAndSave() {
+    if (props.steps.includes("appearance")) {
+      if (props.uiVersion && props.onUiVersion)
+        props.onUiVersion(props.uiVersion);
+      if (props.theme && props.onTheme) props.onTheme(props.theme);
+    }
+    props.onClose();
+  }
   const adding = signal(false);
   const detail = signal("");
   const unchecked = signal<string[]>([]);
@@ -121,8 +145,11 @@ export function Onboard(props: {
     Boolean(cardsMissing());
   const already = () => cards().filter((card) => installed(card.id)).length;
   const showCount = () =>
-    step() === 3 ||
-    (step() === 2 && !cardsMissing() && !loadingCards() && cards().length > 0);
+    step() === completeScreen ||
+    (step() === screenOf.agents &&
+      !cardsMissing() &&
+      !loadingCards() &&
+      cards().length > 0);
   async function install() {
     const model = chosenModel();
     if (!model || working()) return;
@@ -145,7 +172,7 @@ export function Onboard(props: {
         installedHere.update((ids) => [...ids, card.id]);
         installClock.set(Date.now());
       }
-      step.set(3);
+      step.set(completeScreen);
     } catch (cause) {
       error.set(problemText(cause));
     } finally {
@@ -164,7 +191,7 @@ export function Onboard(props: {
         overPhoneNavigation={props.phone}
         width={dialogWidth.xl}
         height={props.phone ? "100%" : undefined}
-        onClose={props.onClose}
+        onClose={closeAndSave}
         dismissible={false}
         hideHeader
       >
@@ -188,17 +215,22 @@ export function Onboard(props: {
             }}
           >
             <View style={{ ...row, gap: space[8] }}>
-              <If when={step() < 3} else={<Icon name="check" size={icon.sm} />}>
+              <If
+                when={step() < completeScreen}
+                else={<Icon name="check" size={icon.sm} />}
+              >
                 <Label tracking="caps" variant="caption" tone="muted">
                   {`${screens.indexOf(step()) + 1}/${screens.length}`}
                 </Label>
               </If>
               <Label variant="small" weight={weight.strong}>
-                {step() === 1
-                  ? uiText("connectAModel")
-                  : step() === 2
-                    ? uiText("installAgents")
-                    : uiText("complete")}
+                {step() === screenOf.appearance
+                  ? uiText("chooseInterfaceStyle")
+                  : step() === screenOf.model
+                    ? uiText("connectAModel")
+                    : step() === screenOf.agents
+                      ? uiText("installAgents")
+                      : uiText("complete")}
               </Label>
             </View>
             <Label
@@ -206,11 +238,13 @@ export function Onboard(props: {
               tone="muted"
               style={{ flex: 1, textAlign: "right" }}
             >
-              {step() === 3
+              {step() === completeScreen
                 ? ""
-                : following()
-                  ? uiText("nextInstallAgents")
-                  : uiText("lastStep")}
+                : following() === screenOf.model
+                  ? uiText("nextConnectAModel")
+                  : following() === screenOf.agents
+                    ? uiText("nextInstallAgents")
+                    : uiText("lastStep")}
             </Label>
             <View style={{ ...row, gap: space[4] }}>
               <Each of={screens}>
@@ -240,9 +274,18 @@ export function Onboard(props: {
           scrollbar={false}
         >
           <If when={step() === 0}>
-            <WelcomeStep phone={props.phone} />
+            <WelcomeStep phone={props.phone} steps={props.steps} />
           </If>
-          <If when={step() === 1}>
+          <If when={step() === screenOf.appearance}>
+            <AppearanceStep
+              phone={props.phone}
+              uiVersion={props.uiVersion ?? "next"}
+              onUiVersion={(v) => props.onUiVersion?.(v)}
+              theme={props.theme ?? "system"}
+              onTheme={(t) => props.onTheme?.(t)}
+            />
+          </If>
+          <If when={step() === screenOf.model}>
             <View
               style={{
                 padding: space[16],
@@ -363,7 +406,7 @@ export function Onboard(props: {
               />
             </View>
           </If>
-          <If when={step() === 2}>
+          <If when={step() === screenOf.agents}>
             <PersonaStep
               phone={props.phone}
               cards={cards()}
@@ -390,7 +433,7 @@ export function Onboard(props: {
               }}
             />
           </If>
-          <If when={step() === 3}>
+          <If when={step() === completeScreen}>
             <View
               style={{
                 paddingHorizontal: space[16],
@@ -418,7 +461,7 @@ export function Onboard(props: {
             </View>
           </If>
         </SmoothScroll>
-        <If when={step() === 2 && error()}>
+        <If when={step() === screenOf.agents && error()}>
           <View
             style={{
               ...row,
@@ -464,18 +507,21 @@ export function Onboard(props: {
               ...row,
               gap: space[8],
               flexGrow: 1,
-              // Step 2's Previous keeps its width; the count beside it wraps.
-              flexShrink: step() === 2 ? 0 : 1,
-              flexBasis: step() === 2 ? "auto" : 0,
+              // The agents step's Previous keeps its width; the count beside it wraps.
+              flexShrink: step() === screenOf.agents ? 0 : 1,
+              flexBasis: step() === screenOf.agents ? "auto" : 0,
             }}
           >
-            <If when={step() === 2 && screens.includes(1)}>
+            <If when={previous() !== undefined && step() < completeScreen}>
               <Button
                 label={uiText("previousStep")}
                 icon="back"
                 disabled={working()}
                 size={props.phone ? phoneButton : undefined}
-                onPress={() => step.update((value) => value - 1)}
+                onPress={() => {
+                  const prev = previous();
+                  if (prev !== undefined) step.set(prev);
+                }}
                 style={{
                   ...footerButton(working()),
                   paddingLeft: space[8],
@@ -483,7 +529,11 @@ export function Onboard(props: {
                 }}
               />
             </If>
-            <If when={step() === 0 || (step() === 1 && !chosenModel())}>
+            <If
+              when={
+                step() === 0 || (step() === screenOf.model && !chosenModel())
+              }
+            >
               <Label variant="small" tone="muted">
                 {step() === 0
                   ? uiText("youCanChangeAnyOfThis")
@@ -498,7 +548,7 @@ export function Onboard(props: {
                 tone="muted"
                 style={{ flexShrink: 1, textAlign: "right" }}
               >
-                {step() === 2 && !working()
+                {step() === screenOf.agents && !working()
                   ? uiText("toInstall", {
                       length: selected().length,
                       value2: already()
@@ -516,13 +566,13 @@ export function Onboard(props: {
                       .join(" · ")}
               </Label>
             </If>
-            <If when={step() < 3}>
+            <If when={step() < completeScreen}>
               <Button
                 label={uiText("skip")}
                 tone="ghost"
                 size={props.phone ? phoneButton : undefined}
                 disabled={working()}
-                onPress={props.onClose}
+                onPress={closeAndSave}
                 style={footerButton(working())}
               />
             </If>
@@ -531,11 +581,24 @@ export function Onboard(props: {
                 label={uiText("getStarted")}
                 tone="primary"
                 size={props.phone ? phoneButton : undefined}
-                onPress={() => step.set(screens[0] ?? 1)}
+                onPress={() => step.set(screens[0] ?? screenOf.model)}
                 style={footerButton()}
               />
             </If>
-            <If when={step() === 1}>
+            <If when={step() === screenOf.appearance}>
+              <Button
+                label={following() ? uiText("nextStep") : uiText("done")}
+                tone="primary"
+                size={props.phone ? phoneButton : undefined}
+                onPress={() => {
+                  const next = following();
+                  if (next) step.set(next);
+                  else closeAndSave();
+                }}
+                style={footerButton()}
+              />
+            </If>
+            <If when={step() === screenOf.model}>
               <Button
                 label={following() ? uiText("nextStep") : uiText("done")}
                 tone="primary"
@@ -544,12 +607,12 @@ export function Onboard(props: {
                 onPress={() => {
                   const next = following();
                   if (next) step.set(next);
-                  else props.onClose();
+                  else closeAndSave();
                 }}
                 style={footerButton(!chosenModel())}
               />
             </If>
-            <If when={step() === 2}>
+            <If when={step() === screenOf.agents}>
               <Button
                 label={
                   working()
@@ -565,12 +628,12 @@ export function Onboard(props: {
                 style={footerButton(installBlocked())}
               />
             </If>
-            <If when={step() === 3}>
+            <If when={step() === completeScreen}>
               <Button
                 label={uiText("done")}
                 tone="primary"
                 size={props.phone ? phoneButton : undefined}
-                onPress={props.onClose}
+                onPress={closeAndSave}
                 style={footerButton()}
               />
             </If>

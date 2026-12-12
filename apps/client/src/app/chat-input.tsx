@@ -1,0 +1,421 @@
+import type {
+  AttachmentView,
+  MemberView,
+  MessageView,
+  ProjectResults,
+} from "@eta/client-contracts";
+import type { DocNode } from "@eta/client-contracts/composer-doc";
+import type { PasteRange } from "@eta/client-contracts/composer-draft";
+import type { MenuItem } from "@eta/client-contracts/composer-menu";
+import type { ViewStyle } from "nsh";
+import type { Outgoing } from "../shared/composer-draft";
+import { MAX_ATTACHMENTS } from "@eta/client-contracts";
+import { DOC_NODES, isBlankDoc } from "@eta/client-contracts/composer-doc";
+import {
+  composerTarget,
+  mentionLabel,
+} from "@eta/client-contracts/composer-target";
+import { computed, effect, signal, untracked } from "nsh";
+import {
+  attachment,
+  chatText,
+  draft,
+  limit,
+  mention,
+  quote,
+  serialize,
+  submitKeys,
+} from "../components/eta-editor";
+import { uiText } from "../i18n";
+import { useHost } from "../services/host";
+import {
+  drainOutbox,
+  openComposerDraft,
+  placedNow,
+  retryOutgoing,
+} from "../shared/composer-draft";
+import { toggleStickyRecipient } from "../shared/composer-recipients";
+import { activeReply } from "../shared/member-status";
+import { attachmentsOf, deliveries, waitsForOf } from "../shared/outbox";
+
+export { openComposerDraft, retryOutgoing };
+
+/** Quotes already put in a draft: a composer made again (the chat opened again) skips them. */
+const quoted = new WeakSet<object>();
+
+export interface ChatInputOptions {
+  conversationId: string;
+  origin: string;
+  store: ReturnType<typeof openComposerDraft>;
+  members: () => MemberView[];
+  steward: () => string | null | undefined;
+  group: () => boolean;
+  kind: () => string;
+  projectId: () => string | undefined;
+  wide: () => boolean;
+  writing: () => boolean;
+  blocked: () => boolean;
+  offline: () => boolean;
+  held: () => MessageView[];
+  widgetDraft?: () => { conversationId: string; text: string } | undefined;
+  quote?: () => { conversationId: string; text: string } | undefined;
+}
+
+/**
+ * Shared chat composer controller used by both Minimalist and Colorful UIs.
+ * Wires eta-editor (chatText.Editor, Markdown list continuation, code blocks,
+ * submitKeys, @/# mentions, quotes, file attachments, draft & outbox persistence).
+ */
+export function createChatInput(options: ChatInputOptions) {
+  const host = useHost();
+  const { store, origin, conversationId } = options;
+  const { edit } = store;
+  const flush = () => void drainOutbox(store, host, origin, conversationId);
+
+  const members = computed(() =>
+    options.members().map((member) => ({
+      id: member.agentId,
+      name: host.agent(member.agentId)?.name ?? member.agentId,
+      busy: activeReply(member.status),
+    })),
+  );
+
+  const files = signal<string[]>([]);
+  let filesAsked = false;
+  function askFiles() {
+    const projectId = options.projectId();
+    if (filesAsked || !projectId) return;
+    filesAsked = true;
+    void host
+      .call<ProjectResults["files"]>(
+        "projects",
+        "files",
+        { projectId },
+        { silent: true },
+      )
+      .then((result) => files.set(result.files))
+      .catch(() => {
+        filesAsked = false;
+      });
+  }
+
+  function describe(item: MenuItem) {
+    if (item.kind === "task") return item.label;
+    if (item.kind === "file") return uiText("projectFile");
+    return uiText(item.hint ? "memberWorking" : "askForAReply");
+  }
+
+  const uploads = store.uploads(host, conversationId);
+  const files$ = attachment({ uploads, blocked: options.blocked });
+  const limits = limit();
+  const out = serialize(uploads);
+  const quotes = quote();
+
+  // Upload states change without the document changing: re-read them for the Send button.
+  effect(() => {
+    store.states();
+    out.refresh();
+  });
+
+  /** The members as `@` names them, for reading a message's mentions back. */
+  const mentionRefs = () =>
+    members().map((member) => ({
+      id: member.id,
+      label: mentionLabel(member, members()),
+    }));
+
+  function stopConversation() {
+    void host.action(() =>
+      host.call("conversations", "stop", { conversationId }),
+    );
+  }
+
+  const editor = chatText.createEditor({
+    doc: untracked(() => store.value().doc),
+    plugins: [
+      submitKeys({
+        onSubmit: () => send(),
+        escape: () =>
+          options.writing() && out.state().blank ? stopConversation : undefined,
+      }),
+      mention({
+        members: options.group()
+          ? () =>
+              members().map((member) => ({
+                ...member,
+                name: mentionLabel(member, members()),
+              }))
+          : undefined,
+        files,
+        onFiles: askFiles,
+        tasks: () => host.tasks(),
+        groupId: conversationId,
+        describe,
+        wide: options.wide,
+      }),
+      files$,
+      draft({ save: (doc) => edit({ doc }) }),
+      limits,
+      quotes,
+      out,
+    ],
+  });
+
+  const resume =
+    untracked(() => !isBlankDoc(editor.doc())) && !options.blocked();
+
+  const text = computed(() => {
+    editor.revision();
+    return out.text();
+  });
+
+  const target = computed(() => {
+    const steward = options.steward();
+    return composerTarget({
+      text: text(),
+      members: members(),
+      sticky: store.value().sticky,
+      steward: steward
+        ? {
+            id: steward,
+            name: host.agent(steward)?.name ?? steward,
+          }
+        : undefined,
+    });
+  });
+
+  const names = () =>
+    target()
+      .ids.map((id) => host.agent(id)?.name ?? id)
+      .join(", ");
+
+  const waitsFor = () =>
+    members()
+      .filter((member) => member.busy && target().ids.includes(member.id))
+      .map((member) => member.name)
+      .join(", ");
+
+  const blocksOf = (doc: DocNode) => doc.content ?? [];
+
+  function messageNodes(message: {
+    text: string;
+    blocks?: PasteRange[];
+    attachments: readonly AttachmentView[];
+  }) {
+    const nodes = blocksOf(
+      chatText.read({
+        text: message.text,
+        blocks: message.blocks,
+        mentions: mentionRefs(),
+      }),
+    );
+    if (message.attachments.length)
+      nodes.push({
+        type: DOC_NODES.paragraph,
+        content: message.attachments.map((file) => ({
+          type: DOC_NODES.file,
+          attrs: {
+            id: file.id,
+            name: file.name,
+            contentType: file.contentType,
+            size: file.size,
+          },
+        })),
+      });
+    return nodes;
+  }
+
+  function prepend(value: string) {
+    const nodes = blocksOf(
+      chatText.read({ text: value, mentions: mentionRefs() }),
+    );
+    if (isBlankDoc(editor.doc())) editor.insert(nodes);
+    else editor.insert([...nodes, { type: DOC_NODES.paragraph }], 0);
+    editor.focus();
+  }
+
+  function pullBack(message: MessageView) {
+    const pulled = attachmentsOf(message);
+    store.remember(pulled);
+    const nodes = messageNodes({
+      text: message.text,
+      blocks: message.data.blocks as PasteRange[] | undefined,
+      attachments: pulled,
+    });
+    if (isBlankDoc(editor.doc()))
+      editor.setDoc({ type: DOC_NODES.doc, content: nodes });
+    else
+      editor.insert(
+        pulled.length ? nodes : [...nodes, { type: DOC_NODES.paragraph }],
+        0,
+      );
+    editor.focus();
+  }
+
+  let appliedWidgetDraft: { conversationId: string; text: string } | undefined;
+  effect(() => {
+    const suggestion = options.widgetDraft?.();
+    if (
+      !suggestion ||
+      suggestion === appliedWidgetDraft ||
+      suggestion.conversationId !== conversationId
+    )
+      return;
+    appliedWidgetDraft = suggestion;
+    untracked(() => prepend(suggestion.text));
+  });
+
+  effect(() => {
+    const selected = options.quote?.();
+    if (
+      options.blocked() ||
+      !selected ||
+      quoted.has(selected) ||
+      selected.conversationId !== conversationId
+    )
+      return;
+    quoted.add(selected);
+    untracked(() => quotes.append(selected.text));
+  });
+
+  const state = () => out.state();
+  const sendable = () =>
+    !limits.tooLong() &&
+    !options.offline() &&
+    !state().blank &&
+    !state().uploading &&
+    !state().failed &&
+    !options.blocked() &&
+    state().files <= MAX_ATTACHMENTS;
+
+  const outgoing = () => store.value().outgoing;
+  const queuing = computed(() =>
+    deliveries({
+      outgoing: outgoing(),
+      landed: store.landed(),
+      shown: new Set(options.held().map((message) => message.id)),
+    }).filter((entry) => entry.waitsFor.length),
+  );
+
+  function removeOutgoing(id: string) {
+    return outgoing().filter((item) => item.id !== id);
+  }
+
+  function send() {
+    if (!sendable()) return;
+    const targetAtSend = target();
+    const sent = out.read();
+    store.forget(
+      host,
+      conversationId,
+      sent.attachments.map((file) => file.id),
+    );
+    const mentions = options.group() ? targetAtSend.mentions : undefined;
+    edit({
+      sticky: options.group() ? targetAtSend.sticky : undefined,
+      outgoing: [
+        ...outgoing(),
+        placedNow({
+          id: crypto.randomUUID(),
+          text: sent.text,
+          blocks: sent.blocks,
+          mentions,
+          attachments: sent.attachments,
+          at: Date.now(),
+          waitsFor: waitsForOf({
+            kind: options.kind(),
+            members: options.members(),
+            steward: options.steward(),
+            mentions,
+          }),
+        }),
+      ],
+    });
+    editor.clear();
+    flush();
+    editor.focus();
+  }
+
+  function restore(message: Outgoing) {
+    store.remember(message.attachments);
+    const nodes = messageNodes(message);
+    edit({ outgoing: removeOutgoing(message.id) });
+    if (isBlankDoc(editor.doc()))
+      editor.setDoc({ type: DOC_NODES.doc, content: nodes });
+    else editor.insert(nodes, 0);
+    editor.focus();
+  }
+
+  effect(() => {
+    const message = store.editing();
+    if (!message) return;
+    store.editing.set(undefined);
+    untracked(() => restore(message));
+  });
+
+  function toggleRecipient(id: string) {
+    edit({ sticky: toggleStickyRecipient(target().ids, id) });
+  }
+
+  function setStickyEveryone(everyone: boolean) {
+    edit({ sticky: everyone ? "everyone" : undefined });
+  }
+
+  const attachDisabled = () => options.blocked() || options.offline();
+
+  function pickFiles() {
+    if (!attachDisabled()) void host.action(() => files$.pick(editor));
+  }
+
+  return {
+    editor,
+    resume,
+    members,
+    target,
+    names,
+    waitsFor,
+    state,
+    tooLong: limits.tooLong,
+    sendable,
+    queuing,
+    attachDisabled,
+    send,
+    pickFiles,
+    pullBack,
+    restore,
+    removeOutgoing,
+    toggleRecipient,
+    setStickyEveryone,
+  };
+}
+
+export type ChatInputController = ReturnType<typeof createChatInput>;
+
+/** Shared rich editor surface wrapping `chatText.Editor` for both UI versions. */
+export function ChatInputField(props: {
+  controller: ChatInputController;
+  testID?: string;
+  label?: string;
+  placeholder: string;
+  editable: boolean;
+  autoFocus?: boolean;
+  maxHeight?: number;
+  minHeight?: number;
+  padding?: { top: number; bottom: number; left: number; right: number };
+  style?: ViewStyle;
+}) {
+  return (
+    <chatText.Editor
+      editor={props.controller.editor}
+      testID={props.testID}
+      label={props.label ?? uiText("message")}
+      placeholder={props.placeholder}
+      editable={props.editable}
+      autoFocus={props.autoFocus}
+      maxHeight={props.maxHeight}
+      minHeight={props.minHeight}
+      padding={props.padding}
+      style={props.style}
+    />
+  );
+}
