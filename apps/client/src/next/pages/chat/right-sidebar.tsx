@@ -59,6 +59,9 @@ export function NextRightSidebar(props: {
   const c = colors();
   const text = useText();
 
+  const dockedTaskOpen = () =>
+    props.tab === "tasks" && Boolean(props.dockedTaskId);
+
   const tabs = () =>
     [
       { id: "members" as const, label: text("nextMembers") },
@@ -122,7 +125,8 @@ export function NextRightSidebar(props: {
       <NextScroll
         style={{
           ...grow,
-          display: props.tab === "terminal" ? "none" : "flex",
+          display:
+            props.tab === "terminal" || dockedTaskOpen() ? "none" : "flex",
         }}
         contentStyle={{
           width: "100%",
@@ -147,10 +151,10 @@ export function NextRightSidebar(props: {
           onOpenTask={props.onSelectTask}
           onOpenCaptain={props.onOpenCaptain}
         />
-        <If when={props.tab === "tasks"}>
+        <If when={props.tab === "tasks" && !props.dockedTaskId}>
           <NextTasksTab
             tasks={props.tasks}
-            dockedTaskId={props.dockedTaskId}
+            dockedTaskId=""
             onSelectTask={props.onSelectTask}
             onCreateTask={props.onCreateTask}
           />
@@ -167,6 +171,15 @@ export function NextRightSidebar(props: {
           <NextFilesTab project={props.project} />
         </If>
       </NextScroll>
+
+      <If when={dockedTaskOpen()}>
+        <NextTasksTab
+          tasks={props.tasks}
+          dockedTaskId={props.dockedTaskId}
+          onSelectTask={props.onSelectTask}
+          onCreateTask={props.onCreateTask}
+        />
+      </If>
 
       <If when={props.tab === "terminal"}>
         <View

@@ -58,7 +58,10 @@ import {
 import { NextProcessModal } from "../chat/process-modal";
 import { NextTaskCommentBox } from "./task-comment-box";
 import { NextTaskQuestions } from "./task-questions";
-import { NextTaskRunProcess } from "./task-run-process";
+import {
+  NextTaskBackgroundList,
+  NextTaskLiveRunStrip,
+} from "./task-run-process";
 import { NextTaskTimeline } from "./task-thread";
 
 const detailPaneWidth = 440;
@@ -102,12 +105,14 @@ export function NextTaskDetailPane(props: {
   const target = () => `tasks.${props.taskId}`;
   follow(target);
 
-  const detail = () => host.section<BoardTaskDetail>(target(), "task");
+  const detail = () =>
+    host.section<BoardTaskDetail>(target(), "task") ??
+    host.section<BoardTaskDetail>(target(), "detail");
   const summary = () => host.tasks().find((t) => t.id === props.taskId);
   const task = () => detail() ?? summary();
   const taskLoad = useLoadState({
     targets: () => [target()],
-    ready: () => Boolean(task()),
+    ready: () => Boolean(detail()),
   });
   const activity = () => host.list<TaskActivityView>(target(), "activity");
 
@@ -168,13 +173,14 @@ export function NextTaskDetailPane(props: {
 
   return (
     <If
-      when={task()}
+      when={taskLoad.status() === "ready" ? detail() : undefined}
       else={
         <View
           testID="next-task-detail-pane"
           style={{
             width: detailPaneWidth,
             flexShrink: 0,
+            minHeight: 0,
             backgroundColor: c().canvas,
             borderLeftWidth: border.hair,
             borderColor: c().border,
@@ -184,12 +190,32 @@ export function NextTaskDetailPane(props: {
           <View
             style={{
               ...row,
-              justifyContent: "flex-end",
+              justifyContent: "space-between",
               height: detailHeadHeight,
-              paddingHorizontal: space[12],
+              paddingLeft: space[16],
+              paddingRight: space[12],
+              flexShrink: 0,
             }}
           >
+            <View style={{ ...row, gap: space[8], minWidth: 0, flex: 1 }}>
+              <If when={summary()}>
+                {(sum) => (
+                  <>
+                    <TaskGlyph status={sum().status} />
+                    <NextText
+                      variant="caption"
+                      tone="muted"
+                      weight={weight.strong}
+                      mono
+                    >
+                      {`#${sum().number}`}
+                    </NextText>
+                  </>
+                )}
+              </If>
+            </View>
             <View
+              testID="next-task-detail-close-btn"
               role="button"
               accessibilityLabel={text("nextClose")}
               onPress={props.onClose}
@@ -207,14 +233,16 @@ export function NextTaskDetailPane(props: {
               <KubaiIcon name="close" sm />
             </View>
           </View>
-          <NextEmptyState
-            testID="next-task-detail-empty"
-            size="page"
-            width="narrow"
-            load={taskLoad}
-            loading={<NextDetailSkeleton label={uiText("loadingTask")} />}
-            empty={{ title: uiText("loadFailedMissing") }}
-          />
+          <View style={grow}>
+            <NextEmptyState
+              testID="next-task-detail-empty"
+              size="page"
+              width="narrow"
+              load={taskLoad}
+              loading={<NextDetailSkeleton label={uiText("loadingTask")} />}
+              empty={{ title: uiText("loadFailedMissing") }}
+            />
+          </View>
         </View>
       }
     >
@@ -559,7 +587,7 @@ export function NextTaskDetailPane(props: {
                 backgroundColor: c().canvas,
                 paddingHorizontal: space[16],
                 paddingTop: space[4],
-                paddingBottom: composerDockPadding,
+                paddingBottom: space[12],
               }}
               scrollbar={false}
             >
@@ -743,42 +771,42 @@ export function NextTaskDetailPane(props: {
                   onInspectRun={(run) => inspectingRun.set(run)}
                 />
 
-                {/* Live Run Process, Steps & Background Processes */}
-                <If when={detail()}>
-                  {(d) => (
-                    <NextTaskRunProcess
-                      task={d()}
-                      executorName={assigneeName()}
-                    />
-                  )}
-                </If>
+                {/* Background Processes */}
+                <NextTaskBackgroundList task={item()} />
 
                 {/* Inline Task Questions */}
-                <If when={detail()?.runs.length}>
-                  <NextTaskQuestions runs={detail()!.runs} />
+                <If when={item().runs.length}>
+                  <NextTaskQuestions runs={item().runs} />
                 </If>
               </View>
             </NextScroll>
 
-            {/* Floating Docked Composer */}
+            {/* Pinned Live-Run Strip + Bottom Composer */}
             <View
               style={{
-                position: "absolute",
-                left: 0,
-                right: 0,
-                bottom: 0,
-                paddingTop: space[8],
-                paddingHorizontal: space[12],
-                paddingBottom: space[12],
+                flexShrink: 0,
                 backgroundColor: c().canvas,
+                paddingTop: space[4],
               }}
             >
-              <NextTaskCommentBox
-                taskId={props.taskId}
-                task={detail()}
-                activity={activity()}
-                assigneeName={assigneeName()}
+              <NextTaskLiveRunStrip
+                task={item()}
+                executorName={assigneeName()}
               />
+              <View
+                style={{
+                  paddingTop: space[4],
+                  paddingHorizontal: space[12],
+                  paddingBottom: space[12],
+                }}
+              >
+                <NextTaskCommentBox
+                  taskId={props.taskId}
+                  task={item()}
+                  activity={activity()}
+                  assigneeName={assigneeName()}
+                />
+              </View>
             </View>
 
             <If when={inspectingRun()}>

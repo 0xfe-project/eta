@@ -22,10 +22,14 @@ test("NextTaskDetailPane and DockedTaskDetail render all events, live runs, back
   await app.waitFor("text:Working on it");
   await app.waitFor("id:next-task-quiet-ev-comment-quiet");
 
-  // 2. Live run process & steps + background process stop
-  await app.waitFor("id:next-task-run-card-run-1");
-  await app.waitFor("id:next-task-plan-steps-run-1");
-  await app.waitFor("text:Write shared helpers");
+  // 2. Compact live-run strip (NO inline step expansion) + Execution log modal + background process stop
+  await app.waitFor("id:next-task-live-run-run-1");
+  expect(app.shows("id:next-task-run-card-run-1")).toBe(false);
+  expect(app.shows("id:next-task-plan-steps-run-1")).toBe(false);
+  expect(app.texts()).not.toContain("Write shared helpers");
+  await app.press("id:next-task-live-log-run-1");
+  await app.waitFor("text:Ada process");
+  await app.press("label:Close >> nth=1");
   await app.waitFor("id:next-task-bg-bg-1");
   await app.press("id:next-task-bg-stop-bg-1");
 
@@ -51,13 +55,21 @@ test("NextTaskDetailPane and DockedTaskDetail render all events, live runs, back
   await app.press("id:test-select-task-2");
   await app.waitFor("text:Second task.");
   await app.press("id:test-select-task-1");
-  await app.waitFor("id:next-task-run-card-run-1");
+  await app.waitFor("id:next-task-live-run-run-1");
   await app.waitFor(wakesBoText);
 
-  // 5. Switch to Chat DockedTaskDetail -> shares the exact same components
+  // 5. Switch to Chat DockedTaskDetail -> shares the exact same components (pinned top bar, scroll, pinned bottom)
   await app.press("id:test-mode-docked");
   await app.waitFor("id:next-docked-task-detail");
-  await app.waitFor("id:next-task-run-card-run-1");
+  await app.waitFor("id:next-docked-top-bar");
+  await app.waitFor("id:next-docked-scroll");
+  await app.waitFor("id:next-docked-composer-zone");
+  await app.waitFor("id:next-task-live-run-run-1");
+  expect(app.shows("id:next-task-run-card-run-1")).toBe(false);
+  expect(app.shows("id:next-task-plan-steps-run-1")).toBe(false);
+  await app.press("id:next-task-live-log-run-1");
+  await app.waitFor("text:Ada process");
+  await app.press("label:Close");
   await app.waitFor("id:next-task-bg-bg-1");
   await app.waitFor("id:next-task-questions");
   await app.waitFor("id:next-docked-reply-input");
