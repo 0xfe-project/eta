@@ -3,7 +3,6 @@ import type { JSX, TextStyle } from "nsh";
 import type { TaskDetailState } from "./task-detail-state";
 import { MAX_ATTACHMENTS } from "@eta/client-contracts";
 import { docToDraft, isBlankDoc } from "@eta/client-contracts/composer-doc";
-import { mentionLabel } from "@eta/client-contracts/composer-target";
 import { cleanup, effect, signal, View } from "nsh";
 import {
   Button,
@@ -40,8 +39,12 @@ import {
   weight,
 } from "../../components/tokens";
 import { uiText } from "../../i18n";
-import { agentAllowedInProject } from "../../services/agent-machine";
 import { relativeTime, useHost } from "../../services/host";
+import {
+  commentDraftKey as draftKey,
+  commentFilesKey as filesKey,
+  taskMentionMembers,
+} from "../../shared/comment-route";
 import { openCommentFiles } from "./comment-files";
 import { useCommentRoute } from "./comment-route";
 import { ActorName } from "./creator";
@@ -61,12 +64,6 @@ const fieldLabelWidth = 68;
 
 /** The comment box's foot, under the editor: `regular` is the chat composer's (composer.tsx). */
 const footHeight = { compact: 28, regular: 32, phone: 40 } as const;
-
-/** Where a task's comment draft is kept: its document, and beside it its finished uploads. */
-const draftKey = (origin: string | undefined, taskId: string) =>
-  `eta.task-comment.v1.${JSON.stringify([origin, taskId])}`;
-const filesKey = (origin: string | undefined, taskId: string) =>
-  `eta.task-comment-files.v1.${JSON.stringify([origin, taskId])}`;
 
 /**
  * The comment box: the chat's text (`chatText`: Markdown as you type, code blocks, long pastes
@@ -97,30 +94,16 @@ function useCommentEditor(
   // The task's own agents first (its executor, who ran in it, who spoke on it), then the others.
   const members = () => {
     const item = task();
-    const projectId =
-      item?.projectId ??
-      (item?.conversationId
-        ? host.conversation(item.conversationId)?.projectId
-        : undefined);
-    const project = projectId
-      ? host.projects().find((entry) => entry.id === projectId)
+    const conversation = item?.conversationId
+      ? host.conversation(item.conversationId)
       : undefined;
-    const own = new Set<string>();
-    if (item?.assigneeAgentId) own.add(item.assigneeAgentId);
-    for (const run of item?.runs ?? []) if (run.agentId) own.add(run.agentId);
-    for (const entry of state.activity())
-      if (entry.actor.agentId) own.add(entry.actor.agentId);
-    const agents = host
-      .agents()
-      .filter((agent) => agentAllowedInProject(agent, project));
-    const ordered = [
-      ...agents.filter((agent) => own.has(agent.id)),
-      ...agents.filter((agent) => !own.has(agent.id)),
-    ].map((agent) => ({ id: agent.id, name: agent.name, busy: false }));
-    return ordered.map((member) => ({
-      ...member,
-      name: mentionLabel(member, ordered),
-    }));
+    return taskMentionMembers({
+      task: item,
+      activity: state.activity(),
+      agents: host.agents(),
+      projects: host.projects(),
+      conversation,
+    });
   };
   const editor = chatText.createEditor({
     doc: store.doc(),

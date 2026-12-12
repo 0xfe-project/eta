@@ -1,17 +1,12 @@
 import type {
   ArtifactView,
   AttachmentView,
-  BoardTaskStatus,
   BoardTaskView,
   TaskActivityView,
   TaskActor,
   TaskRunView,
 } from "@eta/client-contracts";
-import {
-  dependencyEntry,
-  parentEntry,
-  subtaskEntry,
-} from "@eta/client-contracts";
+import type { ActivityTarget } from "../../shared/task-activity";
 import { signal, Text, View } from "nsh";
 import {
   Caption,
@@ -34,271 +29,19 @@ import { densityDefaults } from "../../components/theme";
 import { icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { follow, useHost } from "../../services/host";
-import { problemReason } from "../../services/problem-text";
+import {
+  activityTarget,
+  commentPreview,
+  dependencyIcon,
+  resolveActivityTarget,
+  rowKey,
+  sentenceAround,
+  lineActor as sharedLineActor,
+  taskActivitySentence,
+  taskThread,
+  unseenCount,
+} from "../../shared/task-activity";
 import { taskMoment } from "./facts";
-import { isActiveRunStatus } from "./run-log";
-import { statusKeys, statusName } from "./status";
-
-/** The kinds said the same way whatever their data. */
-const activityKeys: Partial<
-  Record<TaskActivityView["kind"], Parameters<typeof uiText>[0]>
-> = {
-  description: "activityDescription",
-  run_queued: "activityRunQueued",
-  run_started: "activityStartedWork",
-  run_completed: "activityRunCompleted",
-  run_failed: "activityRunFailed",
-  run_interrupted: "activityRunInterrupted",
-  run_nudged: "activityRunNudged",
-  archived: "activityArchived",
-  unarchived: "activityUnarchived",
-};
-
-/** A stopped or failed turn says why in its sentence, one line, not under it. */
-function inlineBody(entry: TaskActivityView) {
-  return (
-    (entry.kind === "run_interrupted" || entry.kind === "run_failed") &&
-    !!entry.body?.trim()
-  );
-}
-
-/**
- * What an entry's sentence names that can be opened: another task (a prerequisite, the parent, a
- * subtask), or the version of an artifact it published. An entry written before the host kept the
- * other task's id names only its number.
- */
-type ActivityTarget =
-  | { kind: "task"; taskId: string | null; number: number; title: string }
-  | {
-      kind: "artifact";
-      artifactId: string;
-      /** The version the entry was written for; absent on an entry that did not say. */
-      version: number | undefined;
-      title: string;
-    };
-
-function activityTarget(entry: TaskActivityView): ActivityTarget | undefined {
-  if (entry.kind === "dependency") {
-    const edge = dependencyEntry(entry.data);
-    if (!edge || edge.number === null || edge.action === "unblocked")
-      return undefined;
-    return {
-      kind: "task",
-      taskId: edge.taskId,
-      number: edge.number,
-      title: edge.title,
-    };
-  }
-  if (entry.kind === "parent") {
-    const parent = parentEntry(entry.data);
-    const ref = parent?.to ?? parent?.from;
-    return ref ? { kind: "task", ...ref } : undefined;
-  }
-  if (entry.kind === "subtask") {
-    const subtask = subtaskEntry(entry.data);
-    return subtask && subtask.action !== "all_cancelled"
-      ? { kind: "task", ...subtask.task }
-      : undefined;
-  }
-  if (
-    entry.kind === "artifact" &&
-    typeof entry.data.artifactId === "string" &&
-    typeof entry.data.title === "string"
-  )
-    return {
-      kind: "artifact",
-      artifactId: entry.data.artifactId,
-      version:
-        typeof entry.data.version === "number" ? entry.data.version : undefined,
-      title: entry.data.title,
-    };
-  return undefined;
-}
-
-/** How a target reads in its sentence: its title, or a task's number when it has none. */
-const targetName = (target: ActivityTarget) =>
-  target.title || (target.kind === "task" ? `#${target.number}` : "");
-
-/**
- * What an entry says on a desktop task page: a sentence, the task at the other end quoted.
- * `name` stands in for the quoted title, so a caller can find where it goes.
- */
-function taskActivitySentence(entry: TaskActivityView, name?: string): string {
-  const quoted = (title: string) => name ?? title;
-  if (inlineBody(entry)) {
-    // A raw code ("returned 529") is not a reason: the line then just says how the turn ended.
-    const reason = problemReason(entry.body!.trim().replace(/\s+/g, " "));
-    const failed = entry.kind === "run_failed";
-    if (!reason)
-      return uiText(
-        failed ? "activityTurnFailedBare" : "activityTurnStoppedBare",
-      );
-    return uiText(failed ? "activityTurnFailed" : "activityTurnStopped", {
-      reason,
-    });
-  }
-  if (entry.kind === "status") {
-    const from = entry.data.from as BoardTaskStatus;
-    const to = entry.data.to as BoardTaskStatus;
-    if (Object.hasOwn(statusKeys, from) && Object.hasOwn(statusKeys, to))
-      return uiText("activityStatus", {
-        from: statusName(from),
-        to: statusName(to),
-      });
-  }
-  if (entry.kind === "dependency") {
-    const edge = dependencyEntry(entry.data);
-    if (edge) {
-      const title = quoted(edge.title || `#${edge.number}`);
-      if (edge.action === "added")
-        return uiText("activityPrerequisiteAdded", { title });
-      if (edge.action === "removed" || edge.action === "deleted")
-        return uiText("activityPrerequisiteRemoved", { title });
-      if (edge.action === "blocked")
-        return uiText("activityBlocked", { title });
-      if (edge.action === "unblocked") return uiText("activityUnblocked");
-    }
-  }
-  if (entry.kind === "parent") {
-    const parent = parentEntry(entry.data);
-    if (parent?.to)
-      return uiText("activityParent", {
-        title: quoted(parent.to.title || `#${parent.to.number}`),
-      });
-    if (parent?.from)
-      return uiText("activityParentRemoved", {
-        title: quoted(parent.from.title || `#${parent.from.number}`),
-      });
-  }
-  if (entry.kind === "subtask") {
-    const subtask = subtaskEntry(entry.data);
-    if (subtask?.action === "all_cancelled")
-      return uiText("activitySubtasksCancelled");
-    if (subtask)
-      return uiText(
-        subtask.action === "added"
-          ? "activitySubtaskAdded"
-          : "activitySubtaskRemoved",
-        { title: quoted(subtask.task.title || `#${subtask.task.number}`) },
-      );
-  }
-  if (entry.kind === "title" && typeof entry.data.to === "string")
-    return uiText("activityRenamed", { title: entry.data.to });
-  if (entry.kind === "artifact" && typeof entry.data.title === "string")
-    return uiText("activityArtifact", { title: quoted(entry.data.title) });
-  if (entry.kind === "conversation")
-    return uiText(
-      entry.data.to ? "activityConversation" : "activityConversationRemoved",
-    );
-  if (entry.kind === "created") return uiText("activityCreated");
-  if (entry.kind === "comment") return uiText("activityCommented");
-  return uiText(activityKeys[entry.kind] ?? "activityChanged");
-}
-
-/** Stands in for a target's title while a sentence is split around it. */
-const slot = "\u0000";
-
-/** An entry's sentence in three parts, its target's name in the middle; undefined when it has none. */
-function sentenceAround(
-  entry: TaskActivityView,
-): [string, string, string] | undefined {
-  const target = activityTarget(entry);
-  if (!target) return undefined;
-  const sentence = taskActivitySentence(entry, slot);
-  const at = sentence.indexOf(slot);
-  if (at < 0) return undefined;
-  return [
-    sentence.slice(0, at),
-    targetName(target),
-    sentence.slice(at + slot.length),
-  ];
-}
-
-// --- the thread -------------------------------------------------------------------------
-//
-// A task's history reads as a thread: what was said is a
-// message under its sender's face, open; what was delivered, what failed and what happened to a
-// dependency each keep a line of their own; everything else between two of those folds into one
-// "N updates" line, closed until pressed. Nothing is said twice: the first message (the
-// description) already says who made the task, and a run still going is said under the thread.
-
-/** What the thread gives a line of its own: what was said, what was delivered, what went wrong. */
-const standalone = new Set<TaskActivityView["kind"]>([
-  "comment",
-  "artifact",
-  "run_failed",
-  "dependency",
-]);
-
-/** Never a line: the description already says who made the task, and a queued run is said below. */
-const unlisted = new Set<TaskActivityView["kind"]>(["created", "run_queued"]);
-
-/** How many agents a comment's pictures went to as files only (`data.imagesUnseenBy`). */
-const unseenCount = (entry: TaskActivityView) =>
-  Array.isArray(entry.data.imagesUnseenBy)
-    ? entry.data.imagesUnseenBy.length
-    : 0;
-
-/** A sender's comments run together under one face while they follow each other within this. */
-const runOn = 5 * 60_000;
-
-/** How long a comment shows before "Expand full text". */
-const commentPreview = 600;
-
-type ThreadItem =
-  | { kind: "message"; entry: TaskActivityView; head: boolean }
-  | { kind: "line"; entry: TaskActivityView }
-  | { kind: "updates"; entries: TaskActivityView[] };
-
-const sameActor = (a: TaskActor, b: TaskActor) =>
-  a.kind === b.kind && (a.agentId ?? null) === (b.agentId ?? null);
-
-/** A timeline row's key: a comment's client id when it has one (`task-detail-state`'s `post`). */
-const rowKey = (entry: TaskActivityView) =>
-  entry.kind === "comment" && typeof entry.data.clientId === "string"
-    ? `client-${entry.data.clientId}`
-    : entry.id;
-
-/** The entries of a task's timeline as the thread lays them out, oldest first. */
-function taskThread(
-  entries: TaskActivityView[],
-  runs: TaskRunView[],
-): ThreadItem[] {
-  const going = new Set(
-    runs.filter((run) => isActiveRunStatus(run.status)).map((run) => run.id),
-  );
-  const out: ThreadItem[] = [];
-  for (const entry of entries) {
-    if (unlisted.has(entry.kind)) continue;
-    if (entry.kind === "run_started" && entry.runId && going.has(entry.runId))
-      continue;
-    const last = out.at(-1);
-    if (entry.kind === "comment") {
-      const head = !(
-        last?.kind === "message" &&
-        sameActor(last.entry.actor, entry.actor) &&
-        entry.createdAt - last.entry.createdAt < runOn
-      );
-      out.push({ kind: "message", entry, head });
-    } else if (standalone.has(entry.kind)) out.push({ kind: "line", entry });
-    else if (last?.kind === "updates") last.entries.push(entry);
-    else out.push({ kind: "updates", entries: [entry] });
-  }
-  return out;
-}
-
-/** A dependency line's mark: linked, unlinked, broken, or back. */
-function dependencyIcon(entry: TaskActivityView) {
-  const edge = dependencyEntry(entry.data);
-  if (!edge) return undefined;
-  if (edge.action === "blocked")
-    return { name: "warning" as const, tone: "red" as const };
-  if (edge.action === "unblocked")
-    return { name: "refresh" as const, tone: "muted" as const };
-  if (edge.action === "removed" || edge.action === "deleted")
-    return { name: "linkBreak" as const, tone: "muted" as const };
-  return { name: "link" as const, tone: "muted" as const };
-}
 
 export function TaskActivity(props: {
   entries: TaskActivityView[];
@@ -330,9 +73,7 @@ export function TaskActivity(props: {
     host.agent(actor.agentId)?.name ??
     (actor.kind === "user" ? uiText("taskMe") : "Eta");
   const lineActor = (entry: TaskActivityView) =>
-    entry.kind.startsWith("run_") && entry.actor.kind !== "agent"
-      ? props.createdBy
-      : entry.actor;
+    sharedLineActor(entry, props.createdBy);
   const runOf = (entry: TaskActivityView) =>
     entry.runId ? props.runs.find((run) => run.id === entry.runId) : undefined;
   const items = () => taskThread(props.entries, props.runs);
@@ -340,29 +81,20 @@ export function TaskActivity(props: {
   const resolve = (
     target: ActivityTarget,
   ): { open: () => void } | "gone" | undefined => {
-    if (target.kind === "artifact") {
+    const resolved = resolveActivityTarget(target, {
+      artifacts: host.section<ArtifactView[]>("artifacts", "list"),
+      tasks: host.section<BoardTaskView[]>("tasks", "list"),
+      archivedTasks: host.list<BoardTaskView>("tasks", "archived"),
+    });
+    if (resolved === undefined || resolved === "gone") return resolved;
+    if (resolved.kind === "artifact") {
       const open = props.onArtifact;
-      const list = host.section<ArtifactView[]>("artifacts", "list");
-      if (!open || !list) return undefined;
-      const artifact = list.find((item) => item.id === target.artifactId);
-      if (!artifact) return "gone";
-      // The version it was written for, or the newest once that one is gone.
-      const version = artifact.versions.some(
-        (item) => item.number === target.version,
-      )
-        ? target.version
-        : undefined;
-      return { open: () => open(artifact, version) };
+      if (!open) return undefined;
+      return { open: () => open(resolved.artifact, resolved.version) };
     }
     const open = props.onTask;
-    const list = host.section<BoardTaskView[]>("tasks", "list");
-    if (!open || !list) return undefined;
-    const tasks = [...list, ...host.list<BoardTaskView>("tasks", "archived")];
-    const task =
-      target.taskId === null
-        ? tasks.find((item) => item.number === target.number)
-        : tasks.find((item) => item.id === target.taskId);
-    return task ? { open: () => open(task.id) } : "gone";
+    if (!open) return undefined;
+    return { open: () => open(resolved.taskId) };
   };
   /**
    * A sentence around a named target, rendered as one inline paragraph so quotes and trailing

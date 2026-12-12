@@ -1,25 +1,25 @@
 import type {
   BoardTaskDetail,
   BoardTaskStatus,
+  MessageView,
   TaskActivityView,
+  TaskRunView,
 } from "@eta/client-contracts";
 import { signal, View } from "nsh";
 import { Input } from "nsh/base";
 import { useText } from "../../../i18n";
-import { follow, relativeTime, useHost } from "../../../services/host";
+import { follow, useHost } from "../../../services/host";
 import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
-import { openArtifactInBrowser } from "../../../shared/preview-url";
 import {
   activeExternalWait,
   ALL_TASK_STATUSES,
   externalWaitPhase,
-  extractActivityArtifactRef,
-  isQuietCommentActivity,
   isWatchActive,
   taskBlockReason,
   taskRunTag,
   watchFutureTime,
 } from "../../../shared/task-facts";
+import { activeTaskRun } from "../../../shared/task-runs";
 import {
   colors,
   focusRing,
@@ -51,49 +51,17 @@ import {
   TaskGlyph,
   WinkfoldAvatar,
 } from "../../ui";
+import { NextProcessModal } from "../chat/process-modal";
+import { NextTaskCommentBox } from "./task-comment-box";
+import { NextTaskQuestions } from "./task-questions";
+import { NextTaskRunProcess } from "./task-run-process";
+import { NextTaskTimeline } from "./task-thread";
 
 const detailPaneWidth = 440;
 const detailHeadHeight = 44;
-const composerDockPadding = 96;
-// design-value: concept v73 user message bubble max-width in task thread is 86%
-const userBubbleMaxWidth = "86%";
+const composerDockPadding = 128;
 // design-value: concept v73 task composer font size is 13px
 const composerFontSize = 13;
-
-function formatActivityEvent(
-  ev: TaskActivityView,
-  actorName: string,
-  text: ReturnType<typeof useText>,
-): string {
-  if (ev.body?.trim()) return ev.body.trim();
-  switch (ev.kind) {
-    case "created":
-      return `${actorName} created task`;
-    case "status": {
-      const to =
-        typeof ev.data.to === "string" ? taskStatusLabel(ev.data.to) : "";
-      return to ? `${actorName} → ${to}` : `${actorName} updated status`;
-    }
-    case "run_queued":
-      return `${actorName} queued run`;
-    case "run_started":
-      return `${actorName} started run`;
-    case "run_completed":
-      return `${actorName} completed run`;
-    case "run_failed":
-      return `${actorName} run failed`;
-    case "run_interrupted":
-      return `${actorName} run interrupted`;
-    case "artifact":
-      return `${actorName} published ${String(ev.data.title ?? text("nextArtifacts"))}`;
-    case "archived":
-      return `${actorName} archived task`;
-    case "unarchived":
-      return `${actorName} restored task`;
-    default:
-      return `${actorName} · ${ev.kind}`;
-  }
-}
 
 /**
  * Right Task Detail pane matching concept v73:
@@ -122,12 +90,10 @@ export function NextTaskDetailPane(props: {
   const titleDraft = signal("");
   const editingDesc = signal(false);
   const descDraft = signal("");
-  const commentText = signal("");
-  const noteOnly = signal(false);
-  const sending = signal(false);
   const previewArtifact = signal<
     { id: string; title: string; version?: number } | undefined
   >(undefined);
+  const inspectingRun = signal<TaskRunView | undefined>(undefined);
 
   const target = () => `tasks.${props.taskId}`;
   follow(target);
@@ -190,22 +156,6 @@ export function NextTaskDetailPane(props: {
         host.call("tasks", "unarchive", { taskId: props.taskId }),
       ),
     );
-  }
-
-  async function postComment() {
-    const content = commentText().trim();
-    if (!content || sending()) return;
-    sending.set(true);
-    commentText.set("");
-    const res = await host.action(() =>
-      host.call("tasks", "comment", {
-        taskId: props.taskId,
-        body: content,
-        ...(noteOnly() ? { wake: false } : {}),
-      }),
-    );
-    if (res === undefined) commentText.set(content);
-    sending.set(false);
   }
 
   return (
@@ -723,188 +673,31 @@ export function NextTaskDetailPane(props: {
                   </View>
                 </If>
 
-                {/* Activity Timeline */}
-                <Each of={activity()} key={(ev) => ev.id}>
-                  {(ev) => {
-                    const isComment = () => ev().kind === "comment";
-                    const isUser = () =>
-                      isComment() && ev().actor.kind === "user";
-                    const isQuiet = () => isQuietCommentActivity(ev());
-                    const artRef = () => extractActivityArtifactRef(ev());
-                    const actorName = () => {
-                      const actor = ev().actor;
-                      if (actor.kind === "user") return text("nextYou");
-                      if (actor.kind === "agent" && actor.agentId) {
-                        return host.agent(actor.agentId)?.name ?? actor.agentId;
-                      }
-                      return actor.kind;
-                    };
-                    const actorSeed = () => {
-                      const actor = ev().actor;
-                      if (actor.kind === "agent" && actor.agentId)
-                        return actor.agentId;
-                      return execId() ?? "agent";
-                    };
+                {/* Unified Event Timeline */}
+                <NextTaskTimeline
+                  entries={activity()}
+                  runs={detail()?.runs ?? []}
+                  createdBy={item().createdBy}
+                  fallbackSeed={execId() ?? "agent"}
+                  onSelectTask={props.onSelectTask}
+                  onPreviewArtifact={(art) => previewArtifact.set(art)}
+                  onInspectRun={(run) => inspectingRun.set(run)}
+                />
 
-                    return (
-                      <If
-                        when={isComment()}
-                        else={
-                          <If
-                            when={artRef()}
-                            else={
-                              <View
-                                style={{
-                                  alignItems: "center",
-                                  paddingVertical: space[2],
-                                }}
-                              >
-                                <NextText variant="caption" tone="faint">
-                                  {`${formatActivityEvent(ev(), actorName(), text)} · ${relativeTime(ev().createdAt)}`}
-                                </NextText>
-                              </View>
-                            }
-                          >
-                            {(art) => (
-                              <View
-                                testID={`next-task-artifact-${art().artifactId}`}
-                                role="button"
-                                onPress={() =>
-                                  previewArtifact.set({
-                                    id: art().artifactId,
-                                    title: art().title,
-                                    version: art().version,
-                                  })
-                                }
-                                onContextMenu={() =>
-                                  void host.action(() =>
-                                    openArtifactInBrowser(
-                                      host,
-                                      art().artifactId,
-                                      art().version,
-                                    ),
-                                  )
-                                }
-                                hoverStyle={{
-                                  backgroundColor: c().selectedSoft,
-                                }}
-                                focusVisibleStyle={focusRing(c())}
-                                style={{
-                                  ...row,
-                                  justifyContent: "space-between",
-                                  gap: space[8],
-                                  paddingVertical: space[8],
-                                  paddingHorizontal: space[12],
-                                  borderRadius: radius.lg,
-                                  ...nextElevation(c()).surfaceStyle,
-                                  cursor: "pointer",
-                                }}
-                              >
-                                <View
-                                  style={{
-                                    ...row,
-                                    gap: space[8],
-                                    flex: 1,
-                                    minWidth: 0,
-                                  }}
-                                >
-                                  <KubaiIcon name="artifact" sm tone="muted" />
-                                  <NextText
-                                    variant="small"
-                                    weight={weight.medium}
-                                    lines={1}
-                                    style={{ flex: 1 }}
-                                  >
-                                    {art().title}
-                                  </NextText>
-                                </View>
-                                <If when={art().version !== undefined}>
-                                  <NextText variant="caption" tone="muted" mono>
-                                    {`v${art().version}`}
-                                  </NextText>
-                                </If>
-                              </View>
-                            )}
-                          </If>
-                        }
-                      >
-                        <If
-                          when={isUser()}
-                          else={
-                            <View style={{ gap: space[4] }}>
-                              <View
-                                style={{
-                                  ...row,
-                                  justifyContent: "space-between",
-                                }}
-                              >
-                                <View style={{ ...row, gap: space[8] }}>
-                                  <WinkfoldAvatar
-                                    seed={actorSeed()}
-                                    size={avatar.md}
-                                    shape="rounded"
-                                  />
-                                  <NextText
-                                    variant="small"
-                                    weight={weight.strong}
-                                  >
-                                    {actorName()}
-                                  </NextText>
-                                  <If when={isQuiet()}>
-                                    <View
-                                      style={{
-                                        paddingVertical: space[1],
-                                        paddingHorizontal: space[4],
-                                        borderRadius: radius.sm,
-                                        ...nextElevation(c()).surfaceStyle,
-                                      }}
-                                    >
-                                      <NextText variant="caption" tone="muted">
-                                        {text("nextNoteOnlyShort")}
-                                      </NextText>
-                                    </View>
-                                  </If>
-                                </View>
-                                <NextText variant="caption" tone="faint" mono>
-                                  {relativeTime(ev().createdAt)}
-                                </NextText>
-                              </View>
-                              <NextMarkdown
-                                text={{ text: ev().body ?? "" }}
-                                variant="small"
-                                selectable
-                              />
-                            </View>
-                          }
-                        >
-                          <View style={{ alignItems: "flex-end" }}>
-                            <View
-                              style={{
-                                maxWidth: userBubbleMaxWidth,
-                                paddingVertical: space[8],
-                                paddingHorizontal: space[12],
-                                borderRadius: radius.lg,
-                                ...nextElevation(c()).surfaceStyle,
-                                gap: space[4],
-                              }}
-                            >
-                              <NextMarkdown
-                                text={{ text: ev().body ?? "" }}
-                                variant="small"
-                                selectable
-                              />
-                              <If when={isQuiet()}>
-                                <NextText variant="caption" tone="faint">
-                                  {text("nextNoteOnlyShort")}
-                                </NextText>
-                              </If>
-                            </View>
-                          </View>
-                        </If>
-                      </If>
-                    );
-                  }}
-                </Each>
+                {/* Live Run Process, Steps & Background Processes */}
+                <If when={detail()}>
+                  {(d) => (
+                    <NextTaskRunProcess
+                      task={d()}
+                      executorName={assigneeName()}
+                    />
+                  )}
+                </If>
+
+                {/* Inline Task Questions */}
+                <If when={detail()?.runs.length}>
+                  <NextTaskQuestions runs={detail()!.runs} />
+                </If>
               </View>
             </NextScroll>
 
@@ -921,97 +714,49 @@ export function NextTaskDetailPane(props: {
                 backgroundColor: c().canvas,
               }}
             >
-              <View
-                style={{
-                  ...nextElevation(c()).popoverStyle,
-                  borderRadius: radius.lg,
-                  paddingVertical: space[8],
-                  paddingHorizontal: space[12],
-                  gap: space[8],
-                }}
-              >
-                <Input
-                  testID="next-task-detail-comment-input"
-                  accessibilityLabel={text("nextCommentPlaceholder")}
-                  value={commentText()}
-                  onChange={({ value }) => commentText.set(value)}
-                  submitBehavior="submit"
-                  onSubmit={() => void postComment()}
-                  placeholder={text("nextCommentPlaceholder")}
-                  style={{
-                    width: "100%",
-                    backgroundColor: "transparent",
-                    fontFamily: fontFamily(fonts().interface, nextSansFont),
-                    fontSize: composerFontSize,
-                    color: c().ink,
-                    placeholderColor: c().faint,
-                  }}
-                />
-                <View style={{ ...row, justifyContent: "space-between" }}>
-                  <NextText variant="caption" tone="muted">
-                    {noteOnly()
-                      ? text("nextNoteOnlyHint")
-                      : `${text("nextWakeExecutorHint")} ${assigneeName()}`}
-                  </NextText>
-                  <View style={{ ...row, gap: space[4] }}>
-                    <View
-                      testID="next-task-detail-note-only-btn"
-                      role="button"
-                      accessibilityLabel={text("nextNoteOnly")}
-                      accessibilityState={{ checked: noteOnly() }}
-                      onPress={() => noteOnly.set(!noteOnly())}
-                      hoverStyle={{ backgroundColor: c().selectedSoft }}
-                      focusVisibleStyle={focusRing(c())}
-                      style={{
-                        ...row,
-                        height: control.sm,
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.md,
-                        backgroundColor: noteOnly()
-                          ? c().selected
-                          : "transparent",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <NextText
-                        variant="caption"
-                        tone={noteOnly() ? "ink" : "muted"}
-                        weight={noteOnly() ? weight.medium : weight.regular}
-                      >
-                        {text("nextNoteOnly")}
-                      </NextText>
-                    </View>
-                    <View
-                      testID="next-task-detail-send-btn"
-                      role="button"
-                      accessibilityLabel={text("nextSend")}
-                      onPress={() => void postComment()}
-                      hoverStyle={{ opacity: opacity.hover }}
-                      focusVisibleStyle={focusRing(c())}
-                      style={{
-                        ...row,
-                        gap: space[4],
-                        height: control.sm,
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.md,
-                        backgroundColor: c().button,
-                        boxShadow: [...shadowSet().primary],
-                        cursor: "pointer",
-                      }}
-                    >
-                      <KubaiIcon name="send" sm tone="buttonInk" />
-                      <NextText
-                        variant="caption"
-                        tone="buttonInk"
-                        weight={weight.strong}
-                      >
-                        {text("nextSend")}
-                      </NextText>
-                    </View>
-                  </View>
-                </View>
-              </View>
+              <NextTaskCommentBox
+                taskId={props.taskId}
+                task={detail()}
+                activity={activity()}
+                assigneeName={assigneeName()}
+              />
             </View>
+
+            <If when={inspectingRun()}>
+              {(run) => {
+                const aid =
+                  run().agentId ??
+                  item().assigneeAgentId ??
+                  item().createdBy.agentId ??
+                  "agent";
+                const senderName =
+                  run().agentId === null
+                    ? assigneeName()
+                    : (host.agent(run().agentId)?.name ?? text("nextExecutor"));
+                const syntheticReply = {
+                  id: `task-run-${run().id}`,
+                  conversationId: item().conversationId ?? "",
+                  sender: { kind: "agent", agentId: aid },
+                  text: "",
+                  status: activeTaskRun(run())
+                    ? "streaming"
+                    : run().status === "failed"
+                      ? "failed"
+                      : "sent",
+                  createdAt: run().startedAt ?? Date.now(),
+                  data: {},
+                } as unknown as MessageView;
+                return (
+                  <NextProcessModal
+                    reply={syntheticReply}
+                    session={run().sessionId}
+                    senderName={senderName}
+                    avatarSeed={aid}
+                    onClose={() => inspectingRun.set(undefined)}
+                  />
+                );
+              }}
+            </If>
 
             <If when={previewArtifact()}>
               {(art) => (
