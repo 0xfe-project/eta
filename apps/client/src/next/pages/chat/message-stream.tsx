@@ -29,6 +29,7 @@ import { ProcessDetails } from "../../../services/process-detail";
 import { chatMaxWidth } from "../../../shared/appearance-types";
 import { reviewItemsOf } from "../../../shared/captain-review";
 import {
+  createdTaskRefs,
   draftData,
   draftTitle,
   taskExecutorId,
@@ -887,20 +888,31 @@ export function NextMessageStream(props: {
     lastCount = msgs.length;
   });
 
+  function taskAttachment(task: BoardTaskView): ResolvedAttachment {
+    const execId = taskExecutorId(task);
+    const assignee = execId ? (host.agent(execId)?.name ?? "") : "";
+    return {
+      key: `task:${task.id}`,
+      kind: "task",
+      typeLabel: `#${task.number}`,
+      pillText: taskStatusLabel(task.status),
+      pillTone: taskPillTone(task.status),
+      title: task.title,
+      meta: assignee || text("nextUnassigned"),
+      task,
+    };
+  }
+
   function resolveAttachments(message: MessageView): ResolvedAttachment[] {
     const out: ResolvedAttachment[] = [];
     const data = message.data ?? {};
+    const steps = activeReply(message.status)
+      ? []
+      : withRealmCalls(savedSteps({ thinking: message.thinking ?? "", data }));
 
     const refs = activeReply(message.status)
       ? []
-      : uniqueArtifactRefs([
-          ...savedArtifacts(data),
-          ...publishedRefs(
-            withRealmCalls(
-              savedSteps({ thinking: message.thinking ?? "", data }),
-            ),
-          ),
-        ]);
+      : uniqueArtifactRefs([...savedArtifacts(data), ...publishedRefs(steps)]);
     for (const ref of refs) {
       const artifact = host.artifacts().find((a) => a.id === ref.artifactId);
       if (!artifact) continue;
@@ -923,6 +935,13 @@ export function NextMessageStream(props: {
       });
     }
 
+    const seenTaskIds = new Set<string>();
+    const pushTask = (task: BoardTaskView | undefined) => {
+      if (!task || seenTaskIds.has(task.id)) return;
+      seenTaskIds.add(task.id);
+      out.push(taskAttachment(task));
+    };
+
     const taskId = typeof data.taskId === "string" ? data.taskId : undefined;
     if (
       taskId &&
@@ -931,21 +950,18 @@ export function NextMessageStream(props: {
           message.author === "captain" &&
           typeof data.captainAssignmentId === "string"))
     ) {
-      const task = host.tasks().find((t) => t.id === taskId);
-      if (task) {
-        const execId = taskExecutorId(task);
-        const assignee = execId ? (host.agent(execId)?.name ?? "") : "";
-        out.push({
-          key: `task:${task.id}`,
-          kind: "task",
-          typeLabel: `#${task.number}`,
-          pillText: taskStatusLabel(task.status),
-          pillTone: taskPillTone(task.status),
-          title: task.title,
-          meta: assignee || text("nextUnassigned"),
-          task,
-        });
-      }
+      pushTask(host.tasks().find((t) => t.id === taskId));
+    }
+
+    const tasks = host.tasks();
+    for (const ref of createdTaskRefs(steps)) {
+      pushTask(
+        tasks.find(
+          (t) =>
+            (ref.id !== undefined && t.id === ref.id) ||
+            (ref.number !== undefined && t.number === ref.number),
+        ),
+      );
     }
 
     if (message.kind === "task_draft") {

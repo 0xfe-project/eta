@@ -3,6 +3,7 @@ import type {
   BoardTaskView,
   ContextReading,
   MessageView,
+  RunBlock,
   TaskDraftData,
 } from "@eta/client-contracts";
 import { displayContext } from "@eta/client-contracts";
@@ -95,4 +96,70 @@ export function taskStatusLabel(status: BoardTaskStatus | string): string {
     default:
       return status;
   }
+}
+
+/** A board task created by a `create_task` tool call in a reply's steps. */
+export interface CreatedTaskRef {
+  id?: string;
+  number?: number;
+}
+
+const CREATE_TASK_TOOL_RE = /^(?:mcp__eta__|eta_{1,3})?create_task$/;
+const CREATED_TASK_NUMBER_RE = /Created task #(\d+)/;
+
+/**
+ * Extracts deduplicated board task references created by completed `create_task` tool calls
+ * in `steps`, preferring structured `{ id, number }` details and falling back to
+ * `Created task #<n>` in the tool result text.
+ */
+export function createdTaskRefs(steps: readonly RunBlock[]): CreatedTaskRef[] {
+  const out: CreatedTaskRef[] = [];
+  const seenIds = new Set<string>();
+  const seenNumbers = new Set<number>();
+
+  for (const block of steps) {
+    if (
+      block.type !== "tool" ||
+      block.status !== "completed" ||
+      !CREATE_TASK_TOOL_RE.test(block.name)
+    ) {
+      continue;
+    }
+
+    const details =
+      typeof block.details === "object" && block.details !== null
+        ? (block.details as { id?: unknown; number?: unknown })
+        : undefined;
+    const id =
+      typeof details?.id === "string" && details.id.trim() !== ""
+        ? details.id
+        : undefined;
+    let number =
+      typeof details?.number === "number" &&
+      Number.isInteger(details.number) &&
+      details.number > 0
+        ? details.number
+        : undefined;
+
+    if (number === undefined && typeof block.output === "string") {
+      const match = CREATED_TASK_NUMBER_RE.exec(block.output);
+      if (match) {
+        const parsed = Number(match[1]);
+        if (Number.isInteger(parsed) && parsed > 0) number = parsed;
+      }
+    }
+
+    if (id === undefined && number === undefined) continue;
+    if (id !== undefined && seenIds.has(id)) continue;
+    if (number !== undefined && seenNumbers.has(number)) continue;
+
+    if (id !== undefined) seenIds.add(id);
+    if (number !== undefined) seenNumbers.add(number);
+    out.push({
+      ...(id === undefined ? {} : { id }),
+      ...(number === undefined ? {} : { number }),
+    });
+  }
+
+  return out;
 }
