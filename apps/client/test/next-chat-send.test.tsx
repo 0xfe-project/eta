@@ -42,3 +42,53 @@ test("NextChatPage keeps all prior and new messages visible across first send, s
   expect(texts).toContain("Follow-up message while replying");
   expect(app.shows("id:next-chat-stream")).toBe(true);
 });
+
+test("NextChatPage handles 10+ consecutive sends, active streaming process toggle, and conversation switches", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+  });
+
+  // Start an active streaming reply and toggle its process box
+  await app.press("id:sim-working-start");
+  await app.waitFor("id:next-process-window");
+  await app.press("label:Thinking process");
+  await app.press("label:Thinking process");
+
+  // Send 10 consecutive messages (short, multiline, fenced code block)
+  for (let i = 1; i <= 10; i++) {
+    const content =
+      i === 5
+        ? `Multiline #${i}\nLine 2\nLine 3`
+        : i === 8
+          ? "```ts\nconst ok = true;\n```"
+          : `Consecutive message #${i}`;
+    await app.type("id:next-composer-input", content);
+    await app.press("id:next-composer-send-btn");
+    await app.waitFor(
+      i === 5
+        ? `text:${content}`
+        : i === 8
+          ? "text:const ok = true;"
+          : `text:Consecutive message #${i}`,
+    );
+  }
+  expect(app.texts()).toContain("Consecutive message #10");
+
+  // Switch to long (50-message) conversation and immediately send
+  await app.press("id:sim-switch-long");
+  await app.waitFor("text:Long history message #50");
+  await app.type("id:next-composer-input", "Sent in long conv");
+  await app.press("id:next-composer-send-btn");
+  await app.waitFor("text:Sent in long conv");
+  expect(app.texts()).toContain("Sent in long conv");
+
+  // Switch to short conversation and immediately send
+  await app.press("id:sim-switch-short");
+  await app.waitFor("text:Short conversation hello");
+  await app.type("id:next-composer-input", "Sent in short conv");
+  await app.press("id:next-composer-send-btn");
+  await app.waitFor("text:Sent in short conv");
+  expect(app.texts()).toContain("Sent in short conv");
+});

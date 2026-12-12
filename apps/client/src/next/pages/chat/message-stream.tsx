@@ -9,7 +9,7 @@ import type {
   ViewCore,
 } from "@eta/client-contracts";
 import type { MentionRef } from "@eta/client-contracts/composer-markdown";
-import type { JSX, ScrollRef, ViewRef } from "nsh";
+import type { JSX, ListRef, ViewRef } from "nsh";
 import {
   publishedRefs,
   replyRunBlocks,
@@ -19,7 +19,7 @@ import {
 } from "@eta/client-contracts";
 import { pasteBlocksOf } from "@eta/client-contracts/composer-draft";
 import { mentionLabel } from "@eta/client-contracts/composer-target";
-import { effect, platform, reduceMotion, signal, View } from "nsh";
+import { effect, List, platform, reduceMotion, signal, View } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { ProcessDetails } from "../../../services/process-detail";
@@ -45,7 +45,7 @@ import {
   processStepCount,
   shownProcessSteps,
 } from "../../../shared/process-helpers";
-import { animateFollow } from "../../../shared/scroll-follow";
+import { animateFollow, wheelScroll } from "../../../shared/scroll-follow";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
   control,
@@ -54,13 +54,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import {
-  KubaiIcon,
-  NextMarkdown,
-  NextScroll,
-  NextText,
-  WinkfoldAvatar,
-} from "../../ui";
+import { KubaiIcon, NextMarkdown, NextText, WinkfoldAvatar } from "../../ui";
 import { NextCaptainReview } from "./captain-review";
 import { NextInsertedAdditions, NextInsertTrigger } from "./insert-message";
 import { NextProcessModal } from "./process-modal";
@@ -73,7 +67,6 @@ import {
 
 // design-value: concept v73 .chat-col max-width is 780px
 const chatColMaxWidth = 780;
-const chatBottomPad = space[16];
 // design-value: concept v73 .att-tile fixed height is 102px for equal-height horizontal cards
 const attachmentTileHeight = 102;
 const attachmentTileBasis = 220;
@@ -82,8 +75,6 @@ const attachmentTileMax = 260;
 const messageAvatarSize = 20;
 // design-value: concept v73 user bubble max-width is 80%
 const userBubbleMaxWidth = "80%";
-// Threshold (px) from the bottom within which the stream stays auto-pinned.
-const scrollPinThreshold = 64;
 // Height (px) of the live process scroll window, matching legacy ProcessWindow.
 const processWindowHeight = 176;
 // design-value: centered system notice max width matching legacy noticeWidth (560px)
@@ -807,6 +798,7 @@ function SystemNoticeRow(props: { message: MessageView }) {
  * and equal-height horizontal attachment cards at message tail.
  */
 export function NextMessageStream(props: {
+  conversationId?: string;
   messages: MessageView[];
   members?: MemberView[];
   onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
@@ -816,19 +808,15 @@ export function NextMessageStream(props: {
   const host = useHost();
   const c = colors();
   const text = useText();
-  let scrollRef: ScrollRef | undefined;
-  let pinned = true;
-  let viewportHeight = 0;
-  let contentInnerHeight = 0;
-  let hasInitialScrolled = false;
+  const onWindows = platform.os === "windows";
+  let listRef: ListRef | undefined;
+  let lastConv = props.conversationId;
   let lastCount = 0;
+  let shownUserMsgId: string | undefined;
 
-  function scrollToBottom(animated: boolean) {
-    if (!scrollRef || viewportHeight <= 0 || contentInnerHeight <= 0) return;
-    const totalHeight = space[12] + contentInnerHeight + chatBottomPad;
-    const targetY = Math.max(0, totalHeight - viewportHeight);
-    scrollRef.scrollTo({ y: targetY, animated });
-  }
+  const glide = wheelScroll((offset, animated) =>
+    listRef?.scrollToOffset({ offset, animated }),
+  );
 
   const mentionRefs = (): MentionRef[] => {
     const members = props.members ?? [];
@@ -854,18 +842,32 @@ export function NextMessageStream(props: {
     indexed().additions.get(messageId) ?? [];
 
   effect(() => {
+    if (props.conversationId !== lastConv) {
+      lastConv = props.conversationId;
+      lastCount = 0;
+      shownUserMsgId = undefined;
+    }
     const msgs = visibleMessages();
     if (msgs.length === 0) {
-      pinned = true;
-      hasInitialScrolled = false;
       lastCount = 0;
       return;
     }
+    if (lastCount === 0) {
+      lastCount = msgs.length;
+      setTimeout(() => listRef?.scrollToEnd({ animated: false }), 0);
+      return;
+    }
     if (msgs.length > lastCount) {
-      const newest = msgs[msgs.length - 1];
-      if (newest?.author === "user") {
-        pinned = true;
-        scrollToBottom(hasInitialScrolled && animateFollow(reduceMotion()));
+      const addedUser = msgs
+        .slice(lastCount)
+        .findLast((m) => m.author === "user");
+      if (addedUser && addedUser.id !== shownUserMsgId) {
+        shownUserMsgId = addedUser.id;
+        setTimeout(
+          () =>
+            listRef?.scrollToEnd({ animated: animateFollow(reduceMotion()) }),
+          0,
+        );
       }
     }
     lastCount = msgs.length;
@@ -967,166 +969,151 @@ export function NextMessageStream(props: {
   }
 
   return (
-    <NextScroll
+    <List
       ref={(node) => {
-        scrollRef = node ?? undefined;
+        listRef = node ?? undefined;
       }}
       testID="next-chat-stream"
       style={{ flex: 1, minHeight: 0 }}
-      scrollEventThrottle={16}
-      onLayout={(event) => {
-        viewportHeight = event.bounds.size.height;
-        if (pinned && visibleMessages().length > 0 && contentInnerHeight > 0) {
-          scrollToBottom(false);
-          hasInitialScrolled = true;
-        }
-      }}
-      onScroll={(event) => {
-        viewportHeight = event.size.height;
-        pinned =
-          event.contentSize.height - event.offset.y - event.size.height <
-          scrollPinThreshold;
-      }}
+      each={foldedMessages()}
+      keyExtractor={(entry) => entry.primary.id}
+      initialScrollAtEnd
+      maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 2 }}
+      // design-value: a virtual list's first guess at a row's height, not a drawn size
+      estimatedItemSize={134}
+      scrollEventThrottle={onWindows ? 16 : undefined}
+      onScroll={onWindows ? glide.onScroll : undefined}
       contentStyle={{
         paddingTop: space[12],
+        paddingBottom: space[12],
         paddingHorizontal: space[20],
-        paddingBottom: chatBottomPad,
+        gap: space[20],
       }}
+      empty={() => (
+        <View style={{ paddingVertical: space[48], alignItems: "center" }}>
+          <NextText variant="small" tone="muted">
+            {text("nextNoMessagesYet")}
+          </NextText>
+        </View>
+      )}
     >
-      <View
-        onLayout={(event) => {
-          contentInnerHeight = event.bounds.size.height;
-          if (!pinned || visibleMessages().length === 0) return;
-          scrollToBottom(hasInitialScrolled && animateFollow(reduceMotion()));
-          if (viewportHeight > 0) {
-            hasInitialScrolled = true;
-          }
-        }}
-        style={{
-          width: "100%",
-          maxWidth: chatColMaxWidth,
-          alignSelf: "center",
-          gap: space[20],
-        }}
-      >
-        <If
-          when={indexed().rows.length > 0}
-          else={
-            <View style={{ paddingVertical: space[48], alignItems: "center" }}>
-              <NextText variant="small" tone="muted">
-                {text("nextNoMessagesYet")}
-              </NextText>
-            </View>
-          }
-        >
-          <Each of={foldedMessages()} key={(entry) => entry.primary.id}>
-            {(entry) => {
-              const msg = () => entry().primary;
-              const isUser = () => msg().author === "user";
-              const reviewItems = () => reviewItemsOf(msg());
-              const isReview = () => reviewItems().length > 0;
-              const isNotice = () =>
-                !isReview() && !channelMarkOf(msg()) && isSystemNotice(msg());
-              const renderInsertTrigger = (align: "start" | "end") => (
-                <NextInsertTrigger
-                  message={msg()}
-                  recipients={recipientsOf(msg().id)}
-                  open={insertingId() === msg().id}
-                  align={align}
-                  drafts={insertDrafts}
-                  onOpen={() => insertingId.set(msg().id)}
-                  onClose={() => {
-                    if (insertingId() === msg().id) insertingId.set(undefined);
-                  }}
-                />
-              );
-              return (
+      {(entry) => {
+        const msg = () => entry().primary;
+        const isUser = () => msg().author === "user";
+        const reviewItems = () => reviewItemsOf(msg());
+        const isReview = () => reviewItems().length > 0;
+        const isNotice = () =>
+          !isReview() && !channelMarkOf(msg()) && isSystemNotice(msg());
+        const renderInsertTrigger = (align: "start" | "end") => (
+          <NextInsertTrigger
+            message={msg()}
+            recipients={recipientsOf(msg().id)}
+            open={insertingId() === msg().id}
+            align={align}
+            drafts={insertDrafts}
+            onOpen={() => insertingId.set(msg().id)}
+            onClose={() => {
+              if (insertingId() === msg().id) insertingId.set(undefined);
+            }}
+          />
+        );
+        const rowContent = (
+          <View
+            style={{
+              width: "100%",
+              maxWidth: chatColMaxWidth,
+              alignSelf: "center",
+            }}
+          >
+            <If
+              when={isReview()}
+              else={
                 <If
-                  when={isReview()}
+                  when={isNotice()}
                   else={
                     <If
-                      when={isNotice()}
+                      when={isUser()}
                       else={
-                        <If
-                          when={isUser()}
-                          else={
-                            <AgentMessageRow
-                              message={msg()}
-                              members={props.members ?? []}
-                              hideBody={entry().cardOnly}
-                              mentionRefs={mentionRefs()}
-                              attachments={resolveGroupAttachments(
-                                entry().cardMessages,
-                              )}
-                              insertAction={renderInsertTrigger("end")}
-                              additions={additionsOf(msg().id)}
-                              onOpenArtifact={props.onOpenArtifact}
-                              onOpenTask={props.onOpenTask}
-                            />
-                          }
-                        >
-                          <View
-                            style={{
-                              alignItems: "flex-end",
-                              gap: space[4],
-                            }}
-                          >
-                            <View
-                              style={{
-                                ...nextElevation(c()).surfaceStyle,
-                                paddingVertical: space[8],
-                                paddingHorizontal: space[12],
-                                borderRadius: radius.lg,
-                                maxWidth: userBubbleMaxWidth,
-                              }}
-                            >
-                              <NextMarkdown
-                                text={{
-                                  text: msg().text ?? "",
-                                  blocks: pasteBlocksOf(
-                                    msg().data ?? {},
-                                    msg().text ?? "",
-                                  ),
-                                  mentions: mentionRefs(),
-                                  files: attachedFiles(msg()),
-                                }}
-                              />
-                            </View>
-                            <NextInsertedAdditions
-                              additions={additionsOf(msg().id)}
-                              mentionRefs={mentionRefs()}
-                              attachedFiles={attachedFiles}
-                              maxWidth={userBubbleMaxWidth}
-                            />
-                            {renderInsertTrigger("end")}
-                          </View>
-                        </If>
+                        <AgentMessageRow
+                          message={msg()}
+                          members={props.members ?? []}
+                          hideBody={entry().cardOnly}
+                          mentionRefs={mentionRefs()}
+                          attachments={resolveGroupAttachments(
+                            entry().cardMessages,
+                          )}
+                          insertAction={renderInsertTrigger("end")}
+                          additions={additionsOf(msg().id)}
+                          onOpenArtifact={props.onOpenArtifact}
+                          onOpenTask={props.onOpenTask}
+                        />
                       }
                     >
-                      <SystemNoticeRow message={msg()} />
+                      <View
+                        style={{
+                          alignItems: "flex-end",
+                          gap: space[4],
+                        }}
+                      >
+                        <View
+                          style={{
+                            ...nextElevation(c()).surfaceStyle,
+                            paddingVertical: space[8],
+                            paddingHorizontal: space[12],
+                            borderRadius: radius.lg,
+                            maxWidth: userBubbleMaxWidth,
+                          }}
+                        >
+                          <NextMarkdown
+                            text={{
+                              text: msg().text ?? "",
+                              blocks: pasteBlocksOf(
+                                msg().data ?? {},
+                                msg().text ?? "",
+                              ),
+                              mentions: mentionRefs(),
+                              files: attachedFiles(msg()),
+                            }}
+                          />
+                        </View>
+                        <NextInsertedAdditions
+                          additions={additionsOf(msg().id)}
+                          mentionRefs={mentionRefs()}
+                          attachedFiles={attachedFiles}
+                          maxWidth={userBubbleMaxWidth}
+                        />
+                        {renderInsertTrigger("end")}
+                      </View>
                     </If>
                   }
                 >
-                  <View style={{ gap: space[8] }}>
-                    <NextCaptainReview
-                      items={reviewItems()}
-                      time={messageTime(msg().createdAt, false)}
-                      action={renderInsertTrigger("end")}
-                      onOpenTask={props.onOpenTask}
-                      onPending={props.onPending}
-                    />
-                    <NextInsertedAdditions
-                      additions={additionsOf(msg().id)}
-                      mentionRefs={mentionRefs()}
-                      attachedFiles={attachedFiles}
-                    />
-                  </View>
+                  <SystemNoticeRow message={msg()} />
                 </If>
-              );
-            }}
-          </Each>
-        </If>
-      </View>
-    </NextScroll>
+              }
+            >
+              <View style={{ gap: space[8] }}>
+                <NextCaptainReview
+                  items={reviewItems()}
+                  time={messageTime(msg().createdAt, false)}
+                  action={renderInsertTrigger("end")}
+                  onOpenTask={props.onOpenTask}
+                  onPending={props.onPending}
+                />
+                <NextInsertedAdditions
+                  additions={additionsOf(msg().id)}
+                  mentionRefs={mentionRefs()}
+                  attachedFiles={attachedFiles}
+                />
+              </View>
+            </If>
+          </View>
+        );
+        return onWindows ? (
+          <View onWheel={glide.onWheel}>{rowContent}</View>
+        ) : (
+          rowContent
+        );
+      }}
+    </List>
   );
 }

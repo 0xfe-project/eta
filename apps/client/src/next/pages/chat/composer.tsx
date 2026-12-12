@@ -155,7 +155,7 @@ function NextComposerBody(
         { projectId: props.projectId },
         { silent: true },
       )
-      .then((result) => projectFiles.set(result.files))
+      .then((result) => projectFiles.set(result?.files ?? []))
       .catch(() => {
         filesAsked = false;
       });
