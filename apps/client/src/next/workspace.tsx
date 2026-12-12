@@ -5,6 +5,7 @@ import type { Page } from "../shared/routes";
 import type { SettingsSectionId } from "../shared/settings-sections";
 import type { Layout } from "../shared/theme";
 import { cleanup, effect, platform, signal, UrlScheme, View } from "nsh";
+import { NewConversation } from "../app/new-conversation";
 import { useText } from "../i18n";
 import { follow, useHost } from "../services/host";
 import { link, workspaceLocation } from "../shared/routes";
@@ -62,6 +63,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   const dockedTask = signal("");
   const focusedTask = signal("");
   const collapsed = signal(false);
+  const newGroup = signal(false);
 
   // Keep the same host subscriptions active so switching Legacy <-> Next preserves live state.
   follow(() => "agents");
@@ -193,6 +195,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           onToggleCollapse={() => collapsed.set(!collapsed())}
           onNavigate={navigate}
           onSelectConversation={selectConversation}
+          onCreateGroup={() => newGroup.set(true)}
           onHostMenu={props.onConnect}
         />
       </If>
@@ -254,6 +257,13 @@ export function NextWorkspace(props: NextWorkspaceProps) {
           onSwitchHost={props.onSwitchHost}
           onNavigatePlugins={() => navigate("plugins")}
           onBack={() => navigate(previousPage())}
+        />
+      </If>
+      <If when={newGroup()}>
+        <NewConversation
+          layout={props.layout}
+          onOpen={selectConversation}
+          onClose={() => newGroup.set(false)}
         />
       </If>
     </View>

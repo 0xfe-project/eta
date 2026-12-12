@@ -405,7 +405,19 @@ export function NextChatPage(props: {
 
         <NextComposer
           conversationId={props.conversationId}
+          name={conversation()?.name ?? text("chat")}
           members={members()}
+          steward={conversation()?.stewardId}
+          group={(info()?.kind ?? conversation()?.kind ?? "group") === "group"}
+          kind={info()?.kind ?? conversation()?.kind ?? "group"}
+          projectId={project()?.id}
+          writing={members().some((m) => m.status === "working")}
+          held={
+            target()
+              ? (host.section<TimelineSection>(target()!, "timeline")?.held ??
+                [])
+              : []
+          }
           disabled={!props.conversationId || info()?.archived}
         />
       </View>

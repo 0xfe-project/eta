@@ -110,6 +110,8 @@ export function Workspace(props: {
   /** Host origin whose phone setup gate was dismissed by the parent app (survives Connection round-trips). */
   phoneSetupDismissedFor?: string;
   onDismissPhoneSetup?: (origin: string) => void;
+  /** When true, the parent App hosts the onboarding modal across UI versions. */
+  onboardingManaged?: boolean;
 }) {
   const host = useHost();
   const c = colors();
@@ -290,12 +292,20 @@ export function Workspace(props: {
     }
   }
   /** The onboarding when it is open: the steps it asks, and whether it opens on the welcome. */
+  const availableSteps = () =>
+    onboardingSteps.filter(
+      (step) =>
+        step !== "appearance" ||
+        (!phone() && Boolean(props.uiVersion && props.onUiVersion)),
+    );
   const setup = signal<OnboardingFlow | undefined>(
-    start.page === "onboard" ? fullOnboarding : undefined,
+    !props.onboardingManaged && start.page === "onboard"
+      ? { ...fullOnboarding, steps: availableSteps() }
+      : undefined,
   );
   /** The onboarding steps this device has been through; null until read. */
   const onboarded = signal<OnboardingStep[] | undefined | null>(null);
-  void readOnboarded().then(onboarded.set);
+  if (!props.onboardingManaged) void readOnboarded().then(onboarded.set);
   let checkedSetup = false;
   /** Leaves the onboarding, finished or skipped: it does not open by itself again. */
   function leaveSetup() {
@@ -350,7 +360,12 @@ export function Workspace(props: {
             ? "chat"
             : next.page,
         );
-        setup.set(next.page === "onboard" ? fullOnboarding : undefined);
+        if (!props.onboardingManaged)
+          setup.set(
+            next.page === "onboard"
+              ? { ...fullOnboarding, steps: availableSteps() }
+              : undefined,
+          );
         settings.set(next.settings);
         conversation.set(next.conversation);
         showConversation(Boolean(next.conversation));
@@ -539,6 +554,7 @@ export function Workspace(props: {
     const providers = host.section<ProvidersView>("providers", "config");
     const record = onboarded();
     if (
+      !props.onboardingManaged &&
       !checkedSetup &&
       record !== null &&
       providers &&
@@ -550,20 +566,22 @@ export function Workspace(props: {
       const agentsSetUp =
         host.people().length > 0 ||
         host.conversations().some((item) => item.kind === "group");
+      const steps = availableSteps();
       const missing: Record<OnboardingStep, boolean> = {
+        appearance: !phone() && Boolean(props.uiVersion && props.onUiVersion),
         model: !models().length,
         agents: !agentsSetUp,
       };
       // A version that kept no record opened its onboarding only on a host without agents or
       // groups: a host that has them went through every step there is.
       const handled = record ?? (agentsSetUp ? onboardingSteps : []);
-      const pending = onboardingSteps.filter(
+      const pending = steps.filter(
         (step) => !handled.includes(step) && missing[step],
       );
       if (start.page === "chat" && !phone() && pending.length)
         setup.set({
           steps: pending,
-          welcome: pending.length === onboardingSteps.length,
+          welcome: pending.length === steps.length,
         });
     }
     const all = host.conversations();
@@ -871,12 +889,16 @@ export function Workspace(props: {
           onNavigate={navigate}
         />
       </If>
-      <If when={setup()}>
+      <If when={props.onboardingManaged ? undefined : setup()}>
         {(flow) => (
           <Onboard
             phone={phone()}
             steps={flow().steps}
             welcome={flow().welcome}
+            uiVersion={props.uiVersion}
+            onUiVersion={props.onUiVersion}
+            theme={props.theme}
+            onTheme={props.onTheme}
             onClose={leaveSetup}
           />
         )}

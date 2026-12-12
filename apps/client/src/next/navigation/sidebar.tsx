@@ -6,16 +6,18 @@ import type {
 import type { Page } from "../../shared/routes";
 import type { KubaiIconName } from "../ui/kubai-icon";
 import { signal, View } from "nsh";
+import { paneWidth } from "../../app/pane-width";
+import { PaneHandle } from "../../app/split-pane";
 import { uiText, useText } from "../../i18n";
 import { relativeTime, useHost } from "../../services/host";
 import { buildInboxItems } from "../../shared/inbox-items";
 import { messageTime } from "../../shared/message-time";
 import { colors, focusRing, grow, isDarkCanvas, row } from "../../shared/theme";
 import {
+  avatar,
   control,
   nextShadow,
   radius,
-  sizes,
   space,
   weight,
 } from "../../shared/tokens";
@@ -24,6 +26,7 @@ import {
   KubaiIcon,
   NextScroll,
   NextText,
+  WinkfoldAvatar,
   WinkfoldAvatarStack,
 } from "../ui";
 
@@ -31,6 +34,8 @@ import {
 const collapsedRailWidth = 56;
 // design-value: numeric pill badge height matching concept v73 .num-badge
 const numBadgeHeight = 16;
+// design-value: status dot indicator on collapsed group rail items
+const collapsedDotSize = 6;
 
 function NumBadge(props: { count: number; tone: "red" | "blue" | "warning" }) {
   const c = colors();
@@ -248,6 +253,66 @@ function GroupChatRow(props: {
   );
 }
 
+function CollapsedGroupRow(props: {
+  group: ConversationSummary;
+  active: boolean;
+  onPress: () => void;
+}) {
+  const c = colors();
+  const host = useHost();
+  const shadowSet = () =>
+    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const leadSeed = () => {
+    const first = props.group.participants[0];
+    return first
+      ? (host.agent(first.agentId)?.name ?? first.agentId)
+      : props.group.id;
+  };
+  const working = () =>
+    props.group.participants.some((p) => p.status !== "idle");
+
+  return (
+    <View
+      testID={`next-conv-row-${props.group.id}`}
+      role="button"
+      accessibilityLabel={props.group.name}
+      accessibilityState={{ selected: props.active }}
+      onPress={props.onPress}
+      hoverStyle={
+        props.active ? undefined : { backgroundColor: c().selectedSoft }
+      }
+      focusVisibleStyle={focusRing(c(), "inset")}
+      style={{
+        position: "relative",
+        width: control.lg,
+        height: control.lg,
+        alignSelf: "center",
+        alignItems: "center",
+        justifyContent: "center",
+        borderRadius: radius.md,
+        backgroundColor: props.active ? c().canvas : "transparent",
+        boxShadow: props.active ? [...shadowSet().btn] : undefined,
+        cursor: "pointer",
+      }}
+    >
+      <WinkfoldAvatar seed={leadSeed()} size={avatar.md} shape="circle" />
+      <If when={props.group.unread > 0 || working()}>
+        <View
+          style={{
+            position: "absolute",
+            top: space[2],
+            right: space[2],
+            width: collapsedDotSize,
+            height: collapsedDotSize,
+            borderRadius: radius.pill,
+            backgroundColor: props.group.unread > 0 ? c().blue : c().green,
+          }}
+        />
+      </If>
+    </View>
+  );
+}
+
 export function NextSidebar(props: {
   page: Page;
   selectedConversation: string;
@@ -294,7 +359,8 @@ export function NextSidebar(props: {
     <View
       testID="next-desktop-sidebar"
       style={{
-        width: props.collapsed ? collapsedRailWidth : sizes.nextSidebar,
+        position: "relative",
+        width: props.collapsed ? collapsedRailWidth : paneWidth("sidebar"),
         height: "100%",
         flexShrink: 0,
         backgroundColor: c().surface,
@@ -446,7 +512,44 @@ export function NextSidebar(props: {
       </View>
 
       {/* Group chats section header + scrollable list */}
-      <If when={!props.collapsed} else={<View style={grow} />}>
+      <If
+        when={!props.collapsed}
+        else={
+          <View style={{ ...grow, alignItems: "center", gap: space[4] }}>
+            <If when={props.onCreateGroup}>
+              <SidebarIconBtn
+                testID="next-sidebar-collapsed-new-group-btn"
+                icon="plus"
+                sm
+                label={text("newGroup")}
+                onPress={() => props.onCreateGroup?.()}
+              />
+            </If>
+            <NextScroll style={{ ...grow, width: "100%" }} scrollbar={false}>
+              <View
+                style={{
+                  gap: space[4],
+                  paddingVertical: space[2],
+                  alignItems: "center",
+                }}
+              >
+                <Each of={groups()} key={(item) => item.id}>
+                  {(group) => (
+                    <CollapsedGroupRow
+                      group={group()}
+                      active={
+                        props.page === "chat" &&
+                        props.selectedConversation === group().id
+                      }
+                      onPress={() => props.onSelectConversation(group().id)}
+                    />
+                  )}
+                </Each>
+              </View>
+            </NextScroll>
+          </View>
+        }
+      >
         <View
           style={{
             ...row,
@@ -517,6 +620,9 @@ export function NextSidebar(props: {
           onPress={() => props.onNavigate("settings")}
         />
       </View>
+      <If when={!props.collapsed}>
+        <PaneHandle pane="sidebar" />
+      </If>
     </View>
   );
 }

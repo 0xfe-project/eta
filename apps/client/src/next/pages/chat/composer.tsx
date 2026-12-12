@@ -1,17 +1,13 @@
-import type { MemberView } from "@eta/client-contracts";
-import { signal, View } from "nsh";
-import { Input } from "nsh/base";
-import { useText } from "../../../i18n";
-import { useHost } from "../../../services/host";
+import type { MemberView, MessageView } from "@eta/client-contracts";
+import { View, windowSize } from "nsh";
 import {
-  colors,
-  focusRing,
-  fontFamily,
-  Fonts,
-  isDarkCanvas,
-  nextSansFont,
-  row,
-} from "../../../shared/theme";
+  ChatInputField,
+  createChatInput,
+  openComposerDraft,
+} from "../../../app/chat-input";
+import { uiText, useText } from "../../../i18n";
+import { useHost } from "../../../services/host";
+import { colors, focusRing, isDarkCanvas, row } from "../../../shared/theme";
 import {
   control,
   nextShadow,
@@ -25,91 +21,90 @@ import { KubaiIcon, NextText, WinkfoldAvatar } from "../../ui";
 // design-value: concept v73 .composer max-width is 780px, .recip-chip avatar is 16px
 const composerMaxWidth = 780;
 const recipientAvatarSize = 16;
-const textareaMinHeight = 24;
-const textareaMaxHeight = 96;
-// design-value: concept v73 .comp-textarea is 13.5px (snapped to 14px)
-const composerFontSize = 14;
-const composerLineHeight = 20;
+const editorMinHeight = 24;
+const editorPad = { top: space[4], bottom: space[4], left: 0, right: 0 };
+
+export interface NextComposerProps {
+  conversationId: string;
+  name?: string;
+  members: MemberView[];
+  steward?: string | null;
+  group?: boolean;
+  kind?: string;
+  projectId?: string;
+  writing?: boolean;
+  held?: MessageView[];
+  quote?: { conversationId: string; text: string } | undefined;
+  disabled?: boolean;
+}
+
+function NextComposerSession(props: NextComposerProps) {
+  const host = useHost();
+  const origin = host.address()?.origin ?? "";
+  const store = openComposerDraft(origin, props.conversationId);
+  return (
+    <If when={store.ready()}>
+      {() => <NextComposerBody {...props} store={store} origin={origin} />}
+    </If>
+  );
+}
 
 /**
  * Floating docked desktop Chat composer matching concept v73:
  * - Top recipient selector bar (Winkfold Bloom avatars + `所有人` toggle)
- * - Elevated tonal composer card with clean send & attach controls (no fabricated stop/extra buttons)
+ * - Elevated tonal composer card backed by shared eta-editor (`ChatInputField`)
+ *   with Markdown list continuation, code blocks, @/# mentions, quotes, drafts, and + attachments.
  */
-export function NextComposer(props: {
-  conversationId: string;
-  members: MemberView[];
-  disabled?: boolean;
-}) {
+export function NextComposer(props: NextComposerProps) {
+  return (
+    <Each
+      of={props.conversationId ? [props.conversationId] : []}
+      key={(id) => id}
+    >
+      {(id) => <NextComposerSession {...props} conversationId={id()} />}
+    </Each>
+  );
+}
+
+function NextComposerBody(
+  props: NextComposerProps & {
+    store: ReturnType<typeof openComposerDraft>;
+    origin: string;
+  },
+) {
   const host = useHost();
   const c = colors();
-  const fonts = Fonts();
   const text = useText();
-  const draft = signal("");
-  const sending = signal(false);
-  /** null = default / all members; string[] = explicit selected agentIds */
-  const selectedIds = signal<string[] | null>(null);
-
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
-  const memberIds = () => props.members.map((m) => m.agentId);
-
-  const effectiveRecipients = () => {
-    const chosen = selectedIds();
-    if (!chosen || chosen.length === 0) return memberIds();
-    const valid = chosen.filter((id) => memberIds().includes(id));
-    return valid.length > 0 ? valid : memberIds();
-  };
+  const input = createChatInput({
+    conversationId: props.conversationId,
+    origin: props.origin,
+    store: props.store,
+    members: () => props.members,
+    steward: () => props.steward,
+    group: () => props.group ?? true,
+    kind: () => props.kind ?? "group",
+    projectId: () => props.projectId,
+    wide: () => false,
+    writing: () => Boolean(props.writing),
+    blocked: () => Boolean(props.disabled),
+    offline: () => false,
+    held: () => props.held ?? [],
+    quote: () => props.quote,
+  });
 
   const isAllSelected = () =>
-    memberIds().length > 0 &&
-    effectiveRecipients().length === memberIds().length;
-
-  function toggleRecipient(agentId: string) {
-    const current = effectiveRecipients();
-    if (isAllSelected()) {
-      selectedIds.set([agentId]);
-      return;
-    }
-    if (current.includes(agentId)) {
-      const next = current.filter((id) => id !== agentId);
-      selectedIds.set(next.length === 0 ? null : next);
-    } else {
-      selectedIds.set([...current, agentId]);
-    }
-  }
-
-  function toggleAll() {
-    selectedIds.set(null);
-  }
+    props.members.length > 0 &&
+    (input.target().kind === "everyone" ||
+      input.target().ids.length === props.members.length);
 
   const recipientNames = () =>
-    effectiveRecipients()
-      .map((id) => host.agent(id)?.name ?? id)
+    input
+      .target()
+      .ids.map((id) => host.agent(id)?.name ?? id)
       .join("、");
-
-  const canSend = () =>
-    !props.disabled && !sending() && draft().trim().length > 0;
-
-  async function send() {
-    const content = draft().trim();
-    if (!content || sending() || props.disabled) return;
-    sending.set(true);
-    const mentions = isAllSelected() ? undefined : effectiveRecipients();
-    draft.set("");
-    const result = await host.action(() =>
-      host.call("conversations", "send", {
-        conversationId: props.conversationId,
-        text: content,
-        ...(mentions?.length ? { mentions } : {}),
-      }),
-    );
-    if (result === undefined) {
-      draft.set(content);
-    }
-    sending.set(false);
-  }
 
   return (
     <View
@@ -119,6 +114,8 @@ export function NextComposer(props: {
         left: 0,
         right: 0,
         bottom: 0,
+        // design-value: keep composer popovers (@/# menus) above the chat stream
+        zIndex: 2,
         paddingTop: space[8],
         paddingHorizontal: space[20],
         paddingBottom: space[12],
@@ -129,7 +126,7 @@ export function NextComposer(props: {
       <View
         style={{ width: "100%", maxWidth: composerMaxWidth, gap: space[8] }}
       >
-        <If when={props.members.length > 0}>
+        <If when={props.members.length > 0 && (props.group ?? true)}>
           <View
             testID="next-recipient-bar"
             style={{
@@ -149,7 +146,7 @@ export function NextComposer(props: {
             <Each of={props.members} key={(m) => m.agentId}>
               {(member) => {
                 const active = () =>
-                  effectiveRecipients().includes(member().agentId);
+                  input.target().ids.includes(member().agentId);
                 const name = () =>
                   host.agent(member().agentId)?.name ?? member().agentId;
                 return (
@@ -158,7 +155,7 @@ export function NextComposer(props: {
                     role="button"
                     accessibilityLabel={name()}
                     accessibilityState={{ selected: active() }}
-                    onPress={() => toggleRecipient(member().agentId)}
+                    onPress={() => input.toggleRecipient(member().agentId)}
                     hoverStyle={
                       active() ? undefined : { backgroundColor: c().selected }
                     }
@@ -197,7 +194,7 @@ export function NextComposer(props: {
               role="button"
               accessibilityLabel={text("nextEveryone")}
               accessibilityState={{ selected: isAllSelected() }}
-              onPress={toggleAll}
+              onPress={() => input.setStickyEveryone(!isAllSelected())}
               hoverStyle={
                 isAllSelected() ? undefined : { backgroundColor: c().selected }
               }
@@ -223,8 +220,15 @@ export function NextComposer(props: {
           </View>
         </If>
 
+        <If when={input.tooLong()}>
+          <NextText variant="small" tone="warning">
+            {uiText("composerTooLong")}
+          </NextText>
+        </If>
+
         <View
           style={{
+            position: "relative",
             backgroundColor: c().canvas,
             borderRadius: radius.lg,
             boxShadow: [...shadowSet().float],
@@ -234,32 +238,22 @@ export function NextComposer(props: {
             gap: space[8],
           }}
         >
-          <Input
+          <ChatInputField
+            controller={input}
             testID="next-composer-input"
-            accessibilityLabel={text("nextMessagePlaceholder")}
-            value={draft()}
-            onChange={({ value }) => draft.set(value)}
-            multiline
-            submitBehavior="submit"
-            onSubmit={() => void send()}
+            label={text("nextMessagePlaceholder")}
             placeholder={
-              props.members.length > 0
+              props.members.length > 0 && recipientNames()
                 ? `${text("nextSendTo")} ${recipientNames()}…`
-                : text("nextMessagePlaceholder")
+                : props.name
+                  ? uiText("messageWithCount", { name: props.name })
+                  : text("nextMessagePlaceholder")
             }
-            readonly={props.disabled}
-            style={{
-              width: "100%",
-              minHeight: textareaMinHeight,
-              maxHeight: textareaMaxHeight,
-              fontFamily: fontFamily(fonts().interface, nextSansFont),
-              fontSize: composerFontSize,
-              lineHeight: composerLineHeight,
-              color: c().ink,
-              placeholderColor: c().faint,
-              backgroundColor: "transparent",
-              padding: 0,
-            }}
+            editable={!props.disabled}
+            autoFocus={input.resume}
+            minHeight={editorMinHeight}
+            maxHeight={windowSize().height * 0.35}
+            padding={editorPad}
           />
 
           <View
@@ -271,9 +265,16 @@ export function NextComposer(props: {
           >
             <View style={{ ...row, gap: space[4] }}>
               <View
+                testID="next-composer-attach-btn"
                 role="button"
-                accessibilityLabel={text("nextAttach")}
-                hoverStyle={{ backgroundColor: c().selected }}
+                accessibilityLabel={uiText("attachFiles")}
+                accessibilityState={{ disabled: input.attachDisabled() }}
+                onPress={input.pickFiles}
+                hoverStyle={
+                  input.attachDisabled()
+                    ? undefined
+                    : { backgroundColor: c().selected }
+                }
                 focusVisibleStyle={focusRing(c())}
                 style={{
                   width: control.sm,
@@ -281,7 +282,8 @@ export function NextComposer(props: {
                   borderRadius: radius.md,
                   alignItems: "center",
                   justifyContent: "center",
-                  cursor: "pointer",
+                  opacity: input.attachDisabled() ? opacity.disabled : 1,
+                  cursor: input.attachDisabled() ? "default" : "pointer",
                 }}
               >
                 <KubaiIcon name="plus" sm />
@@ -296,8 +298,8 @@ export function NextComposer(props: {
                 testID="next-composer-send-btn"
                 role="button"
                 accessibilityLabel={text("nextSend")}
-                accessibilityState={{ disabled: !canSend() }}
-                onPress={() => void send()}
+                accessibilityState={{ disabled: !input.sendable() }}
+                onPress={input.send}
                 focusVisibleStyle={focusRing(c())}
                 style={{
                   ...row,
@@ -307,8 +309,8 @@ export function NextComposer(props: {
                   borderRadius: radius.md,
                   backgroundColor: c().button,
                   boxShadow: [...shadowSet().primary],
-                  opacity: canSend() ? 1 : opacity.disabled,
-                  cursor: canSend() ? "pointer" : "default",
+                  opacity: input.sendable() ? 1 : opacity.disabled,
+                  cursor: input.sendable() ? "pointer" : "default",
                 }}
               >
                 <NextText

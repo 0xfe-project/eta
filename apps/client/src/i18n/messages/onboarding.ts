@@ -14,6 +14,28 @@ export const onboardingMessages = {
   ],
   bindAModel: ["Bind a model", "绑定模型"],
   complete: ["Complete", "完成"],
+  chooseInterfaceStyle: ["Choose interface style", "选择界面风格"],
+  chooseInterfaceStylePrompt: [
+    "Pick the desktop style that feels right for you.",
+    "选择更适合你的桌面界面风格。",
+  ],
+  chooseInterfaceStyleHint: [
+    "You can switch styles or color modes anytime in Settings › Appearance.",
+    "之后随时可以在「设置 › 外观」中切换界面风格或深浅模式。",
+  ],
+  colorfulStyleDesc: [
+    "Tonal surfaces, soft shadows, colorful avatars, and light/dark themes.",
+    "柔和层级阴影、彩色头像与图标，支持深浅模式切换。",
+  ],
+  minimalistStyleDesc: [
+    "Flat 1px structural grid, sharp corners, and distraction-free contrast.",
+    "扁平线条网格与克制高对比排版，专注对话与任务本身。",
+  ],
+  nextConnectAModel: ["Next: Connect a model", "下一步：绑定模型"],
+  threeShortStepsThenYourAgents: [
+    "Three short steps, then your agents are ready to work.",
+    "只需三步，即可让智能体开始工作。",
+  ],
   connectAModel: ["Connect a model", "绑定模型"],
   isConnected: ["{{names}} is connected.", "{{names}} 已连接。"],
   areConnected: ["{{names}} are connected.", "{{names}} 已连接。"],

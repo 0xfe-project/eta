@@ -256,14 +256,14 @@ export async function drainOutbox(
   if (
     !ready() ||
     busy() ||
-    host.address()?.origin !== origin ||
+    (host.address()?.origin ?? "") !== origin ||
     host.state().status !== "open" ||
     !outgoing().some((item) => !item.failure)
   )
     return;
   async function deliver(message: Outgoing) {
     for (let attempt = 1; ; attempt++) {
-      if (host.address()?.origin !== origin) return;
+      if ((host.address()?.origin ?? "") !== origin) return;
       try {
         const sent = await host.call<ConversationResults["send"]>(
           "conversations",
@@ -316,7 +316,7 @@ export async function drainOutbox(
   busy.set(true);
   try {
     while (
-      host.address()?.origin === origin &&
+      (host.address()?.origin ?? "") === origin &&
       host.state().status === "open"
     ) {
       const next = outgoing().find((item) => !item.failure);

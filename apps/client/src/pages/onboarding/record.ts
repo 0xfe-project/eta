@@ -1,7 +1,7 @@
 import { Storage } from "nsh";
 
 /** The setup steps, in the order the onboarding shows them. */
-export const onboardingSteps = ["model", "agents"] as const;
+export const onboardingSteps = ["appearance", "model", "agents"] as const;
 export type OnboardingStep = (typeof onboardingSteps)[number];
 
 /** What an open onboarding asks: its steps, in order, and whether the welcome comes first. */

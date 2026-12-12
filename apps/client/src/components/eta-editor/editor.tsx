@@ -270,6 +270,7 @@ export function createEtaEditor(profile: EtaEditorProfile): EtaEditorHandle {
  */
 export function EtaEditor(props: {
   editor: EtaEditorHandle;
+  testID?: string;
   label: string;
   placeholder?: string;
   editable?: boolean;
@@ -313,7 +314,7 @@ export function EtaEditor(props: {
       <LineRoom.Provider value={room}>
         <RichEditor
           editor={editor.session}
-          testID="eta-editor"
+          testID={props.testID ?? "eta-editor"}
           accessibilityLabel={props.label}
           placeholder={props.placeholder}
           editable={props.editable ?? true}

@@ -13,6 +13,8 @@ test("NextSettingsPage renders 17 sections, live search, UI version toggle, all 
   await app.waitFor("id:next-settings-nav");
   await app.waitFor("id:next-settings-appearance");
   await app.waitFor("id:next-settings-ui-version-seg");
+  expect(app.texts()).toContain("多彩");
+  expect(app.texts()).toContain("简约");
   expect(app.texts()).toContain("团队与能力");
   expect(app.texts()).toContain("工作流与设备");
   expect(app.texts()).toContain("应用与系统");
