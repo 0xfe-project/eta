@@ -2,12 +2,13 @@ import type {
   BoardTaskDetail,
   BoardTaskStatus,
   BoardTaskView,
+  MessageView,
   TaskActivityView,
+  TaskRunView,
 } from "@eta/client-contracts";
 import type { TaskPanelSort } from "../../../shared/panel-sort";
 import type { TreeRow } from "../../../shared/panel-tree";
 import { signal, View } from "nsh";
-import { Input } from "nsh/base";
 import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
 import {
@@ -27,15 +28,8 @@ import {
   taskRoots,
   treeRows,
 } from "../../../shared/panel-tree";
-import {
-  colors,
-  focusRing,
-  fontFamily,
-  Fonts,
-  isDarkCanvas,
-  nextSansFont,
-  row,
-} from "../../../shared/theme";
+import { activeTaskRun } from "../../../shared/task-runs";
+import { colors, focusRing, isDarkCanvas, row } from "../../../shared/theme";
 import {
   control,
   layer,
@@ -45,12 +39,23 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextText, TaskGlyph, WinkfoldAvatar } from "../../ui";
+import {
+  ArtifactPreviewModal,
+  KubaiIcon,
+  NextMarkdown,
+  NextText,
+  TaskGlyph,
+  WinkfoldAvatar,
+} from "../../ui";
+import { NextTaskCommentBox } from "../tasks/task-comment-box";
+import { NextTaskQuestions } from "../tasks/task-questions";
+import { NextTaskRunProcess } from "../tasks/task-run-process";
+import { NextTaskTimeline } from "../tasks/task-thread";
+import { NextProcessModal } from "./process-modal";
 
 const rowAvatarSize = 16;
 // design-value: concept v73 .rs-row-2 line 2 indents 20px to align under title after 14px TaskGlyph + 6px gap
 const rowIndent = 20;
-const replyFontSize = 12;
 const sortMenuMinWidth = 160;
 const chevronButtonSize = 18;
 
@@ -62,15 +67,20 @@ const statusOrder: readonly BoardTaskStatus[] = [
   "done",
 ];
 
-function DockedTaskDetail(props: { taskId: string; onBack: () => void }) {
+function DockedTaskDetail(props: {
+  taskId: string;
+  onBack: () => void;
+  onSelectTask: (taskId: string) => void;
+}) {
   const host = useHost();
   const c = colors();
-  const fonts = Fonts();
   const text = useText();
   const detailsOpen = signal(false);
   const statusPickerOpen = signal(false);
-  const reply = signal("");
-  const sending = signal(false);
+  const previewArtifact = signal<
+    { id: string; title: string; version?: number } | undefined
+  >(undefined);
+  const inspectingRun = signal<TaskRunView | undefined>(undefined);
 
   const target = () => `tasks.${props.taskId}`;
   follow(target);
@@ -95,21 +105,6 @@ function DockedTaskDetail(props: { taskId: string; onBack: () => void }) {
         }),
       ),
     );
-  }
-
-  async function sendReply() {
-    const content = reply().trim();
-    if (!content || sending()) return;
-    sending.set(true);
-    reply.set("");
-    const result = await host.action(() =>
-      host.call("tasks", "comment", {
-        taskId: props.taskId,
-        body: content,
-      }),
-    );
-    if (result === undefined) reply.set(content);
-    sending.set(false);
   }
 
   return (
@@ -352,9 +347,22 @@ function DockedTaskDetail(props: { taskId: string; onBack: () => void }) {
                   backgroundColor: c().canvas,
                 }}
               >
-                <NextText variant="caption" tone="ink">
-                  {description() || text("nextNoDescription")}
-                </NextText>
+                <If
+                  when={description()}
+                  else={
+                    <NextText variant="caption" tone="muted">
+                      {text("nextNoDescription")}
+                    </NextText>
+                  }
+                >
+                  {(desc) => (
+                    <NextMarkdown
+                      text={{ text: desc() }}
+                      variant="small"
+                      selectable
+                    />
+                  )}
+                </If>
               </View>
             </If>
 
@@ -374,86 +382,31 @@ function DockedTaskDetail(props: { taskId: string; onBack: () => void }) {
             </If>
 
             <If when={activity().length > 0}>
-              <View
-                style={{
-                  gap: space[8],
-                  paddingVertical: space[4],
-                  paddingHorizontal: space[2],
-                }}
-              >
-                <Each of={activity()} key={(ev) => ev.id}>
-                  {(ev) => {
-                    const isComment = () => ev().kind === "comment";
-                    const isUser = () =>
-                      isComment() && ev().actor.kind === "user";
-                    const actorName = () => {
-                      const actor = ev().actor;
-                      if (actor.kind === "user") return text("nextYou");
-                      if (actor.kind === "agent" && actor.agentId)
-                        return host.agent(actor.agentId)?.name ?? actor.agentId;
-                      return actor.kind;
-                    };
-                    const actorSeed = () => {
-                      const actor = ev().actor;
-                      if (actor.kind === "agent" && actor.agentId)
-                        return actor.agentId;
-                      return execId() ?? "agent";
-                    };
-                    const bodyText = () => ev().body ?? ev().kind;
-                    return (
-                      <If
-                        when={isComment()}
-                        else={
-                          <NextText variant="caption" tone="muted">
-                            {`${bodyText()} · ${relativeTime(ev().createdAt)}`}
-                          </NextText>
-                        }
-                      >
-                        <If
-                          when={isUser()}
-                          else={
-                            <View
-                              style={{
-                                ...row,
-                                alignItems: "flex-start",
-                                gap: space[8],
-                              }}
-                            >
-                              <View style={{ marginTop: space[2] }}>
-                                <WinkfoldAvatar
-                                  seed={actorSeed()}
-                                  size={rowAvatarSize}
-                                  shape="circle"
-                                />
-                              </View>
-                              <NextText
-                                variant="caption"
-                                tone="mutedInk"
-                                style={{ flex: 1 }}
-                              >
-                                {`${actorName()}：${bodyText()}`}
-                              </NextText>
-                            </View>
-                          }
-                        >
-                          <View
-                            style={{
-                              paddingVertical: space[8],
-                              paddingHorizontal: space[8],
-                              borderRadius: radius.md,
-                              backgroundColor: c().canvas,
-                            }}
-                          >
-                            <NextText variant="caption" tone="ink">
-                              {`${text("nextYou")}：${bodyText()}`}
-                            </NextText>
-                          </View>
-                        </If>
-                      </If>
-                    );
-                  }}
-                </Each>
+              <View style={{ paddingHorizontal: space[2] }}>
+                <NextTaskTimeline
+                  entries={activity()}
+                  runs={detail()?.runs ?? []}
+                  createdBy={item().createdBy}
+                  fallbackSeed={execId() ?? "agent"}
+                  compact
+                  onSelectTask={props.onSelectTask}
+                  onPreviewArtifact={(art) => previewArtifact.set(art)}
+                  onInspectRun={(run) => inspectingRun.set(run)}
+                />
               </View>
+            </If>
+
+            <If when={detail()}>
+              {(d) => (
+                <NextTaskRunProcess
+                  task={d()}
+                  executorName={assignee()?.name ?? text("nextUnassigned")}
+                />
+              )}
+            </If>
+
+            <If when={detail()?.runs.length}>
+              <NextTaskQuestions runs={detail()!.runs} />
             </If>
 
             <If when={item().status === "blocked"}>
@@ -484,52 +437,61 @@ function DockedTaskDetail(props: { taskId: string; onBack: () => void }) {
               </View>
             </If>
 
-            <View style={{ ...row, gap: space[8], paddingTop: space[4] }}>
-              <Input
-                testID="next-docked-reply-input"
-                accessibilityLabel={text("nextCommentPlaceholder")}
-                value={reply()}
-                onChange={({ value }) => reply.set(value)}
-                submitBehavior="submit"
-                onSubmit={() => void sendReply()}
-                placeholder={text("nextCommentPlaceholder")}
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  height: control.md,
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.lg,
-                  backgroundColor: c().canvas,
-                  boxShadow: [...shadowSet().btn],
-                  fontFamily: fontFamily(fonts().interface, nextSansFont),
-                  fontSize: replyFontSize,
-                  color: c().ink,
-                  placeholderColor: c().faint,
-                }}
-              />
-              <View
-                testID="next-docked-reply-send"
-                role="button"
-                accessibilityLabel={text("nextSend")}
-                onPress={() => void sendReply()}
-                hoverStyle={{ backgroundColor: c().selected }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  justifyContent: "center",
-                  height: control.md,
-                  paddingHorizontal: space[12],
-                  borderRadius: radius.md,
-                  backgroundColor: c().canvas,
-                  boxShadow: [...shadowSet().btn],
-                  cursor: "pointer",
-                }}
-              >
-                <NextText variant="caption" weight={weight.medium}>
-                  {text("nextSend")}
-                </NextText>
-              </View>
-            </View>
+            <NextTaskCommentBox
+              taskId={props.taskId}
+              task={detail()}
+              activity={activity()}
+              assigneeName={assignee()?.name ?? text("nextUnassigned")}
+              compact
+              inputTestID="next-docked-reply-input"
+              sendTestID="next-docked-reply-send"
+            />
+
+            <If when={previewArtifact()}>
+              {(art) => (
+                <ArtifactPreviewModal
+                  artifact={art()}
+                  version={art().version}
+                  onClose={() => previewArtifact.set(undefined)}
+                />
+              )}
+            </If>
+
+            <If when={inspectingRun()}>
+              {(run) => {
+                const aid =
+                  run().agentId ??
+                  item().assigneeAgentId ??
+                  item().createdBy.agentId ??
+                  "agent";
+                const senderName =
+                  run().agentId === null
+                    ? (assignee()?.name ?? text("nextUnassigned"))
+                    : (host.agent(run().agentId)?.name ?? text("nextExecutor"));
+                const syntheticReply = {
+                  id: `task-run-${run().id}`,
+                  conversationId: item().conversationId ?? "",
+                  sender: { kind: "agent", agentId: aid },
+                  text: "",
+                  status: activeTaskRun(run())
+                    ? "streaming"
+                    : run().status === "failed"
+                      ? "failed"
+                      : "sent",
+                  createdAt: run().startedAt ?? Date.now(),
+                  data: {},
+                } as unknown as MessageView;
+                return (
+                  <NextProcessModal
+                    reply={syntheticReply}
+                    session={run().sessionId}
+                    senderName={senderName}
+                    avatarSeed={aid}
+                    onClose={() => inspectingRun.set(undefined)}
+                  />
+                );
+              }}
+            </If>
           </View>
         );
       }}
@@ -1002,6 +964,7 @@ export function NextTasksTab(props: {
           <DockedTaskDetail
             taskId={id()}
             onBack={() => props.onSelectTask("")}
+            onSelectTask={props.onSelectTask}
           />
         )}
       </If>

@@ -46,7 +46,8 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   await app.waitFor("id:next-task-row-task-817");
   await app.press("id:next-task-row-task-817");
   await app.waitFor("id:next-docked-task-detail");
-  expect(app.texts()).toContain("Neon：Started implementing Chat page.");
+  expect(app.texts()).toContain("Neon");
+  expect(app.texts()).toContain("Started implementing Chat page.");
   await app.press("id:next-docked-details-toggle");
   await app.waitFor("id:next-docked-details-box");
   await app.press("id:next-docked-task-back");

@@ -102,7 +102,8 @@ test("persists chosen sort mode across sessions and opens docked task detail", a
   await app.press("id:next-task-row-task-2");
   await app.waitFor("id:next-docked-task-detail");
   await app.waitFor("id:next-docked-reply-input");
-  expect(app.texts()).toContain("Bo：Ready for review.");
+  expect(app.texts()).toContain("Bo");
+  expect(app.texts()).toContain("Ready for review.");
   expect(app.texts()).not.toContain("Open");
   expect(app.texts()).not.toContain("Mark done");
 
