@@ -70,12 +70,19 @@ test("onboarding appearance step shows Colorful vs Minimalist preview, toggles c
 
   await app.waitFor("id:onboarding-style-next");
   expect(app.shows("id:onboarding-style-legacy")).toBe(true);
-  expect(app.shows("id:onboarding-theme-system")).toBe(true);
-  expect(app.shows("id:onboarding-theme-light")).toBe(true);
-  expect(app.shows("id:onboarding-theme-dark")).toBe(true);
   expect(app.texts()).toContain("选择界面风格");
   expect(app.texts()).toContain("多彩");
   expect(app.texts()).toContain("简约");
+
+  // Default is Minimalist (legacy): color mode section is hidden until Colorful is picked
+  expect(app.shows("id:onboarding-theme-dark")).toBe(false);
+
+  // Select Colorful: color mode options appear
+  await app.press("id:onboarding-style-next");
+  expect(app.shows("id:onboarding-theme-system")).toBe(true);
+  expect(app.shows("id:onboarding-theme-light")).toBe(true);
+  expect(app.shows("id:onboarding-theme-dark")).toBe(true);
+  expect(app.storage()["eta.appearance.uiVersion"]).toBe("next");
 
   // Select dark mode under Colorful
   await app.press("id:onboarding-theme-dark");
