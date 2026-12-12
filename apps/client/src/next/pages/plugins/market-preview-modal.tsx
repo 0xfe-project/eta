@@ -16,7 +16,13 @@ import {
   composioAuthLabel,
   marketEntryMarker,
 } from "../../../shared/plugins-logic";
-import { colors, focusRing, isDarkCanvas, row } from "../../../shared/theme";
+import {
+  colors,
+  focusRing,
+  isDarkCanvas,
+  nextElevation,
+  row,
+} from "../../../shared/theme";
 import {
   nextShadow,
   opacity,
@@ -378,8 +384,7 @@ export function MarketPreviewModal(props: {
               width: previewLogoSize,
               height: previewLogoSize,
               borderRadius: radius.lg,
-              backgroundColor: c().surface,
-              boxShadow: [...shadowSet().btn],
+              ...nextElevation(c()).cardStyle,
               alignItems: "center",
               justifyContent: "center",
               flexShrink: 0,
@@ -448,7 +453,7 @@ export function MarketPreviewModal(props: {
                 <View
                   style={{
                     ...row,
-                    backgroundColor: c().surface,
+                    ...nextElevation(c()).surfaceStyle,
                     borderRadius: radius.lg,
                     paddingVertical: space[12],
                     paddingHorizontal: space[16],
@@ -595,7 +600,7 @@ export function MarketPreviewModal(props: {
                 <View
                   style={{
                     ...row,
-                    backgroundColor: c().surface,
+                    ...nextElevation(c()).surfaceStyle,
                     borderRadius: radius.lg,
                     paddingVertical: space[12],
                     paddingHorizontal: space[16],
@@ -685,7 +690,7 @@ export function MarketPreviewModal(props: {
                     </NextText>
                     <View
                       style={{
-                        backgroundColor: c().surface,
+                        ...nextElevation(c()).surfaceStyle,
                         borderRadius: radius.lg,
                         padding: space[4],
                         gap: space[4],
@@ -701,8 +706,7 @@ export function MarketPreviewModal(props: {
                               paddingVertical: space[8],
                               paddingHorizontal: space[12],
                               borderRadius: radius.md,
-                              backgroundColor: c().canvas,
-                              boxShadow: [...shadowSet().btn],
+                              ...nextElevation(c()).cardStyle,
                               gap: space[4],
                             }}
                           >
@@ -785,7 +789,7 @@ export function MarketPreviewModal(props: {
                     </NextText>
                     <View
                       style={{
-                        backgroundColor: c().surface,
+                        ...nextElevation(c()).surfaceStyle,
                         borderRadius: radius.lg,
                         padding: space[4],
                         gap: space[4],
@@ -801,7 +805,7 @@ export function MarketPreviewModal(props: {
                               paddingVertical: space[8],
                               paddingHorizontal: space[12],
                               borderRadius: radius.md,
-                              backgroundColor: c().canvas,
+                              ...nextElevation(c()).cardStyle,
                               gap: space[2],
                             }}
                           >
@@ -841,7 +845,7 @@ export function MarketPreviewModal(props: {
                     </NextText>
                     <View
                       style={{
-                        backgroundColor: c().surface,
+                        ...nextElevation(c()).surfaceStyle,
                         borderRadius: radius.lg,
                         padding: space[4],
                         gap: space[4],
@@ -857,8 +861,7 @@ export function MarketPreviewModal(props: {
                               paddingVertical: space[8],
                               paddingHorizontal: space[12],
                               borderRadius: radius.md,
-                              backgroundColor: c().canvas,
-                              boxShadow: [...shadowSet().btn],
+                              ...nextElevation(c()).cardStyle,
                               gap: space[2],
                             }}
                           >

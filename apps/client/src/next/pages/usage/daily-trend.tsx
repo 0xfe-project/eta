@@ -3,7 +3,7 @@ import type { CalendarDay } from "../../../shared/usage-format";
 import type { UsageChartMetric } from "../../../shared/usage-model";
 import { signal, View } from "nsh";
 import { uiText } from "../../../i18n";
-import { colors, focusRing, row } from "../../../shared/theme";
+import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { opacity, radius, space, weight } from "../../../shared/tokens";
 import {
   buildCalendarDays,
@@ -80,7 +80,7 @@ export function DailyTrendCard(props: {
     <View
       testID="next-usage-trend-card"
       style={{
-        backgroundColor: c().surface,
+        ...nextElevation(c()).surfaceStyle,
         borderRadius: radius.lg,
         paddingVertical: space[16],
         paddingHorizontal: space[20],

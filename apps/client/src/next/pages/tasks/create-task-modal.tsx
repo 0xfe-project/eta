@@ -15,6 +15,7 @@ import {
   fontFamily,
   Fonts,
   isDarkCanvas,
+  nextElevation,
   nextSansFont,
   row,
 } from "../../../shared/theme";
@@ -251,8 +252,13 @@ export function CreateTaskModal(props: {
               height: control.lg,
               paddingHorizontal: space[12],
               borderRadius: radius.md,
-              backgroundColor: c().surface,
-              boxShadow: [...shadowSet().btn],
+              backgroundColor: nextElevation(c()).input,
+              ...(nextElevation(c()).isDark
+                ? {
+                    borderWidth: 1,
+                    borderColor: nextElevation(c()).cardBorder,
+                  }
+                : { boxShadow: [...shadowSet().btn] }),
               fontFamily: fontFamily(fonts().interface, nextSansFont),
               fontSize: inputFontSize,
               color: c().ink,
@@ -277,8 +283,13 @@ export function CreateTaskModal(props: {
               minHeight: descriptionMinHeight,
               padding: space[12],
               borderRadius: radius.md,
-              backgroundColor: c().surface,
-              boxShadow: [...shadowSet().btn],
+              backgroundColor: nextElevation(c()).input,
+              ...(nextElevation(c()).isDark
+                ? {
+                    borderWidth: 1,
+                    borderColor: nextElevation(c()).cardBorder,
+                  }
+                : { boxShadow: [...shadowSet().btn] }),
               fontFamily: fontFamily(fonts().interface, nextSansFont),
               fontSize: inputFontSize,
               color: c().ink,
@@ -290,7 +301,7 @@ export function CreateTaskModal(props: {
         {/* 2-Column Options Grid */}
         <View
           style={{
-            backgroundColor: c().surface,
+            ...nextElevation(c()).surfaceStyle,
             borderRadius: radius.lg,
             padding: space[12],
             gap: space[12],
@@ -316,8 +327,7 @@ export function CreateTaskModal(props: {
                   height: control.md,
                   paddingHorizontal: space[8],
                   borderRadius: radius.md,
-                  backgroundColor: c().canvas,
-                  boxShadow: [...shadowSet().btn],
+                  ...nextElevation(c()).cardStyle,
                   cursor: "pointer",
                 }}
               >
@@ -357,8 +367,7 @@ export function CreateTaskModal(props: {
                   height: control.md,
                   paddingHorizontal: space[8],
                   borderRadius: radius.md,
-                  backgroundColor: c().canvas,
-                  boxShadow: [...shadowSet().btn],
+                  ...nextElevation(c()).cardStyle,
                   cursor: "pointer",
                 }}
               >
@@ -561,8 +570,7 @@ export function CreateTaskModal(props: {
                   height: control.md,
                   paddingHorizontal: space[8],
                   borderRadius: radius.md,
-                  backgroundColor: c().canvas,
-                  boxShadow: [...shadowSet().btn],
+                  ...nextElevation(c()).cardStyle,
                   cursor: "pointer",
                 }}
               >
@@ -593,8 +601,7 @@ export function CreateTaskModal(props: {
                   height: control.md,
                   paddingHorizontal: space[8],
                   borderRadius: radius.md,
-                  backgroundColor: c().canvas,
-                  boxShadow: [...shadowSet().btn],
+                  ...nextElevation(c()).cardStyle,
                   cursor: "pointer",
                 }}
               >

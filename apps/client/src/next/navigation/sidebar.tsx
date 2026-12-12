@@ -11,10 +11,16 @@ import { uiText, useText } from "../../i18n";
 import { relativeTime, useHost } from "../../services/host";
 import { buildInboxItems } from "../../shared/inbox-items";
 import { messageTime } from "../../shared/message-time";
-import { colors, focusRing, grow, isDarkCanvas, row } from "../../shared/theme";
 import {
+  colors,
+  focusRing,
+  grow,
+  nextElevation,
+  row,
+} from "../../shared/theme";
+import {
+  border,
   control,
-  nextShadow,
   radius,
   sizes,
   space,
@@ -36,6 +42,7 @@ const numBadgeHeight = 16;
 
 function NumBadge(props: { count: number; tone: "red" | "blue" | "warning" }) {
   const c = colors();
+  const el = () => nextElevation(c());
   return (
     <View
       style={{
@@ -56,8 +63,7 @@ function NumBadge(props: { count: number; tone: "red" | "blue" | "warning" }) {
         tabular
         weight={weight.bold}
         style={{
-          // design-value: white ink on saturated red/blue/warning numeric pill badge (.num-badge)
-          color: "#ffffff",
+          color: el().badgeInk,
         }}
       >
         {props.count}
@@ -114,8 +120,7 @@ function SidebarNavItem(props: {
 }) {
   const c = colors();
   const hovered = signal(false);
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const el = () => nextElevation(c());
 
   return (
     <View
@@ -129,7 +134,7 @@ function SidebarNavItem(props: {
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
       hoverStyle={
-        props.active ? undefined : { backgroundColor: c().selectedSoft }
+        props.active ? undefined : { backgroundColor: el().cardHover }
       }
       focusVisibleStyle={focusRing(c(), "inset")}
       style={{
@@ -138,8 +143,7 @@ function SidebarNavItem(props: {
         paddingVertical: space[4],
         paddingHorizontal: props.collapsed ? space[4] : space[8],
         borderRadius: radius.md,
-        backgroundColor: props.active ? c().canvas : "transparent",
-        boxShadow: props.active ? [...shadowSet().btn] : undefined,
+        ...(props.active ? el().cardStyle : { backgroundColor: "transparent" }),
         cursor: "pointer",
       }}
     >
@@ -179,8 +183,7 @@ function GroupChatRow(props: {
   const c = colors();
   const host = useHost();
   const hovered = signal(false);
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const el = () => nextElevation(c());
   const seeds = () =>
     props.group.participants
       .slice(0, 3)
@@ -200,7 +203,7 @@ function GroupChatRow(props: {
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
       hoverStyle={
-        props.active ? undefined : { backgroundColor: c().selectedSoft }
+        props.active ? undefined : { backgroundColor: el().cardHover }
       }
       focusVisibleStyle={focusRing(c(), "inset")}
       style={{
@@ -208,8 +211,7 @@ function GroupChatRow(props: {
         paddingHorizontal: space[8],
         borderRadius: radius.lg,
         gap: space[2],
-        backgroundColor: props.active ? c().canvas : "transparent",
-        boxShadow: props.active ? [...shadowSet().btn] : undefined,
+        ...(props.active ? el().cardStyle : { backgroundColor: "transparent" }),
         cursor: "pointer",
       }}
     >
@@ -271,8 +273,7 @@ export function NextSidebar(props: {
       props.page === "plugins" ||
       props.page === "usage",
   );
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const el = () => nextElevation(c());
 
   const inboxCount = () =>
     buildInboxItems({
@@ -301,7 +302,9 @@ export function NextSidebar(props: {
         width: props.collapsed ? collapsedRailWidth : sizes.nextSidebar,
         height: "100%",
         flexShrink: 0,
-        backgroundColor: c().surface,
+        backgroundColor: el().recessed,
+        borderRightWidth: el().isDark ? border.hair : 0,
+        borderColor: el().railBorder,
         padding: space[8],
         gap: space[8],
       }}
@@ -337,7 +340,10 @@ export function NextSidebar(props: {
         accessibilityLabel={text("captain")}
         accessibilityState={{ selected: props.page === "captain" }}
         onPress={() => props.onNavigate("captain")}
-        hoverStyle={{ backgroundColor: c().selectedSoft }}
+        hoverStyle={{
+          backgroundColor: el().cardHover,
+          ...(el().isDark ? { borderColor: el().cardBorderHover } : {}),
+        }}
         focusVisibleStyle={focusRing(c())}
         style={{
           ...row,
@@ -346,8 +352,7 @@ export function NextSidebar(props: {
           paddingVertical: space[8],
           paddingHorizontal: props.collapsed ? space[4] : space[8],
           borderRadius: radius.lg,
-          backgroundColor: c().canvas,
-          boxShadow: [...shadowSet().btn],
+          ...el().cardStyle,
           flexShrink: 0,
           cursor: "pointer",
         }}

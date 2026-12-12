@@ -22,7 +22,7 @@ import {
   acpMachines,
   buildAgentPatch,
 } from "../../../shared/settings-builders";
-import { colors, focusRing, row } from "../../../shared/theme";
+import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { border, radius, space, weight } from "../../../shared/tokens";
 import { Modal, NextText, SegControl, WinkfoldAvatar } from "../../ui";
 import {
@@ -592,8 +592,8 @@ export function AgentsSection() {
                               borderWidth: border.hair,
                               borderColor: active() ? c().strong : c().border,
                               backgroundColor: active()
-                                ? c().surface
-                                : c().canvas,
+                                ? nextElevation(c()).cardActive
+                                : nextElevation(c()).card,
                               cursor: "pointer",
                             }}
                           >
@@ -675,7 +675,7 @@ export function AgentsSection() {
                               borderColor: active() ? c().button : c().border,
                               backgroundColor: active()
                                 ? c().button
-                                : c().surface,
+                                : nextElevation(c()).recessed,
                               cursor: "pointer",
                             }}
                           >

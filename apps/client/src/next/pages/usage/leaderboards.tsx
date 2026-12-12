@@ -3,7 +3,7 @@ import type { UsageChartMetric } from "../../../shared/usage-model";
 import { signal, View } from "nsh";
 import { uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
-import { colors, row } from "../../../shared/theme";
+import { colors, nextElevation, row } from "../../../shared/theme";
 import { avatar, opacity, radius, space, weight } from "../../../shared/tokens";
 import { pctWidth } from "../../../shared/usage-format";
 import { buildNextLeaderboardRows } from "../../../shared/usage-model";
@@ -71,7 +71,7 @@ export function UsageLeaderboards(props: {
           flex: 1,
           flexBasis: 0,
           minWidth: 0,
-          backgroundColor: c().surface,
+          ...nextElevation(c()).surfaceStyle,
           borderRadius: radius.lg,
           paddingVertical: space[16],
           paddingHorizontal: space[16],
@@ -169,7 +169,7 @@ export function UsageLeaderboards(props: {
           flex: 1,
           flexBasis: 0,
           minWidth: 0,
-          backgroundColor: c().surface,
+          ...nextElevation(c()).surfaceStyle,
           borderRadius: radius.lg,
           paddingVertical: space[16],
           paddingHorizontal: space[16],

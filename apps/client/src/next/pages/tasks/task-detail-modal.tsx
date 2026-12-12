@@ -26,6 +26,7 @@ import {
   fontFamily,
   Fonts,
   isDarkCanvas,
+  nextElevation,
   nextSansFont,
   row,
 } from "../../../shared/theme";
@@ -313,7 +314,9 @@ export function NextTaskDetailModal(props: {
                         props.onOpenInChat(item().conversationId, item().id);
                         props.onClose();
                       }}
-                      hoverStyle={{ backgroundColor: c().surface }}
+                      hoverStyle={{
+                        backgroundColor: nextElevation(c()).cardHover,
+                      }}
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         ...row,
@@ -321,8 +324,7 @@ export function NextTaskDetailModal(props: {
                         height: control.md,
                         paddingHorizontal: space[12],
                         borderRadius: radius.md,
-                        backgroundColor: c().canvas,
-                        boxShadow: [...shadowSet().btn],
+                        ...nextElevation(c()).cardStyle,
                         cursor: "pointer",
                       }}
                     >
@@ -433,15 +435,16 @@ export function NextTaskDetailModal(props: {
                       testID="next-modal-close"
                       role="button"
                       onPress={props.onClose}
-                      hoverStyle={{ backgroundColor: c().surface }}
+                      hoverStyle={{
+                        backgroundColor: nextElevation(c()).cardHover,
+                      }}
                       focusVisibleStyle={focusRing(c())}
                       style={{
                         ...row,
                         height: control.md,
                         paddingHorizontal: space[12],
                         borderRadius: radius.md,
-                        backgroundColor: c().canvas,
-                        boxShadow: [...shadowSet().btn],
+                        ...nextElevation(c()).cardStyle,
                         cursor: "pointer",
                       }}
                     >
@@ -522,8 +525,7 @@ export function NextTaskDetailModal(props: {
                         height: control.md,
                         paddingHorizontal: space[8],
                         borderRadius: radius.md,
-                        backgroundColor: c().surface,
-                        boxShadow: [...shadowSet().btn],
+                        backgroundColor: nextElevation(c()).input,
                         fontFamily: fontFamily(fonts().interface, nextSansFont),
                         fontSize: inputFontSize,
                         color: c().ink,
@@ -556,7 +558,7 @@ export function NextTaskDetailModal(props: {
                 {/* 2-Column Swiss Properties Grid */}
                 <View
                   style={{
-                    backgroundColor: c().surface,
+                    ...nextElevation(c()).surfaceStyle,
                     borderRadius: radius.lg,
                     padding: space[12],
                     gap: space[12],
@@ -793,8 +795,7 @@ export function NextTaskDetailModal(props: {
                           minHeight: descriptionMinHeight,
                           padding: space[12],
                           borderRadius: radius.md,
-                          backgroundColor: c().surface,
-                          boxShadow: [...shadowSet().btn],
+                          backgroundColor: nextElevation(c()).input,
                           fontFamily: fontFamily(
                             fonts().interface,
                             nextSansFont,
@@ -901,7 +902,7 @@ export function NextTaskDetailModal(props: {
                   >
                     <View
                       style={{
-                        backgroundColor: c().surface,
+                        ...nextElevation(c()).surfaceStyle,
                         borderRadius: radius.lg,
                         padding: space[4],
                         gap: space[4],
@@ -983,7 +984,7 @@ export function NextTaskDetailModal(props: {
                       testID="next-modal-dep-picker"
                       scrollbar={false}
                       style={{
-                        backgroundColor: c().surface,
+                        ...nextElevation(c()).surfaceStyle,
                         borderRadius: radius.md,
                         padding: space[4],
                         maxHeight: pickerListMaxHeight,
@@ -1036,7 +1037,7 @@ export function NextTaskDetailModal(props: {
                   >
                     <View
                       style={{
-                        backgroundColor: c().surface,
+                        ...nextElevation(c()).surfaceStyle,
                         borderRadius: radius.lg,
                         padding: space[4],
                         gap: space[4],
@@ -1207,7 +1208,7 @@ export function NextTaskDetailModal(props: {
                     </NextText>
                     <View
                       style={{
-                        backgroundColor: c().surface,
+                        ...nextElevation(c()).surfaceStyle,
                         borderRadius: radius.lg,
                         padding: space[4],
                         gap: space[4],
@@ -1349,7 +1350,7 @@ export function NextTaskDetailModal(props: {
                     </NextText>
                     <View
                       style={{
-                        backgroundColor: c().surface,
+                        ...nextElevation(c()).surfaceStyle,
                         borderRadius: radius.lg,
                         padding: space[4],
                         gap: space[4],

@@ -5,7 +5,13 @@ import {
   openArtifactInBrowser,
   resolveArtifactPreviewUrl,
 } from "../../shared/preview-url";
-import { colors, focusRing, grow, row } from "../../shared/theme";
+import {
+  colors,
+  focusRing,
+  grow,
+  nextElevation,
+  row,
+} from "../../shared/theme";
 import { control, radius, space } from "../../shared/tokens";
 import { KubaiIcon } from "./kubai-icon";
 import { Modal } from "./modal";
@@ -95,7 +101,7 @@ export function ArtifactPreviewModal(props: {
               height: previewFrameHeight,
               borderRadius: radius.lg,
               overflow: "hidden",
-              backgroundColor: c().surface,
+              ...nextElevation(c()).surfaceStyle,
             }}
           >
             <WebView src={href()} incognito style={grow} />

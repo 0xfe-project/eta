@@ -10,15 +10,14 @@ import {
 import { localizedText, uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { createDismissable } from "../../shared/dismissable";
-import { colors, fill, focusRing, isDarkCanvas, row } from "../../shared/theme";
 import {
-  control,
-  layer,
-  nextShadow,
-  radius,
-  space,
-  weight,
-} from "../../shared/tokens";
+  colors,
+  fill,
+  focusRing,
+  nextElevation,
+  row,
+} from "../../shared/theme";
+import { control, layer, radius, space, weight } from "../../shared/tokens";
 import { KubaiIcon, NextText } from "../ui";
 
 // design-value: popover width matching sidebar width minus edge padding
@@ -44,8 +43,7 @@ export function NextHostSwitcher(props: {
   const savedHosts = useSavedHosts();
   const open = signal(false);
 
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const el = () => nextElevation(c());
 
   createDismissable({
     onDismiss: () => open.set(false),
@@ -127,9 +125,8 @@ export function NextHostSwitcher(props: {
                 top: menuTop,
                 left: menuLeft,
                 width: menuWidth,
-                backgroundColor: c().canvas,
+                ...el().popoverStyle,
                 borderRadius: radius.lg,
-                boxShadow: [...shadowSet().float],
                 padding: space[4],
                 gap: space[2],
               }}
@@ -183,7 +180,7 @@ export function NextHostSwitcher(props: {
                       accessibilityLabel={hostDisplayName(item())}
                       accessibilityState={{ checked: current() }}
                       onPress={() => choose(item())}
-                      hoverStyle={{ backgroundColor: c().selectedSoft }}
+                      hoverStyle={{ backgroundColor: el().cardHover }}
                       focusVisibleStyle={focusRing(c(), "inset")}
                       style={{
                         ...row,
@@ -192,7 +189,7 @@ export function NextHostSwitcher(props: {
                         paddingHorizontal: space[8],
                         borderRadius: radius.md,
                         backgroundColor: current()
-                          ? c().surface
+                          ? el().cardActive
                           : "transparent",
                         cursor: "pointer",
                       }}

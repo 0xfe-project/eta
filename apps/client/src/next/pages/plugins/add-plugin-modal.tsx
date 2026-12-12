@@ -7,6 +7,7 @@ import {
   colors,
   focusRing,
   isDarkCanvas,
+  nextElevation,
   nextMonoFont,
   row,
   textFaces,
@@ -73,8 +74,13 @@ export function AddPluginModal(props: { onClose: () => void }) {
           height: control.md,
           paddingHorizontal: space[8],
           borderRadius: radius.md,
-          backgroundColor: c().surface,
-          boxShadow: [...shadowSet().btn],
+          backgroundColor: nextElevation(c()).input,
+          ...(nextElevation(c()).isDark
+            ? {
+                borderWidth: 1,
+                borderColor: nextElevation(c()).cardBorder,
+              }
+            : { boxShadow: [...shadowSet().btn] }),
           justifyContent: "center",
         }}
       >

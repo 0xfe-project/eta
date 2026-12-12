@@ -13,6 +13,7 @@ import {
 } from "../../components";
 import { control, icon, space, weight } from "../../components/tokens";
 import { uiText, useText } from "../../i18n";
+import { registerBackLayer } from "../../shared/back-layer";
 import { useUsageController } from "../../shared/usage-controller";
 import { LayoutSelect, Segmented } from "../../ui";
 import { KpiStrip } from "./kpi-strip";
@@ -31,6 +32,10 @@ export function UsagePage(props: {
   const c = colors();
   const text = useText();
   const phone = () => props.layout === "phone";
+  registerBackLayer({
+    enabled: () => Boolean(props.onBack),
+    onBack: () => props.onBack?.(),
+  });
 
   const {
     activeWindow,

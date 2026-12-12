@@ -65,6 +65,8 @@ const settingsDialogHeight = 576;
 export function Settings(
   props: AppearanceProps & {
     initial: SettingsSection;
+    /** Agent editor to open immediately ("new" or an agent id). */
+    initialAgent?: string;
     layout: Layout;
     onConnect: () => void;
     onSwitchHost?: (address: HostAddress) => void;
@@ -72,7 +74,7 @@ export function Settings(
     /** Start from a template instead: the workspace opens the template gallery; no link without it. */
     onTemplates?: () => void;
     /** Jump to the Plugins marketplace tab; no link without it. */
-    onOpenMarket?: () => void;
+    onOpenMarket?: (context?: { returnToNewAgent?: boolean }) => void;
     /** Jump to the Plugins page (optionally on a specific plugin); no link without it. */
     onOpenPlugins?: (plugin?: string) => void;
     /** Whether eta tells the user what waits, and how to change that. */
@@ -90,11 +92,13 @@ export function Settings(
   const sectionTitle = (name: SettingsSection) =>
     text(sections.find(([key]) => key === name)![2]);
   const section = signal<SettingsSection | undefined>(
-    props.layout === "phone" && props.initial === "Agents"
+    props.layout === "phone" &&
+      props.initial === "Agents" &&
+      !props.initialAgent
       ? undefined
       : props.initial,
   );
-  const agent = signal<string | undefined>(undefined);
+  const agent = signal<string | undefined>(props.initialAgent);
   const provider = signal<ProviderSummary | undefined>(undefined);
   /** The add-source dialog: open on its first step (`true`) or on a preset's connect step. */
   const sources = signal<boolean | string>(false);
@@ -570,8 +574,9 @@ export function Settings(
             onOpenMarket={
               props.onOpenMarket &&
               (() => {
+                const returnToNewAgent = value() === "new";
                 agent.set(undefined);
-                props.onOpenMarket?.();
+                props.onOpenMarket?.({ returnToNewAgent });
               })
             }
             onOpenPlugins={
@@ -681,6 +686,17 @@ export function Settings(
         width={settingsDialogWidth}
         height={phone() ? "100%" : settingsDialogHeight}
         modalFocus
+        onEscape={
+          phone()
+            ? () => {
+                if (section()) {
+                  section.set(undefined);
+                  return true;
+                }
+                return false;
+              }
+            : undefined
+        }
         onClose={props.onClose}
       >
         <If

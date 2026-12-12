@@ -1,13 +1,7 @@
 import { View } from "nsh";
 import { uiText } from "../../i18n";
-import { colors, focusRing, isDarkCanvas, row } from "../../shared/theme";
-import {
-  control,
-  nextShadow,
-  radius,
-  space,
-  weight,
-} from "../../shared/tokens";
+import { colors, focusRing, nextElevation, row } from "../../shared/theme";
+import { control, radius, space, weight } from "../../shared/tokens";
 import { NextText } from "../ui";
 
 // design-value: calm status dot diameter in reconnecting banner
@@ -22,8 +16,7 @@ export function NextReconnectingBanner(props: {
   onConnect: () => void;
 }) {
   const c = colors();
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const el = () => nextElevation(c());
 
   return (
     <View
@@ -35,7 +28,7 @@ export function NextReconnectingBanner(props: {
         paddingVertical: space[8],
         paddingHorizontal: space[16],
         gap: space[8],
-        backgroundColor: c().selected,
+        backgroundColor: el().recessed,
         borderBottomWidth: 1,
         borderColor: c().border,
       }}
@@ -60,15 +53,14 @@ export function NextReconnectingBanner(props: {
               role="button"
               accessibilityLabel={uiText("retry")}
               onPress={() => retry()()}
-              hoverStyle={{ backgroundColor: c().surface }}
+              hoverStyle={{ backgroundColor: el().cardHover }}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
                 height: control.sm,
                 paddingHorizontal: space[12],
                 borderRadius: radius.md,
-                backgroundColor: c().canvas,
-                boxShadow: [...shadowSet().btn],
+                ...el().cardStyle,
                 cursor: "pointer",
               }}
             >
@@ -83,15 +75,14 @@ export function NextReconnectingBanner(props: {
           role="button"
           accessibilityLabel={uiText("changeHost")}
           onPress={props.onConnect}
-          hoverStyle={{ backgroundColor: c().surface }}
+          hoverStyle={{ backgroundColor: el().cardHover }}
           focusVisibleStyle={focusRing(c())}
           style={{
             ...row,
             height: control.sm,
             paddingHorizontal: space[12],
             borderRadius: radius.md,
-            backgroundColor: c().canvas,
-            boxShadow: [...shadowSet().btn],
+            ...el().cardStyle,
             cursor: "pointer",
           }}
         >

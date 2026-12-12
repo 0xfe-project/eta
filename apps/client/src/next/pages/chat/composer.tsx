@@ -14,13 +14,12 @@ import {
   focusRing,
   fontFamily,
   Fonts,
-  isDarkCanvas,
+  nextElevation,
   nextSansFont,
   row,
 } from "../../../shared/theme";
 import {
   control,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -124,8 +123,7 @@ export function NextComposer(props: {
     });
   }
 
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
+  const shadowSet = () => nextElevation(c()).shadow;
 
   const memberIds = () => props.members.map((m) => m.agentId);
 
@@ -248,7 +246,9 @@ export function NextComposer(props: {
                     accessibilityState={{ selected: active() }}
                     onPress={() => toggleRecipient(member().agentId)}
                     hoverStyle={
-                      active() ? undefined : { backgroundColor: c().selected }
+                      active()
+                        ? undefined
+                        : { backgroundColor: nextElevation(c()).cardHover }
                     }
                     focusVisibleStyle={focusRing(c())}
                     style={{
@@ -258,8 +258,9 @@ export function NextComposer(props: {
                       paddingLeft: space[4],
                       paddingRight: space[8],
                       borderRadius: radius.md,
-                      backgroundColor: active() ? c().canvas : c().surface,
-                      boxShadow: active() ? [...shadowSet().btn] : undefined,
+                      ...(active()
+                        ? nextElevation(c()).cardStyle
+                        : nextElevation(c()).surfaceStyle),
                       cursor: "pointer",
                     }}
                   >
@@ -284,9 +285,8 @@ export function NextComposer(props: {
 
         <View
           style={{
-            backgroundColor: c().canvas,
+            ...nextElevation(c()).popoverStyle,
             borderRadius: radius.lg,
-            boxShadow: [...shadowSet().float],
             paddingTop: space[8],
             paddingHorizontal: space[12],
             paddingBottom: space[8],
@@ -317,7 +317,7 @@ export function NextComposer(props: {
                         paddingLeft: space[8],
                         paddingRight: space[4],
                         borderRadius: radius.md,
-                        backgroundColor: c().surface,
+                        ...nextElevation(c()).surfaceStyle,
                       }}
                     >
                       <NextText

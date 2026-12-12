@@ -44,10 +44,9 @@ import {
   shownProcessSteps,
 } from "../../../shared/process-helpers";
 import { animateFollow } from "../../../shared/scroll-follow";
-import { colors, focusRing, isDarkCanvas, row } from "../../../shared/theme";
+import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
   control,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -149,9 +148,6 @@ function AttachmentTile(props: {
   const hovered = signal(false);
   const busy = signal(false);
 
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
-
   function attachContextMenu(node: ViewRef | null) {
     if (!node || platform.os !== "web") return;
     const item = props.item;
@@ -241,8 +237,10 @@ function AttachmentTile(props: {
         paddingVertical: space[8],
         paddingHorizontal: space[12],
         borderRadius: radius.lg,
-        backgroundColor: c().canvas,
-        boxShadow: hovered() ? [...shadowSet().float] : [...shadowSet().btn],
+        ...nextElevation(c()).cardStyle,
+        boxShadow: hovered()
+          ? [...nextElevation(c()).shadow.float]
+          : [...nextElevation(c()).shadow.btn],
         justifyContent: "space-between",
         gap: space[4],
         cursor: clickable() ? "pointer" : "default",
@@ -472,7 +470,7 @@ function AgentMessageRow(props: {
               role="button"
               accessibilityLabel={uiText("thinkingProcess")}
               onPress={() => processOpen.set(true)}
-              hoverStyle={{ backgroundColor: c().selected }}
+              hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
               focusVisibleStyle={focusRing(c())}
               style={{
                 ...row,
@@ -481,7 +479,7 @@ function AgentMessageRow(props: {
                 paddingVertical: space[8],
                 paddingHorizontal: space[12],
                 borderRadius: radius.md,
-                backgroundColor: c().surface,
+                ...nextElevation(c()).surfaceStyle,
                 cursor: "pointer",
               }}
             >
@@ -523,7 +521,7 @@ function AgentMessageRow(props: {
             testID="next-process-window"
             style={{
               borderRadius: radius.md,
-              backgroundColor: c().surface,
+              ...nextElevation(c()).surfaceStyle,
               overflow: "hidden",
             }}
           >
@@ -613,7 +611,7 @@ function AgentMessageRow(props: {
                 hoverStyle={
                   props.message.status === "stopping" || stopping()
                     ? undefined
-                    : { backgroundColor: c().surface }
+                    : { backgroundColor: nextElevation(c()).cardHover }
                 }
                 focusVisibleStyle={focusRing(c())}
                 style={{
@@ -1032,7 +1030,7 @@ export function NextMessageStream(props: {
                       >
                         <View
                           style={{
-                            backgroundColor: c().surface,
+                            ...nextElevation(c()).surfaceStyle,
                             paddingVertical: space[8],
                             paddingHorizontal: space[12],
                             borderRadius: radius.lg,

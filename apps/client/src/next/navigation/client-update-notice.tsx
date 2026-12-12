@@ -11,7 +11,7 @@ import {
   clientUpdateNoticeMessage,
   pressClientUpdateAction,
 } from "../../shared/client-update-notice";
-import { colors, focusRing, row } from "../../shared/theme";
+import { colors, focusRing, nextElevation, row } from "../../shared/theme";
 import { control, opacity, radius, space, weight } from "../../shared/tokens";
 import { KubaiIcon, Modal, NextText } from "../ui";
 
@@ -64,7 +64,7 @@ export function NextClientUpdateNotice(
             paddingRight: space[8],
             borderTopWidth: 1,
             borderColor: c().border,
-            backgroundColor: c().surface,
+            backgroundColor: nextElevation(c()).recessed,
             gap: space[8],
           }}
         >

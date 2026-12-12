@@ -43,6 +43,7 @@ import {
   fontFamily,
   Fonts,
   isDarkCanvas,
+  nextElevation,
   nextMonoFont,
   nextSansFont,
   row,
@@ -686,7 +687,7 @@ export function RuleEditorModal(props: {
             <View
               testID="next-auto-schedule-block"
               style={{
-                backgroundColor: c().surface,
+                ...nextElevation(c()).surfaceStyle,
                 borderRadius: radius.lg,
                 paddingVertical: boxPadY,
                 paddingHorizontal: boxPadX,
@@ -859,7 +860,7 @@ export function RuleEditorModal(props: {
             <View
               testID="next-auto-trigger-block"
               style={{
-                backgroundColor: c().surface,
+                ...nextElevation(c()).surfaceStyle,
                 borderRadius: radius.lg,
                 paddingVertical: boxPadY,
                 paddingHorizontal: boxPadX,
@@ -1516,7 +1517,7 @@ export function RuleEditorModal(props: {
           </NextText>
           <View
             style={{
-              backgroundColor: c().surface,
+              ...nextElevation(c()).surfaceStyle,
               borderRadius: radius.lg,
               paddingVertical: space[8],
               paddingHorizontal: space[12],

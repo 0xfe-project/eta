@@ -20,6 +20,7 @@ import {
   colors,
   focusRing,
   isDarkCanvas,
+  nextElevation,
   nextMonoFont,
   row,
   textFaces,
@@ -211,7 +212,7 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
                 paddingVertical: space[2],
                 paddingHorizontal: space[8],
                 borderRadius: radius.md,
-                backgroundColor: c().surface,
+                ...nextElevation(c()).cardStyle,
                 opacity: authBusy() ? opacity.disabled : 1,
                 cursor: "pointer",
               }}
@@ -309,7 +310,7 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
             gap: space[8],
             padding: space[8],
             borderRadius: radius.md,
-            backgroundColor: c().surface,
+            ...nextElevation(c()).surfaceStyle,
           }}
         >
           <NextText variant="caption" tone="warningInk" weight={weight.strong}>
@@ -405,7 +406,7 @@ function ServerRow(props: { item: PluginView; server: PluginServerView }) {
                 gap: space[8],
                 padding: space[8],
                 borderRadius: radius.md,
-                backgroundColor: c().surface,
+                ...nextElevation(c()).surfaceStyle,
               }}
             >
               <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
