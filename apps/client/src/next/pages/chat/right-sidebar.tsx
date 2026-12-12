@@ -119,54 +119,55 @@ export function NextRightSidebar(props: {
         </Each>
       </View>
 
-      <If
-        when={props.tab === "terminal"}
-        else={
-          <NextScroll
-            style={grow}
-            contentStyle={{
-              paddingTop: space[2],
-              paddingHorizontal: space[12],
-              paddingBottom: space[12],
-              gap: space[8],
-            }}
-          >
-            <If when={props.tab === "members"}>
-              <NextMembersTab
-                conversationId={props.conversationId}
-                conversationName={props.conversationName}
-                isGroup={props.isGroup}
-                archived={props.archived}
-                stewardId={props.stewardId}
-                projectMachineId={props.project?.machineId}
-                members={props.members}
-                tasks={props.tasks}
-                onOpenTask={props.onSelectTask}
-                onOpenCaptain={props.onOpenCaptain}
-              />
-            </If>
-            <If when={props.tab === "tasks"}>
-              <NextTasksTab
-                tasks={props.tasks}
-                dockedTaskId={props.dockedTaskId}
-                onSelectTask={props.onSelectTask}
-                onCreateTask={props.onCreateTask}
-              />
-            </If>
-            <If when={props.tab === "artifacts"}>
-              <NextArtifactsTab
-                artifacts={props.artifacts}
-                tasks={props.tasks}
-                onOpenArtifact={props.onOpenArtifact}
-                onOpenTask={props.onSelectTask}
-              />
-            </If>
-            <If when={props.tab === "files"}>
-              <NextFilesTab project={props.project} />
-            </If>
-          </NextScroll>
-        }
+      <NextScroll
+        style={{
+          ...grow,
+          display: props.tab === "terminal" ? "none" : "flex",
+        }}
+        contentStyle={{
+          maxWidth: "100%",
+          minWidth: 0,
+          paddingTop: space[2],
+          paddingHorizontal: space[12],
+          paddingBottom: space[12],
+          gap: space[8],
+        }}
       >
+        <NextMembersTab
+          hidden={props.tab !== "members"}
+          conversationId={props.conversationId}
+          conversationName={props.conversationName}
+          isGroup={props.isGroup}
+          archived={props.archived}
+          stewardId={props.stewardId}
+          projectMachineId={props.project?.machineId}
+          members={props.members}
+          tasks={props.tasks}
+          onOpenTask={props.onSelectTask}
+          onOpenCaptain={props.onOpenCaptain}
+        />
+        <If when={props.tab === "tasks"}>
+          <NextTasksTab
+            tasks={props.tasks}
+            dockedTaskId={props.dockedTaskId}
+            onSelectTask={props.onSelectTask}
+            onCreateTask={props.onCreateTask}
+          />
+        </If>
+        <If when={props.tab === "artifacts"}>
+          <NextArtifactsTab
+            artifacts={props.artifacts}
+            tasks={props.tasks}
+            onOpenArtifact={props.onOpenArtifact}
+            onOpenTask={props.onSelectTask}
+          />
+        </If>
+        <If when={props.tab === "files"}>
+          <NextFilesTab project={props.project} />
+        </If>
+      </NextScroll>
+
+      <If when={props.tab === "terminal"}>
         <View
           style={{
             ...grow,
