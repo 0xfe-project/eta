@@ -26,6 +26,7 @@ import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { ProcessDetails } from "../../../services/process-detail";
 import { chatMaxWidth } from "../../../shared/appearance-types";
+import { isBrowserPickerModifier } from "../../../shared/browsers";
 import { reviewItemsOf } from "../../../shared/captain-review";
 import {
   draftData,
@@ -209,10 +210,26 @@ function AttachmentTile(props: {
     busy.set(false);
   }
 
-  function handlePress() {
+  function handlePress(event?: {
+    modifiers?: {
+      platform?: boolean;
+      control?: boolean;
+      shift?: boolean;
+      alt?: boolean;
+    };
+  }) {
     const item = props.item;
     if (item.kind === "artifact" && item.artifact) {
-      props.onOpenArtifact(item.artifact, item.artifactVersion);
+      const artifact = item.artifact;
+      if (isBrowserPickerModifier(event?.modifiers)) {
+        void host.action(() =>
+          openArtifactInBrowser(host, artifact.id, item.artifactVersion, {
+            modifiers: event?.modifiers,
+          }),
+        );
+        return;
+      }
+      props.onOpenArtifact(artifact, item.artifactVersion);
     } else if (item.kind === "task" && item.task) {
       props.onOpenTask(item.task.id);
     }
@@ -228,6 +245,28 @@ function AttachmentTile(props: {
       role={clickable() ? "button" : undefined}
       accessibilityLabel={props.item.title}
       onPress={clickable() ? handlePress : undefined}
+      onContextMenu={
+        clickable()
+          ? (event) => {
+              if (platform.os === "web") return;
+              const item = props.item;
+              if (item.kind !== "artifact" || !item.artifact) return;
+              if (
+                !event.modifiers.control &&
+                !event.modifiers.platform &&
+                !isBrowserPickerModifier(event.modifiers)
+              ) {
+                return;
+              }
+              const artifact = item.artifact;
+              void host.action(() =>
+                openArtifactInBrowser(host, artifact.id, item.artifactVersion, {
+                  modifiers: event.modifiers,
+                }),
+              );
+            }
+          : undefined
+      }
       onMouseEnter={() => hovered.set(true)}
       onMouseLeave={() => hovered.set(false)}
       focusVisibleStyle={clickable() ? focusRing(c()) : undefined}

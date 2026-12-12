@@ -61,9 +61,11 @@ export function ArtifactPreviewModal(props: {
         <View
           role="button"
           accessibilityLabel={text("nextOpenInBrowser")}
-          onPress={() =>
+          onPress={(event) =>
             void host.action(() =>
-              openArtifactInBrowser(host, props.artifact.id, props.version),
+              openArtifactInBrowser(host, props.artifact.id, props.version, {
+                modifiers: event?.modifiers,
+              }),
             )
           }
           hoverStyle={{ backgroundColor: c().selected }}

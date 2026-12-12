@@ -10,6 +10,7 @@ import type { ActivityTarget } from "../../../shared/task-activity";
 import { signal, Text, View } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
+import { isBrowserPickerModifier } from "../../../shared/browsers";
 import { openArtifactInBrowser } from "../../../shared/preview-url";
 import {
   activityTarget,
@@ -287,16 +288,26 @@ export function NextTaskTimeline(props: {
           <View
             testID={`next-task-artifact-${art().artifactId}`}
             role="button"
-            onPress={() =>
+            onPress={(event) => {
+              if (isBrowserPickerModifier(event?.modifiers)) {
+                void host.action(() =>
+                  openArtifactInBrowser(host, art().artifactId, art().version, {
+                    modifiers: event.modifiers,
+                  }),
+                );
+                return;
+              }
               props.onPreviewArtifact?.({
                 id: art().artifactId,
                 title: art().title,
                 version: art().version,
-              })
-            }
-            onContextMenu={() =>
+              });
+            }}
+            onContextMenu={(event) =>
               void host.action(() =>
-                openArtifactInBrowser(host, art().artifactId, art().version),
+                openArtifactInBrowser(host, art().artifactId, art().version, {
+                  modifiers: event.modifiers,
+                }),
               )
             }
             hoverStyle={{ backgroundColor: c().selectedSoft }}

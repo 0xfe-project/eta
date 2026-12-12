@@ -166,7 +166,7 @@ function useLocalPicture() {
  * What shown text does with what it points at: a link to a file opens it in the preview, `#`
  * anchors stay inside the view, and any other link (sites and allowed non-http schemes such as
  * `x-apple.systempreferences:`) routes through `openLinkOrPickBrowser` (`links="report"` so
- * `openExternalLink` and `Cmd/Ctrl + Shift + Click` apply); an image on the machine is drawn by
+ * `openExternalLink` and `Option/Alt + Click` apply); an image on the machine is drawn by
  * `MarkdownPicture` and opens in the lightbox.
  */
 export function useShownLocal() {

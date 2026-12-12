@@ -182,16 +182,20 @@ export async function openExternalLink(
 
 /**
  * Returns true when the user held the one-off browser picker shortcut
- * (`Cmd + Shift + Click` on macOS, `Ctrl + Shift + Click` on Windows/Linux).
+ * (`Option + Click` on macOS, `Alt + Click` or `Ctrl + Shift + Click` on Windows/Linux).
  */
 export function isBrowserPickerModifier(
   modifiers?: BrowserModifiers | null,
   os: string = platform.os,
 ): boolean {
   if (!modifiers || !isNativeDesktop(os)) return false;
-  if (!modifiers.shift || modifiers.alt) return false;
-  if (os === "macos") return Boolean(modifiers.platform);
-  return Boolean(modifiers.control || modifiers.platform);
+  if (modifiers.alt && !modifiers.shift) return true;
+  if (os === "macos") return false;
+  return Boolean(
+    !modifiers.alt &&
+      modifiers.shift &&
+      (modifiers.control || modifiers.platform),
+  );
 }
 
 export interface BrowserPickerEvent {
@@ -200,9 +204,10 @@ export interface BrowserPickerEvent {
 }
 
 /**
- * Opens `url` with the saved browser, or—when the user holds `Cmd/Ctrl + Shift`
- * on desktop and at least one browser is installed—pops up a lightweight one-off
- * browser picker without altering the saved preference.
+ * Opens `url` with the saved browser, or—when the user holds `Option` (macOS)
+ * or `Alt` / `Ctrl + Shift` (Windows/Linux) on desktop and at least one browser
+ * is installed—pops up a lightweight one-off browser picker without altering
+ * the saved preference.
  */
 export async function openLinkOrPickBrowser(
   url: string,
