@@ -31,6 +31,7 @@ import {
 import {
   KubaiIcon,
   Modal,
+  NextPopover,
   NextScroll,
   NextText,
   SegControl,
@@ -76,6 +77,12 @@ export function CreateTaskModal(props: {
   const saving = signal(false);
 
   const openPicker = signal<"conv" | "agent" | "parent" | "deps" | null>(null);
+  const pickerWidth = signal<Record<string, number>>({});
+  const setPickerWidth = (key: string, width: number) => {
+    if (width > 0 && pickerWidth()[key] !== width) {
+      pickerWidth.set({ ...pickerWidth(), [key]: width });
+    }
+  };
 
   const shadowSet = () =>
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
@@ -313,209 +320,221 @@ export function CreateTaskModal(props: {
               <NextText variant="caption" tone="muted">
                 {text("nextExecutor")}
               </NextText>
-              <View
-                testID="next-create-assignee-btn"
-                role="button"
-                onPress={() =>
-                  openPicker.set(openPicker() === "agent" ? null : "agent")
-                }
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  justifyContent: "space-between",
-                  gap: space[8],
-                  height: control.md,
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.md,
-                  ...nextElevation(c()).cardStyle,
-                  cursor: "pointer",
+              <NextPopover
+                open={openPicker() === "agent"}
+                onOpenChange={(next) => openPicker.set(next ? "agent" : null)}
+                popupStyle={{
+                  padding: space[4],
+                  ...(pickerWidth().agent
+                    ? { width: pickerWidth().agent }
+                    : {}),
                 }}
+                trigger={
+                  <View
+                    testID="next-create-assignee-btn"
+                    role="button"
+                    accessibilityLabel={text("nextExecutor")}
+                    accessibilityState={{ expanded: openPicker() === "agent" }}
+                    onLayout={({ bounds }) =>
+                      setPickerWidth("agent", bounds.size.width)
+                    }
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      ...row,
+                      justifyContent: "space-between",
+                      gap: space[8],
+                      height: control.md,
+                      paddingHorizontal: space[8],
+                      borderRadius: radius.md,
+                      ...nextElevation(c()).cardStyle,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <View
+                      style={{ ...row, gap: space[8], minWidth: 0, flex: 1 }}
+                    >
+                      <If when={executorId()}>
+                        {(aid) => (
+                          <WinkfoldAvatar
+                            seed={aid()}
+                            size={avatar.sm}
+                            shape="circle"
+                          />
+                        )}
+                      </If>
+                      <NextText variant="small" lines={1} style={{ flex: 1 }}>
+                        {executorName()}
+                      </NextText>
+                    </View>
+                    <KubaiIcon name="down" sm tone="faint" />
+                  </View>
+                }
               >
-                <View style={{ ...row, gap: space[8], minWidth: 0, flex: 1 }}>
-                  <If when={executorId()}>
-                    {(aid) => (
-                      <WinkfoldAvatar
-                        seed={aid()}
-                        size={avatar.sm}
-                        shape="circle"
-                      />
-                    )}
-                  </If>
-                  <NextText variant="small" lines={1} style={{ flex: 1 }}>
-                    {executorName()}
-                  </NextText>
-                </View>
-                <KubaiIcon name="down" sm tone="faint" />
-              </View>
+                <NextScroll
+                  testID="next-create-assignee-list"
+                  scrollbar={false}
+                  style={{ maxHeight: pickerListMaxHeight }}
+                  contentStyle={{ gap: space[2] }}
+                >
+                  <Each of={eligibleAgents()} key={(a) => a.id}>
+                    {(ag) => {
+                      const active = () => executorId() === ag().id;
+                      return (
+                        <View
+                          role="button"
+                          onPress={() => {
+                            selectedAgent.set(ag().id);
+                            openPicker.set(null);
+                          }}
+                          hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          style={{
+                            ...row,
+                            justifyContent: "space-between",
+                            paddingVertical: space[4],
+                            paddingHorizontal: space[8],
+                            borderRadius: radius.sm,
+                            backgroundColor: active()
+                              ? c().selected
+                              : "transparent",
+                            cursor: "pointer",
+                          }}
+                        >
+                          <View style={{ ...row, gap: space[8] }}>
+                            <WinkfoldAvatar
+                              seed={ag().id}
+                              size={avatar.sm}
+                              shape="circle"
+                            />
+                            <NextText
+                              variant="small"
+                              weight={active() ? weight.strong : weight.regular}
+                            >
+                              {ag().name}
+                            </NextText>
+                          </View>
+                          <If when={active()}>
+                            <KubaiIcon name="check" sm />
+                          </If>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </NextScroll>
+              </NextPopover>
             </View>
 
             <View style={{ flex: 1, gap: space[4] }}>
               <NextText variant="caption" tone="muted">
                 {text("nextConversation")}
               </NextText>
-              <View
-                testID="next-create-conv-btn"
-                role="button"
-                onPress={() =>
-                  openPicker.set(openPicker() === "conv" ? null : "conv")
-                }
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  justifyContent: "space-between",
-                  gap: space[8],
-                  height: control.md,
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.md,
-                  ...nextElevation(c()).cardStyle,
-                  cursor: "pointer",
+              <NextPopover
+                open={openPicker() === "conv"}
+                onOpenChange={(next) => openPicker.set(next ? "conv" : null)}
+                popupStyle={{
+                  padding: space[4],
+                  ...(pickerWidth().conv ? { width: pickerWidth().conv } : {}),
                 }}
+                trigger={
+                  <View
+                    testID="next-create-conv-btn"
+                    role="button"
+                    accessibilityLabel={text("nextConversation")}
+                    accessibilityState={{ expanded: openPicker() === "conv" }}
+                    onLayout={({ bounds }) =>
+                      setPickerWidth("conv", bounds.size.width)
+                    }
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      ...row,
+                      justifyContent: "space-between",
+                      gap: space[8],
+                      height: control.md,
+                      paddingHorizontal: space[8],
+                      borderRadius: radius.md,
+                      ...nextElevation(c()).cardStyle,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <NextText variant="small" lines={1} style={{ flex: 1 }}>
+                      {groups().find((g) => g.id === conversationId())?.name ??
+                        text("nextNone")}
+                    </NextText>
+                    <KubaiIcon name="down" sm tone="faint" />
+                  </View>
+                }
               >
-                <NextText variant="small" lines={1} style={{ flex: 1 }}>
-                  {groups().find((g) => g.id === conversationId())?.name ??
-                    text("nextNone")}
-                </NextText>
-                <KubaiIcon name="down" sm tone="faint" />
-              </View>
+                <NextScroll
+                  testID="next-create-conv-list"
+                  scrollbar={false}
+                  style={{ maxHeight: pickerListMaxHeight }}
+                  contentStyle={{ gap: space[2] }}
+                >
+                  <View
+                    role="button"
+                    onPress={() => {
+                      conversationId.set("");
+                      openPicker.set(null);
+                    }}
+                    hoverStyle={{ backgroundColor: c().selectedSoft }}
+                    style={{
+                      ...row,
+                      justifyContent: "space-between",
+                      paddingVertical: space[4],
+                      paddingHorizontal: space[8],
+                      borderRadius: radius.sm,
+                      backgroundColor: !conversationId()
+                        ? c().selected
+                        : "transparent",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <NextText variant="small" tone="muted">
+                      {text("nextNone")}
+                    </NextText>
+                    <If when={!conversationId()}>
+                      <KubaiIcon name="check" sm />
+                    </If>
+                  </View>
+                  <Each of={groups()} key={(g) => g.id}>
+                    {(grp) => {
+                      const active = () => conversationId() === grp().id;
+                      return (
+                        <View
+                          role="button"
+                          onPress={() => {
+                            conversationId.set(grp().id);
+                            openPicker.set(null);
+                          }}
+                          hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          style={{
+                            ...row,
+                            justifyContent: "space-between",
+                            paddingVertical: space[4],
+                            paddingHorizontal: space[8],
+                            borderRadius: radius.sm,
+                            backgroundColor: active()
+                              ? c().selected
+                              : "transparent",
+                            cursor: "pointer",
+                          }}
+                        >
+                          <NextText
+                            variant="small"
+                            weight={active() ? weight.strong : weight.regular}
+                          >
+                            {grp().name}
+                          </NextText>
+                          <If when={active()}>
+                            <KubaiIcon name="check" sm />
+                          </If>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </NextScroll>
+              </NextPopover>
             </View>
           </View>
-
-          {/* Assignee Picker List */}
-          <If when={openPicker() === "agent"}>
-            <NextScroll
-              testID="next-create-assignee-list"
-              scrollbar={false}
-              style={{
-                backgroundColor: c().canvas,
-                borderRadius: radius.md,
-                padding: space[4],
-                maxHeight: pickerListMaxHeight,
-              }}
-              contentStyle={{ gap: space[2] }}
-            >
-              <Each of={eligibleAgents()} key={(a) => a.id}>
-                {(ag) => {
-                  const active = () => executorId() === ag().id;
-                  return (
-                    <View
-                      role="button"
-                      onPress={() => {
-                        selectedAgent.set(ag().id);
-                        openPicker.set(null);
-                      }}
-                      hoverStyle={{ backgroundColor: c().selectedSoft }}
-                      style={{
-                        ...row,
-                        justifyContent: "space-between",
-                        paddingVertical: space[4],
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.sm,
-                        backgroundColor: active()
-                          ? c().selected
-                          : "transparent",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <View style={{ ...row, gap: space[8] }}>
-                        <WinkfoldAvatar
-                          seed={ag().id}
-                          size={avatar.sm}
-                          shape="circle"
-                        />
-                        <NextText
-                          variant="small"
-                          weight={active() ? weight.strong : weight.regular}
-                        >
-                          {ag().name}
-                        </NextText>
-                      </View>
-                      <If when={active()}>
-                        <KubaiIcon name="check" sm />
-                      </If>
-                    </View>
-                  );
-                }}
-              </Each>
-            </NextScroll>
-          </If>
-
-          {/* Conversation Picker List */}
-          <If when={openPicker() === "conv"}>
-            <NextScroll
-              testID="next-create-conv-list"
-              scrollbar={false}
-              style={{
-                backgroundColor: c().canvas,
-                borderRadius: radius.md,
-                padding: space[4],
-                maxHeight: pickerListMaxHeight,
-              }}
-              contentStyle={{ gap: space[2] }}
-            >
-              <View
-                role="button"
-                onPress={() => {
-                  conversationId.set("");
-                  openPicker.set(null);
-                }}
-                hoverStyle={{ backgroundColor: c().selectedSoft }}
-                style={{
-                  ...row,
-                  justifyContent: "space-between",
-                  paddingVertical: space[4],
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.sm,
-                  backgroundColor: !conversationId()
-                    ? c().selected
-                    : "transparent",
-                  cursor: "pointer",
-                }}
-              >
-                <NextText variant="small" tone="muted">
-                  {text("nextNone")}
-                </NextText>
-                <If when={!conversationId()}>
-                  <KubaiIcon name="check" sm />
-                </If>
-              </View>
-              <Each of={groups()} key={(g) => g.id}>
-                {(grp) => {
-                  const active = () => conversationId() === grp().id;
-                  return (
-                    <View
-                      role="button"
-                      onPress={() => {
-                        conversationId.set(grp().id);
-                        openPicker.set(null);
-                      }}
-                      hoverStyle={{ backgroundColor: c().selectedSoft }}
-                      style={{
-                        ...row,
-                        justifyContent: "space-between",
-                        paddingVertical: space[4],
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.sm,
-                        backgroundColor: active()
-                          ? c().selected
-                          : "transparent",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <NextText
-                        variant="small"
-                        weight={active() ? weight.strong : weight.regular}
-                      >
-                        {grp().name}
-                      </NextText>
-                      <If when={active()}>
-                        <KubaiIcon name="check" sm />
-                      </If>
-                    </View>
-                  );
-                }}
-              </Each>
-            </NextScroll>
-          </If>
 
           {/* Row 2: Initial Status + Workspace Mode */}
           <View style={{ ...row, gap: space[12] }}>
@@ -556,204 +575,234 @@ export function CreateTaskModal(props: {
               <NextText variant="caption" tone="muted">
                 {text("nextParentTask")}
               </NextText>
-              <View
-                testID="next-create-parent-btn"
-                role="button"
-                onPress={() =>
-                  openPicker.set(openPicker() === "parent" ? null : "parent")
-                }
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  justifyContent: "space-between",
-                  gap: space[8],
-                  height: control.md,
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.md,
-                  ...nextElevation(c()).cardStyle,
-                  cursor: "pointer",
+              <NextPopover
+                open={openPicker() === "parent"}
+                onOpenChange={(next) => openPicker.set(next ? "parent" : null)}
+                popupStyle={{
+                  padding: space[4],
+                  ...(pickerWidth().parent
+                    ? { width: pickerWidth().parent }
+                    : {}),
                 }}
+                trigger={
+                  <View
+                    testID="next-create-parent-btn"
+                    role="button"
+                    accessibilityLabel={text("nextParentTask")}
+                    accessibilityState={{ expanded: openPicker() === "parent" }}
+                    onLayout={({ bounds }) =>
+                      setPickerWidth("parent", bounds.size.width)
+                    }
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      ...row,
+                      justifyContent: "space-between",
+                      gap: space[8],
+                      height: control.md,
+                      paddingHorizontal: space[8],
+                      borderRadius: radius.md,
+                      ...nextElevation(c()).cardStyle,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <NextText variant="small" lines={1} style={{ flex: 1 }}>
+                      {selectedParent()
+                        ? `#${selectedParent()!.number} ${selectedParent()!.title}`
+                        : text("nextNone")}
+                    </NextText>
+                    <KubaiIcon name="down" sm tone="faint" />
+                  </View>
+                }
               >
-                <NextText variant="small" lines={1} style={{ flex: 1 }}>
-                  {selectedParent()
-                    ? `#${selectedParent()!.number} ${selectedParent()!.title}`
-                    : text("nextNone")}
-                </NextText>
-                <KubaiIcon name="down" sm tone="faint" />
-              </View>
+                <NextScroll
+                  testID="next-create-parent-list"
+                  scrollbar={false}
+                  style={{ maxHeight: pickerListMaxHeight }}
+                  contentStyle={{ gap: space[2] }}
+                >
+                  <View
+                    role="button"
+                    onPress={() => {
+                      parentId.set("");
+                      openPicker.set(null);
+                    }}
+                    hoverStyle={{ backgroundColor: c().selectedSoft }}
+                    style={{
+                      ...row,
+                      justifyContent: "space-between",
+                      paddingVertical: space[4],
+                      paddingHorizontal: space[8],
+                      borderRadius: radius.sm,
+                      backgroundColor: !parentId()
+                        ? c().selected
+                        : "transparent",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <NextText variant="small" tone="muted">
+                      {text("nextNone")}
+                    </NextText>
+                    <If when={!parentId()}>
+                      <KubaiIcon name="check" sm />
+                    </If>
+                  </View>
+                  <Each of={allActiveTasks()} key={(t) => t.id}>
+                    {(t) => {
+                      const active = () => parentId() === t().id;
+                      return (
+                        <View
+                          role="button"
+                          onPress={() => {
+                            parentId.set(t().id);
+                            openPicker.set(null);
+                          }}
+                          hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          style={{
+                            ...row,
+                            justifyContent: "space-between",
+                            gap: space[8],
+                            paddingVertical: space[4],
+                            paddingHorizontal: space[8],
+                            borderRadius: radius.sm,
+                            backgroundColor: active()
+                              ? c().selected
+                              : "transparent",
+                            cursor: "pointer",
+                          }}
+                        >
+                          <View
+                            style={{
+                              ...row,
+                              gap: space[8],
+                              flex: 1,
+                              minWidth: 0,
+                            }}
+                          >
+                            <TaskGlyph status={t().status} />
+                            <NextText variant="caption" tone="muted" mono>
+                              {`#${t().number}`}
+                            </NextText>
+                            <NextText
+                              variant="small"
+                              lines={1}
+                              style={{ flex: 1 }}
+                            >
+                              {t().title}
+                            </NextText>
+                          </View>
+                          <If when={active()}>
+                            <KubaiIcon name="check" sm />
+                          </If>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </NextScroll>
+              </NextPopover>
             </View>
 
             <View style={{ flex: 1, gap: space[4] }}>
               <NextText variant="caption" tone="muted">
                 {text("nextDependencies")}
               </NextText>
-              <View
-                testID="next-create-deps-btn"
-                role="button"
-                onPress={() =>
-                  openPicker.set(openPicker() === "deps" ? null : "deps")
-                }
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  justifyContent: "space-between",
-                  gap: space[8],
-                  height: control.md,
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.md,
-                  ...nextElevation(c()).cardStyle,
-                  cursor: "pointer",
+              <NextPopover
+                open={openPicker() === "deps"}
+                onOpenChange={(next) => openPicker.set(next ? "deps" : null)}
+                popupStyle={{
+                  padding: space[4],
+                  ...(pickerWidth().deps ? { width: pickerWidth().deps } : {}),
                 }}
+                trigger={
+                  <View
+                    testID="next-create-deps-btn"
+                    role="button"
+                    accessibilityLabel={text("nextDependencies")}
+                    accessibilityState={{ expanded: openPicker() === "deps" }}
+                    onLayout={({ bounds }) =>
+                      setPickerWidth("deps", bounds.size.width)
+                    }
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      ...row,
+                      justifyContent: "space-between",
+                      gap: space[8],
+                      height: control.md,
+                      paddingHorizontal: space[8],
+                      borderRadius: radius.md,
+                      ...nextElevation(c()).cardStyle,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <NextText variant="small" lines={1} style={{ flex: 1 }}>
+                      {dependsOn().length > 0
+                        ? `${dependsOn().length} selected`
+                        : text("nextNone")}
+                    </NextText>
+                    <KubaiIcon name="down" sm tone="faint" />
+                  </View>
+                }
               >
-                <NextText variant="small" lines={1} style={{ flex: 1 }}>
-                  {dependsOn().length > 0
-                    ? `${dependsOn().length} selected`
-                    : text("nextNone")}
-                </NextText>
-                <KubaiIcon name="down" sm tone="faint" />
-              </View>
+                <NextScroll
+                  testID="next-create-deps-list"
+                  scrollbar={false}
+                  style={{ maxHeight: pickerListMaxHeight }}
+                  contentStyle={{ gap: space[2] }}
+                >
+                  <Each
+                    of={allActiveTasks().filter((t) => t.id !== parentId())}
+                    key={(t) => t.id}
+                  >
+                    {(t) => {
+                      const checked = () => dependsOn().includes(t().id);
+                      return (
+                        <View
+                          role="button"
+                          onPress={() => toggleDep(t().id)}
+                          hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          style={{
+                            ...row,
+                            justifyContent: "space-between",
+                            gap: space[8],
+                            paddingVertical: space[4],
+                            paddingHorizontal: space[8],
+                            borderRadius: radius.sm,
+                            backgroundColor: checked()
+                              ? c().selected
+                              : "transparent",
+                            cursor: "pointer",
+                          }}
+                        >
+                          <View
+                            style={{
+                              ...row,
+                              gap: space[8],
+                              flex: 1,
+                              minWidth: 0,
+                            }}
+                          >
+                            <TaskGlyph status={t().status} />
+                            <NextText variant="caption" tone="muted" mono>
+                              {`#${t().number}`}
+                            </NextText>
+                            <NextText
+                              variant="small"
+                              lines={1}
+                              style={{ flex: 1 }}
+                            >
+                              {t().title}
+                            </NextText>
+                          </View>
+                          <If when={checked()}>
+                            <KubaiIcon name="check" sm />
+                          </If>
+                        </View>
+                      );
+                    }}
+                  </Each>
+                </NextScroll>
+              </NextPopover>
             </View>
           </View>
-
-          {/* Parent Picker List */}
-          <If when={openPicker() === "parent"}>
-            <NextScroll
-              testID="next-create-parent-list"
-              scrollbar={false}
-              style={{
-                backgroundColor: c().canvas,
-                borderRadius: radius.md,
-                padding: space[4],
-                maxHeight: pickerListMaxHeight,
-              }}
-              contentStyle={{ gap: space[2] }}
-            >
-              <View
-                role="button"
-                onPress={() => {
-                  parentId.set("");
-                  openPicker.set(null);
-                }}
-                hoverStyle={{ backgroundColor: c().selectedSoft }}
-                style={{
-                  ...row,
-                  justifyContent: "space-between",
-                  paddingVertical: space[4],
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.sm,
-                  backgroundColor: !parentId() ? c().selected : "transparent",
-                  cursor: "pointer",
-                }}
-              >
-                <NextText variant="small" tone="muted">
-                  {text("nextNone")}
-                </NextText>
-                <If when={!parentId()}>
-                  <KubaiIcon name="check" sm />
-                </If>
-              </View>
-              <Each of={allActiveTasks()} key={(t) => t.id}>
-                {(t) => {
-                  const active = () => parentId() === t().id;
-                  return (
-                    <View
-                      role="button"
-                      onPress={() => {
-                        parentId.set(t().id);
-                        openPicker.set(null);
-                      }}
-                      hoverStyle={{ backgroundColor: c().selectedSoft }}
-                      style={{
-                        ...row,
-                        justifyContent: "space-between",
-                        gap: space[8],
-                        paddingVertical: space[4],
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.sm,
-                        backgroundColor: active()
-                          ? c().selected
-                          : "transparent",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <View
-                        style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}
-                      >
-                        <TaskGlyph status={t().status} />
-                        <NextText variant="caption" tone="muted" mono>
-                          {`#${t().number}`}
-                        </NextText>
-                        <NextText variant="small" lines={1} style={{ flex: 1 }}>
-                          {t().title}
-                        </NextText>
-                      </View>
-                      <If when={active()}>
-                        <KubaiIcon name="check" sm />
-                      </If>
-                    </View>
-                  );
-                }}
-              </Each>
-            </NextScroll>
-          </If>
-
-          {/* Dependencies Multi-Select List */}
-          <If when={openPicker() === "deps"}>
-            <NextScroll
-              testID="next-create-deps-list"
-              scrollbar={false}
-              style={{
-                backgroundColor: c().canvas,
-                borderRadius: radius.md,
-                padding: space[4],
-                maxHeight: pickerListMaxHeight,
-              }}
-              contentStyle={{ gap: space[2] }}
-            >
-              <Each
-                of={allActiveTasks().filter((t) => t.id !== parentId())}
-                key={(t) => t.id}
-              >
-                {(t) => {
-                  const checked = () => dependsOn().includes(t().id);
-                  return (
-                    <View
-                      role="button"
-                      onPress={() => toggleDep(t().id)}
-                      hoverStyle={{ backgroundColor: c().selectedSoft }}
-                      style={{
-                        ...row,
-                        justifyContent: "space-between",
-                        gap: space[8],
-                        paddingVertical: space[4],
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.sm,
-                        backgroundColor: checked()
-                          ? c().selected
-                          : "transparent",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <View
-                        style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}
-                      >
-                        <TaskGlyph status={t().status} />
-                        <NextText variant="caption" tone="muted" mono>
-                          {`#${t().number}`}
-                        </NextText>
-                        <NextText variant="small" lines={1} style={{ flex: 1 }}>
-                          {t().title}
-                        </NextText>
-                      </View>
-                      <If when={checked()}>
-                        <KubaiIcon name="check" sm />
-                      </If>
-                    </View>
-                  );
-                }}
-              </Each>
-            </NextScroll>
-          </If>
         </View>
       </View>
     </Modal>

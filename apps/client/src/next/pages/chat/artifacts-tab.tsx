@@ -38,7 +38,7 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextText, SegControl } from "../../ui";
+import { KubaiIcon, NextPopover, NextText, SegControl } from "../../ui";
 
 // design-value: concept v73 .rs-popover width is 236px, .rs-filter-dot is 5px, row line 2 indent 20px
 const popoverWidth = 236;
@@ -191,60 +191,61 @@ export function NextArtifactsTab(props: {
           />
         </View>
 
-        <View
-          testID="next-artifacts-filter-btn"
-          role="button"
-          accessibilityLabel={text("nextSortAndFilter")}
-          accessibilityState={{ expanded: filterOpen() }}
-          onPress={() => filterOpen.set(!filterOpen())}
-          hoverStyle={{ backgroundColor: c().selected }}
-          focusVisibleStyle={focusRing(c())}
-          style={{
-            width: control.md,
-            height: control.md,
+        <NextPopover
+          open={filterOpen()}
+          onOpenChange={filterOpen.set}
+          align="end"
+          popupStyle={{
+            width: popoverWidth,
             borderRadius: radius.lg,
-            backgroundColor:
-              filterOpen() || hasAdvancedFilter() ? c().selected : c().canvas,
-            boxShadow: [...shadowSet().btn],
-            alignItems: "center",
-            justifyContent: "center",
-            position: "relative",
-            flexShrink: 0,
-            cursor: "pointer",
+            padding: space[12],
+            gap: space[12],
           }}
-        >
-          <KubaiIcon name="funnel" sm />
-          <If when={hasAdvancedFilter()}>
+          trigger={
             <View
-              testID="next-artifacts-filter-dot"
+              testID="next-artifacts-filter-btn"
+              role="button"
+              accessibilityLabel={text("nextSortAndFilter")}
+              accessibilityState={{ expanded: filterOpen() }}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c())}
               style={{
-                position: "absolute",
-                top: space[4],
-                right: space[4],
-                width: filterDotSize,
-                height: filterDotSize,
-                borderRadius: radius.pill,
-                backgroundColor: c().blue,
+                width: control.md,
+                height: control.md,
+                borderRadius: radius.lg,
+                backgroundColor:
+                  filterOpen() || hasAdvancedFilter()
+                    ? c().selected
+                    : c().canvas,
+                boxShadow: [...shadowSet().btn],
+                alignItems: "center",
+                justifyContent: "center",
+                position: "relative",
+                flexShrink: 0,
+                cursor: "pointer",
               }}
-            />
-          </If>
-        </View>
-
-        <If when={filterOpen()}>
+            >
+              <KubaiIcon name="funnel" sm />
+              <If when={hasAdvancedFilter()}>
+                <View
+                  testID="next-artifacts-filter-dot"
+                  style={{
+                    position: "absolute",
+                    top: space[4],
+                    right: space[4],
+                    width: filterDotSize,
+                    height: filterDotSize,
+                    borderRadius: radius.pill,
+                    backgroundColor: c().blue,
+                  }}
+                />
+              </If>
+            </View>
+          }
+        >
           <View
             testID="next-artifacts-filter-popover"
-            style={{
-              position: "absolute",
-              right: space[2],
-              top: control.md + space[4],
-              width: popoverWidth,
-              zIndex: layer.modal,
-              backgroundColor: c().canvas,
-              borderRadius: radius.lg,
-              boxShadow: [...shadowSet().float],
-              padding: space[12],
-              gap: space[12],
-            }}
+            style={{ gap: space[12] }}
           >
             <View style={{ gap: space[4] }}>
               <NextText variant="caption" tone="muted" weight={weight.strong}>
@@ -369,7 +370,7 @@ export function NextArtifactsTab(props: {
               </View>
             </View>
           </View>
-        </If>
+        </NextPopover>
       </View>
 
       <If when={hasAdvancedFilter()}>

@@ -25,7 +25,7 @@ test("NextWorkspace fixes duplicate Captain card, supports Cmd+K quick switcher,
 
   // Dismiss host switcher via Escape
   await app.keyboard.press("escape");
-  expect(app.count("id:next-host-switcher-menu")).toBe(0);
+  await app.waitUntil(() => app.count("id:next-host-switcher-menu") === 0);
 
   // Reopen and switch to Remote Box
   await app.press("id:next-host-btn");

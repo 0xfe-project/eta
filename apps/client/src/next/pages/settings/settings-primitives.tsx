@@ -1,6 +1,6 @@
 import type { JSX, ViewStyle } from "nsh";
 import type { KubaiIconName } from "../../ui/kubai-icon";
-import { signal, View } from "nsh";
+import { View } from "nsh";
 import { Input } from "nsh/base";
 import {
   colors,
@@ -15,13 +15,12 @@ import {
 import {
   border,
   control,
-  layer,
   opacity,
   radius,
   space,
   weight,
 } from "../../../shared/tokens";
-import { KubaiIcon, NextText } from "../../ui";
+import { KubaiIcon, NextSelect, NextText } from "../../ui";
 
 // design-value: concept v73 .set-row min-height is 54px
 const setRowMinHeight = 54;
@@ -34,7 +33,6 @@ const toggleKnobOffsetOff = 2;
 // design-value: concept v73 .form-input is 32px, .form-textarea minHeight is 76px
 const formInputHeight = 32;
 const formTextareaMinHeight = 76;
-const selectMinWidth = 148;
 const pillPadX = 6;
 
 /**
@@ -503,128 +501,7 @@ export function SetSelect<T extends string>(props: {
   fullWidth?: boolean;
   testID?: string;
 }) {
-  const c = colors();
-  const el = () => nextElevation(c());
-  const open = signal(false);
-  const currentLabel = () =>
-    props.options.find((opt) => opt.value === props.value)?.label ??
-    props.value;
-
-  return (
-    <View
-      style={{
-        position: "relative",
-        ...(props.fullWidth ? { width: "100%" } : { minWidth: selectMinWidth }),
-      }}
-    >
-      <View
-        testID={props.testID}
-        role="button"
-        accessibilityLabel={props.label}
-        accessibilityState={{ expanded: open(), disabled: props.disabled }}
-        onPress={() => {
-          if (!props.disabled) open.set(!open());
-        }}
-        hoverStyle={
-          props.disabled ? undefined : { backgroundColor: el().cardHover }
-        }
-        focusVisibleStyle={focusRing(c())}
-        style={{
-          ...row,
-          justifyContent: "space-between",
-          gap: space[8],
-          height: control.md,
-          paddingHorizontal: space[12],
-          borderRadius: radius.md,
-          ...el().cardStyle,
-          opacity: props.disabled ? opacity.disabled : 1,
-          cursor: props.disabled ? "default" : "pointer",
-        }}
-      >
-        <NextText variant="small" lines={1} style={{ flex: 1, minWidth: 0 }}>
-          {currentLabel()}
-        </NextText>
-        <KubaiIcon name="down" sm />
-      </View>
-
-      <If when={open()}>
-        <View
-          style={{
-            marginTop: space[4],
-            ...el().popoverStyle,
-            borderRadius: radius.md,
-            borderWidth: border.hair,
-            borderColor: el().isDark ? el().popoverBorder : c().border,
-            padding: space[4],
-            gap: space[2],
-            zIndex: layer.sticky,
-          }}
-        >
-          <Each of={[...props.options]} key={(item) => item.value}>
-            {(opt) => (
-              <View
-                role="button"
-                accessibilityLabel={opt().label}
-                accessibilityState={{
-                  selected: opt().value === props.value,
-                  disabled: opt().disabled,
-                }}
-                onPress={() => {
-                  if (opt().disabled) return;
-                  props.onChange(opt().value);
-                  open.set(false);
-                }}
-                hoverStyle={
-                  opt().disabled
-                    ? undefined
-                    : { backgroundColor: el().cardHover }
-                }
-                style={{
-                  ...row,
-                  justifyContent: "space-between",
-                  gap: space[8],
-                  paddingVertical: space[4],
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.sm,
-                  backgroundColor:
-                    opt().value === props.value
-                      ? el().cardActive
-                      : "transparent",
-                  opacity: opt().disabled ? opacity.disabled : 1,
-                  cursor: opt().disabled ? "default" : "pointer",
-                }}
-              >
-                <View style={{ ...row, gap: space[4], flex: 1, minWidth: 0 }}>
-                  <NextText
-                    variant="small"
-                    weight={
-                      opt().value === props.value
-                        ? weight.strong
-                        : weight.regular
-                    }
-                    lines={1}
-                    style={{ flexShrink: 1, minWidth: 0 }}
-                  >
-                    {opt().label}
-                  </NextText>
-                  <If when={opt().badge}>
-                    {(badge) => (
-                      <NextText variant="small" tone="muted" lines={1}>
-                        {badge()}
-                      </NextText>
-                    )}
-                  </If>
-                </View>
-                <If when={opt().value === props.value}>
-                  <KubaiIcon name="check" sm />
-                </If>
-              </View>
-            )}
-          </Each>
-        </View>
-      </If>
-    </View>
-  );
+  return <NextSelect {...props} />;
 }
 
 /**

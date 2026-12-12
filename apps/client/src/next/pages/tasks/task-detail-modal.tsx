@@ -44,6 +44,7 @@ import {
   KubaiIcon,
   Modal,
   NextMarkdown,
+  NextPopover,
   NextScroll,
   NextText,
   TaskGlyph,
@@ -54,6 +55,7 @@ const modalWidth = 560;
 const liveDotSize = 6;
 const descriptionMinHeight = 88;
 const pickerListMaxHeight = 144;
+const depPickerWidth = 280;
 // design-value: concept v73 form input font size 13px
 const inputFontSize = 13;
 
@@ -570,30 +572,80 @@ export function NextTaskDetailModal(props: {
                       <NextText variant="caption" tone="muted">
                         {text("nextStatus")}
                       </NextText>
-                      <View
-                        testID="next-modal-status-btn"
-                        role="button"
-                        onPress={() => statusOpen.set(!statusOpen())}
-                        style={{
-                          ...row,
-                          gap: space[4],
-                          alignSelf: "flex-start",
-                          height: control.sm,
-                          paddingHorizontal: space[8],
-                          borderRadius: radius.md,
-                          backgroundColor: c().canvas,
-                          boxShadow: [...shadowSet().btn],
-                          cursor: "pointer",
-                        }}
+                      <NextPopover
+                        open={statusOpen()}
+                        onOpenChange={statusOpen.set}
+                        popupStyle={{ padding: space[4] }}
+                        trigger={
+                          <View
+                            testID="next-modal-status-btn"
+                            role="button"
+                            accessibilityLabel={taskStatusLabel(item().status)}
+                            accessibilityState={{ expanded: statusOpen() }}
+                            style={{
+                              ...row,
+                              gap: space[4],
+                              alignSelf: "flex-start",
+                              height: control.sm,
+                              paddingHorizontal: space[8],
+                              borderRadius: radius.md,
+                              backgroundColor: c().canvas,
+                              boxShadow: [...shadowSet().btn],
+                              cursor: "pointer",
+                            }}
+                          >
+                            <TaskGlyph status={item().status} />
+                            <NextText variant="caption" weight={weight.medium}>
+                              {taskStatusLabel(item().status)}
+                            </NextText>
+                            <NextText variant="caption" tone="faint">
+                              ▾
+                            </NextText>
+                          </View>
+                        }
                       >
-                        <TaskGlyph status={item().status} />
-                        <NextText variant="caption" weight={weight.medium}>
-                          {taskStatusLabel(item().status)}
-                        </NextText>
-                        <NextText variant="caption" tone="faint">
-                          ▾
-                        </NextText>
-                      </View>
+                        <View style={{ gap: space[2] }}>
+                          <Each of={ALL_TASK_STATUSES}>
+                            {(st) => (
+                              <View
+                                testID={`next-modal-status-${st()}`}
+                                role="button"
+                                onPress={() => void updateStatus(st())}
+                                hoverStyle={{
+                                  backgroundColor: c().selectedSoft,
+                                }}
+                                style={{
+                                  ...row,
+                                  justifyContent: "space-between",
+                                  gap: space[8],
+                                  paddingVertical: space[4],
+                                  paddingHorizontal: space[8],
+                                  borderRadius: radius.sm,
+                                  backgroundColor:
+                                    item().status === st()
+                                      ? c().selected
+                                      : "transparent",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <NextText
+                                  variant="caption"
+                                  weight={
+                                    item().status === st()
+                                      ? weight.strong
+                                      : weight.regular
+                                  }
+                                >
+                                  {taskStatusLabel(st())}
+                                </NextText>
+                                <If when={item().status === st()}>
+                                  <KubaiIcon name="check" sm />
+                                </If>
+                              </View>
+                            )}
+                          </Each>
+                        </View>
+                      </NextPopover>
                     </View>
 
                     <View style={{ flex: 1, gap: space[4] }}>
@@ -616,38 +668,6 @@ export function NextTaskDetailModal(props: {
                       </View>
                     </View>
                   </View>
-
-                  <If when={statusOpen()}>
-                    <View style={{ ...row, flexWrap: "wrap", gap: space[4] }}>
-                      <Each of={ALL_TASK_STATUSES}>
-                        {(st) => (
-                          <View
-                            testID={`next-modal-status-${st()}`}
-                            role="button"
-                            onPress={() => void updateStatus(st())}
-                            style={{
-                              paddingVertical: space[2],
-                              paddingHorizontal: space[8],
-                              borderRadius: radius.sm,
-                              backgroundColor:
-                                item().status === st()
-                                  ? c().canvas
-                                  : "transparent",
-                              boxShadow:
-                                item().status === st()
-                                  ? [...shadowSet().btn]
-                                  : [],
-                              cursor: "pointer",
-                            }}
-                          >
-                            <NextText variant="caption">
-                              {taskStatusLabel(st())}
-                            </NextText>
-                          </View>
-                        )}
-                      </Each>
-                    </View>
-                  </If>
 
                   {/* Row 2: Run state & Usage */}
                   <View style={{ ...row, gap: space[20] }}>
@@ -958,70 +978,72 @@ export function NextTaskDetailModal(props: {
                     >
                       {text("nextDependencies")}
                     </NextText>
-                    <View
-                      testID="next-modal-add-dep-btn"
-                      role="button"
-                      onPress={() => depPickerOpen.set(!depPickerOpen())}
-                      hoverStyle={{ backgroundColor: c().selectedSoft }}
-                      style={{
-                        ...row,
-                        gap: space[4],
-                        paddingVertical: space[2],
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.sm,
-                        cursor: "pointer",
-                      }}
+                    <NextPopover
+                      open={depPickerOpen()}
+                      onOpenChange={depPickerOpen.set}
+                      align="end"
+                      popupStyle={{ padding: space[4], width: depPickerWidth }}
+                      trigger={
+                        <View
+                          testID="next-modal-add-dep-btn"
+                          role="button"
+                          accessibilityLabel={text("nextAddDependency")}
+                          accessibilityState={{ expanded: depPickerOpen() }}
+                          hoverStyle={{ backgroundColor: c().selectedSoft }}
+                          style={{
+                            ...row,
+                            gap: space[4],
+                            paddingVertical: space[2],
+                            paddingHorizontal: space[8],
+                            borderRadius: radius.sm,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <KubaiIcon name="plus" sm />
+                          <NextText variant="caption" tone="mutedInk">
+                            {text("nextAddDependency")}
+                          </NextText>
+                        </View>
+                      }
                     >
-                      <KubaiIcon name="plus" sm />
-                      <NextText variant="caption" tone="mutedInk">
-                        {text("nextAddDependency")}
-                      </NextText>
-                    </View>
-                  </View>
-
-                  <If when={depPickerOpen()}>
-                    <NextScroll
-                      testID="next-modal-dep-picker"
-                      scrollbar={false}
-                      style={{
-                        ...nextElevation(c()).surfaceStyle,
-                        borderRadius: radius.md,
-                        padding: space[4],
-                        maxHeight: pickerListMaxHeight,
-                      }}
-                      contentStyle={{ gap: space[2] }}
-                    >
-                      <Each of={eligibleDeps()} key={(t) => t.id}>
-                        {(t) => (
-                          <View
-                            role="button"
-                            onPress={() => void addDependency(t().id)}
-                            hoverStyle={{ backgroundColor: c().selectedSoft }}
-                            style={{
-                              ...row,
-                              gap: space[8],
-                              paddingVertical: space[4],
-                              paddingHorizontal: space[8],
-                              borderRadius: radius.sm,
-                              cursor: "pointer",
-                            }}
-                          >
-                            <TaskGlyph status={t().status} />
-                            <NextText variant="caption" tone="muted" mono>
-                              {`#${t().number}`}
-                            </NextText>
-                            <NextText
-                              variant="caption"
-                              lines={1}
-                              style={{ flex: 1 }}
+                      <NextScroll
+                        testID="next-modal-dep-picker"
+                        scrollbar={false}
+                        style={{ maxHeight: pickerListMaxHeight }}
+                        contentStyle={{ gap: space[2] }}
+                      >
+                        <Each of={eligibleDeps()} key={(t) => t.id}>
+                          {(t) => (
+                            <View
+                              role="button"
+                              onPress={() => void addDependency(t().id)}
+                              hoverStyle={{ backgroundColor: c().selectedSoft }}
+                              style={{
+                                ...row,
+                                gap: space[8],
+                                paddingVertical: space[4],
+                                paddingHorizontal: space[8],
+                                borderRadius: radius.sm,
+                                cursor: "pointer",
+                              }}
                             >
-                              {t().title}
-                            </NextText>
-                          </View>
-                        )}
-                      </Each>
-                    </NextScroll>
-                  </If>
+                              <TaskGlyph status={t().status} />
+                              <NextText variant="caption" tone="muted" mono>
+                                {`#${t().number}`}
+                              </NextText>
+                              <NextText
+                                variant="caption"
+                                lines={1}
+                                style={{ flex: 1 }}
+                              >
+                                {t().title}
+                              </NextText>
+                            </View>
+                          )}
+                        </Each>
+                      </NextScroll>
+                    </NextPopover>
+                  </View>
 
                   <If
                     when={

@@ -1,0 +1,196 @@
+import { signal, View } from "nsh";
+import { colors, focusRing, nextElevation, row } from "../../shared/theme";
+import { control, opacity, radius, space, weight } from "../../shared/tokens";
+import { KubaiIcon } from "./kubai-icon";
+import { NextPopover } from "./popover";
+import { NextScroll } from "./scroll";
+import { NextText } from "./text";
+
+const defaultSelectMinWidth = 148;
+const defaultSelectMaxHeight = 260;
+
+export interface NextSelectOption<T extends string = string> {
+  value: T;
+  label: string;
+  badge?: string;
+  disabled?: boolean;
+}
+
+/**
+ * Floating select control built on `NextPopover` (`nsh/base` `Popover`).
+ * Renders its option list in a portaled, scrollable popup so opening it never
+ * shifts surrounding layout or gets clipped by parent scroll/overflow containers.
+ */
+export function NextSelect<T extends string>(props: {
+  label: string;
+  value: T;
+  options: readonly NextSelectOption<T>[];
+  onChange: (value: T) => void;
+  placeholder?: string;
+  disabled?: boolean;
+  fullWidth?: boolean;
+  minWidth?: number;
+  maxHeight?: number;
+  align?: "start" | "center" | "end";
+  placement?: "top" | "bottom" | "left" | "right";
+  testID?: string;
+  popupTestID?: string;
+}) {
+  const c = colors();
+  const el = () => nextElevation(c());
+  const open = signal(false);
+  const triggerWidth = signal<number | undefined>(undefined);
+  const availableHeight = signal<number | undefined>(undefined);
+
+  const selectedOption = () =>
+    props.options.find((opt) => opt.value === props.value);
+  const currentLabel = () =>
+    selectedOption()?.label ?? (props.value || props.placeholder || "");
+  const isPlaceholder = () => !selectedOption() && !props.value;
+
+  const listMaxHeight = () => {
+    const cap = props.maxHeight ?? defaultSelectMaxHeight;
+    const avail = availableHeight();
+    if (!avail || avail <= 0) return cap;
+    return Math.min(cap, Math.max(control.touch, avail - space[8]));
+  };
+
+  const trigger = (
+    <View
+      testID={props.testID}
+      role="button"
+      accessibilityLabel={props.label}
+      accessibilityState={{
+        expanded: !props.disabled && open(),
+        disabled: props.disabled,
+      }}
+      onLayout={({ bounds }) => {
+        if (bounds.size.width > 0) triggerWidth.set(bounds.size.width);
+      }}
+      hoverStyle={
+        props.disabled ? undefined : { backgroundColor: el().cardHover }
+      }
+      focusVisibleStyle={focusRing(c())}
+      style={{
+        ...row,
+        justifyContent: "space-between",
+        gap: space[8],
+        height: control.md,
+        paddingHorizontal: space[12],
+        borderRadius: radius.md,
+        ...(props.fullWidth
+          ? { width: "100%" }
+          : { minWidth: props.minWidth ?? defaultSelectMinWidth }),
+        ...el().cardStyle,
+        opacity: props.disabled ? opacity.disabled : 1,
+        cursor: props.disabled ? "default" : "pointer",
+      }}
+    >
+      <NextText
+        variant="small"
+        tone={isPlaceholder() ? "muted" : undefined}
+        lines={1}
+        style={{ flex: 1, minWidth: 0 }}
+      >
+        {currentLabel()}
+      </NextText>
+      <KubaiIcon
+        name="down"
+        sm
+        rotateDeg={!props.disabled && open() ? 180 : 0}
+      />
+    </View>
+  );
+
+  return (
+    <NextPopover
+      open={!props.disabled && open()}
+      placement={props.placement ?? "bottom"}
+      align={props.align ?? "start"}
+      onOpenChange={(next) => {
+        if (props.disabled && next) return;
+        open.set(next);
+      }}
+      onPosition={(event) => {
+        availableHeight.set(event.available.height);
+      }}
+      popupStyle={{
+        padding: space[4],
+        ...(props.fullWidth && triggerWidth()
+          ? { width: triggerWidth() }
+          : {
+              minWidth:
+                triggerWidth() ?? props.minWidth ?? defaultSelectMinWidth,
+            }),
+      }}
+      trigger={trigger}
+    >
+      <NextScroll
+        testID={props.popupTestID}
+        role="listbox"
+        accessibilityLabel={props.label}
+        style={{ maxHeight: listMaxHeight() }}
+        contentStyle={{ gap: space[2] }}
+      >
+        <Each of={[...props.options]} key={(item) => item.value}>
+          {(opt) => {
+            const selected = () => opt().value === props.value;
+            return (
+              <View
+                role="option"
+                accessibilityLabel={opt().label}
+                accessibilityState={{
+                  selected: selected(),
+                  disabled: opt().disabled,
+                }}
+                onPress={() => {
+                  if (opt().disabled) return;
+                  props.onChange(opt().value);
+                  open.set(false);
+                }}
+                hoverStyle={
+                  opt().disabled
+                    ? undefined
+                    : { backgroundColor: el().cardHover }
+                }
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  justifyContent: "space-between",
+                  gap: space[8],
+                  paddingVertical: space[4],
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.sm,
+                  backgroundColor: selected() ? el().cardActive : "transparent",
+                  opacity: opt().disabled ? opacity.disabled : 1,
+                  cursor: opt().disabled ? "default" : "pointer",
+                }}
+              >
+                <View style={{ ...row, gap: space[4], flex: 1, minWidth: 0 }}>
+                  <NextText
+                    variant="small"
+                    weight={selected() ? weight.strong : weight.regular}
+                    lines={1}
+                    style={{ flexShrink: 1, minWidth: 0 }}
+                  >
+                    {opt().label}
+                  </NextText>
+                  <If when={opt().badge}>
+                    {(badge) => (
+                      <NextText variant="small" tone="muted" lines={1}>
+                        {badge()}
+                      </NextText>
+                    )}
+                  </If>
+                </View>
+                <If when={selected()}>
+                  <KubaiIcon name="check" sm />
+                </If>
+              </View>
+            );
+          }}
+        </Each>
+      </NextScroll>
+    </NextPopover>
+  );
+}
