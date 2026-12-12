@@ -1,6 +1,7 @@
 import type {
   AgentResults,
   AgentRuntime,
+  AgentRuntimeInfo,
   AgentView,
   LlmModel,
   MachineView,
@@ -9,22 +10,39 @@ import type {
   ThinkingLevel,
 } from "@eta/client-contracts";
 import {
-  AGENT_RUNTIMES,
   agentThinking,
   isExternalRuntime,
   keptLevel,
 } from "@eta/client-contracts";
-import { signal, View } from "nsh";
+import { cleanup, effect, signal, View } from "nsh";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { problemText } from "../../../services/problem-text";
 import {
+  askRuntimes,
+  externalModelPickerState,
+  externalRuntimeInfo,
+  LOGIN_COMMANDS,
+  preferredMachineId,
+  reasonText,
+  runtimeLabelFor,
+  runtimeListFor,
+  runtimeReasonOf,
+} from "../../../shared/agent-runtimes";
+import {
   acpMachines,
   buildAgentPatch,
 } from "../../../shared/settings-builders";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
-import { border, radius, space, weight } from "../../../shared/tokens";
+import {
+  border,
+  control,
+  opacity,
+  radius,
+  space,
+  weight,
+} from "../../../shared/tokens";
 import {
   Modal,
   NextEmptyState,
@@ -33,6 +51,7 @@ import {
   SegControl,
   WinkfoldAvatar,
 } from "../../ui";
+import { NextSpinner } from "../chat/process-step";
 import {
   SetButton,
   SetFormField,
@@ -99,6 +118,53 @@ export function AgentsSection() {
   const busy = signal(false);
   const error = signal("");
   const listError = signal("");
+  const installed = signal<AgentRuntimeInfo[] | null | undefined>(undefined);
+  const probing = signal(false);
+  const probeError = signal<string | undefined>(undefined);
+
+  effect(() => {
+    if (!modalOpen()) return;
+    const machine = machineId() || null;
+    if (!host.can("agents.runtimes")) {
+      installed.set([]);
+      return;
+    }
+    let current = true;
+    installed.set(undefined);
+    probeError.set(undefined);
+    cleanup(() => {
+      current = false;
+    });
+    void askRuntimes(host, machine).then(
+      (runtimes) => {
+        if (current) installed.set(runtimes);
+      },
+      (cause) => {
+        if (current) {
+          installed.set(null);
+          probeError.set(problemText(cause));
+        }
+      },
+    );
+  });
+
+  async function reprobe() {
+    if (probing()) return;
+    const machine = machineId() || null;
+    probing.set(true);
+    probeError.set(undefined);
+    try {
+      const runtimes = await askRuntimes(host, machine, true);
+      if ((machineId() || null) === machine) installed.set(runtimes);
+    } catch (cause) {
+      if ((machineId() || null) === machine) {
+        installed.set(null);
+        probeError.set(problemText(cause));
+      }
+    } finally {
+      probing.set(false);
+    }
+  }
 
   const editingAgent = (): AgentView | undefined =>
     editingId() ? host.agent(editingId()!) : undefined;
@@ -120,11 +186,52 @@ export function AgentsSection() {
     return [pending, ...base.filter((s) => s !== pending)].slice(0, 8);
   };
 
-  const thinkingSpec = () => agentThinking(runtime(), model(), {});
+  const external = () => externalRuntimeInfo(installed(), runtime());
+  const modelPickerState = () =>
+    externalModelPickerState(installed(), probing(), runtime());
+  const runtimeOptions = () =>
+    runtimeListFor(installed(), runtime()).map((rt) => {
+      const reason = runtimeReasonOf(rt, installed());
+      return {
+        value: rt,
+        label: runtimeLabelFor(rt, installed(), uiText("etaBuiltIn")),
+        badge: reason ? uiText(reasonText[reason]) : undefined,
+        disabled: !!reason && runtime() !== rt,
+      };
+    });
+  const runtimeHint = () => {
+    if (!isExternalRuntime(runtime())) return undefined;
+    if (installed() === null) {
+      return probeError() || uiText("runtimeUnreachable");
+    }
+    const info = external();
+    if (!info) return undefined;
+    if (info.status === "unauthenticated") {
+      const command = LOGIN_COMMANDS[info.id];
+      if (command) {
+        return uiText("runtimeSignInHint", {
+          runtime: info.label,
+          command,
+        });
+      }
+    }
+    if (info.status === "missing") {
+      return uiText("runtimeMissingHint", { runtime: info.label });
+    }
+    if (info.status === "error") {
+      return uiText("runtimeErrorHint", { runtime: info.label });
+    }
+    return undefined;
+  };
+
+  const thinkingSpec = () =>
+    agentThinking(runtime(), model(), { runtimes: installed() });
 
   function openModal(ag?: AgentView) {
     tab.set("basic");
     error.set("");
+    probeError.set(undefined);
+    probing.set(false);
     avatarPending.set(undefined);
     if (ag) {
       editingId.set(ag.id);
@@ -140,7 +247,7 @@ export function AgentsSection() {
       editingId.set(undefined);
       name.set("");
       runtime.set("eta");
-      machineId.set(machines()[0]?.id ?? "");
+      machineId.set(preferredMachineId(machines()) ?? "");
       model.set("");
       thinkingLevel.set(null);
       persona.set("");
@@ -434,6 +541,7 @@ export function AgentsSection() {
                   style={{ flex: 1 }}
                 >
                   <SetSelect
+                    testID="next-agent-machine-select"
                     label={lang() === "zh" ? "运行机器" : "Machine"}
                     value={machineId()}
                     fullWidth
@@ -460,28 +568,40 @@ export function AgentsSection() {
               >
                 <SetFormField
                   label={lang() === "zh" ? "运行时" : "Runtime"}
+                  hint={runtimeHint()}
+                  trailing={
+                    <SetButton
+                      testID="next-agent-runtimes-refresh"
+                      label={lang() === "zh" ? "刷新" : "Refresh"}
+                      tone="quiet"
+                      icon="refresh"
+                      disabled={probing()}
+                      onPress={() => void reprobe()}
+                    />
+                  }
                   style={{ flex: 1 }}
                 >
                   <SetSelect
+                    testID="next-agent-runtime-select"
                     label={lang() === "zh" ? "运行时" : "Runtime"}
                     value={runtime()}
                     fullWidth
-                    options={AGENT_RUNTIMES.map((rt) => ({
-                      value: rt,
-                      label: rt === "eta" ? uiText("etaBuiltIn") : rt,
-                    }))}
+                    options={runtimeOptions()}
                     onChange={(v) => {
                       const next = v as AgentRuntime;
+                      if (next === runtime()) return;
                       runtime.set(next);
+                      model.set("");
                       if (isExternalRuntime(next)) {
                         persona.set("");
-                        if (!machineId() && machines().length > 0) {
-                          machineId.set(machines()[0]!.id);
+                        if (!machineId()) {
+                          const preferred = preferredMachineId(machines());
+                          if (preferred) machineId.set(preferred);
                         }
                       }
                       thinkingLevel.set(
                         keptLevel(
-                          agentThinking(next, model(), {}),
+                          agentThinking(next, "", { runtimes: installed() }),
                           thinkingLevel(),
                         ),
                       );
@@ -490,52 +610,165 @@ export function AgentsSection() {
                 </SetFormField>
                 <SetFormField
                   label={lang() === "zh" ? "默认模型" : "Default Model"}
+                  error={
+                    isExternalRuntime(runtime()) &&
+                    modelPickerState() === "error"
+                      ? probeError() || uiText("runtimeModelsLoadFailed")
+                      : undefined
+                  }
+                  trailing={
+                    <If
+                      when={
+                        isExternalRuntime(runtime()) &&
+                        modelPickerState() === "error"
+                      }
+                    >
+                      <SetButton
+                        testID="next-agent-model-retry"
+                        label={uiText("runtimeRetry")}
+                        tone="quiet"
+                        disabled={probing()}
+                        onPress={() => void reprobe()}
+                      />
+                    </If>
+                  }
                   style={{ flex: 1 }}
                 >
                   <If
-                    when={runtime() === "eta" && configuredModels().length > 0}
+                    when={runtime() === "eta"}
                     else={
-                      <SetInput
-                        testID="next-agent-model-input"
+                      <If
+                        when={modelPickerState() === "loading"}
+                        else={
+                          <If
+                            when={modelPickerState() === "select"}
+                            else={
+                              <SetInput
+                                testID="next-agent-model-input"
+                                label={
+                                  lang() === "zh" ? "默认模型" : "Default Model"
+                                }
+                                value={model()}
+                                placeholder={uiText("runtimeDefault")}
+                                mono
+                                onChange={(v) => {
+                                  model.set(v);
+                                  thinkingLevel.set(
+                                    keptLevel(
+                                      agentThinking(runtime(), v, {
+                                        runtimes: installed(),
+                                      }),
+                                      thinkingLevel(),
+                                    ),
+                                  );
+                                }}
+                              />
+                            }
+                          >
+                            <SetSelect
+                              testID="next-agent-model-select"
+                              label={
+                                lang() === "zh" ? "默认模型" : "Default Model"
+                              }
+                              value={model()}
+                              fullWidth
+                              options={(() => {
+                                const extModels = external()?.models ?? [];
+                                const known = extModels.some(
+                                  (m) => `${runtime()}:${m.id}` === model(),
+                                );
+                                return [
+                                  {
+                                    value: "",
+                                    label: uiText("runtimeDefault"),
+                                  },
+                                  ...extModels.map((m) => ({
+                                    value: `${runtime()}:${m.id}`,
+                                    label: m.name || m.id,
+                                  })),
+                                  ...(model() && !known
+                                    ? [{ value: model(), label: model() }]
+                                    : []),
+                                ];
+                              })()}
+                              onChange={(v) => {
+                                model.set(v);
+                                thinkingLevel.set(
+                                  keptLevel(thinkingSpec(), thinkingLevel()),
+                                );
+                              }}
+                            />
+                          </If>
+                        }
+                      >
+                        <View
+                          testID="next-agent-model-loading"
+                          accessibilityLabel={uiText("loadingModels")}
+                          accessibilityState={{ disabled: true, busy: true }}
+                          style={{
+                            ...row,
+                            gap: space[8],
+                            height: control.md,
+                            paddingHorizontal: space[12],
+                            borderRadius: radius.md,
+                            width: "100%",
+                            ...nextElevation(c()).cardStyle,
+                            opacity: opacity.disabled,
+                          }}
+                        >
+                          <NextSpinner />
+                          <NextText variant="small" tone="muted" lines={1}>
+                            {uiText("loadingModels")}
+                          </NextText>
+                        </View>
+                      </If>
+                    }
+                  >
+                    <If
+                      when={configuredModels().length > 0}
+                      else={
+                        <SetInput
+                          testID="next-agent-model-input"
+                          label={lang() === "zh" ? "默认模型" : "Default Model"}
+                          value={model()}
+                          placeholder="gemini-4-neon"
+                          mono
+                          onChange={(v) => {
+                            model.set(v);
+                            thinkingLevel.set(
+                              keptLevel(
+                                agentThinking(runtime(), v, {}),
+                                thinkingLevel(),
+                              ),
+                            );
+                          }}
+                        />
+                      }
+                    >
+                      <SetSelect
+                        testID="next-agent-model-select"
                         label={lang() === "zh" ? "默认模型" : "Default Model"}
                         value={model()}
-                        placeholder="gemini-4-neon"
-                        mono
+                        fullWidth
+                        options={[
+                          { value: "", label: uiText("modelDefault") },
+                          ...configuredModels().map((m) => ({
+                            value: m.id,
+                            label: m.label,
+                          })),
+                          ...(model() &&
+                          !configuredModels().some((m) => m.id === model())
+                            ? [{ value: model(), label: model() }]
+                            : []),
+                        ]}
                         onChange={(v) => {
                           model.set(v);
                           thinkingLevel.set(
-                            keptLevel(
-                              agentThinking(runtime(), v, {}),
-                              thinkingLevel(),
-                            ),
+                            keptLevel(thinkingSpec(), thinkingLevel()),
                           );
                         }}
                       />
-                    }
-                  >
-                    <SetSelect
-                      testID="next-agent-model-select"
-                      label={lang() === "zh" ? "默认模型" : "Default Model"}
-                      value={model()}
-                      fullWidth
-                      options={[
-                        { value: "", label: uiText("modelDefault") },
-                        ...configuredModels().map((m) => ({
-                          value: m.id,
-                          label: m.label,
-                        })),
-                        ...(model() &&
-                        !configuredModels().some((m) => m.id === model())
-                          ? [{ value: model(), label: model() }]
-                          : []),
-                      ]}
-                      onChange={(v) => {
-                        model.set(v);
-                        thinkingLevel.set(
-                          keptLevel(thinkingSpec(), thinkingLevel()),
-                        );
-                      }}
-                    />
+                    </If>
                   </If>
                 </SetFormField>
               </View>

@@ -377,6 +377,8 @@ export const settingsMessages = {
     "在「外部智能体」里编辑",
   ],
   runtimeDefault: ["Runtime default", "运行时默认模型"],
+  loadingModels: ["Loading models…", "正在加载模型…"],
+  runtimeModelsLoadFailed: ["Failed to load models.", "加载模型失败。"],
   signIn: ["Sign in", "登录"],
   signInToOnThenChoose: [
     "Sign in to {{label}} on {{machineName}}, then choose Test.",
