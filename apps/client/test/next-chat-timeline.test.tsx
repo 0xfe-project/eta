@@ -20,12 +20,13 @@ test("NextChatPage filters hidden system/held messages and renders visible syste
   // No fallback "Agent" sender label from rendering system rows in AgentMessageRow
   expect(app.shows("text:Agent")).toBe(false);
 
-  // Hidden captain outcome, task_draft_decided, and held/queued rows are suppressed
+  // Hidden captain outcome and task_draft_decided rows are suppressed; held user message shows in NextHeldMessages
   expect(app.shows("text:HIDDEN_CAPTAIN_OUTCOME_CONTEXT")).toBe(false);
   expect(app.shows("text:HIDDEN_TASK_DRAFT_DECIDED_SHOULD_NOT_SHOW")).toBe(
     false,
   );
-  expect(app.shows("text:HELD_USER_MESSAGE_SHOULD_NOT_SHOW")).toBe(false);
+  expect(app.shows("id:next-held-messages")).toBe(true);
+  expect(app.shows("text:HELD_USER_MESSAGE_SHOULD_NOT_SHOW")).toBe(true);
   expect(app.shows("text:HELD_AGENT_REPLY_SHOULD_NOT_SHOW")).toBe(false);
 });
 

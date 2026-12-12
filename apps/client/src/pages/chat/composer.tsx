@@ -57,10 +57,10 @@ import {
 } from "./composer-draft";
 
 import { ComposerRecipients } from "./composer-recipients";
-import { attachmentsOf, HeldMessages } from "./held-messages";
+import { HeldMessages } from "./held-messages";
 import { activeReply } from "./member-status";
 
-import { deliveries, waitsForOf } from "./outbox";
+import { attachmentsOf, deliveries, waitsForOf } from "./outbox";
 
 interface ComposerProps {
   id: string;

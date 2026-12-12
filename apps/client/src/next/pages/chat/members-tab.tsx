@@ -382,7 +382,7 @@ function MemberInspectModal(props: {
   );
 }
 
-function InviteAgentsModal(props: {
+export function InviteAgentsModal(props: {
   conversationId: string;
   members: MemberView[];
   projectMachineId?: string;
