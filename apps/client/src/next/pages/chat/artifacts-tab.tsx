@@ -155,7 +155,10 @@ export function NextArtifactsTab(props: {
   }
 
   return (
-    <View testID="next-tab-artifacts" style={{ gap: space[8] }}>
+    <View
+      testID="next-tab-artifacts"
+      style={{ width: "100%", minWidth: 0, gap: space[8] }}
+    >
       <View
         style={{
           ...row,
