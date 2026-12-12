@@ -10,7 +10,7 @@ import type {
   TranscriptSection,
 } from "@eta/client-contracts";
 import { displaySpend, logBlocks } from "@eta/client-contracts";
-import { Image, signal, View } from "nsh";
+import { Canvas, signal, View } from "nsh";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { onlyOnMachineNote } from "../../../services/agent-machine";
 import { clock, followSession, useHost } from "../../../services/host";
@@ -59,8 +59,8 @@ const modalMaxListHeight = 280;
 const inspectModalWidth = 600;
 
 /**
- * Stable avatar wrapper: `<WinkfoldAvatar>` stays mounted at all times so async
- * `context` ring updates never unmount or blank out the avatar on macOS/Web.
+ * Stable avatar wrapper: both `<Canvas>` and `<WinkfoldAvatar>` stay mounted at all
+ * times so async `context` ring updates never unmount or blank out the avatar on macOS/Web.
  */
 function ContextRingAvatar(props: {
   seed: string;
@@ -68,16 +68,6 @@ function ContextRingAvatar(props: {
   working: boolean;
 }) {
   const c = colors();
-  const ringSrc = () => {
-    const pct = props.pct;
-    if (pct === null) return undefined;
-    const pal = c();
-    const circumference = 78.5;
-    const offset = circumference * (1 - pct / 100);
-    const stroke = props.working ? pal.blue : pal.muted;
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28"><circle cx="14" cy="14" r="12.5" fill="none" stroke="${pal.selected}" stroke-width="2"/><circle cx="14" cy="14" r="12.5" fill="none" stroke="${stroke}" stroke-width="2" stroke-dasharray="${circumference}" stroke-dashoffset="${offset.toFixed(1)}" transform="rotate(-90 14 14)"/></svg>`;
-    return `data:image/svg+xml,${encodeURIComponent(svg)}`;
-  };
 
   return (
     <View
@@ -90,23 +80,44 @@ function ContextRingAvatar(props: {
         flexShrink: 0,
       }}
     >
-      <If when={ringSrc()}>
-        {(src) => (
-          <Image
-            src={src()}
-            fadeDuration={0}
-            accessibilityElementsHidden
-            style={{
-              position: "absolute",
-              top: 0,
-              left: 0,
-              width: faceRingSize,
-              height: faceRingSize,
-              pointerEvents: "none",
-            }}
-          />
-        )}
-      </If>
+      <Canvas
+        accessibilityElementsHidden
+        style={{
+          position: "absolute",
+          top: 0,
+          left: 0,
+          width: faceRingSize,
+          height: faceRingSize,
+          pointerEvents: "none",
+        }}
+        draw={(cx) => {
+          const pct = props.pct;
+          if (pct === null) return;
+          const pal = c();
+          const centre = faceRingSize / 2;
+          const ringRadius = 12.5;
+          const top = -Math.PI / 2;
+          const turn = 2 * Math.PI;
+          cx.lineWidth = 2;
+          cx.lineCap = "round";
+          cx.strokeStyle = pal.selected;
+          cx.beginPath();
+          cx.arc(centre, centre, ringRadius, 0, turn);
+          cx.stroke();
+          if (pct > 0) {
+            cx.strokeStyle = props.working ? pal.blue : pal.muted;
+            cx.beginPath();
+            cx.arc(
+              centre,
+              centre,
+              ringRadius,
+              top,
+              top + (Math.min(100, Math.max(0, pct)) / 100) * turn,
+            );
+            cx.stroke();
+          }
+        }}
+      />
       <WinkfoldAvatar seed={props.seed} size={cardAvatarSize} />
     </View>
   );
@@ -763,7 +774,16 @@ function MemberCard(props: {
             pct={ctxPct()}
             working={working()}
           />
-          <View style={{ ...row, gap: space[4], flex: 1, minWidth: 0 }}>
+          <View
+            style={{
+              ...row,
+              flexWrap: rate() ? "wrap" : "nowrap",
+              columnGap: space[4],
+              rowGap: space[2],
+              flex: 1,
+              minWidth: 0,
+            }}
+          >
             <NextText
               variant="small"
               weight={weight.strong}
@@ -801,9 +821,27 @@ function MemberCard(props: {
                 {statusLabel()}
               </NextText>
             </View>
+            <If when={ctxPct() !== null}>
+              <NextText
+                variant="caption"
+                tone="faint"
+                mono
+                tabular
+                lines={1}
+                style={{ flexShrink: 0 }}
+              >
+                {`ctx ${ctxPct()}%`}
+              </NextText>
+            </If>
             <If when={rate()}>
               {(r) => (
-                <NextText variant="caption" tone="blue" mono>
+                <NextText
+                  variant="caption"
+                  tone="blue"
+                  mono
+                  lines={1}
+                  style={{ flexShrink: 1, minWidth: 0 }}
+                >
                   {r()}
                 </NextText>
               )}
@@ -925,8 +963,11 @@ function MemberCard(props: {
         </View>
       </View>
 
-      <If when={steps().length > 0 || ctxPct() !== null}>
-        <View style={{ gap: space[4] }}>
+      <If when={steps().length > 0}>
+        <View
+          testID={`next-member-steps-${props.member.agentId}`}
+          style={{ gap: space[4] }}
+        >
           <View
             style={{
               ...row,
@@ -934,56 +975,47 @@ function MemberCard(props: {
               gap: space[8],
             }}
           >
-            <If when={steps().length > 0}>
-              <View
-                role="button"
-                accessibilityState={{ expanded: stepsOpen() }}
-                onPress={() => stepsOpen.set(!stepsOpen())}
-                hoverStyle={{ backgroundColor: c().selected }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  paddingVertical: space[1],
-                  paddingHorizontal: space[4],
-                  borderRadius: radius.sm,
-                  ...nextElevation(c()).surfaceStyle,
-                  cursor: "pointer",
-                }}
-              >
-                <NextText variant="caption" tone="mutedInk" mono>
-                  {`${text("nextSteps")} ${stepsDone()}/${steps().length} ${stepsOpen() ? "▾" : "▸"}`}
-                </NextText>
-              </View>
-            </If>
-            <If when={ctxPct() !== null}>
-              <NextText variant="caption" tone="faint" mono tabular>
-                {`ctx ${ctxPct()}%`}
+            <View
+              role="button"
+              accessibilityState={{ expanded: stepsOpen() }}
+              onPress={() => stepsOpen.set(!stepsOpen())}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                paddingVertical: space[1],
+                paddingHorizontal: space[4],
+                borderRadius: radius.sm,
+                ...nextElevation(c()).surfaceStyle,
+                cursor: "pointer",
+              }}
+            >
+              <NextText variant="caption" tone="mutedInk" mono>
+                {`${text("nextSteps")} ${stepsDone()}/${steps().length} ${stepsOpen() ? "▾" : "▸"}`}
               </NextText>
-            </If>
+            </View>
           </View>
 
-          <If when={steps().length > 0}>
-            <View style={{ ...row, gap: space[2], height: stepTrackHeight }}>
-              <Each of={steps()} key={(s) => s.id}>
-                {(st) => (
-                  <View
-                    style={{
-                      flex: 1,
-                      height: stepTrackHeight,
-                      borderRadius: radius.none,
-                      backgroundColor:
-                        st().status === "completed"
-                          ? c().green
-                          : st().status === "in_progress"
-                            ? c().blue
-                            : c().selected,
-                    }}
-                  />
-                )}
-              </Each>
-            </View>
-          </If>
+          <View style={{ ...row, gap: space[2], height: stepTrackHeight }}>
+            <Each of={steps()} key={(s) => s.id}>
+              {(st) => (
+                <View
+                  style={{
+                    flex: 1,
+                    height: stepTrackHeight,
+                    borderRadius: radius.none,
+                    backgroundColor:
+                      st().status === "completed"
+                        ? c().green
+                        : st().status === "in_progress"
+                          ? c().blue
+                          : c().selected,
+                  }}
+                />
+              )}
+            </Each>
+          </View>
 
-          <If when={stepsOpen() && steps().length > 0}>
+          <If when={stepsOpen()}>
             <View
               style={{
                 gap: space[4],
@@ -1112,6 +1144,7 @@ function MemberCard(props: {
  * - Dedicated Captain card (status + last reply only)
  */
 export function NextMembersTab(props: {
+  hidden?: boolean;
   conversationId: string;
   conversationName: string;
   isGroup: boolean;
@@ -1155,7 +1188,15 @@ export function NextMembersTab(props: {
     );
 
   return (
-    <View testID="next-tab-members" style={{ gap: space[8] }}>
+    <View
+      testID="next-tab-members"
+      style={{
+        width: "100%",
+        minWidth: 0,
+        gap: space[8],
+        ...(props.hidden ? { display: "none" } : {}),
+      }}
+    >
       <View
         style={{
           ...row,
