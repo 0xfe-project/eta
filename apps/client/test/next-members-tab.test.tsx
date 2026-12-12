@@ -69,3 +69,88 @@ test("rapid tab switching keeps session subscriptions warm and async updates nev
   expect(reviewerHeight).toBeDefined();
   expect(Math.abs(opusHeight! - reviewerHeight!)).toBeLessThanOrEqual(1);
 });
+
+test("clearing running tasks and steps shrinks card back to exact idle height", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+  });
+
+  await app.waitFor("id:next-member-card-executor");
+  const opusHeight = app.layout("id:next-member-card-opus")?.height;
+  const executorWorkingHeight = app.layout(
+    "id:next-member-card-executor",
+  )?.height;
+  expect(opusHeight).toBeDefined();
+  expect(executorWorkingHeight).toBeDefined();
+  expect(executorWorkingHeight!).toBeGreaterThan(opusHeight! + 20);
+
+  await app.press("id:test-clear-executor");
+  await app.waitFor("id:next-member-card-executor");
+
+  expect(app.count("id:next-member-steps-executor")).toBe(0);
+  const executorIdleHeight = app.layout("id:next-member-card-executor")?.height;
+  expect(executorIdleHeight).toBeDefined();
+  expect(Math.abs(executorIdleHeight! - opusHeight!)).toBeLessThanOrEqual(1);
+});
+
+test("switching conversations yields exact compact idle height for previously active member", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+  });
+
+  await app.waitFor("id:next-member-card-executor");
+  const opusIdleHeight = app.layout("id:next-member-card-opus")?.height;
+  expect(opusIdleHeight).toBeDefined();
+
+  // Switch from conv-eta (executor working with tasks & steps) to conv-other (executor idle, 0 tasks, 0 steps)
+  await app.press("id:test-switch-conversation");
+  await app.waitFor("id:next-member-card-executor");
+
+  expect(app.count("id:next-member-steps-executor")).toBe(0);
+  const executorSwitchedHeight = app.layout(
+    "id:next-member-card-executor",
+  )?.height;
+  const opusSwitchedHeight = app.layout("id:next-member-card-opus")?.height;
+  expect(executorSwitchedHeight).toBeDefined();
+  expect(opusSwitchedHeight).toBeDefined();
+  expect(
+    Math.abs(executorSwitchedHeight! - opusSwitchedHeight!),
+  ).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(executorSwitchedHeight! - opusIdleHeight!),
+  ).toBeLessThanOrEqual(1);
+});
+
+test("222 steps render a visible, non-overflowing proportional progress bar", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+  });
+
+  await app.waitFor("id:next-member-card-reviewer");
+  await app.press("id:test-load-many-steps");
+  await app.waitFor("text:Steps 207/222 ▸");
+
+  const card = app.layout("id:next-member-card-reviewer");
+  const track = app.layout("id:next-member-step-track-reviewer");
+  const done = app.layout("id:next-member-step-done-reviewer");
+  const active = app.layout("id:next-member-step-active-reviewer");
+
+  expect(card).toBeDefined();
+  expect(track).toBeDefined();
+  expect(done).toBeDefined();
+  expect(active).toBeDefined();
+
+  expect(track!.width).toBeGreaterThan(100);
+  expect(track!.width).toBeLessThanOrEqual(card!.width);
+  expect(track!.height).toBeGreaterThanOrEqual(3);
+  expect(done!.width).toBeGreaterThan(track!.width * 0.9);
+  expect(done!.width).toBeLessThanOrEqual(track!.width);
+  expect(active!.width).toBeGreaterThan(0);
+  expect(done!.width + active!.width).toBeLessThanOrEqual(track!.width + 1);
+});
