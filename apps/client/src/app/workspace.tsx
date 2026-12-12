@@ -406,6 +406,8 @@ export function Workspace(props: {
   function open(id: string) {
     rememberPlace("group", id);
     openTask("");
+    settings.set(undefined);
+    settingsPush.settle();
     page.set("chat");
     if (conversation() && conversation() !== id) previous.push(conversation());
     conversation.set(id);
@@ -694,6 +696,50 @@ export function Workspace(props: {
     settingsPush.settle();
     open(id);
   }
+  const renderSettings = (section: SettingsSection) => (
+    <Settings
+      initial={section}
+      initialAgent={settingsAgent()}
+      layout={props.layout}
+      theme={props.theme}
+      onTheme={props.onTheme}
+      paletteId={props.paletteId}
+      onPalette={props.onPalette}
+      flavor={props.flavor}
+      onFlavor={props.onFlavor}
+      chatWidth={props.chatWidth}
+      onChatWidth={props.onChatWidth}
+      chatRail={props.chatRail}
+      onChatRail={props.onChatRail}
+      onFonts={props.onFonts}
+      uiVersion={props.uiVersion}
+      onUiVersion={props.onUiVersion}
+      notifications={props.notifications}
+      onTask={(id) => {
+        navigate("tasks");
+        openTask(id);
+      }}
+      onConnect={props.onConnect}
+      onSwitchHost={props.onSwitchHost}
+      onClose={() => closeSettings(section)}
+      onTemplates={() => {
+        closeSettings(section);
+        templateDraft.set(undefined);
+        templateGallery.set("");
+      }}
+      onOpenMarket={(context) => {
+        closeSettings(section);
+        openPlugins({
+          tab: "Market",
+          returnToNewAgent: context?.returnToNewAgent,
+        });
+      }}
+      onOpenPlugins={(plugin) => {
+        closeSettings(section);
+        openPlugins({ tab: "Plugins", plugin });
+      }}
+    />
+  );
   const workspace = () => (
     <View style={grow}>
       <SystemNotifications
@@ -713,12 +759,12 @@ export function Workspace(props: {
         <ReconnectingBanner phone={phone()} onConnect={props.onConnect} />
       </If>
       <View style={{ ...row, ...grow, alignItems: "stretch" }}>
-        <If when={props.layout === "desktop"}>
+        <If when={props.layout === "desktop" && !settings()}>
           <DesktopSidebar
-            page={desktopRail() && settings() ? "settings" : page()}
+            page={page()}
             onNavigate={navigate}
             // A group reads as current only while its conversation is open.
-            selected={page() === "chat" && !settings() ? conversation() : ""}
+            selected={page() === "chat" ? conversation() : ""}
             onConversation={open}
             onCreate={() => newGroup.set(true)}
             onArchived={leaveArchived}
@@ -737,11 +783,9 @@ export function Workspace(props: {
           />
         </If>
         <View
-          accessibilityElementsHidden={
-            props.layout === "tablet" && !!settings()
-          }
+          accessibilityElementsHidden={props.layout !== "phone" && !!settings()}
           importantForAccessibility={
-            props.layout === "tablet" && settings()
+            props.layout !== "phone" && settings()
               ? "no-hide-descendants"
               : "auto"
           }
@@ -750,9 +794,9 @@ export function Workspace(props: {
             ...grow,
             alignItems: "stretch",
             ...pane.style(),
-            display: props.layout === "tablet" && settings() ? "none" : "flex",
+            display: props.layout !== "phone" && settings() ? "none" : "flex",
             visibility:
-              props.layout === "tablet" && settings() ? "hidden" : "visible",
+              props.layout !== "phone" && settings() ? "hidden" : "visible",
           }}
         >
           <If
@@ -884,6 +928,9 @@ export function Workspace(props: {
             />
           </If>
         </View>
+        <If when={props.layout === "desktop" ? settings() : undefined}>
+          {(section) => renderSettings(section())}
+        </If>
       </View>
       {/* The keyboard covers the tab bar, as a native tab bar is: the space
           above it goes to the page and its input. */}
@@ -905,7 +952,10 @@ export function Workspace(props: {
       </If>
       <If
         when={
-          settings() ?? (settingsPush.leaving() ? leavingSettings : undefined)
+          props.layout !== "desktop"
+            ? (settings() ??
+              (settingsPush.leaving() ? leavingSettings : undefined))
+            : undefined
         }
       >
         {(section) => {
@@ -920,48 +970,7 @@ export function Workspace(props: {
                 bottom: phoneTabs() ? sizes.phoneNav : 0,
               }}
             >
-              <Settings
-                initial={section()}
-                initialAgent={settingsAgent()}
-                layout={props.layout}
-                theme={props.theme}
-                onTheme={props.onTheme}
-                paletteId={props.paletteId}
-                onPalette={props.onPalette}
-                flavor={props.flavor}
-                onFlavor={props.onFlavor}
-                chatWidth={props.chatWidth}
-                onChatWidth={props.onChatWidth}
-                chatRail={props.chatRail}
-                onChatRail={props.onChatRail}
-                onFonts={props.onFonts}
-                uiVersion={props.uiVersion}
-                onUiVersion={props.onUiVersion}
-                notifications={props.notifications}
-                onTask={(id) => {
-                  navigate("tasks");
-                  openTask(id);
-                }}
-                onConnect={props.onConnect}
-                onSwitchHost={props.onSwitchHost}
-                onClose={() => closeSettings(section())}
-                onTemplates={() => {
-                  closeSettings(section());
-                  templateDraft.set(undefined);
-                  templateGallery.set("");
-                }}
-                onOpenMarket={(context) => {
-                  closeSettings(section());
-                  openPlugins({
-                    tab: "Market",
-                    returnToNewAgent: context?.returnToNewAgent,
-                  });
-                }}
-                onOpenPlugins={(plugin) => {
-                  closeSettings(section());
-                  openPlugins({ tab: "Plugins", plugin });
-                }}
-              />
+              {renderSettings(section())}
             </View>
           );
         }}
