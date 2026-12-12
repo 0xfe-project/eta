@@ -5,6 +5,7 @@ import type {
   ProjectView,
 } from "@eta/client-contracts";
 import type { TerminalRef } from "nsh/base";
+import type { TerminalEnded } from "../../../shared/terminal-session";
 import { cleanup, computed, effect, signal, untracked, View } from "nsh";
 import { Terminal } from "nsh/base";
 import {
@@ -20,6 +21,14 @@ import { EmptyState } from "../../../components/empty-state";
 import { space } from "../../../components/tokens";
 import { uiText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
+import {
+  isTerminalEventData,
+  isTerminalReplayAnswer,
+  selectOpenTerminalId,
+  shownTerminals,
+  sliceTerminalData,
+  terminalSizeParams,
+} from "../../../shared/terminal-session";
 
 /**
  * The shell in a project's directory, on the project's machine: this computer's host, or a
@@ -96,33 +105,13 @@ function Offline(props: { name: string }) {
   );
 }
 
-/**
- * The terminal this app last showed for each project, so leaving the tab and coming back attaches
- * to the same one. A new run of the app has none and takes the project's newest open terminal.
- */
-const shownTerminals = new Map<string, string>();
-
-type Ended = { reason: "exit"; code: number | null } | { reason: "gone" };
-
-/**
- * What an emulator sends back on its own when the output asks it something: device attributes
- * (`ESC [ ? 62 ; 22 c`), a cursor or status report (`ESC [ 24 ; 80 R`, `ESC [ 0 n`), a mode or
- * window report, an OSC or DCS answer. Drawing kept output again asks the same questions again
- * (tmux, htop and vim ask at start), and the shell must not get the answers a second time as keys.
- */
-const REPLY =
-  // eslint-disable-next-line no-control-regex -- escape sequences are what it matches
-  /^(?:\x1B\[[?>=]?[\d;]*\$?[cnRty]|\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)|\x1BP[^\x1B]*\x1B\\)+$/;
-/** How long after drawing kept output a reply is taken for one to that output. */
-const REPLAY_ANSWERS_MS = 500;
-
 function Shell(props: { projectId: string }) {
   const host = useHost();
   const fonts = Fonts();
   const c = colors();
   const terminalId = signal<string | undefined>(undefined);
   const problem = signal("");
-  const ended = signal<Ended | undefined>(undefined);
+  const ended = signal<TerminalEnded | undefined>(undefined);
   /** Bumped to start over: `fresh` opens a new shell instead of finding one. */
   const attempt = signal({ fresh: false });
   let term: TerminalRef | undefined;
@@ -142,10 +131,10 @@ function Shell(props: { projectId: string }) {
   const title = signal("");
 
   const draw = (data: ProjectTerminalData) => {
-    if (data.end <= shown) return;
-    const start = data.end - data.text.length;
-    term?.write(data.text.slice(Math.max(0, shown - start)));
-    shown = data.end;
+    const sliced = sliceTerminalData(data, shown);
+    if (!sliced) return;
+    term?.write(sliced.text);
+    shown = sliced.nextShown;
   };
 
   /** Draw the terminal again from what it kept, then whatever came meanwhile. */
@@ -187,11 +176,9 @@ function Shell(props: { projectId: string }) {
     if (id === undefined) return;
     return host.onEvent(`projects.terminals.${id}`, (event) => {
       if (event.name === "data") {
-        const data = event.data as ProjectTerminalData;
-        if (typeof data?.text !== "string" || typeof data.end !== "number")
-          return;
-        if (held !== undefined) held.push(data);
-        else draw(data);
+        if (!isTerminalEventData(event.data)) return;
+        if (held !== undefined) held.push(event.data);
+        else draw(event.data);
       } else if (event.name === "exit") {
         const code = (event.data as { code?: number | null } | null)?.code;
         ended.set({ reason: "exit", code: code ?? null });
@@ -230,7 +217,7 @@ function Shell(props: { projectId: string }) {
     pending = "";
     problem.set("");
     ended.set(undefined);
-    const size = cols >= 1 && rows >= 1 ? { cols, rows } : {};
+    const size = terminalSizeParams(cols, rows);
     const find = async (): Promise<string> => {
       const known = fresh ? undefined : shownTerminals.get(projectId);
       if (known !== undefined) return known;
@@ -240,8 +227,8 @@ function Shell(props: { projectId: string }) {
           "terminalList",
           { projectId },
         );
-        const running = terminals.find((each) => each.open);
-        if (running !== undefined) return running.terminalId;
+        const running = selectOpenTerminalId(terminals);
+        if (running !== undefined) return running;
       }
       const opened = await host.call<ProjectResults["terminalOpen"]>(
         "projects",
@@ -286,7 +273,7 @@ function Shell(props: { projectId: string }) {
 
   function send(data: string) {
     if (untracked(ended) !== undefined) return;
-    if (Date.now() - replayedAt < REPLAY_ANSWERS_MS && REPLY.test(data)) return;
+    if (isTerminalReplayAnswer(data, replayedAt)) return;
     const id = untracked(terminalId);
     if (id === undefined) {
       pending += data;
