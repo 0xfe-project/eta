@@ -33,6 +33,7 @@ export function Modal(props: {
   headerActions?: JSX.Element;
   footer?: JSX.Element;
   testID?: string;
+  scroll?: boolean;
   panelStyle?: ViewStyle;
   children?: JSX.Element;
   onClose: () => void;
@@ -95,7 +96,7 @@ export function Modal(props: {
             width: props.width ?? defaultModalWidth,
             maxWidth: "100%",
             // design-value: concept v73 .modal-dialog max-height is 82vh
-            maxHeight: "82%",
+            maxHeight: props.panelStyle?.height !== undefined ? "100%" : "82%",
             ...el().popoverStyle,
             borderRadius: radius.lg,
             overflow: "hidden",
@@ -158,18 +159,34 @@ export function Modal(props: {
               </If>
             </View>
           </View>
-          <NextScroll
-            style={{
-              flexGrow: props.panelStyle?.height ? 1 : 0,
-              flexShrink: 1,
-              minHeight: 0,
-              paddingHorizontal: space[20],
-              paddingBottom: space[16],
-            }}
-            scrollbar={false}
+          <If
+            when={props.scroll !== false}
+            else={
+              <View
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  paddingHorizontal: space[20],
+                  paddingBottom: space[16],
+                }}
+              >
+                {props.children}
+              </View>
+            }
           >
-            {props.children}
-          </NextScroll>
+            <NextScroll
+              style={{
+                flexGrow: props.panelStyle?.height ? 1 : 0,
+                flexShrink: 1,
+                minHeight: 0,
+                paddingHorizontal: space[20],
+                paddingBottom: space[16],
+              }}
+              scrollbar={false}
+            >
+              {props.children}
+            </NextScroll>
+          </If>
           <If when={props.footer}>
             <View
               style={{

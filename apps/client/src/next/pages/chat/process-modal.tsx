@@ -7,7 +7,7 @@ import type {
 } from "@eta/client-contracts";
 import { logBlocks, savedTools } from "@eta/client-contracts";
 import { fullOutputOf } from "@eta/client-contracts/tool-shape";
-import { cleanup, computed, effect, signal, View } from "nsh";
+import { cleanup, computed, effect, signal, View, windowSize } from "nsh";
 import { uiText } from "../../../i18n";
 import { followSession, useHost } from "../../../services/host";
 import { problemText } from "../../../services/problem-text";
@@ -40,10 +40,34 @@ import {
 } from "../../ui";
 import { NextSpinner } from "./process-step";
 
-const modalWidth = 720;
+const processPanelWidth = 960;
+const processDesktopMinWidth = 1200;
+const processNarrowMarginX = 144;
+const processDesktopMarginY = 100;
+const processNarrowMarginY = 48;
 const modalAvatarSize = 24;
 const timingBarHeight = 8;
 const timingDotSize = 8;
+
+/** Fixed dialog width matching Legacy `RunPanel` so content changes never resize the frame. */
+export function processModalWidth(): number {
+  const w = windowSize().width;
+  return w >= processDesktopMinWidth
+    ? processPanelWidth
+    : Math.max(0, w - processNarrowMarginX);
+}
+
+/** Fixed dialog height matching Legacy `RunPanel` so content changes never resize the frame. */
+export function processModalHeight(): number {
+  const { width, height } = windowSize();
+  return Math.max(
+    0,
+    height -
+      (width >= processDesktopMinWidth
+        ? processDesktopMarginY
+        : processNarrowMarginY),
+  );
+}
 
 /**
  * Full Process Detail Modal (`processOf`) for inspecting a live or completed agent turn:
@@ -177,7 +201,11 @@ export function NextProcessModal(props: {
       testID="next-process-modal"
       title={uiText("processOf", { name: props.senderName })}
       subtitle={subtitle()}
-      width={modalWidth}
+      width={processModalWidth()}
+      panelStyle={{
+        height: processModalHeight(),
+        maxHeight: "100%",
+      }}
       headerLeading={
         <WinkfoldAvatar seed={props.avatarSeed} size={modalAvatarSize} />
       }
