@@ -7,6 +7,7 @@ import type {
 } from "@eta/client-contracts";
 import type { KernelModels, KernelTool } from "@eta/core";
 import type { AskObserver, ImageLimits } from "@eta/harness";
+import type { ChannelFile } from "@eta/plugin-sdk";
 import type { ManagedSession, SessionMeta, SessionsService } from "@eta/server";
 import type { SshTransport } from "@eta/ssh";
 /**
@@ -30,7 +31,6 @@ import type { SshTransport } from "@eta/ssh";
  */
 import type { Database } from "bun:sqlite";
 import type { AgentInput, AgentRecord, AgentStore } from "../agents/store";
-import type { ChannelFile } from "../channels/adapter";
 import type { MachineRecord, MachineStore } from "../machines/store";
 import type { ProjectStore } from "../projects/store";
 import type { AttachmentRecord, AttachmentStore } from "./attachments";

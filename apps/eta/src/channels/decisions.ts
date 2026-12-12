@@ -32,7 +32,7 @@ import type {
   InteractionView,
   MessageView,
 } from "@eta/client-contracts";
-import type { ChannelButton } from "./adapter";
+import type { ChannelButton } from "@eta/plugin-sdk";
 import type { PhraseKey } from "./phrases";
 import { createHash } from "node:crypto";
 import { phrase } from "./phrases";

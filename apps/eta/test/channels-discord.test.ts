@@ -4,7 +4,7 @@ import type {
   ChannelView,
   MessageView,
 } from "@eta/client-contracts";
-import type { ChannelHttp } from "../src/channels/adapter";
+import type { ChannelHttp } from "@eta/plugin-sdk";
 import type { DiscordSocket } from "../src/channels/discord";
 /**
  * The Discord channel. Everything runs against a fake Gateway (a WebSocket that says Hello, takes
@@ -158,8 +158,11 @@ function discord(token = TOKEN) {
   const log: { s: number; t: string; d: unknown }[] = [];
   const users = new Map<string, Record<string, unknown>>();
   const files = new Map<string, Uint8Array>();
-  /** A route that fails with this, for as long as it is set. */
-  const fail = new Map<string, () => Response | Error | undefined>();
+  /** A route with a scripted refusal or a reply held in flight. */
+  const fail = new Map<
+    string,
+    () => Response | Promise<Response> | Error | undefined
+  >();
   const state = {
     url: "wss://gateway.discord.gg",
     resumeUrl: "wss://resume.discord.gg",
@@ -1050,7 +1053,7 @@ describe("deciding a task draft by buttons", () => {
 
   async function offered() {
     const t = await setup();
-    const { agents, group } = await t.withMembers(["Ada"], {
+    const { agents, group, channel } = await t.withMembers(["Ada"], {
       allowedSenders: [ANN],
     });
     t.gw.push(dm(1, ANN, "/pending"));
@@ -1074,7 +1077,7 @@ describe("deciding a task draft by buttons", () => {
       label: string;
       custom_id: string;
     }[];
-    return { t, prompt, buttons };
+    return { t, prompt, buttons, channel };
   }
 
   it("offers a draft as one row of buttons whose data is the decision, within Discord's limits", async () => {
@@ -1116,6 +1119,28 @@ describe("deciding a task draft by buttons", () => {
     expect(note!.body.flags).toBe(64);
     expect(note!.body.content).toContain("Accepted: #1 Fix login");
     expect(t.gw.of("note")[0]!.headers).not.toHaveProperty("authorization");
+  });
+
+  it("does not send the private decision note if the sender is removed while Discord acknowledges the press", async () => {
+    const { t, buttons, channel } = await offered();
+    const entered = gate();
+    const release = gate();
+    t.gw.fail.set("callback", () => {
+      entered.open();
+      return release.opened.then(() => new Response(null, { status: 204 }));
+    });
+    t.gw.press(10, ANN, buttons[0]!.custom_id, "m-2");
+    const reading = t.channels.tick();
+    try {
+      await entered.opened;
+      await t.call("update", { channelId: channel.id, allowedSenders: [BO] });
+    } finally {
+      release.open();
+    }
+    await reading;
+    expect(taskCount(t)).toBe(1);
+    expect(t.gw.of("callback")).toHaveLength(1);
+    expect(t.gw.of("note")).toEqual([]);
   });
 
   it("does nothing for a press by someone who is not listed", async () => {
@@ -2160,6 +2185,63 @@ describe("server channels", () => {
     expect(t.gw.of("chat")).toEqual([]);
     expect(results[0]).toContain("Also sent to the channel it came from");
     expect(results[0]).not.toContain("Mirrored");
+  });
+
+  it("never redirects a revoked group file or reply to the originator's DM, but still mirrors to other listed senders", async () => {
+    const { t, results, channel } = await filed(
+      [call("send_file", { path: "chart.png" }), say("Here.")],
+      { "chart.png": PNG },
+      { mirror: true, allowedSenders: [ANN, BO] },
+    );
+    const entered = gate();
+    const release = gate();
+    t.gw.fail.set("send", () => {
+      if (t.gw.calls.at(-1)?.body.content !== "already sending") return;
+      entered.open();
+      return release.opened.then(() => json({ id: "previous" }));
+    });
+    const busy = t.channels.push(
+      channel.target,
+      { channelId: channel.id, senderId: BO },
+      "already sending",
+    );
+    await entered.opened;
+    const files = vi.spyOn(t.channels, "sendFile");
+    try {
+      t.gw.push(guild(1, ANN, `<@${BOT}> show me`));
+      await t.channels.tick();
+      // The real send_file tool has queued the file behind the previous provider operation.
+      await until(() => files.mock.calls.length === 1);
+      await t.call("update", { channelId: channel.id, guilds: false });
+      await t.channels.tick();
+    } finally {
+      release.open();
+      files.mockRestore();
+    }
+    await busy;
+    await until(() => t.gw.sent().some(({ text }) => text === "Here."));
+    expect(sentPaths(t)).toEqual(
+      Array.from({ length: 3 }).fill(`/channels/dm-${BO}/messages`),
+    );
+    expect(uploads(t)).toHaveLength(1);
+    expect(results[0]).toContain("Not sent to the chat app");
+    expect(results[0]).toContain("Mirrored to 1 chat account.");
+  });
+
+  it("falls back to a mirrored DM when Discord refuses the text in a still-authorized room", async () => {
+    const { t } = await filed([say("Here.")], {}, { mirror: true });
+    t.gw.fail.set("send", () =>
+      t.gw.calls.at(-1)?.path === "/channels/chan-1/messages"
+        ? json({ code: 50013, message: "Missing Permissions" }, 403)
+        : undefined,
+    );
+    t.gw.push(guild(1, ANN, `<@${BOT}> say something`));
+    await t.channels.tick();
+    await until(() => t.gw.sent().some(({ to }) => to === `dm-${ANN}`));
+    expect(t.gw.sent().map(({ to, text }) => [to, text])).toEqual([
+      ["chan-1", "Here."],
+      [`dm-${ANN}`, "Here."],
+    ]);
   });
 
   it("tells the agent a refusal of the channel's upload (the bot may not attach files there), and the mirror sends the file to the sender's direct chat instead", async () => {

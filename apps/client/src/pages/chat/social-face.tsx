@@ -3,7 +3,7 @@ import { Image, signal, untracked, View } from "nsh";
 import { PlatformLogo } from "../../components/platform-logo";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
-import { platformLabel } from "../settings/channels/model";
+import { platformName, useChannelPlatforms } from "../settings/channels/model";
 
 type Profile = ChannelResults["senderAvatar"];
 type Host = ReturnType<typeof useHost>;
@@ -17,14 +17,15 @@ const kept = new WeakMap<Host, Map<string, ReturnType<typeof fresh>>>();
  * A sender's picture and name on the platform, which the host fetches and keeps (the client never
  * sees the bot token or the platform's file address). Null until it comes, and for good when the ask
  * fails: the host remembers a failure for a minute, and a message list must not ask again for
- * every message. WeChat gives neither, so it is not asked.
+ * every message. Only Telegram and Discord provide these profiles.
  */
 function senderProfile(
   host: Host,
   channelId: string,
   platform: ChannelPlatform,
   senderId: string,
-): () => Profile | null {
+): Profile | null {
+  if (platform !== "telegram" && platform !== "discord") return null;
   let byKey = kept.get(host);
   if (byKey === undefined) {
     byKey = new Map();
@@ -36,22 +37,21 @@ function senderProfile(
     const slot = fresh();
     profile = slot;
     byKey.set(key, slot);
-    if (platform !== "weixin")
-      untracked(() => {
-        host
-          .call<Profile>(
-            "channels",
-            "senderAvatar",
-            { channelId, senderId },
-            { silent: true },
-          )
-          .then((result) => slot.set(result))
-          // The host answers nulls for what the platform did wrong; a refusal here is the host
-          // being away, or the sender gone from the list. Either way the logo stays.
-          .catch(() => undefined);
-      });
+    untracked(() => {
+      host
+        .call<Profile>(
+          "channels",
+          "senderAvatar",
+          { channelId, senderId },
+          { silent: true },
+        )
+        .then((result) => slot.set(result))
+        // The host answers nulls for what the platform did wrong; a refusal here is the host
+        // being away, or the sender gone from the list. Either way the logo stays.
+        .catch(() => undefined);
+    });
   }
-  return profile;
+  return profile();
 }
 
 /**
@@ -68,15 +68,24 @@ export function senderName(
   given?: string,
   fallback: string = senderId,
 ): string {
-  const name = senderProfile(host, channelId, platform, senderId)()?.name;
-  return given ?? name ?? written ?? fallback;
+  if (typeof given === "string") return given;
+  return (
+    senderProfile(host, channelId, platform, senderId)?.name ??
+    written ??
+    fallback
+  );
 }
 
 /** What a sender with no name at all is called: the platform's name and "account", never the id. */
-export function accountName(platform: ChannelPlatform): string {
-  return uiText("socialAccountName", {
-    platform: uiText(platformLabel[platform]),
-  });
+export function useAccountName() {
+  const platforms = useChannelPlatforms();
+  return (id: ChannelPlatform) =>
+    uiText("socialAccountName", {
+      platform: platformName(
+        id,
+        platforms().find((item) => item.id === id),
+      ),
+    });
 }
 
 /**
@@ -92,7 +101,7 @@ export function SocialFace(props: {
 }) {
   const host = useHost();
   const photo = () =>
-    senderProfile(host, props.channelId, props.platform, props.senderId)()
+    senderProfile(host, props.channelId, props.platform, props.senderId)
       ?.image ?? null;
   const box = () => props.box ?? props.size;
   return (

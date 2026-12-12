@@ -17,6 +17,7 @@ import type {
 } from "@eta/client-contracts";
 import type { McpHostOptions } from "@eta/daemon";
 import type { Places } from "@eta/places";
+import type { ChannelFile } from "@eta/plugin-sdk";
 import type { AcpRuntimes } from "@eta/runtime-acp";
 import type {
   AssembledServer,
@@ -29,7 +30,6 @@ import type {
 import type { Database } from "bun:sqlite";
 import type { Access } from "./access";
 import type { SiteLimits } from "./artifacts/files";
-import type { ChannelFile } from "./channels/adapter";
 import type { PromptIn } from "./channels/decisions";
 import type { DiscordOptions } from "./channels/discord";
 import type { ChannelFetch } from "./channels/service";
@@ -1206,8 +1206,16 @@ export function createProduct(options: {
     if (channels === undefined) return;
     const block = `${run.replyId}:text`;
     const via = channelOf(run);
-    if (via !== undefined)
-      await channels.reply(via.target, via.to, run.said, via.speaker, block);
+    const origin = via && {
+      to: via.to,
+      outcome: await channels.reply(
+        via.target,
+        via.to,
+        run.said,
+        via.speaker,
+        block,
+      ),
+    };
     const target = channelTargetOf(run.conversationId);
     if (target !== undefined)
       await channels.mirrorText(
@@ -1215,6 +1223,7 @@ export function createProduct(options: {
         block,
         run.said,
         speakerOf(run.replyId),
+        origin,
       );
   };
   // A file an agent sent: to the sender its words would go to; and to every sender of the channels
@@ -1229,23 +1238,25 @@ export function createProduct(options: {
     const channels = made.channels;
     const block = `${run.messageId}:file`;
     const via = channelOf(run);
-    let said =
-      "Not sent to a chat app: this turn was not started by a message from one.";
-    if (via !== undefined && channels !== undefined) {
-      const outcome = await channels.sendFile(
-        via.target,
-        via.to,
-        run.file,
-        run.caption,
-        via.speaker,
-        block,
-      );
-      said = outcome.sent
-        ? via.to.chat === undefined
-          ? `Also sent to the sender's direct chat on ${outcome.via}.`
-          : `Also sent to the channel it came from on ${outcome.via}.`
-        : `Not sent to the chat app: ${outcome.reason}.`;
-    }
+    const origin = via &&
+      channels && {
+        to: via.to,
+        outcome: await channels.sendFile(
+          via.target,
+          via.to,
+          run.file,
+          run.caption,
+          via.speaker,
+          block,
+        ),
+      };
+    const said = !origin
+      ? "Not sent to a chat app: this turn was not started by a message from one."
+      : origin.outcome.sent
+        ? origin.to.chat === undefined
+          ? `Also sent to the sender's direct chat on ${origin.outcome.via}.`
+          : `Also sent to the channel it came from on ${origin.outcome.via}.`
+        : `Not sent to the chat app: ${origin.outcome.reason}.`;
     const target = channelTargetOf(run.conversationId);
     const mirrored =
       channels === undefined || target === undefined
@@ -1256,6 +1267,7 @@ export function createProduct(options: {
             run.file,
             run.caption,
             speakerOf(run.replyId),
+            origin,
           );
     return mirrored === 0
       ? said
@@ -2095,6 +2107,7 @@ export function createProduct(options: {
         (await artifactRoutes(request)) ??
         (await attachmentRoutes(request)) ??
         (await webhookTriggers.route(request)) ??
+        (await channels.route(request)) ??
         upgradeRoutes(request, dataDir)
       );
     },

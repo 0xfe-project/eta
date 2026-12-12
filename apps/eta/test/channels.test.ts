@@ -5415,6 +5415,59 @@ describe("what Captain proposes, offered to the senders of the channel", () => {
     expect(routines(t)).toEqual([]);
   });
 
+  it.each(["decision", "answer"] as const)(
+    "rechecks the listed sender after the awaited %s before the next button response",
+    async (phase) => {
+      const entered = gate();
+      const release = gate();
+      const bot = telegram();
+      const t = await setup(bot, {
+        fetch: async (url, init) => {
+          const response = await bot.fetch(url, init);
+          if (phase === "answer" && url.endsWith("/answerCallbackQuery")) {
+            entered.open();
+            await release.opened;
+          }
+          return response;
+        },
+      });
+      const channel = await t.add();
+      await t.channels.tick();
+      const { operation } = await routineIn(t, t.conversationId);
+      await until(() => bot.sent().length === 1);
+      const service = captain(t);
+      const decide = service.decideOperation.bind(service);
+      const decision = vi
+        .spyOn(service, "decideOperation")
+        .mockImplementationOnce(async (...args) => {
+          const result = await decide(...args);
+          if (phase === "decision") {
+            entered.open();
+            await release.opened;
+          }
+          return result;
+        });
+      bot.updates.push(press(1, 42, `o:${hashOf(operation.id)}:y`));
+      const reading = t.channels.tick();
+      try {
+        await entered.opened;
+        await t.call("update", {
+          channelId: channel.id,
+          allowedSenders: ["43"],
+        });
+      } finally {
+        release.open();
+        decision.mockRestore();
+      }
+      await reading;
+      expect(statusOf(t, operation.id).status).toBe("applied");
+      expect(bot.of("answerCallbackQuery")).toHaveLength(
+        phase === "answer" ? 1 : 0,
+      );
+      expect(bot.of("editMessageReplyMarkup")).toEqual([]);
+    },
+  );
+
   it("makes it when a listed sender presses Create, and says what was made", async () => {
     const t = await setup();
     await t.add();

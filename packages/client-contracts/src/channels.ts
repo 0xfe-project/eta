@@ -21,7 +21,22 @@ import type { CallFrame } from "@eta/client-wire-proto";
 /* ------------------------------------------------------------------ views */
 
 export const CHANNEL_PLATFORMS = ["telegram", "weixin", "discord"] as const;
-export type ChannelPlatform = (typeof CHANNEL_PLATFORMS)[number];
+/** Built-in IDs remain stable; a plugin platform's ID is its effective manifest name. */
+export type ChannelPlatform = string;
+
+export interface ChannelConfigField {
+  key: string;
+  label: string;
+  secret?: boolean;
+}
+
+export interface ChannelPlatformDescriptor {
+  id: ChannelPlatform;
+  label: string;
+  guilds: boolean;
+  /** Present on plugin platforms. Values belong to the channel instance, never the descriptor. */
+  fields?: readonly ChannelConfigField[];
+}
 
 /**
  * Where a channel stands.
@@ -34,6 +49,7 @@ export type ChannelPlatform = (typeof CHANNEL_PLATFORMS)[number];
  * - `conflict`: another process reads the same bot (Telegram answers 409); retried, `retryAt`.
  * - `target_unavailable`: the target group is missing or archived, or Captain is off (the target
  *   is Captain's conversation); messages wait on the platform and are retried, `retryAt`.
+ * - `plugin_missing`: the enabled account's owning platform plugin is not registered.
  * - `disabled`: switched off; nothing is read.
  */
 export type ChannelStatus =
@@ -43,6 +59,7 @@ export type ChannelStatus =
   | "error"
   | "conflict"
   | "target_unavailable"
+  | "plugin_missing"
   | "disabled";
 
 /** The language of what eta says to a platform on its own: prompts, replies to commands, the command menu. */
@@ -57,7 +74,7 @@ export interface ChannelMessageMark {
   senderId: string;
   /** What the sender calls themselves, as the platform reported it. */
   senderName: string;
-  /** The platform's id of the chat the message came from, set only for a message from a server channel (Discord): replies go back there. Absent is the sender's direct chat. */
+  /** The originating group or server chat, when present. Replies may go back there only while `guilds` is enabled. */
   chat?: string;
 }
 
@@ -92,7 +109,7 @@ export interface ChannelView {
   baseUrl?: string;
   /** What is said in the conversation the channel writes into, from the moment this was turned on, also goes to every sender on `allowedSenders`: an agent's words and files, and what Captain posts. What the user writes, and what a channel brought in, does not. */
   mirror: boolean;
-  /** Discord only: the bot also answers in the server channels it is in when a listed sender mentions it. What it says there is seen by everyone in the channel. Off is direct messages only. */
+  /** Also allow messages in group/server chats on a platform that supports them. Off is direct messages only. */
   guilds: boolean;
   enabled: boolean;
   /** A token is saved. Its value is never in a view. */
@@ -114,6 +131,8 @@ export interface ChannelView {
 
 export interface ChannelsSections {
   list: ChannelView[];
+  /** Hosts supporting channel adapter API v1 expose this section. Before adding plugin accounts, all clients must support its dynamic platform IDs, including IDs in conversation history. */
+  platforms: ChannelPlatformDescriptor[];
 }
 
 /* ------------------------------------------------------------------ WeChat login */
@@ -174,7 +193,9 @@ export interface ChannelArgs {
   add: {
     platform: ChannelPlatform;
     name: string;
-    token: string;
+    /** Built-in credential, or config for a plugin platform. */
+    token?: string;
+    config?: Record<string, string>;
     allowedSenders: string[];
     /** Names for some of `allowedSenders`; a key that is not one of them is dropped. */
     senderNames?: Record<string, string>;
@@ -185,7 +206,7 @@ export interface ChannelArgs {
     baseUrl?: string;
     /** Absent is off. */
     mirror?: boolean;
-    /** Discord only; absent is off. Needs Message Content Intent switched on in the Developer Portal. */
+    /** For a platform whose descriptor supports group/server chats; absent is off. Discord needs Message Content Intent. */
     guilds?: boolean;
     enabled?: boolean;
   };
@@ -198,6 +219,8 @@ export interface ChannelArgs {
     channelId: string;
     name?: string;
     token?: string;
+    /** Only supplied keys are replaced. No saved credentials are returned to the client. */
+    config?: Record<string, string>;
     allowedSenders?: string[];
     /** Absent leaves the names; given, it is all of them: one left out loses its name, and an empty string clears one. A sender taken off `allowedSenders` loses its name. */
     senderNames?: Record<string, string>;
@@ -206,7 +229,7 @@ export interface ChannelArgs {
     /** WeChat only. Another address is another gateway: the read position starts over. */
     baseUrl?: string;
     mirror?: boolean;
-    /** Discord only. The reader connects again, because the intents are asked for when it does. */
+    /** The reader reconnects so the platform can apply the new group/server permissions. */
     guilds?: boolean;
   };
   /** Unbinds the channel; the group it wrote into, and Captain's conversation, stay as they are. */
