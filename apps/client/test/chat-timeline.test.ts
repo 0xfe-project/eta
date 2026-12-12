@@ -507,3 +507,209 @@ test("isCardOnlyMessage distinguishes card-only rows from text/process rows", ()
   });
   expect(isCardOnlyMessage(userWithArtifacts)).toBe(false);
 });
+
+test("foldConsecutiveAgentCards binds task_draft to turnMessageId and never folds onto next working turn", () => {
+  const rows = [
+    msg({ id: "u1", seq: 1, author: "user", text: "Create a draft" }),
+    msg({
+      id: "a1",
+      seq: 2,
+      author: "agent",
+      agentId: "neon",
+      text: "Drafted task:",
+      status: "done",
+      rootMessageId: "u1",
+      replyToId: "u1",
+    }),
+    msg({
+      id: "u2",
+      seq: 3,
+      author: "user",
+      text: "Also check something else",
+    }),
+    msg({
+      id: "a2",
+      seq: 4,
+      author: "agent",
+      agentId: "neon",
+      text: "",
+      status: "working",
+      rootMessageId: "u2",
+      replyToId: "u2",
+    }),
+    msg({
+      id: "d1",
+      seq: 5,
+      author: "agent",
+      agentId: "neon",
+      kind: "task_draft",
+      text: "",
+      status: "done",
+      data: { title: "Turn 1 Draft", turnMessageId: "a1" },
+    }),
+  ];
+
+  const folded = foldConsecutiveAgentCards(rows);
+  expect(folded.map((g) => g.primary.id)).toEqual(["u1", "a1", "u2", "a2"]);
+  expect(folded[1]?.cardMessages.map((m) => m.id)).toEqual(["a1", "d1"]);
+  expect(folded[3]?.cardMessages.map((m) => m.id)).toEqual(["a2"]);
+});
+
+test("foldConsecutiveAgentCards handles task_draft appearing before or separated from its turnMessageId", () => {
+  const rows = [
+    msg({ id: "u1", seq: 1, author: "user", text: "Turn 1" }),
+    msg({
+      id: "d1",
+      seq: 2,
+      author: "agent",
+      agentId: "neon",
+      kind: "task_draft",
+      text: "",
+      data: { title: "Early draft", turnMessageId: "a1" },
+    }),
+    msg({ id: "u2", seq: 3, author: "user", text: "Turn 2" }),
+    msg({
+      id: "a1",
+      seq: 4,
+      author: "agent",
+      agentId: "neon",
+      text: "Turn 1 reply",
+      status: "done",
+    }),
+    msg({
+      id: "a2",
+      seq: 5,
+      author: "agent",
+      agentId: "neon",
+      text: "",
+      status: "working",
+    }),
+  ];
+
+  const folded = foldConsecutiveAgentCards(rows);
+  expect(folded.map((g) => g.primary.id)).toEqual(["u1", "u2", "a1", "a2"]);
+  expect(folded[2]?.cardMessages.map((m) => m.id)).toEqual(["a1", "d1"]);
+  expect(folded[3]?.cardMessages.map((m) => m.id)).toEqual(["a2"]);
+});
+
+test("foldConsecutiveAgentCards folds same turnMessageId cards together and separates different turnMessageIds", () => {
+  const rows = [
+    msg({
+      id: "a1",
+      seq: 1,
+      author: "agent",
+      agentId: "neon",
+      text: "Turn 1",
+    }),
+    msg({
+      id: "a2",
+      seq: 2,
+      author: "agent",
+      agentId: "neon",
+      text: "Turn 2",
+      status: "working",
+    }),
+    msg({
+      id: "d1",
+      seq: 3,
+      author: "agent",
+      agentId: "neon",
+      kind: "task_draft",
+      text: "",
+      data: { title: "Draft 1A", turnMessageId: "a1" },
+    }),
+    msg({
+      id: "d2",
+      seq: 4,
+      author: "agent",
+      agentId: "neon",
+      kind: "task_draft",
+      text: "",
+      data: { title: "Draft 1B", turnMessageId: "a1" },
+    }),
+    msg({
+      id: "d3",
+      seq: 5,
+      author: "agent",
+      agentId: "neon",
+      kind: "task_card",
+      text: "",
+      data: { taskId: "task-2", turnMessageId: "a2" },
+    }),
+  ];
+
+  const folded = foldConsecutiveAgentCards(rows);
+  expect(folded.map((g) => g.primary.id)).toEqual(["a1", "a2"]);
+  expect(folded[0]?.cardMessages.map((m) => m.id)).toEqual(["a1", "d1", "d2"]);
+  expect(folded[1]?.cardMessages.map((m) => m.id)).toEqual(["a2", "d3"]);
+});
+
+test("foldConsecutiveAgentCards does not fold legacy cards onto conflicting or unrelated working turns", () => {
+  const rows = [
+    msg({
+      id: "a1",
+      seq: 1,
+      author: "agent",
+      agentId: "neon",
+      text: "Turn 1",
+      status: "done",
+      rootMessageId: "u1",
+      replyToId: "u1",
+    }),
+    msg({
+      id: "d-legacy-same",
+      seq: 2,
+      author: "agent",
+      agentId: "neon",
+      kind: "task_draft",
+      text: "",
+      data: { title: "Legacy same turn" },
+    }),
+    msg({
+      id: "a2",
+      seq: 3,
+      author: "agent",
+      agentId: "neon",
+      text: "",
+      status: "working",
+      rootMessageId: "u2",
+      replyToId: "u2",
+    }),
+    msg({
+      id: "d-legacy-conflict",
+      seq: 4,
+      author: "agent",
+      agentId: "neon",
+      kind: "task_draft",
+      text: "",
+      rootMessageId: "u1",
+      replyToId: "u1",
+      data: { title: "Legacy conflicting turn" },
+    }),
+    msg({
+      id: "d-legacy-unlinked",
+      seq: 5,
+      author: "agent",
+      agentId: "neon",
+      kind: "task_draft",
+      text: "",
+      data: { title: "Legacy unlinked" },
+    }),
+  ];
+
+  const folded = foldConsecutiveAgentCards(rows);
+  expect(folded.map((g) => g.primary.id)).toEqual([
+    "a1",
+    "a2",
+    "d-legacy-conflict",
+  ]);
+  expect(folded[0]?.cardMessages.map((m) => m.id)).toEqual([
+    "a1",
+    "d-legacy-same",
+  ]);
+  expect(folded[1]?.cardMessages.map((m) => m.id)).toEqual(["a2"]);
+  expect(folded[2]?.cardMessages.map((m) => m.id)).toEqual([
+    "d-legacy-conflict",
+    "d-legacy-unlinked",
+  ]);
+});
