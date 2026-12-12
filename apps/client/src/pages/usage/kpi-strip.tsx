@@ -9,7 +9,7 @@ import {
   chunkRows,
   formatInt,
   formatPct,
-  formatTokens,
+  formatReportedTokens,
   formatUsd,
 } from "./format";
 
@@ -43,13 +43,16 @@ export function KpiStrip(props: {
     {
       key: "tokens",
       label: uiText("usageKpiTotalTokens"),
-      value: formatTokens(props.totals.total),
+      value: formatReportedTokens(props.totals.total, props.totals),
       delta: metrics().totalDelta,
       deltaSuffix: "%",
       sub: uiText("usageKpiTokenSplit", {
-        input: formatTokens(props.totals.input),
-        output: formatTokens(props.totals.output),
-        cache: formatTokens(props.totals.cacheRead + props.totals.cacheWrite),
+        input: formatReportedTokens(props.totals.input, props.totals),
+        output: formatReportedTokens(props.totals.output, props.totals),
+        cache: formatReportedTokens(
+          props.totals.cacheRead + props.totals.cacheWrite,
+          props.totals,
+        ),
       }),
     },
     {
@@ -59,8 +62,8 @@ export function KpiStrip(props: {
       delta: metrics().hitDelta,
       deltaSuffix: "pp",
       sub: uiText("usageKpiCacheSplit", {
-        read: formatTokens(props.totals.cacheRead),
-        write: formatTokens(props.totals.cacheWrite),
+        read: formatReportedTokens(props.totals.cacheRead, props.totals),
+        write: formatReportedTokens(props.totals.cacheWrite, props.totals),
       }),
     },
     {

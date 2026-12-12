@@ -3,6 +3,7 @@ import type {
   LlmQuota,
   LlmQuotaWindow,
   ProviderSummary,
+  TaskTokenTotals,
   UsageAgentSummary,
   UsageDayBucket,
   UsageProviderSummary,
@@ -77,6 +78,52 @@ export function formatTokens(n: number): string {
   if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
   if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
   return String(Math.round(n));
+}
+
+export interface TokenUsageAggregate {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  total: number;
+  requests?: number;
+  runs?: number;
+}
+
+/**
+ * True when token counts are measured or the aggregate is an empty zero-activity window.
+ * Aggregates with runs/requests > 0 and all-zero token counters are treated as unreported.
+ */
+export function hasReportedTokens(
+  totals: TokenUsageAggregate | null | undefined,
+): boolean {
+  if (!totals) return false;
+  if (
+    totals.input > 0 ||
+    totals.output > 0 ||
+    totals.cacheRead > 0 ||
+    totals.cacheWrite > 0 ||
+    totals.total > 0
+  ) {
+    return true;
+  }
+  return (totals.requests ?? 0) <= 0 && (totals.runs ?? 0) <= 0;
+}
+
+export function formatReportedTokens(
+  n: number,
+  totals: TokenUsageAggregate | null | undefined,
+  format: (value: number) => string = formatTokens,
+): string {
+  return hasReportedTokens(totals) ? format(n) : "—";
+}
+
+export function reportedTaskTokens(
+  tokens: TaskTokenTotals | null | undefined,
+  runs = 1,
+): TaskTokenTotals | null {
+  if (!tokens) return null;
+  return hasReportedTokens({ ...tokens, runs }) ? tokens : null;
 }
 
 export function formatUsd(n: number): string {
