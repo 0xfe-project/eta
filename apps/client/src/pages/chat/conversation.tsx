@@ -58,6 +58,7 @@ import {
   filterHeldMessages,
   visibleQueueMessages,
 } from "../../shared/chat-timeline";
+import { indexInserts } from "../../shared/insert-message";
 import { keptMessages } from "../../shared/kept-messages";
 import { isActiveRunStatus } from "../tasks/run-log";
 import { flashQuestion, PendingStrip, pendingStripHeight } from "./approvals";
@@ -78,7 +79,7 @@ import {
   pagingEdges,
   shownRows,
 } from "./history-window";
-import { indexInserts, InsertMessage } from "./insert-message";
+import { InsertMessage } from "./insert-message";
 import { InviteAgents, StewardMenu } from "./members";
 import { deliveries, outgoingRow, waitsForOf } from "./outbox";
 import { QuestionDialog } from "./pending";

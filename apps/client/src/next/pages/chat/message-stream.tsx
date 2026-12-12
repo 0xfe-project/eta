@@ -9,7 +9,7 @@ import type {
   ViewCore,
 } from "@eta/client-contracts";
 import type { MentionRef } from "@eta/client-contracts/composer-markdown";
-import type { ScrollRef, ViewRef } from "nsh";
+import type { JSX, ScrollRef, ViewRef } from "nsh";
 import {
   publishedRefs,
   replyRunBlocks,
@@ -37,6 +37,7 @@ import {
   isSystemNotice,
   systemNoticeText,
 } from "../../../shared/chat-timeline";
+import { indexInserts } from "../../../shared/insert-message";
 import { activeReply } from "../../../shared/member-status";
 import { messageTime } from "../../../shared/message-time";
 import { openArtifactInBrowser } from "../../../shared/preview-url";
@@ -61,6 +62,7 @@ import {
   WinkfoldAvatar,
 } from "../../ui";
 import { NextCaptainReview } from "./captain-review";
+import { NextInsertedAdditions, NextInsertTrigger } from "./insert-message";
 import { NextProcessModal } from "./process-modal";
 import {
   NextProcessStep,
@@ -357,6 +359,8 @@ function AgentMessageRow(props: {
   hideBody?: boolean;
   mentionRefs: MentionRef[];
   attachments: ResolvedAttachment[];
+  insertAction?: JSX.Element;
+  additions?: MessageView[];
   onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
   onOpenTask: (taskId: string) => void;
 }) {
@@ -458,9 +462,12 @@ function AgentMessageRow(props: {
             </View>
           </If>
         </View>
-        <NextText variant="caption" tone="faint" mono tabular>
-          {messageTime(props.message.createdAt, false)}
-        </NextText>
+        <View style={{ ...row, gap: space[8], flexShrink: 0 }}>
+          {props.insertAction}
+          <NextText variant="caption" tone="faint" mono tabular>
+            {messageTime(props.message.createdAt, false)}
+          </NextText>
+        </View>
       </View>
 
       <If
@@ -733,6 +740,12 @@ function AgentMessageRow(props: {
         </View>
       </If>
 
+      <NextInsertedAdditions
+        additions={props.additions ?? []}
+        mentionRefs={props.mentionRefs}
+        attachedFiles={attachedFiles}
+      />
+
       <If when={processOpen()}>
         <NextProcessModal
           reply={props.message}
@@ -831,7 +844,14 @@ export function NextMessageStream(props: {
   };
 
   const visibleMessages = () => filterTimelineMessages(props.messages);
-  const foldedMessages = () => foldConsecutiveAgentCards(visibleMessages());
+  const indexed = () => indexInserts(visibleMessages());
+  const foldedMessages = () => foldConsecutiveAgentCards(indexed().rows);
+  const insertingId = signal<string | undefined>(undefined);
+  const insertDrafts = new Map<string, string>();
+  const recipientsOf = (messageId: string) =>
+    indexed().recipients.get(messageId) ?? [];
+  const additionsOf = (messageId: string) =>
+    indexed().additions.get(messageId) ?? [];
 
   effect(() => {
     const msgs = visibleMessages();
@@ -990,7 +1010,7 @@ export function NextMessageStream(props: {
         }}
       >
         <If
-          when={visibleMessages().length > 0}
+          when={indexed().rows.length > 0}
           else={
             <View style={{ paddingVertical: space[48], alignItems: "center" }}>
               <NextText variant="small" tone="muted">
@@ -1007,6 +1027,19 @@ export function NextMessageStream(props: {
               const isReview = () => reviewItems().length > 0;
               const isNotice = () =>
                 !isReview() && !channelMarkOf(msg()) && isSystemNotice(msg());
+              const renderInsertTrigger = (align: "start" | "end") => (
+                <NextInsertTrigger
+                  message={msg()}
+                  recipients={recipientsOf(msg().id)}
+                  open={insertingId() === msg().id}
+                  align={align}
+                  drafts={insertDrafts}
+                  onOpen={() => insertingId.set(msg().id)}
+                  onClose={() => {
+                    if (insertingId() === msg().id) insertingId.set(undefined);
+                  }}
+                />
+              );
               return (
                 <If
                   when={isReview()}
@@ -1025,6 +1058,8 @@ export function NextMessageStream(props: {
                               attachments={resolveGroupAttachments(
                                 entry().cardMessages,
                               )}
+                              insertAction={renderInsertTrigger("end")}
+                              additions={additionsOf(msg().id)}
                               onOpenArtifact={props.onOpenArtifact}
                               onOpenTask={props.onOpenTask}
                             />
@@ -1032,8 +1067,8 @@ export function NextMessageStream(props: {
                         >
                           <View
                             style={{
-                              ...row,
-                              justifyContent: "flex-end",
+                              alignItems: "flex-end",
+                              gap: space[4],
                             }}
                           >
                             <View
@@ -1057,6 +1092,13 @@ export function NextMessageStream(props: {
                                 }}
                               />
                             </View>
+                            <NextInsertedAdditions
+                              additions={additionsOf(msg().id)}
+                              mentionRefs={mentionRefs()}
+                              attachedFiles={attachedFiles}
+                              maxWidth={userBubbleMaxWidth}
+                            />
+                            {renderInsertTrigger("end")}
                           </View>
                         </If>
                       }
@@ -1065,12 +1107,20 @@ export function NextMessageStream(props: {
                     </If>
                   }
                 >
-                  <NextCaptainReview
-                    items={reviewItems()}
-                    time={messageTime(msg().createdAt, false)}
-                    onOpenTask={props.onOpenTask}
-                    onPending={props.onPending}
-                  />
+                  <View style={{ gap: space[8] }}>
+                    <NextCaptainReview
+                      items={reviewItems()}
+                      time={messageTime(msg().createdAt, false)}
+                      action={renderInsertTrigger("end")}
+                      onOpenTask={props.onOpenTask}
+                      onPending={props.onPending}
+                    />
+                    <NextInsertedAdditions
+                      additions={additionsOf(msg().id)}
+                      mentionRefs={mentionRefs()}
+                      attachedFiles={attachedFiles}
+                    />
+                  </View>
                 </If>
               );
             }}
