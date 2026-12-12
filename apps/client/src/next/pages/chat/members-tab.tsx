@@ -47,6 +47,7 @@ import {
   TonalCard,
   WinkfoldAvatar,
 } from "../../ui";
+import { processModalHeight, processModalWidth } from "./process-modal";
 
 // design-value: concept v73 .face-ring is 28×28 SVG ring wrapping 20px avatar, 6px status dot
 const faceRingSize = 28;
@@ -58,7 +59,6 @@ const stepTrackHeight = 3;
 // design-value: member action menu width
 const menuWidth = 176;
 const modalMaxListHeight = 280;
-const inspectModalWidth = 600;
 
 /**
  * Stable avatar wrapper: both `<Canvas>` and `<WinkfoldAvatar>` stay mounted at all
@@ -218,7 +218,11 @@ function MemberInspectModal(props: {
       testID="next-member-inspect-modal"
       title={name()}
       subtitle={`${statusLabel()} · ${model()}`}
-      width={inspectModalWidth}
+      width={processModalWidth()}
+      panelStyle={{
+        height: processModalHeight(),
+        maxHeight: "100%",
+      }}
       headerLeading={
         <WinkfoldAvatar seed={props.member.agentId} size={inspectAvatarSize} />
       }

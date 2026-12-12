@@ -57,8 +57,11 @@ test("NextProcessWindow renders live steps, collapse/expand, brief vs detailed m
   expect(app.shows("id:next-process-modal")).toBe(false);
 
   // 6. Completed process strip opens full Process Detail Modal with expandable tool args & output
-  await app.press("id:next-process-strip");
+  await app.press("id:next-process-strip >> nth=0");
   await app.waitFor("id:next-process-modal");
+  const collapsedBox = app.layout("id:next-process-modal")!;
+  expect(collapsedBox.width).toBe(956);
+  expect(collapsedBox.height).toBe(772);
   expect(app.texts()).toContain("Ada process");
   expect(app.texts()).toContain("read_file");
   expect(app.texts()).toContain("bash");
@@ -70,6 +73,52 @@ test("NextProcessWindow renders live steps, collapse/expand, brief vs detailed m
   // Expand thinking in modal
   await app.press("id:next-modal-thinking-thinking");
   await app.waitFor("text:Looked at config.json.");
+
+  const expandedBox = app.layout("id:next-process-modal")!;
+  expect(expandedBox.width).toBe(956);
+  expect(expandedBox.height).toBe(772);
+
+  await app.press("label:Close");
+});
+
+test("NextProcessModal maintains fixed desktop RunPanel dimensions across 1-step, 20-step, and expanded states", async () => {
+  const app = await open(fixture, {
+    width: 1280,
+    height: 800,
+    locale: "en-US",
+  });
+
+  // 1-step completed process modal
+  await app.press("id:next-process-strip >> nth=1");
+  await app.waitFor("id:next-process-modal");
+  await app.waitFor("id:next-modal-tool-short-tool-1");
+  const shortBox = app.layout("id:next-process-modal")!;
+  expect(shortBox.width).toBe(960);
+  expect(shortBox.height).toBe(700);
+
+  await app.press("id:next-modal-tool-short-tool-1");
+  await app.waitFor("text:# eta");
+  const shortExpandedBox = app.layout("id:next-process-modal")!;
+  expect(shortExpandedBox.width).toBe(960);
+  expect(shortExpandedBox.height).toBe(700);
+
+  await app.press("label:Close");
+  await new Promise((r) => setTimeout(r, 250));
+  expect(app.shows("id:next-process-modal")).toBe(false);
+
+  // 20-step completed process modal
+  await app.press("id:next-process-strip >> nth=2");
+  await app.waitFor("id:next-process-modal");
+  await app.waitFor("id:next-modal-tool-long-tool-1");
+  const longBox = app.layout("id:next-process-modal")!;
+  expect(longBox.width).toBe(960);
+  expect(longBox.height).toBe(700);
+
+  await app.press("id:next-modal-tool-long-tool-1");
+  await app.waitFor("text:export const step1 = 1;");
+  const longExpandedBox = app.layout("id:next-process-modal")!;
+  expect(longExpandedBox.width).toBe(960);
+  expect(longExpandedBox.height).toBe(700);
 
   await app.press("label:Close");
 });

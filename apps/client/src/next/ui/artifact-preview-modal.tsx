@@ -1,4 +1,4 @@
-import { effect, signal, View, WebView } from "nsh";
+import { effect, signal, View, WebView, windowSize } from "nsh";
 import { useText } from "../../i18n";
 import { useHost } from "../../services/host";
 import {
@@ -17,10 +17,7 @@ import { KubaiIcon } from "./kubai-icon";
 import { Modal } from "./modal";
 import { NextText } from "./text";
 
-const artifactModalWidth = 780;
-// design-value: artifact preview modal height
-const artifactModalHeight = "78%";
-const previewFrameHeight = 480;
+const artifactModalMargin = 64;
 
 /**
  * Shared artifact preview modal for `src/next/` pages (Chat and Tasks).
@@ -55,8 +52,12 @@ export function ArtifactPreviewModal(props: {
       testID="next-artifact-preview-modal"
       title={props.artifact.title}
       subtitle={props.version !== undefined ? `v${props.version}` : undefined}
-      width={artifactModalWidth}
-      panelStyle={{ height: artifactModalHeight }}
+      width={Math.max(0, windowSize().width - artifactModalMargin)}
+      scroll={false}
+      panelStyle={{
+        height: Math.max(0, windowSize().height - artifactModalMargin),
+        maxHeight: "100%",
+      }}
       headerActions={
         <View
           role="button"
@@ -88,7 +89,14 @@ export function ArtifactPreviewModal(props: {
       <If
         when={!loading() ? url() : undefined}
         else={
-          <View style={{ paddingVertical: space[32], alignItems: "center" }}>
+          <View
+            style={{
+              flex: 1,
+              minHeight: 0,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
             <NextText variant="small" tone="muted">
               {loading() ? text("nextLoading") : text("nextNoPreview")}
             </NextText>
@@ -97,8 +105,10 @@ export function ArtifactPreviewModal(props: {
       >
         {(href) => (
           <View
+            testID="next-artifact-preview-frame"
             style={{
-              height: previewFrameHeight,
+              flex: 1,
+              minHeight: 0,
               borderRadius: radius.lg,
               overflow: "hidden",
               ...nextElevation(c()).surfaceStyle,

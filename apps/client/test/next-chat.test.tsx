@@ -19,6 +19,9 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   await app.press("id:next-process-strip >> nth=0");
   await app.waitFor("id:next-process-modal");
   await app.waitFor("text:read_file");
+  const processBox = app.layout("id:next-process-modal")!;
+  expect(processBox.width).toBe(960);
+  expect(processBox.height).toBe(700);
   await app.press("label:Close");
 
   // 3. Recipient selector bar works (no Everyone toggle)
@@ -31,6 +34,9 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   expect(app.texts()).toContain("#817");
   await app.press("id:next-member-inspect-neon");
   await app.waitFor("id:next-member-inspect-modal");
+  const inspectBox = app.layout("id:next-member-inspect-modal")!;
+  expect(inspectBox.width).toBe(960);
+  expect(inspectBox.height).toBe(700);
   await app.press("label:Close");
   await app.press("id:next-member-menu-neon");
   await app.waitFor("id:next-member-popover-neon");
@@ -67,6 +73,15 @@ test("NextChatPage renders header, message stream, attachments, recipient bar, a
   expect(app.texts()).not.toContain("Architecture Notes");
   await app.press("id:next-artifacts-reset-btn");
   await app.waitFor("id:next-artifact-row-art-2");
+  await app.press("id:next-artifact-row-art-1");
+  await app.waitFor("id:next-artifact-preview-modal");
+  await app.waitFor("id:next-artifact-preview-frame");
+  const previewBox = app.layout("id:next-artifact-preview-modal")!;
+  expect(previewBox.width).toBe(1216);
+  expect(previewBox.height).toBe(736);
+  const frameBox = app.layout("id:next-artifact-preview-frame")!;
+  expect(frameBox.height).toBeGreaterThan(600);
+  await app.press("label:Close");
 
   // 7. Files tab IDE tree + Code Preview Modal
   await app.press("id:next-rtab-files");

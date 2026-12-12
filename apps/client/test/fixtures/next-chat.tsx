@@ -370,6 +370,11 @@ function Fixture() {
         truncated: false,
       } as T;
     }
+    if (target === "artifacts" && action === "preview") {
+      return {
+        url: "data:text/html,%3Ch1%3EArtifact%20Preview%3C/h1%3E",
+      } as T;
+    }
     return {} as T;
   };
 
