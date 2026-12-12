@@ -42,6 +42,7 @@ function Fixture() {
   const host = createHost();
   const dark = signal(false);
   const tab = signal<NextRightTab>("members");
+  const conversationIdSignal = signal("conv-eta");
   const subCount = signal(0);
   const unsubCount = signal(0);
 
@@ -105,7 +106,7 @@ function Fixture() {
     { id: "s2", content: "Fix member cards", status: "in_progress" },
   ];
 
-  const tasks: BoardTaskView[] = [
+  const tasksSignal = signal<BoardTaskView[]>([
     {
       id: "task-896",
       number: 896,
@@ -119,7 +120,7 @@ function Fixture() {
       createdAt: yesterday,
       updatedAt: twoMinsAgo,
     } as BoardTaskView,
-  ];
+  ]);
 
   host.state.update((s) => ({
     ...s,
@@ -165,13 +166,27 @@ function Fixture() {
         revisions: {},
         version: 0,
       },
+      "sessions.sess-opus-other": {
+        sections: {
+          tasks: [],
+        },
+        revisions: {},
+        version: 0,
+      },
+      "sessions.sess-executor-other": {
+        sections: {
+          tasks: [],
+        },
+        revisions: {},
+        version: 0,
+      },
       agents: list([
         { id: "captain", name: "Captain", systemRole: "captain" } as AgentView,
         { id: "opus", name: "Opus" } as AgentView,
         { id: "reviewer", name: "Reviewer" } as AgentView,
         { id: "executor", name: "Executor" } as AgentView,
       ]),
-      tasks: list(tasks),
+      tasks: list(tasksSignal()),
       artifacts: list([]),
       inbox: list([]),
       captain: {
@@ -227,6 +242,69 @@ function Fixture() {
     );
   }
 
+  function clearExecutorWork() {
+    membersSignal.update((prev) =>
+      prev.map((m) =>
+        m.agentId === "executor" ? { ...m, status: "idle" } : m,
+      ),
+    );
+    tasksSignal.set([]);
+    host.state.update((s) => ({
+      ...s,
+      targets: {
+        ...s.targets,
+        "sessions.sess-executor": {
+          sections: {
+            tasks: [],
+          },
+          revisions: {},
+          version: 1,
+        },
+      },
+    }));
+  }
+
+  function loadManySteps() {
+    const manySteps: StoredTask[] = Array.from({ length: 222 }, (_, i) => ({
+      id: `step-${i + 1}`,
+      content: `Step ${i + 1}`,
+      status: i < 207 ? "completed" : i === 207 ? "in_progress" : "pending",
+    }));
+    host.state.update((s) => ({
+      ...s,
+      targets: {
+        ...s.targets,
+        "sessions.sess-reviewer": {
+          sections: {
+            ...s.targets["sessions.sess-reviewer"]?.sections,
+            tasks: manySteps,
+          },
+          revisions: {},
+          version: 2,
+        },
+      },
+    }));
+  }
+
+  function switchConversation() {
+    conversationIdSignal.set("conv-other");
+    membersSignal.set([
+      {
+        agentId: "opus",
+        sessionId: "sess-opus-other",
+        lastSeq: 1,
+        status: "idle",
+      },
+      {
+        agentId: "executor",
+        sessionId: "sess-executor-other",
+        lastSeq: 1,
+        status: "idle",
+      },
+    ]);
+    tasksSignal.set([]);
+  }
+
   const c = () => palette(dark() ? "dark" : "light");
 
   return (
@@ -266,6 +344,30 @@ function Fixture() {
               >
                 <NextText>Toggle theme</NextText>
               </View>
+              <View
+                testID="test-clear-executor"
+                role="button"
+                accessibilityLabel="Clear executor"
+                onPress={clearExecutorWork}
+              >
+                <NextText>Clear executor</NextText>
+              </View>
+              <View
+                testID="test-load-many-steps"
+                role="button"
+                accessibilityLabel="Load 222 steps"
+                onPress={loadManySteps}
+              >
+                <NextText>Load 222 steps</NextText>
+              </View>
+              <View
+                testID="test-switch-conversation"
+                role="button"
+                accessibilityLabel="Switch conversation"
+                onPress={switchConversation}
+              >
+                <NextText>Switch conversation</NextText>
+              </View>
             </View>
             <View testID="test-sub-counts">
               <NextText>{`subs:${subCount()} unsubs:${unsubCount()}`}</NextText>
@@ -275,13 +377,15 @@ function Fixture() {
           <NextRightSidebar
             tab={tab()}
             onTabChange={tab.set}
-            conversationId="conv-eta"
-            conversationName="eta"
+            conversationId={conversationIdSignal()}
+            conversationName={
+              conversationIdSignal() === "conv-eta" ? "eta" : "other"
+            }
             isGroup={true}
             archived={false}
             stewardId="opus"
             members={membersSignal()}
-            tasks={tasks}
+            tasks={tasksSignal()}
             artifacts={[]}
             dockedTaskId=""
             onSelectTask={() => {}}

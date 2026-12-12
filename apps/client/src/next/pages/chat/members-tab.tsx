@@ -728,6 +728,17 @@ function MemberCard(props: {
   };
   const stepsDone = () =>
     steps().filter((s) => s.status === "completed").length;
+  const stepsInProgress = () =>
+    steps().filter((s) => s.status === "in_progress").length;
+  const completedPct = () => {
+    const total = steps().length;
+    return total > 0 ? (stepsDone() / total) * 100 : 0;
+  };
+  const inProgressPct = () => {
+    const total = steps().length;
+    if (total === 0) return 0;
+    return Math.min(100 - completedPct(), (stepsInProgress() / total) * 100);
+  };
 
   async function stopReply() {
     props.onCloseMenu();
@@ -994,24 +1005,37 @@ function MemberCard(props: {
             </View>
           </View>
 
-          <View style={{ ...row, gap: space[2], height: stepTrackHeight }}>
-            <Each of={steps()} key={(s) => s.id}>
-              {(st) => (
-                <View
-                  style={{
-                    flex: 1,
-                    height: stepTrackHeight,
-                    borderRadius: radius.none,
-                    backgroundColor:
-                      st().status === "completed"
-                        ? c().green
-                        : st().status === "in_progress"
-                          ? c().blue
-                          : c().selected,
-                  }}
-                />
-              )}
-            </Each>
+          <View
+            testID={`next-member-step-track-${props.member.agentId}`}
+            style={{
+              ...row,
+              width: "100%",
+              height: stepTrackHeight,
+              borderRadius: radius.pill,
+              backgroundColor: c().selected,
+              overflow: "hidden",
+            }}
+          >
+            <If when={stepsDone() > 0}>
+              <View
+                testID={`next-member-step-done-${props.member.agentId}`}
+                style={{
+                  width: `${completedPct()}%`,
+                  height: stepTrackHeight,
+                  backgroundColor: c().green,
+                }}
+              />
+            </If>
+            <If when={stepsInProgress() > 0}>
+              <View
+                testID={`next-member-step-active-${props.member.agentId}`}
+                style={{
+                  width: `${inProgressPct()}%`,
+                  height: stepTrackHeight,
+                  backgroundColor: c().blue,
+                }}
+              />
+            </If>
           </View>
 
           <If when={stepsOpen()}>
@@ -1263,7 +1287,10 @@ export function NextMembersTab(props: {
           </If>
         }
       >
-        <Each of={regularMembers()} key={(m) => m.agentId}>
+        <Each
+          of={regularMembers()}
+          key={(m) => `${props.conversationId}:${m.agentId}`}
+        >
           {(mem) => (
             <MemberCard
               conversationId={props.conversationId}
