@@ -266,7 +266,7 @@ function NextComposerBody(
                     <NextText
                       variant="caption"
                       tone={active() ? "ink" : "muted"}
-                      weight={active() ? weight.strong : weight.medium}
+                      weight={weight.medium}
                     >
                       {name()}
                     </NextText>

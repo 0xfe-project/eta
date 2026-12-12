@@ -163,7 +163,7 @@ export function NextTasksHeader(props: {
                     <NextText
                       variant="small"
                       tone={active() ? "ink" : "muted"}
-                      weight={active() ? weight.strong : weight.medium}
+                      weight={weight.medium}
                     >
                       {tab().label}
                     </NextText>
@@ -206,7 +206,7 @@ export function NextTasksHeader(props: {
                       alignItems: "center",
                       justifyContent: "center",
                       opacity: active() ? 1 : opacity.muted,
-                      borderWidth: active() ? border.thick : 0,
+                      borderWidth: border.thick,
                       borderColor: active() ? c().ink : "transparent",
                       cursor: "pointer",
                     }}
@@ -278,9 +278,10 @@ export function NextTasksHeader(props: {
                 height: compactControlHeight,
                 paddingHorizontal: space[8],
                 borderRadius: radius.lg,
+                ...nextElevation(c()).surfaceStyle,
                 ...(props.displayOpen
                   ? { backgroundColor: nextElevation(c()).cardActive }
-                  : nextElevation(c()).surfaceStyle),
+                  : {}),
                 cursor: "pointer",
               }}
             >
@@ -321,7 +322,7 @@ export function NextTasksHeader(props: {
                 <NextText
                   variant="caption"
                   tone={props.view === "list" ? "ink" : "muted"}
-                  weight={props.view === "list" ? weight.strong : weight.medium}
+                  weight={weight.medium}
                 >
                   {text("nextListView")}
                 </NextText>
@@ -353,9 +354,7 @@ export function NextTasksHeader(props: {
                 <NextText
                   variant="caption"
                   tone={props.view === "board" ? "ink" : "muted"}
-                  weight={
-                    props.view === "board" ? weight.strong : weight.medium
-                  }
+                  weight={weight.medium}
                 >
                   {text("nextBoardView")}
                 </NextText>
@@ -406,7 +405,7 @@ export function NextTasksHeader(props: {
                 <NextText
                   variant="caption"
                   tone={props.showDone ? "ink" : "muted"}
-                  weight={props.showDone ? weight.medium : weight.regular}
+                  weight={weight.medium}
                 >
                   {props.showDone ? text("nextOn") : text("nextOff")}
                 </NextText>
@@ -437,7 +436,7 @@ export function NextTasksHeader(props: {
                 <NextText
                   variant="caption"
                   tone={props.showArchived ? "ink" : "muted"}
-                  weight={props.showArchived ? weight.medium : weight.regular}
+                  weight={weight.medium}
                 >
                   {props.showArchived ? text("nextOn") : text("nextOff")}
                 </NextText>
@@ -489,7 +488,7 @@ export function NextTasksHeader(props: {
                         <NextText
                           variant="caption"
                           tone={active() ? "ink" : "muted"}
-                          weight={active() ? weight.medium : weight.regular}
+                          weight={weight.medium}
                         >
                           {entry().label}
                         </NextText>

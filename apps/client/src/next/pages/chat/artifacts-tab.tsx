@@ -338,11 +338,7 @@ export function NextArtifactsTab(props: {
                   <NextText
                     variant="caption"
                     tone={filters().publisher === null ? "ink" : "mutedInk"}
-                    weight={
-                      filters().publisher === null
-                        ? weight.strong
-                        : weight.regular
-                    }
+                    weight={weight.medium}
                   >
                     {text("nextAll")}
                   </NextText>
@@ -372,7 +368,7 @@ export function NextArtifactsTab(props: {
                         <NextText
                           variant="caption"
                           tone={active() ? "ink" : "mutedInk"}
-                          weight={active() ? weight.strong : weight.regular}
+                          weight={weight.medium}
                         >
                           {publisherName(pub().id)}
                         </NextText>
