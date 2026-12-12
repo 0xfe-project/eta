@@ -59,7 +59,13 @@ import {
   space,
   weight,
 } from "../../../shared/tokens";
-import { CaptainBloomAvatar, Modal, NextText, SegControl } from "../../ui";
+import {
+  CaptainBloomAvatar,
+  Modal,
+  NextSelect,
+  NextText,
+  SegControl,
+} from "../../ui";
 import { AutoButton, TogglePill } from "./automations-controls";
 
 // design-value: concept v73 Rule Create/Edit Modal width is 600px
@@ -931,53 +937,25 @@ export function RuleEditorModal(props: {
                     <NextText variant="caption" tone="muted">
                       {uiText("autoTriggerProviderLabel")}
                     </NextText>
-                    <View style={{ ...row, gap: space[4], flexWrap: "wrap" }}>
-                      <Each
-                        of={triggerSources()}
-                        key={(src) => `${src.provider}::${src.source}`}
-                      >
-                        {(src) => {
-                          const active = () =>
-                            triggerProvider() === src().provider &&
-                            triggerSource() === src().source;
-                          return (
-                            <View
-                              role="button"
-                              accessibilityLabel={src().label}
-                              accessibilityState={{ selected: active() }}
-                              onPress={() =>
-                                selectSourceKey(src().provider, src().source)
-                              }
-                              focusVisibleStyle={focusRing(c())}
-                              style={{
-                                height: control.md,
-                                paddingHorizontal: space[8],
-                                borderRadius: radius.md,
-                                backgroundColor: active()
-                                  ? c().button
-                                  : c().canvas,
-                                boxShadow: active()
-                                  ? undefined
-                                  : [...shadowSet().btn],
-                                alignItems: "center",
-                                justifyContent: "center",
-                                cursor: "pointer",
-                              }}
-                            >
-                              <NextText
-                                variant="caption"
-                                tone={active() ? "buttonInk" : "ink"}
-                                weight={
-                                  active() ? weight.strong : weight.medium
-                                }
-                              >
-                                {src().label}
-                              </NextText>
-                            </View>
+                    <NextSelect
+                      testID="next-auto-trigger-source"
+                      label={uiText("autoTriggerProviderLabel")}
+                      value={`${triggerProvider()}::${triggerSource()}`}
+                      options={triggerSources().map((src) => ({
+                        value: `${src.provider}::${src.source}`,
+                        label: src.label,
+                      }))}
+                      onChange={(key) => {
+                        const sep = key.indexOf("::");
+                        if (sep >= 0) {
+                          selectSourceKey(
+                            key.slice(0, sep),
+                            key.slice(sep + 2),
                           );
-                        }}
-                      </Each>
-                    </View>
+                        }
+                      }}
+                      fullWidth
+                    />
                   </View>
 
                   {/* Event Type Picker */}
@@ -986,56 +964,26 @@ export function RuleEditorModal(props: {
                       <NextText variant="caption" tone="muted">
                         {uiText("autoTriggerEventLabel")}
                       </NextText>
-                      <View style={{ ...row, gap: space[4], flexWrap: "wrap" }}>
-                        <Each
-                          of={eventsForSource()}
-                          key={(item) => item.trigger}
-                        >
-                          {(item) => {
-                            const active = () =>
-                              triggerSlug() === item().trigger;
-                            const label = () =>
-                              triggerNameText(
-                                item().provider,
-                                item().trigger,
-                                item().name,
-                              );
-                            return (
-                              <View
-                                role="button"
-                                accessibilityLabel={label()}
-                                accessibilityState={{ selected: active() }}
-                                onPress={() => selectTriggerItem(item())}
-                                focusVisibleStyle={focusRing(c())}
-                                style={{
-                                  height: control.md,
-                                  paddingHorizontal: space[8],
-                                  borderRadius: radius.md,
-                                  backgroundColor: active()
-                                    ? c().button
-                                    : c().canvas,
-                                  boxShadow: active()
-                                    ? undefined
-                                    : [...shadowSet().btn],
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  cursor: "pointer",
-                                }}
-                              >
-                                <NextText
-                                  variant="caption"
-                                  tone={active() ? "buttonInk" : "ink"}
-                                  weight={
-                                    active() ? weight.strong : weight.medium
-                                  }
-                                >
-                                  {label()}
-                                </NextText>
-                              </View>
-                            );
-                          }}
-                        </Each>
-                      </View>
+                      <NextSelect
+                        testID="next-auto-trigger-event"
+                        label={uiText("autoTriggerEventLabel")}
+                        value={triggerSlug()}
+                        options={eventsForSource().map((item) => ({
+                          value: item.trigger,
+                          label: triggerNameText(
+                            item.provider,
+                            item.trigger,
+                            item.name,
+                          ),
+                        }))}
+                        onChange={(slug) => {
+                          const found = eventsForSource().find(
+                            (i) => i.trigger === slug,
+                          );
+                          if (found) selectTriggerItem(found);
+                        }}
+                        fullWidth
+                      />
                     </View>
                   </If>
 
@@ -1048,47 +996,17 @@ export function RuleEditorModal(props: {
                       <NextText variant="caption" tone="muted">
                         {uiText("triggerAccount")}
                       </NextText>
-                      <View style={{ ...row, gap: space[4], flexWrap: "wrap" }}>
-                        <Each of={accountOptions()} key={(acc) => acc.id}>
-                          {(acc) => {
-                            const active = () =>
-                              triggerAccountId() === acc().id;
-                            return (
-                              <View
-                                role="button"
-                                accessibilityLabel={acc().label}
-                                accessibilityState={{ selected: active() }}
-                                onPress={() => triggerAccountId.set(acc().id)}
-                                focusVisibleStyle={focusRing(c())}
-                                style={{
-                                  height: control.md,
-                                  paddingHorizontal: space[8],
-                                  borderRadius: radius.md,
-                                  backgroundColor: active()
-                                    ? c().button
-                                    : c().canvas,
-                                  boxShadow: active()
-                                    ? undefined
-                                    : [...shadowSet().btn],
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  cursor: "pointer",
-                                }}
-                              >
-                                <NextText
-                                  variant="caption"
-                                  tone={active() ? "buttonInk" : "ink"}
-                                  weight={
-                                    active() ? weight.strong : weight.medium
-                                  }
-                                >
-                                  {acc().label}
-                                </NextText>
-                              </View>
-                            );
-                          }}
-                        </Each>
-                      </View>
+                      <NextSelect
+                        testID="next-auto-trigger-account"
+                        label={uiText("triggerAccount")}
+                        value={triggerAccountId() ?? ""}
+                        options={accountOptions().map((acc) => ({
+                          value: acc.id,
+                          label: acc.label,
+                        }))}
+                        onChange={(id) => triggerAccountId.set(id)}
+                        fullWidth
+                      />
                       <If
                         when={
                           (selectedCatalogItem()?.accounts.length ?? 0) > 1 &&

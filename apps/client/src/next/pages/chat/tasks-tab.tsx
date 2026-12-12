@@ -29,11 +29,9 @@ import {
   treeRows,
 } from "../../../shared/panel-tree";
 import { activeTaskRun } from "../../../shared/task-runs";
-import { colors, focusRing, isDarkCanvas, row } from "../../../shared/theme";
+import { colors, focusRing, row } from "../../../shared/theme";
 import {
   control,
-  layer,
-  nextShadow,
   opacity,
   radius,
   space,
@@ -43,6 +41,7 @@ import {
   ArtifactPreviewModal,
   KubaiIcon,
   NextMarkdown,
+  NextPopover,
   NextText,
   TaskGlyph,
   WinkfoldAvatar,
@@ -91,9 +90,6 @@ function DockedTaskDetail(props: {
   const summary = () => host.tasks().find((t) => t.id === props.taskId);
   const task = () => detail() ?? summary();
   const activity = () => host.list<TaskActivityView>(target(), "activity");
-
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
   async function updateStatus(nextStatus: BoardTaskStatus) {
     statusPickerOpen.set(false);
@@ -202,28 +198,74 @@ function DockedTaskDetail(props: {
                 paddingHorizontal: space[2],
               }}
             >
-              <View
-                role="button"
-                accessibilityLabel={taskStatusLabel(item().status)}
-                onPress={() => statusPickerOpen.set(!statusPickerOpen())}
-                hoverStyle={{ backgroundColor: c().selectedSoft }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  gap: space[2],
-                  paddingVertical: space[2],
-                  paddingHorizontal: space[4],
-                  borderRadius: radius.md,
-                  cursor: "pointer",
-                }}
+              <NextPopover
+                open={statusPickerOpen()}
+                onOpenChange={statusPickerOpen.set}
+                popupStyle={{ padding: space[4] }}
+                trigger={
+                  <View
+                    role="button"
+                    accessibilityLabel={taskStatusLabel(item().status)}
+                    accessibilityState={{ expanded: statusPickerOpen() }}
+                    hoverStyle={{ backgroundColor: c().selectedSoft }}
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      ...row,
+                      gap: space[2],
+                      paddingVertical: space[2],
+                      paddingHorizontal: space[4],
+                      borderRadius: radius.md,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <NextText variant="caption" weight={weight.medium}>
+                      {taskStatusLabel(item().status)}
+                    </NextText>
+                    <NextText variant="caption" tone="faint">
+                      ▾
+                    </NextText>
+                  </View>
+                }
               >
-                <NextText variant="caption" weight={weight.medium}>
-                  {taskStatusLabel(item().status)}
-                </NextText>
-                <NextText variant="caption" tone="faint">
-                  ▾
-                </NextText>
-              </View>
+                <View style={{ gap: space[2] }}>
+                  <Each of={statusOrder}>
+                    {(st) => (
+                      <View
+                        role="button"
+                        onPress={() => void updateStatus(st())}
+                        hoverStyle={{ backgroundColor: c().selected }}
+                        style={{
+                          ...row,
+                          justifyContent: "space-between",
+                          gap: space[8],
+                          paddingVertical: space[4],
+                          paddingHorizontal: space[8],
+                          borderRadius: radius.sm,
+                          backgroundColor:
+                            item().status === st()
+                              ? c().selected
+                              : "transparent",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <NextText
+                          variant="caption"
+                          weight={
+                            item().status === st()
+                              ? weight.strong
+                              : weight.regular
+                          }
+                        >
+                          {taskStatusLabel(st())}
+                        </NextText>
+                        <If when={item().status === st()}>
+                          <KubaiIcon name="check" sm />
+                        </If>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </NextPopover>
 
               <NextText variant="caption" tone="faint">
                 ·
@@ -292,49 +334,6 @@ function DockedTaskDetail(props: {
                 </NextText>
               </View>
             </View>
-
-            <If when={statusPickerOpen()}>
-              <View
-                style={{
-                  ...row,
-                  flexWrap: "wrap",
-                  gap: space[4],
-                  padding: space[8],
-                  borderRadius: radius.md,
-                  backgroundColor: c().canvas,
-                  boxShadow: [...shadowSet().btn],
-                }}
-              >
-                <Each of={statusOrder}>
-                  {(st) => (
-                    <View
-                      role="button"
-                      onPress={() => void updateStatus(st())}
-                      hoverStyle={{ backgroundColor: c().selected }}
-                      style={{
-                        paddingVertical: space[2],
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.sm,
-                        backgroundColor:
-                          item().status === st() ? c().selected : "transparent",
-                        cursor: "pointer",
-                      }}
-                    >
-                      <NextText
-                        variant="caption"
-                        weight={
-                          item().status === st()
-                            ? weight.strong
-                            : weight.regular
-                        }
-                      >
-                        {taskStatusLabel(st())}
-                      </NextText>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </If>
 
             <If when={detailsOpen()}>
               <View
@@ -675,9 +674,6 @@ export function NextTasksTab(props: {
   const sortOpen = signal(false);
   const openFolded = signal<BoardTaskStatus[]>([]);
 
-  const shadowSet = () =>
-    isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
-
   const sortLabel = (sort: TaskPanelSort) =>
     sort === "needs" ? uiText("tasksSortNeedsYou") : uiText("tasksSortUpdated");
 
@@ -704,79 +700,49 @@ export function NextTasksTab(props: {
                 justifyContent: "space-between",
                 gap: space[8],
                 paddingHorizontal: space[2],
-                position: "relative",
-                zIndex: layer.modal,
               }}
             >
-              <View
-                testID="next-tasks-sort-btn"
-                role="button"
-                accessibilityLabel={uiText("tasksSortBy")}
-                accessibilityState={{ expanded: sortOpen() }}
-                onPress={() => sortOpen.set(!sortOpen())}
-                hoverStyle={{ backgroundColor: c().selected }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  gap: space[4],
-                  height: control.sm,
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.md,
-                  cursor: "pointer",
-                  minWidth: 0,
+              <NextPopover
+                open={sortOpen()}
+                onOpenChange={sortOpen.set}
+                popupStyle={{
+                  minWidth: sortMenuMinWidth,
+                  padding: space[4],
+                  borderRadius: radius.lg,
+                  gap: space[2],
                 }}
+                trigger={
+                  <View
+                    testID="next-tasks-sort-btn"
+                    role="button"
+                    accessibilityLabel={uiText("tasksSortBy")}
+                    accessibilityState={{ expanded: sortOpen() }}
+                    hoverStyle={{ backgroundColor: c().selected }}
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      ...row,
+                      gap: space[4],
+                      height: control.sm,
+                      paddingHorizontal: space[8],
+                      borderRadius: radius.md,
+                      cursor: "pointer",
+                      minWidth: 0,
+                    }}
+                  >
+                    <KubaiIcon name="sliders" sm />
+                    <NextText
+                      variant="caption"
+                      tone="ink"
+                      weight={weight.medium}
+                      lines={1}
+                    >
+                      {sortLabel(taskPanelSort())}
+                    </NextText>
+                    <KubaiIcon name="down" sm />
+                  </View>
+                }
               >
-                <KubaiIcon name="sliders" sm />
-                <NextText
-                  variant="caption"
-                  tone="ink"
-                  weight={weight.medium}
-                  lines={1}
-                >
-                  {sortLabel(taskPanelSort())}
-                </NextText>
-                <KubaiIcon name="down" sm />
-              </View>
-
-              <View
-                testID="next-tasks-new-btn"
-                role="button"
-                accessibilityLabel={text("nextNewTask")}
-                onPress={props.onCreateTask}
-                hoverStyle={{ backgroundColor: c().selected }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  gap: space[4],
-                  height: control.sm,
-                  paddingHorizontal: space[8],
-                  borderRadius: radius.md,
-                  cursor: "pointer",
-                  flexShrink: 0,
-                }}
-              >
-                <KubaiIcon name="plus" sm />
-                <NextText variant="caption" tone="ink" weight={weight.medium}>
-                  {text("nextNew")}
-                </NextText>
-              </View>
-
-              <If when={sortOpen()}>
-                <View
-                  testID="next-tasks-sort-menu"
-                  style={{
-                    position: "absolute",
-                    top: control.sm + space[4],
-                    left: space[2],
-                    minWidth: sortMenuMinWidth,
-                    padding: space[4],
-                    borderRadius: radius.lg,
-                    backgroundColor: c().canvas,
-                    boxShadow: [...shadowSet().float],
-                    gap: space[2],
-                    zIndex: layer.modal,
-                  }}
-                >
+                <View testID="next-tasks-sort-menu" style={{ gap: space[2] }}>
                   <Each of={["needs", "updated"] as const}>
                     {(opt) => {
                       const active = () => taskPanelSort() === opt();
@@ -820,7 +786,30 @@ export function NextTasksTab(props: {
                     }}
                   </Each>
                 </View>
-              </If>
+              </NextPopover>
+
+              <View
+                testID="next-tasks-new-btn"
+                role="button"
+                accessibilityLabel={text("nextNewTask")}
+                onPress={props.onCreateTask}
+                hoverStyle={{ backgroundColor: c().selected }}
+                focusVisibleStyle={focusRing(c())}
+                style={{
+                  ...row,
+                  gap: space[4],
+                  height: control.sm,
+                  paddingHorizontal: space[8],
+                  borderRadius: radius.md,
+                  cursor: "pointer",
+                  flexShrink: 0,
+                }}
+              >
+                <KubaiIcon name="plus" sm />
+                <NextText variant="caption" tone="ink" weight={weight.medium}>
+                  {text("nextNew")}
+                </NextText>
+              </View>
             </View>
 
             <If

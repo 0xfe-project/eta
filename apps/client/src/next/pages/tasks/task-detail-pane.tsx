@@ -46,6 +46,7 @@ import {
   ArtifactPreviewModal,
   KubaiIcon,
   NextMarkdown,
+  NextPopover,
   NextScroll,
   NextText,
   TaskGlyph,
@@ -356,29 +357,81 @@ export function NextTaskDetailPane(props: {
                 flexShrink: 0,
               }}
             >
-              <View
-                testID="next-task-detail-status-btn"
-                role="button"
-                accessibilityLabel={taskStatusLabel(item().status)}
-                onPress={() => statusPickerOpen.set(!statusPickerOpen())}
-                hoverStyle={{ backgroundColor: c().selectedSoft }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  ...row,
-                  gap: space[2],
-                  paddingVertical: space[2],
-                  paddingHorizontal: space[4],
-                  borderRadius: radius.md,
-                  cursor: "pointer",
-                }}
+              <NextPopover
+                open={statusPickerOpen()}
+                onOpenChange={statusPickerOpen.set}
+                popupStyle={{ padding: space[4] }}
+                trigger={
+                  <View
+                    testID="next-task-detail-status-btn"
+                    role="button"
+                    accessibilityLabel={taskStatusLabel(item().status)}
+                    accessibilityState={{ expanded: statusPickerOpen() }}
+                    hoverStyle={{ backgroundColor: c().selectedSoft }}
+                    focusVisibleStyle={focusRing(c())}
+                    style={{
+                      ...row,
+                      gap: space[2],
+                      paddingVertical: space[2],
+                      paddingHorizontal: space[4],
+                      borderRadius: radius.md,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <NextText variant="caption" weight={weight.medium}>
+                      {taskStatusLabel(item().status)}
+                    </NextText>
+                    <NextText variant="caption" tone="faint">
+                      ▾
+                    </NextText>
+                  </View>
+                }
               >
-                <NextText variant="caption" weight={weight.medium}>
-                  {taskStatusLabel(item().status)}
-                </NextText>
-                <NextText variant="caption" tone="faint">
-                  ▾
-                </NextText>
-              </View>
+                <View
+                  testID="next-task-pane-status-picker"
+                  style={{ gap: space[2] }}
+                >
+                  <Each of={ALL_TASK_STATUSES}>
+                    {(st) => (
+                      <View
+                        testID={`next-pane-status-${st()}`}
+                        role="button"
+                        onPress={() => void updateStatus(st())}
+                        hoverStyle={{
+                          backgroundColor: nextElevation(c()).cardHover,
+                        }}
+                        style={{
+                          ...row,
+                          justifyContent: "space-between",
+                          gap: space[8],
+                          paddingVertical: space[4],
+                          paddingHorizontal: space[8],
+                          borderRadius: radius.sm,
+                          backgroundColor:
+                            item().status === st()
+                              ? nextElevation(c()).cardActive
+                              : "transparent",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <NextText
+                          variant="caption"
+                          weight={
+                            item().status === st()
+                              ? weight.strong
+                              : weight.regular
+                          }
+                        >
+                          {taskStatusLabel(st())}
+                        </NextText>
+                        <If when={item().status === st()}>
+                          <KubaiIcon name="check" sm />
+                        </If>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </NextPopover>
 
               <NextText variant="caption" tone="faint">
                 ·
@@ -441,57 +494,6 @@ export function NextTaskDetailPane(props: {
                 </View>
               </If>
             </View>
-
-            {/* Inline Status Picker (all 7 statuses) */}
-            <If when={statusPickerOpen()}>
-              <View
-                testID="next-task-pane-status-picker"
-                style={{
-                  ...row,
-                  flexWrap: "wrap",
-                  gap: space[4],
-                  marginHorizontal: space[16],
-                  marginBottom: space[8],
-                  padding: space[8],
-                  borderRadius: radius.md,
-                  ...nextElevation(c()).surfaceStyle,
-                  flexShrink: 0,
-                }}
-              >
-                <Each of={ALL_TASK_STATUSES}>
-                  {(st) => (
-                    <View
-                      testID={`next-pane-status-${st()}`}
-                      role="button"
-                      onPress={() => void updateStatus(st())}
-                      hoverStyle={{
-                        backgroundColor: nextElevation(c()).cardHover,
-                      }}
-                      style={{
-                        paddingVertical: space[2],
-                        paddingHorizontal: space[8],
-                        borderRadius: radius.sm,
-                        ...(item().status === st()
-                          ? nextElevation(c()).cardStyle
-                          : { backgroundColor: "transparent" }),
-                        cursor: "pointer",
-                      }}
-                    >
-                      <NextText
-                        variant="caption"
-                        weight={
-                          item().status === st()
-                            ? weight.strong
-                            : weight.regular
-                        }
-                      >
-                        {taskStatusLabel(st())}
-                      </NextText>
-                    </View>
-                  )}
-                </Each>
-              </View>
-            </If>
 
             {/* Chat-like Activity Thread (zero horizontal dividers) */}
             <NextScroll
