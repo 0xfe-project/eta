@@ -40,6 +40,7 @@ export * from "./thinking";
 export type * from "./types";
 export { SERVICE_PROTOCOL } from "./types";
 export * from "./usage";
+export * from "./web-search";
 
 /** The existing hello payload, specialized without coupling the pipe to business types. */
 export type HelloFrame = WireHelloFrame<MountedPlugin, ViewDiagnostics>;

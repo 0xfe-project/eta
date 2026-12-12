@@ -316,9 +316,9 @@ export type PrivateNetworkEntryReason =
   | "loopback";
 
 /**
- * Which private addresses `web_fetch` may reach (`web.privateNetwork` in `config.json`): networks
- * and host names, each with an optional port, plus loopback behind its own switch. Link-local and
- * cloud metadata addresses are never reachable, whatever the list says.
+ * Which private addresses IM channels and routine triggers may reach (`web.privateNetwork` in
+ * `config.json`): networks and host names, each with an optional port, plus loopback behind its
+ * own switch. Link-local and cloud metadata addresses are never reachable, whatever the list says.
  */
 export interface PrivateNetworkConfig {
   /** The entries as written, the invalid ones included (they have no effect). */
@@ -334,6 +334,8 @@ export interface ProvidersView {
   network?: NetworkConfig;
   /** Absent when the config has no `web.privateNetwork`: no private address is reachable. */
   privateNetwork?: PrivateNetworkConfig;
+  /** Absent when the config has no `web.search`: defaults to `off`. */
+  webSearch?: import("./web-search").WebSearchConfig;
   providers: ProviderSummary[];
   /** The config file's content hash: a write carries the revision it read. */
   revision: string;

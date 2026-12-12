@@ -135,6 +135,7 @@ export {
   ProviderConfigStore,
   type ProviderConfigStoreOptions,
 } from "./providers/store";
+export type { WebSearchSecretConfig } from "./providers/store";
 export { redactionMiddleware } from "./redact";
 export {
   type OpContext,

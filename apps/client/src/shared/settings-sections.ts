@@ -172,7 +172,17 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     message: "network",
     icon: "sliders",
     group: "workflow",
-    keywords: ["network", "web_fetch", "loopback", "private", "网络", "局域网"],
+    keywords: [
+      "network",
+      "web_search",
+      "searxng",
+      "search",
+      "loopback",
+      "private",
+      "网络",
+      "局域网",
+      "搜索",
+    ],
   },
   {
     id: "archived",

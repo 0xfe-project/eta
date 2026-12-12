@@ -74,7 +74,7 @@ import type { GroupMember } from "./members";
 import type { ChannelRecord, ChannelStore, StoredTarget } from "./store";
 import { Buffer } from "node:buffer";
 import { AppError, safeFetch } from "@searxng-js/sex-egress";
-import { blockedHere, privateNetworkAccessOf, proxyFor } from "../web/service";
+import { blockedHere, privateNetworkAccessOf, proxyFor } from "../web/egress";
 import {
   ChannelAuthError,
   ChannelConflictError,

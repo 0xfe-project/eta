@@ -96,6 +96,7 @@ function Fixture() {
       "providers.delete",
       "providers.check",
       "providers.setPrivateNetwork",
+      "providers.setWebSearch",
       "acp.save",
       "acp.delete",
       "acp.test",

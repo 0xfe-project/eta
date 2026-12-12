@@ -11,6 +11,8 @@ import type {
   ProvidersView,
   TaskBoardSettings,
   TaskDraftTimeout,
+  WebSearchMode,
+  WebSearchProviderId,
 } from "@eta/client-contracts";
 import type { NotificationPermission } from "nsh";
 import type { Message } from "../../../i18n";
@@ -88,6 +90,12 @@ import {
 } from "../../../shared/settings-builders";
 import { Fonts, palette, row } from "../../../shared/theme";
 import { border, radius, space } from "../../../shared/tokens";
+import {
+  WEB_SEARCH_PROVIDER_OPTIONS,
+  webSearchHasKeyFor,
+  webSearchModeOf,
+  webSearchProviderOf,
+} from "../../../shared/web-search";
 import {
   Modal,
   NextEmptyState,
@@ -1896,14 +1904,59 @@ export function NetworkSection() {
   const draft = signal("");
   const problem = signal("");
   const saving = signal(false);
+  const searchKeyDraft = signal("");
+  const searchProblem = signal("");
+  const searchSaving = signal(false);
 
   const config = () => host.section<ProvidersView>("providers", "config");
+  const webSearch = () => config()?.webSearch;
+  const searchMode = () => webSearchModeOf(webSearch());
+  const searchProvider = () => webSearchProviderOf(webSearch());
+  const searchHasKey = () => webSearchHasKeyFor(webSearch(), searchProvider());
+  const searchEditable = () => host.can("providers.setWebSearch");
   const current = () => config()?.privateNetwork;
   const allow = () => current()?.allow ?? [];
   const loopback = () => current()?.loopback ?? false;
   const invalidReason = (entry: string) =>
     current()?.invalid.find((item) => item.entry === entry)?.reason;
   const editable = () => host.can("providers.setPrivateNetwork");
+
+  async function saveWebSearch(next: {
+    mode: WebSearchMode;
+    provider?: WebSearchProviderId;
+    apiKey?: string | null;
+  }) {
+    const state = config();
+    if (!state || searchSaving()) return false;
+    searchSaving.set(true);
+    searchProblem.set("");
+    try {
+      await host.call("providers", "setWebSearch", {
+        revision: state.revision,
+        ...next,
+      });
+      return true;
+    } catch (error) {
+      searchProblem.set(problemText(error));
+      return false;
+    } finally {
+      searchSaving.set(false);
+    }
+  }
+
+  async function saveSearchKey() {
+    const trimmed = searchKeyDraft().trim();
+    if (!trimmed) return;
+    if (
+      await saveWebSearch({
+        mode: searchMode(),
+        provider: searchProvider(),
+        apiKey: trimmed,
+      })
+    ) {
+      searchKeyDraft.set("");
+    }
+  }
 
   async function save(next: { allow: string[]; loopback: boolean }) {
     const state = config();
@@ -1941,12 +1994,130 @@ export function NetworkSection() {
 
   return (
     <View testID="next-settings-network" style={{ gap: space[24] }}>
+      <SetSection title={uiText("webSearch")}>
+        <SetRow
+          title={uiText("webSearchMode")}
+          description={
+            searchMode() === "off"
+              ? uiText("webSearchModeOffHint")
+              : searchMode() === "searxng"
+                ? uiText("webSearchModeSearxngHint")
+                : uiText("webSearchModeProviderHint")
+          }
+          trailing={
+            <SegControl
+              testID="next-web-search-mode"
+              value={searchMode()}
+              options={[
+                { value: "off", label: uiText("webSearchModeOff") },
+                { value: "searxng", label: uiText("webSearchModeSearxng") },
+                { value: "provider", label: uiText("webSearchModeProvider") },
+              ]}
+              onChange={(mode) => {
+                if (searchSaving() || !searchEditable()) return;
+                void saveWebSearch({
+                  mode,
+                  ...(mode === "provider"
+                    ? { provider: searchProvider() }
+                    : webSearch()?.provider
+                      ? { provider: webSearch()!.provider }
+                      : {}),
+                });
+              }}
+            />
+          }
+        />
+        <If when={searchMode() === "provider"}>
+          <SetRow
+            divider
+            title={uiText("webSearchProviderLabel")}
+            trailing={
+              <SetSelect
+                testID="next-web-search-provider"
+                label={uiText("webSearchProviderLabel")}
+                value={searchProvider()}
+                options={WEB_SEARCH_PROVIDER_OPTIONS}
+                disabled={searchSaving() || !searchEditable()}
+                onChange={(provider) => {
+                  searchKeyDraft.set("");
+                  void saveWebSearch({
+                    mode: "provider",
+                    provider,
+                  });
+                }}
+              />
+            }
+          />
+          <SetRow divider>
+            <View style={{ flex: 1, gap: space[4] }}>
+              <View style={{ ...row, gap: space[8] }}>
+                <SetInput
+                  testID="next-web-search-api-key"
+                  label={uiText("webSearchApiKeyLabel")}
+                  value={searchKeyDraft()}
+                  placeholder={
+                    searchHasKey()
+                      ? uiText("webSearchApiKeyPlaceholderSaved")
+                      : uiText("webSearchApiKeyPlaceholderEmpty")
+                  }
+                  masked
+                  readonly={searchSaving() || !searchEditable()}
+                  onChange={(v) => {
+                    searchKeyDraft.set(v);
+                    searchProblem.set("");
+                  }}
+                  onSubmit={() => void saveSearchKey()}
+                  style={{ flex: 1, minWidth: 0 }}
+                />
+                <SetButton
+                  testID="next-web-search-save-key"
+                  label={uiText("webSearchSaveKey")}
+                  disabled={
+                    searchSaving() ||
+                    !searchEditable() ||
+                    !searchKeyDraft().trim()
+                  }
+                  onPress={() => void saveSearchKey()}
+                />
+                <If when={searchHasKey()}>
+                  <SetButton
+                    testID="next-web-search-clear-key"
+                    label={uiText("webSearchClearKey")}
+                    tone="danger"
+                    disabled={searchSaving() || !searchEditable()}
+                    onPress={() =>
+                      void saveWebSearch({
+                        mode: "provider",
+                        provider: searchProvider(),
+                        apiKey: null,
+                      })
+                    }
+                  />
+                </If>
+              </View>
+              <NextText
+                variant="caption"
+                tone={searchHasKey() ? "muted" : "warning"}
+              >
+                {searchHasKey()
+                  ? uiText("webSearchApiKeySaved")
+                  : uiText("webSearchApiKeyMissing")}
+              </NextText>
+            </View>
+          </SetRow>
+        </If>
+      </SetSection>
+
+      <If when={!searchEditable()}>
+        <SetStatusBanner tone="warning" text={uiText("webSearchUnsupported")} />
+      </If>
+
+      <If when={searchProblem()}>
+        {(msg) => <SetStatusBanner tone="red" text={msg()} />}
+      </If>
+
       <SetSection
-        title={
-          lang() === "zh"
-            ? "web_fetch 私有网络访问控制"
-            : uiText("privateNetwork")
-        }
+        title={lang() === "zh" ? "私有网络访问控制" : uiText("privateNetwork")}
       >
         <SetRow
           title={uiText("privateNetworkLoopback")}
