@@ -448,6 +448,38 @@ export interface ArtifactRef {
   version: number;
 }
 
+const HISTORICAL_PUBLISH_OUTPUT =
+  /^Published "([\s\S]*)" as artifact ([^\s,]+), version ([1-9]\d*) \(\d+ files?\)\./u;
+
+/**
+ * Narrow fallback for historical Antigravity rows saved before `call_mcp_tool` was unwrapped,
+ * where `details` was lost on the wire and only the canonical confirmation text survived.
+ */
+function historicalPublishRef(block: ToolBlock): ArtifactRef | undefined {
+  if (
+    block.name !== "call_mcp_tool" ||
+    block.status !== "completed" ||
+    block.details != null ||
+    typeof block.input !== "object" ||
+    block.input === null ||
+    typeof block.output !== "string"
+  )
+    return undefined;
+  const { ServerName, ToolName } = block.input as {
+    ServerName?: unknown;
+    ToolName?: unknown;
+  };
+  if (ServerName !== "eta" || ToolName !== "publish_artifact") return undefined;
+  const match = HISTORICAL_PUBLISH_OUTPUT.exec(block.output.trim());
+  if (match === null) return undefined;
+  const title = match[1]!;
+  const artifactId = match[2]!;
+  const version = Number.parseInt(match[3]!, 10);
+  if (artifactId === "" || !Number.isInteger(version) || version < 1)
+    return undefined;
+  return { id: block.id, artifactId, title, version };
+}
+
 /**
  * What a reply's tool calls published, one per publish, in the order it published them. A call that
  * has not finished publishing (or failed) has no artifact to point at. A script's calls count only
@@ -455,22 +487,21 @@ export interface ArtifactRef {
  */
 export function publishedRefs(blocks: readonly RunBlock[]): ArtifactRef[] {
   return blocks.flatMap((block) => {
-    if (
-      block.type !== "tool" ||
-      block.name !== "publish_artifact" ||
-      block.status !== "completed"
-    )
-      return [];
-    const { artifactId, title, version } = (block.details ?? {}) as {
-      artifactId?: unknown;
-      title?: unknown;
-      version?: unknown;
-    };
-    return typeof artifactId === "string" &&
-      typeof title === "string" &&
-      typeof version === "number"
-      ? [{ id: block.id, artifactId, title, version }]
-      : [];
+    if (block.type !== "tool" || block.status !== "completed") return [];
+    if (block.name === "publish_artifact") {
+      const { artifactId, title, version } = (block.details ?? {}) as {
+        artifactId?: unknown;
+        title?: unknown;
+        version?: unknown;
+      };
+      return typeof artifactId === "string" &&
+        typeof title === "string" &&
+        typeof version === "number"
+        ? [{ id: block.id, artifactId, title, version }]
+        : [];
+    }
+    const historical = historicalPublishRef(block);
+    return historical === undefined ? [] : [historical];
   });
 }
 
