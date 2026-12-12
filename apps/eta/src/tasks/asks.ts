@@ -21,12 +21,12 @@ import type { InboxResponse, InteractionView } from "@eta/client-contracts";
 import type { AgentStore } from "../agents/store";
 import type { Engine } from "../conversations/engine";
 import type { ConversationStore } from "../conversations/store";
+import type { Timeline } from "../conversations/timeline";
 import type { Inbox } from "../inbox/inbox";
 import type { TaskBoard } from "./board";
 import type { TaskRunner } from "./runner";
 import type { TaskRunStore } from "./runs";
 import type { TaskRecord, TaskStore } from "./store";
-import type { Timeline } from "../conversations/timeline";
 import { GROUP_WAKE_BUDGET, groupWakesSpent, linkedGroup } from "./group-wake";
 import { executorOf } from "./store";
 
