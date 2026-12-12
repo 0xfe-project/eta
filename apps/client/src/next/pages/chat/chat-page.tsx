@@ -7,6 +7,7 @@ import type {
   TaskResults,
   TimelineSection,
 } from "@eta/client-contracts";
+import type { ChatWidth } from "../../../shared/appearance-types";
 import type { NextRightTab } from "./right-sidebar";
 import { computed, effect, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
@@ -207,6 +208,7 @@ function QuickNewTaskModal(props: {
  */
 export function NextChatPage(props: {
   conversationId: string;
+  chatWidth?: ChatWidth;
   dockedTaskId?: string;
   onDockedTaskChange?: (taskId: string) => void;
   onNavigateCaptain: () => void;
@@ -452,6 +454,7 @@ export function NextChatPage(props: {
 
             <NextMessageStream
               conversationId={props.conversationId}
+              chatWidth={props.chatWidth}
               messages={messages()}
               members={members()}
               load={convLoad}
@@ -464,6 +467,7 @@ export function NextChatPage(props: {
 
             <NextComposer
               conversationId={props.conversationId}
+              chatWidth={props.chatWidth}
               members={members()}
               steward={info()?.stewardId ?? conversation()?.stewardId}
               group={

@@ -322,6 +322,7 @@ export function NextWorkspace(props: NextWorkspaceProps) {
         <If when={page() === "chat" || page() === "captain"}>
           <NextChatPage
             conversationId={activeChatConversation()}
+            chatWidth={props.chatWidth}
             dockedTaskId={dockedTask()}
             onDockedTaskChange={dockedTask.set}
             onNavigateCaptain={() => navigate("captain")}

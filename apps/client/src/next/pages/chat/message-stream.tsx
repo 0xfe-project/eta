@@ -11,6 +11,7 @@ import type {
 import type { MentionRef } from "@eta/client-contracts/composer-markdown";
 import type { JSX, ListRef, ViewRef } from "nsh";
 import type { LoadState } from "../../../services/load-status";
+import type { ChatWidth } from "../../../shared/appearance-types";
 import {
   publishedRefs,
   replyRunBlocks,
@@ -24,6 +25,7 @@ import { effect, List, platform, reduceMotion, signal, View } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { ProcessDetails } from "../../../services/process-detail";
+import { chatMaxWidth } from "../../../shared/appearance-types";
 import { reviewItemsOf } from "../../../shared/captain-review";
 import {
   draftData,
@@ -73,8 +75,6 @@ import {
   NextSpinner,
 } from "./process-step";
 
-// design-value: concept v73 .chat-col max-width is 780px
-const chatColMaxWidth = 780;
 // design-value: concept v73 .att-tile fixed height is 102px for equal-height horizontal cards
 const attachmentTileHeight = 102;
 const attachmentTileBasis = 220;
@@ -802,11 +802,12 @@ function SystemNoticeRow(props: { message: MessageView }) {
 }
 
 /**
- * Desktop Chat message stream with centered 780px column, compact expandable process strip,
+ * Desktop Chat message stream with centered column, compact expandable process strip,
  * and equal-height horizontal attachment cards at message tail.
  */
 export function NextMessageStream(props: {
   conversationId?: string;
+  chatWidth?: ChatWidth;
   messages: MessageView[];
   members?: MemberView[];
   load?: LoadState;
@@ -1035,9 +1036,10 @@ export function NextMessageStream(props: {
         );
         const rowContent = (
           <View
+            testID="next-chat-stream-col"
             style={{
               width: "100%",
-              maxWidth: chatColMaxWidth,
+              maxWidth: chatMaxWidth(props.chatWidth ?? "standard"),
               alignSelf: "center",
             }}
           >
