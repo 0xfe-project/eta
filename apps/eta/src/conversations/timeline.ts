@@ -283,6 +283,19 @@ export class Timeline {
     return changed === 0 ? undefined : this.get(id);
   }
 
+  /** All drafts still waiting for a decision, oldest first. */
+  pendingDrafts(): MessageView[] {
+    return this.#db
+      .query<Row, []>(
+        `SELECT * FROM message
+          WHERE kind = 'task_draft'
+            AND COALESCE(json_extract(data, '$.discarded'), 0) = 0
+          ORDER BY created_at, seq`,
+      )
+      .all()
+      .map(viewOf);
+  }
+
   /** Drafts still waiting for a decision that were written at or before `cutoff`, oldest first. */
   pendingDraftsBefore(cutoff: number): MessageView[] {
     return this.#db

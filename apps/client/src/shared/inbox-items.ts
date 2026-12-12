@@ -3,6 +3,7 @@ import type {
   CaptainOperationView,
   InboxResponse,
   InteractionView,
+  MessageView,
   RoutineSchedule,
   RoutineSummary,
   RoutineTrigger,
@@ -10,7 +11,7 @@ import type {
   TaskMoveAnswer,
   TaskRunChoices,
 } from "@eta/client-contracts";
-import { taskExecutorId } from "./chat-helpers";
+import { draftData, taskExecutorId } from "./chat-helpers";
 import {
   formatTriggerConfigSummary,
   scheduleFor,
@@ -22,7 +23,13 @@ import { taskNeedsUserAttention } from "./task-facts";
 
 export type InboxFilterGroup = "all" | "question" | "task" | "other";
 
-type InboxVariant = "question" | "review" | "blocked" | "proposal" | "routine";
+type InboxVariant =
+  | "question"
+  | "review"
+  | "blocked"
+  | "draft"
+  | "proposal"
+  | "routine";
 
 interface InboxItemBase {
   id: string;
@@ -53,6 +60,12 @@ interface BlockedInboxItem extends InboxItemBase {
   task: BoardTaskView;
 }
 
+interface DraftInboxItem extends InboxItemBase {
+  group: "task";
+  variant: "draft";
+  message: MessageView;
+}
+
 interface ProposalInboxItem extends InboxItemBase {
   group: "other";
   variant: "proposal";
@@ -69,6 +82,7 @@ export type NextInboxItem =
   | QuestionInboxItem
   | ReviewInboxItem
   | BlockedInboxItem
+  | DraftInboxItem
   | ProposalInboxItem
   | RoutineInboxItem;
 
@@ -129,13 +143,14 @@ export function recentAttentionRuns(
 }
 
 /**
- * Aggregates all 5 real pending sources (agent questions, in-review tasks, blocked tasks,
- * pending Captain proposals, and routines with unseen failures/reports) into a single
+ * Aggregates all pending sources (agent questions, in-review tasks, blocked tasks, pending task
+ * drafts, pending Captain proposals, and routines with unseen failures/reports) into a single
  * newest-first list for the desktop Inbox page & sidebar badge.
  */
 export function buildInboxItems(sources: {
   pending: readonly InteractionView[];
   tasks: readonly BoardTaskView[];
+  drafts?: readonly MessageView[];
   operations: readonly CaptainOperationView[];
   routines: readonly RoutineSummary[];
 }): NextInboxItem[] {
@@ -169,6 +184,23 @@ export function buildInboxItems(sources: {
       taskId: task.id,
       routineId: null,
       task,
+    });
+  }
+
+  for (const draft of sources.drafts ?? []) {
+    if (draft.kind !== "task_draft" || draftData(draft).discarded === true) {
+      continue;
+    }
+    items.push({
+      id: `d:${draft.id}`,
+      group: "task",
+      variant: "draft",
+      timestamp: draft.updatedAt || draft.createdAt,
+      agentId: draftData(draft).assignee ?? draft.agentId,
+      conversationId: draft.conversationId,
+      taskId: null,
+      routineId: null,
+      message: draft,
     });
   }
 

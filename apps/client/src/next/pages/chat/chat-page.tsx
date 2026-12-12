@@ -1,6 +1,8 @@
 import type {
   ArtifactView,
+  CaptainOperationView,
   ConversationInfo,
+  HistoryResult,
   MachineView,
   MemberView,
   MessageView,
@@ -8,6 +10,8 @@ import type {
   TimelineSection,
 } from "@eta/client-contracts";
 import type { ChatWidth } from "../../../shared/appearance-types";
+import type { ChatFocusTarget } from "../../../shared/chat-decisions";
+import type { HistoryWindow } from "../../../shared/history-window";
 import type { NextRightTab } from "./right-sidebar";
 import { computed, effect, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
@@ -15,12 +19,13 @@ import { useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { useLoadState } from "../../../services/load-status";
 import { FileScope } from "../../../services/local-files";
+import { collectPendingChatDecisions } from "../../../shared/chat-decisions";
 import {
   visibleQueueMessages,
   visibleTimelineRows,
 } from "../../../shared/chat-timeline";
 import { openComposerDraft } from "../../../shared/composer-draft";
-import { latestWindow } from "../../../shared/history-window";
+import { latestWindow, paged, shownRows } from "../../../shared/history-window";
 import { keptMessages } from "../../../shared/kept-messages";
 import { deliveries, outgoingRow, waitsForOf } from "../../../shared/outbox";
 import {
@@ -46,6 +51,7 @@ import {
 import { ArtifactPreviewModal, KubaiIcon, Modal, NextText } from "../../ui";
 import { NextChatHeader } from "./chat-header";
 import { NextComposer } from "./composer";
+import { NextPendingJumpBar, NextTaskDraftModal } from "./decision-cards";
 import { InviteAgentsModal } from "./members-tab";
 import { NextMessageStream } from "./message-stream";
 import { NextRightSidebar } from "./right-sidebar";
@@ -210,6 +216,7 @@ export function NextChatPage(props: {
   conversationId: string;
   chatWidth?: ChatWidth;
   dockedTaskId?: string;
+  focusMessage?: ChatFocusTarget;
   onDockedTaskChange?: (taskId: string) => void;
   onNavigateCaptain: () => void;
   onNewConversation?: () => void;
@@ -233,6 +240,18 @@ export function NextChatPage(props: {
   >(undefined);
   const creatingTask = signal(false);
   const inviteOpen = signal(false);
+  const windowState = signal<HistoryWindow>(latestWindow);
+  const pagingJump = signal(false);
+  const exhaustedHistory = signal(false);
+  const scrollRequest = signal<
+    | { token: number; messageId?: string; seq?: number; cardKey?: string }
+    | undefined
+  >(undefined);
+  const editingDraft = signal<
+    { draft: MessageView; mode: "edit" | "preview" } | undefined
+  >(undefined);
+  let jumpToken = 0;
+  let claimedFocusToken = 0;
 
   const target = () =>
     props.conversationId ? `conversations.${props.conversationId}` : undefined;
@@ -250,6 +269,11 @@ export function NextChatPage(props: {
       if (!props.onDockedTaskChange) localDockedTaskId.set("");
       previewArtifact.set(undefined);
       inviteOpen.set(false);
+      windowState.set(latestWindow);
+      pagingJump.set(false);
+      exhaustedHistory.set(false);
+      scrollRequest.set(undefined);
+      editingDraft.set(undefined);
     }
   });
 
@@ -355,13 +379,182 @@ export function NextChatPage(props: {
     const tl = timeline();
     if (!tl) return [];
     const base = keep(
-      visibleTimelineRows(latestWindow, tl.messages, tl.held ?? []),
+      visibleTimelineRows(windowState(), tl.messages, tl.held ?? []),
     );
-    const optimistic = onTheWay()
-      .filter((entry) => entry.waitsFor.length === 0 && !entry.failure)
-      .map((entry) => outgoingRow(props.conversationId, entry.message));
+    const optimistic = windowState().detached
+      ? []
+      : onTheWay()
+          .filter((entry) => entry.waitsFor.length === 0 && !entry.failure)
+          .map((entry) => outgoingRow(props.conversationId, entry.message));
     return optimistic.length ? [...base, ...optimistic] : base;
   };
+
+  function patchWindowMessage(updated: MessageView) {
+    const current = windowState();
+    if (!current.rows.some((r) => r.id === updated.id)) return;
+    windowState.set({
+      ...current,
+      rows: current.rows.map((r) =>
+        r.id === updated.id && updated.revision >= r.revision ? updated : r,
+      ),
+    });
+  }
+
+  const isCaptainConversation = () =>
+    (info()?.kind ?? conversation()?.kind) === "captain" ||
+    props.conversationId === host.captainConversation()?.id;
+
+  const historyExhausted = () =>
+    exhaustedHistory() ||
+    (windowState().hasOlder ?? timeline()?.hasMore) === false;
+
+  const pendingDecisions = computed(() =>
+    collectPendingChatDecisions({
+      conversationId: props.conversationId,
+      isCaptainConversation: isCaptainConversation(),
+      pendingQuestions: host.pending(),
+      operations: host.list<CaptainOperationView>("captain", "operations"),
+      publishedDrafts: host.section<MessageView[]>("tasks", "drafts"),
+      loadedMessages: messages(),
+      historyExhausted: historyExhausted(),
+    }),
+  );
+
+  async function jumpToTarget(targetReq: {
+    messageId?: string;
+    seq?: number;
+    cardKey?: string;
+  }) {
+    const convId = props.conversationId;
+    if (!convId || pagingJump()) return;
+    const tl = timeline();
+    if (!tl) return;
+
+    const emitScroll = () => {
+      jumpToken += 1;
+      scrollRequest.set({
+        token: jumpToken,
+        messageId: targetReq.messageId,
+        seq: targetReq.seq,
+        cardKey: targetReq.cardKey,
+      });
+    };
+
+    const isLoaded = () => {
+      if (targetReq.messageId?.startsWith("tail:")) return true;
+      const rows = messages();
+      if (
+        targetReq.messageId &&
+        rows.some((m) => m.id === targetReq.messageId)
+      ) {
+        return true;
+      }
+      if (
+        targetReq.seq !== undefined &&
+        rows.some((m) => m.seq === targetReq.seq)
+      ) {
+        return true;
+      }
+      return false;
+    };
+
+    if (isLoaded()) {
+      emitScroll();
+      return;
+    }
+
+    pagingJump.set(true);
+    try {
+      if (targetReq.seq !== undefined) {
+        const page = await host.action(() =>
+          host.call<HistoryResult>("conversations", "history", {
+            conversationId: convId,
+            aroundSeq: targetReq.seq,
+          }),
+        );
+        if (page && props.conversationId === convId) {
+          windowState.set(
+            paged(windowState(), page, timeline()?.messages ?? [], {
+              toward: "around",
+              seq: targetReq.seq,
+            }),
+          );
+          if (!page.hasMore) exhaustedHistory.set(true);
+        }
+      } else if (
+        targetReq.messageId &&
+        !targetReq.messageId.startsWith("tail:")
+      ) {
+        if (windowState().detached) {
+          windowState.set(latestWindow);
+        }
+        for (let pageCount = 0; pageCount < 20; pageCount += 1) {
+          if (props.conversationId !== convId || isLoaded()) break;
+          const currentWindow = windowState();
+          const hasOlder = currentWindow.hasOlder ?? timeline()?.hasMore;
+          if (hasOlder === false) {
+            exhaustedHistory.set(true);
+            break;
+          }
+          const currentRows = shownRows(
+            currentWindow,
+            timeline()?.messages ?? [],
+          );
+          const beforeSeq = currentRows[0]?.seq;
+          if (beforeSeq === undefined) {
+            exhaustedHistory.set(true);
+            break;
+          }
+          const page = await host.action(() =>
+            host.call<HistoryResult>("conversations", "history", {
+              conversationId: convId,
+              beforeSeq,
+            }),
+          );
+          if (!page || props.conversationId !== convId) break;
+          windowState.set(
+            paged(currentWindow, page, timeline()?.messages ?? [], {
+              toward: "before",
+            }),
+          );
+          if (!page.hasMore || page.messages.length === 0) {
+            exhaustedHistory.set(true);
+            break;
+          }
+        }
+      }
+    } finally {
+      pagingJump.set(false);
+    }
+
+    if (props.conversationId === convId) {
+      emitScroll();
+    }
+  }
+
+  function returnToLatest() {
+    windowState.set(latestWindow);
+    exhaustedHistory.set(false);
+    const latest = timeline()?.messages.at(-1);
+    if (latest) {
+      jumpToken += 1;
+      scrollRequest.set({ token: jumpToken, messageId: latest.id });
+    }
+  }
+
+  effect(() => {
+    const req = props.focusMessage;
+    if (
+      !req ||
+      req.conversationId !== props.conversationId ||
+      req.token === claimedFocusToken ||
+      !timeline()
+    ) {
+      return;
+    }
+    claimedFocusToken = req.token;
+    untracked(() => void jumpToTarget(req));
+  });
 
   const groupTasks = () =>
     host
@@ -452,17 +645,37 @@ export function NextChatPage(props: {
               machineName={machine()?.name}
             />
 
+            <NextPendingJumpBar
+              items={pendingDecisions()}
+              chatWidth={props.chatWidth}
+              busy={pagingJump()}
+              detached={windowState().detached}
+              onJump={(item) =>
+                void jumpToTarget({
+                  messageId: item.targetMessageId,
+                  seq: item.seq,
+                  cardKey: item.cardKey,
+                })
+              }
+              onBackToLatest={returnToLatest}
+            />
+
             <NextMessageStream
               conversationId={props.conversationId}
+              isCaptainConversation={isCaptainConversation()}
               chatWidth={props.chatWidth}
               messages={messages()}
               members={members()}
               load={convLoad}
+              historyExhausted={historyExhausted()}
+              scrollRequest={scrollRequest()}
               onOpenArtifact={(artifact, version) =>
                 previewArtifact.set({ artifact, version })
               }
               onOpenTask={openDockedTask}
               onPending={props.onPending}
+              onEditDraft={(draft, mode) => editingDraft.set({ draft, mode })}
+              onMessageUpdated={patchWindowMessage}
             />
 
             <NextComposer
@@ -557,6 +770,17 @@ export function NextChatPage(props: {
             projectMachineId={project()?.machineId}
             onClose={() => inviteOpen.set(false)}
           />
+        </If>
+
+        <If when={editingDraft()}>
+          {(ed) => (
+            <NextTaskDraftModal
+              draft={ed().draft}
+              initialMode={ed().mode}
+              onUpdated={patchWindowMessage}
+              onClose={() => editingDraft.set(undefined)}
+            />
+          )}
         </If>
       </View>
     </FileScope.Provider>

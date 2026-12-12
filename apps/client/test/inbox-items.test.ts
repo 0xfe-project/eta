@@ -2,10 +2,17 @@ import type {
   BoardTaskView,
   CaptainOperationView,
   InteractionView,
+  MessageView,
   RoutineSummary,
   TaskActivityView,
 } from "@eta/client-contracts";
 import { expect, test } from "nsh/test";
+import {
+  collectPendingChatDecisions,
+  findStreamEntryIndex,
+  operationForProposalMessage,
+} from "../src/shared/chat-decisions";
+import { foldConsecutiveAgentCards } from "../src/shared/chat-timeline";
 import {
   buildInboxItems,
   buildQuestionResponse,
@@ -325,4 +332,183 @@ test("extractProposalFields formats create_group and create_routine cleanly", ()
     { key: "start", continuesRun: true, choices: { start: true } },
     { key: "only", choices: {} },
   ]);
+});
+
+function makeDraft(overrides: Partial<MessageView> = {}): MessageView {
+  return {
+    id: "m-draft-1",
+    conversationId: "conv-1",
+    seq: 4,
+    kind: "task_draft",
+    author: "agent",
+    agentId: "neon",
+    text: "",
+    thinking: "",
+    status: "done",
+    revision: 1,
+    mentions: [],
+    rootMessageId: null,
+    replyToId: null,
+    data: {
+      title: "Draft Inbox Task",
+      description: "## Goal\n\nShip draft in inbox",
+      workspace: "local",
+      status: "todo",
+      assignee: "hydrogen",
+    },
+    createdAt: now - 1_500,
+    updatedAt: now - 1_500,
+    ...overrides,
+  };
+}
+
+test("buildInboxItems supports pending task_drafts and preserves 4-field compatibility", () => {
+  const pendingDraft = makeDraft({ id: "d-active", updatedAt: now - 500 });
+  const discardedDraft = makeDraft({
+    id: "d-discarded",
+    data: { title: "Discarded", discarded: true },
+  });
+  const cardRow = makeDraft({
+    id: "d-confirmed",
+    kind: "task_card",
+  });
+
+  const items = buildInboxItems({
+    pending: [],
+    tasks: [
+      makeTask({ id: "t-review", status: "in_review", updatedAt: now - 2_000 }),
+    ],
+    drafts: [pendingDraft, discardedDraft, cardRow],
+    operations: [],
+    routines: [],
+  });
+
+  expect(items.map((it) => it.id)).toEqual(["d:d-active", "t:t-review"]);
+  expect(items[0]).toMatchObject({
+    id: "d:d-active",
+    group: "task",
+    variant: "draft",
+    agentId: "hydrogen",
+    conversationId: "conv-1",
+  });
+  expect(countInboxGroups(items)).toEqual({
+    all: 2,
+    question: 0,
+    task: 2,
+    other: 0,
+  });
+});
+
+test("collectPendingChatDecisions, findStreamEntryIndex, and operationForProposalMessage resolve inline, folded, and tail decisions", () => {
+  const proposalRow: MessageView = {
+    id: "m-prop-1",
+    conversationId: "conv-captain",
+    seq: 2,
+    kind: "system",
+    author: "system",
+    agentId: null,
+    text: "Captain proposal",
+    thinking: "",
+    status: "done",
+    revision: 1,
+    mentions: [],
+    rootMessageId: null,
+    replyToId: null,
+    data: {
+      event: "captain_proposal",
+      kind: "create_group",
+      operationId: "op-fallback",
+      proposal: { name: "design-lab", originConversationId: "conv-captain" },
+    },
+    createdAt: now - 5_000,
+    updatedAt: now - 5_000,
+  };
+
+  const fallbackOp = operationForProposalMessage(proposalRow, []);
+  expect(fallbackOp).toMatchObject({
+    id: "op-fallback",
+    kind: "create_group",
+    status: "pending",
+    requiresApproval: true,
+    payload: { name: "design-lab" },
+  });
+
+  const turnMsg: MessageView = {
+    id: "m-turn",
+    conversationId: "conv-1",
+    seq: 3,
+    kind: "message",
+    author: "agent",
+    agentId: "neon",
+    text: "Drafting now",
+    thinking: "",
+    status: "done",
+    revision: 1,
+    mentions: [],
+    rootMessageId: null,
+    replyToId: null,
+    data: {},
+    createdAt: now - 4_000,
+    updatedAt: now - 4_000,
+  };
+  const foldedDraft = makeDraft({
+    id: "d-folded",
+    seq: 4,
+    createdAt: now - 3_000,
+    data: {
+      title: "Folded Draft",
+      description: "Details",
+      workspace: "local",
+      status: "todo",
+      turnMessageId: "m-turn",
+    },
+  });
+  const olderDraft = makeDraft({
+    id: "d-older",
+    seq: 1,
+    createdAt: now - 10_000,
+    data: {
+      title: "Older Unloaded Draft",
+      description: "",
+      workspace: "local",
+      status: "todo",
+    },
+  });
+  const tailQuestion: InteractionView = {
+    id: "q-tail",
+    sessionId: "s-1",
+    questionId: "qid-tail",
+    agentId: "neon",
+    conversationId: "conv-1",
+    replyId: null,
+    prompt: "Which target?",
+    options: ["A", "B"],
+    multi: false,
+    status: "pending",
+    answer: null,
+    revision: 1,
+    createdAt: now - 1_000,
+    updatedAt: now - 1_000,
+  };
+
+  const decisions = collectPendingChatDecisions({
+    conversationId: "conv-1",
+    isCaptainConversation: false,
+    pendingQuestions: [tailQuestion],
+    operations: [],
+    publishedDrafts: [olderDraft, foldedDraft],
+    loadedMessages: [turnMsg, foldedDraft],
+    historyExhausted: false,
+  });
+
+  expect(decisions.map((d) => [d.cardKey, d.targetMessageId])).toEqual([
+    ["d:d-older", "d-older"],
+    ["d:d-folded", "d-folded"],
+    ["q:q-tail", "tail:question:q-tail"],
+  ]);
+
+  const folded = foldConsecutiveAgentCards([turnMsg, foldedDraft]);
+  expect(folded).toHaveLength(1);
+  expect(findStreamEntryIndex(folded, { messageId: "d-folded" })).toBe(0);
+  expect(findStreamEntryIndex(folded, { seq: 4 })).toBe(0);
 });

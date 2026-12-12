@@ -10,6 +10,8 @@ import type {
 } from "@eta/client-contracts";
 import type { World } from "./support/world";
 import { describe, expect, it } from "vitest";
+import { SettingStore } from "../src/settings/store";
+import { TaskDraftExpirer } from "../src/tasks/draft-timeout";
 import { until } from "./support/client";
 import { call, say, scriptedModels } from "./support/models";
 import { world } from "./support/world";
@@ -565,5 +567,88 @@ describe("a task card", () => {
       "message",
       "task_draft",
     ]);
+  });
+
+  it("publishes pending drafts on the eager tasks target across draft, confirm, discard, and timeout", async () => {
+    let seq = 0;
+    const { models } = scriptedModels((request) => {
+      if (request.lastRole === "toolResult") return say("Drafted.");
+      seq += 1;
+      return call("draft_task", {
+        title: `Draft ${seq}`,
+        goal: "Verify tasks.drafts live section",
+        decided: "Keep test minimal",
+        acceptance: "Draft appears and clears live",
+      });
+    });
+    const w = await world({ models, tasks: { runs: false } });
+    const ada = await w.agent("Ada");
+    const project = await w.project();
+    const group = await w.group(project.id, [ada.id], "drafts-live");
+    await w.watch(group.id);
+    w.client.subscribe("tasks");
+
+    await until(
+      () => w.client.section<MessageView[]>("tasks", "drafts") !== undefined,
+    );
+    expect(w.client.section<MessageView[]>("tasks", "drafts")).toEqual([]);
+
+    // 1. Draft created -> tasks.drafts includes it live
+    const firstSend = await w.send(group.id, "first draft");
+    await w.settled(group.id, firstSend.replies[0]!.id);
+    await until(
+      () =>
+        (w.client.section<MessageView[]>("tasks", "drafts") ?? []).length === 1,
+    );
+    const draft1 = w.client.section<MessageView[]>("tasks", "drafts")![0]!;
+    expect(draft1.conversationId).toBe(group.id);
+    expect((draft1.data as { title: string }).title).toBe("Draft 1");
+
+    // 2. Draft confirmed -> tasks.drafts drops it live
+    await confirm(w, group.id, draft1.id);
+    await until(
+      () =>
+        (w.client.section<MessageView[]>("tasks", "drafts") ?? []).length === 0,
+    );
+
+    // 3. Second draft discarded -> tasks.drafts drops it live
+    const secondSend = await w.send(group.id, "second draft");
+    await w.settled(group.id, secondSend.replies[0]!.id);
+    await until(
+      () =>
+        (w.client.section<MessageView[]>("tasks", "drafts") ?? []).length === 1,
+    );
+    const draft2 = w.client.section<MessageView[]>("tasks", "drafts")![0]!;
+    await w.client.call("tasks", "discardDraft", {
+      conversationId: group.id,
+      messageId: draft2.id,
+    });
+    await until(
+      () =>
+        (w.client.section<MessageView[]>("tasks", "drafts") ?? []).length === 0,
+    );
+
+    // 4. Third draft settled by timeout -> tasks.drafts drops it live
+    const thirdSend = await w.send(group.id, "third draft");
+    await w.settled(group.id, thirdSend.replies[0]!.id);
+    await until(
+      () =>
+        (w.client.section<MessageView[]>("tasks", "drafts") ?? []).length === 1,
+    );
+    const draft3 = w.client.section<MessageView[]>("tasks", "drafts")![0]!;
+    await w.client.call("tasks", "setSettings", {
+      draftTimeout: { enabled: true, minutes: 5, action: "discard" },
+    });
+    const expirer = new TaskDraftExpirer({
+      board: w.host.product.board,
+      settings: new SettingStore(w.host.db),
+      timer: false,
+      now: () => draft3.createdAt + 10 * 60 * 1000,
+    });
+    expect(expirer.sweep()).toEqual([draft3.id]);
+    await until(
+      () =>
+        (w.client.section<MessageView[]>("tasks", "drafts") ?? []).length === 0,
+    );
   });
 });

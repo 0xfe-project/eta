@@ -2,6 +2,8 @@ import type {
   ArtifactView,
   AttachmentView,
   BoardTaskView,
+  CaptainOperationView,
+  InteractionView,
   MemberView,
   MessageView,
   TaskResults,
@@ -12,6 +14,7 @@ import type { MentionRef } from "@eta/client-contracts/composer-markdown";
 import type { JSX, ListRef, ViewRef } from "nsh";
 import type { LoadState } from "../../../services/load-status";
 import type { ChatWidth } from "../../../shared/appearance-types";
+import type { FoldedTimelineMessage } from "../../../shared/chat-timeline";
 import {
   publishedRefs,
   replyRunBlocks,
@@ -22,13 +25,28 @@ import {
 } from "@eta/client-contracts";
 import { pasteBlocksOf } from "@eta/client-contracts/composer-draft";
 import { mentionLabel } from "@eta/client-contracts/composer-target";
-import { effect, List, platform, reduceMotion, signal, View } from "nsh";
+import {
+  cleanup,
+  computed,
+  effect,
+  List,
+  platform,
+  reduceMotion,
+  signal,
+  View,
+} from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { ProcessDetails } from "../../../services/process-detail";
 import { chatMaxWidth } from "../../../shared/appearance-types";
 import { isBrowserPickerModifier } from "../../../shared/browsers";
 import { reviewItemsOf } from "../../../shared/captain-review";
+import {
+  findStreamEntryIndex,
+  operationForProposalMessage,
+  unattachedConversationProposals,
+  unattachedConversationQuestions,
+} from "../../../shared/chat-decisions";
 import {
   createdTaskRefs,
   draftData,
@@ -54,6 +72,7 @@ import {
 import { animateFollow, wheelScroll } from "../../../shared/scroll-follow";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import {
+  border,
   control,
   opacity,
   radius,
@@ -69,6 +88,7 @@ import {
   WinkfoldAvatar,
 } from "../../ui";
 import { NextCaptainReview } from "./captain-review";
+import { NextProposalCard, NextQuestionCard } from "./decision-cards";
 import { NextInsertedAdditions, NextInsertTrigger } from "./insert-message";
 import { NextProcessModal } from "./process-modal";
 import {
@@ -145,8 +165,11 @@ function taskPillTone(status: string): ResolvedAttachment["pillTone"] {
 
 function AttachmentTile(props: {
   item: ResolvedAttachment;
+  highlighted?: boolean;
   onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
   onOpenTask: (taskId: string) => void;
+  onEditDraft?: (draft: MessageView, initialMode: "edit" | "preview") => void;
+  onMessageUpdated?: (message: MessageView) => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -185,7 +208,7 @@ function AttachmentTile(props: {
     if (!msg || busy()) return;
     busy.set(true);
     const data = draftData(msg);
-    await host.action(() =>
+    const res = await host.action(() =>
       host.call<TaskResults["confirmDraft"]>("tasks", "confirmDraft", {
         conversationId: msg.conversationId,
         messageId: msg.id,
@@ -196,6 +219,7 @@ function AttachmentTile(props: {
         },
       }),
     );
+    if (res?.message) props.onMessageUpdated?.(res.message);
     busy.set(false);
   }
 
@@ -203,12 +227,13 @@ function AttachmentTile(props: {
     const msg = props.item.draftMessage;
     if (!msg || busy()) return;
     busy.set(true);
-    await host.action(() =>
-      host.call("tasks", "discardDraft", {
+    const res = await host.action(() =>
+      host.call<TaskResults["discardDraft"]>("tasks", "discardDraft", {
         conversationId: msg.conversationId,
         messageId: msg.id,
       }),
     );
+    if (res?.message) props.onMessageUpdated?.(res.message);
     busy.set(false);
   }
 
@@ -273,6 +298,7 @@ function AttachmentTile(props: {
       onMouseLeave={() => hovered.set(false)}
       focusVisibleStyle={clickable() ? focusRing(c()) : undefined}
       style={{
+        position: "relative",
         flexGrow: 1,
         flexShrink: 1,
         flexBasis: attachmentTileBasis,
@@ -282,6 +308,12 @@ function AttachmentTile(props: {
         paddingHorizontal: space[12],
         borderRadius: radius.lg,
         ...nextElevation(c()).cardStyle,
+        ...(props.highlighted
+          ? {
+              borderWidth: border.thick,
+              borderColor: c().blue,
+            }
+          : {}),
         boxShadow: hovered()
           ? [...nextElevation(c()).shadow.float]
           : [...nextElevation(c()).shadow.btn],
@@ -290,40 +322,84 @@ function AttachmentTile(props: {
         cursor: clickable() ? "pointer" : "default",
       }}
     >
+      <If when={props.highlighted ? props.item.draftMessage : undefined}>
+        {(dm) => (
+          <View
+            testID={`next-jump-highlight-d:${dm().id}`}
+            style={{
+              position: "absolute",
+              top: 0,
+              right: 0,
+              bottom: 0,
+              left: 0,
+              pointerEvents: "none",
+            }}
+          />
+        )}
+      </If>
+
       <View
+        testID={
+          props.item.kind === "draft" ? "next-draft-inspect-btn" : undefined
+        }
+        role={props.item.kind === "draft" ? "button" : undefined}
+        accessibilityLabel={
+          props.item.kind === "draft" ? props.item.title : undefined
+        }
+        onPress={
+          props.item.kind === "draft"
+            ? () => {
+                if (props.item.draftMessage) {
+                  props.onEditDraft?.(props.item.draftMessage, "preview");
+                }
+              }
+            : undefined
+        }
         style={{
-          ...row,
-          justifyContent: "space-between",
-          gap: space[8],
+          gap: space[4],
+          cursor: props.item.kind === "draft" ? "pointer" : undefined,
         }}
       >
-        <View style={{ ...row, gap: space[4], minWidth: 0 }}>
-          <KubaiIcon
-            name={props.item.kind === "artifact" ? "artifact" : "tasks"}
-            sm
-          />
-          <NextText variant="caption" tone="muted" weight={weight.strong} mono>
-            {props.item.typeLabel}
-          </NextText>
-        </View>
         <View
           style={{
-            paddingVertical: space[1],
-            paddingHorizontal: space[4],
-            borderRadius: radius.sm,
-            backgroundColor: pill().bg,
-            flexShrink: 0,
+            ...row,
+            justifyContent: "space-between",
+            gap: space[8],
           }}
         >
-          <NextText variant="caption" tone={pill().fg} weight={weight.medium}>
-            {props.item.pillText}
-          </NextText>
+          <View style={{ ...row, gap: space[4], minWidth: 0 }}>
+            <KubaiIcon
+              name={props.item.kind === "artifact" ? "artifact" : "tasks"}
+              sm
+            />
+            <NextText
+              variant="caption"
+              tone="muted"
+              weight={weight.strong}
+              mono
+            >
+              {props.item.typeLabel}
+            </NextText>
+          </View>
+          <View
+            style={{
+              paddingVertical: space[1],
+              paddingHorizontal: space[4],
+              borderRadius: radius.sm,
+              backgroundColor: pill().bg,
+              flexShrink: 0,
+            }}
+          >
+            <NextText variant="caption" tone={pill().fg} weight={weight.medium}>
+              {props.item.pillText}
+            </NextText>
+          </View>
         </View>
-      </View>
 
-      <NextText variant="small" weight={weight.strong} lines={2}>
-        {props.item.title}
-      </NextText>
+        <NextText variant="small" weight={weight.strong} lines={2}>
+          {props.item.title}
+        </NextText>
+      </View>
 
       <View
         style={{
@@ -346,6 +422,26 @@ function AttachmentTile(props: {
           }
         >
           <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
+            <View
+              testID="next-draft-edit-btn"
+              role="button"
+              accessibilityLabel={text("nextEdit")}
+              onPress={() => {
+                if (props.item.draftMessage) {
+                  props.onEditDraft?.(props.item.draftMessage, "edit");
+                }
+              }}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                paddingVertical: space[2],
+                paddingHorizontal: space[4],
+                borderRadius: radius.sm,
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon name="pencil" sm />
+            </View>
             <View
               testID="next-draft-reject-btn"
               role="button"
@@ -399,10 +495,15 @@ function AgentMessageRow(props: {
   hideBody?: boolean;
   mentionRefs: MentionRef[];
   attachments: ResolvedAttachment[];
+  questions: InteractionView[];
+  isCardHighlighted?: (cardKey: string) => boolean;
+  highlightedMessage?: boolean;
   insertAction?: JSX.Element;
   additions?: MessageView[];
   onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
   onOpenTask: (taskId: string) => void;
+  onEditDraft?: (draft: MessageView, initialMode: "edit" | "preview") => void;
+  onMessageUpdated?: (message: MessageView) => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -775,8 +876,35 @@ function AgentMessageRow(props: {
             {(att) => (
               <AttachmentTile
                 item={att()}
+                highlighted={
+                  att().kind === "draft" &&
+                  att().draftMessage !== undefined &&
+                  Boolean(
+                    props.isCardHighlighted?.(`d:${att().draftMessage!.id}`) ||
+                      props.highlightedMessage,
+                  )
+                }
                 onOpenArtifact={props.onOpenArtifact}
                 onOpenTask={props.onOpenTask}
+                onEditDraft={props.onEditDraft}
+                onMessageUpdated={props.onMessageUpdated}
+              />
+            )}
+          </Each>
+        </View>
+      </If>
+
+      <If when={props.questions.length > 0}>
+        <View style={{ gap: space[8] }}>
+          <Each of={props.questions} key={(q) => q.id}>
+            {(q) => (
+              <NextQuestionCard
+                interaction={q()}
+                highlighted={Boolean(
+                  props.isCardHighlighted?.(`q:${q().id}`) ||
+                    props.highlightedMessage,
+                )}
+                highlightId={`q:${q().id}`}
               />
             )}
           </Each>
@@ -845,19 +973,32 @@ function SystemNoticeRow(props: { message: MessageView }) {
   );
 }
 
+// Duration (ms) a jumped-to card displays its accent highlight ring.
+const jumpHighlightMs = 2500;
+
 /**
  * Desktop Chat message stream with centered column, compact expandable process strip,
- * and equal-height horizontal attachment cards at message tail.
+ * inline decision cards (`ask_user`, Captain `proposal`, `task_draft`), and jump-to-card highlight.
  */
 export function NextMessageStream(props: {
   conversationId?: string;
+  isCaptainConversation?: boolean;
   chatWidth?: ChatWidth;
   messages: MessageView[];
   members?: MemberView[];
   load?: LoadState;
+  historyExhausted?: boolean;
+  scrollRequest?: {
+    token: number;
+    messageId?: string;
+    seq?: number;
+    cardKey?: string;
+  };
   onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
   onOpenTask: (taskId: string) => void;
   onPending?: (focus?: string) => void;
+  onEditDraft?: (draft: MessageView, initialMode: "edit" | "preview") => void;
+  onMessageUpdated?: (message: MessageView) => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -867,6 +1008,33 @@ export function NextMessageStream(props: {
   let lastConv = props.conversationId;
   let lastCount = 0;
   let shownUserMsgId: string | undefined;
+  let appliedScrollToken = 0;
+  let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+  let scrollSettleTimer: ReturnType<typeof setTimeout> | undefined;
+  let initialEndTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const highlighted = signal<
+    { cardKey?: string; messageId?: string } | undefined
+  >(undefined);
+
+  cleanup(() => {
+    clearTimeout(highlightTimer);
+    clearTimeout(scrollSettleTimer);
+    clearTimeout(initialEndTimer);
+  });
+
+  function flashTarget(cardKey?: string, messageId?: string) {
+    clearTimeout(highlightTimer);
+    highlighted.set({ cardKey, messageId });
+    highlightTimer = setTimeout(() => {
+      highlighted.set(undefined);
+    }, jumpHighlightMs);
+  }
+
+  const isCardHighlighted = (cardKey: string) =>
+    highlighted()?.cardKey === cardKey;
+  const isMessageHighlighted = (messageId: string) =>
+    highlighted()?.messageId === messageId;
 
   const glide = wheelScroll((offset, animated) =>
     listRef?.scrollToOffset({ offset, animated }),
@@ -895,20 +1063,139 @@ export function NextMessageStream(props: {
   const additionsOf = (messageId: string) =>
     indexed().additions.get(messageId) ?? [];
 
+  const questionsByReplyId = computed(() => {
+    const byId = new Map<string, InteractionView>();
+    for (const item of host.list<InteractionView>("inbox")) {
+      byId.set(item.id, item);
+    }
+    for (const item of host.pending()) {
+      byId.set(item.id, item);
+    }
+    const grouped = new Map<string, InteractionView[]>();
+    for (const item of byId.values()) {
+      if (!item.replyId) continue;
+      const list = grouped.get(item.replyId);
+      if (list) list.push(item);
+      else grouped.set(item.replyId, [item]);
+    }
+    for (const list of grouped.values()) {
+      list.sort(
+        (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id),
+      );
+    }
+    return grouped;
+  });
+
+  const streamModel = computed(() => {
+    const folded = foldedMessages();
+    const loadedMessages = indexed().rows;
+    const loadedIds = new Set(loadedMessages.map((m) => m.id));
+    const convId = props.conversationId ?? "";
+    const tailQuestions = convId
+      ? unattachedConversationQuestions({
+          conversationId: convId,
+          pending: host.pending(),
+          loadedMessageIds: loadedIds,
+          historyExhausted: props.historyExhausted ?? false,
+        })
+      : [];
+    const tailProposals = convId
+      ? unattachedConversationProposals({
+          conversationId: convId,
+          isCaptainConversation: Boolean(props.isCaptainConversation),
+          operations: host.list<CaptainOperationView>("captain", "operations"),
+          loadedMessages,
+          historyExhausted: props.historyExhausted ?? false,
+        })
+      : [];
+    const entries: FoldedTimelineMessage[] = [...folded];
+    const tailQ = new Map<string, InteractionView>();
+    const tailP = new Map<string, CaptainOperationView>();
+
+    for (const q of tailQuestions) {
+      const id = `tail:question:${q.id}`;
+      const synthetic: MessageView = {
+        id,
+        conversationId: convId,
+        seq: Number.MAX_SAFE_INTEGER,
+        kind: "message",
+        author: "agent",
+        agentId: q.agentId,
+        text: "",
+        thinking: "",
+        status: "waiting_for_input",
+        revision: q.revision,
+        mentions: [],
+        rootMessageId: null,
+        replyToId: null,
+        data: {},
+        createdAt: q.createdAt,
+        updatedAt: q.updatedAt,
+      };
+      tailQ.set(id, q);
+      entries.push({
+        primary: synthetic,
+        cardMessages: [synthetic],
+        cardOnly: true,
+      });
+    }
+
+    for (const op of tailProposals) {
+      const id = `tail:proposal:${op.id}`;
+      const synthetic: MessageView = {
+        id,
+        conversationId: convId,
+        seq: Number.MAX_SAFE_INTEGER,
+        kind: "system",
+        author: "system",
+        agentId: op.actorAgentId,
+        text: "",
+        thinking: "",
+        status: "done",
+        revision: 1,
+        mentions: [],
+        rootMessageId: null,
+        replyToId: null,
+        data: {},
+        createdAt: op.createdAt,
+        updatedAt: op.updatedAt,
+      };
+      tailP.set(id, op);
+      entries.push({
+        primary: synthetic,
+        cardMessages: [synthetic],
+        cardOnly: true,
+      });
+    }
+
+    return { entries, tailQ, tailP };
+  });
+
   effect(() => {
     if (props.conversationId !== lastConv) {
       lastConv = props.conversationId;
       lastCount = 0;
       shownUserMsgId = undefined;
+      appliedScrollToken = 0;
+      highlighted.set(undefined);
     }
     const msgs = visibleMessages();
     if (msgs.length === 0) {
       lastCount = 0;
       return;
     }
+    const pendingJump = Boolean(
+      props.scrollRequest && props.scrollRequest.token !== appliedScrollToken,
+    );
     if (lastCount === 0) {
       lastCount = msgs.length;
-      setTimeout(() => listRef?.scrollToEnd({ animated: false }), 0);
+      if (!pendingJump) {
+        clearTimeout(initialEndTimer);
+        initialEndTimer = setTimeout(
+          () => listRef?.scrollToEnd({ animated: false }),
+          0,
+        );
+      }
       return;
     }
     if (msgs.length > lastCount) {
@@ -925,6 +1212,38 @@ export function NextMessageStream(props: {
       }
     }
     lastCount = msgs.length;
+  });
+
+  effect(() => {
+    const req = props.scrollRequest;
+    const entries = streamModel().entries;
+    if (!req || req.token === appliedScrollToken || entries.length === 0) {
+      return;
+    }
+    let index = findStreamEntryIndex(entries, req);
+    if (index < 0 && req.cardKey?.startsWith("q:")) {
+      index = findStreamEntryIndex(entries, {
+        messageId: `tail:question:${req.cardKey.slice(2)}`,
+      });
+    } else if (index < 0 && req.cardKey?.startsWith("p:")) {
+      index = findStreamEntryIndex(entries, {
+        messageId: `tail:proposal:${req.cardKey.slice(2)}`,
+      });
+    }
+    if (index < 0) return;
+
+    appliedScrollToken = req.token;
+    clearTimeout(initialEndTimer);
+    clearTimeout(scrollSettleTimer);
+    const animated = !reduceMotion();
+    const targetMessageId = req.messageId ?? entries[index]?.primary.id;
+    flashTarget(req.cardKey, targetMessageId);
+    setTimeout(() => {
+      listRef?.scrollToIndex({ index, viewPosition: 0.3, animated });
+      scrollSettleTimer = setTimeout(() => {
+        listRef?.scrollToIndex({ index, viewPosition: 0.3, animated: false });
+      }, 32);
+    }, 0);
   });
 
   function taskAttachment(task: BoardTaskView): ResolvedAttachment {
@@ -1050,7 +1369,7 @@ export function NextMessageStream(props: {
       }}
       testID="next-chat-stream"
       style={{ flex: 1, minHeight: 0 }}
-      each={foldedMessages()}
+      each={streamModel().entries}
       keyExtractor={(entry) => entry.primary.id}
       initialScrollAtEnd
       maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 2 }}
@@ -1081,11 +1400,22 @@ export function NextMessageStream(props: {
     >
       {(entry) => {
         const msg = () => entry().primary;
+        const tailQuestion = () => streamModel().tailQ.get(msg().id);
+        const tailProposal = () => streamModel().tailP.get(msg().id);
+        const proposalOp = () =>
+          tailProposal() ??
+          operationForProposalMessage(
+            msg(),
+            host.list<CaptainOperationView>("captain", "operations"),
+          );
         const isUser = () => msg().author === "user";
         const reviewItems = () => reviewItemsOf(msg());
         const isReview = () => reviewItems().length > 0;
         const isNotice = () =>
-          !isReview() && !channelMarkOf(msg()) && isSystemNotice(msg());
+          !isReview() &&
+          !proposalOp() &&
+          !channelMarkOf(msg()) &&
+          isSystemNotice(msg());
         const renderInsertTrigger = (align: "start" | "end") => (
           <NextInsertTrigger
             message={msg()}
@@ -1109,85 +1439,143 @@ export function NextMessageStream(props: {
             }}
           >
             <If
-              when={isReview()}
+              when={tailQuestion()}
               else={
                 <If
-                  when={isNotice()}
+                  when={proposalOp()}
                   else={
                     <If
-                      when={isUser()}
+                      when={isReview()}
                       else={
-                        <AgentMessageRow
-                          message={msg()}
-                          members={props.members ?? []}
-                          hideBody={entry().cardOnly}
-                          mentionRefs={mentionRefs()}
-                          attachments={resolveGroupAttachments(
-                            entry().cardMessages,
-                          )}
-                          insertAction={renderInsertTrigger("end")}
-                          additions={additionsOf(msg().id)}
-                          onOpenArtifact={props.onOpenArtifact}
-                          onOpenTask={props.onOpenTask}
-                        />
+                        <If
+                          when={isNotice()}
+                          else={
+                            <If
+                              when={isUser()}
+                              else={
+                                <AgentMessageRow
+                                  message={msg()}
+                                  members={props.members ?? []}
+                                  hideBody={entry().cardOnly}
+                                  mentionRefs={mentionRefs()}
+                                  attachments={resolveGroupAttachments(
+                                    entry().cardMessages,
+                                  )}
+                                  questions={
+                                    questionsByReplyId().get(msg().id) ?? []
+                                  }
+                                  isCardHighlighted={isCardHighlighted}
+                                  highlightedMessage={
+                                    isMessageHighlighted(msg().id) &&
+                                    !highlighted()?.cardKey
+                                  }
+                                  insertAction={renderInsertTrigger("end")}
+                                  additions={additionsOf(msg().id)}
+                                  onOpenArtifact={props.onOpenArtifact}
+                                  onOpenTask={props.onOpenTask}
+                                  onEditDraft={props.onEditDraft}
+                                  onMessageUpdated={props.onMessageUpdated}
+                                />
+                              }
+                            >
+                              <View
+                                style={{
+                                  alignItems: "flex-end",
+                                  gap: space[4],
+                                }}
+                              >
+                                <View
+                                  style={{
+                                    ...nextElevation(c()).surfaceStyle,
+                                    paddingVertical: space[8],
+                                    paddingHorizontal: space[12],
+                                    borderRadius: radius.lg,
+                                    maxWidth: userBubbleMaxWidth,
+                                  }}
+                                >
+                                  <NextMarkdown
+                                    text={{
+                                      text: msg().text ?? "",
+                                      blocks: pasteBlocksOf(
+                                        msg().data ?? {},
+                                        msg().text ?? "",
+                                      ),
+                                      mentions: mentionRefs(),
+                                      files: attachedFiles(msg()),
+                                    }}
+                                  />
+                                </View>
+                                <NextInsertedAdditions
+                                  additions={additionsOf(msg().id)}
+                                  mentionRefs={mentionRefs()}
+                                  attachedFiles={attachedFiles}
+                                  maxWidth={userBubbleMaxWidth}
+                                />
+                                {renderInsertTrigger("end")}
+                              </View>
+                            </If>
+                          }
+                        >
+                          <SystemNoticeRow message={msg()} />
+                        </If>
                       }
                     >
-                      <View
-                        style={{
-                          alignItems: "flex-end",
-                          gap: space[4],
-                        }}
-                      >
-                        <View
-                          style={{
-                            ...nextElevation(c()).surfaceStyle,
-                            paddingVertical: space[8],
-                            paddingHorizontal: space[12],
-                            borderRadius: radius.lg,
-                            maxWidth: userBubbleMaxWidth,
-                          }}
-                        >
-                          <NextMarkdown
-                            text={{
-                              text: msg().text ?? "",
-                              blocks: pasteBlocksOf(
-                                msg().data ?? {},
-                                msg().text ?? "",
-                              ),
-                              mentions: mentionRefs(),
-                              files: attachedFiles(msg()),
-                            }}
-                          />
-                        </View>
+                      <View style={{ gap: space[8] }}>
+                        <NextCaptainReview
+                          items={reviewItems()}
+                          time={messageTime(msg().createdAt, false)}
+                          action={renderInsertTrigger("end")}
+                          onOpenTask={props.onOpenTask}
+                          onPending={props.onPending}
+                        />
                         <NextInsertedAdditions
                           additions={additionsOf(msg().id)}
                           mentionRefs={mentionRefs()}
                           attachedFiles={attachedFiles}
-                          maxWidth={userBubbleMaxWidth}
                         />
-                        {renderInsertTrigger("end")}
                       </View>
                     </If>
                   }
                 >
-                  <SystemNoticeRow message={msg()} />
+                  {(op) => (
+                    <View style={{ gap: space[8] }}>
+                      <NextProposalCard
+                        operation={op()}
+                        time={messageTime(msg().createdAt, false)}
+                        action={
+                          tailProposal()
+                            ? undefined
+                            : renderInsertTrigger("end")
+                        }
+                        highlighted={
+                          isCardHighlighted(`p:${op().id}`) ||
+                          isMessageHighlighted(msg().id)
+                        }
+                        highlightId={`p:${op().id}`}
+                      />
+                      <If when={!tailProposal()}>
+                        <NextInsertedAdditions
+                          additions={additionsOf(msg().id)}
+                          mentionRefs={mentionRefs()}
+                          attachedFiles={attachedFiles}
+                        />
+                      </If>
+                    </View>
+                  )}
                 </If>
               }
             >
-              <View style={{ gap: space[8] }}>
-                <NextCaptainReview
-                  items={reviewItems()}
-                  time={messageTime(msg().createdAt, false)}
-                  action={renderInsertTrigger("end")}
-                  onOpenTask={props.onOpenTask}
-                  onPending={props.onPending}
+              {(q) => (
+                <NextQuestionCard
+                  interaction={q()}
+                  showAgentHeader
+                  highlighted={
+                    isCardHighlighted(`q:${q().id}`) ||
+                    isMessageHighlighted(msg().id)
+                  }
+                  highlightId={`q:${q().id}`}
                 />
-                <NextInsertedAdditions
-                  additions={additionsOf(msg().id)}
-                  mentionRefs={mentionRefs()}
-                  attachedFiles={attachedFiles}
-                />
-              </View>
+              )}
             </If>
           </View>
         );

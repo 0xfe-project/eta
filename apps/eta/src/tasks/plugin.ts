@@ -214,6 +214,7 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
           {
             list: () => listed(board.list()),
             archived: () => listed(board.list({ archived: "only" })),
+            drafts: () => board.pendingDrafts(),
             settings: () => boardSettings(settings),
           },
           { eager: true },
@@ -300,6 +301,10 @@ export function tasksPlugin(deps: TasksDeps, applied: () => void) {
         runner.onWatch((taskId) => {
           wire.pushNow("tasks");
           if (targets.has(taskId)) wire.pushNow(`tasks.${taskId}`);
+        }),
+
+        board.onDraftsChange(() => {
+          wire.pushNow("tasks");
         }),
 
         board.onChange(({ taskId, kind }) => {
