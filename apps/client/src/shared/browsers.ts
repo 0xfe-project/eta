@@ -1,11 +1,8 @@
-import type { BrowserInfo, BrowserMenuPopup } from "./system-browsers";
+import type { BrowserInfo } from "nsh-browsers";
 import { openUrl, platform, signal, Storage } from "nsh";
+import { listBrowsers, openUrlWith } from "nsh-browsers";
+import { Menu } from "nsh/desktop";
 import { uiText } from "../i18n";
-import {
-  listSystemBrowsers,
-  openUrlWithBrowser,
-  popupBrowserMenu,
-} from "./system-browsers";
 
 export type { BrowserInfo };
 
@@ -94,7 +91,7 @@ export function listInstalledBrowsers(deps?: {
   const os = deps?.os ?? platform.os;
   if (!isNativeDesktop(os)) return [];
   try {
-    const items = (deps?.list ?? listSystemBrowsers)();
+    const items = (deps?.list ?? listBrowsers)();
     return Array.isArray(items) ? items : [];
   } catch {
     return [];
@@ -154,7 +151,7 @@ export async function openExternalLink(
 ): Promise<{ opened: boolean }> {
   const os = opts?.os ?? platform.os;
   const targetId = opts?.browserId ?? preferredBrowser();
-  const openWith = opts?.openWith ?? openUrlWithBrowser;
+  const openWith = opts?.openWith ?? openUrlWith;
   const openDefault = opts?.openDefault ?? openUrl;
 
   if (
@@ -209,7 +206,7 @@ export async function openLinkOrPickBrowser(
   event?: BrowserPickerEvent,
   opts?: OpenExternalLinkOptions & {
     list?: () => BrowserInfo[];
-    popup?: BrowserMenuPopup;
+    popup?: typeof Menu.popup;
   },
 ): Promise<{ opened: boolean }> {
   const os = opts?.os ?? platform.os;
@@ -246,7 +243,7 @@ export async function openLinkOrPickBrowser(
           };
         }),
       ];
-      const popup = opts?.popup ?? popupBrowserMenu;
+      const popup = opts?.popup ?? Menu.popup;
       await popup(items, event?.pagePosition);
       return { opened: true };
     }

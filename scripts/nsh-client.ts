@@ -200,11 +200,6 @@ try {
       `/** HarmonyOS has no nsh-extra build. Nothing shares there. */\nexport async function shareAvailable(): Promise<boolean> {\n  return false;\n}\nexport async function showShare(content: { title: string; files: string[] }): Promise<{ action: "dismissed" }> {\n  return { action: "dismissed" };\n}\n`,
     );
 
-    // nsh-browsers and nsh/desktop have no build for HarmonyOS: links open via nsh's openUrl.
-    writeFileSync(
-      join(staging, "src/shared/system-browsers.ts"),
-      `/** HarmonyOS has no nsh-browsers or nsh/desktop build. Links fall back to nsh openUrl. */\nexport interface BrowserInfo {\n  id: string;\n  name: string;\n  channel: string;\n  isDefault: boolean;\n}\nexport type BrowserMenuPopup = (\n  items: unknown[],\n  position?: { x: number; y: number },\n) => Promise<void>;\nexport function listSystemBrowsers(): BrowserInfo[] {\n  return [];\n}\nexport function openUrlWithBrowser(): void {}\nexport async function popupBrowserMenu(): Promise<void> {}\n`,
-    );
     const harmonyosLock = join(cwd, "harmonyos.nsh.lock");
     if (existsSync(harmonyosLock))
       copyFileSync(harmonyosLock, join(staging, "nsh.lock"));
@@ -242,6 +237,7 @@ try {
             github: "huacnlee/nsh-platform-harmonyos",
             tag: "v0.8.1",
           },
+          "nsh-browsers": meta.dependencies["nsh-browsers"],
           "nsh-directories": meta.dependencies["nsh-directories"],
           "nsh-fonts": meta.dependencies["nsh-fonts"],
         },
