@@ -169,7 +169,7 @@ export function NextSelect<T extends string>(props: {
                 <View style={{ ...row, gap: space[4], flex: 1, minWidth: 0 }}>
                   <NextText
                     variant="small"
-                    weight={selected() ? weight.strong : weight.regular}
+                    weight={weight.medium}
                     lines={1}
                     style={{ flexShrink: 1, minWidth: 0 }}
                   >
@@ -183,9 +183,9 @@ export function NextSelect<T extends string>(props: {
                     )}
                   </If>
                 </View>
-                <If when={selected()}>
+                <View style={{ opacity: selected() ? 1 : 0, flexShrink: 0 }}>
                   <KubaiIcon name="check" sm />
-                </If>
+                </View>
               </View>
             );
           }}

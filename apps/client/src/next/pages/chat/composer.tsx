@@ -626,7 +626,7 @@ function NextComposerBody(
                     <NextText
                       variant="caption"
                       tone={active() ? "ink" : "muted"}
-                      weight={active() ? weight.strong : weight.medium}
+                      weight={weight.medium}
                     >
                       {name()}
                     </NextText>
@@ -701,7 +701,7 @@ function NextComposerBody(
                     <NextText
                       variant="small"
                       tone="ink"
-                      weight={selected() ? weight.strong : weight.regular}
+                      weight={weight.medium}
                       lines={1}
                       style={{ flex: 1 }}
                     >

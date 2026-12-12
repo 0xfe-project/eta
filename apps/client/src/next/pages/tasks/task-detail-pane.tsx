@@ -480,19 +480,17 @@ export function NextTaskDetailPane(props: {
                           cursor: "pointer",
                         }}
                       >
-                        <NextText
-                          variant="caption"
-                          weight={
-                            item().status === st()
-                              ? weight.strong
-                              : weight.regular
-                          }
-                        >
+                        <NextText variant="caption" weight={weight.medium}>
                           {taskStatusLabel(st())}
                         </NextText>
-                        <If when={item().status === st()}>
+                        <View
+                          style={{
+                            opacity: item().status === st() ? 1 : 0,
+                            flexShrink: 0,
+                          }}
+                        >
                           <KubaiIcon name="check" sm />
-                        </If>
+                        </View>
                       </View>
                     )}
                   </Each>

@@ -801,22 +801,26 @@ export function NextInboxPreview(props: {
                             backgroundColor: active()
                               ? nextElevation(c()).cardActive
                               : nextElevation(c()).card,
-                            borderWidth: active() ? border.thick : border.hair,
-                            borderColor: active() ? c().ink : "transparent",
+                            borderWidth: border.hair,
+                            borderColor: active()
+                              ? c().ink
+                              : nextElevation(c()).cardBorder,
                             boxShadow: active() ? [] : [...shadowSet().btn],
                             cursor: "pointer",
                           }}
                         >
                           <NextText
                             variant="small"
-                            weight={active() ? weight.strong : weight.regular}
+                            weight={weight.medium}
                             style={{ flex: 1 }}
                           >
                             {opt()}
                           </NextText>
-                          <If when={active()}>
+                          <View
+                            style={{ opacity: active() ? 1 : 0, flexShrink: 0 }}
+                          >
                             <KubaiIcon name="check" sm />
-                          </If>
+                          </View>
                         </View>
                       );
                     }}

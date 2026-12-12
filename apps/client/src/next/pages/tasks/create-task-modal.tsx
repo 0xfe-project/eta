@@ -405,16 +405,18 @@ export function CreateTaskModal(props: {
                               size={avatar.sm}
                               shape="circle"
                             />
-                            <NextText
-                              variant="small"
-                              weight={active() ? weight.strong : weight.regular}
-                            >
+                            <NextText variant="small" weight={weight.medium}>
                               {ag().name}
                             </NextText>
                           </View>
-                          <If when={active()}>
+                          <View
+                            style={{
+                              opacity: active() ? 1 : 0,
+                              flexShrink: 0,
+                            }}
+                          >
                             <KubaiIcon name="check" sm />
-                          </If>
+                          </View>
                         </View>
                       );
                     }}
@@ -491,9 +493,14 @@ export function CreateTaskModal(props: {
                     <NextText variant="small" tone="muted">
                       {text("nextNone")}
                     </NextText>
-                    <If when={!conversationId()}>
+                    <View
+                      style={{
+                        opacity: !conversationId() ? 1 : 0,
+                        flexShrink: 0,
+                      }}
+                    >
                       <KubaiIcon name="check" sm />
-                    </If>
+                    </View>
                   </View>
                   <Each of={groups()} key={(g) => g.id}>
                     {(grp) => {
@@ -518,15 +525,17 @@ export function CreateTaskModal(props: {
                             cursor: "pointer",
                           }}
                         >
-                          <NextText
-                            variant="small"
-                            weight={active() ? weight.strong : weight.regular}
-                          >
+                          <NextText variant="small" weight={weight.medium}>
                             {grp().name}
                           </NextText>
-                          <If when={active()}>
+                          <View
+                            style={{
+                              opacity: active() ? 1 : 0,
+                              flexShrink: 0,
+                            }}
+                          >
                             <KubaiIcon name="check" sm />
-                          </If>
+                          </View>
                         </View>
                       );
                     }}
@@ -642,9 +651,11 @@ export function CreateTaskModal(props: {
                     <NextText variant="small" tone="muted">
                       {text("nextNone")}
                     </NextText>
-                    <If when={!parentId()}>
+                    <View
+                      style={{ opacity: !parentId() ? 1 : 0, flexShrink: 0 }}
+                    >
                       <KubaiIcon name="check" sm />
-                    </If>
+                    </View>
                   </View>
                   <Each of={allActiveTasks()} key={(t) => t.id}>
                     {(t) => {
@@ -690,9 +701,14 @@ export function CreateTaskModal(props: {
                               {t().title}
                             </NextText>
                           </View>
-                          <If when={active()}>
+                          <View
+                            style={{
+                              opacity: active() ? 1 : 0,
+                              flexShrink: 0,
+                            }}
+                          >
                             <KubaiIcon name="check" sm />
-                          </If>
+                          </View>
                         </View>
                       );
                     }}
@@ -792,9 +808,14 @@ export function CreateTaskModal(props: {
                               {t().title}
                             </NextText>
                           </View>
-                          <If when={checked()}>
+                          <View
+                            style={{
+                              opacity: checked() ? 1 : 0,
+                              flexShrink: 0,
+                            }}
+                          >
                             <KubaiIcon name="check" sm />
-                          </If>
+                          </View>
                         </View>
                       );
                     }}

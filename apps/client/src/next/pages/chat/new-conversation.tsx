@@ -186,7 +186,7 @@ export function NextNewConversation(props: {
                           <NextText
                             variant="small"
                             tone={active() ? "ink" : "muted"}
-                            weight={active() ? weight.strong : weight.medium}
+                            weight={weight.medium}
                             lines={1}
                           >
                             {project().name}
@@ -195,9 +195,11 @@ export function NextNewConversation(props: {
                             {project().display}
                           </NextText>
                         </View>
-                        <If when={active()}>
+                        <View
+                          style={{ opacity: active() ? 1 : 0, flexShrink: 0 }}
+                        >
                           <KubaiIcon name="check" sm />
-                        </If>
+                        </View>
                       </View>
                     );
                   }}
@@ -251,7 +253,7 @@ export function NextNewConversation(props: {
                       <NextText
                         variant="caption"
                         tone={active() ? "ink" : "muted"}
-                        weight={active() ? weight.strong : weight.medium}
+                        weight={weight.medium}
                       >
                         {agent().name}
                       </NextText>

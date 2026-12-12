@@ -451,20 +451,18 @@ function DockedTaskDetail(props: {
                         >
                           <View style={{ ...row, gap: space[8] }}>
                             <TaskGlyph status={st()} />
-                            <NextText
-                              variant="caption"
-                              weight={
-                                item().status === st()
-                                  ? weight.strong
-                                  : weight.regular
-                              }
-                            >
+                            <NextText variant="caption" weight={weight.medium}>
                               {taskStatusLabel(st())}
                             </NextText>
                           </View>
-                          <If when={item().status === st()}>
+                          <View
+                            style={{
+                              opacity: item().status === st() ? 1 : 0,
+                              flexShrink: 0,
+                            }}
+                          >
                             <KubaiIcon name="check" sm />
-                          </If>
+                          </View>
                         </View>
                       )}
                     </Each>
@@ -1468,13 +1466,18 @@ export function NextTasksTab(props: {
                           <NextText
                             variant="caption"
                             tone={active() ? "ink" : "mutedInk"}
-                            weight={active() ? weight.strong : weight.medium}
+                            weight={weight.medium}
                           >
                             {sortLabel(opt())}
                           </NextText>
-                          <If when={active()}>
+                          <View
+                            style={{
+                              opacity: active() ? 1 : 0,
+                              flexShrink: 0,
+                            }}
+                          >
                             <KubaiIcon name="check" sm />
-                          </If>
+                          </View>
                         </View>
                       );
                     }}

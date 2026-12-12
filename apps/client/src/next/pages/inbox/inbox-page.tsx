@@ -78,6 +78,7 @@ function InboxListRow(props: {
         ...(props.active
           ? nextElevation(c()).cardStyle
           : {
+              ...nextElevation(c()).cardGhostStyle,
               backgroundColor: hovered()
                 ? nextElevation(c()).cardHover
                 : "transparent",
@@ -122,36 +123,33 @@ function InboxListRow(props: {
         </View>
 
         <View style={{ ...row, gap: space[8] }}>
-          <If when={hovered() || props.active}>
-            <View
-              testID={`next-inbox-row-open-${props.item.id}`}
-              role="button"
-              accessibilityLabel={text("nextOpen")}
-              onPress={() => {
-                props.onOpenTarget();
-              }}
-              hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
-              focusVisibleStyle={focusRing(c())}
-              style={{
-                ...row,
-                gap: space[2],
-                paddingVertical: space[2],
-                paddingHorizontal: space[4],
-                borderRadius: radius.md,
-                ...nextElevation(c()).cardStyle,
-                cursor: "pointer",
-              }}
-            >
-              <NextText
-                variant="caption"
-                tone="mutedInk"
-                weight={weight.medium}
-              >
-                {text("nextOpen")}
-              </NextText>
-              <KubaiIcon name="external" sm />
-            </View>
-          </If>
+          <View
+            testID={`next-inbox-row-open-${props.item.id}`}
+            role="button"
+            focusable={hovered() || props.active}
+            accessibilityLabel={text("nextOpen")}
+            onPress={() => {
+              if (hovered() || props.active) props.onOpenTarget();
+            }}
+            hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
+            focusVisibleStyle={focusRing(c())}
+            style={{
+              ...row,
+              gap: space[2],
+              paddingVertical: space[2],
+              paddingHorizontal: space[4],
+              borderRadius: radius.md,
+              ...nextElevation(c()).cardStyle,
+              opacity: hovered() || props.active ? 1 : 0,
+              pointerEvents: hovered() || props.active ? "auto" : "none",
+              cursor: hovered() || props.active ? "pointer" : "default",
+            }}
+          >
+            <NextText variant="caption" tone="mutedInk" weight={weight.medium}>
+              {text("nextOpen")}
+            </NextText>
+            <KubaiIcon name="external" sm />
+          </View>
           <NextText variant="caption" tone="faint" mono>
             {relativeTime(props.item.timestamp)}
           </NextText>
@@ -349,8 +347,18 @@ export function NextInboxPage(props: {
           />
         </View>
 
-        <NextScroll style={grow} scrollbar={false}>
-          <View style={{ gap: space[4], paddingBottom: space[8] }}>
+        <NextScroll
+          style={{ ...grow, marginHorizontal: -listPadding }}
+          scrollbar={false}
+        >
+          <View
+            style={{
+              gap: space[4],
+              paddingHorizontal: listPadding,
+              paddingTop: space[2],
+              paddingBottom: space[8],
+            }}
+          >
             <If
               when={filtered().length > 0}
               else={

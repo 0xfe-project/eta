@@ -177,7 +177,7 @@ export function NextHostSwitcher(props: {
                   <NextText
                     variant="small"
                     tone="ink"
-                    weight={current() ? weight.strong : weight.medium}
+                    weight={weight.medium}
                     lines={1}
                   >
                     {hostDisplayName(item())}
@@ -186,19 +186,24 @@ export function NextHostSwitcher(props: {
                     {item().origin}
                   </NextText>
                 </View>
-                <If when={current()}>
-                  <View style={{ ...row, gap: space[4], flexShrink: 0 }}>
-                    <View
-                      style={{
-                        width: statusDotSize,
-                        height: statusDotSize,
-                        borderRadius: radius.pill,
-                        backgroundColor: connected() ? c().green : c().warning,
-                      }}
-                    />
-                    <KubaiIcon name="check" sm />
-                  </View>
-                </If>
+                <View
+                  style={{
+                    ...row,
+                    gap: space[4],
+                    flexShrink: 0,
+                    opacity: current() ? 1 : 0,
+                  }}
+                >
+                  <View
+                    style={{
+                      width: statusDotSize,
+                      height: statusDotSize,
+                      borderRadius: radius.pill,
+                      backgroundColor: connected() ? c().green : c().warning,
+                    }}
+                  />
+                  <KubaiIcon name="check" sm />
+                </View>
               </View>
             );
           }}

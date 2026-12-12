@@ -631,17 +631,18 @@ export function NextTaskDetailModal(props: {
                               >
                                 <NextText
                                   variant="caption"
-                                  weight={
-                                    item().status === st()
-                                      ? weight.strong
-                                      : weight.regular
-                                  }
+                                  weight={weight.medium}
                                 >
                                   {taskStatusLabel(st())}
                                 </NextText>
-                                <If when={item().status === st()}>
+                                <View
+                                  style={{
+                                    opacity: item().status === st() ? 1 : 0,
+                                    flexShrink: 0,
+                                  }}
+                                >
                                   <KubaiIcon name="check" sm />
-                                </If>
+                                </View>
                               </View>
                             )}
                           </Each>

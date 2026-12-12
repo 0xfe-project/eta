@@ -281,7 +281,7 @@ function PaletteRow(props: {
             <LitText
               text={item.group.name}
               query={props.query}
-              weight={props.selected ? weight.strong : weight.medium}
+              weight={weight.medium}
             />
             <NextText variant="caption" tone="faint" mono tabular>
               {relativeTime(
@@ -300,7 +300,7 @@ function PaletteRow(props: {
             <LitText
               text={item.task.title}
               query={props.query}
-              weight={props.selected ? weight.strong : weight.medium}
+              weight={weight.medium}
             />
             <If when={item.archived}>
               <NextText variant="caption" tone="faint">
@@ -316,7 +316,7 @@ function PaletteRow(props: {
             <LitText
               text={item.agent.name}
               query={props.query}
-              weight={props.selected ? weight.strong : weight.medium}
+              weight={weight.medium}
             />
             <NextText variant="caption" tone="faint" mono>
               {item.agent.runtime}
@@ -330,7 +330,7 @@ function PaletteRow(props: {
             <LitText
               text={item.artifact.title}
               query={props.query}
-              weight={props.selected ? weight.strong : weight.medium}
+              weight={weight.medium}
             />
             <NextText variant="caption" tone="faint" mono tabular>
               {relativeTime(item.artifact.updatedAt)}
@@ -384,7 +384,7 @@ function PaletteRow(props: {
             <LitText
               text={item.action.title}
               query={props.query}
-              weight={props.selected ? weight.strong : weight.medium}
+              weight={weight.medium}
             />
           </>
         );
@@ -767,14 +767,14 @@ export function NextSearchPalette(
                       borderRadius: radius.sm,
                       ...(active()
                         ? nextElevation(c()).cardStyle
-                        : { backgroundColor: "transparent" }),
+                        : nextElevation(c()).cardGhostStyle),
                       cursor: "pointer",
                     }}
                   >
                     <NextText
                       variant="caption"
                       tone={active() ? "ink" : "muted"}
-                      weight={active() ? weight.strong : weight.medium}
+                      weight={weight.medium}
                     >
                       {chip().label()}
                     </NextText>

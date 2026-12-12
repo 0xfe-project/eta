@@ -792,7 +792,7 @@ export function RuleEditorModal(props: {
                             variant="caption"
                             tone={active() ? "buttonInk" : "muted"}
                             mono
-                            weight={active() ? weight.strong : weight.regular}
+                            weight={weight.regular}
                           >
                             {step()}h
                           </NextText>
@@ -833,7 +833,7 @@ export function RuleEditorModal(props: {
                           <NextText
                             variant="caption"
                             tone={active() ? "buttonInk" : "muted"}
-                            weight={active() ? weight.strong : weight.regular}
+                            weight={weight.regular}
                           >
                             {label()}
                           </NextText>
@@ -1291,11 +1291,7 @@ export function RuleEditorModal(props: {
                                                           ? "buttonInk"
                                                           : "ink"
                                                       }
-                                                      weight={
-                                                        active()
-                                                          ? weight.strong
-                                                          : weight.medium
-                                                      }
+                                                      weight={weight.medium}
                                                     >
                                                       {opt().label}
                                                     </NextText>
@@ -1364,11 +1360,7 @@ export function RuleEditorModal(props: {
                                                       ? "buttonInk"
                                                       : "ink"
                                                   }
-                                                  weight={
-                                                    active()
-                                                      ? weight.strong
-                                                      : weight.medium
-                                                  }
+                                                  weight={weight.medium}
                                                 >
                                                   {opt().label}
                                                 </NextText>
@@ -1486,9 +1478,7 @@ export function RuleEditorModal(props: {
                   <NextText
                     variant="caption"
                     tone={targetGroupId() === "" ? "buttonInk" : "muted"}
-                    weight={
-                      targetGroupId() === "" ? weight.strong : weight.regular
-                    }
+                    weight={weight.regular}
                   >
                     {uiText("autoTargetDefaultChat")}
                   </NextText>
@@ -1522,7 +1512,7 @@ export function RuleEditorModal(props: {
                         <NextText
                           variant="caption"
                           tone={active() ? "buttonInk" : "ink"}
-                          weight={active() ? weight.strong : weight.medium}
+                          weight={weight.medium}
                         >
                           {group().name}
                         </NextText>

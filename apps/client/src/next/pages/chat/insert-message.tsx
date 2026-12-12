@@ -252,9 +252,10 @@ export function NextInsertTrigger(props: {
               paddingVertical: space[2],
               paddingHorizontal: space[8],
               borderRadius: radius.md,
+              ...nextElevation(c()).surfaceStyle,
               ...(props.open
                 ? { backgroundColor: nextElevation(c()).cardActive }
-                : nextElevation(c()).surfaceStyle),
+                : {}),
               cursor: "pointer",
             }}
           >

@@ -556,11 +556,7 @@ export function InviteAgentsModal(props: {
                 >
                   <View style={{ ...row, gap: space[8], flex: 1, minWidth: 0 }}>
                     <WinkfoldAvatar seed={agent().id} size={cardAvatarSize} />
-                    <NextText
-                      variant="small"
-                      weight={checked() ? weight.strong : weight.medium}
-                      lines={1}
-                    >
+                    <NextText variant="small" weight={weight.medium} lines={1}>
                       {agent().name}
                     </NextText>
                     <NextText variant="caption" tone="muted" lines={1}>
@@ -570,9 +566,9 @@ export function InviteAgentsModal(props: {
                           : agent().runtime)}
                     </NextText>
                   </View>
-                  <If when={checked()}>
+                  <View style={{ opacity: checked() ? 1 : 0, flexShrink: 0 }}>
                     <KubaiIcon name="check" sm />
-                  </If>
+                  </View>
                 </View>
               );
             }}

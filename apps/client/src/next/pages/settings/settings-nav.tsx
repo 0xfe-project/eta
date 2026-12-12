@@ -109,8 +109,18 @@ export function SettingsNav(props: {
       </View>
 
       {/* 3 groups × 17 real sections */}
-      <NextScroll style={grow} scrollbar={false}>
-        <View style={{ gap: space[2], paddingBottom: space[16] }}>
+      <NextScroll
+        style={{ ...grow, marginHorizontal: -space[8] }}
+        scrollbar={false}
+      >
+        <View
+          style={{
+            gap: space[2],
+            paddingHorizontal: space[8],
+            paddingTop: space[2],
+            paddingBottom: space[16],
+          }}
+        >
           <Each of={groups()} key={(grp) => grp.id}>
             {(grp) => (
               <View style={{ gap: space[2] }}>
@@ -145,7 +155,7 @@ export function SettingsNav(props: {
                             ? undefined
                             : { backgroundColor: nextElevation(c()).cardHover }
                         }
-                        focusVisibleStyle={focusRing(c())}
+                        focusVisibleStyle={focusRing(c(), "inset")}
                         style={{
                           ...row,
                           justifyContent: "space-between",
@@ -155,7 +165,7 @@ export function SettingsNav(props: {
                           borderRadius: radius.md,
                           ...(isActive()
                             ? nextElevation(c()).cardStyle
-                            : { backgroundColor: "transparent" }),
+                            : nextElevation(c()).cardGhostStyle),
                           cursor: "pointer",
                         }}
                       >
@@ -171,7 +181,7 @@ export function SettingsNav(props: {
                           <NextText
                             variant="small"
                             tone={isActive() ? "ink" : "mutedInk"}
-                            weight={isActive() ? weight.strong : weight.medium}
+                            weight={weight.medium}
                             lines={1}
                           >
                             {text(item().message)}

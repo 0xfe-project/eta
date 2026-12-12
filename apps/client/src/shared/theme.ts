@@ -178,6 +178,8 @@ export interface NextElevation {
   badgeInk: string;
   shadow: typeof nextShadow.light | typeof nextShadow.dark;
   cardStyle: ViewStyle;
+  /** Border-matched transparent style for inactive controls that toggle `cardStyle`. */
+  cardGhostStyle: ViewStyle;
   surfaceStyle: ViewStyle;
   popoverStyle: ViewStyle;
 }
@@ -207,6 +209,9 @@ export function nextElevation(c: typeof light): NextElevation {
       cardStyle: {
         backgroundColor: c.canvas,
         boxShadow: [...shadow.btn],
+      },
+      cardGhostStyle: {
+        backgroundColor: "transparent",
       },
       surfaceStyle: {
         backgroundColor: c.surface,
@@ -256,6 +261,11 @@ export function nextElevation(c: typeof light): NextElevation {
       borderWidth: border.hair,
       borderColor: cardBorder,
       boxShadow: [...shadow.btn],
+    },
+    cardGhostStyle: {
+      backgroundColor: "transparent",
+      borderWidth: border.hair,
+      borderColor: "transparent",
     },
     surfaceStyle: {
       backgroundColor: recessed,

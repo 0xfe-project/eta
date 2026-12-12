@@ -112,7 +112,7 @@ export function NextRightSidebar(props: {
                 <NextText
                   variant="small"
                   tone={active() ? "ink" : "muted"}
-                  weight={active() ? weight.bold : weight.medium}
+                  weight={weight.medium}
                 >
                   {tab().label}
                 </NextText>
