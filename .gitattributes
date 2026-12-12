@@ -1,0 +1,2 @@
+# git apply compares context to the LF sources extracted from crates.io, including on Windows.
+/scripts/nsh-web-caret.patch text eol=lf

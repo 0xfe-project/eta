@@ -128,6 +128,12 @@ On a headless Linux box, `loginctl enable-linger` keeps user services up without
 its wasm modules with the `wasm-bindgen` CLI of the version it names (`0.2.129` for `v0.8.0`).
 Install that first with `cargo install wasm-bindgen-cli --version <version> --locked`, or the build
 stops and names it.
+The Web build backports [NSH's trailing-space caret fix](https://github.com/longbridge/nsh/pull/4790)
+onto the released `nsh-platform-web` 0.8.0 source. Use the pinned `nsh 0.8.0 (9a8afff)` release.
+On the first Web build Cargo resolves the source using your normal registry, mirror, vendor and
+offline settings. Eta checks its contents and prepares it under `apps/client/.nsh/`. Subsequent
+builds reuse that copy, even after moving the checkout. Only the Web build uses the backport and
+its private NSH build workspace; native packages use the unmodified release.
 
 Or run the host by hand:
 

@@ -1,0 +1,154 @@
+diff --git a/crates/nsh-platform-web/src/text.rs b/crates/nsh-platform-web/src/text.rs
+index 8af1252c3d..d8021e7fab 100644
+--- a/crates/nsh-platform-web/src/text.rs
++++ b/crates/nsh-platform-web/src/text.rs
+@@ -203,6 +203,9 @@ impl WebTextEngine {
+                         },
+                     );
+                 }
++                if let Some(t) = &line.trailing {
++                    hit::push_space_stops(&mut stops, t.x, t.start, &t.widths);
++                }
+                 stops
+             })
+             .as_slice()
+@@ -401,9 +404,28 @@ impl WebLayout {
+ #[derive(Debug)]
+ struct HitLine {
+     parts: Vec<HitPart>,
++    /// The spaces that end its paragraph, which are not drawn.
++    trailing: Option<TrailingSpaces>,
+     stops: OnceLock<Vec<Stop>>,
+ }
+ 
++/// Spaces at the end of a paragraph's last line (before a hard break or at
++/// the end of the text): not drawn, but the caret after each stands past
++/// it, as on CoreText and Pango, so a space typed at the end of a line
++/// moves the caret. A soft wrap's spaces are not kept: they take no room.
++/// Only for left-aligned left-to-right lines, where the spaces hang past the
++/// drawn end inside the box; right, centered and RTL lines keep them out.
++#[derive(Debug)]
++struct TrailingSpaces {
++    /// Where the drawn text ends.
++    x: f32,
++    /// The offset of the first space.
++    start: u32,
++    /// Each space's width; a space atom holds only `' '` and `'\t'`, one
++    /// UTF-16 unit each.
++    widths: Vec<f32>,
++}
++
+ /// A piece of a line as laid out, without the ellipsis (never selected).
+ #[derive(Debug)]
+ struct HitPart {
+@@ -1629,8 +1651,29 @@ impl TextEngine for WebTextEngine {
+                 cap_height: first.style.font_size * 0.7,
+                 x_height: first.style.font_size * 0.5,
+             });
++            let ends_paragraph = matches!(
++                atoms.get(line.end).map(|a| a.kind),
++                None | Some(AtomKind::Newline)
++            );
++            let keep_spaces = ends_paragraph
++                && !clamped
++                && !prepared.rtl
++                && matches!(align, TextAlign::Left)
++                && end < line.end;
++            let trailing = keep_spaces.then(|| TrailingSpaces {
++                x,
++                start: atoms[end].start,
++                widths: atoms[end..line.end]
++                    .iter()
++                    .flat_map(|a| {
++                        let count = a.text.len();
++                        std::iter::repeat_n(a.width / count as f32, count)
++                    })
++                    .collect(),
++            });
+             hit_lines.push(HitLine {
+                 parts: hit_parts,
++                trailing,
+                 stops: OnceLock::new(),
+             });
+             y += line.height;
+diff --git a/crates/nsh-platform-web/src/text/hit.rs b/crates/nsh-platform-web/src/text/hit.rs
+index 9e70adecbc..0fc9bbe2e0 100644
+--- a/crates/nsh-platform-web/src/text/hit.rs
++++ b/crates/nsh-platform-web/src/text/hit.rs
+@@ -76,6 +76,36 @@ pub(crate) fn push_stops(
+     push(offset, last, last);
+ }
+ 
++/// Appends the stops of spaces that are not drawn but take room, one UTF-16
++/// unit each, from offset `start`: each moves the caret its width on. They
++/// start at the visual right edge on this LTR line, not the logical end
++/// of its last cluster (which can be RTL). An all-space line starts at `x`.
++pub(crate) fn push_space_stops(stops: &mut Vec<Stop>, x: f32, start: u32, widths: &[f32]) {
++    let mut x = stops.iter()
++        .map(|stop| stop.x.max(stop.trailing))
++        .reduce(f32::max)
++        .unwrap_or(x);
++    let mut offset = start;
++    for &width in widths {
++        let stop = Stop {
++            offset,
++            x,
++            trailing: x + width,
++        };
++        match stops.last_mut() {
++            Some(last) if last.offset == offset => *last = stop,
++            _ => stops.push(stop),
++        }
++        offset = offset.saturating_add(1);
++        x += width;
++    }
++    stops.push(Stop {
++        offset,
++        x,
++        trailing: x,
++    });
++}
++
+ /// The x of the caret at `offset` on a line with `stops`: its stop, or the
+ /// one before it where it stands inside a cluster or in the spaces a
+ /// wrap dropped from the line's end. `line_x` for a line with none.
+@@ -201,8 +231,9 @@ pub(crate) fn caret_rect<'a>(
+ 
+ /// Appends the visual stretches of `range`, split at bidi gaps, line high:
+ /// from the range's start on the line to its end, or to the end of the
+-/// line's drawn text where the range goes on past the line. A box with
+-/// nothing in it (the range covers only spaces a wrap dropped) is left out.
++/// line's drawn text (with the spaces that end a paragraph) where the range
++/// goes on past the line. A box with nothing in it (the range covers only
++/// spaces a wrap dropped) is left out.
+ pub(crate) fn range_rects<'a>(
+     lines: &[TextLine],
+     stops: impl Fn(usize) -> &'a [Stop],
+diff --git a/crates/nsh-platform-web/tests/text/hit_testing.rs b/crates/nsh-platform-web/tests/text/hit_testing.rs
+--- a/crates/nsh-platform-web/tests/text/hit_testing.rs
++++ b/crates/nsh-platform-web/tests/text/hit_testing.rs
+@@ -270,3 +270,24 @@ fn rtl_wraps_drop_spaces_at_the_visual_left() {
+     let hit = hit_test(&lines, |i| &edges[i], point(Points(-10.0), Points(5.0)));
+     assert_eq!(hit, TextPosition::new(3, Affinity::Upstream));
+ }
++
++#[test]
++fn hanging_spaces_use_the_visual_end_of_a_mixed_ltr_line() {
++    let mut edges = stops(0, "a");
++    push_stops(&mut edges, 10.0, 20.0, 1, Some("אב"), |r| {
++        let x = if r.start == 0 { 10.0 } else { 0.0 };
++        (x, x + 10.0)
++    });
++    crate::hit::push_space_stops(&mut edges, 30.0, 3, &[4.0, 4.0]);
++    let lines = [line(0, 5, 0.0, 5)];
++    let caret = |offset, affinity| {
++        caret_rect(&lines, |_| &edges, TextPosition::new(offset, affinity))
++            .unwrap()
++            .origin
++            .x
++    };
++    assert_eq!(caret(3, Affinity::Upstream), Points(10.0));
++    assert_eq!(caret(3, Affinity::Downstream), Points(30.0));
++    assert_eq!(caret(4, Affinity::Downstream), Points(34.0));
++    assert_eq!(caret(5, Affinity::Downstream), Points(38.0));
++}
