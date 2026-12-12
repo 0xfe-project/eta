@@ -6,7 +6,7 @@ import { radius, space, weight } from "../../../shared/tokens";
 import {
   formatInt,
   formatPct,
-  formatTokens,
+  formatReportedTokens,
   formatUsd,
 } from "../../../shared/usage-format";
 import { computeKpiMetrics } from "../../../shared/usage-model";
@@ -38,7 +38,7 @@ export function UsageKpiStrip(props: {
     const delta = metrics().inputDelta;
     if (delta !== null) return formatDeltaText(delta, "%");
     return uiText("usageTokensCount", {
-      count: formatTokens(props.totals.total),
+      count: formatReportedTokens(props.totals.total, props.totals),
     });
   };
 
@@ -58,8 +58,8 @@ export function UsageKpiStrip(props: {
 
   const cacheSub = () =>
     uiText("usageKpiCacheSplit", {
-      read: formatTokens(props.totals.cacheRead),
-      write: formatTokens(props.totals.cacheWrite),
+      read: formatReportedTokens(props.totals.cacheRead, props.totals),
+      write: formatReportedTokens(props.totals.cacheWrite, props.totals),
     });
 
   const cards = () => [
@@ -72,13 +72,13 @@ export function UsageKpiStrip(props: {
     {
       key: "input",
       label: uiText("usageInputTokens"),
-      value: formatTokens(props.totals.input),
+      value: formatReportedTokens(props.totals.input, props.totals),
       sub: inputSub(),
     },
     {
       key: "output",
       label: uiText("usageOutputTokens"),
-      value: formatTokens(props.totals.output),
+      value: formatReportedTokens(props.totals.output, props.totals),
       sub: outputSub(),
     },
     {

@@ -12,6 +12,7 @@ import { TASK_STATUSES } from "@eta/client-contracts";
 import { localizedText, uiText } from "../i18n";
 import { clock } from "../services/host";
 import { formatElapsed, taskExecutorId, taskStatusLabel } from "./chat-helpers";
+import { reportedTaskTokens } from "./usage-format";
 
 /** When a task last moved, said in full: "6 minutes ago", or the day (11-17) once a day has passed or it is over. */
 export function taskTime(task: BoardTaskView) {
@@ -365,8 +366,9 @@ export function formatTaskUsage(task: BoardTaskView): string {
     task.subtasks?.total && task.usageWithSubtasks
       ? task.usageWithSubtasks
       : task.usage;
-  if (!brief?.tokens) return "";
-  return formatCompactTokens(brief.tokens.total);
+  const reported = reportedTaskTokens(brief?.tokens, brief?.runs);
+  if (!reported) return "";
+  return formatCompactTokens(reported.total);
 }
 
 /** Real run state pill for a `BoardTaskView` (running, starting, queued, failed). */

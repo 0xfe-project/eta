@@ -8,6 +8,7 @@ import { opacity, radius, space, weight } from "../../../shared/tokens";
 import {
   buildCalendarDays,
   formatInt,
+  formatReportedTokens,
   formatTokens,
   formatUsd,
   pctWidth,
@@ -21,11 +22,13 @@ const minVisibleBarPct = 4;
 
 function dayDetailText(day: CalendarDay, metric: UsageChartMetric): string {
   const primary =
-    metric === "cost" ? formatUsd(day.cost) : formatTokens(day.total);
+    metric === "cost"
+      ? formatUsd(day.cost)
+      : formatReportedTokens(day.total, day);
   const split = uiText("usageKpiTokenSplit", {
-    input: formatTokens(day.input),
-    output: formatTokens(day.output),
-    cache: formatTokens(day.cacheRead + day.cacheWrite),
+    input: formatReportedTokens(day.input, day),
+    output: formatReportedTokens(day.output, day),
+    cache: formatReportedTokens(day.cacheRead + day.cacheWrite, day),
   });
   const reqs = uiText("usageReqCount", { count: formatInt(day.requests) });
   return `${day.day} · ${primary} · ${split} · ${reqs}`;

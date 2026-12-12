@@ -11,8 +11,8 @@ import { uiText } from "../i18n";
 import {
   cacheHitRate,
   elapsedTickPercent,
+  formatReportedTokens,
   formatResetCountdown,
-  formatTokens,
   formatUsd,
   isReadableQuota,
   isReadableSubscription,
@@ -247,8 +247,10 @@ export function buildNextLeaderboardRows(options: {
     maxRows = 8,
   } = options;
 
-  const formatMetric = (cost: number, total: number) =>
-    metric === "cost" ? formatUsd(cost) : formatTokens(total);
+  const formatMetric = (item: UsageTotals) =>
+    metric === "cost"
+      ? formatUsd(item.cost)
+      : formatReportedTokens(item.total, item);
   const pickValue = (cost: number, total: number) =>
     metric === "cost" ? cost : total;
 
@@ -277,7 +279,7 @@ export function buildNextLeaderboardRows(options: {
         value: pickValue(item.cost, item.total),
         total: item.total,
         requests: item.requests,
-        formatted: formatMetric(item.cost, item.total),
+        formatted: formatMetric(item),
       };
     });
   } else if (tab === "models") {
@@ -288,7 +290,7 @@ export function buildNextLeaderboardRows(options: {
       value: pickValue(item.cost, item.total),
       total: item.total,
       requests: item.requests,
-      formatted: formatMetric(item.cost, item.total),
+      formatted: formatMetric(item),
     }));
   } else {
     raw = report.routines.map((item) => ({
@@ -297,7 +299,7 @@ export function buildNextLeaderboardRows(options: {
       value: pickValue(item.cost, item.total),
       total: item.total,
       requests: item.requests,
-      formatted: formatMetric(item.cost, item.total),
+      formatted: formatMetric(item),
     }));
   }
 

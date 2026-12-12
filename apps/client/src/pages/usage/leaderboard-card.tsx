@@ -6,7 +6,7 @@ import { control, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
 import { SearchField, Segmented } from "../../ui";
-import { formatInt, formatTokens, formatUsd, pctWidth } from "./format";
+import { formatInt, formatReportedTokens, formatUsd, pctWidth } from "./format";
 
 type LeaderboardTab = "models" | "providers" | "agents" | "routines";
 type SortKey = "total" | "requests" | "cost";
@@ -25,6 +25,7 @@ interface LeaderboardRow {
   input: number;
   output: number;
   cacheRead: number;
+  cacheWrite: number;
   total: number;
   requests: number;
   failed: number;
@@ -56,6 +57,7 @@ export function LeaderboardCard(props: {
         input: item.input,
         output: item.output,
         cacheRead: item.cacheRead,
+        cacheWrite: item.cacheWrite,
         total: item.total,
         requests: item.requests,
         failed: item.failed,
@@ -78,6 +80,7 @@ export function LeaderboardCard(props: {
           input: item.input,
           output: item.output,
           cacheRead: item.cacheRead,
+          cacheWrite: item.cacheWrite,
           total: item.total,
           requests: item.requests,
           failed: item.failed,
@@ -97,6 +100,7 @@ export function LeaderboardCard(props: {
           input: item.input,
           output: item.output,
           cacheRead: item.cacheRead,
+          cacheWrite: item.cacheWrite,
           total: item.total,
           requests: item.requests,
           failed: item.failed,
@@ -112,6 +116,7 @@ export function LeaderboardCard(props: {
         input: item.input,
         output: item.output,
         cacheRead: item.cacheRead,
+        cacheWrite: item.cacheWrite,
         total: item.total,
         requests: item.requests,
         failed: item.failed,
@@ -322,7 +327,7 @@ export function LeaderboardCard(props: {
                         <Label variant="small" weight={weight.strong} mono>
                           {showCost()
                             ? formatUsd(item().cost)
-                            : formatTokens(item().total)}
+                            : formatReportedTokens(item().total, item())}
                         </Label>
                       </View>
                       <View style={{ ...row, gap: space[8] }}>
@@ -355,17 +360,17 @@ export function LeaderboardCard(props: {
                       >
                         <Label variant="caption" tone="muted" mono>
                           {uiText("usageMobileTotal", {
-                            value: formatTokens(item().total),
+                            value: formatReportedTokens(item().total, item()),
                           })}
                         </Label>
                         <Label variant="caption" tone="muted" mono>
                           {uiText("usageMobileIn", {
-                            value: formatTokens(item().input),
+                            value: formatReportedTokens(item().input, item()),
                           })}
                         </Label>
                         <Label variant="caption" tone="muted" mono>
                           {uiText("usageMobileOut", {
-                            value: formatTokens(item().output),
+                            value: formatReportedTokens(item().output, item()),
                           })}
                         </Label>
                         <Label variant="caption" tone="muted" mono>
@@ -545,7 +550,7 @@ export function LeaderboardCard(props: {
                           flexShrink: 0,
                         }}
                       >
-                        {formatTokens(item().input)}
+                        {formatReportedTokens(item().input, item())}
                       </Label>
                       <Label
                         variant="small"
@@ -557,7 +562,7 @@ export function LeaderboardCard(props: {
                           flexShrink: 0,
                         }}
                       >
-                        {formatTokens(item().output)}
+                        {formatReportedTokens(item().output, item())}
                       </Label>
                       <Label
                         variant="small"
@@ -569,7 +574,7 @@ export function LeaderboardCard(props: {
                           flexShrink: 0,
                         }}
                       >
-                        {formatTokens(item().cacheRead)}
+                        {formatReportedTokens(item().cacheRead, item())}
                       </Label>
                     </If>
                     <Label
@@ -583,7 +588,7 @@ export function LeaderboardCard(props: {
                         flexShrink: 0,
                       }}
                     >
-                      {formatTokens(item().total)}
+                      {formatReportedTokens(item().total, item())}
                     </Label>
                     <View
                       style={{
