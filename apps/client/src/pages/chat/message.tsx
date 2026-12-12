@@ -57,6 +57,7 @@ import { clock, follow, useHost } from "../../services/host";
 import { PictureModes } from "../../services/picture-mode";
 import { problemReason } from "../../services/problem-text";
 import { ProcessDetails } from "../../services/process-detail";
+import { reviewItemsOf } from "../../shared/captain-review";
 import {
   processStepCount,
   shownProcessSteps,
@@ -65,7 +66,7 @@ import { Card, Popover } from "../../ui";
 import { subtasksOf, TaskSummary } from "../tasks/status";
 import { Proposal, Question } from "./approvals";
 import { ArtifactRow } from "./artifacts/row";
-import { CaptainReview, reviewItemsOf } from "./captain-review";
+import { CaptainReview } from "./captain-review";
 import { cardOpen, setCardOpen } from "./card-folds";
 import { DeliveryLine } from "./composer-delivery";
 import { activeReply } from "./member-status";

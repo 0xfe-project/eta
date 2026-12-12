@@ -184,6 +184,7 @@ function InboxListRow(props: {
  * - Fast one-click `打开` jump to group chat + docked task right sidebar
  */
 export function NextInboxPage(props: {
+  initialFocus?: string;
   onOpenTaskInChat: (conversationId: string | null, taskId: string) => void;
   onOpenConversation: (conversationId: string) => void;
   onOpenTaskPage: (taskId: string) => void;
@@ -193,7 +194,12 @@ export function NextInboxPage(props: {
   const c = colors();
   const text = useText();
   const filter = signal<InboxFilterGroup>("all");
-  const selectedId = signal("");
+  const selectedId = signal(props.initialFocus ?? "");
+
+  effect(() => {
+    const focus = props.initialFocus;
+    if (focus) selectedId.set(focus);
+  });
 
   follow(() => "routines");
   const load = useLoadState({ targets: () => ["inbox", "tasks"] });

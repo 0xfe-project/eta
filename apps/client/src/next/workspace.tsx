@@ -151,6 +151,13 @@ export function NextWorkspace(props: NextWorkspaceProps) {
     link("chat", conversation() || undefined);
   }
 
+  const focusedInbox = signal("");
+
+  function openPending(focus?: string) {
+    if (focus) focusedInbox.set(focus);
+    navigate("pending");
+  }
+
   function openTaskPage(taskId?: string) {
     if (taskId) {
       rememberPlace("task", taskId);
@@ -303,10 +310,12 @@ export function NextWorkspace(props: NextWorkspaceProps) {
             onDockedTaskChange={dockedTask.set}
             onNavigateCaptain={() => navigate("captain")}
             onNewConversation={() => newGroup.set(true)}
+            onPending={openPending}
           />
         </If>
         <If when={page() === "pending"}>
           <NextInboxPage
+            initialFocus={focusedInbox()}
             onOpenTaskInChat={openTaskInChat}
             onOpenConversation={selectConversation}
             onOpenTaskPage={openTaskPage}

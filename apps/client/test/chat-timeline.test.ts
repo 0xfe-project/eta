@@ -98,6 +98,14 @@ test("filterTimelineMessages and visibleTimelineRows hide captain outcomes and h
     text: "Ada is now the steward.",
     data: { event: "steward", to: "ada" },
   });
+  const draftDecidedRow = msg({
+    id: "sys-draft-decided",
+    seq: 4.5,
+    author: "system",
+    kind: "system",
+    text: 'The user decided on the task draft "Fix" by Ada: created as task #888.',
+    data: { event: "task_draft_decided", decision: "confirm" },
+  });
   const userRow = msg({ id: "u1", seq: 1, author: "user", text: "hi" });
   const agentRow = msg({
     id: "a1",
@@ -108,9 +116,17 @@ test("filterTimelineMessages and visibleTimelineRows hide captain outcomes and h
   });
 
   expect(isHiddenTimelineMessage(outcomeRow)).toBe(true);
+  expect(isHiddenTimelineMessage(draftDecidedRow)).toBe(true);
   expect(isHiddenTimelineMessage(noticeRow)).toBe(false);
 
-  const all = [userRow, heldRow, outcomeRow, noticeRow, agentRow];
+  const all = [
+    userRow,
+    heldRow,
+    outcomeRow,
+    noticeRow,
+    draftDecidedRow,
+    agentRow,
+  ];
   expect(filterTimelineMessages(all, [heldRow]).map((m) => m.id)).toEqual([
     "u1",
     "sys-steward",

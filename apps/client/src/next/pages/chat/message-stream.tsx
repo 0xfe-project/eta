@@ -23,6 +23,7 @@ import { effect, platform, reduceMotion, signal, View } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { ProcessDetails } from "../../../services/process-detail";
+import { reviewItemsOf } from "../../../shared/captain-review";
 import {
   draftData,
   draftTitle,
@@ -59,6 +60,7 @@ import {
   NextText,
   WinkfoldAvatar,
 } from "../../ui";
+import { NextCaptainReview } from "./captain-review";
 import { NextProcessModal } from "./process-modal";
 import {
   NextProcessStep,
@@ -796,6 +798,7 @@ export function NextMessageStream(props: {
   members?: MemberView[];
   onOpenArtifact: (artifact: ArtifactView, version?: number) => void;
   onOpenTask: (taskId: string) => void;
+  onPending?: (focus?: string) => void;
 }) {
   const host = useHost();
   const c = colors();
@@ -1000,60 +1003,74 @@ export function NextMessageStream(props: {
             {(entry) => {
               const msg = () => entry().primary;
               const isUser = () => msg().author === "user";
+              const reviewItems = () => reviewItemsOf(msg());
+              const isReview = () => reviewItems().length > 0;
               const isNotice = () =>
-                !channelMarkOf(msg()) && isSystemNotice(msg());
+                !isReview() && !channelMarkOf(msg()) && isSystemNotice(msg());
               return (
                 <If
-                  when={isNotice()}
+                  when={isReview()}
                   else={
                     <If
-                      when={isUser()}
+                      when={isNotice()}
                       else={
-                        <AgentMessageRow
-                          message={msg()}
-                          members={props.members ?? []}
-                          hideBody={entry().cardOnly}
-                          mentionRefs={mentionRefs()}
-                          attachments={resolveGroupAttachments(
-                            entry().cardMessages,
-                          )}
-                          onOpenArtifact={props.onOpenArtifact}
-                          onOpenTask={props.onOpenTask}
-                        />
+                        <If
+                          when={isUser()}
+                          else={
+                            <AgentMessageRow
+                              message={msg()}
+                              members={props.members ?? []}
+                              hideBody={entry().cardOnly}
+                              mentionRefs={mentionRefs()}
+                              attachments={resolveGroupAttachments(
+                                entry().cardMessages,
+                              )}
+                              onOpenArtifact={props.onOpenArtifact}
+                              onOpenTask={props.onOpenTask}
+                            />
+                          }
+                        >
+                          <View
+                            style={{
+                              ...row,
+                              justifyContent: "flex-end",
+                            }}
+                          >
+                            <View
+                              style={{
+                                ...nextElevation(c()).surfaceStyle,
+                                paddingVertical: space[8],
+                                paddingHorizontal: space[12],
+                                borderRadius: radius.lg,
+                                maxWidth: userBubbleMaxWidth,
+                              }}
+                            >
+                              <NextMarkdown
+                                text={{
+                                  text: msg().text ?? "",
+                                  blocks: pasteBlocksOf(
+                                    msg().data ?? {},
+                                    msg().text ?? "",
+                                  ),
+                                  mentions: mentionRefs(),
+                                  files: attachedFiles(msg()),
+                                }}
+                              />
+                            </View>
+                          </View>
+                        </If>
                       }
                     >
-                      <View
-                        style={{
-                          ...row,
-                          justifyContent: "flex-end",
-                        }}
-                      >
-                        <View
-                          style={{
-                            ...nextElevation(c()).surfaceStyle,
-                            paddingVertical: space[8],
-                            paddingHorizontal: space[12],
-                            borderRadius: radius.lg,
-                            maxWidth: userBubbleMaxWidth,
-                          }}
-                        >
-                          <NextMarkdown
-                            text={{
-                              text: msg().text ?? "",
-                              blocks: pasteBlocksOf(
-                                msg().data ?? {},
-                                msg().text ?? "",
-                              ),
-                              mentions: mentionRefs(),
-                              files: attachedFiles(msg()),
-                            }}
-                          />
-                        </View>
-                      </View>
+                      <SystemNoticeRow message={msg()} />
                     </If>
                   }
                 >
-                  <SystemNoticeRow message={msg()} />
+                  <NextCaptainReview
+                    items={reviewItems()}
+                    time={messageTime(msg().createdAt, false)}
+                    onOpenTask={props.onOpenTask}
+                    onPending={props.onPending}
+                  />
                 </If>
               );
             }}

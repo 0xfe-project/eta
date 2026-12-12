@@ -1,5 +1,4 @@
-import type { MessageView } from "@eta/client-contracts";
-import type { light } from "../../components/theme";
+import type { CaptainReviewItem } from "../../shared/captain-review";
 import { signal, View } from "nsh";
 import {
   colors,
@@ -13,103 +12,8 @@ import { StatusDot } from "../../components/status-dot";
 import { icon, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { reviewKindMeta, reviewToneColor } from "../../shared/captain-review";
 import { pendingKey } from "./pending-row";
-
-interface CaptainReviewItem {
-  id: string;
-  kind: string;
-  body: string;
-  data: Record<string, unknown>;
-  detail: string;
-}
-
-type Tone = "attention" | "danger" | "neutral";
-
-const kinds: Record<
-  string,
-  { label: Parameters<typeof uiText>[0]; tone: Tone }
-> = {
-  assignment_settled: { label: "reviewSettled", tone: "neutral" },
-  assignment_blocked: { label: "reviewBlocked", tone: "attention" },
-  assignment_stalled: { label: "reviewStalled", tone: "attention" },
-  assignment_inbox: { label: "reviewInbox", tone: "attention" },
-  inbox_decision: { label: "reviewDecision", tone: "attention" },
-  inbox_pending: { label: "reviewInboxPending", tone: "attention" },
-  task_run_offline: { label: "reviewOffline", tone: "danger" },
-  task_run_stuck: { label: "reviewStuck", tone: "danger" },
-  task_stalled: { label: "reviewTaskStalled", tone: "attention" },
-  task_blocked: { label: "reviewTaskBlocked", tone: "attention" },
-  task_failure: { label: "reviewFailure", tone: "danger" },
-  task_failure_non_retryable: { label: "reviewFailureFinal", tone: "danger" },
-  review_failed: { label: "reviewFailed", tone: "danger" },
-  inbox_relay_waiting: { label: "reviewWaiting", tone: "attention" },
-};
-
-const marks: Record<Tone, keyof typeof light> = {
-  danger: "red",
-  attention: "warning",
-  neutral: "faint",
-};
-
-/** The observations of a Captain review row: structured, or parsed from older text. */
-export function reviewItemsOf(message: MessageView): CaptainReviewItem[] {
-  if (message.author !== "system") return [];
-  const structured = message.data.captainReview;
-  if (
-    structured &&
-    typeof structured === "object" &&
-    "reviews" in structured &&
-    Array.isArray(structured.reviews)
-  )
-    return structured.reviews.flatMap((value: unknown) => {
-      if (!value || typeof value !== "object") return [];
-      const source = value as Record<string, unknown>;
-      if (typeof source.body !== "string") return [];
-      const data =
-        source.data && typeof source.data === "object"
-          ? (source.data as Record<string, unknown>)
-          : {};
-      return [
-        {
-          id: typeof source.id === "string" ? source.id : source.body,
-          kind: typeof source.kind === "string" ? source.kind : "",
-          body: source.body,
-          data,
-          detail:
-            typeof source.detail === "string"
-              ? source.detail
-              : JSON.stringify(data, null, 2),
-        },
-      ];
-    });
-  const open = message.text.indexOf("<captain-review>");
-  const close = message.text.lastIndexOf("</captain-review>");
-  if (open < 0 || close <= open) return [];
-  const source = message.text.slice(open + "<captain-review>".length, close);
-  const headers = [...source.matchAll(/^(\d+)\. \[([^\]]+)\]\s?/gm)];
-  return headers.map((header, index) => {
-    const start = (header.index ?? 0) + header[0].length;
-    const end = headers[index + 1]?.index ?? source.length;
-    const content = source.slice(start, end).trim();
-    const detailAt = content.indexOf("\n{");
-    const detail = detailAt < 0 ? "" : content.slice(detailAt + 1).trim();
-    let data: Record<string, unknown> = {};
-    try {
-      const parsed: unknown = detail ? JSON.parse(detail) : {};
-      if (parsed && typeof parsed === "object")
-        data = parsed as Record<string, unknown>;
-    } catch {
-      // A truncated detail still leaves the readable body.
-    }
-    return {
-      id: `${header[1]}:${header[2]}`,
-      kind: header[2]!,
-      body: detailAt < 0 ? content : content.slice(0, detailAt).trim(),
-      data,
-      detail,
-    };
-  });
-}
 
 export function CaptainReview(props: {
   items: CaptainReviewItem[];
@@ -169,8 +73,8 @@ function Observation(props: {
   const fonts = Fonts();
   const host = useHost();
   const raw = signal(false);
-  const kind = () => kinds[props.item.kind];
-  const tone = () => kind()?.tone ?? "neutral";
+  const kind = () => reviewKindMeta(props.item.kind);
+  const tone = () => kind().tone;
   const ordinary = () => tone() === "neutral";
   const context = () => {
     const data = props.item.data;
@@ -204,14 +108,14 @@ function Observation(props: {
     >
       <View style={{ ...row, gap: space[8] }}>
         <View style={{ ...row, flex: 1, gap: space[4] }}>
-          <StatusDot color={c()[marks[tone()]]} />
+          <StatusDot color={c()[reviewToneColor(tone())]} />
           <Label
             tracking="caps"
             variant="caption"
             tone={ordinary() ? "muted" : "ink"}
             style={{ textTransform: "uppercase" }}
           >
-            {uiText(kind()?.label ?? "reviewOther")}
+            {uiText(kind().label)}
           </Label>
         </View>
         <Label variant="caption" tone="faint">

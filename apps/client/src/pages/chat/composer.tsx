@@ -47,6 +47,8 @@ import {
 import { control, icon, opacity, space, weight } from "../../components/tokens";
 import { uiText } from "../../i18n";
 import { useHost } from "../../services/host";
+import { toggleStickyRecipient } from "../../shared/composer-recipients";
+
 import {
   drainOutbox,
   openComposerDraft,
@@ -437,11 +439,7 @@ function ComposerBody(
     untracked(() => restore(message));
   });
   function toggle(id: string) {
-    const selected = target().ids;
-    const next = selected.includes(id)
-      ? selected.filter((entry) => entry !== id)
-      : [...selected, id];
-    edit({ sticky: next.length ? next : undefined });
+    edit({ sticky: toggleStickyRecipient(target().ids, id) });
   }
   const attachDisabled = () => !!props.blocked || offline();
   return (
