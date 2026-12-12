@@ -1,6 +1,11 @@
 import type { AgentView, ArtifactView } from "@eta/client-contracts";
 import type { HostAddress } from "../services/host";
-import type { ChatWidth, Theme, UiVersion } from "../shared/appearance-types";
+import type {
+  ChatWidth,
+  IconVariant,
+  Theme,
+  UiVersion,
+} from "../shared/appearance-types";
 import type { Flavor, PaletteId } from "../shared/palettes";
 import type { Page } from "../shared/routes";
 import type { SettingsSectionId } from "../shared/settings-sections";
@@ -15,6 +20,10 @@ import {
   UrlScheme,
   View,
 } from "nsh";
+import {
+  iconVariantPreference,
+  setActiveIconVariant,
+} from "../app/appearance-preferences";
 import { useText } from "../i18n";
 import { follow, useHost } from "../services/host";
 import { link, workspaceLocation } from "../shared/routes";
@@ -50,6 +59,8 @@ export interface NextWorkspaceProps {
   onFonts: (fonts: { interface: string; mono: string }) => void;
   uiVersion: UiVersion;
   onUiVersion: (version: UiVersion) => void;
+  iconVariant?: IconVariant;
+  onIconVariant?: (variant: IconVariant) => void;
   notifications?: {
     enabled: () => boolean;
     changeEnabled: (on: boolean) => void;
@@ -90,6 +101,11 @@ export function NextWorkspace(props: NextWorkspaceProps) {
   keymap.bind("mod+\\", () => collapsed.set(!collapsed()), { when: "always" });
 
   // Keep the same host subscriptions active so switching Legacy <-> Next preserves live state.
+  effect(() => {
+    if (props.iconVariant !== undefined) {
+      setActiveIconVariant(props.iconVariant);
+    }
+  });
   follow(() => "agents");
   follow(() => "conversations");
   follow(() => "projects");
@@ -357,6 +373,8 @@ export function NextWorkspace(props: NextWorkspaceProps) {
             onFonts={props.onFonts}
             uiVersion={props.uiVersion}
             onUiVersion={props.onUiVersion}
+            iconVariant={props.iconVariant ?? iconVariantPreference()}
+            onIconVariant={props.onIconVariant ?? setActiveIconVariant}
             notifications={props.notifications}
             onConnect={props.onConnect}
             onSwitchHost={props.onSwitchHost}

@@ -11,6 +11,7 @@ import type {
 import type { HostAddress } from "../../../services/host";
 import type {
   ChatWidth,
+  IconVariant,
   Theme,
   UiVersion,
 } from "../../../shared/appearance-types";
@@ -65,6 +66,8 @@ export interface NextSettingsPageProps {
   onFonts: (fonts: { interface: string; mono: string }) => void;
   uiVersion: UiVersion;
   onUiVersion: (version: UiVersion) => void;
+  iconVariant?: IconVariant;
+  onIconVariant?: (variant: IconVariant) => void;
   notifications?: {
     enabled: () => boolean;
     changeEnabled: (on: boolean) => void;
@@ -275,6 +278,8 @@ export function NextSettingsPage(props: NextSettingsPageProps) {
                 onFonts={props.onFonts}
                 uiVersion={props.uiVersion}
                 onUiVersion={props.onUiVersion}
+                iconVariant={props.iconVariant}
+                onIconVariant={props.onIconVariant}
               />
             </If>
             <If when={activeSection() === "agents"}>

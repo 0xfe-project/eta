@@ -16,6 +16,7 @@ import type { NotificationPermission } from "nsh";
 import type { Message } from "../../../i18n";
 import type {
   ChatWidth,
+  IconVariant,
   Theme,
   UiVersion,
 } from "../../../shared/appearance-types";
@@ -36,6 +37,10 @@ import {
   untracked,
   View,
 } from "nsh";
+import {
+  iconVariantPreference,
+  setActiveIconVariant,
+} from "../../../app/appearance-preferences";
 import {
   formatLocale,
   languageChoices,
@@ -166,6 +171,8 @@ export interface AppearanceSectionProps {
   onFonts: (fonts: { interface: string; mono: string }) => void;
   uiVersion: UiVersion;
   onUiVersion: (version: UiVersion) => void;
+  iconVariant?: IconVariant;
+  onIconVariant?: (variant: IconVariant) => void;
 }
 
 export function AppearanceSection(props: AppearanceSectionProps) {
@@ -249,6 +256,25 @@ export function AppearanceSection(props: AppearanceSectionProps) {
                   { value: "legacy", label: text("uiVersionLegacy") },
                 ]}
                 onChange={props.onUiVersion}
+              />
+            }
+          />
+          <SetRow
+            divider
+            title={text("iconVariant")}
+            description={text("iconVariantHint")}
+            trailing={
+              <SegControl
+                testID="next-settings-icon-variant-seg"
+                value={props.iconVariant ?? iconVariantPreference()}
+                options={[
+                  { value: "colorful", label: text("iconVariantColorful") },
+                  { value: "duotone", label: text("iconVariantDuotone") },
+                  { value: "mono", label: text("iconVariantMono") },
+                ]}
+                onChange={(next) =>
+                  (props.onIconVariant ?? setActiveIconVariant)(next)
+                }
               />
             }
           />

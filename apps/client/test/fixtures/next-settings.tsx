@@ -9,7 +9,11 @@ import type {
   PluginView,
   ProvidersView,
 } from "@eta/client-contracts";
-import type { Theme, UiVersion } from "../../src/shared/appearance-types";
+import type {
+  IconVariant,
+  Theme,
+  UiVersion,
+} from "../../src/shared/appearance-types";
 import { mount, signal } from "nsh";
 import { createSavedHosts, SavedHosts } from "../../src/app/saved-hosts";
 import { NextSettingsPage } from "../../src/next/pages/settings";
@@ -23,6 +27,7 @@ function Fixture() {
   const savedHosts = createSavedHosts({ syncLegacy: false });
   const theme = signal<Theme>("light");
   const uiVersion = signal<UiVersion>("next");
+  const iconVariant = signal<IconVariant>("colorful");
 
   savedHosts.remember({ origin: "http://127.0.0.1:4242" });
   savedHosts.rename("http://127.0.0.1:4242", "mac-studio");
@@ -293,6 +298,8 @@ function Fixture() {
             onFonts={() => {}}
             uiVersion={uiVersion()}
             onUiVersion={uiVersion.set}
+            iconVariant={iconVariant()}
+            onIconVariant={iconVariant.set}
             onConnect={() => {}}
             onBack={() => {}}
           />

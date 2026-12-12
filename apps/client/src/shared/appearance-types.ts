@@ -6,6 +6,8 @@ export type ChatWidth = "extra-narrow" | "compact" | "standard" | "wide";
 
 export type UiVersion = "next" | "legacy";
 
+export type IconVariant = "colorful" | "duotone" | "mono";
+
 /**
  * Next UI is desktop-only: active ONLY when the viewport layout is `"desktop"`,
  * the platform OS is neither `"ios"` nor `"android"`, and the user selected `"next"`.
