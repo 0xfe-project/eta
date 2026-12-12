@@ -759,12 +759,12 @@ export function Workspace(props: {
         <ReconnectingBanner phone={phone()} onConnect={props.onConnect} />
       </If>
       <View style={{ ...row, ...grow, alignItems: "stretch" }}>
-        <If when={props.layout === "desktop"}>
+        <If when={props.layout === "desktop" && !settings()}>
           <DesktopSidebar
-            page={settings() ? "settings" : page()}
+            page={page()}
             onNavigate={navigate}
             // A group reads as current only while its conversation is open.
-            selected={page() === "chat" && !settings() ? conversation() : ""}
+            selected={page() === "chat" ? conversation() : ""}
             onConversation={open}
             onCreate={() => newGroup.set(true)}
             onArchived={leaveArchived}

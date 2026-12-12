@@ -2,7 +2,7 @@ import { expect, open, test } from "nsh/test";
 
 const fixture = "./fixtures/desktop-settings-page.tsx";
 
-test("Desktop Legacy Settings opens as a full page alongside DesktopSidebar with no modal dialog", async () => {
+test("Desktop Legacy Settings opens full-screen without DesktopSidebar or modal dialog", async () => {
   const app = await open(fixture, {
     width: 1280,
     height: 800,
@@ -13,13 +13,13 @@ test("Desktop Legacy Settings opens as a full page alongside DesktopSidebar with
   await app.press("label:Settings");
   await app.waitFor("id:settings-page");
 
-  expect(app.shows("id:desktop-sidebar")).toBe(true);
+  expect(app.shows("id:desktop-sidebar")).toBe(false);
   expect(app.shows("role:dialog")).toBe(false);
   expect(app.texts()).toContain("Agents");
   expect(app.texts()).toContain("Appearance");
 });
 
-test("Desktop Legacy Settings switches sections and exits cleanly on sidebar navigation or conversation click", async () => {
+test("Desktop Legacy Settings switches sections and returns cleanly on Back button and Escape key", async () => {
   const app = await open(fixture, {
     width: 1280,
     height: 800,
@@ -34,41 +34,21 @@ test("Desktop Legacy Settings switches sections and exits cleanly on sidebar nav
   await app.press("label:Appearance");
   await app.waitFor("text:Color mode");
 
-  // Navigate to Tasks from DesktopSidebar
-  await app.press("id:desktop-sidebar >> label:Tasks");
-  await app.waitFor("id:settings-page", { state: "gone" });
-  expect(app.shows("id:settings-page")).toBe(false);
-
-  // Re-open Settings, then exit by clicking a conversation in DesktopSidebar
-  await app.press("label:Settings");
-  await app.waitFor("id:settings-page");
-  await app.press("text:Design review");
-  await app.waitFor("id:settings-page", { state: "gone" });
-  expect(app.shows("id:settings-page")).toBe(false);
-  expect(app.shows("text:Send the first message below.")).toBe(true);
-});
-
-test("Desktop Legacy Settings closes on Back button and Escape key", async () => {
-  const app = await open(fixture, {
-    width: 1280,
-    height: 800,
-    locale: "en-US",
-  });
-
-  await app.waitFor("id:desktop-sidebar");
-  await app.press("label:Settings");
-  await app.waitFor("id:settings-page");
-
+  // Return via Back button
   await app.press("label:Back");
   await app.waitFor("id:settings-page", { state: "gone" });
   expect(app.shows("id:settings-page")).toBe(false);
+  expect(app.shows("id:desktop-sidebar")).toBe(true);
 
-  // Re-open and close with Escape
+  // Navigate to Tasks, open Settings, then close with Escape back to Tasks
+  await app.press("id:desktop-sidebar >> label:Tasks");
   await app.press("label:Settings");
   await app.waitFor("id:settings-page");
+  expect(app.shows("id:desktop-sidebar")).toBe(false);
   await app.keyboard.press("escape");
   await app.waitFor("id:settings-page", { state: "gone" });
   expect(app.shows("id:settings-page")).toBe(false);
+  expect(app.shows("id:desktop-sidebar")).toBe(true);
 });
 
 test("Tablet and Phone Settings continue working without regression", async () => {
