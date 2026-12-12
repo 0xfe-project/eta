@@ -203,7 +203,7 @@ describe("github_pr", () => {
       { repo: "o/r", number: 7 },
     );
     expect(scripts).toEqual([
-      "'gh' 'pr' 'view' '7' '--repo' 'o/r' '--json' 'number,title,state,isDraft,headRefOid,url'",
+      "'gh' 'pr' 'view' '7' '--repo' 'o/r' '--json' 'number,title,state,isDraft,mergeable,mergeStateStatus,headRefOid,url'",
       "'gh' 'pr' 'checks' '7' '--repo' 'o/r' '--json' 'name,state,bucket,link,workflow'",
     ]);
     expect(result).toMatchObject({
@@ -241,6 +241,83 @@ describe("github_pr", () => {
       ok: true,
       data: { draft: true, summary: { total: 0 }, checks: [] },
     });
+  });
+
+  it("normalizes mergeable and mergeableState identically across API and gh", async () => {
+    const cases: {
+      label: string;
+      api: { mergeable?: unknown; mergeable_state?: unknown };
+      gh: { mergeable?: unknown; mergeStateStatus?: unknown };
+      expected: { mergeable: boolean | null; mergeableState: string | null };
+    }[] = [
+      {
+        label: "clean",
+        api: { mergeable: true, mergeable_state: "clean" },
+        gh: { mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" },
+        expected: { mergeable: true, mergeableState: "clean" },
+      },
+      {
+        label: "conflicting/dirty",
+        api: { mergeable: false, mergeable_state: "dirty" },
+        gh: { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" },
+        expected: { mergeable: false, mergeableState: "dirty" },
+      },
+      {
+        label: "unknown/null",
+        api: { mergeable: null, mergeable_state: "unknown" },
+        gh: { mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" },
+        expected: { mergeable: null, mergeableState: "unknown" },
+      },
+      {
+        label: "absent",
+        api: {},
+        gh: {},
+        expected: { mergeable: null, mergeableState: null },
+      },
+    ];
+
+    for (const c of cases) {
+      const apiFetch = (async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.endsWith("/pulls/7")) return json({ ...PR, ...c.api });
+        if (url.includes("/check-runs")) return json({ check_runs: [] });
+        if (url.includes("/status")) return json({ statuses: [] });
+        return json({ message: "Not Found" }, 404);
+      }) as typeof fetch;
+
+      const apiResult = await probeGithubPr(
+        { githubToken: () => FAKE_TOKEN, fetch: apiFetch },
+        { repo: "o/r", number: 7 },
+      );
+      expect(apiResult, `api ${c.label}`).toMatchObject({
+        ok: true,
+        via: "api",
+        data: c.expected,
+      });
+
+      const { transport } = machine(async (script) =>
+        script.includes("'view'")
+          ? ok({
+              number: 7,
+              title: "Add the thing",
+              state: "OPEN",
+              isDraft: false,
+              headRefOid: "abc123",
+              url: "https://github.com/o/r/pull/7",
+              ...c.gh,
+            })
+          : ok([]),
+      );
+      const ghResult = await probeGithubPr(
+        { githubToken: () => undefined, transport: () => transport },
+        { repo: "o/r", number: 7 },
+      );
+      expect(ghResult, `gh ${c.label}`).toMatchObject({
+        ok: true,
+        via: "gh",
+        data: c.expected,
+      });
+    }
   });
 
   it("says when gh is missing, or there is neither a token nor a machine", async () => {

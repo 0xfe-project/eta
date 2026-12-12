@@ -75,6 +75,8 @@ const okHttpProbe =
             title: "PR",
             state: "open",
             draft: false,
+            mergeable: true,
+            mergeableState: "clean",
             headSha: "abc123",
             url: `https://github.com/${spec.repo}/pull/${spec.number}`,
             summary: {

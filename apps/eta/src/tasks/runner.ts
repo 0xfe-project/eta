@@ -386,6 +386,21 @@ function probeSummaryOf(watch: TaskWatchRecord): string | null {
   if (adapter === "github_pr" && data && typeof data === "object") {
     const number = data.number;
     const state = data.state;
+    const mergeable = data.mergeable;
+    const mergeableState =
+      typeof data.mergeableState === "string" && data.mergeableState !== ""
+        ? data.mergeableState
+        : null;
+    const mergeStatus =
+      mergeable === false || mergeableState === "dirty"
+        ? `conflict (${mergeableState ?? "dirty"})`
+        : mergeableState !== null
+          ? mergeableState
+          : typeof mergeable === "boolean"
+            ? mergeable
+              ? "mergeable"
+              : "conflict"
+            : null;
     const summary = data.summary as Record<string, number> | undefined;
     const checks = summary
       ? [
@@ -396,7 +411,7 @@ function probeSummaryOf(watch: TaskWatchRecord): string | null {
           .filter(Boolean)
           .join(", ")
       : "";
-    return `PR #${number} (${state})${checks ? ` · ${checks}` : ""}`;
+    return `PR #${number} (${state})${mergeStatus ? ` · ${mergeStatus}` : ""}${checks ? ` · ${checks}` : ""}`;
   }
   if (adapter === "http" && data && typeof data === "object") {
     return `HTTP ${data.status} ${data.url}`;

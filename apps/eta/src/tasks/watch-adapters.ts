@@ -49,6 +49,10 @@ interface GithubPrData {
   /** `merged` is a closed pull request that was merged. */
   state: "open" | "closed" | "merged";
   draft: boolean;
+  /** `true` if mergeable, `false` if conflicting, `null` if GitHub has not computed it yet. */
+  mergeable: boolean | null;
+  /** Lowercased GitHub mergeability state (`"clean"`, `"dirty"`, `"unstable"`, `"blocked"`, `"behind"`, `"draft"`, `"unknown"`), or `null`. */
+  mergeableState: string | null;
   headSha: string;
   url: string;
   /** Every check, counted before the list was cut to fit. */
@@ -315,6 +319,8 @@ async function prOverApi(
     title: str(pr.title),
     state: merged ? "merged" : pr.state === "closed" ? "closed" : "open",
     draft: pr.draft === true,
+    mergeable: typeof pr.mergeable === "boolean" ? pr.mergeable : null,
+    mergeableState: strOrNull(pr.mergeable_state)?.toLowerCase() ?? null,
     headSha: sha,
     url: str(pr.html_url),
     summary: summarize(checks),
@@ -376,7 +382,7 @@ async function prOverGh(
       "--repo",
       input.repo,
       "--json",
-      "number,title,state,isDraft,headRefOid,url",
+      "number,title,state,isDraft,mergeable,mergeStateStatus,headRefOid,url",
     ],
     options,
   );
@@ -421,6 +427,13 @@ async function prOverGh(
     };
   });
   const state = str(pr.state).toLowerCase();
+  const ghMergeable = str(pr.mergeable).toUpperCase();
+  const mergeable =
+    ghMergeable === "MERGEABLE"
+      ? true
+      : ghMergeable === "CONFLICTING"
+        ? false
+        : null;
   return {
     repo: input.repo,
     number: typeof pr.number === "number" ? pr.number : input.number,
@@ -428,6 +441,8 @@ async function prOverGh(
     state:
       state === "merged" ? "merged" : state === "closed" ? "closed" : "open",
     draft: pr.isDraft === true,
+    mergeable,
+    mergeableState: strOrNull(pr.mergeStateStatus)?.toLowerCase() ?? null,
     headSha: str(pr.headRefOid),
     url: str(pr.url),
     summary: summarize(checks),
