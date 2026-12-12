@@ -71,9 +71,9 @@ import {
   NextSpinner,
 } from "./process-step";
 
-// design-value: concept v73 .chat-col max-width is 780px, bottom padding 136px clears docked composer
+// design-value: concept v73 .chat-col max-width is 780px
 const chatColMaxWidth = 780;
-const chatBottomPad = 136;
+const chatBottomPad = space[16];
 // design-value: concept v73 .att-tile fixed height is 102px for equal-height horizontal cards
 const attachmentTileHeight = 102;
 const attachmentTileBasis = 220;

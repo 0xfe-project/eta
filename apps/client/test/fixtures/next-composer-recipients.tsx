@@ -6,6 +6,7 @@ import { palette, Palette } from "../../src/shared/theme";
 
 function Fixture() {
   const host = createHost();
+  host.address.set({ origin: "http://example.invalid" });
   const steward = signal<string | null>("neon");
   const lastSend = signal("");
 
@@ -35,8 +36,19 @@ function Fixture() {
   }));
 
   host.call = (async (_ns: string, _method: string, params: unknown) => {
-    lastSend.set(JSON.stringify(params));
-    return { messageId: "m-new" };
+    const p = params as {
+      conversationId: string;
+      text: string;
+      mentions?: string[];
+    };
+    lastSend.set(
+      JSON.stringify({
+        conversationId: p.conversationId,
+        text: p.text,
+        ...(p.mentions?.length ? { mentions: p.mentions } : {}),
+      }),
+    );
+    return { message: { id: "m-new", data: {} } };
   }) as typeof host.call;
 
   const c = () => palette("light");

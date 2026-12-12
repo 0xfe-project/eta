@@ -8,14 +8,19 @@ import type {
   TimelineSection,
 } from "@eta/client-contracts";
 import type { NextRightTab } from "./right-sidebar";
-import { effect, signal, View } from "nsh";
+import { computed, effect, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
 import { FileScope } from "../../../services/local-files";
-import { visibleTimelineRows } from "../../../shared/chat-timeline";
+import {
+  visibleQueueMessages,
+  visibleTimelineRows,
+} from "../../../shared/chat-timeline";
+import { openComposerDraft } from "../../../shared/composer-draft";
 import { latestWindow } from "../../../shared/history-window";
 import { keptMessages } from "../../../shared/kept-messages";
+import { deliveries, outgoingRow, waitsForOf } from "../../../shared/outbox";
 import {
   colors,
   focusRing,
@@ -39,6 +44,7 @@ import {
 import { ArtifactPreviewModal, KubaiIcon, Modal, NextText } from "../../ui";
 import { NextChatHeader } from "./chat-header";
 import { NextComposer } from "./composer";
+import { InviteAgentsModal } from "./members-tab";
 import { NextMessageStream } from "./message-stream";
 import { NextRightSidebar } from "./right-sidebar";
 
@@ -223,6 +229,7 @@ export function NextChatPage(props: {
     { artifact: ArtifactView; version?: number } | undefined
   >(undefined);
   const creatingTask = signal(false);
+  const inviteOpen = signal(false);
 
   const target = () =>
     props.conversationId ? `conversations.${props.conversationId}` : undefined;
@@ -236,6 +243,7 @@ export function NextChatPage(props: {
       lastConv = props.conversationId;
       if (!props.onDockedTaskChange) localDockedTaskId.set("");
       previewArtifact.set(undefined);
+      inviteOpen.set(false);
     }
   });
 
@@ -261,17 +269,6 @@ export function NextChatPage(props: {
       : undefined;
   };
 
-  const keep = keptMessages();
-  const messages = (): MessageView[] => {
-    const t = target();
-    if (!t) return [];
-    const timeline = host.section<TimelineSection>(t, "timeline");
-    if (!timeline) return [];
-    return keep(
-      visibleTimelineRows(latestWindow, timeline.messages, timeline.held ?? []),
-    );
-  };
-
   const members = (): MemberView[] => {
     const t = target();
     const live = t ? host.list<MemberView>(t, "members") : [];
@@ -282,6 +279,82 @@ export function NextChatPage(props: {
       status: p.status,
       lastSeq: p.lastSeq,
     }));
+  };
+
+  const timeline = () => {
+    const t = target();
+    return t ? host.section<TimelineSection>(t, "timeline") : undefined;
+  };
+  const held = () => timeline()?.held ?? [];
+  const queued = computed(() => visibleQueueMessages(held()));
+  const outbox = computed(() =>
+    props.conversationId
+      ? openComposerDraft(
+          host.address()?.origin ?? "local",
+          props.conversationId,
+        )
+      : undefined,
+  );
+  const shownIds = computed(
+    () =>
+      new Set([...(timeline()?.messages ?? []), ...held()].map((m) => m.id)),
+  );
+  const onTheWay = computed(() => {
+    const store = outbox();
+    if (!store) return [];
+    return deliveries({
+      outgoing: store.value().outgoing,
+      landed: store.landed(),
+      shown: shownIds(),
+    });
+  });
+  effect(() => {
+    const store = outbox();
+    if (store) store.settle([...shownIds()]);
+  });
+  effect(() => {
+    const store = outbox();
+    const kind = info()?.kind ?? conversation()?.kind;
+    const memberViews = members();
+    if (!store || !kind || !memberViews.length || !store.ready()) return;
+    const unplaced = store.value().outgoing.filter((item) => !item.waitsFor);
+    if (!unplaced.length) return;
+    const steward = info()?.stewardId ?? conversation()?.stewardId;
+    untracked(() =>
+      store.edit({
+        outgoing: store.value().outgoing.map((item) =>
+          item.waitsFor
+            ? item
+            : {
+                ...item,
+                waitsFor: waitsForOf({
+                  kind,
+                  members: memberViews,
+                  steward,
+                  mentions: item.mentions,
+                }),
+              },
+        ),
+      }),
+    );
+  });
+  const queuing = computed(() =>
+    onTheWay().filter(
+      (entry) => entry.waitsFor.length > 0 || entry.failure !== undefined,
+    ),
+  );
+
+  const keep = keptMessages();
+  const messages = (): MessageView[] => {
+    const tl = timeline();
+    if (!tl) return [];
+    const base = keep(
+      visibleTimelineRows(latestWindow, tl.messages, tl.held ?? []),
+    );
+    const optimistic = onTheWay()
+      .filter((entry) => entry.waitsFor.length === 0 && !entry.failure)
+      .map((entry) => outgoingRow(props.conversationId, entry.message));
+    return optimistic.length ? [...base, ...optimistic] : base;
   };
 
   const groupTasks = () =>
@@ -388,8 +461,38 @@ export function NextChatPage(props: {
               conversationId={props.conversationId}
               members={members()}
               steward={info()?.stewardId ?? conversation()?.stewardId}
-              kind={info()?.kind ?? conversation()?.kind}
-              disabled={!props.conversationId || info()?.archived}
+              group={
+                (info()?.kind ?? conversation()?.kind ?? "group") === "group"
+              }
+              kind={info()?.kind ?? conversation()?.kind ?? "group"}
+              projectId={project()?.id}
+              blocked={
+                (info()?.archived ?? conversation()?.archived)
+                  ? "archived"
+                  : (info() || conversation()) && members().length === 0
+                    ? "empty"
+                    : undefined
+              }
+              onResolveBlock={() => {
+                if (info()?.archived ?? conversation()?.archived) {
+                  void host.action(() =>
+                    host.optimistic(
+                      props.conversationId,
+                      { archived: false },
+                      () =>
+                        host.call("conversations", "update", {
+                          conversationId: props.conversationId,
+                          archived: false,
+                        }),
+                    ),
+                  );
+                } else {
+                  inviteOpen.set(true);
+                }
+              }}
+              held={queued()}
+              sending={queuing()}
+              disabled={!props.conversationId}
             />
           </If>
         </View>
@@ -434,6 +537,14 @@ export function NextChatPage(props: {
               creatingTask.set(false);
               openDockedTask(taskId);
             }}
+          />
+        </If>
+        <If when={inviteOpen()}>
+          <InviteAgentsModal
+            conversationId={props.conversationId}
+            members={members()}
+            projectMachineId={project()?.machineId}
+            onClose={() => inviteOpen.set(false)}
           />
         </If>
       </View>
