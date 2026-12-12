@@ -25,7 +25,14 @@ import {
   row,
 } from "../../../shared/theme";
 import { avatar, radius, space, weight } from "../../../shared/tokens";
-import { CaptainBloomAvatar, KubaiIcon, NextScroll, NextText } from "../../ui";
+import {
+  CaptainBloomAvatar,
+  KubaiIcon,
+  NextCardSkeleton,
+  NextEmptyState,
+  NextScroll,
+  NextText,
+} from "../../ui";
 import {
   AutoButton,
   AutoIconButton,
@@ -628,41 +635,31 @@ export function AutomationsPage(props: { headerTrailing?: JSX.Element }) {
                 <If
                   when={partitioned().active.length > 0}
                   else={
-                    <View
-                      style={{
-                        ...nextElevation(c()).surfaceStyle,
-                        borderRadius: radius.lg,
-                        paddingVertical: space[24],
-                        paddingHorizontal: space[20],
-                        alignItems: "center",
-                        gap: space[8],
+                    <NextEmptyState
+                      testID="next-auto-empty"
+                      size="page"
+                      load={listLoad}
+                      loading={
+                        <NextCardSkeleton
+                          label={uiText("loadingRoutines")}
+                          count={3}
+                        />
+                      }
+                      empty={{
+                        icon: "routines",
+                        title: uiText("autoEmptyTitle"),
+                        description: uiText("autoEmptyBody"),
+                        actions: canCreate()
+                          ? [
+                              {
+                                label: uiText("autoNewBtn"),
+                                icon: "plus",
+                                onPress: () => openEditor(null),
+                              },
+                            ]
+                          : undefined,
                       }}
-                    >
-                      <NextText
-                        variant="small"
-                        tone="ink"
-                        weight={weight.strong}
-                      >
-                        {listLoad.shown() === "loading"
-                          ? uiText("loadingRoutines")
-                          : uiText("autoEmptyTitle")}
-                      </NextText>
-                      <If when={listLoad.shown() !== "loading"}>
-                        <NextText variant="caption" tone="muted">
-                          {uiText("autoEmptyBody")}
-                        </NextText>
-                        <If when={canCreate()}>
-                          <View style={{ paddingTop: space[4] }}>
-                            <AutoButton
-                              label={uiText("autoNewBtn")}
-                              variant="primary"
-                              icon="plus"
-                              onPress={() => openEditor(null)}
-                            />
-                          </View>
-                        </If>
-                      </If>
-                    </View>
+                    />
                   }
                 >
                   <View style={{ gap: space[2] }}>

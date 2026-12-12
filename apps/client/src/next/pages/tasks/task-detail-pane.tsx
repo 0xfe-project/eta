@@ -7,8 +7,9 @@ import type {
 } from "@eta/client-contracts";
 import { signal, View } from "nsh";
 import { Input } from "nsh/base";
-import { useText } from "../../../i18n";
+import { uiText, useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
+import { useLoadState } from "../../../services/load-status";
 import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
 import {
   activeExternalWait,
@@ -45,6 +46,8 @@ import {
 import {
   ArtifactPreviewModal,
   KubaiIcon,
+  NextDetailSkeleton,
+  NextEmptyState,
   NextMarkdown,
   NextPopover,
   NextScroll,
@@ -102,6 +105,10 @@ export function NextTaskDetailPane(props: {
   const detail = () => host.section<BoardTaskDetail>(target(), "task");
   const summary = () => host.tasks().find((t) => t.id === props.taskId);
   const task = () => detail() ?? summary();
+  const taskLoad = useLoadState({
+    targets: () => [target()],
+    ready: () => Boolean(task()),
+  });
   const activity = () => host.list<TaskActivityView>(target(), "activity");
 
   const shadowSet = () =>
@@ -160,7 +167,57 @@ export function NextTaskDetailPane(props: {
   }
 
   return (
-    <If when={task()}>
+    <If
+      when={task()}
+      else={
+        <View
+          testID="next-task-detail-pane"
+          style={{
+            width: detailPaneWidth,
+            flexShrink: 0,
+            backgroundColor: c().canvas,
+            borderLeftWidth: border.hair,
+            borderColor: c().border,
+            boxShadow: props.isBoard ? [...shadowSet().boardDetail] : [],
+          }}
+        >
+          <View
+            style={{
+              ...row,
+              justifyContent: "flex-end",
+              height: detailHeadHeight,
+              paddingHorizontal: space[12],
+            }}
+          >
+            <View
+              role="button"
+              accessibilityLabel={text("nextClose")}
+              onPress={props.onClose}
+              hoverStyle={{ backgroundColor: c().selected }}
+              focusVisibleStyle={focusRing(c())}
+              style={{
+                width: control.sm,
+                height: control.sm,
+                borderRadius: radius.md,
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+              }}
+            >
+              <KubaiIcon name="close" sm />
+            </View>
+          </View>
+          <NextEmptyState
+            testID="next-task-detail-empty"
+            size="page"
+            width="narrow"
+            load={taskLoad}
+            loading={<NextDetailSkeleton label={uiText("loadingTask")} />}
+            empty={{ title: uiText("loadFailedMissing") }}
+          />
+        </View>
+      }
+    >
       {(item) => {
         const execId = () => taskExecutorId(item());
         const assigneeName = () =>

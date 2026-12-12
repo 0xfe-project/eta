@@ -13,6 +13,7 @@ import { Clipboard, effect, openUrl, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { formatLocale, uiText } from "../../../i18n";
 import { relativeTime, useHost } from "../../../services/host";
+import { useLoadState } from "../../../services/load-status";
 import {
   buildConfigurePayload,
   effectiveFieldValue,
@@ -53,6 +54,9 @@ import {
 import {
   KubaiIcon,
   Modal,
+  NextDetailSkeleton,
+  NextEmptyState,
+  NextListSkeleton,
   NextScroll,
   NextText,
   TonalCard,
@@ -94,6 +98,7 @@ export function InstalledScene(props: {
     isDarkCanvas(c().canvas) ? nextShadow.dark : nextShadow.light;
 
   const query = signal("");
+  const pluginsLoad = useLoadState({ targets: () => ["plugins"] });
   const plugins = () => host.list<PluginView>("plugins");
   const groups = () => groupInstalledPlugins(plugins(), query());
 
@@ -599,61 +604,43 @@ export function InstalledScene(props: {
             <If
               when={hasAnyListItems()}
               else={
-                <View style={{ padding: space[12], gap: space[8] }}>
-                  <NextText variant="small" tone="muted">
-                    {query().trim()
+                <NextEmptyState
+                  testID="next-plugins-installed-empty"
+                  size="card"
+                  load={pluginsLoad}
+                  status={
+                    query().trim() &&
+                    (plugins().length > 0 || composioItems().length > 0)
+                      ? "empty"
+                      : pluginsLoad.shown()
+                  }
+                  loading={
+                    <NextListSkeleton
+                      label={uiText("loadingPlugins")}
+                      compact
+                      rows={5}
+                    />
+                  }
+                  empty={{
+                    title: query().trim()
                       ? isZh()
                         ? "未找到匹配的插件"
                         : "No matching plugins"
-                      : uiText("noPluginsYet")}
-                  </NextText>
-                  <If when={!query().trim()}>
-                    <View style={{ ...row, gap: space[8], flexWrap: "wrap" }}>
-                      <View
-                        role="button"
-                        focusable
-                        accessibilityLabel={uiText("browseMarket")}
-                        onPress={props.onOpenMarket}
-                        hoverStyle={{
-                          backgroundColor: nextElevation(c()).cardHover,
-                        }}
-                        focusVisibleStyle={focusRing(c())}
-                        style={{
-                          paddingVertical: space[4],
-                          paddingHorizontal: space[12],
-                          borderRadius: radius.md,
-                          ...nextElevation(c()).cardStyle,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <NextText variant="small" weight={weight.medium}>
-                          {uiText("browseMarket")}
-                        </NextText>
-                      </View>
-                      <View
-                        role="button"
-                        focusable
-                        accessibilityLabel={uiText("addFromGit")}
-                        onPress={props.onAddGit}
-                        hoverStyle={{
-                          backgroundColor: nextElevation(c()).cardHover,
-                        }}
-                        focusVisibleStyle={focusRing(c())}
-                        style={{
-                          paddingVertical: space[4],
-                          paddingHorizontal: space[12],
-                          borderRadius: radius.md,
-                          ...nextElevation(c()).cardStyle,
-                          cursor: "pointer",
-                        }}
-                      >
-                        <NextText variant="small" weight={weight.medium}>
-                          {uiText("addFromGit")}
-                        </NextText>
-                      </View>
-                    </View>
-                  </If>
-                </View>
+                      : uiText("noPluginsYet"),
+                    actions: !query().trim()
+                      ? [
+                          {
+                            label: uiText("browseMarket"),
+                            onPress: props.onOpenMarket,
+                          },
+                          {
+                            label: uiText("addFromGit"),
+                            onPress: props.onAddGit,
+                          },
+                        ]
+                      : undefined,
+                  }}
+                />
               }
             >
               <Each of={groups()} key={(grp) => grp.key}>
@@ -884,11 +871,28 @@ export function InstalledScene(props: {
             <If
               when={selectedPlugin()}
               else={
-                <View style={{ padding: space[32] }}>
-                  <NextText variant="small" tone="muted">
-                    {isZh() ? "选择一个已安装插件查看详情" : "Select a plugin"}
-                  </NextText>
-                </View>
+                <NextEmptyState
+                  testID="next-plugins-detail-empty"
+                  size="page"
+                  load={pluginsLoad}
+                  status={
+                    plugins().length > 0 || composioItems().length > 0
+                      ? "empty"
+                      : pluginsLoad.shown()
+                  }
+                  loading={
+                    <NextDetailSkeleton label={uiText("loadingPlugins")} />
+                  }
+                  empty={{
+                    icon: "plugins",
+                    title:
+                      plugins().length > 0 || composioItems().length > 0
+                        ? isZh()
+                          ? "选择一个已安装插件查看详情"
+                          : "Select a plugin"
+                        : uiText("noPluginsYet"),
+                  }}
+                />
               }
             >
               {(pl) => {

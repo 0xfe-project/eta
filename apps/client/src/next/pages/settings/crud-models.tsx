@@ -14,6 +14,7 @@ import {
 import { signal, View } from "nsh";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { useLoadState } from "../../../services/load-status";
 import { problemText } from "../../../services/problem-text";
 import {
   buildProviderHeaders,
@@ -28,7 +29,7 @@ import {
 } from "../../../shared/settings-builders";
 import { row } from "../../../shared/theme";
 import { space } from "../../../shared/tokens";
-import { Modal } from "../../ui";
+import { Modal, NextEmptyState, NextListSkeleton } from "../../ui";
 import {
   SetButton,
   SetFormField,
@@ -53,6 +54,7 @@ export function ModelServicesSection() {
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
 
   const config = () => host.section<ProvidersView>("providers", "config");
+  const providersLoad = useLoadState({ targets: () => ["providers"] });
   const providers = () => config()?.providers ?? [];
   const llmAccounts = () =>
     host.section<LlmAccounts>("llm", "accounts")?.connections ?? [];
@@ -337,7 +339,21 @@ export function ModelServicesSection() {
       >
         <If
           when={providers().length}
-          else={<SetRow description={uiText("noModelSources")} />}
+          else={
+            <NextEmptyState
+              testID="next-settings-models-empty"
+              size="card"
+              load={providersLoad}
+              loading={
+                <NextListSkeleton
+                  label={uiText("loadingModelSources")}
+                  compact
+                  rows={3}
+                />
+              }
+              empty={{ title: uiText("noModelSources") }}
+            />
+          }
         >
           <Each of={providers()} key={(m) => m.id}>
             {(m, idx) => (

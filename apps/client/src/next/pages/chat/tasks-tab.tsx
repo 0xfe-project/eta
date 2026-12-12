@@ -11,6 +11,7 @@ import type { TreeRow } from "../../../shared/panel-tree";
 import { signal, View } from "nsh";
 import { uiText, useText } from "../../../i18n";
 import { follow, relativeTime, useHost } from "../../../services/host";
+import { useLoadState } from "../../../services/load-status";
 import {
   taskExecutorId,
   taskRunBadge,
@@ -40,6 +41,9 @@ import {
 import {
   ArtifactPreviewModal,
   KubaiIcon,
+  NextDetailSkeleton,
+  NextEmptyState,
+  NextListSkeleton,
   NextMarkdown,
   NextPopover,
   NextText,
@@ -89,6 +93,10 @@ function DockedTaskDetail(props: {
     host.section<BoardTaskDetail>(target(), "detail");
   const summary = () => host.tasks().find((t) => t.id === props.taskId);
   const task = () => detail() ?? summary();
+  const taskLoad = useLoadState({
+    targets: () => [target()],
+    ready: () => Boolean(task()),
+  });
   const activity = () => host.list<TaskActivityView>(target(), "activity");
 
   async function updateStatus(nextStatus: BoardTaskStatus) {
@@ -118,9 +126,16 @@ function DockedTaskDetail(props: {
               {text("tasks")}
             </NextText>
           </View>
-          <NextText variant="small" tone="muted">
-            {text("nextLoading")}
-          </NextText>
+          <NextEmptyState
+            testID="next-docked-task-empty"
+            size="page"
+            width="narrow"
+            load={taskLoad}
+            loading={<NextDetailSkeleton label={uiText("loadingTask")} />}
+            empty={{
+              title: uiText("loadFailedMissing"),
+            }}
+          />
         </View>
       }
     >
@@ -673,6 +688,7 @@ export function NextTasksTab(props: {
   const text = useText();
   const sortOpen = signal(false);
   const openFolded = signal<BoardTaskStatus[]>([]);
+  const listLoad = useLoadState({ targets: () => ["tasks"] });
 
   const sortLabel = (sort: TaskPanelSort) =>
     sort === "needs" ? uiText("tasksSortNeedsYou") : uiText("tasksSortUpdated");
@@ -815,13 +831,28 @@ export function NextTasksTab(props: {
             <If
               when={visibleTasks().length > 0}
               else={
-                <View
-                  style={{ paddingVertical: space[24], alignItems: "center" }}
-                >
-                  <NextText variant="caption" tone="muted">
-                    {text("nextNoTasks")}
-                  </NextText>
-                </View>
+                <NextEmptyState
+                  testID="next-tasks-tab-empty"
+                  size="card"
+                  load={listLoad}
+                  loading={
+                    <NextListSkeleton
+                      label={uiText("loadingTasks")}
+                      compact
+                      rows={4}
+                    />
+                  }
+                  empty={{
+                    title: text("nextNoTasks"),
+                    actions: [
+                      {
+                        label: text("nextNewTask"),
+                        icon: "plus",
+                        onPress: props.onCreateTask,
+                      },
+                    ],
+                  }}
+                />
               }
             >
               <If when={taskPanelSort() === "updated"}>

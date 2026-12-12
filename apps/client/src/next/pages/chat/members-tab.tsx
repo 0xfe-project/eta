@@ -14,6 +14,7 @@ import { Canvas, signal, View } from "nsh";
 import { formatLocale, uiText, useText } from "../../../i18n";
 import { onlyOnMachineNote } from "../../../services/agent-machine";
 import { clock, followSession, useHost } from "../../../services/host";
+import { useLoadState } from "../../../services/load-status";
 import {
   contextUsagePercent,
   formatElapsed,
@@ -38,6 +39,8 @@ import {
   CaptainBloomAvatar,
   KubaiIcon,
   Modal,
+  NextEmptyState,
+  NextListSkeleton,
   NextMarkdown,
   NextPopover,
   NextText,
@@ -1159,6 +1162,7 @@ export function NextMembersTab(props: {
   const inspectingMember = signal<MemberView | undefined>(undefined);
   const inviting = signal(false);
   const removingAgentId = signal<string | undefined>(undefined);
+  const agentsLoad = useLoadState({ targets: () => ["agents"] });
 
   const regularMembers = () =>
     filterRegularMembers(props.members, {
@@ -1237,27 +1241,50 @@ export function NextMembersTab(props: {
         </If>
       </View>
 
-      <Each of={regularMembers()} key={(m) => m.agentId}>
-        {(mem) => (
-          <MemberCard
-            conversationId={props.conversationId}
-            member={mem()}
-            memberCount={regularMembers().length}
-            isGroup={props.isGroup}
-            archived={props.archived}
-            stewardId={props.stewardId}
-            runningTasks={tasksForMember(mem().agentId)}
-            menuOpen={openMenuAgentId() === mem().agentId}
-            onMenuOpenChange={(next) =>
-              openMenuAgentId.set(next ? mem().agentId : undefined)
-            }
-            onCloseMenu={() => openMenuAgentId.set(undefined)}
-            onInspect={() => inspectingMember.set(mem())}
-            onRequestRemove={() => removingAgentId.set(mem().agentId)}
-            onOpenTask={props.onOpenTask}
-          />
-        )}
-      </Each>
+      <If
+        when={regularMembers().length > 0}
+        else={
+          <If when={agentsLoad.shown() !== "empty"}>
+            <NextEmptyState
+              testID="next-members-tab-empty"
+              size="card"
+              load={agentsLoad}
+              loading={
+                <NextListSkeleton
+                  label={uiText("loadingAgents")}
+                  compact
+                  rows={3}
+                />
+              }
+              empty={{
+                title: uiText("noMembersYet"),
+              }}
+            />
+          </If>
+        }
+      >
+        <Each of={regularMembers()} key={(m) => m.agentId}>
+          {(mem) => (
+            <MemberCard
+              conversationId={props.conversationId}
+              member={mem()}
+              memberCount={regularMembers().length}
+              isGroup={props.isGroup}
+              archived={props.archived}
+              stewardId={props.stewardId}
+              runningTasks={tasksForMember(mem().agentId)}
+              menuOpen={openMenuAgentId() === mem().agentId}
+              onMenuOpenChange={(next) =>
+                openMenuAgentId.set(next ? mem().agentId : undefined)
+              }
+              onCloseMenu={() => openMenuAgentId.set(undefined)}
+              onInspect={() => inspectingMember.set(mem())}
+              onRequestRemove={() => removingAgentId.set(mem().agentId)}
+              onOpenTask={props.onOpenTask}
+            />
+          )}
+        </Each>
+      </If>
 
       <TonalCard testID="next-member-captain-card">
         <View

@@ -17,6 +17,7 @@ import {
 import { signal, View } from "nsh";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { useLoadState } from "../../../services/load-status";
 import { problemText } from "../../../services/problem-text";
 import {
   acpMachines,
@@ -24,7 +25,14 @@ import {
 } from "../../../shared/settings-builders";
 import { colors, focusRing, nextElevation, row } from "../../../shared/theme";
 import { border, radius, space, weight } from "../../../shared/tokens";
-import { Modal, NextText, SegControl, WinkfoldAvatar } from "../../ui";
+import {
+  Modal,
+  NextEmptyState,
+  NextListSkeleton,
+  NextText,
+  SegControl,
+  WinkfoldAvatar,
+} from "../../ui";
 import {
   SetButton,
   SetFormField,
@@ -51,6 +59,7 @@ export function AgentsSection() {
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
 
   const agents = () => host.people();
+  const agentsLoad = useLoadState({ targets: () => ["agents"] });
   const machines = () => acpMachines(host.list<MachineView>("machines"));
   const installedPlugins = () => host.list<PluginView>("plugins");
   const configuredModels = () => {
@@ -265,7 +274,21 @@ export function AgentsSection() {
       >
         <If
           when={agents().length}
-          else={<SetRow description={uiText("settingsNoAgents")} />}
+          else={
+            <NextEmptyState
+              testID="next-settings-agents-empty"
+              size="card"
+              load={agentsLoad}
+              loading={
+                <NextListSkeleton
+                  label={uiText("loadingAgents")}
+                  compact
+                  rows={3}
+                />
+              }
+              empty={{ title: uiText("settingsNoAgents") }}
+            />
+          }
         >
           <Each of={agents()} key={(ag) => ag.id}>
             {(ag, idx) => {

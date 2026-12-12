@@ -9,6 +9,7 @@ import type { KubaiIconName } from "../ui/kubai-icon";
 import { signal, View } from "nsh";
 import { uiText, useText } from "../../i18n";
 import { relativeTime, useHost } from "../../services/host";
+import { useLoadState } from "../../services/load-status";
 import { buildInboxItems } from "../../shared/inbox-items";
 import { messageTime } from "../../shared/message-time";
 import {
@@ -29,6 +30,8 @@ import {
 import {
   CaptainBloomAvatar,
   KubaiIcon,
+  NextEmptyState,
+  NextListSkeleton,
   NextScroll,
   NextText,
   WinkfoldAvatarStack,
@@ -285,6 +288,7 @@ export function NextSidebar(props: {
   const lastCaptainReply = () => host.captainConversation()?.lastMessageAt;
   const captainWorking = () => host.captain()?.status === "working";
 
+  const groupsLoad = useLoadState({ targets: () => ["conversations"] });
   const groups = () =>
     host
       .conversations()
@@ -491,18 +495,39 @@ export function NextSidebar(props: {
               paddingBottom: space[8],
             }}
           >
-            <Each of={groups()} key={(item) => item.id}>
-              {(group) => (
-                <GroupChatRow
-                  group={group()}
-                  active={
-                    props.page === "chat" &&
-                    props.selectedConversation === group().id
+            <If
+              when={groups().length > 0}
+              else={
+                <NextEmptyState
+                  testID="next-sidebar-groups-empty"
+                  size="row"
+                  load={groupsLoad}
+                  loading={
+                    <NextListSkeleton
+                      label={uiText("loadingConversations")}
+                      compact
+                      rows={4}
+                    />
                   }
-                  onPress={() => props.onSelectConversation(group().id)}
+                  empty={{
+                    title: text("nextNoGroups"),
+                  }}
                 />
-              )}
-            </Each>
+              }
+            >
+              <Each of={groups()} key={(item) => item.id}>
+                {(group) => (
+                  <GroupChatRow
+                    group={group()}
+                    active={
+                      props.page === "chat" &&
+                      props.selectedConversation === group().id
+                    }
+                    onPress={() => props.onSelectConversation(group().id)}
+                  />
+                )}
+              </Each>
+            </If>
           </View>
         </NextScroll>
       </If>

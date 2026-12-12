@@ -53,6 +53,7 @@ export function PluginsPage(props: { onSettings: () => void }) {
   const marketQuery = signal("");
   const catalog = signal<MarketCatalog | undefined>(cachedCatalogs.get(host));
   const marketLoading = signal(false);
+  const marketError = signal<unknown>(undefined);
   const installedRefreshing = signal(false);
   const addOpen = signal(false);
 
@@ -72,6 +73,7 @@ export function PluginsPage(props: { onSettings: () => void }) {
     if (marketLoading()) return;
     const preserveBefore = options?.preserveBefore !== false;
     marketLoading.set(true);
+    marketError.set(undefined);
     try {
       const kept = await host.action(() =>
         host.call<MarketCatalog>("plugins", "marketCatalog", {
@@ -94,6 +96,7 @@ export function PluginsPage(props: { onSettings: () => void }) {
           host.call<MarketCatalog>("plugins", "marketCatalog", {}),
         );
         if (result) showCatalog(result);
+        else if (!catalog()) marketError.set(uiText("problemOffline"));
       } else {
         await Promise.all(
           urls.map(async (url) => {
@@ -108,6 +111,8 @@ export function PluginsPage(props: { onSettings: () => void }) {
           }),
         );
       }
+    } catch (cause) {
+      marketError.set(cause);
     } finally {
       marketLoading.set(false);
     }
@@ -309,6 +314,7 @@ export function PluginsPage(props: { onSettings: () => void }) {
           <MarketScene
             catalog={catalog()}
             loading={marketLoading()}
+            error={marketError()}
             query={marketQuery()}
             onReload={loadCatalog}
             onClearCache={clearMarketCache}

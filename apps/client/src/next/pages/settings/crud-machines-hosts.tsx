@@ -4,11 +4,12 @@ import { Clipboard, signal, View } from "nsh";
 import { normalizeHostOrigin, useSavedHosts } from "../../../app/saved-hosts";
 import { formatLocale, uiText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { useLoadState } from "../../../services/load-status";
 import { problemText } from "../../../services/problem-text";
 import { validateMaxActiveRuns } from "../../../shared/settings-builders";
 import { colors, nextElevation, row } from "../../../shared/theme";
 import { radius, space } from "../../../shared/tokens";
-import { Modal, NextText } from "../../ui";
+import { Modal, NextEmptyState, NextListSkeleton, NextText } from "../../ui";
 import {
   SetButton,
   SetFormField,
@@ -29,6 +30,7 @@ export function MachinesSection() {
   const c = colors();
   const lang = () => (formatLocale().startsWith("zh") ? "zh" : "en");
 
+  const machinesLoad = useLoadState({ targets: () => ["machines"] });
   const machines = () => host.list<MachineView>("machines");
   const onlineCount = () =>
     machines().filter((m) => m.status === "online").length;
@@ -212,10 +214,23 @@ export function MachinesSection() {
         <If
           when={machines().length}
           else={
-            <SetRow
-              description={
-                lang() === "zh" ? "暂无已连接的机器" : "No machines connected"
+            <NextEmptyState
+              testID="next-settings-machines-empty"
+              size="card"
+              load={machinesLoad}
+              loading={
+                <NextListSkeleton
+                  label={uiText("loadingMachines")}
+                  compact
+                  rows={3}
+                />
               }
+              empty={{
+                title:
+                  lang() === "zh"
+                    ? "暂无已连接的机器"
+                    : "No machines connected",
+              }}
             />
           }
         >

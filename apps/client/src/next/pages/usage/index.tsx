@@ -2,13 +2,7 @@ import type { UsageChartMetric } from "../../../shared/usage-model";
 import { USAGE_WINDOWS } from "@eta/client-contracts";
 import { signal, View } from "nsh";
 import { uiText, useText } from "../../../i18n";
-import {
-  colors,
-  focusRing,
-  grow,
-  nextElevation,
-  row,
-} from "../../../shared/theme";
+import { colors, focusRing, grow, row } from "../../../shared/theme";
 import {
   control,
   opacity,
@@ -23,10 +17,11 @@ import {
 } from "../../../shared/usage-model";
 import {
   KubaiIcon,
+  NextCardSkeleton,
+  NextEmptyState,
   NextScroll,
   NextText,
   SegControl,
-  TonalCard,
 } from "../../ui";
 import { DailyTrendCard } from "./daily-trend";
 import { UsageKpiStrip } from "./kpi-strip";
@@ -157,62 +152,26 @@ export function UsagePage(props: { onOpenModelServices: () => void }) {
           />
 
           <If when={error() !== null}>
-            <TonalCard
+            <NextEmptyState
               testID="next-usage-error"
-              variant="surface"
-              style={{
-                ...row,
-                justifyContent: "space-between",
-                paddingVertical: space[12],
-                paddingHorizontal: space[16],
-                gap: space[12],
+              size="card"
+              status="error"
+              loading={null}
+              error={{
+                title: uiText("usageLoadError"),
+                description: error() ?? undefined,
+                retry: () => void retry(),
+                retryTestID: "next-usage-retry-btn",
+                retrying: refreshing(),
               }}
-            >
-              <View style={{ flex: 1, minWidth: 0, gap: space[2] }}>
-                <NextText variant="small" weight={weight.strong} tone="red">
-                  {uiText("usageLoadError")}
-                </NextText>
-                <NextText variant="caption" tone="muted" lines={2}>
-                  {error() ?? ""}
-                </NextText>
-              </View>
-              <View
-                testID="next-usage-retry-btn"
-                role="button"
-                focusable
-                accessibilityLabel={uiText("usageRetry")}
-                onPress={retry}
-                hoverStyle={{ backgroundColor: nextElevation(c()).cardHover }}
-                focusVisibleStyle={focusRing(c())}
-                style={{
-                  paddingVertical: space[4],
-                  paddingHorizontal: space[12],
-                  borderRadius: radius.md,
-                  ...nextElevation(c()).cardStyle,
-                  flexShrink: 0,
-                  cursor: "pointer",
-                }}
-              >
-                <NextText variant="small" weight={weight.medium}>
-                  {uiText("usageRetry")}
-                </NextText>
-              </View>
-            </TonalCard>
+              empty={{ title: "" }}
+            />
           </If>
 
           <If when={isInitialLoading()}>
-            <TonalCard
-              testID="next-usage-loading"
-              variant="surface"
-              style={{
-                paddingVertical: space[16],
-                paddingHorizontal: space[20],
-              }}
-            >
-              <NextText variant="small" tone="muted">
-                {uiText("usageLoading")}
-              </NextText>
-            </TonalCard>
+            <View testID="next-usage-loading">
+              <NextCardSkeleton label={uiText("usageLoading")} count={3} />
+            </View>
           </If>
 
           <UsageKpiStrip
