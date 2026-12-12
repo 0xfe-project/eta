@@ -1,4 +1,5 @@
 import type {
+  ArtifactRef,
   MessageStatus,
   MessageView,
   PromptImage,
@@ -214,6 +215,8 @@ interface Running {
   release: () => void;
   /** The end of the wait for a run that was told to stop. */
   deadline?: ReturnType<typeof setTimeout> | undefined;
+  /** Artifacts published during this reply, persisted onto `data.artifacts` when finishing. */
+  artifacts: ArtifactRef[];
 }
 
 export class Engine {
@@ -467,6 +470,7 @@ export class Engine {
         ended: over,
         // Nothing waits for this run: the end below finds its row already over.
         release: () => undefined,
+        artifacts: [],
       });
       this.#changed([conversationId]);
     });
@@ -483,6 +487,7 @@ export class Engine {
         return;
       }
       const mine = this.#running.get(key);
+      const published = mine?.replyId === row.id ? mine.artifacts : [];
       if (mine?.replyId === row.id) {
         clearTimeout(mine.deadline);
         this.#running.delete(key);
@@ -491,6 +496,7 @@ export class Engine {
       const ended = {
         ...row.data,
         ...(said.activity.length === 0 ? {} : { activity: said.activity }),
+        ...(published.length === 0 ? {} : { artifacts: published }),
       };
       this.#timeline.finish(
         row.id,
@@ -509,6 +515,30 @@ export class Engine {
             },
       );
       this.#changed([conversationId]);
+    });
+  }
+
+  /** Record an artifact published during the agent's active chat reply in `conversationId`. */
+  artifactPublished(
+    conversationId: string,
+    agentId: string,
+    artifact: { artifactId: string; title: string; version: number },
+  ): void {
+    const running = this.#running.get(keyOf(conversationId, agentId));
+    if (running === undefined) return;
+    if (
+      running.artifacts.some(
+        (entry) =>
+          entry.artifactId === artifact.artifactId &&
+          entry.version === artifact.version,
+      )
+    )
+      return;
+    running.artifacts.push({
+      id: `${running.replyId}:artifact:${artifact.artifactId}:${artifact.version}`,
+      artifactId: artifact.artifactId,
+      title: artifact.title,
+      version: artifact.version,
     });
   }
 
@@ -1548,12 +1578,18 @@ export class Engine {
       }
       return undefined;
     }
+    const running =
+      row.agentId === null
+        ? undefined
+        : this.#running.get(keyOf(row.conversationId, row.agentId));
+    const published = running?.replyId === row.id ? running.artifacts : [];
     const ended = this.#timeline.finish(replyId, {
       status: "stopped",
       text: row.text,
       thinking: row.thinking,
       data: {
         ...row.data,
+        ...(published.length === 0 ? {} : { artifacts: published }),
         ...extra,
         code,
         ...(note === undefined ? {} : { stopNote: note }),
@@ -1596,7 +1632,13 @@ export class Engine {
         const failed = this.#timeline.finish(row.id, {
           status: "failed",
           text: `${lost} while this reply was running, so what it did there is unknown. Nothing was run again.`,
-          data: { ...row.data, code: "link_lost" },
+          data: {
+            ...row.data,
+            ...(running.artifacts.length === 0
+              ? {}
+              : { artifacts: running.artifacts }),
+            code: "link_lost",
+          },
         });
         if (failed === undefined) continue;
         this.#release(row);
@@ -1782,6 +1824,7 @@ export class Engine {
       },
       ended: Promise.resolve(),
       release,
+      artifacts: [],
     };
     this.#running.set(key, running);
     // The row says where the run starts in the session. The page cannot tell from the session: its
@@ -1808,6 +1851,9 @@ export class Engine {
       const activity = {
         ...(result.activity === undefined ? {} : { activity: result.activity }),
         ...(result.process === undefined ? {} : { process: result.process }),
+        ...(running.artifacts.length === 0
+          ? {}
+          : { artifacts: running.artifacts }),
       };
       if (this.#closing && result.status === "aborted") {
         this.#timeline.finish(replyId, {
@@ -1844,7 +1890,13 @@ export class Engine {
         text: lost
           ? `The link to ${machine.name} failed while this reply was running, so what it did there is unknown. Nothing was run again. (${error.message})`
           : explainRunError(messageOf(error)),
-        data: { ...reply.data, code: lost ? "link_lost" : "run_failed" },
+        data: {
+          ...reply.data,
+          ...(running.artifacts.length === 0
+            ? {}
+            : { artifacts: running.artifacts }),
+          code: lost ? "link_lost" : "run_failed",
+        },
       });
     } finally {
       clearTimeout(running.deadline);

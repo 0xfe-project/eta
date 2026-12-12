@@ -1990,6 +1990,8 @@ export function createProduct(options: {
         },
         isCaptain: (agentId) => captain.identity()?.agentId === agentId,
         agentName: (agentId) => agents.get(agentId)?.name,
+        conversationArtifactPublished: (conversationId, agentId, artifact) =>
+          engine.artifactPublished(conversationId, agentId, artifact),
       }),
     },
     {

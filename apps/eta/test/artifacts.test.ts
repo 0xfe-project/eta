@@ -13,6 +13,16 @@ import { Buffer } from "node:buffer";
 import { createHmac } from "node:crypto";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { createRuntimeRegistry } from "@botiverse/oar";
+import { scriptedRuntime } from "@botiverse/oar/testing";
+import {
+  publishedRefs,
+  savedArtifacts,
+  savedSteps,
+  uniqueArtifactRefs,
+  withRealmCalls,
+} from "@eta/client-contracts";
+import { createOarRuntimes } from "@eta/runtime-oar";
 import { unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { PRINT_LISTENER } from "../src/artifacts/print";
@@ -287,6 +297,149 @@ describe("publish_artifact", () => {
           .artifacts.length === 0,
     );
     void made;
+  });
+
+  it("records data.artifacts on finished chat reply rows and deduplicates with activity details", async () => {
+    const r = await room();
+    await r.write({ "site/index.html": "<h1>v1</h1>" });
+    await r.play("Ada", [
+      publish({ path: "site", title: "Deck" }),
+      publish({ path: "site", title: "Deck", artifactId: "Deck" }),
+    ]);
+    await until(() => list(r.w).length === 1);
+    const deck = list(r.w)[0]!;
+    const reply1 = r.w
+      .rows(r.group.id)
+      .filter((m) => m.author === "agent" && m.agentId === r.ada.id)
+      .at(-1)!;
+    expect(reply1.data.artifacts).toEqual([
+      {
+        id: `${reply1.id}:artifact:${deck.id}:1`,
+        artifactId: deck.id,
+        title: "Deck",
+        version: 1,
+      },
+      {
+        id: `${reply1.id}:artifact:${deck.id}:2`,
+        artifactId: deck.id,
+        title: "Deck",
+        version: 2,
+      },
+    ] satisfies ArtifactRef[]);
+
+    // Both savedArtifacts and publishedRefs agree, and uniqueArtifactRefs keeps one per (artifactId, version).
+    const fromDetails = publishedRefs(
+      withRealmCalls(
+        savedSteps({ thinking: reply1.thinking, data: reply1.data }),
+      ),
+    );
+    expect(fromDetails).toHaveLength(2);
+    const merged = uniqueArtifactRefs([
+      ...fromDetails,
+      ...savedArtifacts(reply1.data),
+    ]);
+    expect(merged).toHaveLength(2);
+    expect(merged.map((entry) => [entry.artifactId, entry.version])).toEqual([
+      [deck.id, 1],
+      [deck.id, 2],
+    ]);
+
+    // A follow-up turn that does not publish omits data.artifacts.
+    await r.play("Ada", []);
+    const reply2 = r.w
+      .rows(r.group.id)
+      .filter((m) => m.author === "agent" && m.agentId === r.ada.id)
+      .at(-1)!;
+    expect(reply2.id).not.toBe(reply1.id);
+    expect(reply2.data.artifacts).toBeUndefined();
+  });
+
+  it("records data.artifacts on chat reply rows even when an external runtime omits publish_artifact details from activity", async () => {
+    const { models } = scriptedModels(() => {
+      throw new Error("an eta model was asked");
+    });
+    const w = await world({
+      models,
+      tasks: { runs: false },
+      runtimes: createOarRuntimes({
+        registry: createRuntimeRegistry([
+          scriptedRuntime({
+            id: "claude",
+            turn: async (turn) => {
+              const server = turn.options.mcpServers?.find(
+                (entry) => entry.name === "eta",
+              );
+              if (server === undefined || !("url" in server))
+                throw new Error("expected eta MCP server");
+              await turn.tool("opaque_mcp_tool", "{}", async () => {
+                const response = await fetch(server.url, {
+                  method: "POST",
+                  headers: {
+                    ...server.headers,
+                    "content-type": "application/json",
+                    accept: "application/json, text/event-stream",
+                  },
+                  body: JSON.stringify({
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "tools/call",
+                    params: {
+                      name: "publish_artifact",
+                      arguments: { path: "dist", title: "Opaque Publish" },
+                    },
+                  }),
+                });
+                const payload = (await response.json()) as {
+                  result?: { content: { text?: string }[] };
+                };
+                return (
+                  payload.result?.content.map((p) => p.text ?? "").join("") ??
+                  ""
+                );
+              });
+              turn.say("Published via opaque runtime.");
+            },
+          }),
+        ]),
+      }),
+    });
+    const claude = await w.agent("Claude", {
+      runtime: "claude",
+      model: "claude:opus",
+    });
+    const project = await w.project();
+    await mkdir(join(project.path, "dist"), { recursive: true });
+    await writeFile(join(project.path, "dist", "index.html"), "<h1>ok</h1>");
+    const group = await w.group(project.id, [claude.id]);
+    await w.watch(group.id);
+    w.client.subscribe("artifacts");
+
+    const sent = await w.send(group.id, "publish now", {
+      mentions: [claude.id],
+    });
+    const reply = await w.settled(group.id, sent.replies[0]!.id);
+    expect(reply.status).toBe("done");
+    await until(() => list(w).length === 1);
+    const created = list(w)[0]!;
+
+    // Activity contains only the opaque tool call (no publish_artifact details),
+    // yet host-side data.artifacts still carries the ArtifactRef.
+    expect(
+      publishedRefs(
+        withRealmCalls(
+          savedSteps({ thinking: reply.thinking, data: reply.data }),
+        ),
+      ),
+    ).toEqual([]);
+    expect(reply.data.artifacts).toEqual([
+      {
+        id: `${reply.id}:artifact:${created.id}:1`,
+        artifactId: created.id,
+        title: "Opaque Publish",
+        version: 1,
+      },
+    ] satisfies ArtifactRef[]);
+    expect(savedArtifacts(reply.data)).toHaveLength(1);
   });
 });
 

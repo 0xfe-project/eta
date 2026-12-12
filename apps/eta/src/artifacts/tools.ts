@@ -152,6 +152,12 @@ export function artifactSessionTools(deps: {
   isCaptain: (agentId: string) => boolean;
   /** An agent's name, for who published what. */
   agentName: (agentId: string) => string | undefined;
+  /** A chat session published an artifact: record it directly on the active reply row. */
+  conversationArtifactPublished?: (
+    conversationId: string,
+    agentId: string,
+    artifact: { artifactId: string; title: string; version: number },
+  ) => void;
 }): NonNullable<SessionHooks["sessionTools"]> {
   return ({ meta }) => {
     const { agentId, conversationId } = meta;
@@ -257,6 +263,13 @@ export function artifactSessionTools(deps: {
               actor,
               publishRunId === undefined ? undefined : { runId: publishRunId },
             );
+          }
+          if (held !== "task" && held !== "routine") {
+            deps.conversationArtifactPublished?.(conversationId, agentId, {
+              artifactId: artifact.id,
+              title: artifact.title,
+              version: version.number,
+            });
           }
           return text(
             `Published "${artifact.title}" as artifact ${artifact.id}, version ${version.number} ` +

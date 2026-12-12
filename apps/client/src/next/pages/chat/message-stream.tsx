@@ -18,6 +18,7 @@ import {
   savedArtifacts,
   savedSteps,
   uniqueArtifactRefs,
+  withRealmCalls,
 } from "@eta/client-contracts";
 import { pasteBlocksOf } from "@eta/client-contracts/composer-draft";
 import { mentionLabel } from "@eta/client-contracts/composer-target";
@@ -890,10 +891,16 @@ export function NextMessageStream(props: {
     const out: ResolvedAttachment[] = [];
     const data = message.data ?? {};
 
-    const refs = uniqueArtifactRefs([
-      ...savedArtifacts(data),
-      ...publishedRefs(savedSteps({ thinking: message.thinking ?? "", data })),
-    ]);
+    const refs = activeReply(message.status)
+      ? []
+      : uniqueArtifactRefs([
+          ...savedArtifacts(data),
+          ...publishedRefs(
+            withRealmCalls(
+              savedSteps({ thinking: message.thinking ?? "", data }),
+            ),
+          ),
+        ]);
     for (const ref of refs) {
       const artifact = host.artifacts().find((a) => a.id === ref.artifactId);
       if (!artifact) continue;
