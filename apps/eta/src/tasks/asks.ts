@@ -122,7 +122,8 @@ export class TaskAsks {
     interaction: InteractionView,
   ): "woken" | "unavailable" | "exhausted" {
     const { conversations, engine } = this.#deps;
-    if (conversations === undefined || engine === undefined) return "unavailable";
+    if (conversations === undefined || engine === undefined)
+      return "unavailable";
     const group = linkedGroup(task, conversations);
     if (group === undefined) return "unavailable";
     if (groupWakesSpent(this.#deps, task.id, group.id) >= GROUP_WAKE_BUDGET)
