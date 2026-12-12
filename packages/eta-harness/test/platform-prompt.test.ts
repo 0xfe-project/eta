@@ -216,7 +216,10 @@ describe("the runtime briefing", () => {
   });
 
   it("leaves the board out of a session that has no board tools", () => {
-    const text = renderRuntimePlatformBlock({ ...paths, tools: ["web_fetch"] });
+    const text = renderRuntimePlatformBlock({
+      ...paths,
+      tools: ["web_search"],
+    });
     expect(text).toContain(base.configPath);
     expect(text).not.toContain("board");
   });

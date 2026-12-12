@@ -31,7 +31,7 @@ import {
   safeFetch,
 } from "@searxng-js/sex-egress";
 import pLimit from "p-limit";
-import { blockedHere, privateNetworkAccessOf, proxyFor } from "../web/service";
+import { blockedHere, privateNetworkAccessOf, proxyFor } from "../web/egress";
 
 const RSS_PROVIDER_ID = "rss";
 const RSS_SOURCE_SLUG = "feed";

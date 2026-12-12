@@ -32,6 +32,7 @@ import type { ProvidersPluginOptions } from "./bundled/providers";
 import type { RemoteSessions } from "./bundled/sessions";
 import type { SessionManagerOptions } from "./manager";
 import type { EtaConfig } from "./providers/config-types";
+import type { WebSearchSecretConfig } from "./providers/store";
 import type { Settings } from "./settings";
 import type { SessionMeta } from "./store";
 import type { TransportDeps, WireServer, WireServerOptions } from "./transport";
@@ -51,7 +52,11 @@ import { observedModels } from "./observed-models";
 import { discoverPersonas } from "./personas";
 import { PluginManager } from "./plugins";
 import { buildModels, withSessionHeader } from "./providers/runtime";
-import { defaultConfigPath, ProviderConfigStore } from "./providers/store";
+import {
+  defaultConfigPath,
+  ProviderConfigStore,
+  webSearchSecretOf,
+} from "./providers/store";
 import { messageText } from "./search";
 import { settingsPath, SettingsStore } from "./settings";
 import { renderSkillsBlock } from "./skills";
@@ -91,6 +96,13 @@ export interface AssembleOptions {
    */
   onPrivateNetwork?:
     | ((privateNetwork: PrivateNetworkConfig | undefined) => void)
+    | undefined;
+  /**
+   * Told what the config's `web.search` says (including the active provider's API key): once when
+   * the config is first read, and again whenever it changes.
+   */
+  onWebSearch?:
+    | ((webSearch: WebSearchSecretConfig | undefined) => void | Promise<void>)
     | undefined;
   /** The summarizer sessions compact with. Without one they run unbound. */
   compaction?: CompactionSummarizer;
@@ -288,6 +300,31 @@ export async function assembleServer(
     providers.watch((view) => tell(view.privateNetwork));
     try {
       tell((await providers.view()).privateNetwork);
+    } catch (error) {
+      warn(`[eta-server] ${String(error)}`);
+    }
+  }
+  if (options.onWebSearch !== undefined) {
+    const tell = options.onWebSearch;
+    let lastWebSearchKey: string | undefined;
+    const notifyWebSearch = (config: EtaConfig | undefined) => {
+      const next = config === undefined ? undefined : webSearchSecretOf(config);
+      const key = JSON.stringify(next ?? null);
+      if (key === lastWebSearchKey) return;
+      lastWebSearchKey = key;
+      void Promise.resolve(tell(next)).catch((error: unknown) =>
+        warn(`[eta-server] ${String(error)}`),
+      );
+    };
+    providers.watch(async () => {
+      try {
+        notifyWebSearch((await providers.read()).config);
+      } catch (error) {
+        warn(`[eta-server] ${String(error)}`);
+      }
+    });
+    try {
+      notifyWebSearch((await providers.read()).config);
     } catch (error) {
       warn(`[eta-server] ${String(error)}`);
     }

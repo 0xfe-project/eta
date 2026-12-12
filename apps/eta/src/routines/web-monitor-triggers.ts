@@ -32,7 +32,7 @@ import {
   safeFetch,
 } from "@searxng-js/sex-egress";
 import pLimit from "p-limit";
-import { blockedHere, privateNetworkAccessOf, proxyFor } from "../web/service";
+import { blockedHere, privateNetworkAccessOf, proxyFor } from "../web/egress";
 
 const WEB_MONITOR_PROVIDER_ID = "web-monitor";
 const WEB_MONITOR_SOURCE_SLUG = "http";

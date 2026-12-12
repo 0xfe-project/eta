@@ -8,12 +8,11 @@
  * after everything it imports: the table has to be in place before the host's modules run.
  *
  * A worker thread runs a module of its own, which a file import cannot give it: what it imports
- * has to be bundled. So each worker is one more entry of the same compile (`extract-worker.ts`,
- * which imports the library's), beside `main.ts`, and the table says where it is in the
- * executable. Bun puts an entry at its path from the entries' common directory, which is this
- * one, and the host's own module at that directory's root too: `./extract-worker.ts` from the
- * host's `import.meta.url` (`/$bunfs/root/…`, `B:/~BUN/root/…` on Windows). A worker the library
- * looks for on its own is not there (`@searxng-js/sex-page` assumes its own repository's layout).
+ * has to be bundled. So each worker is one more entry of the same compile (`search-worker.ts`,
+ * etc.), beside `main.ts`, and the table says where it is in the executable. Bun puts an entry at
+ * its path from the entries' common directory, which is this one, and the host's own module at
+ * that directory's root too: `./search-worker.ts` from the host's `import.meta.url`
+ * (`/$bunfs/root/…`, `B:/~BUN/root/…` on Windows).
  *
  * What is embedded is named here, directory by directory, so nothing else on this computer can
  * end up in the executable; within them, dotfiles (a stray `.env`) stay out.
@@ -99,17 +98,6 @@ export function digestOf(files: readonly EmbeddedFile[]): string {
 const WORKERS: Readonly<
   Record<string, { file: string; resolve: () => string }>
 > = {
-  extract: {
-    file: "extract-worker.ts",
-    // Beside the package's entry: its exports name the entry only.
-    resolve: () =>
-      join(
-        dirname(
-          Bun.resolveSync("@searxng-js/sex-page", resolve(import.meta.dirname)),
-        ),
-        "extract-worker.js",
-      ),
-  },
   search: {
     file: "search-worker.ts",
     resolve: () =>

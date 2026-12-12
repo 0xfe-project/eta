@@ -58,6 +58,7 @@ export const PROVIDER_ACTIONS = [
   "delete",
   "setNetwork",
   "setPrivateNetwork",
+  "setWebSearch",
   "reload",
   "refresh",
   "discover",
@@ -258,6 +259,18 @@ export interface ProviderArgs {
    * save (`invalid_private_network: <reason> <entry>`); one already in the file is kept as it is.
    */
   setPrivateNetwork: { revision: string; allow: string[]; loopback: boolean };
+  /**
+   * Update Web Search configuration (`web.search` in `config.json`): mode (`off` | `searxng` |
+   * `provider`), third-party provider id, and optional API key (`undefined` keeps the existing
+   * stored key, `null` or `""` clears it, non-empty string replaces it).
+   */
+  setWebSearch: {
+    revision: string;
+    mode: import("./web-search").WebSearchMode;
+    provider?: import("./web-search").WebSearchProviderId;
+    apiKey?: string | null;
+    searxngUrl?: string | null;
+  };
   reload: Record<string, never>;
   /**
    * List the models a saved provider serves now, with models.dev's facts where its endpoint is an

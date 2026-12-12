@@ -23,6 +23,7 @@ import type {
   RemoteSessions,
   RuntimeExtras,
   SessionMeta,
+  WebSearchSecretConfig,
   WebSocketEndpoint,
   WireService,
 } from "@eta/server";
@@ -382,10 +383,14 @@ export interface Product {
   /** The product's own WebSocket routes: the link daemons dial. */
   readonly endpoints: readonly WebSocketEndpoint[];
   /**
-   * What `web_fetch` may reach in private networks, from the config's `web.privateNetwork`
-   * (undefined: nothing). Applied to the next fetch; a host without the web tools ignores it.
+   * What IM channels and routine triggers may reach in private networks, from the config's
+   * `web.privateNetwork` (undefined: nothing).
    */
   setPrivateNetwork: (privateNetwork: PrivateNetworkConfig | undefined) => void;
+  /**
+   * Update `web_search` configuration from `web.search` in `config.json`.
+   */
+  setWebSearch: (webSearch: WebSearchSecretConfig | undefined) => void;
   /** Cut the links to other machines (the host is stopping). */
   close: () => Promise<void>;
 }
@@ -437,8 +442,8 @@ export function createProduct(options: {
   /** Tests only: override cloud VM detection for direct endpoint discovery. */
   onCloudVm?: boolean | undefined;
   /**
-   * `web_fetch` and `web_search`, run in this process. Absent means neither tool; `{}` is both,
-   * searching with the SearXNG the host runs itself where a prebuilt one exists.
+   * `web_search`, run in this process. Absent means no tool; `{}` enables `web_search` when
+   * configured in `config.json` (or `--searxng-url`).
    */
   web?: Omit<WebOptions, "warn"> | undefined;
   /** The external runtimes the primary machine has, with their models, for the agent editor. */
@@ -2101,10 +2106,12 @@ export function createProduct(options: {
     remote: router,
     endpoints: [hub.endpoint],
     setPrivateNetwork: (privateNetwork) => {
-      web?.setPrivateNetwork(privateNetwork);
       rssTriggers.setPrivateNetwork(privateNetwork);
       webMonitorTriggers.setPrivateNetwork(privateNetwork);
       channels.setPrivateNetwork(privateNetwork);
+    },
+    setWebSearch: (webSearch) => {
+      web?.setSearchConfig(webSearch);
     },
     close: async () => {
       closed = true;
