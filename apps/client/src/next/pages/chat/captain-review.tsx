@@ -1,3 +1,4 @@
+import type { JSX } from "nsh";
 import type { CaptainReviewItem } from "../../../shared/captain-review";
 import { signal, View } from "nsh";
 import { uiText } from "../../../i18n";
@@ -189,6 +190,7 @@ function NextReviewObservation(props: {
 export function NextCaptainReview(props: {
   items: CaptainReviewItem[];
   time: string;
+  action?: JSX.Element;
   onOpenTask?: (taskId: string) => void;
   onPending?: (focus?: string) => void;
 }) {
@@ -238,6 +240,7 @@ export function NextCaptainReview(props: {
         >
           {props.time}
         </NextText>
+        {props.action}
       </View>
       <Each of={props.items} key={(item) => item.id}>
         {(item) => (
