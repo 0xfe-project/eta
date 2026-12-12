@@ -205,7 +205,7 @@ import { UsageStore } from "./usage/store";
 import { Subscriptions } from "./usage/subscriptions";
 import { VERSION, VERSION_LINE } from "./version";
 import { Web } from "./web/service";
-import { webSessionTools } from "./web/tools";
+import { syncWebSearchSession, webSessionTools } from "./web/tools";
 import { widgetSessionTools } from "./widget/tools";
 
 /** What a test sets to move time by hand; a real host leaves all of it alone. */
@@ -1368,7 +1368,7 @@ export function createProduct(options: {
     sessionStamp: (conversationId) =>
       `${made.captain?.memoryEnabled({ conversationId }) === false ? ":memory-paused" : ""}:base:${
         captainStore.latestPrompt("global", "base")?.version ?? 0
-      }`,
+      }:web:${web?.searchable === true ? 1 : 0}`,
     runHooks,
     channelFile,
     messaged: userSaid,
@@ -2010,7 +2010,21 @@ export function createProduct(options: {
     {
       askObserve: (meta: SessionMeta) => inbox.askObserve(originOf(meta)),
     },
-    ...(web === undefined ? [] : [{ sessionTools: webSessionTools(web) }]),
+    ...(web === undefined
+      ? []
+      : [
+          {
+            sessionTools: webSessionTools(web),
+            sessionAttach: ({ meta, session }) => {
+              if (syncWebSearchSession(session, web)) {
+                warn(
+                  `[eta] session ${meta.id}: took disabled web_search off its pin`,
+                );
+              }
+              return Promise.resolve();
+            },
+          } satisfies SessionHooks,
+        ]),
     { sessionTools: widgetSessionTools() },
     runTracer(diagnostics),
   ];
@@ -2113,7 +2127,11 @@ export function createProduct(options: {
       channels.setPrivateNetwork(privateNetwork);
     },
     setWebSearch: (webSearch) => {
-      web?.setSearchConfig(webSearch);
+      if (web === undefined) return;
+      web.setSearchConfig(webSearch);
+      for (const managed of running?.sessions.openSessions() ?? []) {
+        syncWebSearchSession(managed.session, web);
+      }
     },
     close: async () => {
       closed = true;

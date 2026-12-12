@@ -323,6 +323,24 @@ export class DaemonNode {
           peer: () => this.#peer,
         });
       },
+      sessionAttach: ({ meta, session }) => {
+        const opening = this.#openingOf(meta);
+        if (
+          opening !== undefined &&
+          !opening.tools.some((spec) => spec.name === "web_search")
+        ) {
+          const pinned = session.kernel.config.read("activeToolNames");
+          if (pinned.includes("web_search")) {
+            session.kernel.config.update({
+              activeToolNames: pinned.filter((name) => name !== "web_search"),
+            });
+            warn(
+              `[eta-daemon] session ${meta.id}: took disabled web_search off its pin`,
+            );
+          }
+        }
+        return Promise.resolve();
+      },
       askObserve: (meta): AskObserver | undefined => {
         if (this.#openingOf(meta) === undefined) return undefined;
         return (action, payload) => {

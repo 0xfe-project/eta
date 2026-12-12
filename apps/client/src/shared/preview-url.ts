@@ -1,10 +1,5 @@
 import type { ArtifactResults } from "@eta/client-contracts";
-import type {
-  BrowserInfo,
-  BrowserPickerEvent,
-  OpenExternalLinkOptions,
-} from "./browsers";
-import type { BrowserMenuPopup } from "./system-browsers";
+import type { BrowserPickerEvent } from "./browsers";
 import { openLinkOrPickBrowser } from "./browsers";
 
 export interface PreviewHostLike {
@@ -43,10 +38,7 @@ export async function openArtifactInBrowser(
   artifactId: string,
   version?: number,
   event?: BrowserPickerEvent,
-  opts?: OpenExternalLinkOptions & {
-    list?: () => BrowserInfo[];
-    popup?: BrowserMenuPopup;
-  },
+  opts?: Parameters<typeof openLinkOrPickBrowser>[2],
 ): Promise<boolean> {
   const url = await resolveArtifactPreviewUrl(host, artifactId, version);
   if (!url) return false;

@@ -82,6 +82,8 @@ describe("the realm prompt", () => {
     expect(text).toContain("same model instance");
     expect(text).toContain("time limit");
     expect(text).toContain("`mention`");
+    expect(text).toContain("`publish_artifact`");
+    expect(text).not.toContain("web_search");
     expect(text).toContain("always give `base`");
     for (const example of REALM_EXAMPLES)
       for (const script of example.scripts) expect(text).toContain(script);

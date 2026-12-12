@@ -316,12 +316,15 @@ export async function assembleServer(
         warn(`[eta-server] ${String(error)}`),
       );
     };
-    providers.watch(async () => {
-      try {
-        notifyWebSearch((await providers.read()).config);
-      } catch (error) {
-        warn(`[eta-server] ${String(error)}`);
+    providers.watch((_view, config) => {
+      if (config !== undefined) {
+        notifyWebSearch(config);
+        return;
       }
+      void providers
+        .read()
+        .then(({ config: fresh }) => notifyWebSearch(fresh))
+        .catch((error: unknown) => warn(`[eta-server] ${String(error)}`));
     });
     try {
       notifyWebSearch((await providers.read()).config);

@@ -100,6 +100,19 @@ describe("the platform briefing", () => {
     const text = renderPlatformBlock({ ...base, memoryExists: true });
     expect(text).not.toContain("journal.jsonl");
   });
+
+  it("does not unconditionally advertise web_search in the realm briefing", () => {
+    const text = renderPlatformBlock({
+      ...base,
+      memoryExists: true,
+      realm: true,
+      tools: ["esmrun", "draft_task", "mention", "publish_artifact"],
+    });
+    expect(text).toContain(
+      "so a workflow can call `draft_task`, `mention` or `publish_artifact` from code",
+    );
+    expect(text).not.toContain("web_search");
+  });
 });
 
 describe("the board rules an eta session reads", () => {
