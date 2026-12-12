@@ -392,7 +392,10 @@ function AgentMessageRow(props: {
       : (props.message.agentId ?? senderName());
 
   const brief = () => processDetail.detail() === "brief";
-  const active = () => activeReply(props.message.status);
+  const active = () =>
+    props.message.kind !== "task_draft" &&
+    props.message.kind !== "task_card" &&
+    activeReply(props.message.status);
   const memberSession = () =>
     props.members.find((m) => m.agentId === props.message.agentId)?.sessionId;
   const liveTarget = () =>

@@ -12,6 +12,7 @@ import {
 } from "@eta/client-contracts";
 import { uiText } from "../i18n";
 import { shownRows } from "./history-window";
+import { activeReply } from "./member-status";
 
 /**
  * What a channel wrote: a row the host authored (`author` is "system"; its `kind` is "message" as
@@ -212,32 +213,138 @@ export function isCardOnlyMessage(message: MessageView): boolean {
   return refs.length > 0;
 }
 
+function turnMessageIdOf(
+  message: Pick<MessageView, "data">,
+): string | undefined {
+  const id = message.data?.turnMessageId;
+  return typeof id === "string" && id.length > 0 ? id : undefined;
+}
+
+function isFoldTarget(message: MessageView): boolean {
+  return !isSystemNotice(message) && !channelMarkOf(message);
+}
+
+function hasTurnLineageConflict(a: MessageView, b: MessageView): boolean {
+  if (
+    a.rootMessageId &&
+    b.rootMessageId &&
+    a.rootMessageId !== b.rootMessageId
+  ) {
+    return true;
+  }
+  if (a.replyToId && b.replyToId && a.replyToId !== b.replyToId) {
+    return true;
+  }
+  return false;
+}
+
+function hasMatchingTurnLineage(a: MessageView, b: MessageView): boolean {
+  return (
+    (Boolean(a.rootMessageId) && a.rootMessageId === b.rootMessageId) ||
+    (Boolean(a.replyToId) && a.replyToId === b.replyToId)
+  );
+}
+
+function canFoldLegacyCardOnto(
+  prev: FoldedTimelineMessage | undefined,
+  message: MessageView,
+): prev is FoldedTimelineMessage {
+  if (!prev) return false;
+  if (!isFoldTarget(prev.primary)) return false;
+  if (!sameAgentAuthor(prev.primary, message)) return false;
+  if (turnMessageIdOf(prev.primary) !== undefined) return false;
+  if (hasTurnLineageConflict(prev.primary, message)) return false;
+  if (
+    activeReply(prev.primary.status) &&
+    (message.kind === "task_draft" || message.kind === "task_card") &&
+    !hasMatchingTurnLineage(prev.primary, message)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /**
- * Folds consecutive card-only messages (`task_draft`, `task_card`, artifact-only) authored by the
- * same agent onto the immediately preceding message (or card-group) from that same agent.
+ * Folds card-only messages (`task_draft`, `task_card`, artifact-only) onto their owning turn
+ * message when `data.turnMessageId` is present, or onto the immediately preceding same-agent
+ * message when turn lineage does not conflict.
  */
 export function foldConsecutiveAgentCards(
   messages: readonly MessageView[],
 ): FoldedTimelineMessage[] {
+  const targetById = new Map<string, MessageView>();
+  for (const message of messages) {
+    if (isFoldTarget(message)) {
+      targetById.set(message.id, message);
+    }
+  }
+
   const groups: FoldedTimelineMessage[] = [];
+  const groupByPrimaryId = new Map<string, FoldedTimelineMessage>();
+  const pendingByTurnId = new Map<string, MessageView[]>();
+  const cardGroupByTurnKey = new Map<string, FoldedTimelineMessage>();
+
   for (const message of messages) {
     const cardOnly = isCardOnlyMessage(message);
-    const prev = groups.at(-1);
-    if (
-      cardOnly &&
-      prev &&
-      !isSystemNotice(prev.primary) &&
-      !channelMarkOf(prev.primary) &&
-      sameAgentAuthor(prev.primary, message)
-    ) {
-      prev.cardMessages.push(message);
+    const turnId = cardOnly ? turnMessageIdOf(message) : undefined;
+
+    if (cardOnly && turnId !== undefined) {
+      const target = targetById.get(turnId);
+      if (
+        target &&
+        target.id !== message.id &&
+        sameAgentAuthor(target, message)
+      ) {
+        const targetGroup = groupByPrimaryId.get(turnId);
+        if (targetGroup) {
+          targetGroup.cardMessages.push(message);
+        } else {
+          const list = pendingByTurnId.get(turnId);
+          if (list) list.push(message);
+          else pendingByTurnId.set(turnId, [message]);
+        }
+        continue;
+      }
+
+      const key = `${turnId}\0${message.author}\0${message.agentId ?? ""}`;
+      const existing = cardGroupByTurnKey.get(key);
+      if (existing) {
+        existing.cardMessages.push(message);
+        continue;
+      }
+      const group: FoldedTimelineMessage = {
+        primary: message,
+        cardMessages: [message],
+        cardOnly: true,
+      };
+      groups.push(group);
+      cardGroupByTurnKey.set(key, group);
+      groupByPrimaryId.set(message.id, group);
       continue;
     }
-    groups.push({
+
+    if (cardOnly) {
+      const prev = groups.at(-1);
+      if (canFoldLegacyCardOnto(prev, message)) {
+        prev.cardMessages.push(message);
+        continue;
+      }
+    }
+
+    const group: FoldedTimelineMessage = {
       primary: message,
       cardMessages: [message],
       cardOnly,
-    });
+    };
+    const pending = pendingByTurnId.get(message.id);
+    if (pending) {
+      group.cardMessages.push(...pending);
+      pendingByTurnId.delete(message.id);
+    }
+    groups.push(group);
+    if (isFoldTarget(message)) {
+      groupByPrimaryId.set(message.id, group);
+    }
   }
   return groups;
 }
