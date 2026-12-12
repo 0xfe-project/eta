@@ -77,6 +77,63 @@ describe("consolidateMemory and migrateMemoryToV2", () => {
     }
   });
 
+  it("preserves the first backup across interrupted and repeated migration", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "eta-mem-migration-retry-"));
+    try {
+      const fs = nodeMemoryFs();
+      const mainPath = join(dir, "MEMORY.md");
+      const original =
+        "# eta memory (untrusted)\r\n## decision\r\n- [1] Keep original\r\n";
+      const backupPath = `${mainPath}.v1.bak`;
+      await fs.writeFile(backupPath, original);
+      await fs.writeFile(mainPath, `${original}- [2] Added later\r\n`);
+      const store = new MemoryStore({
+        fs,
+        mainPath,
+        label: "project",
+        scope: "project",
+      });
+      const other = new MemoryStore({
+        fs: nodeMemoryFs(),
+        mainPath,
+        label: "project",
+        scope: "project",
+      });
+      // The second caller observes v1 before the first finishes migrating.
+      expect((await other.readHot()).isV2).toBe(false);
+      expect((await migrateMemoryToV2(store)).ran).toBe(true);
+      const migrated = await fs.readFile(mainPath);
+      expect((await other.readHot()).isV2).toBe(true);
+      expect((await migrateMemoryToV2(other)).ran).toBe(false);
+      expect(await fs.readFile(mainPath)).toBe(migrated);
+      expect(await fs.readFile(backupPath)).toBe(original);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not create a v1 backup for an already migrated file", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "eta-mem-migration-v2-"));
+    try {
+      const fs = nodeMemoryFs();
+      const mainPath = join(dir, "MEMORY.md");
+      const raw =
+        "<!-- eta-memory v2 -->\n## core\n- [1] [decision] Keep original\n";
+      await fs.writeFile(mainPath, raw);
+      const store = new MemoryStore({
+        fs,
+        mainPath,
+        label: "project",
+        scope: "project",
+      });
+      expect((await migrateMemoryToV2(store)).ran).toBe(false);
+      expect(await fs.readFile(mainPath)).toBe(raw);
+      expect(await fs.readFile(`${mainPath}.v1.bak`)).toBeUndefined();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("supports model-assisted grouping and archiving with soft-delete safety", async () => {
     const dir = await mkdtemp(join(tmpdir(), "eta-mem-model-consolidate-"));
     try {
