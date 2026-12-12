@@ -386,7 +386,6 @@ export function NextChatPage(props: {
         <View
           style={{
             ...grow,
-            position: "relative",
             backgroundColor: c().canvas,
           }}
         >
@@ -448,6 +447,7 @@ export function NextChatPage(props: {
             />
 
             <NextMessageStream
+              conversationId={props.conversationId}
               messages={messages()}
               members={members()}
               onOpenArtifact={(artifact, version) =>
