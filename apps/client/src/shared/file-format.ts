@@ -110,7 +110,7 @@ export function parentDirectory(path: string): string {
 }
 
 const FILE_ICON_BASE =
-  "https://cdn.jsdelivr.net/gh/PKief/vscode-material-icon-theme@main/icons";
+  "https://cdn.jsdelivr.net/npm/material-icon-theme@5.16.0/icons";
 
 const DIR_ICON_MAP: Record<string, string> = {
   apps: "folder-app",
