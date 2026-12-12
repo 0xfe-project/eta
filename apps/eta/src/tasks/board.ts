@@ -294,6 +294,7 @@ export class TaskBoard {
   readonly #listeners = new Set<(change: BoardChange) => void>();
   readonly #statusListeners = new Set<(change: TaskStatusChange) => void>();
   readonly #draftListeners = new Set<(draft: MessageView) => void>();
+  readonly #draftStateListeners = new Set<() => void>();
   #runs: TaskRuns | undefined;
   /** Settling the graph changes statuses, which asks for settling again: once is enough. */
   #settling = false;
@@ -317,6 +318,17 @@ export class TaskBoard {
   onDrafted(listener: (draft: MessageView) => void): () => void {
     this.#draftListeners.add(listener);
     return () => this.#draftListeners.delete(listener);
+  }
+
+  /** Be told whenever pending drafts change (drafted, confirmed, discarded, or auto-settled). */
+  onDraftsChange(listener: () => void): () => void {
+    this.#draftStateListeners.add(listener);
+    return () => this.#draftStateListeners.delete(listener);
+  }
+
+  /** All drafts still waiting for a decision, oldest first. */
+  pendingDrafts(): MessageView[] {
+    return this.#deps.cards.pending();
   }
 
   /** Be told after a task's status change is committed, until the returned function is called. */
@@ -1466,6 +1478,7 @@ export class TaskBoard {
       },
     });
     this.#deps.changed([input.conversationId]);
+    this.#notifyDraftsChanged();
     for (const listener of [...this.#draftListeners]) listener(row);
     return row;
   }
@@ -1513,6 +1526,7 @@ export class TaskBoard {
       })();
     if (created) {
       this.#announce(task.id, "created", [input.conversationId]);
+      this.#notifyDraftsChanged();
       for (const edge of dependsOn) this.#announce(edge.taskId, "changed", []);
       const parentId = this.#existing(task.id).parentId;
       if (parentId !== null) this.#adopted(parentId, moved);
@@ -1533,6 +1547,7 @@ export class TaskBoard {
   } {
     const message = this.#deps.cards.discard(input);
     this.#deps.changed([input.conversationId]);
+    this.#notifyDraftsChanged();
     return { message };
   }
 
@@ -1560,6 +1575,7 @@ export class TaskBoard {
         const reason = error instanceof Error ? error.message : String(error);
         this.#deps.cards.failAuto(row.id, reason);
         this.#deps.changed([row.conversationId]);
+        this.#notifyDraftsChanged();
         failed.push({ messageId: row.id, error: reason });
       }
     }
@@ -1864,6 +1880,10 @@ export class TaskBoard {
     })();
     this.#announce(id, kind, touched);
     this.#derived(moved);
+  }
+
+  #notifyDraftsChanged(): void {
+    for (const listener of [...this.#draftStateListeners]) listener();
   }
 
   #announce(

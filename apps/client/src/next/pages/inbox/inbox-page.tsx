@@ -1,5 +1,6 @@
 import type {
   CaptainOperationView,
+  MessageView,
   RoutineSummary,
 } from "@eta/client-contracts";
 import type {
@@ -179,7 +180,10 @@ function InboxListRow(props: {
 export function NextInboxPage(props: {
   initialFocus?: string;
   onOpenTaskInChat: (conversationId: string | null, taskId: string) => void;
-  onOpenConversation: (conversationId: string) => void;
+  onOpenConversation: (
+    conversationId: string,
+    focus?: { messageId?: string; seq?: number; cardKey?: string },
+  ) => void;
   onOpenTaskPage: (taskId: string) => void;
   onOpenRoutines: () => void;
 }) {
@@ -201,6 +205,7 @@ export function NextInboxPage(props: {
     buildInboxItems({
       pending: host.pending(),
       tasks: host.tasks(),
+      drafts: host.list<MessageView>("tasks", "drafts"),
       operations: host.list<CaptainOperationView>("captain", "operations"),
       routines: host.list<RoutineSummary>("routines"),
     });
@@ -243,6 +248,36 @@ export function NextInboxPage(props: {
   function openTarget(item: NextInboxItem) {
     if (item.taskId) {
       props.onOpenTaskInChat(item.conversationId, item.taskId);
+      return;
+    }
+    if (item.variant === "draft") {
+      props.onOpenConversation(item.message.conversationId, {
+        messageId: item.message.id,
+        seq: item.message.seq,
+        cardKey: `d:${item.message.id}`,
+      });
+      return;
+    }
+    if (item.variant === "question" && item.conversationId) {
+      props.onOpenConversation(item.conversationId, {
+        messageId:
+          item.interaction.replyId ?? `tail:question:${item.interaction.id}`,
+        cardKey: `q:${item.interaction.id}`,
+      });
+      return;
+    }
+    if (item.variant === "proposal") {
+      const convId = item.conversationId ?? host.captainConversation()?.id;
+      if (convId) {
+        const msgId = item.operation.payload.messageId;
+        props.onOpenConversation(convId, {
+          messageId:
+            typeof msgId === "string" && msgId.trim()
+              ? msgId.trim()
+              : `tail:proposal:${item.operation.id}`,
+          cardKey: `p:${item.operation.id}`,
+        });
+      }
       return;
     }
     if (item.conversationId) {
