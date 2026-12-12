@@ -76,6 +76,7 @@ import {
 import { requestedTemplate } from "../pages/templates/link";
 import { UsagePage } from "../pages/usage/usage-page";
 import { follow, useHost } from "../services/host";
+import { chatMaxWidth } from "../shared/appearance-types";
 import { hasBackLayer, popBackLayer } from "../shared/back-layer";
 import { dismissTop, topDismissable } from "../ui/behaviors";
 import { backAction } from "./back";
@@ -142,15 +143,7 @@ export function Workspace(props: {
   const settings = signal<SettingsSection | undefined>(start.settings);
   const settingsAgent = signal<string | undefined>(undefined);
   const conversationWidth = () =>
-    props.chatWidth === "extra-narrow"
-      ? 600
-      : props.chatWidth === "compact"
-        ? 640
-        : props.chatWidth === "standard"
-          ? narrowChat()
-            ? 720
-            : 1040
-          : undefined;
+    chatMaxWidth(props.chatWidth, { narrow: narrowChat() });
   const routineId = signal("");
   /** The run Routines opens its report at, from a link to it (Pending's "Open run"). */
   const routineRun = signal("");

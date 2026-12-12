@@ -6,6 +6,7 @@ import type {
 } from "@eta/client-contracts";
 import type { PasteRange } from "@eta/client-contracts/composer-draft";
 import type { InputProps } from "nsh/base";
+import type { ChatWidth } from "../../../shared/appearance-types";
 import type { CompletionItem } from "../../../shared/composer-completion";
 import type { Outgoing, PasteBlock } from "../../../shared/composer-draft";
 import type { Delivery } from "../../../shared/outbox";
@@ -23,6 +24,7 @@ import { computed, effect, keymap, Picker, signal, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 import { uiText, useText } from "../../../i18n";
 import { useHost } from "../../../services/host";
+import { chatMaxWidth } from "../../../shared/appearance-types";
 import {
   applyCompletionItem,
   detectCompletionTrigger,
@@ -61,8 +63,7 @@ import {
 import { KubaiIcon, NextText, WinkfoldAvatar } from "../../ui";
 import { NextHeldMessages } from "./held-messages";
 
-// design-value: concept v73 .composer max-width is 780px, .recip-chip avatar is 16px
-const composerMaxWidth = 780;
+// design-value: concept v73 .recip-chip avatar is 16px
 const attachmentLabelMaxWidth = 320;
 const recipientAvatarSize = 16;
 const textareaMinHeight = 24;
@@ -76,6 +77,7 @@ type InputRef = Exclude<InputProps["ref"], ((node: never) => void) | undefined>;
 
 export interface NextComposerProps {
   conversationId: string;
+  chatWidth?: ChatWidth;
   members: MemberView[];
   steward?: string | null;
   group?: boolean;
@@ -483,10 +485,11 @@ function NextComposerBody(
       }}
     >
       <View
+        testID="next-composer-col"
         style={{
           position: "relative",
           width: "100%",
-          maxWidth: composerMaxWidth,
+          maxWidth: chatMaxWidth(props.chatWidth ?? "standard"),
           gap: space[8],
         }}
       >
