@@ -1201,15 +1201,14 @@ export function NextMembersTab(props: {
   };
 
   const tasksForMember = (agentId: string) =>
-    props.tasks.filter(
-      (t) =>
-        !t.archivedAt &&
-        taskExecutorId(t) === agentId &&
-        (t.status === "in_progress" ||
-          t.status === "in_review" ||
-          t.status === "blocked" ||
-          isActiveRun(t.runStatus)),
-    );
+    props.tasks
+      .filter(
+        (t) =>
+          !t.archivedAt &&
+          taskExecutorId(t) === agentId &&
+          (t.status === "in_progress" || isActiveRun(t.runStatus)),
+      )
+      .slice(0, 3);
 
   return (
     <View

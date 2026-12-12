@@ -305,6 +305,38 @@ function Fixture() {
     tasksSignal.set([]);
   }
 
+  function loadMemberTasks() {
+    const makeTask = (
+      number: number,
+      status: BoardTaskView["status"],
+      title: string,
+    ): BoardTaskView =>
+      ({
+        id: `task-${number}`,
+        number,
+        conversationId: "conv-eta",
+        title,
+        status,
+        assigneeAgentId: "executor",
+        createdBy: { kind: "agent", agentId: "executor" },
+        runStatus: status === "in_progress" ? "running" : null,
+        runStartedAt: status === "in_progress" ? twoMinsAgo : null,
+        createdAt: yesterday,
+        updatedAt: twoMinsAgo,
+      }) as BoardTaskView;
+
+    tasksSignal.set([
+      makeTask(901, "in_progress", "In-progress task 1"),
+      makeTask(902, "in_progress", "In-progress task 2"),
+      makeTask(903, "in_progress", "In-progress task 3"),
+      makeTask(904, "in_progress", "In-progress task 4"),
+      makeTask(905, "in_progress", "In-progress task 5"),
+      makeTask(906, "in_review", "Review task excluded"),
+      makeTask(907, "in_review", "Second review task excluded"),
+      makeTask(908, "blocked", "Blocked task excluded"),
+    ]);
+  }
+
   const c = () => palette(dark() ? "dark" : "light");
 
   return (
@@ -367,6 +399,14 @@ function Fixture() {
                 onPress={switchConversation}
               >
                 <NextText>Switch conversation</NextText>
+              </View>
+              <View
+                testID="test-load-member-tasks"
+                role="button"
+                accessibilityLabel="Load member tasks"
+                onPress={loadMemberTasks}
+              >
+                <NextText>Load member tasks</NextText>
               </View>
             </View>
             <View testID="test-sub-counts">
