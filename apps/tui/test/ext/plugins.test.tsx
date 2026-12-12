@@ -162,6 +162,10 @@ describe("/plugins", () => {
     );
     await openDetail(r, 0, "The alpha-tools plugin.");
     expect(r.screen()).toContain("Skills: 2 · MCP servers: 0");
+    // The agents were created after the interface connected; its live view of
+    // them can still be catching up (this raced on the macOS nightly).
+    await r.waitFor("[x] Ada");
+    await r.waitFor("[ ] Bea");
     expect(r.screen()).toContain("[x] Ada");
     expect(r.screen()).toContain("[ ] Bea");
     expect(r.screen()).toContain("Space tick");
