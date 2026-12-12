@@ -139,11 +139,14 @@ test("NextFontPicker virtualizes 320+ native nsh-fonts families, filters, select
   await app.type("id:next-font-interface-search", "250");
   await app.waitFor("label:System Font 250");
   await app.press("label:System Font 250");
-  await app.waitFor("text:fonts:System Font 250/");
   await app.waitUntil(() => !app.shows("label:默认（Eta Sans）"));
+  await app.waitFor("text:System Font 250");
+  await app.waitFor("text:fonts:System Font 250/");
 
   await app.press("id:next-font-interface-trigger");
   await app.waitFor("label:默认（Eta Sans）");
   await app.press("label:默认（Eta Sans）");
+  await app.waitUntil(() => !app.shows("label:默认（Eta Sans）"));
+  await app.waitFor("text:Geist Variable / Eta Sans");
   await app.waitFor("text:fonts:/");
 });

@@ -39,6 +39,8 @@ export function mountNextFontPicker(mode: Mode) {
     return (
       <Fonts.Provider value={prefs.fonts}>
         <View style={{ padding: 16, gap: 12 }}>
+          <Text testID="next-font-state">{`fonts:${prefs.fonts().interface}/${prefs.fonts().mono}`}</Text>
+          <Text testID="next-font-stored">{`stored:${stored()}`}</Text>
           <AppearanceSection
             theme="light"
             onTheme={() => {}}
@@ -54,8 +56,6 @@ export function mountNextFontPicker(mode: Mode) {
             uiVersion="next"
             onUiVersion={() => {}}
           />
-          <Text>{`fonts:${prefs.fonts().interface}/${prefs.fonts().mono}`}</Text>
-          <Text>{`stored:${stored()}`}</Text>
         </View>
       </Fonts.Provider>
     );
