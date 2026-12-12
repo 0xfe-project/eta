@@ -10,6 +10,7 @@ import {
   PREFERRED_BROWSER_STORAGE_KEY,
   SYSTEM_BROWSER_ID,
 } from "../src/shared/browsers";
+import { openArtifactInBrowser } from "../src/shared/preview-url";
 
 test("createPreferredBrowser defaults to system, loads stored value, and persists changes", async () => {
   const store = new Map<string, string>([
@@ -189,16 +190,34 @@ test("formatBrowserName appends channel only when multiple channels exist and na
   expect(formatBrowserName(browsers[4], browsers)).toBe("Firefox");
 });
 
-test("isBrowserPickerModifier and openLinkOrPickBrowser handle Cmd/Ctrl+Shift+Click", async () => {
+test("isBrowserPickerModifier and openLinkOrPickBrowser handle Option/Alt+Click and Ctrl+Shift+Click", async () => {
+  // macOS: Option+Click and Cmd+Option+Click trigger picker; Shift+Click variants are rejected
+  expect(isBrowserPickerModifier({ alt: true }, "macos")).toBe(true);
+  expect(isBrowserPickerModifier({ alt: true, platform: true }, "macos")).toBe(
+    true,
+  );
   expect(
     isBrowserPickerModifier({ platform: true, shift: true }, "macos"),
-  ).toBe(true);
+  ).toBe(false);
+  expect(isBrowserPickerModifier({ alt: true, shift: true }, "macos")).toBe(
+    false,
+  );
   expect(isBrowserPickerModifier({ control: true, shift: true }, "macos")).toBe(
+    false,
+  );
+
+  // Windows / Linux: Alt+Click and Ctrl+Shift+Click trigger picker
+  expect(isBrowserPickerModifier({ alt: true }, "linux")).toBe(true);
+  expect(isBrowserPickerModifier({ alt: true }, "windows")).toBe(true);
+  expect(isBrowserPickerModifier({ alt: true, shift: true }, "linux")).toBe(
     false,
   );
   expect(isBrowserPickerModifier({ control: true, shift: true }, "linux")).toBe(
     true,
   );
+  expect(
+    isBrowserPickerModifier({ control: true, shift: true }, "windows"),
+  ).toBe(true);
   expect(
     isBrowserPickerModifier({ control: true, shift: false }, "windows"),
   ).toBe(false);
@@ -208,7 +227,7 @@ test("isBrowserPickerModifier and openLinkOrPickBrowser handle Cmd/Ctrl+Shift+Cl
   await openLinkOrPickBrowser(
     "https://example.com",
     {
-      modifiers: { platform: true, shift: true },
+      modifiers: { alt: true },
       pagePosition: { x: 10, y: 20 },
     },
     {
@@ -235,4 +254,74 @@ test("isBrowserPickerModifier and openLinkOrPickBrowser handle Cmd/Ctrl+Shift+Cl
   );
   expect(popupCalls).toEqual([4]); // System default + separator + 2 browsers
   expect(withCalls).toEqual([["https://example.com", "zen-stable"]]);
+});
+
+test("openArtifactInBrowser forwards event modifiers to openLinkOrPickBrowser", async () => {
+  const host = {
+    address: () => ({ origin: "http://127.0.0.1:4321" }),
+    call: async <T>(_target: string, _action: string, _args?: unknown) =>
+      ({ url: "/preview/art-1/v2" }) as T,
+  };
+  const browsers: BrowserInfo[] = [
+    {
+      id: "safari-stable",
+      name: "Safari",
+      channel: "stable",
+      isDefault: true,
+    },
+    { id: "zen-stable", name: "Zen", channel: "stable", isDefault: false },
+  ];
+
+  // Option/Alt+Click pops up the browser picker
+  const popupCounts: number[] = [];
+  const pickedCalls: Array<[string, string]> = [];
+  const openedWithPicker = await openArtifactInBrowser(
+    host,
+    "art-1",
+    2,
+    { modifiers: { alt: true } },
+    {
+      os: "macos",
+      list: () => browsers,
+      openWith: (url, id) => {
+        pickedCalls.push([url, id]);
+      },
+      openDefault: async () => ({ opened: true }),
+      popup: async (items) => {
+        popupCounts.push(items.length);
+        const zenItem = items[3];
+        if (zenItem && "onSelect" in zenItem) zenItem.onSelect?.();
+      },
+    },
+  );
+  expect(openedWithPicker).toBe(true);
+  expect(popupCounts).toEqual([4]);
+  expect(pickedCalls).toEqual([
+    ["http://127.0.0.1:4321/preview/art-1/v2", "zen-stable"],
+  ]);
+
+  // Plain click opens directly without popping up the menu
+  const directCalls: string[] = [];
+  let popupCalled = false;
+  const openedDirectly = await openArtifactInBrowser(
+    host,
+    "art-1",
+    2,
+    { modifiers: {} },
+    {
+      os: "macos",
+      browserId: SYSTEM_BROWSER_ID,
+      list: () => browsers,
+      openDefault: async (url) => {
+        directCalls.push(url);
+        return { opened: true };
+      },
+      popup: async () => {
+        popupCalled = true;
+      },
+    },
+  );
+  expect(openedDirectly).toBe(true);
+  expect(popupCalled).toBe(false);
+  expect(directCalls).toEqual(["http://127.0.0.1:4321/preview/art-1/v2"]);
 });

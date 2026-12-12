@@ -7,6 +7,7 @@ import { signal, View } from "nsh";
 import { Input } from "nsh/base";
 import { useText } from "../../../i18n";
 import { follow, useHost } from "../../../services/host";
+import { isBrowserPickerModifier } from "../../../shared/browsers";
 import { taskExecutorId, taskStatusLabel } from "../../../shared/chat-helpers";
 import { openArtifactInBrowser } from "../../../shared/preview-url";
 import {
@@ -1240,19 +1241,31 @@ export function NextTaskDetailModal(props: {
                         {(art) => (
                           <View
                             role="button"
-                            onPress={() =>
+                            onPress={(event) => {
+                              if (isBrowserPickerModifier(event?.modifiers)) {
+                                void host.action(() =>
+                                  openArtifactInBrowser(
+                                    host,
+                                    art().artifactId,
+                                    art().version,
+                                    { modifiers: event.modifiers },
+                                  ),
+                                );
+                                return;
+                              }
                               previewArtifact.set({
                                 id: art().artifactId,
                                 title: art().title,
                                 version: art().version,
-                              })
-                            }
-                            onContextMenu={() =>
+                              });
+                            }}
+                            onContextMenu={(event) =>
                               void host.action(() =>
                                 openArtifactInBrowser(
                                   host,
                                   art().artifactId,
                                   art().version,
+                                  { modifiers: event.modifiers },
                                 ),
                               )
                             }

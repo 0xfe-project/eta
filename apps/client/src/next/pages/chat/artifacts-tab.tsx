@@ -20,6 +20,7 @@ import {
   timeOf,
   withFilter,
 } from "../../../shared/artifact-filter";
+import { isBrowserPickerModifier } from "../../../shared/browsers";
 import { openArtifactInBrowser } from "../../../shared/preview-url";
 import {
   colors,
@@ -514,9 +515,35 @@ export function NextArtifactsTab(props: {
                         testID={`next-artifact-row-${art().id}`}
                         role="button"
                         accessibilityLabel={art().title}
-                        onPress={() => {
+                        onPress={(event) => {
                           filterOpen.set(false);
+                          if (isBrowserPickerModifier(event?.modifiers)) {
+                            void host.action(() =>
+                              openArtifactInBrowser(
+                                host,
+                                art().id,
+                                latestVer(),
+                                { modifiers: event.modifiers },
+                              ),
+                            );
+                            return;
+                          }
                           props.onOpenArtifact(art(), latestVer());
+                        }}
+                        onContextMenu={(event) => {
+                          if (platform.os === "web") return;
+                          if (
+                            !event.modifiers.control &&
+                            !event.modifiers.platform &&
+                            !isBrowserPickerModifier(event.modifiers)
+                          ) {
+                            return;
+                          }
+                          void host.action(() =>
+                            openArtifactInBrowser(host, art().id, latestVer(), {
+                              modifiers: event.modifiers,
+                            }),
+                          );
                         }}
                         hoverStyle={{ backgroundColor: c().selectedSoft }}
                         focusVisibleStyle={focusRing(c(), "inset")}
